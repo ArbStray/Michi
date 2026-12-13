@@ -17,6 +17,22 @@ function imageBlock(over: Partial<Extract<AssistantBlock, { kind: 'image' }>> = 
 }
 
 describe('ImageBlockView', () => {
+  it('fades only an uncached image added to the live reply on screen', () => {
+    const drawn = new Set(['history']);
+    const blocks = [imageBlock({ id: 'history', path: 'history.png' }), imageBlock()];
+    const { container, unmount } = render(<ImageBlockView blocks={blocks} live drawn={drawn} />);
+    const [history, fresh] = container.querySelectorAll('img');
+    expect(history.hasAttribute('data-loading')).toBe(false);
+    expect(fresh.hasAttribute('data-loading')).toBe(true);
+    fireEvent.load(history);
+    fireEvent.load(fresh);
+    expect(history.hasAttribute('data-arrived')).toBe(false);
+    expect(fresh.hasAttribute('data-arrived')).toBe(true);
+    unmount();
+    const restored = render(<ImageBlockView blocks={blocks} live drawn={drawn} />);
+    expect(restored.container.querySelector('img[data-loading]')).toBeNull();
+  });
+
   it('renders an <img> with an API_BASE_URL/files src that encodes the workspaceId and each path segment', () => {
     render(<ImageBlockView blocks={[imageBlock()]} />);
     // alt="" makes the thumbnail decorative (role "presentation"); the button names it.

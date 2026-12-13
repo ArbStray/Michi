@@ -24,10 +24,8 @@ vi.mock('../../services/api', async (importOriginal) => ({
   deleteWorkspace: () => Promise.resolve({ ok: true }),
   setChatMode: () => Promise.resolve('fake-chat'),
   respondToPermission: () => Promise.resolve({ ok: true }),
-  cancelPermission: () => Promise.resolve({ ok: true }),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChat: () => Promise.resolve(),
   ensureSession: vi.fn(() => Promise.resolve({ chatId: 'fake-chat', currentModeId: null, resumeStrategy: 'fresh' })),
@@ -38,6 +36,7 @@ import { ChatProvider, useChatStore } from '../../state/chatStore';
 import { PrefsProvider, usePrefs } from '../../state/prefs';
 import { navigateToNode, type NavigateToNodeDeps } from '../../state/navigateToNode';
 import WorkspaceTree from './WorkspaceTree';
+import { openWorkspaceFromPalette } from './CommandPalette';
 
 // jsdom in this repo lacks the CSS global the reveal effect uses
 if (typeof (globalThis as any).CSS === 'undefined') {
@@ -266,4 +265,88 @@ describe('sidebar keeps its place when the open thread is archived or deleted', 
       await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
     });
   }
+});
+
+// ⌘K's workspace rows land on Home, which has no row of its own in the list.
+// Nudging the pane the switch focused into view left the workspace at the
+// list's bottom edge, so the list brings its header to the top instead.
+describe('sidebar shows a workspace ⌘K jumped to from its header', () => {
+  let scrollSpy: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    localStorage.clear();
+    scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy as unknown as typeof Element.prototype.scrollIntoView;
+  });
+
+  /** Each scripted scroll so far: what it scrolled to, and where it put it. */
+  const scrolls = () => scrollSpy.mock.calls.map(([options], call) => {
+    const el = scrollSpy.mock.contexts[call] as HTMLElement;
+    return `${el.dataset.sidebarWorkspace ? 'workspace' : 'row'} ${el.dataset.sidebarWorkspace ?? el.dataset.sidebarRow} ${(options as ScrollIntoViewOptions).block}`;
+  });
+
+  it('scrolls the workspace header to the top, not the row the switch focused; the next conversation is shown by its row', async () => {
+    mountTree();
+    await act(async () => { await storeRef.createProject('wsTarget', undefined); });
+    await waitFor(() => expect(storeRef.activeProject?.name).toBe('wsTarget'));
+    const pidTarget = storeRef.activeProject!.id;
+    let rootTarget = '';
+    await act(async () => { rootTarget = (await storeRef.createThread()) ?? ''; });
+
+    await act(async () => { await storeRef.createProject('wsOther', undefined); });
+    await waitFor(() => expect(storeRef.activeProject?.name).toBe('wsOther'));
+    const pidOther = storeRef.activeProject!.id;
+    let rootOther = '';
+    await act(async () => { rootOther = (await storeRef.createThread()) ?? ''; });
+    await waitFor(() => expect(storeRef.focusedPane).toBe(rootOther));
+    // The user folded the workspace they are about to jump to.
+    act(() => {
+      prefsRef.setPref('sidebarExpanded', {
+        ...prefsRef.prefs.sidebarExpanded,
+        workspaces: { ...prefsRef.prefs.sidebarExpanded.workspaces, [pidTarget]: false },
+      });
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    scrollSpy.mockClear();
+
+    act(() => { openWorkspaceFromPalette(pidTarget, { selectProject: storeRef.selectProject, setPage: vi.fn(), onClose: vi.fn() }); });
+
+    // The switch focuses the workspace's pane; that focus change is the jump's too.
+    await waitFor(() => expect(storeRef.focusedPane).toBe(rootTarget));
+    await new Promise((r) => setTimeout(r, 50)); // past the reveal's two frames
+    expect(scrollSpy).toHaveBeenCalled();
+    expect([...new Set(scrolls())]).toEqual([`workspace ${pidTarget} start`]);
+    expect(row(rootTarget)).not.toBeNull();
+    scrollSpy.mockClear();
+
+    act(() => { navigateToNode(deps(), rootOther, pidOther); });
+    await waitFor(() => expect(storeRef.focusedPane).toBe(rootOther));
+    await waitFor(() => expect(scrolls()).toEqual([`row ${rootOther} nearest`]));
+  });
+
+  it('a workspace with no conversation: its header, and going back to the conversation the jump left shows that row', async () => {
+    mountTree();
+    await act(async () => { await storeRef.createProject('wsEmpty', undefined); });
+    await waitFor(() => expect(storeRef.activeProject?.name).toBe('wsEmpty'));
+    const pidEmpty = storeRef.activeProject!.id;
+
+    await act(async () => { await storeRef.createProject('wsOther', undefined); });
+    await waitFor(() => expect(storeRef.activeProject?.name).toBe('wsOther'));
+    const pidOther = storeRef.activeProject!.id;
+    let rootOther = '';
+    await act(async () => { rootOther = (await storeRef.createThread()) ?? ''; });
+    await waitFor(() => expect(storeRef.focusedPane).toBe(rootOther));
+    await new Promise((r) => setTimeout(r, 50));
+    scrollSpy.mockClear();
+
+    act(() => { openWorkspaceFromPalette(pidEmpty, { selectProject: storeRef.selectProject, setPage: vi.fn(), onClose: vi.fn() }); });
+    await waitFor(() => expect(storeRef.focusedPane).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect([...new Set(scrolls())]).toEqual([`workspace ${pidEmpty} start`]);
+    scrollSpy.mockClear();
+
+    act(() => { navigateToNode(deps(), rootOther, pidOther); });
+    await waitFor(() => expect(storeRef.focusedPane).toBe(rootOther));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(scrolls()).toEqual([`row ${rootOther} nearest`]);
+  });
 });

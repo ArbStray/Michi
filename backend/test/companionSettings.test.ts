@@ -298,13 +298,34 @@ describe('Companion settings', () => {
     assert.deepEqual(getCompanionSettings(), patchCompanionSettings({}));
   });
 
+  test('a script watch keeps its name, script and relation; its subject is what its name makes', () => {
+    const T = Date.UTC(2026, 11, 1, 17, 0);
+    const saved = patchCompanionSettings({ watches: [{ kind: 'cr.script', name: '  CRs in my   ticket emails ', script: 'echo CR-1\r\necho CR-2', relation: 'asks', note: '我邮件里 SIM 工单提到的 CR' }] }, T);
+    const [watch] = saved.watches;
+    assert.match(watch.id, /^cr\.script:s-[0-9a-f]{8}$/);
+    assert.deepEqual([watch.name, watch.script, watch.relation, watch.notify, watch.packages], ['CRs in my ticket emails', 'echo CR-1\necho CR-2', 'asks', 'digest', []]);
+    assert.equal(patchCompanionSettings({ watches: [{ kind: 'cr.script', name: 'crs in my ticket emails', script: 'echo CR-3' }] }, T + 1).watches[0].id, watch.id, 'the same name is the same watch');
+    assert.equal(getCompanionSettings().watches[0].relation, 'watching', 'watching unless it says asks');
+  });
+
   test('watches are refused whole on one bad entry, and each kind has its limit', () => {
     refused({ watches: [{ kind: 'cr.author', subject: 'not an alias' }] }, /watches\[0\]\.subject must be a user alias/);
     refused({ watches: [{ kind: 'pipeline', subject: 'Foo', packages: ['X'] }] }, /takes no packages/);
-    refused({ watches: [{ kind: 'jira', subject: 'X' }] }, /kind must be one of: cr\.author, cr\.rule, pipeline/);
+    refused({ watches: [{ kind: 'jira', subject: 'X' }] }, /kind must be one of: cr\.author, cr\.rule, cr\.channel, cr\.script, pipeline/);
+    const script = { kind: 'cr.script', name: 'CRs in my ticket emails', script: 'michi tool call email_search \'{"query":"SIM","limit":25}\' | grep -oE "CR-[0-9]+"' };
+    refused({ watches: [{ ...script, name: '' }] }, /watches\[0\]\.name must be 1 to 60 characters/);
+    refused({ watches: [{ ...script, script: '   ' }] }, /watches\[0\]\.script must be 1 to 4000 characters/);
+    refused({ watches: [{ ...script, script: 'x'.repeat(4001) }] }, /script must be 1 to 4000 characters/);
+    refused({ watches: [{ ...script, relation: 'boss' }] }, /relation must be one of: watching, asks/);
+    refused({ watches: [{ ...script, subject: 's-00000000' }] }, /subject must be s-[0-9a-f]{8} \(what its name makes\)/);
+    refused({ watches: [{ kind: 'cr.author', subject: 'a', script: 'echo CR-1' }] }, /a cr\.author watch takes no name, script or relation/);
+    refused({ watches: Array.from({ length: 6 }, (_, i) => ({ ...script, name: `Script ${i}` })) }, /at most 5 cr\.script watches/);
     refused({ watches: [{ kind: 'cr.author', subject: 'a', colour: 'blue' }] }, /unknown setting: watches\[0\]\.colour/);
     refused({ watches: [{ kind: 'cr.author', subject: 'a' }, { kind: 'cr.author', subject: 'A' }] }, /cr\.author:a is listed twice/);
     refused({ watches: Array.from({ length: 11 }, (_, i) => ({ kind: 'cr.author', subject: `p${i}` })) }, /at most 10 cr\.author watches/);
+    refused({ watches: Array.from({ length: 6 }, (_, i) => ({ kind: 'cr.channel', subject: `team-${i}` })) }, /at most 5 cr\.channel watches/);
+    refused({ watches: [{ kind: 'cr.channel', subject: 'demo dev; from:@someone' }] }, /subject must be a Slack channel name/);
+    refused({ watches: [{ kind: 'cr.channel', subject: 'demo-dev', packages: ['ExampleConfigService'] }] }, /a cr\.channel watch takes no packages/);
     refused({ watches: [{ kind: 'cr.author', subject: 'a', packages: ['*'] }] }, /not a package name/);
     refused({ watches: [{ kind: 'cr.author', subject: 'a', id: 'cr.author:b' }] }, /id must be cr\.author:a/);
     refused({ watches: [], sources: { pipeline: { watch: [] } } }, /not both at once/);

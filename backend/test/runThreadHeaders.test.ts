@@ -341,6 +341,7 @@ function threadExecutor(done: Promise<void>) {
   const session = { id: 'n-thread', runtimeId: 'codex' } as unknown as AgentSession;
   let ids = 0;
   return new ThreadExecutor({
+    threadRefusal: () => null, worktreeCwd: () => null,
     createChild: async (input) => {
       node(input.childNodeId, { run: input.runId, createdAt: 15 });
       return { childNodeId: input.childNodeId, session, forkKind: 'fresh', release: () => {} };

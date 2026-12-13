@@ -7,6 +7,9 @@ import { onOpenBackgroundWork, type OpenBackgroundWorkDetail } from '../backgrou
 import { MultiModelReceipt } from './MultiModelReceipt';
 import { COMPARE_RUN_ID, compareRun, startedCompareRun } from './compareRunTestData';
 
+/** Text a reader sees: a swapping label or BusyLabel keeps its other layer aria-hidden. */
+const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
+
 vi.mock('../../../state/chatStore', () => ({ useOptionalChatActions: () => null, useChatNode: () => undefined }));
 
 const result = {
@@ -152,7 +155,7 @@ describe('MultiModelReceipt', () => {
     await act(async () => { vi.advanceTimersByTime(60_000); });
     expect(get).toHaveBeenCalledTimes(4);
     const error = screen.getByTestId('multi-model-card-error');
-    expect(error.textContent).toBe("Multi-model planCouldn't load itRetry");
+    expect(visibleText(error)).toBe("Multi-model planCouldn't load itRetry");
     get.mockResolvedValueOnce(run());
     await act(async () => { fireEvent.click(within(error).getByRole('button', { name: 'Retry' })); });
     expect(get).toHaveBeenCalledTimes(5);

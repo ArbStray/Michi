@@ -1,7 +1,6 @@
-import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { MaintenanceStatus } from './MaintenanceStatus';
+import { MaintenanceEnrollmentCheckbox, MaintenanceStatus } from './MaintenanceStatus';
 import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
 
 const state = vi.hoisted(() => ({
@@ -24,6 +23,38 @@ vi.mock('../../../state/pages/usePageMaintenance', () => ({
 }));
 
 describe('MaintenanceStatus', () => {
+  it('keeps enrollment a labelled native checkbox until the page is created', () => {
+    const onChange = vi.fn();
+    render(<MaintenanceEnrollmentCheckbox checked={false} onChange={onChange} />);
+    const checkbox = screen.getByRole('checkbox', { name: /Keep up to date from this workspace’s threads/ });
+    fireEvent.click(checkbox);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it('saves page inclusion with the shared switch and keeps it inert while saving', () => {
+    state.maintenance.setSpaceExcluded.mockClear();
+    state.maintenance.value = {
+      config: null, status: null, job: null,
+      backlog: { plans: [], pendingSources: 0, attentionSources: 0 },
+      scheduler: 'available', excludedSpaceIds: [],
+    };
+    const { rerender } = render(<MaintenanceStatus backendConnectionId="local" workspaceId="w1" spaceId="p1" />);
+    const control = screen.getByRole('switch', { name: 'Keep this page up to date from workspace threads' });
+    expect(control.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(control);
+    expect(state.maintenance.setSpaceExcluded).toHaveBeenCalledWith('p1', true);
+    state.maintenance.setSpaceExcluded.mockClear();
+    state.maintenance.busy = true;
+    try {
+      rerender(<MaintenanceStatus backendConnectionId="local" workspaceId="w1" spaceId="p1" />);
+      expect(control.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(control);
+      expect(state.maintenance.setSpaceExcluded).not.toHaveBeenCalled();
+    } finally {
+      state.maintenance.busy = false;
+    }
+  });
+
   it('shows enrollment as not enabled before a workspace config exists', () => {
     state.maintenance.value = {
       config: null,
@@ -58,12 +89,12 @@ describe('MaintenanceStatus', () => {
       const { unmount } = render(<MaintenanceStatus backendConnectionId="local" workspaceId="w1" />);
       // Worded as Scheduled › Pages upkeep words it (metaAgentResolvedText).
       expect(screen.getByText(/Runs on Pages upkeep’s runtime: Claude · claude-opus-5.5 · reasoning high \(follows global\)/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Change in Settings › Michi › Background work' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Change in Settings › Michi › Check-ins and Pages upkeep' }));
       expect(sections).toEqual(['meta-agent']);
       expect(pages).toEqual(['settings']);
       unmount();
       render(<MaintenanceStatus backendConnectionId="remote-a" workspaceId="w1" />);
-      expect(screen.queryByRole('button', { name: 'Change in Settings › Michi › Background work' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Change in Settings › Michi › Check-ins and Pages upkeep' })).toBeNull();
       expect(screen.getByText(/set in Pages upkeep’s settings on that machine/)).toBeTruthy();
     } finally {
       window.removeEventListener('michi:open-settings-section', onSection);

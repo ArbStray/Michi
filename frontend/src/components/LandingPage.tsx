@@ -307,7 +307,7 @@ function ChainViz() {
     );
 }
 
-type CardRole = "user" | "michi" | "digest" | "tool";
+type CardRole = "user" | "michi" | "digest";
 
 function Card({
     role,

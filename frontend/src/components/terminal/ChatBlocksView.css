@@ -38,7 +38,7 @@
   gap: 12px;
   border: 1px solid var(--term-line);
   border-radius: 0;
-  background: var(--term-surface);
+  background: transparent;
   color: var(--term-fg);
   font-size: var(--fs-md);
   line-height: 1.45;
@@ -246,24 +246,26 @@
    600px; from 600, 840 and 1040px the count where two, three and four fit
    (cardTiles.ts sets --cb-at2/3/4: the fewest rows, evened out). Past a width
    the columns change in one frame (TR-41). Short options (data-flow) keep
-   their own width in a wrapping row instead. */
+   their own width in a wrapping row instead.
+   Columns are wrapping flex rows, not a grid: WebKit (Safari, every iPhone
+   browser) kept a stretched grid item's height from an earlier, narrower
+   layout pass, so a one-column card's tiles stood about 20 times as tall as
+   their words (2026-11-30). A row's tiles are still as tall as its tallest. */
 .t-cb-tiles {
   --cb-cols: 1;
   --cb-at2: 2;
   --cb-at3: 3;
   --cb-at4: 4;
-  display: grid;
-  grid-template-columns: repeat(var(--cb-cols), minmax(0, 1fr));
-  gap: 8px;
+  --cb-gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cb-gap);
   min-width: 0;
 }
+.t-cb-tiles:not([data-flow]) > * { flex: 0 0 calc((100% - (var(--cb-cols) - 1) * var(--cb-gap)) / var(--cb-cols)); }
 @container chat-card (width >= 600px) { .t-cb-tiles { --cb-cols: var(--cb-at2); } }
 @container chat-card (width >= 840px) { .t-cb-tiles { --cb-cols: var(--cb-at3); } }
 @container chat-card (width >= 1040px) { .t-cb-tiles { --cb-cols: var(--cb-at4); } }
-.t-cb-tiles[data-flow] {
-  display: flex;
-  flex-wrap: wrap;
-}
 
 /* ── Selectable tiles (a poll, a choice) and toggle chips (a multiselect) ──
    A 1px rule, picked in the accent with an 8% accent fill; hover changes only
@@ -760,7 +762,7 @@
   padding: 12px 14px;
   border: 1px solid var(--term-line);
   border-radius: 0;
-  background: var(--term-surface);
+  background: transparent;
 }
 .t-cb-stat {
   display: flex;
@@ -837,8 +839,8 @@
 }
 
 /* A user message that answered a reply's block (ChatMessage.blockAnswer):
-   one quiet line on the user's side instead of a bubble; Show opens the
-   text that was sent. */
+   one quiet line on the user's side instead of a bubble; the line opens the
+   text that was sent (FoldLine). */
 .t-block-answer {
   display: flex;
   flex-direction: column;

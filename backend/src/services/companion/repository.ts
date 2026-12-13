@@ -86,6 +86,7 @@ import {
 } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { getDb } from '../db';
+import { TOOL_OUTPUT_TURN_IDLE_SQL, rewriteMessageToolOutputs } from '../repository/toolOutputs';
 import { localDateKey, localDayStart } from './clock';
 import { CompanionError, invalidRequest, limitReached, notFound, notesConflict } from './errors';
 import { diffObservations, type ObservationDiff } from './observations';
@@ -410,8 +411,25 @@ function raiseOf(row: ItemRow): Pick<CompanionItemDto, 'raised'> {
 /** Clears the agent's raise: what the user put away (dismissed, muted) no longer waits on them. */
 const UNRAISE = 'raised_reason = NULL, raised_version = NULL, raised_at = NULL';
 
+/** What a rule keeps beside its judgement so deleting the rule puts the mail back (restoreEmailsHiddenByRule); never in the DTO. */
+interface StoredRuleTriage extends CompanionTriage {
+  at?: number;
+  /** The sender's address, as reading the mail for its review found it (email rules match on it). */
+  from?: string;
+  prior?: CompanionTriage | null;
+  priorStatus?: CompanionItemStatus;
+}
+
+function storedTriage(json: string | null): CompanionTriage | null {
+  if (!json || !lookFirstEnabled()) return null;
+  const stored = parseJson(json) as StoredRuleTriage | null;
+  if (!stored) return null;
+  const { at: _at, from: _from, prior: _prior, priorStatus: _priorStatus, ...triage } = stored;
+  return triage;
+}
+
 function toItemDto(row: ItemRow): CompanionItemDto {
-  const triage = row.triage_json && lookFirstEnabled() ? parseJson(row.triage_json) as CompanionTriage : null;
+  const triage = storedTriage(row.triage_json);
   const target = parseCompanionTarget(parseJson(row.target_json));
   // Older email cards stored the inbox homepage until the next successful poll.
   const legacyInbox = row.source === 'email' && target?.kind === 'url' && target.url === 'https://outlook.office.com/mail/';
@@ -448,12 +466,13 @@ export function lookFirstEnabled(): boolean {
 }
 
 /** Immutable per observed version, including retries from a previous turn. */
-export function saveCompanionTriage(id: string, version: string, judgement: CompanionTriage, runId: string, now: number): boolean {
+export function saveCompanionTriage(id: string, version: string, judgement: CompanionTriage, runId: string, now: number, from?: string): boolean {
   return companionTransaction(() => {
     const item = getItem(id);
     if (!lookFirstEnabled() || !item || item.version !== version || item.triage || !isOpenCompanionItem(item, now) || isCompanionItemHidden(item)) return false;
+    const stored: StoredRuleTriage = { ...judgement, ...(judgement.by === 'rule' ? { at: now } : {}), ...(from ? { from } : {}) };
     const written = getDb().prepare(`UPDATE companion_items SET triage_json = ?, triage_notice = ?, updated_at = ?
-      WHERE owner_user_id = ? AND id = ? AND version = ? AND triage_json IS NULL`).run(JSON.stringify(judgement),
+      WHERE owner_user_id = ? AND id = ? AND version = ? AND triage_json IS NULL`).run(JSON.stringify(stored),
         judgement.choice === 'notify' && notifiedVersionOf(id) !== version ? null : 'held', now, OWNER, id, version);
     if (!written.changes) return false;
     if (item.source === 'email' && judgement.choice === 'dismiss') {
@@ -464,6 +483,8 @@ export function saveCompanionTriage(id: string, version: string, judgement: Comp
     return true;
   });
 }
+
+const RULE_HIT_DAYS = 7;
 
 /** Interruptions still owed a review, even when an away cursor advanced or the event window rolled over. */
 export function pendingWorkReviews(now: number): CompanionEventRecord[] {
@@ -1466,6 +1487,12 @@ export function recordRunPost(runId: string, post: { messageId: string; at: numb
   getDb().prepare(`UPDATE companion_runs SET posted_message_id = ?, posted_at = COALESCE(posted_at, ?), changes_json = ?
       WHERE owner_user_id = ? AND id = ?`)
     .run(post.messageId, requireTime(post.at, 'at'), post.changes.length > 0 ? JSON.stringify(post.changes) : null, OWNER, runId);
+}
+
+/** A run that changed only Today items and posted nothing: what it changed, for its Activity row and "Undo all". */
+export function recordRunChanges(runId: string, changes: readonly CompanionPostChange[]): void {
+  getDb().prepare('UPDATE companion_runs SET changes_json = ? WHERE owner_user_id = ? AND id = ?')
+    .run(changes.length > 0 ? JSON.stringify(changes) : null, OWNER, runId);
 }
 
 /** A superseded check-in: its reply's length stays, its text does not (§3.3). */
@@ -2631,6 +2658,7 @@ export type CompanionMetaKey =
   | 'companion:email_address_asked'
   | 'companion:email_filter'
   | 'companion:previous_email_filter'
+  | 'companion:email_rules'
   | 'companion:last_triage_at'
   | 'companion:notes_revision'
   | 'companion:rules'
@@ -3011,19 +3039,6 @@ export function purgeExpired(now: number): CompanionPurgeResult {
 /** What a tool's output in the Companion's conversations reads once it is privacyTtlDays old (purgeCompanionToolOutputs). */
 export const COMPANION_PURGED_TOOL_OUTPUT = `[Removed: the Companion keeps what its tools read for ${COMPANION_LIMITS.privacyTtlDays} days]`;
 
-/** A message's tool_calls JSON with every output replaced; null when nothing in it needs replacing (or it is not a list). */
-function withoutToolOutputs(raw: string): string | null {
-  const calls = parseJson(raw);
-  if (!Array.isArray(calls)) return null;
-  let replaced = false;
-  const next = calls.map((call) => {
-    if (!isRecord(call) || call.output === undefined || call.output === null || call.output === '' || call.output === COMPANION_PURGED_TOOL_OUTPUT) return call;
-    replaced = true;
-    return { ...call, output: COMPANION_PURGED_TOOL_OUTPUT };
-  });
-  return replaced ? JSON.stringify(next) : null;
-}
-
 /**
  * Michi's own copy of what the Companion's tools returned (R2.10, B18): the
  * tool calls of its conversations' messages, hidden turns included, keep each
@@ -3031,7 +3046,7 @@ function withoutToolOutputs(raw: string): string | null {
  * comments). Once a message is privacyTtlDays old, every output in it becomes
  * COMPANION_PURGED_TOOL_OUTPUT; the rest of the row stays (the text, each
  * call's tool, status and input), so the conversation still reads as it did.
- * Every conversation of an assistant workspace counts (`settings.system =
+ * Settled messages outside Pages upkeep in an assistant workspace count (`settings.system =
  * 'assistant'`, assistant/store.ts): V, current and archived (New
  * conversation, the v2 merge), the MVP's conversation and the check-in
  * nodes. The runtimes' own transcripts of these turns are theirs, not
@@ -3041,19 +3056,15 @@ export function purgeCompanionToolOutputs(now: number): number {
   const cutoff = requireTime(now, 'now') - COMPANION_PRIVACY_TTL_MS;
   return companionTransaction(() => {
     const db = getDb();
-    const rows = db.prepare(`SELECT id, tool_calls FROM messages
-        WHERE node_id IN (
-            SELECT n.id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id
-             WHERE (CASE WHEN json_valid(w.settings) THEN json_extract(w.settings, '$.system') END) = ?)
-          AND tool_calls IS NOT NULL AND created_at <= ?`)
+    const rows = db.prepare(`SELECT m.id, m.tool_calls FROM messages m
+        JOIN nodes n ON n.id = m.node_id JOIN workspaces w ON w.id = n.workspace_id
+        WHERE n.maintenance_job_id IS NULL
+          AND (CASE WHEN json_valid(w.settings) THEN json_extract(w.settings, '$.system') END) = ?
+          AND m.tool_calls IS NOT NULL AND m.created_at <= ? AND ${TOOL_OUTPUT_TURN_IDLE_SQL}`)
       .all(ASSISTANT_WORKSPACE_SYSTEM, cutoff) as Array<{ id: string; tool_calls: string }>;
-    const update = db.prepare('UPDATE messages SET tool_calls = ? WHERE id = ?');
     let changed = 0;
     for (const row of rows) {
-      const scrubbed = withoutToolOutputs(row.tool_calls);
-      if (scrubbed === null) continue;
-      update.run(scrubbed, row.id);
-      changed += 1;
+      changed += rewriteMessageToolOutputs(row, call => call.output === '' ? '' : COMPANION_PURGED_TOOL_OUTPUT);
     }
     return changed;
   });

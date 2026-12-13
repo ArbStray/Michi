@@ -6,6 +6,7 @@ import {
   stopCompanionDelegationAutoSend,
   undoCompanionRun,
   fetchCompanion,
+  fetchCompanionWatchReads,
   isCompanionUnavailable,
   parseCompanionSnapshot,
   parseCompanionWatch,
@@ -101,6 +102,23 @@ describe('Companion requests', () => {
     await expect(parseCompanionWatch('ghost 组')).rejects.toThrow('Michi could not find ghost; check the name');
   });
 
+  it('keeps script watch fields and the count from the draft run', async () => {
+    const watch = { kind: 'cr.script', subject: 's-tickets', name: 'Ticket reviews', relation: 'asks', script: 'echo CR-1' };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ watch, found: { count: 0 } })));
+    await expect(parseCompanionWatch('Watch ticket reviews')).resolves.toMatchObject({ watch, found: { count: 0 } });
+  });
+
+  it('unwraps rule reads and handles older backends', async () => {
+    const read = { watchId: 'cr.channel:reviews', at: 123, count: 2, error: null };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ reads: [read] }))
+      .mockResolvedValueOnce(jsonResponse({})).mockResolvedValueOnce(jsonResponse({}, 404));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchCompanionWatchReads()).resolves.toEqual([read]);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/companion\/watches\/reads$/);
+    await expect(fetchCompanionWatchReads()).resolves.toEqual([]);
+    await expect(fetchCompanionWatchReads()).resolves.toEqual([]);
+  });
+
   it('carries the card a refused decision names', async () => {
     const card = { id: 'cmc-1', kind: 'goal.add', payload: { text: 'Ship it' }, summary: 'Add the goal “Ship it”', reason: null, status: 'expired', error: null, createdAt: 1, decidedAt: null, expiresAt: 2 };
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'expired', code: 'card_expired', card }, 409)));
@@ -138,6 +156,26 @@ describe('the Companion change feed', () => {
     expect(await ended).toBeUndefined();
     expect(String(stream.fetchStream.mock.calls[0][0])).toMatch(/\/companion\/events$/);
     expect(onEvent.mock.calls).toEqual([[{ type: 'companion_changed', revision: 3, reason: 'status' }]]);
+  });
+
+  it('hands on where a Check now stands, checked field by field, without a change event; the snapshot carries it too', async () => {
+    const check = {
+      id: 'check-1', seq: 4, startedAt: 10, finishedAt: null, look: 'waiting',
+      sources: [{ kind: 'cr', state: 'running', total: 3, done: 1, reading: ['cr:CR-1:mine'], detail: null, changed: [], created: [], resolved: [], unchanged: ['cmi-1'] }],
+    };
+    stream.fetchStream.mockResolvedValue(sse([
+      `event: companion_check\ndata: ${JSON.stringify(check)}\n\n`,
+      `event: companion_check\ndata: ${JSON.stringify({ ...check, sources: [{ ...check.sources[0], state: 'lost' }] })}\n\n`,
+    ].join('')));
+    const onEvent = vi.fn();
+    const onCheck = vi.fn();
+    const ended = new Promise<Error | undefined>((resolve) => subscribeCompanionEvents({ onEvent, onCheck, onDisconnect: resolve }));
+    expect(await ended).toBeUndefined();
+    expect(onCheck.mock.calls).toEqual([[check]]);
+    expect(onEvent).not.toHaveBeenCalled();
+    const dto = companionSnapshotDto();
+    expect(parseCompanionSnapshot({ ...dto, status: { ...dto.status, check } })?.status.check).toEqual(check);
+    expect(parseCompanionSnapshot(dto)?.status.check).toBeNull();
   });
 
   it('keeps the item a Companion target names on Today', () => {

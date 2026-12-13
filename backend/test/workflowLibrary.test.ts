@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { WORKFLOW_SCRIPT_MAX_BYTES } from 'michi-shared';
+import { WORKFLOW_SCRIPT_MAX_BYTES, type WorkflowTemplateSummaryV1 } from 'michi-shared';
 import { listEnabledBuiltinTools } from '../src/agents/builtinTools';
 import { __resetRuntimeDeps, configureRuntimeDeps } from '../src/agents/runtimeDeps';
 import { setupWorkflowScriptRoutes } from '../src/routes/workflowScripts';
@@ -283,6 +283,60 @@ describe('workflow template routes', () => {
   };
   const ui = () => ({ 'x-michi-ui-token': uiToken });
 
+  test('the built-in compare roles leave runtime to the run', async () => {
+    const listed = await call('GET', '/workflows');
+    const compare = listed.body.templates.find((entry: WorkflowTemplateSummaryV1) => entry.name === 'compare');
+    assert.deepEqual(compare.shape?.roles, { t1: { writes: true }, t2: { writes: true }, t3: { writes: true }, t4: { writes: true }, t5: { writes: true }, synth: {} });
+  });
+
+  test('lists the latest ended run per source and name in scope, with agents counted under their phases', async () => {
+    write(repoDir(), 'fanout-review.js', script('fanout-review'));
+    const db = getDb();
+    db.exec(`INSERT INTO workspaces (id, name, created_at, updated_at) VALUES ('ws-b', 'B', 1, 1);
+      INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-a', 'chat', 'idle', 1);`);
+    const nodes = [
+      { id: 'phase:2', kind: 'phase', title: 'Review', phaseIndex: 2, status: 'failed' },
+      { id: 'p1.g3.a', kind: 'agent', parentId: 'p1.g3' },
+      { id: 'phase:3', kind: 'phase', title: 'Merge', phaseIndex: 3, status: 'queued' },
+      { id: 'p1', kind: 'parallel', parentId: 'phase:2' },
+      { id: 'phase:1', kind: 'phase', title: 'Split', phaseIndex: 1, status: 'completed' },
+      { id: 'split', kind: 'agent', parentId: 'phase:1' },
+      { id: 'p1.g3', kind: 'group', parentId: 'p1' },
+      { id: 'p1.g3.b', kind: 'agent', parentId: 'p1.g3' },
+    ];
+    const insert = db.prepare(`INSERT INTO workflow_runs
+      (id, owner_user_id, workspace_id, node_id, runtime, native_id, status, run_json, started_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`);
+    const add = (id: string, ended: number, status: string, { owner = LOCAL, ws = 'ws-a', source = 'builtin',
+      name = 'fanout-review', runtime = 'michi' } = {}) => {
+      const snapshot = { version: 1, scriptPlan: { template: { name, source, trusted: true } }, nodes };
+      insert.run(id, owner, ws, ws === 'ws-a' ? 'chat' : null, runtime, id, status, JSON.stringify(snapshot), ended);
+    };
+    add('latest', 20, 'failed');
+    add('older', 10, 'completed');
+    add('running', 30, 'running');
+    add('paused', 31, 'paused');
+    add('native', 32, 'completed', { runtime: 'claude' });
+    add('repo', 33, 'completed', { source: 'repo' });
+    add('different-template', 34, 'completed', { name: 'review-loop' });
+    add('workspace-b', 40, 'cancelled', { ws: 'ws-b' });
+    add('other-owner', 50, 'completed', { owner: 'other' });
+
+    const listed = await call('GET', '/workflows?workspaceId=ws-a');
+    const templates: WorkflowTemplateSummaryV1[] = listed.body.templates;
+    const fanout = templates.find((entry) => entry.name === 'fanout-review' && entry.source === 'builtin');
+    assert.equal(fanout?.shadowedBy, 'repo');
+    assert.deepEqual(fanout?.lastRun, {
+      runId: 'latest', workspaceId: 'ws-a', nodeId: 'chat', status: 'failed', startedAt: 1, endedAt: 20,
+      phases: [{ title: 'Split', status: 'completed', agents: 1 }, { title: 'Review', status: 'failed', agents: 2 },
+        { title: 'Merge', status: 'pending', agents: 0 }],
+    });
+    assert.equal(templates.find((entry) => entry.source === 'repo')?.lastRun?.runId, 'repo');
+    assert.equal(templates.find((entry) => entry.name === 'compare')?.lastRun, undefined);
+    const all = await call('GET', '/workflows');
+    assert.equal(all.body.templates.find((entry: WorkflowTemplateSummaryV1) => entry.name === 'fanout-review').lastRun.runId, 'workspace-b');
+  });
+
   test('answer 404 to every route while Workflows is off', async () => {
     enabled = false;
     const off = { status: 404, body: { error: 'script_workflows_disabled' } };
@@ -318,6 +372,7 @@ describe('workflow template routes', () => {
     assert.deepEqual(listed.body.templates.find((entry: any) => entry.name === 'fix'), {
       name: 'fix', source: 'repo', relPath: 'fix.js', sha256: sha(script('fix')), bytes: Buffer.byteLength(script('fix')),
       description: 'Does fix', whenToUse: 'when fix fits', trusted: false,
+      shape: { phases: [{ title: 'One', agents: [] }], roles: {}, uses: [], args: [] },
     });
     assert.equal((await call('GET', '/workflows/repo/fix?workspaceId=ws-a')).body.template.script, script('fix'));
     assert.equal((await call('GET', '/workflows/repo/fix')).status, 404, 'without a workspace there is no repo source');

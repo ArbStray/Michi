@@ -1,3 +1,4 @@
+import { codedErrorResult, CodedToolError } from './tools/types';
 import { readHomeCards, readHomeCustomization, editHomeCustomization } from '../services/homeCards/repository';
 import { savedChatHomePageId } from '../services/homeCards/chatHomePage';
 import {
@@ -565,7 +566,8 @@ function withheldChange(change: PageChangeDto, database: DatabaseWithholding | n
     if (value.kind === 'row') return database ? { ...value, row: withheldRow(value.row) } as unknown as TargetSnapshot : value;
     return database?.schema ? { ...value, database: withheldSchema(value.database) } as unknown as TargetSnapshot : value;
   };
-  const mutation = (value: TargetMutation): TargetMutation => {
+  const mutation = (value: TargetMutation | null): TargetMutation | null => {
+    if (!value) return null;
     if (value.kind === 'block') {
       if (value.op !== 'upsert') return value;
       const block = withheldBlock(value.block);
@@ -883,8 +885,12 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
         if (selectedPageId && !refs.some((ref) => ref.page_id === selectedPageId)) throw new PageWriteError(404, 'not_found', 'Selected page does not reference this database');
         const selectedPage = selectedPageId ? getPage(selectedPageId, ownerUserId) : undefined;
         const result = applyAgentDbEdits({ databaseId, workspaceId, ownerUserId, source, ops: args.ops });
-        return writtenAnswer(caller, name, scope, workspaceId,
+        const answer = writtenAnswer(caller, name, scope, workspaceId,
           withRowFacts(writeReceipt(result, database.title, selectedPage?.id, false, refs.map((ref) => ref.page_id)), database), database);
+        if (result.rejected.length && result.rejected.length === args.ops.length) {
+          return { ...answer, isError: true, content: [{ type: 'text', text: result.rejected.map(item => item.message).join('\n') }] };
+        }
+        return answer;
       }
       case 'list_page_components': {
         return toolResult(pageComponents.list(namedWorkspace(scope, args.workspaceId), ownerUserId));
@@ -893,17 +899,16 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
         const workspaceId = namedWorkspace(scope, args.workspaceId);
         const componentId = parseString(args.componentId, 'componentId')!;
         const version = args.version;
-        if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) fail('version must be a positive integer');
+        if (version !== undefined && (!Number.isSafeInteger(version) || (version as number) < 1)) throw new CodedToolError('INVALID_ARGUMENT', `version received ${JSON.stringify(version)}. Fix: pass a positive integer or omit version`);
         return toolResult(pageComponents.read(workspaceId, ownerUserId, componentId, version as number | undefined));
       }
       case 'save_page_component': {
         const workspaceId = namedWorkspace(scope, args.workspaceId);
         const expectedLibraryRevision = args.expectedLibraryRevision;
-        if (!Number.isSafeInteger(expectedLibraryRevision) || (expectedLibraryRevision as number) < 0) fail('expectedLibraryRevision must be a non-negative integer');
-        const component = requireRecord(args.component, 'component');
+        if (!Number.isSafeInteger(expectedLibraryRevision) || (expectedLibraryRevision as number) < 0) throw new CodedToolError('INVALID_ARGUMENT', `expectedLibraryRevision received ${JSON.stringify(expectedLibraryRevision)}. Fix: pass the revision from list_page_components`);
         const result = pageComponents.save(workspaceId, ownerUserId, {
           expectedLibraryRevision: expectedLibraryRevision as number,
-          input: component,
+          input: args.component,
           source: writeSource(caller, scope, workspaceId),
         });
         const receipt: MichiPageWriteReceipt = {
@@ -920,9 +925,9 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
         if (!Number.isSafeInteger(revision) || (revision as number) < 1) fail('revision must be a positive integer');
         const config = requireRecord(args.config, 'config');
         const componentId = parseString(config.componentId, 'config.componentId')!;
-        const props = config.props === undefined ? {} : requireRecord(config.props, 'config.props');
+        const props = config.props === undefined ? {} : config.props;
         const pinnedVersion = config.pinnedVersion;
-        if (pinnedVersion !== undefined && (!Number.isSafeInteger(pinnedVersion) || (pinnedVersion as number) < 1)) fail('config.pinnedVersion must be a positive integer');
+        if (pinnedVersion !== undefined && (!Number.isSafeInteger(pinnedVersion) || (pinnedVersion as number) < 1)) throw new CodedToolError('INVALID_ARGUMENT', `config.pinnedVersion received ${JSON.stringify(pinnedVersion)}. Fix: pass a positive integer or omit the pin`);
         const database = getDatabase(databaseId, ownerUserId);
         if (!inScope(scope, database.workspaceId)) throw new PageWriteError(404, 'not_found', 'Database not found');
         if (isTaskDb(database) && viewId && (Object.values(TASK_VIEW) as string[]).includes(viewId)) {
@@ -957,6 +962,8 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
       }
     }
   } catch (error) {
+    const code = error instanceof PageWriteError ? error.toolCode : error instanceof CodedToolError ? error.code : undefined;
+    if (code && error instanceof Error) return { ...codedErrorResult(code, error.message), details: { error: error.message } };
     const message = error instanceof Error ? error.message : 'Page tool failed';
     return { content: [{ type: 'text', text: JSON.stringify({ error: message }) }], details: { error: message }, isError: true };
   }

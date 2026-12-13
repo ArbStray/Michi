@@ -51,8 +51,10 @@ const ACP_BUILTIN_TOOL_NAMES = new Set([
  * canonical names, and Read, which it never mapped. The snake_case file and
  * search tools are Antigravity's (agy 1.4.12), whose run_command is its
  * shell tool too; list_directory and file_search are Kiro v3's tool ids for
- * listing a folder and finding a file by name (kiro-cli 3.5, 3.6). use_aws
- * and every other name stay as they are.
+ * listing a folder and finding a file by name (kiro-cli 3.5, 3.6), and
+ * str_replace and remote_web_search its tool ids for editing a file and
+ * searching the web (kiro-cli 3.10). use_aws and every other name stay as
+ * they are.
  */
 const CANONICAL_NAMES = new Map([
     ['fs_read', 'read'],
@@ -78,6 +80,8 @@ const CANONICAL_NAMES = new Map([
     ['grep_search', 'grep'],
     ['list_directory', 'ls'],
     ['file_search', 'glob'],
+    ['str_replace', 'edit'],
+    ['remote_web_search', 'web_search'],
 ]);
 
 /**

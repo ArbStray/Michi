@@ -130,7 +130,7 @@ describe('deleteWorkspace tombstones the workspace and cascades', () => {
     });
     saveContext({
       id: 'c-rogue', workspace_id: 'ws1', name: 'x', file_path: '/x',
-      size: null, auto_inject: 0, source: 'user',
+      size: null, source: 'user',
       created_at: 1, updated_at: 1,
     });
 
@@ -157,7 +157,7 @@ describe('deleteContext tombstones the artifact id', () => {
 
   const insertContext = (id: string, name = 'notes', wsId = 'ws1') => saveContext({
     id, workspace_id: wsId, name, file_path: `.contexts/${name}.md`,
-    size: null, auto_inject: 0, source: 'user', created_at: 1, updated_at: 1,
+    size: null, source: 'user', created_at: 1, updated_at: 1,
   });
 
   test('a deleted id is not written back; a new id under the same name is', () => {

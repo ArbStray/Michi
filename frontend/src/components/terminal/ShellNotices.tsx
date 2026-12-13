@@ -1,3 +1,4 @@
+import { LayoutGroup } from 'motion/react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import AskUserNotice from './AskUserNotice';
 import InterruptedTurnsNotice from './InterruptedTurnsNotice';
@@ -102,11 +103,13 @@ export default function ShellNotices() {
   return (
     <div className="shell-notices-anchor">
       <div ref={stack} className="shell-notices" data-aside={aside || undefined} inert={aside}>
-        <NoticeAnnounceContext.Provider value={announce}>
-          <AskUserNotice />
-          <InterruptedTurnsNotice />
-          <RemoteSignInNotices />
-        </NoticeAnnounceContext.Provider>
+        <LayoutGroup>
+          <NoticeAnnounceContext.Provider value={announce}>
+            <AskUserNotice />
+            <InterruptedTurnsNotice />
+            <RemoteSignInNotices />
+          </NoticeAnnounceContext.Provider>
+        </LayoutGroup>
       </div>
       <div className="sr-only" role="status" aria-live="polite">{message}</div>
     </div>

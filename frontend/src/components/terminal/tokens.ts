@@ -57,12 +57,14 @@ export interface TerminalTokens {
   /**
    * Something is running right now: a streaming turn, a working agent, a
    * running workflow. The palette's own accent, with motion and a spinner
-   * telling it from the current item. Fixed per palette, not the user's
+   * telling it from the current item; where the accent is the ink (White,
+   * Black), a quiet steel blue of its own, so running neither reads as text
+   * nor stands at the ink's full contrast. Fixed per palette, not the user's
    * accent, so a picked accent never makes running read as failed, waiting
    * or done.
    */
   run: string;
-  /** Run fill — the palette's accent fill. */
+  /** Run fill — the palette's accent fill, or the steel's pale fill. */
   runF: string;
 }
 
@@ -93,7 +95,7 @@ export const SLATE: TerminalTokens = {
   run: '#1a4d8f', runF: '#dbeafe',
 };
 
-/** Neutral greys with no warm or cool cast; the accent is the ink. */
+/** Neutral greys with no warm or cool cast; the accent is the ink, and only state carries hue. */
 export const WHITE: TerminalTokens = {
   bg: '#f7f7f7', bgDeep: '#ffffff', surface: '#ffffff', alt: '#f0f0f0', alt2: '#e5e5e5',
   line: '#e2e2e2', lineS: '#bdbdbd', fg: '#171717', mid: '#525252',
@@ -103,7 +105,7 @@ export const WHITE: TerminalTokens = {
   digest: '#207963', digestF: '#e6f3ef',
   mauve: '#6b6b6b', mauveF: '#f0f0f0',
   danger: '#a51105',
-  run: '#171717', runF: '#ececec',
+  run: '#3e5c84', runF: '#e9eef5',
 };
 
 export const MONOKAI: TerminalTokens = {
@@ -143,7 +145,7 @@ export const GRUVBOX: TerminalTokens = {
   run: '#83a598', runF: '#1e2826',
 };
 
-/** Near black with neutral greys; the accent is the ink. */
+/** Near black with neutral greys; the accent is the ink, and only state carries hue. */
 export const BLACK: TerminalTokens = {
   bg: '#0a0a0a', bgDeep: '#000000', surface: '#111111', alt: '#1b1b1b', alt2: '#232323',
   line: '#2b2b2b', lineS: '#3e3e3e', fg: '#e8e8e8', mid: '#c4c4c4',
@@ -153,7 +155,7 @@ export const BLACK: TerminalTokens = {
   digest: '#4ea683', digestF: '#1a2621',
   mauve: '#adadad', mauveF: '#1b1b1b',
   danger: '#f84f33',
-  run: '#e8e8e8', runF: '#262626',
+  run: '#8ea6c6', runF: '#19202a',
 };
 
 export const PALETTES: Record<TerminalPalette, TerminalTokens> = {
@@ -263,6 +265,31 @@ const FLOATING_COLORS: Partial<Record<TerminalPalette, {
     line: '#3d3d3d', hover: '#363636', quote: '#1f1f1f', action: '#e8e8e8',
   },
 };
+
+// A dialog over its scrim (index.css .ui-modal-panel) draws no edge (owner
+// 2026-11-16): the scrim darkens the page and the panel stands apart by its
+// lighter surface, as a black shadow barely shows on a dark page. Black's page
+// is too near black for the scrim to darken, so its dialogs lift their neutral
+// ladder by this many levels per channel (owner 2026-12-08), to where Monokai
+// and Gruvbox stand; tokens.test.ts holds every palette to that.
+const DIALOG_LIFT: Partial<Record<TerminalPalette, number>> = { black: 0x13 };
+
+/** The grounds and lines inside a dialog: the palette's own, lifted where DIALOG_LIFT says. */
+function dialogVarsFor(palette: TerminalPalette): Record<string, string> {
+  const p = PALETTES[palette];
+  const by = DIALOG_LIFT[palette] ?? 0;
+  const lift = (hex: string) => by === 0 ? hex
+    : `#${channels(hex).map((c) => Math.min(255, c + by).toString(16).padStart(2, '0')).join('')}`;
+  return {
+    '--term-dialog-surface': lift(p.surface),
+    '--term-dialog-alt': lift(p.alt),
+    '--term-dialog-alt2': lift(p.alt2),
+    '--term-dialog-line': lift(p.line),
+    '--term-dialog-line-s': lift(p.lineS),
+    '--term-dialog-accent-f': lift(p.accentF),
+    '--term-dialog-mauve-f': lift(p.mauveF),
+  };
+}
 
 /**
  * Error TEXT colour. On the dark palettes danger reads only 3.1–4.3:1 on
@@ -392,6 +419,15 @@ function accentButtonFor(palette: TerminalPalette, accent: string): { bg: string
   };
 }
 
+/** The composer's Stop: fill, ink and hover fill. Running's where the palette's accent is its ink, else the accent button's. */
+function stopButtonFor(palette: TerminalPalette): Record<'--term-stop-btn-bg' | '--term-stop-btn-fg' | '--term-stop-btn-hover', string> {
+  const p = PALETTES[palette];
+  if (p.accent !== p.fg) {
+    return { '--term-stop-btn-bg': 'var(--term-accent-btn-bg)', '--term-stop-btn-fg': 'var(--term-accent-btn-fg)', '--term-stop-btn-hover': 'var(--term-accent-btn-hover)' };
+  }
+  return { '--term-stop-btn-bg': p.run, '--term-stop-btn-fg': 'var(--term-surface)', '--term-stop-btn-hover': 'color-mix(in srgb, var(--term-stop-btn-bg) 88%, var(--term-fg))' };
+}
+
 /**
  * Build a CSS custom-property map for a palette + user overrides.
  * Apply these as `style={cssVarsFor(...)}` on the shell root; all terminal
@@ -409,6 +445,7 @@ export function cssVarsFor(
   const p = PALETTES[palette];
   const isLight = !DARK_PALETTES.has(palette);
   const floating = FLOATING_COLORS[palette] ?? null;
+  const barGround = floating ? channels(floating.bg) : blend(channels(p.surface), channels(p.fg), 0.92);
   const accentButton = accentButtonFor(palette, accent);
   return {
     '--term-bg': p.bg,
@@ -428,6 +465,8 @@ export function cssVarsFor(
     // not change.
     '--term-recede-fill': isLight ? p.alt2 : p.bgDeep,
     '--term-hover-bg': p.alt,
+    // Inside a dialog (index.css .ui-modal-panel); see dialogVarsFor.
+    ...dialogVarsFor(palette),
     '--term-composer-bg': isLight ? 'rgb(254, 254, 254)' : p.bg,
     '--term-composer-bg-focus': isLight ? 'rgba(255, 255, 255, 1)' : p.bgDeep,
     '--term-composer-border': isLight
@@ -485,6 +524,10 @@ export function cssVarsFor(
     '--term-accent-btn-bg': accentButton.bg,
     '--term-accent-btn-fg': accentButton.fg,
     '--term-accent-btn-hover': accentButton.hover,
+    // Stop: the accent button, except where the accent is the ink (White,
+    // Black), where a solid ink square glared beside a running pane; there it
+    // fills with running under the surface's ink (TK-Q16).
+    ...stopButtonFor(palette),
     '--term-accent-f': p.accentF,
     '--term-run': p.run,
     '--term-run-f': p.runF,
@@ -512,15 +555,6 @@ export function cssVarsFor(
     '--term-danger-btn-hover': isLight
       ? 'color-mix(in srgb, var(--term-danger) 88%, var(--term-fg))'
       : 'color-mix(in srgb, var(--term-danger) 14%, var(--term-surface))',
-    // Override Tailwind prose body/heading colors so markdown content inside
-    // the terminal shell uses the palette foreground instead of the default
-    // gray (which is nearly invisible on light palettes like bone/slate).
-    '--tw-prose-body': p.fg,
-    '--tw-prose-headings': p.fg,
-    '--tw-prose-bold': p.fg,
-    '--tw-prose-code': p.fg,
-    // Links are accent words: the picked accent's text form, not the palette default.
-    '--tw-prose-links': 'var(--term-accent-text)',
     // Motion tokens (--t-*) are palette-independent and live only in index.css :root.
     // Floating surfaces stay dark: cool blue-gray on Slate, warm graphite on Bone,
     // neutral graphite on White,
@@ -536,6 +570,10 @@ export function cssVarsFor(
     // A focus mark on the bar: the accent at 3:1 on it. The light palettes'
     // accents are dark hues that vanish on their dark bar, so they take its ink.
     '--sel-bar-focus': floating?.fg ?? liftedAccent(p, accent, [blend(channels(p.surface), channels(p.fg), 0.92)], 3),
+    // The desktop selection composer's tone: a comment's amber (--term-select)
+    // or a branch's mauve, at 3:1 on the bar so its edge reads as its focus.
+    '--sel-bar-comment': liftedAccent(p, p.select, [barGround], 3, floating?.fg ?? p.fg),
+    '--sel-bar-branch': liftedAccent(p, p.mauve, [barGround], 3, floating?.fg ?? p.fg),
     '--sel-bar-shadow': isLight
       ? '0 2px 6px rgba(16, 24, 32, 0.09), 0 12px 26px rgba(16, 24, 32, 0.14)'
       : 'var(--term-float-shadow)',

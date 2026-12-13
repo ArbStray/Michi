@@ -54,7 +54,7 @@ test('a Crew session persists its settings under the crew runtime id', async (t)
     updateNodeResumeBinding('node', { acp_session_id: 'crew-native', runtime_id: 'crew', runtime_engine: 'v2', model_id: 'm1', reasoning: 'low' });
     t.mock.method(AcpClient.prototype, 'start', () => {});
     t.mock.method(AcpClient.prototype, 'initialize', async () => ({}));
-    const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+    const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
     const runtime = new AcpAgentRuntime({ bridge, defaultCwd: directory, host: michiTestHost(), id: 'crew', engine: 'v2' });
     try {
         const client = await runtime.ensureClient(directory);

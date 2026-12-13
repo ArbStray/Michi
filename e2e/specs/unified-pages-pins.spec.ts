@@ -55,6 +55,29 @@ test('pins a note to an element of a running HTML page, and its pin opens the th
   await expect(thread).toBeVisible();
 });
 
+for (const trigger of ['os', 'settings'] as const) {
+  test(`a note pin stays at its anchor when hovered or pressed with ${trigger} reduced motion`, async ({ page }) => {
+    const mock = await installUnifiedPages(page);
+    const saved = mock.pages.pages.get(savedPageIdFor('ctx-card'))!;
+    const anchor = { kind: 'element', selector: '#proto', tag: 'h1', text: 'Workflows card prototype', x: 0.5, y: 0.5 } as const;
+    saved.blocks.push({ id: 'pin', rev: 1, type: 'markdown', text: 'Title note', anchor } as unknown as PageBlock);
+    if (trigger === 'os') await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openCard(page);
+    if (trigger === 'settings') await page.evaluate(() => { document.documentElement.dataset.reduceMotion = 'on'; });
+    const pin = viewer(page).locator('.pv-pin');
+    const transform = () => pin.evaluate(el => {
+      const matrix = new DOMMatrix(getComputedStyle(el).transform);
+      return [matrix.a, matrix.d, matrix.e, matrix.f];
+    });
+    const anchored = await transform();
+    await pin.hover();
+    await expect.poll(transform).toEqual(anchored);
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(transform).toEqual(anchored);
+  });
+}
+
 test('a spot that moved is kept where it is now; one the file lost folds into Spot not found and is pinned again', async ({ page }) => {
   const mock = await installUnifiedPages(page);
   const saved = mock.pages.pages.get(savedPageIdFor('ctx-card'))!;

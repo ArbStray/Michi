@@ -222,6 +222,10 @@ export function carryEqual(a: SentinelCarry | undefined, b: SentinelCarry | unde
   return (a?.pendingRawTail ?? '') === (b?.pendingRawTail ?? '');
 }
 
+type ResolvedItem =
+  | { type: 'tool'; tool: ToolCallState; at: number; order: number }
+  | { type: 'user-input'; requestId: number; interaction?: Extract<AssistantBlock, { kind: 'user-input' }>['interaction']; at: number; order: number };
+
 export function weaveToolCalls(
   smoothText: string,
   rawTextLen: number,
@@ -229,13 +233,12 @@ export function weaveToolCalls(
   remapOffset: (rawOff: number) => number,
   opts: WeaveOptions,
 ): Segment[] {
-  type Resolved = { tool: ToolCallState; at: number; order: number };
-  const resolved: Resolved[] = [];
-  const trailingFinal: Resolved[] = [];
+  const resolved: ResolvedItem[] = [];
+  const trailingFinal: ResolvedItem[] = [];
 
   toolCalls.forEach((t, order) => {
     if (typeof t.textOffset !== 'number' || !Number.isFinite(t.textOffset)) {
-      if (opts.forceFinal) trailingFinal.push({ tool: t, at: smoothText.length, order });
+      if (opts.forceFinal) trailingFinal.push({ type: 'tool', tool: t, at: smoothText.length, order });
       return;
     }
     if (t.textOffset > rawTextLen) return;
@@ -243,44 +246,16 @@ export function weaveToolCalls(
     if (visibleOff > smoothText.length) return;
     const boundary = findNextSafeBoundaryOrNull(smoothText, visibleOff);
     if (boundary !== null) {
-      resolved.push({ tool: t, at: boundary, order });
+      resolved.push({ type: 'tool', tool: t, at: boundary, order });
     } else if (opts.forceFinal) {
-      resolved.push({ tool: t, at: smoothText.length, order });
+      resolved.push({ type: 'tool', tool: t, at: smoothText.length, order });
     }
   });
 
   resolved.sort((a, b) => (a.at - b.at) || (a.order - b.order));
   resolved.push(...trailingFinal);
 
-  const out: Segment[] = [];
-  let cursor = 0;
-  let currentGroup: ToolCallState[] | null = null;
-
-  const flushGroup = () => {
-    if (currentGroup && currentGroup.length > 0) out.push({ kind: 'tool-group', tools: currentGroup });
-    currentGroup = null;
-  };
-  const pushText = (text: string, start: number) => {
-    if (!text) return;
-    // Blank text renders nothing, so it must not end an open tool group.
-    if (currentGroup && !text.trim()) return;
-    flushGroup();
-    const revealTailChars = revealTailCharsForSlice(start, start + text.length, opts.revealFrom);
-    out.push(revealTailChars ? { kind: 'text', text, revealTailChars } : { kind: 'text', text });
-  };
-
-  for (const { tool, at } of resolved) {
-    const clamped = Math.max(cursor, Math.min(at, smoothText.length));
-    if (clamped > cursor) {
-      pushText(smoothText.slice(cursor, clamped), cursor);
-      cursor = clamped;
-    }
-    if (!currentGroup) currentGroup = [];
-    currentGroup.push(tool);
-  }
-  if (cursor < smoothText.length) pushText(smoothText.slice(cursor), cursor);
-  flushGroup();
-  return out;
+  return emitSegments(smoothText, resolved, opts.revealFrom);
 }
 
 export function weaveRunToolBlocks(
@@ -291,9 +266,6 @@ export function weaveRunToolBlocks(
   remapOffset: (rawOff: number) => number,
   opts: WeaveOptions,
 ): Segment[] {
-  type ResolvedItem =
-    | { type: 'tool'; tool: ToolCallState; at: number; order: number }
-    | { type: 'user-input'; requestId: number; interaction?: Extract<AssistantBlock, { kind: 'user-input' }>['interaction']; at: number; order: number };
   const resolved: ResolvedItem[] = [];
   blocks.forEach((block, order) => {
     if (block.kind === 'tool') {
@@ -312,6 +284,10 @@ export function weaveRunToolBlocks(
   });
 
   resolved.sort((a, b) => (a.at - b.at) || (a.order - b.order));
+  return emitSegments(smoothText, resolved, opts.revealFrom);
+}
+
+function emitSegments(smoothText: string, resolved: readonly ResolvedItem[], revealFrom: number | undefined): Segment[] {
   const out: Segment[] = [];
   let cursor = 0;
   let currentGroup: ToolCallState[] | null = null;
@@ -325,7 +301,7 @@ export function weaveRunToolBlocks(
     // Claude adapter puts "\n\n" between API messages even when no text follows.
     if (currentGroup && !text.trim()) return;
     flushGroup();
-    const revealTailChars = revealTailCharsForSlice(start, start + text.length, opts.revealFrom);
+    const revealTailChars = revealTailCharsForSlice(start, start + text.length, revealFrom);
     out.push(revealTailChars ? { kind: 'text', text, revealTailChars } : { kind: 'text', text });
   };
   for (const item of resolved) {

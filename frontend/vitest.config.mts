@@ -1,8 +1,14 @@
+import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { configDefaults, defineConfig, mergeConfig } from 'vitest/config';
 import viteConfig from './vite.config.mts';
 // Behind Codex's network proxy (an Agent Run on Linux), requests to the tests' own loopback servers go direct.
 import '../scripts/loopbackNoProxy.cjs';
+
+// Stops the run with the fix when this checkout's dependencies are another checkout's (a worktree without
+// scripts/worktree-setup.mjs): the tests would otherwise exercise that checkout's packages. Loaded through
+// require because Vite bundles what this file imports, and the module uses Node's own require.
+createRequire(import.meta.url)('../scripts/testGuards.cjs').guardTests();
 
 // Vitest keeps an inherited NODE_ENV, and agent shells here inherit
 // production from the Michi backend: React then loads its production build,

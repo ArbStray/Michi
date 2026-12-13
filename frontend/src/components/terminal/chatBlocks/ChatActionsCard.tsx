@@ -2,8 +2,8 @@ import { useId, useState } from 'react';
 import { BusyLabel } from '../../ui/controls';
 import type { PageBlock } from '../content/page/vendor-blocks/shared/desk-blocks';
 import { CHAT_BLOCK_STRINGS as s } from './chatBlockLocale';
-import { AnswerRow, CantAnswer, CardHead, CardRoot, PickedBox, PickedItem, ReadOnlyList, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
-import { useChatBlockAnswer, type ChatCardHost } from './useChatBlockAnswer';
+import { AnswerRow, CantAnswer, CardHandoff, CardHead, CardRoot, PickedBox, PickedItem, ReadOnlyList, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
+import { useChatBlockAnswer, type ChatCardHost, type ChatBlockAnswer } from './useChatBlockAnswer';
 import { tileStyle } from './cardTiles';
 
 /** An actions block as the display catalog reads it (asRichBlock), with the id Michi gave it. */
@@ -29,8 +29,12 @@ const promptOf = (button: Action): string | undefined => (button.prompt.trim() !
  * has a kicker and no title; its footer holds only Skip. A press stores which
  * button it was and sends its prompt; the card then shows that button.
  */
-export function ChatActionsCard({ actions, host }: { actions: ChatActions; host: ChatCardHost }) {
-  const answer = useChatBlockAnswer({ block: actions, ...host });
+export function ChatActionsCard(props: { actions: ChatActions; host: ChatCardHost }) {
+  const answer = useChatBlockAnswer({ block: props.actions, ...props.host });
+  return <CardHandoff phase={answer.phase} loading={answer.loading}><ActionsContents {...props} answer={answer} /></CardHandoff>;
+}
+
+function ActionsContents({ actions, answer }: Parameters<typeof ChatActionsCard>[0] & { answer: ChatBlockAnswer }) {
   const [pressed, setPressed] = useState<number | null>(null);
   const id = useId();
   const titleId = `${id}-title`;

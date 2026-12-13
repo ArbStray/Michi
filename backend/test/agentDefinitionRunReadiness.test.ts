@@ -3,7 +3,6 @@ import test from 'node:test';
 
 import { RuntimeRunAdapterRegistry } from '../src/agents/runs/runtimeRunAdapterRegistry';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
-import { ClaudeRunAdapter } from '../src/agents/runs/claudeRunAdapter';
 import { KiroRunAdapter } from '../src/agents/runs/kiroRunAdapter';
 import { CodexRunAdapter } from '../src/agents/runs/codexRunAdapter';
 

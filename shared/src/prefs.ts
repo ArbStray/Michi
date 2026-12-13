@@ -19,11 +19,7 @@ export const SERVER_PREF_KEYS = [
   // app (separate localStorage) use the same size.
   'phoneTextSize',
   'sidebarDensity',
-  'sidebarRowStyle',
   'showSidebarTimestamps',
-  'cornerRadius',
-  'codeBlockStyle',
-  'codeWrap',
   'focusDim',
   'defaultPaneWidth',
   'paneWidthMode',
@@ -45,8 +41,6 @@ export const SERVER_PREF_KEYS = [
   // Settings › Experimental: script workflows (shared/src/workflowScript.ts); on only while enableAgentRuns is.
   // Only the UI changes it (backend/src/routes/middleware/uiToken.ts).
   'enableScriptWorkflows',
-  // Settings › Experimental: Artifacts become pages (docs/features/unified-pages.md); the backend advertises unifiedPages 'v1'.
-  'enableUnifiedPages',
   // Whether Michi reads a new revision of a CR waiting on the user's review by itself, only what changed
   // since its last read (backend/src/services/review/read/autoRead.ts). Off turns running reads off too.
   'reviewAutoRead',
@@ -62,12 +56,17 @@ export const SERVER_PREF_KEYS = [
   // of a Claude process (agents/claudeSubagentDefaults.ts).
   'claudeSubagentModel',
   'claudeSubagentEffort',
+  // Settings › Experimental › Claude Code Mode: whether a new Claude chat's process starts in
+  // Claude Code's Code Mode (runtime/src/adapters/claude/claudeCodeMode.ts). Only the UI changes it.
+  'claudeCodeMode',
+  // Composer dictation: 'auto' or one DICTATION_LANGUAGES code (dictation.ts).
+  'dictationLanguage',
 ] as const;
 
 export type ServerPrefKey = (typeof SERVER_PREF_KEYS)[number];
 
 /** Server prefs only the UI may change (backend/src/routes/middleware/uiToken.ts); a write that changes one without it gets 403 ui_token_required. */
-export const UI_ONLY_SERVER_PREFS: readonly ServerPrefKey[] = ['enableScriptWorkflows'];
+export const UI_ONLY_SERVER_PREFS: readonly ServerPrefKey[] = ['enableScriptWorkflows', 'claudeCodeMode'];
 
 /**
  * Which server prefs machines that sync settings share (docs/features/settings-sync.md);
@@ -85,11 +84,7 @@ export const SERVER_PREF_SYNC = {
   composerFontSize: 'shared',
   phoneTextSize: 'shared',
   sidebarDensity: 'shared',
-  sidebarRowStyle: 'shared',
   showSidebarTimestamps: 'shared',
-  cornerRadius: 'shared',
-  codeBlockStyle: 'shared',
-  codeWrap: 'shared',
   focusDim: 'shared',
   defaultPaneWidth: 'local',
   paneWidthMode: 'local',
@@ -105,12 +100,14 @@ export const SERVER_PREF_SYNC = {
   expandFollowUpsOnPhone: 'shared',
   enableAgentRuns: 'local',
   enableScriptWorkflows: 'local',
-  enableUnifiedPages: 'local',
   reviewAutoRead: 'local',
   userInstructions: 'shared',
   claudePromptCacheTtl: 'local',
   claudeSubagentModel: 'local',
   claudeSubagentEffort: 'local',
+  claudeCodeMode: 'local',
+  // The languages you speak go with you, not with a machine.
+  dictationLanguage: 'shared',
 } as const satisfies Record<ServerPrefKey, 'shared' | 'local'>;
 
 export const SHARED_SERVER_PREFS: readonly ServerPrefKey[] = SERVER_PREF_KEYS.filter((key) => SERVER_PREF_SYNC[key] === 'shared');
@@ -213,13 +210,9 @@ export const SERVER_PREF_DEFAULTS = {
   messageFontSize: 16,
   composerFontSize: 14.5,
   phoneTextSize: 's',
-  codeBlockStyle: 'hairline',
-  codeWrap: false,
   paneRules: true,
   sidebarDensity: 'comfortable',
-  sidebarRowStyle: 'square-full',
   showSidebarTimestamps: false,
-  cornerRadius: 4,
   trashTTLDays: 30,
   focusDim: 20,
   notifications: 'all',
@@ -234,12 +227,13 @@ export const SERVER_PREF_DEFAULTS = {
   expandFollowUpsOnPhone: false,
   enableAgentRuns: false,
   enableScriptWorkflows: false,
-  enableUnifiedPages: false,
   reviewAutoRead: false,
   userInstructions: '',
   claudePromptCacheTtl: '1h',
   claudeSubagentModel: '',
   claudeSubagentEffort: '',
+  claudeCodeMode: false,
+  dictationLanguage: 'auto',
 } as const satisfies Record<ServerPrefKey, unknown>;
 
 export const MESSAGE_TEXT_SIZES = [14, 15, 16, 18] as const;

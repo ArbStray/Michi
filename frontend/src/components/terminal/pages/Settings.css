@@ -1,11 +1,12 @@
 .terminal-settings {
+  --settings-busy-dwell: 200ms; /* CSS twin of SPINNER_DELAY_MS */
   flex: 1;
   min-height: 0;
   min-width: 0;
   container-type: inline-size;
   font-family: var(--ui-font);
   color: var(--term-fg);
-  --settings-search-hit-ms: 2400ms; /* = the timer in rail/SettingsMain.tsx that clears data-search-hit */
+  --settings-search-hit-ms: calc(var(--t-slow) * 2 + var(--t-enter)); /* = the timer in rail/SettingsMain.tsx that clears data-search-hit */
 }
 
 .terminal-settings-layout {
@@ -26,82 +27,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.terminal-settings-category,
-.terminal-settings-history-command {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 7px 8px;
-  border: 0;
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-lg);
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.terminal-settings-category {
-  border-left: 2px solid transparent;
-}
-
-.terminal-settings-alert {
-  flex: 0 0 6px;
-  width: 6px;
-  height: 6px;
-  margin-left: auto;
-  border-radius: var(--ui-radius-pill);
-  background: var(--term-danger);
-}
-
-.terminal-settings-category[aria-current='page'] {
-  border-left-color: var(--term-accent);
-  background: var(--term-alt);
-  color: var(--term-accent);
-}
-
-.terminal-settings-category:focus-visible,
-.terminal-settings-history-command:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: -2px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .terminal-settings-category:hover,
-  .terminal-settings-history-command:hover {
-    background: var(--term-alt);
-    color: var(--term-fg);
-  }
-
-  .terminal-settings-category[aria-current='page']:hover {
-    color: var(--term-accent);
-  }
-}
-
-
-.terminal-settings-history {
-  margin-top: 18px;
-  padding-top: 12px;
-  border-top: 1px solid var(--term-line);
-}
-
-.terminal-settings-history h2 {
-  margin: 0 8px 6px;
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-
-.terminal-settings-count {
-  margin-left: auto;
-  color: var(--term-mid);
-  font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
 }
 
 .terminal-settings-content {
@@ -164,7 +89,6 @@
 /* Content that is not a row (a radio list, an action bar) keeps the rows' rhythm. */
 .settings-section__block { margin-top: 12px; }
 .settings-section__status { margin: 12px 0 0; color: var(--term-muted); font-size: var(--fs-md); }
-.settings-section__error { margin: 12px 0 0; color: var(--term-danger-text); font-size: var(--fs-md); }
 /* Rows and blocks under the title; a phone draws it as a card. */
 .settings-section__body { display: contents; }
 
@@ -257,34 +181,27 @@
 
 /* Segmented is the shared primitive (ui/Segmented.css); the stacked drawer sizes it below. */
 
-/* Switches are the shared Switch (index.css .ui-switch), drawn here as everywhere. */
+/* Saving locks the control immediately. Only opacity waits for a slow save. */
+/* Runtime choices share one write lock because their options depend on each other. */
+.terminal-settings .meta-runtime-select:disabled[aria-busy='false'],
+.terminal-settings .meta-runtime-tier .ui-switch:disabled { opacity: 1; }
+.terminal-settings .ui-switch {
+  transition: opacity var(--t-soft) var(--t-ease), background var(--t-soft) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
+}
+.terminal-settings :is(.ui-input, .ui-select) {
+  transition: opacity var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease), box-shadow var(--t-soft) var(--t-ease);
+}
+.terminal-settings :is(.ui-segmented, .settings-radio__option) { transition: opacity var(--t-soft) var(--t-ease); }
+.terminal-settings .settings-radio__option[aria-busy='true'] { opacity: .5; }
+.terminal-settings :is(.ui-switch:not(:disabled), .ui-segmented)[aria-disabled='true'],
+.terminal-settings :is(.ui-select, .ui-input, .settings-radio__option)[aria-busy='true'] {
+  cursor: progress;
+  /* The informational dwell survives either reduce-motion catch-all. */
+  transition-delay: var(--settings-busy-dwell), 0s, 0s !important;
+}
 
-/* Selects are the shared select (index.css select.ui-select). The Model picker
-   (ModelCombobox) is a button drawn the same; a model shown by its ID is set in
-   the code face. */
-.terminal-settings .settings-model-combo__trigger.ui-select {
-  --select-chevron: var(--term-faint);
-  height: 28px;
-  padding: 0 28px 0 10px;
-  border-radius: var(--ui-radius-sm);
-  background-color: transparent;
-  background-image:
-    linear-gradient(45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%),
-    linear-gradient(-45deg, transparent 40%, var(--select-chevron) 40%, var(--select-chevron) 60%, transparent 60%);
-  background-position: right 14px center, right 10px center;
-  background-size: 4px 4px;
-  background-repeat: no-repeat;
-  color: var(--term-fg);
-  font-weight: 500;
-  line-height: 1.2;
-  cursor: pointer;
-}
-.terminal-settings .settings-model-combo__trigger.ui-select:disabled { opacity: 0.5; cursor: not-allowed; }
-@media (hover: hover) and (pointer: fine) {
-  .terminal-settings .settings-model-combo__trigger.ui-select:not(:disabled):hover { background-color: color-mix(in srgb, var(--term-fg) 6%, transparent); }
-}
+/* Selects are the shared select (index.css select.ui-select). */
 .terminal-settings .settings-row__select.ui-select { min-width: min(132px, 100%); }
-.terminal-settings .settings-model-combo__trigger[data-mono] { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
 /* Palette: each one a small window in its own colours, its name under it;
    the current one is ringed in the accent. */
@@ -369,10 +286,8 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.settings-range__toggle.ui-btn[aria-pressed='true'] { border-color: var(--term-fg); background: var(--term-fg); color: var(--term-surface); }
 /* In a row's control slot the slider keeps a fixed width beside the row's name. */
 .settings-range--row { width: 220px; max-width: 100%; }
-.settings-range--row:has(.settings-range__toggle) { width: 300px; }
 
 /* Appearance › Advanced: under its group label, one row says what it holds
    and opens it in place; its chevron turns down while it is open. */
@@ -410,6 +325,11 @@
 .settings-account__email { color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; overflow-wrap: anywhere; }
 
 /* Shortcuts: one section per group, a row per binding. */
+.settings-dictation-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.settings-dictation-controls :is(button, .ui-segmented__option) { min-height: 24px; min-width: 24px; }
+@media (pointer: coarse) {
+  .settings-dictation-controls :is(button, .ui-segmented__option) { min-height: 40px; min-width: 40px; }
+}
 .settings-shortcut-row__keys { display: flex; justify-content: flex-end; gap: 4px; }
 .settings-shortcut-row__keys kbd {
   padding: 2px 6px;
@@ -488,14 +408,10 @@
   padding: 0 var(--settings-inset);
 }
 .terminal-settings[data-cards] .settings-backup { margin-top: 0; padding-top: 0; border-top: 0; }
-.terminal-settings[data-cards] .settings-backup__intro p { margin: 0; font-size: var(--fs-lg); }
-.terminal-settings[data-cards] .settings-backup__intro p + p { margin-top: 6px; }
-.terminal-settings[data-cards] .settings-backup__card { padding: 14px var(--settings-inset); }
-.terminal-settings[data-cards] .settings-backup__card > p { margin: 12px 0 0; }
-.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):first-child,
-.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):last-child { margin-bottom: 12px; }
+.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-choice-rows, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):first-child,
+.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-choice-rows, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):last-child { margin-bottom: 12px; }
 .terminal-settings[data-cards] .settings-section__body > .settings-section__block:first-child,
-.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):first-child { margin-top: 12px; }
+.terminal-settings[data-cards] .settings-section__body > :not(.settings-row, .settings-choice-rows, .settings-shortcut-row, .appearance-advanced, .appearance-advanced__rows):first-child { margin-top: 12px; }
 .terminal-settings[data-cards] .settings-row { grid-template-columns: minmax(0, 1fr) auto; }
 .terminal-settings[data-cards] .settings-row__control { justify-content: flex-end; }
 
@@ -542,13 +458,17 @@
 .terminal-settings [data-search-hit] {
   outline: 2px solid transparent;
   outline-offset: 4px;
-  animation: settings-search-hit var(--settings-search-hit-ms) ease-out;
+  animation: settings-search-hit var(--settings-search-hit-ms) var(--t-ease);
 }
 @keyframes settings-search-hit {
-  0%, 55% { outline-color: var(--term-accent); }
+  0%, 30% { outline-color: var(--term-accent); }
   100% { outline-color: transparent; }
 }
 :root[data-reduce-motion='on'] .terminal-settings [data-search-hit] { animation: none; outline-color: var(--term-accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-settings [data-search-hit] { animation: none; outline-color: var(--term-accent); }
+}
 
 /* ── Phone ────────────────────────────────────────────────────────
    A drawer that fills a phone screen (data-stacked, set by the shell with its
@@ -681,8 +601,7 @@
 .terminal-settings--drawer[data-stacked] .settings-row__desc { font-size: var(--fs-sm); }
 .terminal-settings--drawer[data-stacked] .settings-row__select.ui-select { max-width: 52vw; }
 /* Selects at finger size. */
-.terminal-settings--drawer[data-stacked] select.ui-select,
-.terminal-settings--drawer[data-stacked] .settings-model-combo__trigger.ui-select { height: auto; min-height: 40px; }
+.terminal-settings--drawer[data-stacked] select.ui-select { height: auto; min-height: 40px; }
 .terminal-settings--drawer[data-stacked] .settings-section__aside { font-size: var(--fs-sm); }
 /* A select, or a value with its link, takes the full width under the text:
    beside the name, on a phone, it squeezes the name to a few letters a line. */
@@ -691,10 +610,18 @@
 }
 .terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control:has(> select) { justify-content: stretch; }
 .terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control:has(> .settings-row__state) { flex-wrap: wrap; justify-content: flex-start; }
+/* A row with a description and a state: the state takes its own line under
+   them and the control keeps its place, so the description has the row's
+   width less the control, not what a nowrap state leaves it. */
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__text > .settings-row__desc:not(:empty)):has(> .settings-row__control > .settings-row__status) > .settings-row__control { display: contents; }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__text > .settings-row__desc:not(:empty)) > .settings-row__control > .settings-row__status { grid-column: 1 / -1; grid-row: 2; white-space: normal; }
 .terminal-settings--drawer[data-stacked] .settings-row > .settings-row__control > .settings-row__select.ui-select {
   width: 100%;
   max-width: 100%;
 }
+/* The New chats chip goes under the name too, at finger size. */
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control > .delegation-target) { grid-template-columns: minmax(0, 1fr); }
+.terminal-settings--drawer[data-stacked] .settings-row__control > button.delegation-target { height: 40px; }
 .terminal-settings--drawer[data-stacked] .remote-machine__name { font-size: var(--fs-md); font-weight: 400; }
 /* A link in a row's control slot (Open) reads at the row's size. */
 .terminal-settings--drawer[data-stacked] .settings-row__control > .settings-row__link { font-size: var(--fs-md); }
@@ -709,9 +636,9 @@
 .terminal-settings--drawer[data-stacked] .settings-hues { gap: 10px; }
 .terminal-settings--drawer[data-stacked] .settings-hue { width: 32px; height: 32px; }
 /* Fields, choices and sliders take the full width under the row's name, at finger size. */
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control { justify-content: stretch; }
-.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], .settings-model-combo, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control > :not(.settings-row__status) { width: 100%; max-width: 100%; min-width: 0; }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) { grid-template-columns: minmax(0, 1fr); }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control { justify-content: stretch; }
+.terminal-settings--drawer[data-stacked] .settings-row:has(> .settings-row__control :is(select, [role='combobox'], textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number']), .ui-segmented, .settings-range)) > .settings-row__control > :not(.settings-row__status) { width: 100%; max-width: 100%; min-width: 0; }
 /* Text fields at 16px, which iOS does not zoom; not radios, checkboxes or sliders. */
 .terminal-settings--drawer[data-stacked] :is(select, textarea, input:not([type]), input:is([type='text'], [type='search'], [type='url'], [type='email'], [type='tel'], [type='password'], [type='number'])) { min-height: 40px; font-size: max(16px, var(--fs-2xl)); }
 .terminal-settings--drawer[data-stacked] .settings-row .ui-btn { min-height: 40px; }
@@ -863,6 +790,8 @@
   background: var(--term-surface);
   box-shadow: var(--term-overlay-cast);
 }
+.settings-window__aside:has(> .settings-toc[data-late]:only-child) { animation: settings-aside-in var(--t-soft) var(--t-ease); }
+@keyframes settings-aside-in { from { opacity: 0; } }
 .settings-window__aside:empty { display: none; }
 
 /* On this page (SettingsToc): a long page's groups, the one in view marked as
@@ -910,10 +839,10 @@
 @media (hover: hover) {
   .terminal-settings--window .settings-row:not([data-disabled]):has(> .settings-row__control):hover::before { background: var(--term-hover-bg, var(--term-alt)); }
 }
-.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled { position: static; display: inline-flex; align-items: flex-start; }
-.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled .ui-switch__knob { position: relative; }
-.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)) > .settings-row__control .ui-switch:enabled::after { inset: 0; }
-.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body)):has(> .settings-row__control .ui-switch:enabled) :is(a, button, input, select, textarea, label):not(.ui-switch) { position: relative; z-index: 1; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body > :not(.settings-note-motion:empty))) > .settings-row__control .ui-switch:enabled { position: static; display: inline-flex; align-items: flex-start; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body > :not(.settings-note-motion:empty))) > .settings-row__control .ui-switch:enabled .ui-switch__knob { position: relative; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body > :not(.settings-note-motion:empty))) > .settings-row__control .ui-switch:enabled::after { inset: 0; }
+.terminal-settings--window .settings-row:not([data-disabled], :has(> .settings-row__body > :not(.settings-note-motion:empty))):has(> .settings-row__control .ui-switch:enabled) :is(a, button, input, select, textarea, label):not(.ui-switch) { position: relative; z-index: 1; }
 
 /* Rows: under each group's heading its settings are rows divided by hairlines,
    the name and what it does on the left and the control on the right, with
@@ -925,7 +854,6 @@
   background: transparent;
   padding-inline: 4px;
 }
-.terminal-settings--window[data-cards] .settings-backup__card { padding-block: 2px 0; }
 .terminal-settings--window[data-cards] .settings-section__head { margin-bottom: 2px; }
 /* Something between rows (a radio list, a note) is divided from the row after it as rows are. */
 .terminal-settings--window[data-cards] .settings-section__body > :not(.settings-row) + .settings-row { border-top: 1px solid var(--term-line); }
@@ -958,7 +886,6 @@
 .settings-window__name { grid-column: 1; font-size: var(--fs-lg); font-weight: 500; }
 .settings-window__desc { grid-column: 1; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 .settings-window__chevron { grid-column: 2; grid-row: 1 / span 3; align-self: center; color: var(--term-faint); }
-.settings-window__tip { margin: 6px 4px 0; color: var(--term-muted); font-size: var(--fs-md); }
 
 /* Appearance: its live preview beside the window when the screen has room,
    under its settings when not. 240px = SETTINGS_PREVIEW_WIDTH: beside a centred window from 1424px wide. */
@@ -1021,7 +948,6 @@
 }
 /* The preview's Send wears the real one's recipe (index.css .ui-btn--primary), so a picked accent shows the ink it gets. */
 .appearance-preview__send { display: grid; place-items: center; width: 22px; height: 22px; background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
-.appearance-preview__note { margin: 8px 4px 0; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
 
 /* Focus lands on the section's heading when it opens; it is not a control. */
 .terminal-settings-heading:focus { outline: none; }
@@ -1052,34 +978,7 @@
 .settings-profile__counts { color: var(--term-muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .settings-profile__note { padding: 1px 6px; border-radius: var(--ui-radius-sm); background: var(--term-alt); color: var(--term-mid); font-size: var(--fs-sm); }
 
-/* ── Runtime & model (ModelPane.tsx) ──────────────────────────────
-   Model: a trigger shaped like the rows' selects that opens the catalog,
-   with its filter inside the list (ModelCombobox.tsx). */
-.settings-model-combo__trigger.ui-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 160px;
-  text-align: left;
-  cursor: pointer;
-}
-.settings-model-combo__trigger.ui-select:disabled { opacity: 0.5; cursor: not-allowed; }
-.settings-model-combo__trigger[aria-busy='true'] { cursor: progress; }
-.settings-model-combo__trigger[aria-expanded='true'] { border-color: color-mix(in srgb, var(--term-accent) 70%, var(--term-line)); }
-/* Touch screens draw native selects at 16px (index.css); the model picker beside them matches. */
-@media (hover: none) and (pointer: coarse) {
-  .settings-model-combo__trigger.ui-select { font-size: 16px; }
-}
-.settings-model-combo__value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-model-combo__popover { display: flex; flex-direction: column; }
-.settings-model-combo__body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
-.settings-model-combo__list { flex: 0 1 auto; max-height: 300px; }
-.settings-model-combo__list:focus { outline: none; }
-.settings-model-combo__copy { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
-.settings-model-combo__label,
-.settings-model-combo__detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-model-combo__detail { color: var(--term-muted); font-size: var(--m-captionSize); font-weight: 400; }
-
+/* ── Runtime & model (ModelPane.tsx) ────────────────────────────── */
 /* API key: whether one is saved, in the same box as the buttons beside it
    (.ui-btn's font, line height, padding, border and radius). */
 .settings-key-status {
@@ -1120,6 +1019,9 @@ a.settings-row__link { text-decoration: none; }
 .settings-row__reason { margin-top: 2px; color: var(--term-muted); font-size: var(--fs-sm); }
 .settings-row__status { color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; }
 .settings-row__status--warn { color: var(--term-waiting-text); }
+.settings-row :is(.settings-row__label, .settings-row__desc, .settings-row__status) { transition: color var(--t-soft) var(--t-ease); }
+.settings-row > .settings-row__control { transition: opacity var(--t-soft) var(--t-ease); }
+.terminal-settings[data-instant-input] :is(.settings-row__label, .settings-row__desc, .settings-row__status, .settings-row__control, .delegation-chip, .delegation-chip__runtime, .delegation-chip svg) { transition-duration: 0s; }
 .settings-row[data-disabled] :is(.settings-row__label, .settings-row__desc, .settings-row__status) { color: var(--term-faint); }
 .settings-row[data-disabled] > .settings-row__control { opacity: 0.5; }
 .settings-nav-row { position: relative; min-height: 40px; }
@@ -1148,16 +1050,10 @@ a.settings-row__link { text-decoration: none; }
 .terminal-settings :is(pre, code, textarea) { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
 
 .model-pane .settings-row__select.ui-select { width: 180px; }
-.terminal-settings--drawer[data-stacked] .model-pane .settings-model-combo__trigger.ui-select { width: 100%; max-width: 100%; }
 .terminal-settings--drawer[data-stacked] .model-pane .settings-key-editor > .ui-input { flex: 1 0 100%; }
 .terminal-settings--drawer[data-stacked] .model-pane .settings-key-editor > .ui-btn { flex: 1 1 0; }
 .appearance-pane .settings-range--row { display: grid; width: 276px; grid-template-columns: minmax(0, 1fr) 50px 64px; }
 .appearance-full-width { display: flex; align-items: center; gap: 4px; }
-.appearance-row-thumb { display: grid; gap: 4px; width: 60px; padding: 6px 0; background: var(--term-alt); }
-.appearance-row-thumb i { height: 8px; background: var(--term-line); }
-.appearance-row-thumb[data-style$='inset'] i { margin-inline: 6px; }
-.appearance-row-thumb[data-style='rounded-inset'] i { border-radius: var(--ui-radius-sm); }
-.appearance-row-thumb[data-style='classic'] i { border-left: 2px solid var(--term-accent); }
 .terminal-settings--drawer[data-stacked] .settings-hues { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .settings-backup .settings-backup__preview { padding: 0; margin: 0; border: 0; }
 
@@ -1165,3 +1061,15 @@ a.settings-row__link { text-decoration: none; }
 .settings-titlebar .settings-window__close { position: static; flex: none; margin-top: 4px; width: 28px; height: 28px; }
 .settings-titlebar:has(.settings-window__close) h1 { flex: 1; }
 .terminal-settings--window :is(.settings-window__count, .settings-history__detail > h1) { padding-right: 36px; }
+
+.settings-wait { display: block; min-height: 1lh; }
+.settings-note-motion { position: relative; }
+.settings-note-motion:empty, .settings-row__body:empty, .settings-row__body:has(> .settings-note-motion):not(:has(> :not(.settings-note-motion:empty))) { display: none; }
+.settings-note-flash { position: absolute; inset: 0; background: var(--term-danger); pointer-events: none; }
+.settings-status-swap { display: inline-block; vertical-align: middle; white-space: nowrap; }
+.settings-row__desc:empty, .settings-row__reason:empty { display: none; }
+
+.settings-section__body > :is(.settings-row, .settings-choice-rows) + .settings-choice-rows .settings-row:first-child,
+.settings-section__body > .settings-choice-rows + .settings-row { border-top: 1px solid var(--term-line); }
+.settings-phone__row { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+.settings-phone__row:active { transition: none; }

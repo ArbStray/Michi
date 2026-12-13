@@ -11,6 +11,7 @@ import {
 import type { NormalizedEvent } from '../../contract/events';
 import { claudeTaskUsage } from '../../core/workflows/claudeWorkflowFold';
 import type { ClaudeEnvelope } from './claudeEnvelopeParser';
+import { claudeFileChange, singleToolOutput } from './claudeFileChange';
 
 /**
  * In-session Claude subagents (the `Agent` tool, formerly `Task`).
@@ -39,7 +40,7 @@ export const CLAUDE_SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 /** Parent tools whose forwarded frames belong to an agent: the spawners, and SendMessage, which resumes one. */
 const AGENT_PARENT_TOOLS = new Set([...CLAUDE_SUBAGENT_TOOLS, 'SendMessage']);
 
-/** Parent tool names remembered, so frames under a plain tool are told apart. */
+/** Tool names remembered for forwarded frames and structured tool results. */
 const TOOL_NAME_LIMIT = 512;
 
 interface Entry extends SubagentInfo {
@@ -104,6 +105,7 @@ export function toolActivityDetail(input: Record<string, unknown>): string | und
 }
 
 export interface ClaudeSubagentTracker {
+  toolNameForId(id: string): string | undefined;
   /** A parent-level tool_use block. Returns true when it spawned a subagent. */
   onParentToolUse(id: string, name: string, input: Record<string, unknown>): boolean;
   /** A parent-level tool_result block (user envelope). */
@@ -152,7 +154,7 @@ export function createClaudeSubagentTracker(
   const entries = new Map<string, Entry>();
   const taskToTool = new Map<string, string>();
   const ignoredTasks = new Set<string>();
-  /** Parent tool_use id → tool name, oldest first, bounded by TOOL_NAME_LIMIT. */
+  /** Tool use id → tool name, oldest first, bounded by TOOL_NAME_LIMIT. */
   const toolNames = new Map<string, string>();
   // A new translator is inside its first turn; only a `result` closes it.
   let inTurn = true;
@@ -322,13 +324,17 @@ export function createClaudeSubagentTracker(
     return toolUseId ? entries.get(toolUseId) : undefined;
   }
 
+  function rememberToolName(id: string, name: string): void {
+    if (!id || !name) return;
+    toolNames.delete(id);
+    toolNames.set(id, name);
+    if (toolNames.size > TOOL_NAME_LIMIT) toolNames.delete(toolNames.keys().next().value as string);
+  }
+
   const tracker: ClaudeSubagentTracker = {
+    toolNameForId: id => toolNames.get(id),
     onParentToolUse(id, name, input) {
-      if (id && name) {
-        toolNames.delete(id);
-        toolNames.set(id, name);
-        if (toolNames.size > TOOL_NAME_LIMIT) toolNames.delete(toolNames.keys().next().value as string);
-      }
+      rememberToolName(id, name);
       if (!id || !CLAUDE_SUBAGENT_TOOLS.has(name)) return false;
       const subagentType = str(input['subagent_type']);
       const description = str(input['description']);
@@ -385,6 +391,7 @@ export function createClaudeSubagentTracker(
         // The first child user message is the delegated prompt.
         if (!entry.prompt && typeof content === 'string') seed(entry, { prompt: clampSubagentText(content, SUBAGENT_LIMITS.prompt) });
         if (!Array.isArray(content)) return;
+        const structured = singleToolOutput(env, content);
         for (const raw of content) {
           const b = record(raw);
           if (!b) continue;
@@ -400,6 +407,10 @@ export function createClaudeSubagentTracker(
               status: b['is_error'] === true ? 'failed' : 'completed',
               ...(output ? { output } : {}),
             });
+            if (inTurn) {
+              const change = claudeFileChange(toolNames.get(toolCallId), b, structured);
+              if (change) emit(change);
+            }
           }
         }
         return;
@@ -410,10 +421,12 @@ export function createClaudeSubagentTracker(
         if (!b) continue;
         if (b['type'] === 'tool_use') {
           const name = str(b['name']) ?? 'tool';
+          const toolCallId = str(b['id']);
+          if (toolCallId) rememberToolName(toolCallId, name);
           const input = record(b['input']) ?? {};
           const detail = toolActivityDetail(input);
           activity(entry, {
-            ...(str(b['id']) ? { toolCallId: str(b['id']) } : {}),
+            ...(toolCallId ? { toolCallId } : {}),
             title: toolActivityTitle(name, input),
             status: 'in_progress',
             toolKind: name,

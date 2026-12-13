@@ -1,7 +1,12 @@
 import { encodeNodeMentionToken } from './nodeMentionTokens';
 import { encodePageMentionToken } from './pageMentionTokens';
 
-/** An artifact by its @name, a chat node, or a page (unified pages, docs/features/unified-pages.md). */
+/**
+ * A chat node or a page (unified pages, docs/features/unified-pages.md); an
+ * Artifact is mentioned as its page. `context`, an Artifact by its @name, is
+ * only read: drafts and messages saved before keep it, and it goes as
+ * `@name` text, which a send turns into the page token (typedArtifactMentions.ts).
+ */
 export type MentionKind = 'context' | 'node' | 'page';
 
 export interface MentionRecord {
@@ -18,7 +23,7 @@ export interface MentionRecord {
 
 /**
  * Convert a draft `(value, mentions)` into the wire string sent to the agent.
- * Context mentions are kept as `@<name>` (already in the value), node mentions
+ * Legacy context mentions are kept as `@<name>` (already in the value), node mentions
  * are rewritten to `@node:<encoded-id>` and page mentions to `@page:<encoded-id>`.
  * MentionRecord.refId stays unchanged.
  *

@@ -1,4 +1,4 @@
-import { CHAT_STREAM_EVENTS, isTurnMetadataToolTitle, type ChatStreamEvent } from 'michi-shared';
+import { CHAT_STREAM_EVENTS, clearedOutputMarker, isTurnMetadataToolTitle, type ChatStreamEvent } from 'michi-shared';
 import { omitInlineImagesInText } from 'michi-runtime/internal/contract/toolPayload';
 
 /**
@@ -100,23 +100,41 @@ function wrappedOutputParsed(inputJson: unknown): boolean {
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
-/** The first and last ~1 KB of a long output around `… [N chars omitted] …`, cut at a nearby newline when there is one. */
-export function headTailOutput(output: string): string {
+/** Number of UTF-16 units at this end that fit the retention byte budget. */
+function retainedUnits(edge: string, fromTail: boolean): number {
+  if (Buffer.byteLength(edge) <= 1024) return edge.length;
+  const characters = Array.from(edge);
+  if (fromTail) characters.reverse();
+  let bytes = 0;
+  let units = 0;
+  for (const character of characters) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > 1024) break;
+    units += character.length;
+  }
+  return units;
+}
+
+/** Keep both ends around a marker line. Retention measures the ends and the removed middle in UTF-8 bytes. */
+export function headTailOutput(output: string, purpose: 'transport' | 'retention' = 'transport'): string {
   if (output.length <= TOOL_OUTPUT_TRANSPORT_LIMIT) return output;
-  let headEnd = HEAD_CHARS;
-  const headBreak = output.lastIndexOf('\n', HEAD_CHARS);
+  let headEnd = purpose === 'retention' ? retainedUnits(output.slice(0, HEAD_CHARS), false) : HEAD_CHARS;
+  const headBreak = output.lastIndexOf('\n', headEnd);
   // The marker line starts and ends with a newline, which stands in for the one at each cut.
-  if (headBreak >= HEAD_CHARS - NEWLINE_SLACK) headEnd = headBreak;
-  let tailStart = output.length - TAIL_CHARS;
+  if (headBreak >= 0 && headBreak >= headEnd - NEWLINE_SLACK) headEnd = headBreak;
+  let tailStart = output.length - (purpose === 'retention' ? retainedUnits(output.slice(-TAIL_CHARS), true) : TAIL_CHARS);
   const tailBreak = output.indexOf('\n', tailStart);
   if (tailBreak !== -1 && tailBreak < tailStart + NEWLINE_SLACK) tailStart = tailBreak + 1;
   if (isHighSurrogate(output.charCodeAt(headEnd - 1))) headEnd--;
   if (isLowSurrogate(output.charCodeAt(tailStart))) tailStart++;
-  return `${output.slice(0, headEnd)}\n… [${tailStart - headEnd} chars omitted] …\n${output.slice(tailStart)}`;
+  const marker = purpose === 'retention'
+    ? clearedOutputMarker(Buffer.byteLength(output.slice(headEnd, tailStart)))
+    : `… [${tailStart - headEnd} chars omitted] …`;
+  return `${output.slice(0, headEnd)}\n${marker}\n${output.slice(tailStart)}`;
 }
 
 /** Whether a call stored or streamed under `titles`, with this input, keeps its whole output. */
-function passesWhole(titles: readonly unknown[], inputJson: unknown): boolean {
+export function keepsParsedToolOutput(titles: readonly unknown[], inputJson: unknown): boolean {
   if (titles.some(isParsedOutputTool)) return true;
   return titles.some((title) => titleNames(title, WRAPPER_TOOLS)) && wrappedOutputParsed(inputJson);
 }
@@ -124,7 +142,7 @@ function passesWhole(titles: readonly unknown[], inputJson: unknown): boolean {
 /** One tool output as the wire carries it; `titles` are the names it was stored or streamed under. */
 export function projectToolOutput(output: string, titles: readonly unknown[], inputJson?: unknown): string {
   const withoutImages = omitInlineImagesInText(output);
-  if (withoutImages.length <= TOOL_OUTPUT_TRANSPORT_LIMIT || passesWhole(titles, inputJson)) return withoutImages;
+  if (withoutImages.length <= TOOL_OUTPUT_TRANSPORT_LIMIT || keepsParsedToolOutput(titles, inputJson)) return withoutImages;
   return headTailOutput(withoutImages);
 }
 
@@ -326,7 +344,7 @@ export function deferToolCallBody(call: unknown): unknown {
   const status = typeof c.status === 'string' ? c.status : '';
   if (!status || LEAN_RUNNING.has(status) || LEAN_FAILED.has(status)) return call;
   const titles = [c.title, c.toolName];
-  if (passesWhole(titles, c.inputJson)
+  if (keepsParsedToolOutput(titles, c.inputJson)
     || isParsedInputTool(undefined, c.kind) || titles.some((title) => isParsedInputTool(title))
     || titles.some((title) => titleNames(title, WRAPPER_TOOLS))) return call;
   const title = typeof c.title === 'string' ? c.title : '';

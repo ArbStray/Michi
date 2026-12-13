@@ -151,7 +151,7 @@ function ComponentLibrarySession({ workspaceId, connectionId, onClose, onSaved, 
         {requiresVersionReview && <p role="alert" className="page-component-notice">The active version changed in another window. Review the version list before inserting.</p>}
         {selected && <ComponentSourceAttribution source={versionSource} onOpenSource={onOpenSource} />}
         <label>Component code<textarea spellCheck={false} value={draft.code} onChange={event => { draftDirty.current = true; setDraft({ ...draft, code: event.target.value }); }} rows={12} /></label>
-        <div className="page-component-actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : selected ? 'Save new version' : 'Save component'}</Button>
+        <div className="page-component-actions"><Button busy={busy} busyLabel="Saving…" variant="primary" size="sm" onClick={() => void save()}>{selected ? 'Save new version' : 'Save component'}</Button>
           {selected && <Button size="sm" disabled={busy || !selected.enabled || !onInsert || requiresVersionReview} onClick={() => {
             if (!onInsert || !mounted.current) return;
             const version = selectedVersion ?? selected.activeVersion;

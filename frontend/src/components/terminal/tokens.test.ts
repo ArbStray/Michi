@@ -193,10 +193,18 @@ describe.each(Object.entries(PALETTES))('%s palette readability', (name, p) => {
     }
   });
 
-  it('runs in the palette’s own accent, readable as text', () => {
-    // Running takes the accent; motion and a spinner tell it from the current item,
-    // and the accent test above keeps it apart from waiting, done and failed.
-    expect(p.run).toBe(p.accent);
+  it('runs in the palette’s own accent, or in a hue of its own where the accent is the ink', () => {
+    if (p.accent === p.fg) {
+      // White and Black: ink-coloured running read as body text at the ink's
+      // full contrast, so running takes a hue apart from the text and the other states.
+      for (const [state, hue] of Object.entries({ text: p.fg, tools: p.mauve, waiting: p.select, done: p.digest, failed: p.danger })) {
+        expect(apartForEveryone(p.run, hue), `running vs ${state}`).toBeGreaterThanOrEqual(8);
+      }
+    } else {
+      // Motion and a spinner tell it from the current item, and the accent test
+      // above keeps it apart from waiting, done and failed.
+      expect(p.run).toBe(p.accent);
+    }
     // Running labels sit on the page and on cards; on alt it marks dots and bars.
     expect(contrastRatio(p.run, p.bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(p.run, p.surface)).toBeGreaterThanOrEqual(4.5);
@@ -309,6 +317,20 @@ describe('the primary button', () => {
     });
   });
 
+  it.each(Object.entries(PALETTES))('fills %s’s Stop with running where the accent is the ink, else with the accent button', (name, p) => {
+    const vars = cssVarsFor(name as keyof typeof PALETTES, '#ff2d95');
+    const stop = [vars['--term-stop-btn-bg'], vars['--term-stop-btn-fg'], vars['--term-stop-btn-hover']];
+    if (p.accent !== p.fg) {
+      expect(stop).toEqual(['var(--term-accent-btn-bg)', 'var(--term-accent-btn-fg)', 'var(--term-accent-btn-hover)']);
+      return;
+    }
+    // A picked accent leaves it alone: running is the palette's, not the accent's.
+    expect(stop).toEqual([p.run, 'var(--term-surface)', 'color-mix(in srgb, var(--term-stop-btn-bg) 88%, var(--term-fg))']);
+    const hovered = blend(p.run, p.fg, 0.88);
+    expect(contrastRatio(p.surface, p.run)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(p.surface, hovered)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('keeps a picked hue: the ink changes before the fill does, and the fill steps only as far as 4.5:1 needs', () => {
     for (const [palette, accent] of pairs) {
       const p = PALETTES[palette];
@@ -385,6 +407,9 @@ describe('raised selection surfaces', () => {
     }
     expect(contrastRatio(resolveColor(vars['--sel-bar-action-fg']), resolveColor(vars['--sel-bar-action-bg']))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolveColor(vars['--sel-bar-focus']), background)).toBeGreaterThanOrEqual(3);
+    for (const key of ['--sel-bar-comment', '--sel-bar-branch']) {
+      expect(contrastRatio(resolveColor(vars[key]), background)).toBeGreaterThanOrEqual(3);
+    }
     if (DARK_PALETTES.has(name as keyof typeof PALETTES)) {
       expect(relativeLuminance(background)).toBeGreaterThan(relativeLuminance(p.surface) + 0.015);
       expect(relativeLuminance(background)).toBeLessThan(0.1);
@@ -448,5 +473,36 @@ describe('chart series', () => {
     const violet = series(cssVarsFor('bone', '#6d4aa8'));
     expect(violet[2]).toMatch(/^color-mix\(in srgb, #6d4aa8 \d+%, #/);
     expect(violet.filter((hue) => hue.startsWith('#'))).toHaveLength(4);
+  });
+});
+
+describe('dialogs over their scrim', () => {
+  // index.css: the dialog's glass is 88% surface (--term-overlay-solid-alpha) over
+  // the page under --term-scrim, black 42% on dark palettes and the ink at 20% on light ones.
+  const dimmed = (name: keyof typeof PALETTES) => {
+    const p = PALETTES[name];
+    return DARK_PALETTES.has(name) ? mixSrgb('#000000', p.bg, 0.42) : mixSrgb(p.fg, p.bg, 0.2);
+  };
+
+  it.each(Object.entries(PALETTES))('sets a %s dialog apart from the dimmed page by its surface, with no drawn edge', (name, p) => {
+    const vars = cssVarsFor(name as keyof typeof PALETTES, p.accent);
+    const page = dimmed(name as keyof typeof PALETTES);
+    // 1.2:1 is where Monokai and Gruvbox stand (1.24); Black's own surface gave 1.05.
+    expect(contrastRatio(mixSrgb(vars['--term-dialog-surface'], page, 0.88), page)).toBeGreaterThanOrEqual(1.2);
+  });
+
+  it.each(Object.entries(PALETTES))('keeps a %s dialog\'s text readable and its fills and lines as distinct as on the page', (name, p) => {
+    const vars = cssVarsFor(name as keyof typeof PALETTES, p.accent);
+    const surface = vars['--term-dialog-surface'];
+    for (const ground of [surface, vars['--term-dialog-alt']]) {
+      expect(contrastRatio(p.fg, ground)).toBeGreaterThanOrEqual(7);
+      expect(contrastRatio(p.mid, ground)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.muted, ground)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(p.faint, ground)).toBeGreaterThanOrEqual(3);
+    }
+    const own = { alt: p.alt, alt2: p.alt2, line: p.line, 'line-s': p.lineS, 'accent-f': p.accentF, 'mauve-f': p.mauveF };
+    for (const [key, color] of Object.entries(own)) {
+      expect(contrastRatio(vars[`--term-dialog-${key}`], surface)).toBeGreaterThanOrEqual(contrastRatio(color, p.surface) - 0.01);
+    }
   });
 });

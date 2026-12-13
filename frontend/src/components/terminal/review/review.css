@@ -358,6 +358,9 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 .review-file-head__dir { color: var(--term-muted); }
 .review-diff { padding: 8px 0 24px; }
+/* The previous file, held while the next one's diff is fetched (ST-14). Past SPINNER_DELAY_MS it is busy
+   and its diff dims (ST-13's pending look), in one frame: j, k and v drive it (MO-03). */
+.review-hold[aria-busy='true'] .review-diff { opacity: 0.55; }
 .review-diff__fold {
   padding: 2px 14px;
   background: var(--term-alt);

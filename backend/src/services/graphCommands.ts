@@ -19,9 +19,9 @@ import {
   type TreeRow,
   type WorkspaceRow,
 } from './dbRepository';
-import type { EnsureDurableGraphNodeInput, TreeRowChange } from './graphCommandTypes';
+import type { ConversationOrigin, EnsureDurableGraphNodeInput, TreeRowChange } from './graphCommandTypes';
 
-export type { EnsureDurableGraphNodeInput };
+export type { ConversationOrigin, EnsureDurableGraphNodeInput };
 
 export interface EnsureDurableGraphNodeResult {
   workspace: WorkspaceRow;
@@ -117,11 +117,13 @@ export function recordEnsuredGraphNode(
  * session. It intentionally creates only the addressed graph slice, never a
  * full workspace snapshot. `server` carries server-owned marks for a node it
  * creates (never from a request body): `scheduledOnlyJobId` hides a
- * Scheduled-only run's thread in the same transaction that creates it.
+ * Scheduled-only run's thread, and `origin` says who started a root
+ * conversation that the person did not (ConversationOrigin), in the same
+ * transaction that creates it. A node that exists keeps the marks it has.
  */
 export function ensureDurableGraphNode(
   input: EnsureDurableGraphNodeInput,
-  server: { scheduledOnlyJobId?: string } = {},
+  server: { scheduledOnlyJobId?: string; origin?: ConversationOrigin } = {},
 ): EnsureDurableGraphNodeResult {
   assertGraphNodeInput(input);
   return runInTransaction(() => {
@@ -213,6 +215,11 @@ export function ensureDurableGraphNode(
       if (server.scheduledOnlyJobId) {
         getDb().prepare('UPDATE nodes SET scheduled_only_job_id = ? WHERE id = ? AND workspace_id = ?')
           .run(server.scheduledOnlyJobId, nodeId, workspaceId);
+      }
+      // Only a tree's root has an origin; a branch is the person's.
+      if (server.origin && !input.node.parentNodeId) {
+        getDb().prepare('UPDATE nodes SET origin = ?, origin_job_id = ? WHERE id = ? AND workspace_id = ?')
+          .run(server.origin.kind, server.origin.kind === 'scheduled' ? server.origin.jobId : null, nodeId, workspaceId);
       }
     }
 

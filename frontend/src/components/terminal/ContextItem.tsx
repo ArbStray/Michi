@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import type { AnyQuoteSource } from '../../lib/quoteFormat';
-import { ChevronDownIcon, CloseIcon } from './icons';
+import { ChevronRightIcon, CloseIcon } from './icons';
 
 /**
  * Shared pieces of the comment and quote rows (.t-ctx in index.css): the
@@ -64,7 +64,7 @@ export function CtxRemoveButton({ label, onClick }: { label: string; onClick: ()
   );
 }
 
-/** A sent row's expand action; its chevron turns over while open. */
+/** A sent row's expand action, which covers its row (index.css); its › turns 90° while open (UX-PD-02). */
 export function CtxExpandButton({ label, expanded, controls, onToggle }: {
   label: string;
   expanded: boolean;
@@ -81,7 +81,7 @@ export function CtxExpandButton({ label, expanded, controls, onToggle }: {
       className="t-ctx-btn t-ctx-toggle"
       onClick={onToggle}
     >
-      <ChevronDownIcon size="sm" />
+      <ChevronRightIcon size="sm" />
     </button>
   );
 }

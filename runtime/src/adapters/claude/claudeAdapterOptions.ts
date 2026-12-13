@@ -159,6 +159,13 @@ export interface ClaudeAdapterOptions {
    * (5 minutes on Bedrock, Vertex or an API key).
    */
   chatPromptCacheTtl?: () => ClaudePromptCacheTtl | null;
+  /**
+   * Whether a new chat starts in Claude Code's Code Mode (claudeCodeMode.ts),
+   * read at each spawn of the sessions chatPromptCacheTtl serves. A resumed
+   * session keeps the mode its transcript records, whatever this says.
+   * Absent: off.
+   */
+  chatCodeMode?: () => boolean;
   hostText?: ClaudeHostText;
   /**
    * The host's skill library as a folder with `.claude/skills/<name>`, an
@@ -241,6 +248,7 @@ export function claudeAdapterOptions(input: ClaudeAdapterOptionsInput): ClaudeAd
     ...(input.restrictedToolApproval !== undefined ? { restrictedToolApproval: input.restrictedToolApproval } : {}),
     ...(input.requireHostApproval !== undefined ? { requireHostApproval: input.requireHostApproval } : {}),
     ...(input.chatPromptCacheTtl !== undefined ? { chatPromptCacheTtl: input.chatPromptCacheTtl } : {}),
+    ...(input.chatCodeMode !== undefined ? { chatCodeMode: input.chatCodeMode } : {}),
     ...(input.hostText !== undefined ? { hostText: input.hostText } : {}),
     ...(input.skillLibraryDir !== undefined ? { skillLibraryDir: input.skillLibraryDir } : {}),
     ...(input.subscribeSkillLibraryChanges !== undefined ? { subscribeSkillLibraryChanges: input.subscribeSkillLibraryChanges } : {}),

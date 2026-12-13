@@ -1,10 +1,9 @@
-import React from 'react';
+import { resetResourcesForTests } from '../../../../state/pages/resourceCache';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MemoryChangedEvent, MemoryProfileCitation, MemoryRecord, MemoryScope, MemoryStatus } from 'michi-shared';
 import type { MemoryChangeSubscription, MemoryExtractionStatus, MemoryListQuery, MemoryProfileView } from '../../../../services/api/memories';
 import { MemoryApiError } from '../../../../services/api/memories';
-import { API_BASE_URL } from '../../../../config/env';
 import { resetMemoryNotifications, useMemoryNotifications } from '../../../../state/memory/memoryNotifications';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { MemoryPane } from './MemoryPane';
@@ -125,7 +124,7 @@ async function openManage() {
 }
 const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
-beforeEach(() => {
+beforeEach(() => { resetResourcesForTests();
   vi.clearAllMocks();
   resetMemoryNotifications();
   backend.mode = 'auto';
@@ -263,7 +262,9 @@ describe('Settings › Memory › Your memories', () => {
   it('moves a memory to another topic; Back returns to the topic it came from, or to Your memories once that is empty', async () => {
     render(<MemoryPane />);
     await openManage();
+    fireEvent.pointerDown(document.body);
     open('Answers');
+    expect(document.querySelector('.settings-history__detail[data-entrance]')).toBeTruthy();
     open('Answer in Chinese');
     const topic = await screen.findByRole('combobox', { name: 'Topic' });
     expect(Array.from(document.getElementById(topic.getAttribute('list')!)!.querySelectorAll('option')).map((option) => option.value)).toEqual(['Answers']);
@@ -272,6 +273,7 @@ describe('Settings › Memory › Your memories', () => {
     await waitFor(() => expect(api.updateMemory).toHaveBeenCalledWith('mem-user', { topic: 'Language', expectedVersion: 1 }));
     fireEvent.click(screen.getByRole('button', { name: 'answers' }));
     await heading('answers');
+    expect(document.querySelector('.settings-history__detail[data-entrance]')).toBeNull();
     expect(titles(screen.getByRole('region', { name: 'Memories' }))).toEqual(['Short answers']);
 
     open('Short answers');
@@ -406,7 +408,7 @@ describe('Settings › Memory', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'More about this setting' }));
     expect(row.textContent).toContain('Agents read your memories and save what you tell them. Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home.');
     fireEvent.click(toggle);
-    await waitFor(() => expect(toggle.disabled).toBe(false));
+    await waitFor(() => expect(toggle.hasAttribute('aria-disabled')).toBe(false));
     expect(api.saveMemorySettings).toHaveBeenCalledWith('off');
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('4 memories · 2 topics')).toBeTruthy();
@@ -453,11 +455,15 @@ describe('Settings › Memory', () => {
     expect(row.textContent).toContain('Runs stopped after 5 failures in “Docs”.');
     fireEvent.click(within(row).getByRole('button', { name: 'Try again' }));
     expect(api.setMemoryExtractionPaused).toHaveBeenLastCalledWith(false);
+    // Let the read Try again started land: a remount joins a read still on its way.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     unmount();
 
     backend.extraction = { ...base, state: 'budget_exhausted' };
     const budget = render(<MemoryPane />);
-    expect((await screen.findByRole('switch', { name: 'Learn from conversations' })).closest('.settings-row')!.textContent).toContain('Daily limit reached · resumes tomorrow');
+    // A reopened pane shows its last read at once and reads again behind it (useCachedRead).
+    const again = (await screen.findByRole('switch', { name: 'Learn from conversations' })).closest('.settings-row')!;
+    await waitFor(() => expect(again.textContent).toContain('Daily limit reached · resumes tomorrow'));
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     budget.unmount();
 

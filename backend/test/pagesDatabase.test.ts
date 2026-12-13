@@ -103,7 +103,7 @@ test('schema ordering, referential integrity, and user target failures are enfor
   ], { actor: 'user', revision: 2, now: 20 });
   assert.deepEqual(result.database.columns.map((column) => column.id), ['name', 'priority', 'status']);
   assert.deepEqual(result.database.rows.map((row) => row.id), ['r1', 'r2']);
-  assert.throws(() => applyPageDatabaseOps(db, [{ op: 'row.add', values: { missing: 'value' } }], { actor: 'user', revision: 2, now: 20, newId: () => 'r2' }), /unknown column/);
+  assert.throws(() => applyPageDatabaseOps(db, [{ op: 'row.add', values: { missing: 'value' } }], { actor: 'user', revision: 2, now: 20, newId: () => 'r2' }), { code: 'INVALID_ARGUMENT', message: 'Row r2 contains an unknown column id: missing' });
   assert.throws(() => applyPageDatabaseOps(db, [{ op: 'row.update', id: 'absent', values: { name: 'x' } }], { actor: 'user', revision: 2, now: 20 }), /target_missing/);
   const agent = applyPageDatabaseOps(db, [{ op: 'row.delete', id: 'r1', expectRev: 8 }], { actor: 'agent', revision: 2, now: 20 });
   assert.deepEqual(agent.rejectedOps, [{ index: 0, reason: 'revision_conflict' }]);

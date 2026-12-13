@@ -48,13 +48,13 @@ import {
   type CompanionTurnChatManager,
   type CompanionTurnRunnerDeps,
 } from '../src/services/companion/conversation';
-import { localDateKey } from '../src/services/companion/clock';
 import { checkinMemoryHolds } from '../src/services/companion/checkinNode';
 import { CHECKIN_TOOL_NAMES } from '../src/assistant/policy';
 import { MEMORY_TOOL_NAMES } from '../src/agents/memoryToolNames';
 import { createMemory, deleteMemory, setMemorySettings, updateMemory, type CreateMemoryInput } from '../src/services/memory/memoryService';
 import { companionPostReceipt } from '../src/services/companion/prompts';
 import {
+  addGoal,
   applyItemAction,
   cardDto,
   companionHeadline,
@@ -408,17 +408,17 @@ describe('the agent\'s check-ins', () => {
     assert.equal(companionHeadline()?.text, 'CR-1 is ready for your review', 'a failed one leaves the last');
   });
 
-  test('a check-in that changed something must post: quiet, its receipt is posted with the changes and Undo all', async () => {
-    const item = upsertItem(draft('cr:CR-1'), T0).item;
+  test('a check-in that changed something only a post shows must post: quiet, its receipt is posted with the changes and Undo all', async () => {
+    const goal = addGoal('Ship the auth fix', T0);
     const req = request();
     hub.respond = (args) => hub.answer(args, '', {
       during: () => {
-        recordRunChange({ runId: req.runId, targetKind: 'item', targetId: item.id, action: 'snooze',
-          before: { status: 'new', snoozedUntil: null }, after: { status: 'snoozed', snoozedUntil: T0 + HOUR }, reason: 'Waits on its author', now: T0 });
+        recordRunChange({ runId: req.runId, targetKind: 'goal', targetId: goal.id, action: 'reword',
+          before: { text: 'Ship the auth fix', textOrigin: 'user' }, after: { text: 'Ship it', textOrigin: 'checkin' }, reason: 'Scope cut', now: T0 });
       },
     });
     const outcome = await runner().run(req);
-    const changes: CompanionPostChange[] = [{ kind: 'item', id: item.id, applied: 1, proposed: 0, action: 'snooze', reason: 'Waits on its author' }];
+    const changes: CompanionPostChange[] = [{ kind: 'goal', id: goal.id, applied: 1, proposed: 0, action: 'reword', reason: 'Scope cut' }];
     assert.deepEqual(outcome, { outcome: 'quiet', detail: 'Nothing worth a message', turnId: companionCheckinTurnId(req.runId), postedMessageId: companionPostId(req.runId) });
     assert.equal(hub.posts.length, 1);
     assert.equal(hub.posts[0].text, companionPostReceipt(getCompanionSettings().displayName, changes, { stopped: false }));
@@ -426,6 +426,23 @@ describe('the agent\'s check-ins', () => {
     assert.deepEqual(hub.posts[0].metadata, { companionPost: { runId: req.runId, kind: 'wake', changes } });
     assert.deepEqual(getRun(req.runId)?.changes, changes);
     assert.equal(spoke.length, 1, 'the notification gate judges the receipt too');
+  });
+
+  test('a quiet check-in that changed only Today items posts nothing and sends no notice; its run keeps the changes for Activity and Undo all (owner, 2026-12-10)', async () => {
+    const item = upsertItem(draft('cr:CR-1'), T0).item;
+    const req = request();
+    hub.respond = (args) => hub.answer(args, '', {
+      during: () => {
+        recordRunChange({ runId: req.runId, targetKind: 'item', targetId: item.id, action: 'dismiss',
+          before: { status: 'new', snoozedUntil: null }, after: { status: 'dismissed', snoozedUntil: null }, reason: 'Matches your rule', now: T0 });
+      },
+    });
+    const outcome = await runner().run(req);
+    assert.deepEqual(outcome, { outcome: 'quiet', detail: 'Nothing worth a message', turnId: companionCheckinTurnId(req.runId) });
+    assert.equal(hub.posts.length, 0, 'Today shows the dismissal with its Undo');
+    assert.deepEqual(spoke, []);
+    assert.equal(getRun(req.runId)?.postedMessageId, undefined);
+    assert.deepEqual(getRun(req.runId)?.changes, [{ kind: 'item', id: item.id, applied: 1, proposed: 0, action: 'dismiss', reason: 'Matches your rule' }]);
   });
 
   test('superseded: the user wrote in V after it began, so its reply is not posted and only its length is kept; its changes still get a receipt', async () => {
@@ -436,7 +453,7 @@ describe('the agent\'s check-ins', () => {
     hub.respond = (args) => hub.answer(args, 'Here is what I found.');
     assert.equal((await runner().run(request())).outcome, 'spoke', 'what the user wrote before it began does not count');
 
-    const item = upsertItem(draft('cr:CR-1'), T0).item;
+    const goal = addGoal('Ship the auth fix', T0);
     const first = request();
     hub.respond = (args) => hub.answer(args, 'Here is what I found.', { during: () => userSays('m-after', T0) });
     const outcome = await runner().run(first);
@@ -447,8 +464,8 @@ describe('the agent\'s check-ins', () => {
     const second = request();
     hub.respond = (args) => hub.answer(args, 'I snoozed CR-1.', {
       during: () => {
-        recordRunChange({ runId: second.runId, targetKind: 'item', targetId: item.id, action: 'dismiss',
-          before: { status: 'new', snoozedUntil: null }, after: { status: 'dismissed', snoozedUntil: null }, reason: 'Merged', now: T0 });
+        recordRunChange({ runId: second.runId, targetKind: 'goal', targetId: goal.id, action: 'reword',
+          before: { text: 'Ship the auth fix', textOrigin: 'user' }, after: { text: 'Ship it', textOrigin: 'checkin' }, reason: 'Scope cut', now: T0 });
       },
     });
     const withChanges = await runner().run(second);
@@ -459,11 +476,11 @@ describe('the agent\'s check-ins', () => {
   });
 
   test('a check-in cut short after it changed something posts "stopped early"', async () => {
-    const item = upsertItem(draft('cr:CR-1'), T0).item;
+    const goal = addGoal('Ship the auth fix', T0);
     const req = request();
     hub.respond = hub.hanging(() => {
-      recordRunChange({ runId: req.runId, targetKind: 'item', targetId: item.id, action: 'snooze',
-        before: { status: 'new', snoozedUntil: null }, after: { status: 'snoozed', snoozedUntil: T0 + HOUR }, reason: 'Later', now: T0 });
+      recordRunChange({ runId: req.runId, targetKind: 'goal', targetId: goal.id, action: 'reword',
+        before: { text: 'Ship the auth fix', textOrigin: 'user' }, after: { text: 'Ship it', textOrigin: 'checkin' }, reason: 'Later', now: T0 });
     });
     const outcome = await runner({ timeoutMs: 25 }).run(req);
     assert.deepEqual([outcome.outcome, outcome.detail, outcome.postedMessageId], ['error', 'Stopped: it ran longer than 1 min', companionPostId(req.runId)]);

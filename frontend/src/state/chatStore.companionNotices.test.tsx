@@ -19,7 +19,6 @@ vi.mock('../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChatAndObserve: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
@@ -144,12 +143,12 @@ describe('the agent’s conversation in the chat store', () => {
 
     // The policy stays quiet while the panel shows V on Chat.
     ask(1);
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: has a question', body: 'Send it to S7?' });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: has a question', body: 'Question: Send it to S7?' });
     expect(lastIntent().isTargetVisible!()).toBe(true);
     // On Today the conversation is not in view.
     act(() => resetCompanionPanelForTests({ open: true, tab: 'today' }));
     ask(2);
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: has a question', body: 'Send it to S7?' });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: has a question', body: 'Question: Send it to S7?' });
     expect(lastIntent().isTargetVisible!()).toBe(false);
 
     act(() => resetCompanionPanelForTests({ open: false }));
@@ -171,7 +170,7 @@ describe('the agent’s conversation in the chat store', () => {
     const assistant = mockStream.mock.calls[0][2] as { onPermissionRequest: (data: unknown) => void };
     mockPresentAttention.mockClear();
     act(() => { assistant.onPermissionRequest({ requestId: 1, title: 'Bash: npm test', toolCallId: 't1', options: [] }); });
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: needs your approval', body: 'Bash: npm test' });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Robin: needs your approval', body: 'Approve: Bash: npm test' });
     act(() => { lastIntent().onOpen!(); });
     expect(getCompanionPanelState().open).toBe(true);
 
@@ -180,8 +179,11 @@ describe('the agent’s conversation in the chat store', () => {
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
     const thread = mockStream.mock.calls[1][2] as { onPermissionRequest: (data: unknown) => void };
     mockPresentAttention.mockClear();
-    act(() => { thread.onPermissionRequest({ requestId: 2, title: 'Bash: npm test', toolCallId: 't2', options: [] }); });
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Tool approval needed', body: 'Bash: npm test' });
+    act(() => {
+      result.current.store.renameNode(threadId, 'Build checks');
+      thread.onPermissionRequest({ requestId: 2, title: 'Bash: npm test', toolCallId: 't2', options: [] });
+    });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', title: 'Build checks', body: 'Approve: Bash: npm test' });
   });
 
   it('says "<name> replied" for an answer in V, in view while the panel shows it', async () => {

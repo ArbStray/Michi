@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PANE_ENTER_MS, PANE_EXIT_MS } from '../components/terminal/paneMotion';
 import { DUR } from './tokens';
 import { isFresh } from './useFresh';
 
 // tokens.css.test.js checks these against the --t-* tokens in index.css.
 describe('motion tokens', () => {
-  it('keep exits shorter than entrances, like pane motion', () => {
-    expect(PANE_EXIT_MS).toBeLessThan(PANE_ENTER_MS);
+  it('keep exits shorter than entrances', () => {
     expect(DUR.exit).toBeLessThan(DUR.enter);
     expect(DUR.dismiss).toBeLessThan(DUR.brief);
     expect(DUR.collapse).toBeLessThan(DUR.expand);

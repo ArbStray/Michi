@@ -59,7 +59,6 @@ function renderList(
       contentStyle={{}}
       streaming={false}
       onRetryTurn={vi.fn()}
-      onEditUserMessage={vi.fn()}
       onContinueFollowUp={vi.fn()}
       onBranchFollowUp={vi.fn()}
       anchorsByMessage={anchorsByMessage}

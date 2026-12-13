@@ -11,7 +11,7 @@ import { restrictedChatProfile } from './helpers/restrictedChatProfile';
  */
 
 import './helpers/claudeSdkFixture';
-import { after, afterEach, before, beforeEach, describe, test, type TestContext } from 'node:test';
+import { afterEach, beforeEach, describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
 import { EventEmitter, PassThrough } from 'node:stream';
@@ -59,7 +59,6 @@ import { ensureAssistant } from '../src/assistant/store';
 import { makeCheckinNode } from './helpers/checkinNodes';
 
 const ASSISTANT_INSTRUCTIONS = assistantInstructionsFor('main');
-import { michiTestHost } from './helpers/michiTestHost';
 import { fakeMcpRegistry } from './helpers/fakeMcpRegistry';
 import type { McpSlotProvider } from 'michi-runtime/internal/contract/mcp';
 import { chatOwner, runOwner } from './helpers/owners';
@@ -316,7 +315,7 @@ describe('Pi assistant session tools', () => {
       owner: chatOwner(info.nodeId), toolProfile: assistantToolProfile(), agentRunTools: { invoke: async () => ({}) },
     }).map((tool: any) => tool.name).filter((name: string) => !native.includes(name) && !PI_MAIN_EXTRA.includes(name));
     const slot = new McpSlotRegistry().create(info.nodeId, '/tmp', null, {
-      owner: chatOwner(info.nodeId), onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+      owner: chatOwner(info.nodeId), onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unused' }), agentRuns: { invoke: async () => ({}) },
     } as never, { nodeId: info.nodeId, workspaceId: info.workspaceId });
     const mcp = Object.keys((buildMcpServerForSlot(slot) as any)._registeredTools);

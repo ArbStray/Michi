@@ -793,6 +793,11 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
     pageId: asString(row.page_id) ?? null,
     maintenanceJobId: asString(row.maintenance_job_id) ?? null,
     scheduledOnlyJobId: asString(row.scheduled_only_job_id) ?? null,
+    // Who started it, read-only like pageId; a row without the columns (an
+    // older backend) is the person's conversation.
+    origin: row.origin === 'scheduled' || row.origin === 'michi' ? row.origin : null,
+    originJobId: asString(row.origin_job_id) ?? null,
+    claimedAt: asOptionalNumber(row.claimed_at) ?? null,
     // A temporary chat: memory off, set once when its first session was made.
     // Read-only here like pageId; serializeNodeRow never writes it back.
     temporary: row.memory_mode === 'off' ? true : undefined,

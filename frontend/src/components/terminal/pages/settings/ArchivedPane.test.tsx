@@ -103,7 +103,7 @@ describe('Settings › Archived', () => {
     render(<ArchivedPane />);
     expect(screen.getAllByRole('heading', { level: 3 }).map(heading => heading.textContent)).toEqual(['MMichi-Remote 1', 'MMichi 2']);
     expect(screen.queryByText('Assistant history')).toBeNull();
-    expect(screen.getByText('Node from “Title generation”')).toBeTruthy();
+    expect(screen.getByText('Chat from “Title generation”')).toBeTruthy();
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'm' } });
     expect(rowKeys()).toEqual(['node:arch-1', 'tree:plan-tree']);
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort archived threads' }), { target: { value: 'name' } });
@@ -124,7 +124,7 @@ describe('Settings › Archived', () => {
     expect(onNav).toHaveBeenCalledWith('dashboard');
     fireEvent.click(screen.getByRole('button', { name: 'Unarchive Try Haiku for titles' }));
     expect(state.restoreDeletion).toHaveBeenCalledWith('arch-1');
-    expect(state.success).toHaveBeenLastCalledWith('Node unarchived', expect.anything());
+    expect(state.success).toHaveBeenLastCalledWith('Chat unarchived', expect.anything());
     state.success.mock.lastCall![1].action.onClick();
     expect(state.revealNode).toHaveBeenCalledWith('haiku', { workspaceId: 'm' });
     expect(state.openPane).not.toHaveBeenCalled();
@@ -132,7 +132,12 @@ describe('Settings › Archived', () => {
 
   it('moves selected items to Trash, and Undo puts them back in Archived', () => {
     render(<ArchivedPane />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Canvas removal plan' }));
+    const search = screen.getByRole('searchbox');
+    const first = screen.getByRole('checkbox', { name: 'Select Canvas removal plan' });
+    fireEvent.pointerDown(first);
+    fireEvent.click(first);
+    expect(search.closest('[inert]')?.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByRole('searchbox')).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Try Haiku for titles' }));
     expect(screen.getByRole('status').textContent).toBe('2 selected');
     fireEvent.click(screen.getByRole('button', { name: 'Move to Trash' }));
@@ -161,7 +166,7 @@ describe('Settings › Archived', () => {
     render(<ArchivedPane />);
     fireEvent.click(screen.getByRole('button', { name: 'Try Haiku for titles' }));
     expect(screen.getByRole('heading', { level: 2, name: 'Try Haiku for titles' })).toBe(document.activeElement);
-    expect(screen.getByText(/“Title generation”\. Unarchiving puts the node back under its parent\./)).toBeTruthy();
+    expect(screen.getByText(/“Title generation”\. Unarchiving puts the chat back under its parent\./)).toBeTruthy();
     expect(screen.getByRole('status', { name: 'Loading conversation' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'All archived' }));
     expect(screen.getByRole('searchbox', { name: 'Search archived threads' })).toBeTruthy();

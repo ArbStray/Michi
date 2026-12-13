@@ -18,6 +18,9 @@ Follow the target page's saved `layoutPreferences.text` and `layoutRules` when o
 | List/table hover | Use a subtle theme-derived row tint; keep text and column alignment still. |
 | Actions | Prefer compact controls and short labels. Icon-only actions need a name and tooltip. Preserve visible keyboard focus and disabled/error states; the no-hover-ring convention does not remove focus indication. |
 | Typography and color | Use the UI font, restrained hierarchy, foreground/muted/accent tokens and tabular figures for comparable numbers. Use status text as well as color. |
+| Status marks | Show a badge, pill or dot only for a state that is not the default (failed, waiting, stale, "3 left"); a normal state gets none (no Live, Ready, Verified or Main). Animate a mark only while work is in flight. |
+| Copy | Write about the user's task, not how the component was made: no tool, model, prompt or storage details, no sales words (seamless, supercharge, unleash), no emoji in headings or controls, no hint that repeats its button. |
+| Decoration | No small uppercase label above a heading, no gradients, glows or blurred color blobs. Separate content with spacing and type size before reaching for borders or nested cards. |
 | Layout | Fit the host pane, allow labels to wrap, use flexible widths and a sensible reading order. Use horizontal overflow for genuinely wide tables instead of clipping information. |
 | Updates | Keep stable content visible, preserve user drafts and selection where supported, and show honest loading/empty/error states. Do not clear useful content before a replacement succeeds. |
 | Evidence | Keep Sources attached to the actual information they support and use native Michi navigation. Do not add a permanent provenance/Undo footer or return-to-external-agent controls. |

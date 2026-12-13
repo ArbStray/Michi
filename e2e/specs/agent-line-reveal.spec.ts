@@ -114,3 +114,158 @@ test('a body taller than the view stops with its row under the top fade', async 
     await context.close();
   }
 });
+
+/** Every frame's scrollTop for `ms` after `act`, and the transcript's distance from its end then. */
+async function framesAfter(page: Page, act: () => Promise<void>, ms = 600) {
+  await page.evaluate((ms) => {
+    const transcript = document.querySelector<HTMLElement>('.terminal-pane__transcript')!;
+    const w = window as unknown as { revealFrames: number[] };
+    w.revealFrames = [];
+    const t0 = performance.now();
+    const tick = () => {
+      w.revealFrames.push(transcript.scrollTop);
+      if (performance.now() - t0 < ms) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, ms);
+  await act();
+  await page.waitForTimeout(ms + 100);
+  return page.evaluate(() => {
+    const transcript = document.querySelector<HTMLElement>('.terminal-pane__transcript')!;
+    const last = [...document.querySelectorAll('[data-msg-id]')].pop()!;
+    return {
+      frames: (window as unknown as { revealFrames: number[] }).revealFrames,
+      fromEnd: transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop,
+      // Room between the last message and the composer: the tail gap, or a blank.
+      tailGap: Math.round(document.querySelector('.terminal-composer')!.getBoundingClientRect().top - last.getBoundingClientRect().bottom),
+      hold: (transcript.firstElementChild as HTMLElement).style.minHeight,
+    };
+  });
+}
+
+test('a block closed at the end rides down to the new end over its close and leaves no blank', async ({ browser, baseURL }) => {
+  const { context, page, transcript } = await openPhoneChat(browser, baseURL);
+  try {
+    const row = page.locator('[data-msg-id="last"]').getByRole('button', { name: /Worked for/ });
+    const resting = await transcript.evaluate(el => el.scrollTop);
+    await row.tap();
+    // WebKit can start its opening scroll after the first pair of identical samples.
+    await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeGreaterThan(resting + 40);
+    await settled(page, 'last');
+    const opened = await transcript.evaluate((el) => el.scrollTop);
+    const { frames, fromEnd, tailGap, hold } = await framesAfter(page, () => row.tap());
+    // The tail's own gap above the card (see the first test), not a blank.
+    expect(tailGap).toBeGreaterThanOrEqual(28);
+    expect(tailGap).toBeLessThanOrEqual(29);
+    expect(fromEnd).toBeLessThan(2);
+    expect(hold).toBe('');
+    const end = frames[frames.length - 1];
+    expect(end).toBeLessThan(opened - 40);
+    // A slide, not a one-frame drop: several frames between where it was and the new end.
+    expect(frames.filter((top) => top < opened - 1 && top > end + 1).length).toBeGreaterThanOrEqual(3);
+  } finally {
+    await context.close();
+  }
+});
+
+test('the last answer stays above the phone composer throughout a close at the bottom', async ({ browser, baseURL }) => {
+  const { context, page, transcript } = await openPhoneChat(browser, baseURL);
+  try {
+    const message = page.locator('[data-msg-id="last"]');
+    const row = message.getByRole('button', { name: /Worked for/ });
+    await row.tap();
+    await settled(page, 'last');
+    // The open reveals the body. Read the final answer below it, at the very end.
+    await message.evaluate(async el => {
+      await Promise.all(el.getAnimations({ subtree: true }).map(animation => animation.finished));
+    });
+    await transcript.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const motion = row.evaluate(button => new Promise<{ bottom: number; visible: boolean }[]>(resolve => {
+      const answer = button.closest('[data-msg-id]')!.querySelectorAll('.prose p');
+      const lastLine = answer[answer.length - 1];
+      const sample = () => {
+        const rect = lastLine.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + 4, rect.top + rect.height / 2);
+        return { bottom: rect.bottom, visible: lastLine.contains(hit) };
+      };
+      button.addEventListener('click', () => {
+        const positions = [sample()];
+        const frame = () => {
+          positions.push(sample());
+          const body = document.getElementById(button.getAttribute('aria-controls')!)!;
+          if (body.hidden) resolve(positions);
+          else requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }, { capture: true, once: true });
+    }));
+    await row.tap();
+    const frames = await motion;
+    expect(frames.every(frame => frame.visible)).toBe(true);
+    const positions = frames.map(frame => frame.bottom);
+    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(2);
+  } finally {
+    await context.close();
+  }
+});
+
+test('closing during the opening scroll brings the answer to rest without overshooting it', async ({ browser, baseURL }) => {
+  const { context, page } = await openPhoneChat(browser, baseURL);
+  try {
+    const message = page.locator('[data-msg-id="last"]');
+    const row = message.getByRole('button', { name: /Worked for/ });
+    const limits = await row.evaluate(async (button: HTMLButtonElement) => {
+      const answer = button.closest('[data-msg-id]')!.querySelector('.prose p')!;
+      const body = document.getElementById(button.getAttribute('aria-controls')!)!;
+      const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const bottom = () => answer.getBoundingClientRect().bottom;
+      const rest = bottom();
+      button.click();
+      await frame();
+      // Sample a specific point in the opening slide, regardless of the machine's frame rate.
+      const inner = body.firstElementChild!;
+      for (const animation of button.closest('[data-msg-id]')!.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = 60;
+      }
+      const openedY = new DOMMatrixReadOnly(getComputedStyle(inner).transform).m42;
+      const start = bottom();
+      button.click();
+      await frame();
+      const firstTransform = inner.getAnimations().map(a => (a.effect as KeyframeEffect).getKeyframes()[0].transform)
+        .find(transform => transform !== undefined);
+      const closeFromY = new DOMMatrixReadOnly(String(firstTransform)).m42;
+      const positions = [start];
+      do {
+        positions.push(bottom());
+        await frame();
+      } while (!body.hidden);
+      return {
+        jump: Math.abs(closeFromY - openedY),
+        above: Math.min(rest, start) - Math.min(...positions),
+        below: Math.max(...positions) - Math.max(rest, start),
+      };
+    });
+    expect(limits.jump).toBeLessThanOrEqual(1);
+    expect(limits.above).toBeLessThanOrEqual(2);
+    expect(limits.below).toBeLessThanOrEqual(2);
+  } finally {
+    await context.close();
+  }
+});
+
+test('a block closed away from the end scrolls nothing', async ({ browser, baseURL }) => {
+  const { context, page, transcript } = await openPhoneChat(browser, baseURL);
+  try {
+    const row = page.locator('[data-msg-id="tall"]').getByRole('button', { name: /Worked for/ });
+    await row.click();
+    await settled(page, 'tall');
+    // Read from the top: the close shortens what lies below the view.
+    await transcript.evaluate((el) => { el.scrollTop = 0; });
+    const { frames, hold } = await framesAfter(page, () => row.evaluate((el: HTMLElement) => el.click()));
+    expect(hold).toBe('');
+    expect(new Set(frames)).toEqual(new Set([0]));
+  } finally {
+    await context.close();
+  }
+});

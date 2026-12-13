@@ -189,10 +189,8 @@ function resolvePresenceWorkspaceId(deps: PaneInspectionRouteDeps, req: Request,
 // Router
 // ---------------------------------------------------------------------------
 
-/** `agentRunEvents` is accepted and ignored: only the removed subscribe and wait routes read it,
- *  and server.ts still passes it. Drop it here and at that call site together. */
 export function setupPaneInspectionRoutes(
-  overrides: Partial<PaneInspectionRouteDeps> & { agentRunEvents?: unknown } = {},
+  overrides: Partial<PaneInspectionRouteDeps> = {},
 ): express.Router {
   const deps: PaneInspectionRouteDeps = { ...defaultDeps, ...overrides };
   const router = express.Router();

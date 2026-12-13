@@ -22,7 +22,8 @@
  * platform policy intersected with itself as the workspace policy.
  *
  * The reviewed snapshot is fixtures/permissionMatrix.json. Regenerate it with
- * MICHI_UPDATE_PERMISSION_MATRIX=1 and review every changed cell.
+ * MICHI_UPDATE_PERMISSION_MATRIX_GOLDEN=1 MICHI_GOLDEN_WRITE_CONFIRM=1 (the test
+ * preload drops the switch without the confirmation) and review every changed cell.
  */
 import './isolatedConfigDir';
 import { test, mock } from 'node:test';
@@ -459,7 +460,7 @@ async function codexDriver({ owner, id }: DriverInput): Promise<Driver> {
   const threadId = `thread-${id}`;
   const client = codexClient(threadId);
   const registry = fakeMcpRegistry({ create: () => ({ slotId: `slot-${id}` }) as McpSlot, get: () => undefined }, { mcpPort: 3001 });
-  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }, mcpSlots: registry }, { client: client as unknown as CodexAppServerClient });
+  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }, mcpSlots: registry }, { client: client as unknown as CodexAppServerClient });
   const session = await runtime.newSession({
     sessionId: id, cwd: '/tmp', model: 'test-model', ownerUserId: 'alice', workspaceId: 'ws',
     ...(isRunOwner(owner) ? { owner, permissionBroker: recordingBroker } : {}),
@@ -526,7 +527,7 @@ async function claudeDriver({ owner, id }: DriverInput): Promise<Driver> {
     options: claudeTestOptions(),
     nodeId: id, owner, cwd: '/tmp', workspaceId: 'ws', ownerUserId: 'alice', model: 'claude-sonnet-4-5',
     persistNativeIdentity: false,
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpRegistry: {
       create: (_id: string, _cwd: string, _user: string, callbacks: object) => {
         const slot = { slotId: `slot-${id}`, ...callbacks };
@@ -603,7 +604,7 @@ async function piDriver({ owner, id }: DriverInput): Promise<Driver> {
   ];
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   const session = new PiSession(id, {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'ws', ownerUserId: 'alice',
     ...(isRunOwner(owner) ? { owner, permissionBroker: recordingBroker } : {}),
   });
@@ -726,7 +727,7 @@ test('chat and Run permission decisions per runtime match the reviewed matrix', 
     __resetRuntimeDeps();
   }
 
-  if (process.env.MICHI_UPDATE_PERMISSION_MATRIX === '1') {
+  if (process.env.MICHI_UPDATE_PERMISSION_MATRIX_GOLDEN === '1') {
     fs.writeFileSync(FIXTURE, serialize(cells));
     return;
   }

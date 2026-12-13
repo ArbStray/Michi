@@ -1,7 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lastInputWasKeyboard } from '../../../../lib/inputModality';
 import type { IconComponent } from '../../icons';
 import type { SettingsPage } from '../../rail/settingsPages';
 import { requestSettings } from '../../rail/settingsRequests';
+
+/** MO-02: a repeated change within this window lands in one frame. */
+export const SETTINGS_REPEAT_WINDOW_MS = 150;
+
+/** Only the input that opened this level decides its entrance. */
+export function useSettingsEntrance(forward: boolean): boolean {
+  const [enter] = useState(() => forward && !lastInputWasKeyboard());
+  return enter;
+}
 
 /**
  * Where the Settings panes render: a drawer that fills a phone screen, or the

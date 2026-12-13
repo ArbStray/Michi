@@ -273,13 +273,6 @@ export interface PromptPolicyPort {
    * text asks for no reply metadata. Absent: none.
    */
   mcpSessionReminder?(nativeSessionId: string, turn?: { skill?: boolean }): string;
-  /**
-   * A tool result as the session shows it, where the host's tool result
-   * carries text for the agent that the user's tool chip leaves out (Michi:
-   * its metadata tool tells a Kiro agent how to end its reply). Absent:
-   * shown as received.
-   */
-  toolResultForDisplay?(output: string): string;
   /** One preamble block for an inherited branch transcript; null when there is nothing to show. */
   renderBranchContext(context: BranchContext, parentTitle?: string | null): string | null;
   /** The workspace's own instructions, or null. */
@@ -353,6 +346,7 @@ export interface HostNodeRecord {
   runtime_engine?: string | null;
   acp_session_id?: string | null;
   external_session_id?: string | null;
+  current_mode_id?: string | null;
   crew_memory_mode?: string | null;
   deleted_at?: number | null;
   purged_at?: number | null;
@@ -396,17 +390,17 @@ export interface SaveKiroForkAnchorInput {
   anchor: KiroForkAnchor;
 }
 
-export interface SaveClaudeForkAnchorInput {
+export interface SaveForkAnchorInput {
   nodeId: string;
   nativeSessionId: string;
   assistantMessageId: string;
   nativeMessageId: string;
   userMessageId?: string;
-  /** The UUID of the SDK's original user envelope, never a tool result. */
+  /** A native boundary ending at the prompt itself, when the runtime exposes one. */
   nativeUserMessageId?: string;
 }
 
-export interface ReadClaudeForkAnchorInput {
+export interface ReadForkAnchorInput {
   nodeId: string;
   nativeSessionId: string;
   messageId: string;
@@ -430,9 +424,9 @@ export interface ClaudeForkBoundary {
 export interface ForkAnchorStore {
   saveKiroForkAnchor(input: SaveKiroForkAnchorInput): void;
   readKiroForkAnchor(nodeId: string, nativeSessionId: string, engine: string, messageId: string): KiroForkAnchor | null;
-  saveClaudeForkAnchor(input: SaveClaudeForkAnchorInput): void;
+  saveForkAnchor(input: SaveForkAnchorInput, runtimeId: string): void;
   /** The native message id, or null when the anchor is missing or the node is no longer the caller's. */
-  readClaudeForkAnchor(input: ReadClaudeForkAnchorInput): string | null;
+  readForkAnchor(input: ReadForkAnchorInput, runtimeId: string): string | null;
   /**
    * Saved and read before the child is bound to its native session (at its
    * first spawn), so only the chat is checked, not its binding.
@@ -560,7 +554,8 @@ export type HostTurnGuard = 'none' | 'egress' | 'work' | 'readonly';
 /**
  * What a call of the runtime's own subagent tool does: `allow` leaves it to
  * the mode and the runtime; `redirect` refuses it and gives the agent
- * `message` as the reason, so it delegates the host's way instead.
+ * `message` as the reason: the host's way to delegate instead, or why this
+ * turn may not delegate at all.
  */
 export type NativeSubagentPolicy = { mode: 'allow' } | { mode: 'redirect'; message: string };
 

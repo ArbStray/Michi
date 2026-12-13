@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDtoV1 } from 'michi-shared';
-import { backendApiBase } from '../../config/backendConnections';
 import { backendEntityId } from '../../config/backendIdentity';
 import * as streamTransport from './streamTransport';
 import { actOnWorkflowRun, answerWorkflowApproval, getWorkflowRun, subscribeWorkflowRuns } from './workflowRuns';
@@ -147,7 +146,6 @@ describe('subscribeWorkflowRuns', () => {
 describe('workflow run requests on a remote connection', () => {
   const connectionId = 'remote-wf';
   const remote = (id: string) => backendEntityId(connectionId, id);
-  const base = backendApiBase(connectionId);
   afterEach(() => { vi.unstubAllGlobals(); });
 
   function stubFetch(body: unknown) {

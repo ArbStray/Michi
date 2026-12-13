@@ -7,8 +7,7 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { createDatabase, createPage, getDatabase, getMaintenanceDatabasePage, getMaintenancePageBlocks, getPage } from '../src/services/pages/repository';
 import { applyUserPageEdits, planAgentEdits } from '../src/services/pages/pageWrites';
 import {
-  createMaintenanceConfig, createMaintenancePlan, getMaintenanceReceipt,
-  readMaintenanceSourceMessages, recordMaintenanceRouting,
+  createMaintenanceConfig, createMaintenancePlan, freezeMaintenanceResourcePayload, getMaintenanceReceipt, pruneMaintenanceReceipts,
 } from '../src/services/pages/maintenanceRepository';
 import { createMaintenanceTools } from '../src/services/pages/maintenanceTools';
 import { listMaintenanceSourceResources, refreshMaintenanceSource, type MaintenanceExecutionContext } from '../src/services/pages/maintenanceWriter';
@@ -129,7 +128,7 @@ test('maintenance writer commits one atomic page set and retry returns its recei
   const inserted = getPage(page.id, 'alice').blocks[0]!;
   const receipt = getMaintenanceReceipt(first.applied[0]!.source.kind === 'maintenance'
     ? getDb().prepare('SELECT receipt_key FROM page_maintenance_receipts').get()!.receipt_key as string : '');
-  assert.ok(receipt);
+  assert.ok(receipt && 'result' in receipt);
   assert.equal(receipt.planId, plan.id);
   assert.equal(receipt.evidence.turnId, source.sourceTurnId);
   assert.equal(receipt.execution.turnId, 'turn-maint');
@@ -143,6 +142,30 @@ test('maintenance writer commits one atomic page set and retry returns its recei
     .find((tool) => tool.name === 'maintenance_write_page')!.execute(raw));
   assert.deepEqual(replay, first);
   assert.equal(getPage(page.id, 'alice').blocks.length, page.blocks.length, 'receipt replay must not recreate the deleted block');
+});
+
+test('a day-old committed write replays its outcome once its bodies have been pruned', () => {
+  const { page, source, context } = setup();
+  const tools = createMaintenanceTools(context);
+  routeAndAcknowledge(tools, context, page.id);
+  const write = tools.find(tool => tool.name === 'maintenance_write_page')!;
+  const raw = { sourceTurnId: source.sourceTurnId, pageId: page.id,
+    ops: [{ op: 'insert', after: null, block: { type: 'heading', text: 'Ready' } }] };
+  const result = details(write.execute(raw));
+  const after = getPage(page.id, 'alice');
+  const expiry = Number(getDb().prepare('SELECT committed_at FROM page_maintenance_receipts').get()!.committed_at) + 86_400_000;
+  assert.deepEqual(pruneMaintenanceReceipts(expiry - 1), { changed: 0, more: false });
+  assert.deepEqual(details(write.execute(raw)), result);
+  assert.deepEqual(pruneMaintenanceReceipts(expiry, 1), { changed: 1, more: true });
+  assert.deepEqual(pruneMaintenanceReceipts(expiry, 1), { changed: 1, more: false });
+  assert.deepEqual(pruneMaintenanceReceipts(expiry), { changed: 0, more: false });
+  assert.deepEqual(details(write.execute(raw)), { outcome: 'written' });
+  const bodies = getDb().prepare('SELECT result_json,payload_json,execution_json,evidence_json FROM page_maintenance_receipts').get()!;
+  assert.deepEqual(Object.values(bodies).map(value => JSON.parse(String(value))), [null, null, null, null]);
+  assert.equal(getDb().prepare('SELECT payload_json FROM page_maintenance_resources').get()!.payload_json, null);
+  assert.equal((write.execute({ ...raw, ops: [{ op: 'insert', after: null, block: { type: 'heading', text: 'Different' } }] }) as any).isError, true);
+  assert.deepEqual(getPage(page.id, 'alice'), after);
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM page_maintenance_receipts').get()!.n, 1);
 });
 
 test('an incremental write cites its source turn and ignores block sources meant for a first-time generation', () => {
@@ -469,18 +492,28 @@ test('a recovered, already-routed source lists its routed resources and the plan
 
   details(call('maintenance_read_page', { sourceTurnId: 'turn-source', pageId: page.id }));
   details(call('maintenance_read_database', { sourceTurnId: 'turn-source', databaseId: database.id }));
-  details(call('maintenance_no_change', { sourceTurnId: 'turn-source', resourceKind: 'page', resourceId: page.id, reason: 'Nothing to add' }));
+  const decision = { sourceTurnId: 'turn-source', resourceKind: 'page', resourceId: page.id, reason: 'Nothing to add' };
+  details(call('maintenance_no_change', decision));
   assert.deepEqual(listMaintenanceSourceResources(context, 'turn-source').resources.map((item) => item.decision).sort(), ['no_change', 'pending']);
-  const written = details(call('maintenance_write_database', { sourceTurnId: 'turn-source', databaseId: database.id,
-    ops: [{ op: 'row.add', values: { task: 'Release', status: 'Planned' } }] }));
+  assert.deepEqual(pruneMaintenanceReceipts(41 + 86_400_000), { changed: 2, more: false });
+  assert.deepEqual(details(call('maintenance_no_change', decision)), { outcome: 'no_change' });
+  freezeMaintenanceResourcePayload({ ...context, sourceTurnId: 'turn-source', kind: 'page', resourceId: page.id,
+    payload: { decision: 'no_change', reason: decision.reason }, assignedIds: {}, now: 42 });
+  assert.equal(getDb().prepare('SELECT payload_json FROM page_maintenance_resources WHERE resource_id=?').get(page.id)!.payload_json, null);
+  const edit = { sourceTurnId: 'turn-source', databaseId: database.id,
+    ops: [{ op: 'row.add', values: { task: 'Release', status: 'Planned' } }] };
+  const written = details(call('maintenance_write_database', edit));
   assert.equal(written.applied.length, 1);
+  const expiry = Number(getDb().prepare('SELECT MAX(committed_at) AS at FROM page_maintenance_receipts').get()!.at) + 86_400_000;
+  assert.deepEqual(pruneMaintenanceReceipts(expiry), { changed: 2, more: false });
+  assert.deepEqual(details(call('maintenance_write_database', edit)), { outcome: 'written' });
 
   const done = getDb().prepare('SELECT state FROM page_maintenance_plans WHERE id=?').get(plan.id) as { state: string };
   assert.equal(done.state, 'terminal');
   assert.equal((getDb().prepare('SELECT state FROM page_maintenance_sources WHERE plan_id=? AND source_turn_id=?').get(plan.id, source.sourceTurnId) as { state: string }).state, 'terminal');
 });
 
-test('maintenance gateway creates Michi content and stops dispatch after its run loses authority', async () => {
+test('maintenance gateway creates Michi content and stops dispatch after its run loses authority', async (t) => {
   const { buildMcpServerForSlot, McpSlotRegistry } = await import('../src/services/mcpServer');
   const { META_AGENT_MAINTENANCE_TOOL_NAMES } = await import('../src/agents/maintenancePolicy');
   const { context } = setup();
@@ -493,6 +526,15 @@ test('maintenance gateway creates Michi content and stops dispatch after its run
   const created = await tools.maintenance_call_tool.handler({ tool: 'create_page', arguments: { title: 'Gateway-created page' } });
   assert.equal(created.isError, undefined, JSON.stringify(created));
   assert.equal((getDb().prepare("SELECT count(*) AS n FROM pages WHERE title='Gateway-created page' AND workspace_id='ws'").get() as any).n, 1);
+  // Exercise the second (Zod) check independently of the gateway's JSON Schema check.
+  const firstCheck = t.mock.method(require('../src/services/externalToolGateway'), 'validateToolInput', () => {});
+  const invalid = await tools.maintenance_call_tool.handler({ tool: 'create_page', arguments: { title: 42 } });
+  firstCheck.mock.restore();
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /^INVALID_ARGUMENT: create_page/);
+  assert.match(invalid.content[0].text, /"path":\s*\[\s*"title"/);
+  assert.match(invalid.content[0].text, /expected string, received number/i);
+  assert.match(invalid.content[0].text, /Fix: correct the listed fields and retry create_page/);
   const blocked = await tools.maintenance_call_tool.handler({ tool: 'send_to_thread', arguments: { nodeId: 'source-node', text: 'Run a command' } });
   assert.equal(blocked.isError, undefined);
   assert.match(JSON.stringify(blocked.content), /unavailable/);

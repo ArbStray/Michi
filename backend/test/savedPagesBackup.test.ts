@@ -17,7 +17,6 @@ import { setupBackupRoutes, type BackupPayload } from '../src/routes/backup';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { listContexts, saveContext, saveWorkspace, type ContextRow } from '../src/services/dbRepository';
-import { unifiedPagesFeature } from '../src/services/pages/savedPages';
 import { SAVED_SOURCE_BLOCK_ID } from 'michi-shared';
 
 let dataDir: string;
@@ -31,7 +30,6 @@ beforeEach(async () => {
   closeDb();
   initDb();
   saveWorkspace({ id: 'ws-a', name: 'A', created_at: 1, updated_at: 1 });
-  unifiedPagesFeature.apply({ enableUnifiedPages: true });
   const app = express();
   app.use(express.json({ limit: '10mb' }));
   app.use('/api', setupBackupRoutes());
@@ -43,13 +41,12 @@ beforeEach(async () => {
 afterEach(async () => {
   if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
   server = undefined;
-  unifiedPagesFeature.apply(null);
   closeDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 function artifact(id: string): void {
-  saveContext({ id, workspace_id: 'ws-a', name: id, file_path: `.contexts/${id}.md`, size: 1, auto_inject: 0, source: 'user',
+  saveContext({ id, workspace_id: 'ws-a', name: id, file_path: `.contexts/${id}.md`, size: 1, source: 'user',
     type: 'doc', kind: 'embedded', created_at: 1, updated_at: 2 } as ContextRow);
 }
 
@@ -118,23 +115,32 @@ test('pinned and done notes travel with their marks beside them, so a backend wi
   assert.deepEqual(withoutMarks.slice(1).map((block) => [block.id, block.anchor, block.resolved]), [['note-1', undefined, undefined], ['note-2', undefined, undefined]]);
 });
 
-test('without notes an export is still version 2, and a v2 import restores Artifacts as before', async () => {
+test('without notes an export is still version 2, and a v2 import restores Artifacts as before, each with its page', async () => {
   artifact('ctx-bare');
   const backup = await exported();
   assert.equal(backup.version, 2);
   assert.equal('savedPageNotes' in backup.workspaces[0]!, false);
-  unifiedPagesFeature.apply({ enableUnifiedPages: false });
   const result = await imported(backup);
   assert.equal(result.status, 200);
   const restored = listContexts(result.body.workspaceIds['ws-a']!);
-  assert.deepEqual(restored.map((row) => [row.name, row.page_id]), [['ctx-bare', null]]);
+  assert.deepEqual(restored.map((row) => [row.name, row.page_id]), [['ctx-bare', savedPageIdFor(restored[0]!.id)]]);
 });
 
-test('a v3 import restores notes with the switch off, skipping what is not a note', async () => {
+test('a backup from before 0127, whose Artifacts carry auto_inject, imports without it', async () => {
+  artifact('ctx-bare');
+  const backup = await exported();
+  // An older Michi exported every column of contexts, the retired flag included.
+  for (const row of backup.workspaces[0]!.contexts) Object.assign(row, { auto_inject: 1 });
+  const result = await imported(backup);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const restored = listContexts(result.body.workspaceIds['ws-a']!);
+  assert.deepEqual(restored.map((row) => [row.name, 'auto_inject' in row]), [['ctx-bare', false]]);
+});
+
+test('a v3 import restores notes, skipping what is not a note', async () => {
   artifact('ctx-noted');
   setBlocks(savedPageIdFor('ctx-noted'), [source('ctx-noted'), note]);
   const backup = await exported();
-  unifiedPagesFeature.apply({ enableUnifiedPages: false });
   backup.workspaces[0]!.savedPageNotes!['ctx-noted']!.push({ id: 'bad', rev: 1, type: 'nope' }, { id: 'note-1', rev: 1, type: 'markdown', text: 'dup' });
   backup.workspaces[0]!.savedPageNotes!['ctx-missing'] = [note];
   const result = await imported(backup);

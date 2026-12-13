@@ -208,7 +208,18 @@ export function v3InfoUpdates(update: Record<string, any>): Record<string, any>[
         const message = typeof error.message === 'string' ? error.message : 'Kiro reported an error';
         result.push(error.errorType === 'mcp_connection_error'
             ? { sessionUpdate: 'mcp_server_error', serverName: '', error: message }
-            : { sessionUpdate: 'runtime_error', error: message });
+            : { sessionUpdate: 'runtime_error', error: message,
+                // The retry class names a throttle (providerTurnErrorCode); the text never does.
+                ...(typeof error.retryErrorType === 'string' ? { retryErrorType: error.retryErrorType } : {}) });
+    }
+    // Kiro moved this turn to its fallback model and carries on. A subagent's
+    // move, or a declined one (no `to`), is not the chat's own model change.
+    if (meta.kind === 'model_fallback' && meta.agentSubtaskId === undefined
+        && typeof meta.from === 'string' && typeof meta.to === 'string' && meta.from && meta.to) {
+        result.push({ sessionUpdate: 'warning', source: 'kiro', category: 'provider', code: 'model_fallback',
+            message: meta.trigger === 'refusal'
+                ? `Switched to ${meta.to} because ${meta.from} declined the request`
+                : `Switched to ${meta.to} because ${meta.from} is not available` });
     }
     // turn_end notifications are corroboration only; session/prompt settles the turn.
     return result;

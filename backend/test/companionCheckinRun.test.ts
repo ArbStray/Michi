@@ -58,6 +58,7 @@ import {
 } from '../src/services/companion/conversation';
 import { companionPostReceipt } from '../src/services/companion/prompts';
 import {
+  addGoal,
   finishRun,
   getRun,
   listUntoldPosts,
@@ -70,7 +71,6 @@ import {
   setRunCheckinNode,
   setRunReplyChars,
   startRun,
-  upsertItem,
 } from '../src/services/companion/repository';
 import { getCompanionSettings } from '../src/services/companion/settings';
 import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
@@ -634,11 +634,10 @@ describe('a check-in on the real chatHub', () => {
     });
 
     test('cut short after it changed something: the receipt says it stopped early; the user writing first supersedes a finished reply', async () => {
-      const item = upsertItem({ source: 'cr', subtype: 'cr_needs_attention', itemKey: 'cr:CR-1', version: 'v1', bucket: 'needs_you', severity: 'now',
-        title: 'CR-1 needs attention', summary: null, target: null, facts: {}, observedAt: Date.now() }, Date.now()).item;
+      const goal = addGoal('Ship the auth fix', Date.now());
       const cut = leftBehind({ startedAgo: 3 * MINUTE, status: 'active' });
-      recordRunChange({ runId: cut.runId, targetKind: 'item', targetId: item.id, action: 'snooze',
-        before: { status: 'new', snoozedUntil: null }, after: { status: 'snoozed', snoozedUntil: Date.now() + 60 * MINUTE }, reason: 'Later', now: Date.now() });
+      recordRunChange({ runId: cut.runId, targetKind: 'goal', targetId: goal.id, action: 'reword',
+        before: { text: 'Ship the auth fix', textOrigin: 'user' }, after: { text: 'Ship it', textOrigin: 'checkin' }, reason: 'Later', now: Date.now() });
       const answered = leftBehind({ startedAgo: 10 * MINUTE, endedAgo: 9 * MINUTE, status: 'completed', reply: 'Here is my answer.' });
       saveMessage({ id: 'm-user', node_id: V, role: 'user', content: 'Never mind', seq: 1, created_at: Date.now() - 8 * MINUTE } as Parameters<typeof saveMessage>[0]);
       const result = await cleanup();
@@ -647,7 +646,7 @@ describe('a check-in on the real chatHub', () => {
       assert.equal(getDb().prepare('SELECT 1 FROM messages WHERE id = ?').get(companionPostId(answered.runId)), undefined);
       const receipt = getDb().prepare('SELECT content FROM messages WHERE id = ?').get(companionPostId(cut.runId)) as { content: string };
       assert.equal(receipt.content, companionPostReceipt(getCompanionSettings().displayName,
-        [{ kind: 'item', id: item.id, applied: 1, proposed: 0, action: 'snooze', reason: 'Later' }], { stopped: true }));
+        [{ kind: 'goal', id: goal.id, applied: 1, proposed: 0, action: 'reword', reason: 'Later' }], { stopped: true }));
       assert.deepEqual([getRun(cut.runId)!.detail, getRun(cut.runId)!.postedMessageId], ['Interrupted: Michi stopped while it ran', companionPostId(cut.runId)]);
     });
 

@@ -1,3 +1,5 @@
+import { LabelSwap } from '../agentBlockMotion';
+import { RollingCount } from '../RollingCount';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { plural } from 'michi-shared';
@@ -274,7 +276,11 @@ function WorkspaceRow({
             <span className="ws-phone__age">{formatRelative(card.lastTs)}</span>
           </span>
           <span className="ws-phone__line2">
-            <StatusLine card={card} live={live} query={query} archived={archived} />
+            {query || archived ? <StatusLine card={card} live={live} query={query} archived={archived} /> : (
+              <LabelSwap k={rowState(card, live)} style={{ width: '100%', gap: 'inherit' }} layerStyle={{ display: 'flex', alignItems: 'center', gap: 'inherit' }}>
+                <StatusLine card={card} live={live} query={query} archived={archived} />
+              </LabelSwap>
+            )}
           </span>
           <MetaLine card={card} query={query} machine={machine} />
         </span>
@@ -498,7 +504,7 @@ export default function PhoneWorkspaces({
               onClick={() => setFilter((current) => (current === 'waiting' ? null : 'waiting'))}
             >
               <i className="ws-phone__mark" data-tone="waiting" aria-hidden="true" />
-              <b>{counts.waiting}</b> needs you
+              <b><RollingCount value={counts.waiting} /></b> needs you
             </button>
           )}
         </div>

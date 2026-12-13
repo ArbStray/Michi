@@ -34,6 +34,16 @@ export const exportPanelEvent = defineWindowEvent<ExportPanelRequest>('michi:tog
 });
 
 /**
+ * The user went to a workspace from outside the sidebar, with no conversation
+ * in mind (⌘K's Workspaces group). The sidebar's workspace list opens that
+ * workspace and brings its header to the top of the list.
+ */
+export const revealWorkspaceEvent = defineWindowEvent<{ projectId: string }>('michi:reveal-workspace', (detail) => {
+  const projectId = id((detail as { projectId?: unknown } | null)?.projectId);
+  return projectId ? { projectId } : null;
+});
+
+/**
  * A notification's click (a toast, an OS notification, Electron main's
  * banner) is about to open its target. Overlays that would cover it leave:
  * the ones that only show something close, drawers in one frame (TR-39).

@@ -1,16 +1,16 @@
 import { backendFetch } from './backendRequest';
 import { jsonResponse } from './httpError';
 import type {
-  AgentRunDetailV1, AgentRunDtoV1, AgentRunEventV1, AgentRunInputRequestV1,
+  AgentRunDetailV1, AgentRunDtoV1, AgentRunEventV1,
   AgentRunListQueryV1, CancelAgentRunRequestV1,
-  RespondAgentRunInteractionRequestV1, SpawnAgentRunRequestV1,
+  RespondAgentRunInteractionRequestV1,
 } from 'michi-shared';
 import {
   parseAgentRunAttemptDtoV1, parseAgentRunDtoV1, parseAgentRunEventV1,
   parseAgentRunInteractionDtoV1, parseAgentRunSseEnvelopeV1,
 } from 'michi-shared';
 import {
-  backendApiBase, nodeBackendApiBase, workspaceBackendApiBase,
+  backendApiBase, workspaceBackendApiBase,
 } from '../../config/backendConnections';
 import {
   type AgentResourceIdentity, type LocatedAgentResource,
@@ -56,21 +56,6 @@ export async function listAgentRuns(
   return arrayField(payload, 'runs').map((item, index) => locatedAgentResource(connectionId, parseAgentRunDtoV1(item, `runs[${index}]`)));
 }
 
-export async function spawnAgentRun(request: SpawnAgentRunRequestV1, signal?: AbortSignal): Promise<LocatedAgentResource<AgentRunDtoV1>> {
-  const base = workspaceBackendApiBase(request.workspaceId);
-  const connectionId = backendConnectionIdFromApiBase(base);
-  if (request.parentNodeId) {
-    const parentConnectionId = backendConnectionIdFromApiBase(nodeBackendApiBase(request.parentNodeId));
-    if (parentConnectionId !== connectionId) {
-      throw new Error('Parent conversation belongs to a different Backend than the Run Workspace.');
-    }
-  }
-  const payload = await jsonResponse(await backendFetch(`${base}/agent-runs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal,
-  }), 'spawnAgentRun');
-  return locatedAgentResource(connectionId, parseAgentRunDtoV1(field(payload, 'run')));
-}
-
 export async function getAgentRunDetail(identity: AgentResourceIdentity, signal?: AbortSignal): Promise<LocatedAgentResource<Omit<AgentRunDetailV1, 'delegation'> & { delegation: RunDelegation | null }>> {
   const payload = await jsonResponse(await backendFetch(`${backendApiBase(identity.backendConnectionId)}/agent-runs/${encodeURIComponent(identity.id)}`, { signal }), 'getAgentRunDetail');
   if (!payload || typeof payload !== 'object') throw new Error('getAgentRunDetail returned a malformed payload');
@@ -95,11 +80,6 @@ export async function getAgentRunEvents(identity: AgentResourceIdentity, afterSe
     cursor = nextCursor;
   }
   throw new Error('getAgentRunEvents exceeded the bounded replay page limit');
-}
-
-export async function sendAgentRunInput(target: AgentRunRouteTarget, request: AgentRunInputRequestV1, signal?: AbortSignal): Promise<void> {
-  const response = await backendFetch(`${actionBase(target)}/agent-runs/${encodeURIComponent(target.identity.id)}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request), signal });
-  if (!response.ok) throw new Error(`sendAgentRunInput failed: ${response.status}`);
 }
 
 export async function cancelAgentRun(target: AgentRunRouteTarget, request: CancelAgentRunRequestV1, signal?: AbortSignal): Promise<void> {

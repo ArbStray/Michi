@@ -37,7 +37,7 @@ import { mapAgentEvent } from '../src/agents/pi/eventMapper';
 import { loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { acpPermissionToolName } from 'michi-runtime/internal/adapters/kiro/kiroToolNames';
-import { encodeChatStreamEvent, type ChatPermissionMode, type UserInputAnswer, type UserInputQuestion } from 'michi-shared';
+import { encodeChatStreamEvent, savedPageIdFor, type ChatPermissionMode, type UserInputAnswer, type UserInputQuestion } from 'michi-shared';
 import { chatOwner, runOwner } from './helpers/owners';
 
 const saved = { cloud: process.env.MICHI_CLOUD, dataDir: process.env.MICHI_DATA_DIR };
@@ -68,7 +68,7 @@ function configureDeps(mode?: ChatPermissionMode): void {
 
 function artifact(id: string, workspaceId: string, name: string, fields: Partial<ContextRow> = {}): void {
   saveContext({
-    id, workspace_id: workspaceId, name, file_path: `.contexts/${name}.md`, size: null, auto_inject: 0,
+    id, workspace_id: workspaceId, name, file_path: `.contexts/${name}.md`, size: null,
     source: 'agent', type: 'doc', url: null, origin_node_id: null, origin_message_id: null, kind: 'embedded',
     pinned_at: null, created_at: 1, updated_at: 1, rev: null, ...fields,
   } as ContextRow);
@@ -142,7 +142,7 @@ describe('list_artifacts', () => {
     assert.equal('workspaceTotal' in json, false);
     assert.deepEqual(json.artifacts[0], {
       name: 'pinned-late', type: 'doc', filePath: '.contexts/pinned-late.md', kind: 'embedded', pinned: true,
-      updatedAt: new Date(1).toISOString(),
+      updatedAt: new Date(1).toISOString(), pageId: savedPageIdFor('c-pin2'),
     });
     assert.equal(json.artifacts.find((entry: any) => entry.name === 'site').url, 'https://example.com/spec');
     assert.equal('filePath' in json.artifacts.find((entry: any) => entry.name === 'site'), false);
@@ -599,6 +599,12 @@ describe('delete_artifact', () => {
     assert.deepEqual(listContexts('ws-a', 'alice').map((row) => row.name).sort(), ['PLAN', 'Plan']);
     // The ambiguous name was never put to the user.
     assert.deepEqual(asked.map((request) => request.artifactName), ['spec', 'Spec']);
+  });
+
+  test('a name in another Unicode normalization names the same artifact', async () => {
+    artifact('c-1', 'ws-a', 'ガイド');
+    assert.equal((await call('delete_artifact', { name: 'ガイド'.normalize('NFD') })).json.artifact.name, 'ガイド');
+    assert.deepEqual(listContexts('ws-a', 'alice'), []);
   });
 
   test("an unknown name, or another workspace's artifact, is not found, asks nothing and deletes nothing", async () => {

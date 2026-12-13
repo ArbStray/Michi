@@ -10,6 +10,8 @@ import fs from "node:fs";
 import { getRuntimeDeps } from "../agents/runtimeDeps";
 import { isWithinRoot, normalizeWorkspaceCwd, PathSandboxError } from "michi-runtime/internal/core/pathSandbox";
 import { log } from "./logger";
+import { getNode, getWorkspace } from "./dbRepository";
+import { workspaceCwdError } from "./workspaceCwd";
 
 /**
  * Returns the per-user sandbox root in cloud mode.
@@ -69,12 +71,19 @@ export function deriveSandboxCwd(userId: string, workspaceId: string): string {
 }
 
 /**
- * The folder a session of this workspace runs in, for callers that open one
- * without a request. Cloud: the owner's sandbox, never the row's cwd, which a
- * client can write; without an owner it throws NotFoundError. Desktop: the
- * workspace's folder, or `fallbackCwd` when it has none.
+ * A session would start in a workspace folder that is gone or unreadable. The
+ * message is workspaceCwdError's, the words every route answers with.
  */
-export function workspaceSessionCwd(
+export class WorkspaceFolderError extends Error {
+    readonly code = "WORKSPACE_CWD_INVALID" as const;
+    constructor(message: string) {
+        super(message);
+        this.name = "WorkspaceFolderError";
+    }
+}
+
+/** The workspace's folder as workspaceSessionCwd resolves it, without checking it is there. */
+function workspaceFolder(
     workspace: { id: string; cwd?: string | null },
     ownerUserId: string | null | undefined,
     fallbackCwd: string,
@@ -84,6 +93,46 @@ export function workspaceSessionCwd(
         return deriveSandboxCwd(ownerUserId, workspace.id);
     }
     return normalizeWorkspaceCwd(workspace.cwd ?? fallbackCwd);
+}
+
+/**
+ * The folder a session of this workspace runs in, for callers that open one
+ * without a request (wakes, thread messages, auto-continue, multi-model
+ * branches, workflow turns, scheduled jobs). Cloud: the owner's sandbox, never
+ * the row's cwd, which a client can write; without an owner it throws
+ * NotFoundError. Desktop: the workspace's folder, or `fallbackCwd` when it has
+ * none; a folder that is gone throws WorkspaceFolderError, since Node would
+ * report the spawn as `spawn <executable> ENOENT`, which reads as a missing CLI.
+ */
+export function workspaceSessionCwd(
+    workspace: { id: string; cwd?: string | null },
+    ownerUserId: string | null | undefined,
+    fallbackCwd: string,
+): string {
+    const cwd = workspaceFolder(workspace, ownerUserId, fallbackCwd);
+    if (process.env.MICHI_CLOUD === "1") return cwd;
+    const invalid = workspaceCwdError(cwd);
+    if (invalid) throw new WorkspaceFolderError(invalid.error);
+    return cwd;
+}
+
+/**
+ * The folder save_artifact and update_artifact write a session's files in
+ * (toolBridge.ts): the session's own, except on the desktop a background
+ * maintenance node's. That session runs in Michi's private folder
+ * (assistant/store.ts maintenanceCwd), and its artifacts belong in its
+ * workspace's folder, where every chat of the workspace reads them.
+ */
+export function artifactWriteCwd(
+    session: { chatId?: string; ownerUserId?: string | null; cwd: string },
+    fallbackCwd: string,
+): string {
+    if (process.env.MICHI_CLOUD === "1" || !session.chatId) return session.cwd;
+    const node = getNode(session.chatId);
+    if (!node?.maintenance_job_id) return session.cwd;
+    const workspace = getWorkspace(node.workspace_id);
+    // Not checked: a folder that is gone fails the write itself, and only that call.
+    return workspace ? workspaceFolder(workspace, session.ownerUserId, fallbackCwd) : session.cwd;
 }
 
 /**

@@ -6,13 +6,11 @@
  * Anything not recognized is `other` with the error's first line.
  */
 
-import type { MetaAgentStopReason } from 'michi-shared';
+import { runtimeShortLabel, type MetaAgentStopReason } from 'michi-shared';
 import { classifyAcpError } from 'michi-runtime/internal/adapters/kiro/acpErrors';
 import { KIRO_QUOTA_MARKERS } from 'michi-runtime/internal/adapters/kiro/kiroErrorMarkers';
 
-const LABELS: Readonly<Record<string, string>> = { claude: 'Claude', pi: 'Pi', codex: 'Codex', kiro: 'Kiro', crew: 'Crew' };
-
-export const runtimeLabel = (runtimeId: string): string => LABELS[runtimeId] ?? runtimeId;
+export const runtimeLabel = (runtimeId: string): string => runtimeShortLabel(runtimeId) ?? runtimeId;
 
 /** The suffix the scheduler adds when it stops a job after repeated failures. */
 const AUTO_PAUSE_SUFFIX = /\.? Paused after \d+ failed runs in a row\.$/;

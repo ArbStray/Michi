@@ -4,7 +4,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { randomUuid, REMOTE_CREDENTIALS, remoteSignInCommand } from 'michi-shared';
 import { getElectron } from '../lib/electronBridge';
-import { copyText } from '../lib/clipboard';
+import { SettingsStatusLabel } from './terminal/pages/settings/SettingsMotion';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { GlyphSwap } from './terminal/agentBlockMotion';
+import { CheckIcon, CopyIcon } from './terminal/icons';
 import { usePrefs } from '../state/prefs';
 import { terminalTheme } from './terminal/terminalTheme';
 import { closeRemoteAuthentication, completeRemoteAuthentication, type RemoteAuthenticationRequest } from '../state/remoteAuthentication';
@@ -19,8 +22,10 @@ export default function AuthenticationTerminal({ request }: { request: RemoteAut
   const terminalRef = useRef<Terminal | null>(null);
   const [generation, setGeneration] = useState(0);
   const [status, setStatus] = useState('');
+  const [stage, setStage] = useState('prompt');
   const [failed, setFailed] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const feedbackCopy = useCopyFeedback();
+  const copied = feedbackCopy.result === 'copied';
   const [reconnecting, setReconnecting] = useState(false);
   const requestRef = useRef(request);
   const fallbackController = useRef<AbortController | null>(null);
@@ -38,7 +43,7 @@ export default function AuthenticationTerminal({ request }: { request: RemoteAut
       if (controller.signal.aborted) return;
       if (request.connectionId) retryRemoteWorkspace(request.connectionId);
       request.onComplete?.(); completeRemoteAuthentication(request.key); closeRemoteAuthentication();
-    } catch (error) { if (!controller.signal.aborted) setStatus(String(error)); }
+    } catch (error) { if (!controller.signal.aborted) { setStage('failed'); setStatus(String(error)); } }
     finally { if (!controller.signal.aborted) setReconnecting(false); }
   };
 
@@ -63,7 +68,7 @@ export default function AuthenticationTerminal({ request }: { request: RemoteAut
       completed = true;
       electron.terminalDestroy?.(surface);
       if (code !== 0) { setFailed(true); setStatus(`Sign-in exited with code ${code}. You can try again.`); return; }
-      setStatus('Sign-in command completed. Reconnecting…');
+      setStage('reconnecting'); setStatus('Sign-in command completed. Reconnecting…');
       const current = requestRef.current;
       void (async () => {
         try {
@@ -79,7 +84,7 @@ export default function AuthenticationTerminal({ request }: { request: RemoteAut
         } catch (error) { if (!disposed) { setFailed(true); setStatus(error instanceof Error ? error.message : String(error)); } }
       })();
     });
-    resize(); setFailed(false); setStatus('Complete the sign-in prompts below.');
+    resize(); setStage('prompt'); setFailed(false); setStatus('Complete the sign-in prompts below.');
     // React StrictMode replays effects in development. Defer the process spawn
     // so the discarded effect never launches a second authentication command.
     const startTimer = window.setTimeout(() => {
@@ -108,15 +113,16 @@ export default function AuthenticationTerminal({ request }: { request: RemoteAut
     {native ? <>
       <p>Enter credentials directly in the terminal and complete any security-key or browser prompts. Closing this window stops sign-in.</p>
       <div className="remote-auth__terminal"><div ref={host} className="remote-auth__terminal-host" aria-label="Sign-in terminal" /></div>
-      <p role="status">{status}</p>
+      <p role="status"><SettingsStatusLabel kind={failed ? 'failed' : stage}>{status}</SettingsStatusLabel></p>
       <div className="remote-auth__actions">{failed && <Button onClick={() => setGeneration(value => value + 1)}>Try sign-in again</Button>}
         <Button variant="secondary" onClick={closeRemoteAuthentication}>Cancel</Button></div>
     </> : <>
       {command && <><p>Use the Michi desktop app for the embedded terminal, or run this command in Terminal:</p>
       <pre>{command}</pre></>}
-      <div className="remote-auth__actions">{command && <Button onClick={() => { void copyText(command).then((ok) => { if (ok) setCopied(true); else setStatus('Select the command above to copy it.'); }); }}>{copied ? 'Copied' : 'Copy command'}</Button>}
+      <div className="remote-auth__actions">{command && <Button onClick={() => { void feedbackCopy.copy(command).then((ok) => { if (ok) setStatus(''); else { setStage('copy-help'); setStatus('Select the command above to copy it.'); } }); }}><GlyphSwap glyph={copied ? 'check' : 'copy'}>{copied ? <CheckIcon size="sm" /> : <CopyIcon size="sm" />}</GlyphSwap>Copy command</Button>}
         <Button variant="secondary" disabled={reconnecting} onClick={() => { void reconnect(); }}>{reconnecting ? 'Reconnecting…' : 'I signed in — reconnect'}</Button></div>
-      <p role="status">{status}</p>
+      <span className="sr-only" role="status">{copied && 'Copied'}</span>
+      <p role="status"><SettingsStatusLabel kind={failed ? 'failed' : stage}>{status}</SettingsStatusLabel></p>
     </>}
   </div>;
 }

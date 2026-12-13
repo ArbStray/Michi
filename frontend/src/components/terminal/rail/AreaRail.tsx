@@ -27,10 +27,14 @@ const ITEMS: ReadonlyArray<{ area: ShellArea; label: string; short: string; Icon
 ];
 
 function describe(area: ShellArea, label: string, badges: RailBadges): { name: string; badge: React.ReactNode } {
-  if (area === 'scheduled' && badges.scheduledRunning) return { name: `${label}, running`, badge: <i className="area-rail__dot" data-tone="run" /> };
-  if (area === 'conversations' && badges.conversationsDone) return { name: `${label}, finished`, badge: <i className="area-rail__dot" data-tone="done" /> };
-  if (area === 'settings' && badges.settingsAlert) return { name: `${label}, needs attention`, badge: <i className="area-rail__dot" data-tone="warn" /> };
-  return { name: label, badge: null };
+  if (area === 'spaces') return { name: label, badge: null };
+  const [set, tone, status] = area === 'scheduled' ? [badges.scheduledRunning, 'run', 'running']
+    : area === 'settings' ? [badges.settingsAlert, 'warn', 'needs attention']
+    : [badges.conversationsDone, 'done', 'finished'];
+  return {
+    name: set ? `${label}, ${status}` : label,
+    badge: <i aria-hidden className="area-rail__dot shell-badge-dot" data-tone={set ? tone : undefined} data-set={set || undefined} />,
+  };
 }
 
 /** The leftmost column: one button per area. Settings sits at the bottom. */

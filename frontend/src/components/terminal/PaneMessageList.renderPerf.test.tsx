@@ -38,7 +38,6 @@ vi.mock('./icons', async (importOriginal) => {
     ...actual,
     ChatIcon: counted('merge notice', actual.ChatIcon),
     WarningIcon: counted('MCP error', actual.WarningIcon),
-    SpinnerIcon: counted('follow-ups', actual.SpinnerIcon),
   };
 });
 
@@ -65,7 +64,7 @@ function makeNode(messages: ChatMessage[]): ChatNodeState {
 
 const prefs: Prefs = { ...DEFAULT_PREFS, showThoughts: true };
 // Stable across renders, as TPane's handlers are.
-const handlers = { onRetryTurn: vi.fn(), onEditUserMessage: vi.fn(), onContinueFollowUp: vi.fn(), onBranchFollowUp: vi.fn() };
+const handlers = { onRetryTurn: vi.fn(), onContinueFollowUp: vi.fn(), onBranchFollowUp: vi.fn() };
 
 function renderList(node: ChatNodeState, onOpenBranch: (id: string) => void) {
   return (
@@ -100,7 +99,9 @@ describe('PaneMessageList render performance', () => {
     const onOpenBranch = vi.fn();
     const { rerender } = render(renderList(node, onOpenBranch));
     const before = Object.fromEntries(chromeRenders);
-    expect(Object.keys(before).sort()).toEqual(['MCP error', 'activity row', 'follow-ups', 'merge notice']);
+    // Loading follow-ups now draw skeleton rows only (no spinner, the heading sits in the meta line), so they have no icon to count.
+    expect(document.querySelector('.t-followup-skeleton')).not.toBeNull();
+    expect(Object.keys(before).sort()).toEqual(['MCP error', 'activity row', 'merge notice']);
 
     // A chunk commit: a new node and messages array, every other field kept.
     rerender(renderList({ ...node, messages: [u1, makeMsg('a1', 'assistant', 'stream one two', true)] }, onOpenBranch));

@@ -173,8 +173,8 @@ function shownSnapshot(snapshot: TargetSnapshot | null, resolver: CheckinSourceR
   return block === snapshot.block ? snapshot : { ...snapshot, block };
 }
 
-function shownMutation(mutation: TargetMutation, resolver: CheckinSourceResolver): TargetMutation {
-  if (mutation.kind !== 'block' || mutation.op !== 'upsert') return mutation;
+function shownMutation(mutation: TargetMutation | null, resolver: CheckinSourceResolver): TargetMutation | null {
+  if (mutation?.kind !== 'block' || mutation.op !== 'upsert') return mutation;
   const block = shownBlock(mutation.block, resolver);
   return block === mutation.block ? mutation : { ...mutation, block };
 }
@@ -265,7 +265,7 @@ export function databasesCheckinTaint(databaseIds: Iterable<string>, ownerUserId
   if (!ids.length) return null;
   const found = getDb().prepare(`SELECT 1 FROM page_changes c WHERE c.owner_user_id=? AND c.database_id IN (${ids.map(() => '?').join(',')})
     AND substr(c.source_node_id,1,?)=? AND (c.application_state='applied' OR c.proposal_state='pending'
-      OR (json_extract(c.before_json,'$.kind')='database' AND json_extract(c.before_json,'$.database.revision')=1
+      OR (json_extract(c.target,'$.kind')='database' AND c.base_rev=1
         AND c.created_at=(SELECT d.created_at FROM page_databases d WHERE d.id=c.database_id AND d.owner_user_id=c.owner_user_id AND d.deleted_at IS NULL))) LIMIT 1`)
     .get(ownerUserId, ...ids, CHECKIN_NODE_PREFIX.length, CHECKIN_NODE_PREFIX);
   return found ? 'checkin' : null;

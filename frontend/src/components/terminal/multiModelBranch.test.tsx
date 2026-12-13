@@ -4,7 +4,6 @@
  * orchestrator follows only its own turns).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 import type {
   MultiModelRunView,

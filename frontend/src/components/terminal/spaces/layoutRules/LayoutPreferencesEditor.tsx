@@ -112,7 +112,7 @@ function PreferencesDocument({ pageId, backendConnectionId, readOnly, inputRef }
         </div>
       </div>}
       {!readOnly && <div className="layout-preferences-editor__actions">
-        <Button size="sm" variant="primary" disabled={!changed || busy || conflict} onClick={() => void save()}>{busy ? 'Saving…' : 'Save preferences'}</Button>
+        <Button busy={busy} busyLabel="Saving…" size="sm" variant="primary" disabled={!changed || conflict} onClick={() => void save()}>Save preferences</Button>
         {changed && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setDraft(null); setSaveError(null); setSaved(false); }}>Discard edits</Button>}
       </div>}
       {readOnly && <p className="layout-preferences-editor__hint">This page is read-only.</p>}

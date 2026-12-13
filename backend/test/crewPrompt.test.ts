@@ -40,7 +40,7 @@ test('the Crew App prompt collects several decisions in one form through its Mic
     const { prompt } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../crew-app/agents/michi.json'), 'utf8'));
     assert.match(prompt, /discover show_blocks with michi_list_tools, then use michi_call_tool to show one form/);
     assert.match(prompt, /Use ask_user through michi_call_tool for a small clarification/);
-    assert.match(prompt, /end the turn and wait for the next user message/);
+    assert.match(prompt, /after showing it, add only one short sentence saying what you are waiting for \(the user already sees the answer above, so do not repeat it\), then end the turn and wait for the next user message/);
     // The analysis the decisions rest on comes before the block, so the block ends the reply.
     assert.match(prompt, /as its last step: write the final answer the decisions rest on, metadata lines included, before showing it/);
     // michi.json is static, so it restates the limits checkChatBlocks enforces on a reply.

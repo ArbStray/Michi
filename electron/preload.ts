@@ -118,7 +118,11 @@ if (document.documentElement) markVibrancy();
 else document.addEventListener('DOMContentLoaded', markVibrancy, { once: true });
 
 const electronBridge = {
+  requestMicrophoneAccess(): Promise<boolean> { return ipcRenderer.invoke('dictation:requestMicrophoneAccess'); },
+  openMicrophoneSettings(): Promise<void> { return ipcRenderer.invoke('dictation:openMicrophoneSettings'); },
   openExternal(url: string): void { send('app:openExternal', url); },
+  writeClipboardImage(png: ArrayBuffer): Promise<boolean> { return invoke('app:writeClipboardImage', png); },
+  writeClipboardText(text: string): Promise<boolean> { return invoke('app:writeClipboardText', text); },
   openOutlookMessage(itemId: string): Promise<boolean> { return invoke('app:openOutlookMessage', itemId); },
   onOpenUrl(handler: (url: string) => void): () => void {
     return on('app:openUrl', handler);
@@ -296,6 +300,9 @@ const electronBridge = {
   onBrowserShortcut(handler: (surfaceId: string, chord: BrowserShellChord) => void): () => void {
     return on('browser:shortcut', handler);
   },
-} satisfies DesktopBridge & { getPathForFile(file: File): string | null };
+  onShellShortcut(handler: (chord: BrowserShellChord) => void): () => void {
+    return on('shell:shortcut', handler);
+  },
+} satisfies DesktopBridge & { requestMicrophoneAccess(): Promise<boolean>; openMicrophoneSettings(): Promise<void>; getPathForFile(file: File): string | null };
 
 contextBridge.exposeInMainWorld('electron', electronBridge);

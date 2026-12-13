@@ -30,10 +30,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** What a source read may ask for: a ref, or a CR without its pair, which the backend reads as base..latest. */
 export type ReviewSourceRequest = ReviewSourceRef | { kind: 'cr'; crId: string; pair?: undefined };
 
+/**
+ * A ref as the backend that holds its workspace names it: the workspace's id, and a turn's chat. The `ref`
+ * query is JSON, which backendRequestUrl does not map, so every review client sends refs through here.
+ */
+export function serverReviewRef(ref: ReviewSourceRef, connectionId?: string): ReviewSourceRef {
+  if (ref.kind === 'cr') return ref;
+  const workspaceId = serverEntityId(ref.workspaceId, connectionId);
+  return ref.kind === 'turn' ? { ...ref, workspaceId, nodeId: serverEntityId(ref.nodeId, connectionId) } : { ...ref, workspaceId };
+}
+
 function endpoint(ref: ReviewSourceRequest, route: 'source' | 'file'): string {
   if (ref.kind === 'cr') return `${backendApiBase()}/review/${route}?ref=${encodeURIComponent(JSON.stringify(ref.pair ? ref : { kind: 'cr', crId: ref.crId }))}`;
-  const wire: ReviewSourceRef = { ...ref, workspaceId: serverEntityId(ref.workspaceId) };
-  return `${workspaceBackendApiBase(ref.workspaceId)}/review/${route}?ref=${encodeURIComponent(JSON.stringify(wire))}`;
+  return `${workspaceBackendApiBase(ref.workspaceId)}/review/${route}?ref=${encodeURIComponent(JSON.stringify(serverReviewRef(ref)))}`;
 }
 
 async function failure(response: Response): Promise<ReviewApiError> {

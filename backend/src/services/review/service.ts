@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import type { Request } from 'express';
 import type { ReviewFileDiff, ReviewSource, ReviewSourceRef } from 'michi-shared';
 import { isCrId } from 'michi-shared';
-import { getNodeWorkspaceId, getSavedTurn } from '../dbRepository';
+import { getAssistantMessage, getNodeWorkspaceId } from '../dbRepository';
+import { getTurnChanges, type TurnChangesRecord } from '../repository/turnChanges';
+import { parseDiffFiles } from 'michi-review/diff';
 import { NotFoundError } from '../workspaceSandbox';
 import { resolveWorkspaceFileRoot, WORKSPACE_FILE_ID_RE } from '../workspaceFiles';
 import { ReviewError } from 'michi-review';
@@ -133,8 +135,13 @@ type Caller = Pick<Request, 'user'>;
 export interface ReviewServiceOptions {
   /** A workspace's root, owner-checked; throws NotFoundError for an unknown workspace or another owner's. */
   resolveRoot?: (req: Caller, workspaceId: string) => string;
-  /** A turn's stored assistant tool calls (JSON) once its node is in the workspace; undefined when there is no such turn. */
+  /**
+   * The stored tool calls (JSON) of the turn's assistant message, `turnId` being that message's id, once its
+   * node is in the workspace; undefined when there is no such message.
+   */
   turnToolCalls?: (req: Caller, workspaceId: string, nodeId: string, turnId: string) => string | null | undefined;
+  /** The turn's record of what it changed (services/review/turnChanges.ts), once its node is in the workspace; null when it has none. */
+  turnRecord?: (req: Caller, workspaceId: string, nodeId: string, turnId: string) => TurnChangesRecord | null;
   git?: GitRunner;
 }
 
@@ -144,16 +151,42 @@ export interface ReviewService {
   file(req: Caller, ref: ReviewSourceRef, path: string, signal?: AbortSignal): Promise<ReviewFileDiff>;
 }
 
+/** `turnId` is the turn's assistant message id (`ReviewSourceRef`), not its turns.turn_id. */
 function storedTurnToolCalls(req: Caller, workspaceId: string, nodeId: string, turnId: string): string | null | undefined {
   if (getNodeWorkspaceId(nodeId) !== workspaceId) return undefined;
-  const saved = getSavedTurn(nodeId, turnId, process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined);
-  if (!saved) return undefined;
-  return saved.message?.tool_calls ?? null;
+  const message = getAssistantMessage(nodeId, turnId, process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined);
+  if (!message) return undefined;
+  return message.tool_calls ?? null;
 }
+
+function storedTurnRecord(req: Caller, workspaceId: string, nodeId: string, turnId: string): TurnChangesRecord | null {
+  if (getNodeWorkspaceId(nodeId) !== workspaceId) return null;
+  return getTurnChanges(nodeId, turnId, process.env.MICHI_CLOUD === '1' ? req.user?.id : undefined);
+}
+
+const RECORD_WITHOUT_DIFFS: Record<Exclude<TurnChangesRecord['state'], 'kept'>, string> = {
+  cleared: 'This turn\u2019s changes were cleared',
+  too_large: 'This turn\u2019s changes were too large to keep',
+};
 
 export function createReviewService(options: ReviewServiceOptions = {}): ReviewService {
   const resolveRoot = options.resolveRoot ?? resolveWorkspaceFileRoot;
   const turnToolCalls = options.turnToolCalls ?? storedTurnToolCalls;
+  const turnRecord = options.turnRecord ?? storedTurnRecord;
+
+  /**
+   * A turn's record, read in its owner's workspace. A turn with none (one from before records, or whose
+   * runtime reported no changes) reads the live working tree instead (local).
+   */
+  function recorded(req: Caller, ref: Extract<ReviewSourceRef, { kind: 'turn' }>): TurnChangesRecord | null {
+    try {
+      resolveRoot(req, ref.workspaceId);
+    } catch (error) {
+      if (error instanceof NotFoundError) throw new ReviewError('not_found', 'No such workspace');
+      throw error;
+    }
+    return turnRecord(req, ref.workspaceId, ref.nodeId, ref.turnId);
+  }
 
   function local(req: Caller, ref: LocalReviewRef) {
     let root: string;
@@ -181,10 +214,23 @@ export function createReviewService(options: ReviewServiceOptions = {}): ReviewS
   return {
     async source(req, ref, signal) {
       if (ref.kind === 'cr') throw new ReviewError('not_found', 'Remote review sources are unavailable');
+      if (ref.kind === 'turn') {
+        const record = recorded(req, ref);
+        if (record) return { ref, files: record.files, threads: [], turnRecord: { diffs: record.state } };
+      }
       return localReviewSource(ref, local(req, ref));
     },
     async file(req, ref, filePath, signal) {
       if (ref.kind === 'cr') throw new ReviewError('not_found', 'Remote review sources are unavailable');
+      if (ref.kind === 'turn') {
+        const record = recorded(req, ref);
+        if (record) {
+          if (record.state !== 'kept' || record.patch === null) throw new ReviewError('not_found', RECORD_WITHOUT_DIFFS[record.state === 'kept' ? 'cleared' : record.state]);
+          const match = parseDiffFiles(record.patch).find(({ file }) => file.path === filePath || file.oldPath === filePath);
+          if (!match) throw new ReviewError('not_found', 'This source has no such file');
+          return match.diff;
+        }
+      }
       return localReviewFile(ref, local(req, ref), filePath);
     },
   };

@@ -34,7 +34,7 @@ import { michiTestHost } from './helpers/michiTestHost';
 import { workflowSink } from './helpers/hostSinks';
 import { chatOwner, runOwner } from './helpers/owners';
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const CONTEXT = { ownerUserId: 'owner-a', workspaceId: 'ws-a', owner: chatOwner('node-1') };
 
 function memoryStore(): WorkflowRunStore {

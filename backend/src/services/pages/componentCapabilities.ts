@@ -5,7 +5,7 @@ import { PageWriteError, requirePagesWorkspace } from './core';
 import { getDatabase, getPage } from './repository';
 import { pageComponents } from './components';
 import { canonicalJson } from './canonicalJson';
-import { PAGE_COMPONENT_LIMITS, isComponentRecord, type ComponentHost, type ComponentSandboxMethod } from 'michi-shared';
+import { PAGE_COMPONENT_LIMITS, validatePageComponentProps, isComponentRecord, type ComponentHost, type ComponentSandboxMethod } from 'michi-shared';
 
 export interface MintComponentCapabilityInput {
   workspaceId: string; ownerUserId: string; componentId: string; version: number; host: ComponentHost; props?: unknown;
@@ -105,7 +105,7 @@ export function mintPageComponentCapability(input: MintComponentCapabilityInput)
   const binding = getBoundReference(input);
   // Props are host-owned persisted configuration. The caller cannot expand its resource scope by
   // supplying a different object when minting a capability.
-  const props = pageComponents.validateProps(input.workspaceId, input.ownerUserId, input.componentId, input.version, binding.props);
+  const props = validatePageComponentProps(version.propsSchema, binding.props);
   if (props === null) bad('Invalid component props');
   for (const [token, cap] of capabilities) if (Date.now() >= cap.expiresAt) capabilities.delete(token);
   if (capabilities.size >= MAX_LIVE_CAPABILITIES) bad('Component capability service is busy', 409);

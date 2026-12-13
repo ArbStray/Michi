@@ -62,7 +62,7 @@ export function markdownLineAsText(line: string): string {
   return line.replace(ORDERED, '$1\\$2');
 }
 
-const INLINE_CLASS = 'wrap-break-word [&_strong]:text-(--term-fg) [&_a]:text-(--term-accent-text) [&_code]:text-(--term-fg)';
+const INLINE_CLASS = 'wrap-break-word';
 
 /**
  * Plain text split into paragraphs on line breaks, like `Paragraphs`, with

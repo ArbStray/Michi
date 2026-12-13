@@ -102,7 +102,7 @@ test('Pi ask_user survives a refresh, continues after the answer, cancels cleanl
     return stream;
   } }));
 
-  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
   const session = await runtime.newSession({ sessionId: nodeId, owner: chatOwner(nodeId), ownerUserId: 'alice', workspaceId,
     cwd: dir, provider: 'openai', model: 'gpt-4.1-mini', enableFollowUps: false });
   const app = express(); app.use(express.json());

@@ -410,7 +410,8 @@ const USER_PROVIDER_KEYS_DDL = `
  * 0000_baseline.sql orders nodes' columns differently.
  *
  * Some SQL files add these columns again (0005_branch_anchor, 0031): migrate.ts
- * skips such a duplicate ADD COLUMN, so keep that tolerance.
+ * skips such a duplicate ADD COLUMN, so keep that tolerance. Others drop what
+ * these create (0127 drops contexts.auto_inject), so those columns stay here.
  */
 function createSchemaTables(db: DatabaseSync): void {
   db.exec(`

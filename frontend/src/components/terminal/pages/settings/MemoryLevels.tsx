@@ -1,3 +1,4 @@
+import { SettingsEditor } from './SettingsMotion';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BrainIcon, ChevronLeftIcon, DocIcon, FlagIcon, InfoIcon, PlusIcon, RulerIcon, SearchIcon, SlidersIcon, TagIcon, TrashIcon, type IconComponent } from '../../icons';
 import { toast } from 'sonner';
@@ -6,7 +7,7 @@ import {
   MEMORY_KINDS,
   MEMORY_TOPIC_MAX_CHARS,
   plural,
-  type MemoryImportSource,
+  MEMORY_IMPORT_SOURCE_LABELS,
   type MemoryKind,
   type MemoryRecord,
   type MemoryScope,
@@ -24,10 +25,10 @@ import {
   type MemoryApiError,
 } from '../../../../services/api/memories';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
-import { Button } from '../../../ui/controls';
+import { BusyLabel, Button } from '../../../ui/controls';
 import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
 import { HistoryDetail, HistoryEmpty, HistoryGroup, HistoryRow, HistorySearch, HistoryToolbar } from './HistoryList';
-import { useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
+import { useSettingsEntrance, useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { memoryMatches, sameScope, scopeKey, shelvesOf, summaryOf, topicNamesIn, topicOf, type MemoryShelf, type MemoryTopic } from './memoryLibrary';
 import { errorText, LIBRARY_MAX, type MemoryContext, type MemoryLibrary, type MemoryProfile } from './useMemoryLibrary';
 import { useFocusAfterChange } from './useFocusAfterChange';
@@ -43,7 +44,7 @@ import { useFocusAfterChange } from './useFocusAfterChange';
 export type MemoryLevel =
   /** `back`: returned to from a topic or a memory, by Back or after a delete. */
   | { kind: 'manage'; back?: boolean }
-  | { kind: 'topic'; key: string }
+  | { kind: 'topic'; key: string; back?: boolean }
   /** `from`: the topic it was opened from, where Back returns. */
   | { kind: 'memory'; id: string; from: string | null };
 
@@ -53,7 +54,6 @@ export const ALL_MEMORIES: MemoryFilter = 'all';
 
 const KIND_LABEL: Record<MemoryKind, string> = { preference: 'Preference', fact: 'Fact', decision: 'Decision', convention: 'Convention' };
 const KIND_ICON: Record<MemoryKind, IconComponent> = { preference: SlidersIcon, fact: InfoIcon, decision: FlagIcon, convention: RulerIcon };
-const IMPORT_LABEL: Record<MemoryImportSource, string> = { claude: 'Claude Code', codex: 'Codex', kiro: 'Kiro' };
 /** Topics a shelf shows before Show more. */
 const PREVIEW_TOPICS = 6;
 const OTHER = 'Other';
@@ -87,7 +87,7 @@ export { rowKey as memoryRowKey };
 function savedText(record: MemoryRecord): string {
   if (record.sourceRef?.startsWith('proposal:')) return 'Proposal you dismissed';
   if (record.sourceRef?.startsWith('group-basis:')) return 'Your grouping choice';
-  if (record.importSource) return `From ${IMPORT_LABEL[record.importSource]}`;
+  if (record.importSource) return `From ${MEMORY_IMPORT_SOURCE_LABELS[record.importSource]}`;
   return record.origin === 'explicit' ? 'By you' : 'Automatically';
 }
 
@@ -122,7 +122,7 @@ function MemoryRow({ record, query = '', showTopic = false, onOpen, onDelete }: 
 }) {
   // A phone gives the text the row's width; when it changed goes under it.
   const phone = useSettingsPhone();
-  const imported = record.importSource ? IMPORT_LABEL[record.importSource] : null;
+  const imported = record.importSource ? MEMORY_IMPORT_SOURCE_LABELS[record.importSource] : null;
   return <HistoryRow id={rowKey.memory(record.id)} icon={imported ? DocIcon : KIND_ICON[record.kind]} title={record.body} query={query}
     meta={[...(showTopic ? [topicOf(record) || OTHER] : []), KIND_LABEL[record.kind], ...(imported ? [`From ${imported}`] : []),
       ...(typeof record.validUntil === 'number' ? [untilText(record.validUntil)] : []),
@@ -172,6 +172,7 @@ export function MemoryManageLevel({ onTurnOn, modeSaving, modeError, library, pr
   onOpenTopic: (key: string) => void;
   onOpenMemory: (id: string) => void;
 }) {
+  const enter = useSettingsEntrance(entrance);
   const search = useRef<HTMLInputElement>(null);
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -234,7 +235,7 @@ export function MemoryManageLevel({ onTurnOn, modeSaving, modeError, library, pr
   }
 
   // Escape goes back, as it does from a topic or a memory; a search or the Add form takes it first.
-  return <div className="memory-manage" data-entrance={entrance || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
+  return <div className="memory-manage" data-entrance={enter || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
     <LevelHead backLabel="Memory" onBack={onBack} title="Your memories" />
     <p className="settings-history__lede">{companion ? "Only Michi reads these memories." : "Agents read these in every conversation. Open a topic to see each memory in it."}</p>
     {(companion || memoryOn || library.records.length > 0 || library.status !== 'ready') && <HistoryToolbar>
@@ -245,7 +246,7 @@ export function MemoryManageLevel({ onTurnOn, modeSaving, modeError, library, pr
         {!companion && all.map((shelf) => <option key={shelf.key} value={shelf.key}>{label(shelf)} · {shelf.count}</option>)}
       </select>
     </HistoryToolbar>}
-    {!companion && adding && <AddMemory library={library} context={context} onDone={() => setAdding(false)} />}
+    <SettingsEditor>{!companion && adding && <AddMemory library={library} context={context} onDone={() => setAdding(false)} />}</SettingsEditor>
     {body}
     {!phone && addAction && <div className="settings-history__detail-actions">{addAction}</div>}
     {library.truncated && <p className="settings-history__note">The newest {LIBRARY_MAX.toLocaleString()} memories are listed here.</p>}
@@ -277,7 +278,8 @@ function ProfileNote({ profile, memoryOn }: { profile: MemoryProfile; memoryOn: 
 
 // ── a topic ────────────────────────────────────────────────────────────────
 
-export function MemoryTopicLevel({ topic, library, profile, context, memoryOn, onBack, onOpenMemory, onDeleted }: {
+export function MemoryTopicLevel({ entrance, topic, library, profile, context, memoryOn, onBack, onOpenMemory, onDeleted }: {
+  entrance: boolean;
   topic: MemoryTopic;
   library: MemoryLibrary;
   profile: MemoryProfile;
@@ -330,7 +332,7 @@ export function MemoryTopicLevel({ topic, library, profile, context, memoryOn, o
     onDeleted();
   };
 
-  return <HistoryDetail backLabel="Your memories" onBack={onBack} icon={TagIcon} title={title} pageTitle readOnly={false}
+  return <HistoryDetail entrance={entrance} backLabel="Your memories" onBack={onBack} icon={TagIcon} title={title} pageTitle readOnly={false}
     kind={[context.scopeLabel(topic.scope), memoriesText(count), agoText(topic.updatedAt, 'updated')].join(' · ')}
     details={[]}
     lead={<>
@@ -339,7 +341,7 @@ export function MemoryTopicLevel({ topic, library, profile, context, memoryOn, o
     </>}
     actions={<>
       {!phone && addAction}
-      <Button danger disabled={busy} onClick={() => { void removeAll(); }}><TrashIcon aria-hidden="true" />{busy ? 'Deleting…' : `Delete ${title}…`}</Button>
+      <Button danger disabled={busy} onClick={() => { void removeAll(); }}><TrashIcon aria-hidden="true" /><BusyLabel busy={busy} label="Deleting…">{`Delete ${title}…`}</BusyLabel></Button>
     </>}>
     {summary.length > 0 && <section className="settings-section memory-summary" aria-labelledby={summaryId}>
       <div className="settings-section__head">
@@ -434,7 +436,7 @@ export function MemoryDetailLevel({ record, library, context, backLabel, onBack,
   };
 
   const source = context.sourceNode(record);
-  const imported = record.importSource ? IMPORT_LABEL[record.importSource] : null;
+  const imported = record.importSource ? MEMORY_IMPORT_SOURCE_LABELS[record.importSource] : null;
   const scopes = context.scopeChoices(record.scope);
   const topics = topicNamesIn(library.records, record.scope);
   let from: React.ReactNode;

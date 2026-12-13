@@ -6,7 +6,7 @@ export const CLAUDE_HARNESS: CapabilityDescriptor = {
   followUp: invisibleSlot('Michi pendingQueued is next-turn flush, not Claude steer'),
   interruptAck: slot('native', 'native', 'SDK interrupt plus terminal result; process retirement fallback is inferred'),
   compact: slot('native', 'native', '/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too'),
-  retry: invisibleSlot(),
+  retry: slot('native', 'native', 'Automatic API retries appear as activity from api_retry until model output resumes or the turn ends'),
   sessionFork: slot('native', 'native', 'SDK forkSession for compatible, idle conversation parents; saved message anchors select historical boundaries'),
   nativeResume: slot('native', 'native', '--resume'),
   permissions: slot('native', 'native', 'claude_prompt_tool'),
@@ -17,8 +17,7 @@ export const CLAUDE_HARNESS: CapabilityDescriptor = {
 
 export const CLAUDE_RUN: RuntimeRunFacet = {
   toolMode: 'allowlist',
-  // ClaudeSession has no same-turn steer primitive. The executor owns the
-  // queued/immediate next-turn loop and preserves SDK cancellation evidence.
+  // ClaudeSession.steer accepts interactive chats only. The Run executor delivers input on the next turn.
   steering: 'next_turn',
   supportsNativeResume: true,
 };

@@ -29,11 +29,14 @@ import { blockSubmissionCtx, useBlockSubmissions, type BlockSubmissions } from '
 import { NativeMarkdownSegments, nativeSourceRows } from './NativeMarkdownSegments';
 import { PageViewEntry, PageViewHost } from '../content/page/PageViewContext';
 import { copyText } from '../../../lib/clipboard';
+import { collapseOut, departedBlocks, drawnBlockFrames, flashRewritten, revealDrawn, useBlockReveal, withLeaving, type BlockReveal, type LeavingBlock } from './blockReveal';
 
 export interface NativePageDocumentProps {
   page: PageDto;
   /** Home may place segments around native sections; edits still use the full page. */
   visibleBlocks?: readonly PageBlock[];
+  /** An empty Home segment closes after its last exit instead of showing a page editor. */
+  onEmptySegment?(): void;
   sourceLabel?(source: BlockSource): string | undefined;
   onEdit(ops: PageEditOp[], revision: number): Promise<ApplyResult>;
   onOpenPage(pageId: string): void;
@@ -69,6 +72,12 @@ export interface NativePageDocumentProps {
   onStartConversation?(text: string, workspaceId: string): void;
   /** Opens a conversation a block names (a conflict's version); without it the name is plain text. */
   onOpenConversation?(nodeId: string): void;
+  /**
+   * The reveal of the page this document draws part of, when its host draws
+   * the page as several documents (a home's segments) that share one stagger
+   * and one record of the person's edits; a document without one keeps its own.
+   */
+  reveal?: BlockReveal;
 }
 
 /** What a native block's Copy puts on the clipboard: the block as the block catalog writes it. */
@@ -261,20 +270,29 @@ function NativePageDocument(props: NativePageDocumentProps) {
   // What was submitted through the page's forms, polls and choices; one set for the page and its detail views.
   const host = useMemo(() => ({ kind: 'page' as const, pageId: props.page.id }), [props.page.id]);
   const submissions = useBlockSubmissions(connectionId, props.page.workspaceId, host);
+  // Blocks someone else writes while the page is on screen rise in, and the ones they remove collapse out
+  // (blockReveal); the page's own copy, loaded and current, is where that starts.
+  const ownReveal = useBlockReveal(props.page, !props.readOnly);
+  const reveal = props.reveal ?? ownReveal;
   return <PageViewHost key={identity} page={props.page} renderBlocks={ids => <>
     {ids.some(id => !props.page.blocks.some(block => block.id === id)) && <p role="status">Some content in this view is no longer available.</p>}
-    <NativePageDocumentContent {...props} submissions={submissions}
+    <NativePageDocumentContent {...props} submissions={submissions} reveal={reveal}
       visibleBlocks={ids.flatMap(id => { const block = props.page.blocks.find(block => block.id === id); return block ? [block] : []; })} detailView />
   </>}>
-    <NativePageDocumentContent {...props} submissions={submissions} />
+    <NativePageDocumentContent {...props} submissions={submissions} reveal={reveal} />
   </PageViewHost>;
 }
+
+/** Whether a document draws this block: views draw nowhere, and detail-only blocks only in a detail view. */
+const drawn = (block: PageBlock, detailView: boolean) => block.type !== 'view' && (detailView || block.visibility !== 'detail');
+type PresentedBlock = { id: string; frame: React.ReactElement<React.ComponentProps<typeof BlockFrame>> };
 
 function NativePageDocumentContent({
   page,
   visibleBlocks = page.blocks,
+  onEmptySegment,
   sourceLabel,
-  onEdit,
+  onEdit: hostEdit,
   onOpenPage,
   onOpenSource,
   onAsk,
@@ -298,7 +316,17 @@ function NativePageDocumentContent({
   onOpenConversation,
   detailView = false,
   submissions,
-}: NativePageDocumentProps & { detailView?: boolean; submissions: BlockSubmissions }) {
+  reveal,
+}: NativePageDocumentProps & { detailView?: boolean; submissions: BlockSubmissions; reveal: BlockReveal }) {
+  // The page draws the person's edit before it is saved: what appears meanwhile, and what the save brings back, is theirs.
+  const onEdit = useCallback(async (ops: PageEditOp[], revision: number): Promise<ApplyResult> => {
+    const ended = reveal.ownEdit();
+    try {
+      return await hostEdit(ops, revision);
+    } finally {
+      ended();
+    }
+  }, [hostEdit, reveal]);
   // A block's own choices and prompts go to the agent's panel, in any area (DESIGN-v2 §1.3).
   const assistantAvailable = useCompanionAssistant().status !== 'unsupported';
   // Blocks a check-in wrote whose media the user chose to load (DESIGN-v2 §2.6.2).
@@ -307,6 +335,55 @@ function NativePageDocumentContent({
   const companionName = useCompanionName();
   const instanceId = useId();
   const documentRef = useRef<HTMLDivElement>(null);
+  const domId = useCallback((block: PageBlock) => `page-block-${detailView ? `${instanceId}-` : ''}${block.id}`, [detailView, instanceId]);
+  const committed = useRef<{ blocks: readonly PageBlock[]; frames: PresentedBlock[] } | null>(null);
+  const [retained, setLeaving] = useState<readonly LeavingBlock<PresentedBlock>[]>([]);
+  const leaving = useMemo(() => {
+    const previous = committed.current;
+    const gone = previous && previous.blocks !== visibleBlocks && reveal.others()
+      ? departedBlocks(previous.frames, visibleBlocks, page.blocks) : [];
+    const pending = retained.filter(({ block }) => !visibleBlocks.some((live) => live.id === block.id));
+    return gone.length || pending.length !== retained.length ? [...pending, ...gone] : retained;
+  }, [retained, visibleBlocks, page.blocks, reveal]);
+  // Each collapse under way, by block id, with what cancels it.
+  const collapsingRef = useRef(new Map<string, () => void>());
+  // The revision of each block drawn at the last commit: a block whose rev moved was rewritten in place.
+  const drawnRevsRef = useRef<ReadonlyMap<string, number> | null>(null);
+  // After the commit that draws new blocks, before paint; also when the page's own copy turns live (readOnly), the
+  // look that starts the quiet window.
+  useLayoutEffect(() => {
+    const list = documentRef.current;
+    if (!list) return;
+    const frames = drawnBlockFrames(list);
+    revealDrawn(frames, visibleBlocks.map((block) => block.id), reveal);
+    // A block someone else rewrote in place lights once and decays (MO-24); the person's own edits and hydration don't.
+    const revs = new Map(visibleBlocks.map((block) => [block.id, block.rev] as const));
+    const previous = drawnRevsRef.current;
+    drawnRevsRef.current = revs;
+    if (previous && reveal.others()) {
+      for (const [id, rev] of revs) {
+        const el = frames.get(id);
+        const was = previous.get(id);
+        if (el && was !== undefined && was !== rev) flashRewritten(el);
+      }
+    }
+    const visible = new Set(visibleBlocks.map((block) => block.id));
+    const collapsing = collapsingRef.current;
+    // A block that came back is simply there again.
+    for (const [id, cancel] of collapsing) if (visible.has(id)) { cancel(); collapsing.delete(id); }
+    for (const { block } of leaving) {
+      const el = frames.get(block.id);
+      if (!el || visible.has(block.id) || collapsing.has(block.id)) continue;
+      const collapse = collapseOut(el);
+      collapsing.set(block.id, collapse.cancel);
+      // Only the collapse still in charge drops the block: a cancelled one's promise settles a task later.
+      void collapse.finished.then(() => {
+        if (collapsingRef.current.get(block.id) !== collapse.cancel) return;
+        collapsingRef.current.delete(block.id);
+        setLeaving((current) => current.filter((entry) => entry.block.id !== block.id));
+      });
+    }
+  }, [leaving, readOnly, reveal, visibleBlocks]);
   // Databases and task boards take their narrow form where the page is narrow (the panel docked beside it).
   const narrowLayout = useNarrowLayout(documentRef);
   const tablesCompact = compact || narrowLayout;
@@ -494,7 +571,7 @@ function NativePageDocumentContent({
     const held = checkin ? remoteMediaIn(block) : 'none';
     return <BlockFrame
       key={block.id}
-      id={`page-block-${detailView ? `${instanceId}-` : ''}${block.id}`}
+      id={domId(block)}
       block={display}
       ctx={{ ...ctx,
         loadImages: !checkin,
@@ -509,7 +586,19 @@ function NativePageDocumentContent({
       renderBlock={held !== 'none' ? (displayBlock, blockCtx) => <HeldMedia media={held} onLoad={() => loadMedia(block.id)}>{renderBlock(displayBlock, blockCtx)}</HeldMedia> : renderBlock}
       renderDecorations={() => <>{renderDecorations?.(block)}{decisionNote?.blockId === block.id && <p className="native-page-decision-note" role="alert">{decisionNote.text}</p>}{blockNote?.blockId === block.id && <p className="native-page-note" role="status">{blockNote.text}</p>}<div data-page-view-outlet="" /></>}
     />;
-  }, [chrome, compact, ctx, michiBlocks, readOnly, renderBlock, renderDecorations, activeSelection, decisionNote, blockNote, drag.dragging, sourceLabel, onOpenSource, detailView, instanceId, loadedMedia, loadMedia]);
+  }, [chrome, compact, ctx, michiBlocks, readOnly, renderBlock, renderDecorations, activeSelection, decisionNote, blockNote, drag.dragging, sourceLabel, onOpenSource, detailView, domId, loadedMedia, loadMedia]);
+
+  const frames = visibleBlocks.flatMap((block, index) => drawn(block, detailView)
+    ? [{ id: block.id, frame: frameFor(block, index) }] : []);
+  // Keep the committed frame, including its media gate and native renderers, until its exit finishes.
+  useLayoutEffect(() => {
+    committed.current = { blocks: visibleBlocks, frames };
+    if (leaving !== retained) setLeaving(leaving);
+  }, [visibleBlocks, frames, leaving, retained]);
+  const rendered = withLeaving(frames, leaving);
+  useLayoutEffect(() => {
+    if (!detailView && !visibleBlocks.length && !leaving.length) onEmptySegment?.();
+  }, [detailView, leaving.length, onEmptySegment, visibleBlocks.length]);
 
   // The page title and chrome belong to the document shell around this list.
   return (
@@ -518,11 +607,11 @@ function NativePageDocumentContent({
       const id = clickedBlockId(event);
       if (id) chrome.select(id, 'toggle');
     } : undefined} aria-label={`${page.title || 'Untitled page'} content`}>
-      {visibleBlocks.map((block, index) => block.type === 'view' || (!detailView && block.visibility === 'detail') ? null : frameFor(block, index))}
+      {rendered.map((entry) => entry.leaving ? React.cloneElement(entry.block.frame, { leaving: true }) : entry.block.frame)}
       {drag.drop && createPortal(<div className="native-page-drop" aria-hidden="true" style={{ left: drag.drop.left, top: drag.drop.top, width: drag.drop.width }} />, document.body)}
       {(actionError || drag.error) && <p className="native-page-decision-note" role="alert">{actionError || drag.error}</p>}
       {blockNote && !(blockNote.blockId && nativeById.has(blockNote.blockId)) && <p className="native-page-note" role="status">{blockNote.text}</p>}
-      {!page.blocks.length && <EmptyPageEditor page={page} onEdit={onEdit} onOrphanDraft={onOrphanDraft} readOnly={readOnly} />}
+      {!onEmptySegment && !page.blocks.length && <EmptyPageEditor page={page} onEdit={onEdit} onOrphanDraft={onOrphanDraft} readOnly={readOnly} />}
     </div>
     </PageBlocksContext.Provider></MichiMantine>
   );

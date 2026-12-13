@@ -19,6 +19,8 @@ import { MAINTENANCE_BOOTSTRAP_INSTRUCTIONS, META_AGENT_MAINTENANCE_TOOL_NAMES }
 import { memoryExtractionBootstrapInstructions } from '../src/services/memory/extractionProfile';
 import { memoryProfileBootstrapInstructions } from '../src/services/memory/userProfile';
 import { CONSOLIDATION_INSTRUCTIONS } from '../src/services/memory/consolidationPolicy';
+import { createAgentToolBridge } from '../src/agents/toolBridge';
+import { artifactWriteCwd } from '../src/services/workspaceSandbox';
 
 let tmpDir: string;
 let optionsSeen: NewAgentSessionOptions | undefined;
@@ -39,6 +41,8 @@ function maintenanceRuntime(): AgentRuntime {
     async warm() {},
     async listModels() { return [{ id: 'auto', isDefault: true, supportsReasoning: false }]; },
     async newSession(opts) {
+      // As Node reports a child whose working directory is gone: the executable's name, ENOENT.
+      if (!fs.existsSync(opts.cwd)) throw new Error('spawn /usr/local/bin/agent-cli ENOENT');
       sessionCreations += 1;
       optionsSeen = opts;
       const session: AgentSession = {
@@ -212,4 +216,72 @@ test('an automatic memory session gets its run\'s instructions: reading turns, o
   assert.deepEqual(tidy.toolProfile?.allowedToolNames, tools);
   assert.notEqual(tidy.profileHash, extraction.profileHash, 'its own session profile');
   assert.notEqual(tidy.profileHash, rebuild.profileHash);
+});
+
+test('Pages upkeep and automatic memory open in Michi\'s private folder, so a workspace whose folder is gone keeps both; upkeep\'s artifacts still go to the workspace\'s folder', async () => {
+  const workspaceDir = path.join(tmpDir, 'labor');
+  fs.mkdirSync(workspaceDir);
+  getDb().prepare("UPDATE workspaces SET cwd = ? WHERE id = 'ws-maintenance'").run(workspaceDir);
+  const memoryJob = { ...scheduledJob, id: 'job-memory', name: 'Automatic memory', prompt: 'Extract memories' } as ScheduledJobRecord;
+  getDb().prepare(`INSERT INTO scheduled_jobs(id,workspace_id,name,prompt,schedule,created_at,updated_at) VALUES(?,?,?,?,?,1,1)`)
+    .run(memoryJob.id, memoryJob.workspaceId, memoryJob.name, memoryJob.prompt, JSON.stringify(memoryJob.schedule));
+  getDb().prepare(`INSERT INTO memory_extraction_cursors(workspace_id,owner_user_id,job_id,completion_cursor,created_at,updated_at)
+    VALUES(?,?,?,0,1,1)`).run(memoryJob.workspaceId, LOCAL_AGENT_OWNER_ID, memoryJob.id);
+  const manager = new ChatManager(undefined, tmpDir);
+  const executor = new ChatScheduledJobExecutor({
+    chatHub: new ChatHub({ retentionMs: 100 }),
+    getRuntime: (id) => id === 'pi' ? runtime : undefined,
+    ensureSession: (input) => manager.ensureParentSession(input),
+    clock: () => 10,
+  });
+  const run = async (job: ScheduledJobRecord, runId: string, planId: string) => {
+    const context = { workspaceId: job.workspaceId, ownerUserId: LOCAL_AGENT_OWNER_ID, jobId: job.id, runId, claimedBy: 'worker-1',
+      configRevision: 1, planId, sources: [] };
+    const handle = await executor.start(job, { id: runId } as ScheduledJobRunRecord, { onAttention: () => {}, maintenanceContext: context });
+    return { nodeId: handle.nodeId, outcome: await handle.done, cwd: optionsSeen?.cwd };
+  };
+  const privateCwd = path.join(tmpDir, 'maintenance', '.michi');
+  const bridge = createAgentToolBridge({
+    createChild: async () => { throw new Error('no branches here'); },
+    artifactCwd: (session) => artifactWriteCwd(session, tmpDir),
+  });
+
+  const upkeep = await run(scheduledJob, 'run-upkeep', 'plan-1');
+  assert.equal(upkeep.outcome.status, 'succeeded');
+  assert.equal(upkeep.cwd, privateCwd);
+  const saved = bridge.saveContext!({ cwd: privateCwd, chatId: upkeep.nodeId, name: 'upkeep-notes', body: 'notes' });
+  assert.deepEqual(saved, { name: 'upkeep-notes', filePath: '.contexts/upkeep-notes.md', size: 5 });
+  assert.equal(fs.readFileSync(path.join(workspaceDir, '.contexts', 'upkeep-notes.md'), 'utf8'), 'notes');
+  assert.equal(fs.existsSync(path.join(privateCwd, '.contexts')), false, 'nothing of the user\'s in Michi\'s folder');
+
+  fs.rmSync(workspaceDir, { recursive: true });
+  const without = await run(scheduledJob, 'run-upkeep-2', 'plan-2');
+  assert.equal(without.outcome.status, 'succeeded', 'the folder is not needed to start upkeep');
+  assert.equal(without.cwd, privateCwd);
+  const memory = await run(memoryJob, 'run-memory', 'mxr-1');
+  assert.equal(memory.outcome.status, 'succeeded');
+  assert.equal(memory.cwd, privateCwd);
+  const refused = bridge.saveContext!({ cwd: privateCwd, chatId: without.nodeId, name: 'upkeep-notes', body: 'notes' });
+  assert.equal('error' in refused ? refused.error.code : null, 'UNAVAILABLE', 'only the write that needs the folder fails');
+  assert.equal(fs.existsSync(workspaceDir), false, 'a folder that is gone is not made again');
+});
+
+test('a scheduled job in a workspace whose folder is gone stops in the folder\'s words, not as a missing CLI, and opens nothing', async () => {
+  const gone = path.join(tmpDir, 'labor');
+  getDb().prepare("UPDATE workspaces SET cwd = ? WHERE id = 'ws-maintenance'").run(gone);
+  const userJob = { ...scheduledJob, id: 'job-user', name: 'Daily summary', prompt: 'Summarize today' } as ScheduledJobRecord;
+  getDb().prepare(`INSERT INTO scheduled_jobs(id,workspace_id,name,prompt,schedule,created_at,updated_at) VALUES(?,?,?,?,?,1,1)`)
+    .run(userJob.id, userJob.workspaceId, userJob.name, userJob.prompt, JSON.stringify(userJob.schedule));
+  const manager = new ChatManager(undefined, tmpDir);
+  const executor = new ChatScheduledJobExecutor({
+    chatHub: new ChatHub({ retentionMs: 100 }),
+    getRuntime: (id) => id === 'pi' ? runtime : undefined,
+    ensureSession: (input) => manager.ensureParentSession(input),
+    clock: () => 10,
+  });
+  await assert.rejects(executor.start(userJob, { id: 'run-user' } as ScheduledJobRunRecord, { onAttention: () => {} }), {
+    name: 'WorkspaceFolderError',
+    message: `Workspace folder does not exist or is not accessible: ${gone}. Select an existing folder for this Workspace.`,
+  });
+  assert.equal(sessionCreations, 0);
 });

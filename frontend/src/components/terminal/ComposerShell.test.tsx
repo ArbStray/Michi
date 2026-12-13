@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openFilePicker } from '../../hooks/useKeyboardDismiss';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
+import { morphComposer, snapshotComposer } from './composerMorph';
 
 const wideWidth = window.innerWidth;
 const setWidth = (value: number) => Object.defineProperty(window, 'innerWidth', { configurable: true, value });
@@ -28,6 +29,15 @@ function Shell({ ref, ...props }: Partial<React.ComponentProps<typeof ComposerSh
 }
 const collapsed = () => document.querySelector('.terminal-composer')!.hasAttribute('data-collapsed');
 const caretRow = () => document.querySelector('.terminal-composer__input') as HTMLElement;
+
+it('fades the drag outline on entry and clears a rapid reversal immediately', () => {
+  const view = render(<Shell />);
+  view.rerender(<Shell dragHover />);
+  const composer = view.container.querySelector<HTMLElement>('.terminal-composer')!;
+  expect(composer.style.transition).toContain('outline-color');
+  view.rerender(<Shell />);
+  expect(composer.style.transition).not.toContain('outline-color');
+});
 
 describe('ComposerShell on a phone', () => {
   it('rests as one row, opens when engaged and settles again on a tap elsewhere', () => {
@@ -373,6 +383,22 @@ describe('ComposerShell height after a desktop send', () => {
     }
   });
 
+  it('settles a send that removes a row and fades an inert copy at its old position', () => {
+    preBlocks = <div><button>Discard file</button></div>;
+    preHeight = 40;
+    const { handle, root, pre, rerender } = mount();
+    pre!.firstElementChild!.getBoundingClientRect = pre!.getBoundingClientRect;
+    act(() => handle.current!.settle());
+    rerender(undefined);
+    height = 60;
+    resize();
+    const ghost = root.querySelector('.terminal-composer__ghost[inert][aria-hidden="true"]');
+    expect(ghost?.textContent).toBe('Discard file');
+    expect(animations.find(a => a.target === ghost)?.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    act(() => animations[0].finish());
+    expect(ghost?.isConnected).toBe(false);
+  });
+
   it('snaps when a queued message lands with the emptied field (Send next)', () => {
     preBlocks = <div>Queued: first</div>;
     preHeight = 30;
@@ -451,5 +477,88 @@ describe('ComposerShell rest after a phone send', () => {
     const { lowered, frame } = send(0);
     expect(lowered).toBe(false);
     expect(frame?.duration).toBe(180);
+  });
+});
+
+it('holds phone pre-blocks until the opening frame makes room and fades their copy at rest', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="terminal-composer__morph"></div><div class="composer-pre-blocks-scroll">Queued</div>';
+  document.body.append(root);
+  const frame = root.firstElementChild as HTMLElement;
+  const pre = root.lastElementChild as HTMLElement;
+  let open = false;
+  root.getBoundingClientRect = () => new DOMRect(0, open ? 100 : 160, 200, open ? 100 : 40);
+  pre.getBoundingClientRect = () => open ? new DOMRect(0, 100, 200, 60) : new DOMRect();
+  const original = Element.prototype.animate;
+  const animate = vi.fn(function (this: Element, _frames: Keyframe[], _timing: KeyframeAnimationOptions) {
+    return { effect: { target: this }, cancel: vi.fn(), addEventListener: vi.fn() };
+  });
+  Element.prototype.animate = animate as unknown as Element['animate'];
+  try {
+    const resting = snapshotComposer(root);
+    open = true;
+    pre.scrollTop = 20;
+    const expanded = snapshotComposer(root);
+    const end = morphComposer(root, frame, resting, expanded, () => {});
+    expect(animate.mock.calls[animate.mock.contexts.indexOf(pre)]?.[0]).toEqual([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }]);
+    end();
+    open = false;
+    pre.scrollTop = 0;
+    const cancel = morphComposer(root, frame, expanded, resting, () => {});
+    const ghost = root.querySelector('.terminal-composer__ghost[inert]');
+    expect(ghost?.textContent).toBe('Queued');
+    expect(ghost?.scrollTop).toBe(20);
+    cancel();
+    expect(ghost?.isConnected).toBe(false);
+  } finally { Element.prototype.animate = original; root.remove(); }
+});
+
+describe('ComposerShell on an iPhone keyboard', () => {
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1';
+  const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
+  const move = (height: number, offsetTop: number) => act(() => {
+    viewport.height = height;
+    viewport.offsetTop = offsetTop;
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  beforeEach(() => {
+    viewport.height = window.innerHeight;
+    viewport.offsetTop = 0;
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE);
+  });
+  afterEach(() => {
+    delete (window as { visualViewport?: unknown }).visualViewport;
+    vi.restoreAllMocks();
+  });
+
+  it('rides above the keyboard and its form bar while its field has focus', () => {
+    setWidth(390);
+    const lift = vi.fn();
+    render(<Shell position="absolute" onKeyboardLift={lift}
+      input={<div role="textbox" aria-label="Message" tabIndex={0} className="ProseMirror" />} />);
+    const card = document.querySelector<HTMLElement>('.terminal-composer')!;
+    // Laid out from its bottom offset in a pane that runs to the layout bottom.
+    vi.spyOn(card, 'getBoundingClientRect').mockImplementation(() => {
+      const bottom = window.innerHeight - parseFloat(card.style.bottom);
+      return { top: bottom, bottom, left: 0, right: 0, width: 0, height: 0, x: 0, y: bottom, toJSON: () => ({}) } as DOMRect;
+    });
+    expect(card.style.bottom).toBe('12px');
+    act(() => screen.getByRole('textbox').focus());
+    // innerHeight 768: a 300px keyboard before iOS pans, the 52px form bar over it.
+    move(468, 0);
+    expect(card.style.bottom).toBe('364px');
+    expect(lift).toHaveBeenLastCalledWith(352);
+    // Its top stays on screen: 416px above the bar, 12px off each edge.
+    expect(card.style.getPropertyValue('--composer-field-room')).toBe('392px');
+    // iOS pans 280px to the caret: the card takes what is left.
+    move(468, 280);
+    expect(card.style.bottom).toBe('84px');
+    expect(lift).toHaveBeenLastCalledWith(72);
+    expect(card.style.getPropertyValue('--composer-field-room')).toBe('392px');
+    act(() => screen.getByText('elsewhere').focus());
+    expect(card.style.bottom).toBe('12px');
+    expect(lift).toHaveBeenLastCalledWith(0);
+    expect(card.style.getPropertyValue('--composer-field-room')).toBe('');
   });
 });

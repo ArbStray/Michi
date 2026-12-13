@@ -28,37 +28,27 @@ describe('Appearance at a glance', () => {
     expect(advanced().getAttribute('aria-expanded')).toBe('false');
     expect(advanced().getAttribute('aria-controls')).toBeNull();
     // One row under the Advanced label says what it holds, and names itself by both.
-    expect(advanced().textContent).toBe('Font, code blocks, glass, corner radius and 6 more');
+    expect(advanced().textContent).toBe('Font, glass and 4 more');
     expect(advanced().closest('.settings-section')!.querySelector('.settings-section__title')!.textContent).toBe('Advanced');
     fireEvent.click(advanced());
     expect(advanced().getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(advanced().getAttribute('aria-controls')!)).toBeTruthy();
-    expect(rowNames().slice(11)).toEqual(['Interface font', 'Composer size', 'Code blocks', 'Code wrap',
-      'Corner radius', 'Sidebar row style', 'Sidebar timestamps', 'Sidebar glass',
+    expect(rowNames().slice(11)).toEqual(['Interface font', 'Composer size', 'Sidebar timestamps', 'Sidebar glass',
       'Single-pane reading width', 'Chrome rules']);
     fireEvent.click(advanced());
     expect(rowNames()).toHaveLength(11);
   });
 
   it('counts in its "N more" the Advanced rows its line does not name', () => {
-    const named = new Set(['Interface font', 'Code blocks', 'Corner radius', 'Window glass', 'Sidebar glass']);
+    const named = new Set(['Interface font', 'Window glass', 'Sidebar glass']);
     for (const layout of ['window', 'phone'] as const) {
       const { unmount } = render(<SettingsLayoutContext.Provider value={layout}><AppearancePane /></SettingsLayoutContext.Provider>);
       const shown = rowNames().length;
       fireEvent.click(advanced());
       const unnamed = rowNames().slice(shown).filter((name) => !named.has(name!));
-      expect(advanced().textContent).toBe(`Font, code blocks, glass, corner radius and ${unnamed.length} more`);
+      expect(advanced().textContent).toBe(`Font, glass and ${unnamed.length} more`);
       unmount();
     }
-  });
-
-  it('picks the code block style under Advanced', () => {
-    render(<AppearancePane />);
-    fireEvent.click(advanced());
-    const code = screen.getByRole('radiogroup', { name: 'Code blocks' });
-    expect((within(code).getByRole('radio', { name: 'Hairline' }) as HTMLInputElement).checked).toBe(DEFAULT_PREFS.codeBlockStyle === 'hairline');
-    fireEvent.click(within(code).getByRole('radio', { name: 'Header' }));
-    expect(setPref).toHaveBeenCalledWith('codeBlockStyle', 'header');
   });
 
   it('tunes the glass and puts it back to its defaults, leaving Window glass as set', () => {
@@ -266,15 +256,15 @@ describe('Appearance on a phone', () => {
     phone();
     expect(screen.queryByText('Dim unfocused panes')).toBeNull();
     expect(screen.queryByText('Single-page mode')).toBeNull();
-    expect(advanced().textContent).toBe('Font, code blocks, glass, corner radius and 3 more');
+    expect(advanced().textContent).toBe('Font, glass and 1 more');
     fireEvent.click(advanced());
     expect(screen.queryByRole('slider', { name: 'Default pane width' })).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Single-pane reading width' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Pane width mode' })).toBeNull();
     expect(screen.queryByText('Chrome rules')).toBeNull();
     // What a phone does use stays.
-    expect(screen.getByRole('slider', { name: 'Corner radius' })).toBeTruthy();
-    expect(screen.getByText('Code wrap')).toBeTruthy();
+    expect(screen.getByRole('slider', { name: 'Sidebar glass' })).toBeTruthy();
+    expect(screen.getByText('Sidebar timestamps')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Gruvbox' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Reduce motion' })).toBeTruthy();
     expect(screen.queryByRole('slider', { name: 'Dim strength' })).toBeNull();

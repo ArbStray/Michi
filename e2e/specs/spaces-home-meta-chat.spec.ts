@@ -41,10 +41,10 @@ test('Pages opens on its Home, a workspace home opens from the sidebar, and ⌘J
   await openArea(page, 'spaces');
   await expect(areaButton(page, 'spaces')).toHaveAttribute('aria-current', 'page');
   const home = page.locator('main.spaces-home');
-  await expect(home.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(home.getByRole('heading', { name: 'Pages', level: 1 })).toBeVisible();
   await expect(home.getByText('Two threads moved overnight.')).toBeVisible();
   const sidebar = page.locator('.spaces-side');
-  await expect(sidebar.getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(sidebar.getByRole('button', { name: 'Pages', exact: true })).toHaveAttribute('aria-current', 'page');
 
   // A workspace row opens that workspace's home.
   await sidebar.getByRole('button', { name: /^Release work/ }).click();
@@ -85,7 +85,7 @@ test('Pages opens on its Home, a workspace home opens from the sidebar, and ⌘J
   await openArea(page, 'conversations');
   await expect(panel).toBeVisible();
   await openArea(page, 'spaces');
-  await expect(home.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(home.getByRole('heading', { name: 'Pages', level: 1 })).toBeVisible();
   await expect(panel).toBeVisible();
   expect(errors).toEqual([]);
 });

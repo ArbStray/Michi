@@ -36,6 +36,33 @@ export function pickMenuSide({ aboveSpace, belowSpace, wanted, preferBelow = fal
   return above ? 'above' : 'below';
 }
 
+/**
+ * A surface placed once at its anchor (placeBelowAnchor) does not follow it,
+ * so it closes when the anchor moves under it: the window resizes, the page
+ * scrolls, or a scroller that holds the anchor scrolls. A scroll anywhere else
+ * leaves it open: a pane beside it that follows a streaming reply scrolls on
+ * every frame, and so may the surface's own list.
+ */
+export function useDismissWhenAnchorMoves(active: boolean, anchor: Element, dismiss: () => void): void {
+  const dismissRef = React.useRef(dismiss);
+  dismissRef.current = dismiss;
+  React.useEffect(() => {
+    if (!active) return;
+    const onResize = () => dismissRef.current();
+    const onScroll = (event: Event) => {
+      const scroller = event.target;
+      // The window or the document: the page itself scrolled.
+      if (!(scroller instanceof Node) || !anchor.isConnected || scroller.contains(anchor)) dismissRef.current();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [active, anchor]);
+}
+
 /** Keep a fixed, portaled surface attached while its viewport or measured size changes. */
 export function useAnchoredPosition({ anchor, surfaceRef, measure, dependencies = [] }: {
   anchor: HTMLElement | null;

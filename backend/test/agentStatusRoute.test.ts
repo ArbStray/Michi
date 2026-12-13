@@ -40,7 +40,7 @@ describe('chooseSanitizedModel', () => {
 });
 
 describe('/agent/status runtime options', () => {
-  const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+  const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
   const mcpRegistry = { create: () => ({ slotId: 'slot-status' }), dispose: async () => {}, get: () => undefined } as unknown as McpSlotRegistry;
   const codexClient = {
     onServerRequest: () => {}, onExit: () => {}, ensureStarted: async () => {}, shutdown: async () => {},

@@ -5,9 +5,6 @@
    list. Palette tokens only. */
 
 /* ── Document additions ───────────────────────────────────────── */
-.michi-doc-frame { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
-.michi-doc-frame > .michi-doc { min-width: 0; }
-
 .space-doc__menu { margin-left: auto; }
 .space-doc__notice,
 .space-doc__status { margin: 0; color: var(--term-muted); font-size: var(--fs-sm); }
@@ -26,9 +23,9 @@
 .spaces-home__head { display: flex; flex-direction: column; gap: 8px; }
 .spaces-home__head .area-settings__kicker { margin: 0; }
 .spaces-home__head .spaces-home__title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* The date or count beside a title sits on the title's (first) baseline; the buttons beside it stay centred. */
-.spaces-home__title-row > .spaces-home__title:has(+ :is(.spaces-home__date, .all-tasks__count)),
-.spaces-home__title-row > :is(.spaces-home__date, .all-tasks__count) { align-self: baseline; }
+/* The date beside a title sits on the title's (first) baseline; the buttons beside it stay centred. */
+.spaces-home__title-row > .spaces-home__title:has(+ .spaces-home__date),
+.spaces-home__title-row > .spaces-home__date { align-self: baseline; }
 .spaces-home__title {
   margin: 0;
   color: var(--term-fg);
@@ -126,53 +123,25 @@
 }
 
 /* ── Spaces list (the Workspaces table's form) ────────────────── */
-.spaces-page { flex: 1; min-height: 0; overflow: auto; box-sizing: border-box; padding: 40px clamp(24px, 4vw, 56px); color: var(--term-fg); }
-.spaces-page-inner { max-width: 1160px; margin: 0 auto; }
-.spaces-page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; }
-.spaces-page h1 { margin: 0 0 4px; font: 600 22px/1.2 var(--ui-font); letter-spacing: var(--ls-tight); }
-.spaces-lede { margin: 0; color: var(--term-muted); font-size: var(--fs-md); }
-.spaces-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.spaces-toolbar label { display: flex; align-items: center; gap: 8px; color: var(--term-muted); font-size: var(--fs-sm); }
 .spaces-toolbar select,
-.spaces-modal input {
+.spaces-modal input:not([type='checkbox']) {
   height: 30px; padding: 0 10px; border: 1px solid var(--term-line); border-radius: var(--ui-radius);
   background: var(--term-surface); color: var(--term-fg); font: inherit; font-size: var(--fs-md);
 }
-.spaces-table-wrap { overflow: auto; }
-.spaces-table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--fs-md); }
-.spaces-table th {
-  padding: 0 12px 10px; border-bottom: 1px solid var(--term-line); color: var(--term-muted);
-  font: 500 var(--fs-xs)/1 var(--ui-font); letter-spacing: var(--ls-caps-wide); text-transform: uppercase; white-space: nowrap;
-}
-.spaces-table td { height: 54px; padding: 0 12px; border-bottom: 1px solid var(--term-line); color: var(--term-mid); vertical-align: middle; }
-.spaces-table tbody tr:hover td { background: var(--term-alt); }
-.spaces-title-link { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--term-fg); font: 500 var(--fs-lg)/1.3 var(--ui-font); text-align: left; cursor: pointer; }
-.spaces-title-link:hover { color: var(--term-accent); }
-.spaces-color-dot { flex: none; width: 8px; height: 8px; border-radius: var(--ui-radius-pill); }
-.spaces-child-titles { padding: 3px 0 0 18px; color: var(--term-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.spaces-pending { color: var(--term-accent); white-space: nowrap; }
-.spaces-synced { color: var(--term-muted); }
-.spaces-state { display: flex; align-items: center; justify-content: center; gap: 14px; min-height: 160px; color: var(--term-muted); }
 .spaces-error,
 .spaces-form-error { color: var(--term-danger-text); }
-.spaces-state button,
-.spaces-error button { border: 0; background: transparent; color: var(--term-accent-text); text-decoration: underline; cursor: pointer; }
-.spaces-empty { display: flex; flex-direction: column; align-items: center; padding: clamp(50px, 10vh, 120px) 20px; text-align: center; }
-.spaces-empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 18px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-faint); }
-/* Its glyph: a 30px line icon (size={30}) at the empty-state stroke. */
-.spaces-empty-icon > svg { stroke-width: 1.3; }
-.spaces-empty h2 { margin: 0; font: 600 18px/1.2 var(--ui-font); }
-.spaces-empty p { max-width: 390px; margin: 10px 0 22px; color: var(--term-muted); }
 /* The Create a page form inside its ModalShell. */
 .spaces-modal { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
 .spaces-modal label { display: flex; flex-direction: column; gap: 6px; color: var(--term-muted); font-size: var(--fs-sm); }
-.spaces-modal input,
+.spaces-modal input:not([type='checkbox']),
 .spaces-modal select { width: 100%; box-sizing: border-box; }
+.spaces-modal .spaces-maintenance-enrollment { flex-direction: row; gap: 8px; }
+.spaces-maintenance-enrollment input[type='checkbox'] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--term-accent);
+}
+.spaces-maintenance-enrollment:has(input:disabled) { cursor: not-allowed; }
 .spaces-modal footer { display: flex; justify-content: flex-end; gap: 8px; }
 .spaces-form-error { margin: 0; font-size: var(--fs-sm); }
-.spaces-maintenance-status { color: var(--term-muted); font-size: var(--fs-sm); }
-@media (max-width: 760px) {
-  .spaces-page-header { flex-direction: column; align-items: flex-start; }
-  .spaces-table th:nth-child(4),
-  .spaces-table td:nth-child(4) { display: none; }
-}

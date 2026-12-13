@@ -61,11 +61,6 @@ export default defineConfig({
     commonjsOptions: {
       include: [/node_modules/, /shared\/dist/],
     },
-    modulePreload: {
-      resolveDependencies(_filename, deps) {
-        return deps.filter((dep) => !dep.includes('markdown-streamdown') && !dep.includes('markdown-code'));
-      },
-    },
     rollupOptions: {
       output: {
         manualChunks: frontendManualChunk,

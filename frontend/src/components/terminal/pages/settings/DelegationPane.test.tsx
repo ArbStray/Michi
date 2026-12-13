@@ -55,6 +55,15 @@ let header: SettingsHeaderAction | null = null;
 const renderPane = () => render(<SettingsHeaderActionContext.Provider value={(action) => { header = action; }}><DelegationPane /></SettingsHeaderActionContext.Provider>);
 const footerProblems = () => Array.from(document.querySelectorAll('.delegation-problems p')).map((line) => line.textContent);
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+/** Renames the open route in place: the name opens as a field, Enter keeps it. */
+const rename = (name: string) => {
+  if (!screen.queryByRole('textbox', { name: 'Name' })) click('Rename');
+  const field = screen.getByRole('textbox', { name: 'Name' });
+  fireEvent.change(field, { target: { value: name } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+};
+/** Opens what the route runs on: the composer's model picker. */
+const openTarget = () => fireEvent.click(screen.getByRole('button', { name: /^Runs on/ }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -108,6 +117,9 @@ describe('Settings › Delegation', () => {
     expect(api.view).toHaveBeenCalledWith('local', USER, expect.anything());
     expect(screen.getByRole('img', { name: '7 runs in the last 7 days' })).toBeTruthy();
     expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toBe('Codex GPT-6.1 Sol · High · Read-only');
+    // The chip draws the effort as the composer's dial: High is the middle of Sol's Medium, High, Extra high.
+    const dial = () => row.closest('li')?.querySelector('.delegation-chip svg[data-effort]')?.getAttribute('data-effort');
+    await waitFor(() => expect(dial()).toBe('0.5'));
     expect(screen.getByText('One question, nothing to change')).toBeTruthy();
     expect(screen.getByText('Anything else stays with the chat’s agent.')).toBeTruthy();
     // Nothing changed yet: no footer.
@@ -115,11 +127,22 @@ describe('Settings › Delegation', () => {
 
     fireEvent.click(row);
     expect(screen.getByRole('heading', { level: 1, name: 'Simple research' })).toBeTruthy();
-    expect(screen.getByText('Your defaults · 7 runs in the last 7 days')).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('radio', { name: 'Extra high' }));
+    expect(screen.getByText('simple_research')).toBeTruthy();
+    expect(screen.getByRole('img', { name: '7 runs in the last 7 days' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · High' }).querySelector('[data-glyph-slot] svg[data-effort]')).toBeTruthy();
+    // Nothing changed yet: as on the list, no footer.
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Runs on/ }));
+    openTarget();
+    fireEvent.change(screen.getByRole('slider', { name: 'Thinking effort' }), { target: { value: '2' } });
+    const footer = screen.getByRole('button', { name: 'Save' }).closest<HTMLElement>('.settings-form-footer')!;
+    expect(footer.style.opacity).not.toBe('');
+    expect(footer.style.transform).toBe('');
     fireEvent.click(screen.getByRole('switch', { name: 'Ultrafast' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' }).querySelector('svg[data-effort]')?.getAttribute('data-effort')).toBe('1');
     fireEvent.click(screen.getByRole('radio', { name: 'Whole workspace' }));
+    expect(screen.getByText('Edits in a Git worktree of its own; you apply its changes. Without Git, edits in place.')).toBeTruthy();
     click('Save');
 
     await screen.findByRole('button', { name: 'Simple research' });
@@ -171,7 +194,8 @@ describe('Settings › Delegation', () => {
     policies({ user: policy() });
     renderPane();
     fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Quick research' } });
+    rename('Quick research');
+    expect(screen.getByRole('heading', { level: 1, name: 'Quick research' })).toBeTruthy();
     expect(screen.getByText('quick_research')).toBeTruthy();
     click('Delegation');
     expect(await screen.findByRole('button', { name: 'Quick research' })).toBeTruthy();
@@ -197,14 +221,21 @@ describe('Settings › Delegation', () => {
     expect(await screen.findByText('No routes')).toBeTruthy();
     expect(screen.getByText('Tasks stay with the chat’s agent.')).toBeTruthy();
     click('Add route');
-    expect(screen.getByRole('heading', { level: 1, name: 'New route' })).toBeTruthy();
+    // A new route opens with its name to type.
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name' }));
     click('Add route');
     expect(footerProblems()).toEqual(['Name the route.', 'Pick a runtime for the route.']);
+    expect(screen.getByRole('textbox', { name: 'Name' }).getAttribute('aria-invalid')).toBe('true');
     expect(api.save).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Small change' } });
-    fireEvent.change(screen.getByLabelText('Runtime'), { target: { value: 'codex' } });
-    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'openai.gpt-6.1-sol' } });
+    rename('Small change');
+    expect(screen.getByRole('heading', { level: 1, name: 'Small change' })).toBeTruthy();
+    openTarget();
+    fireEvent.click(screen.getByRole('button', { name: /^Select runtime/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Codex' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Select model/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT-6.1 Sol' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol' })).toBeTruthy());
     fireEvent.click(screen.getByRole('radio', { name: 'Whole workspace' }));
     click('Add route');
     await waitFor(() => expect(footerProblems()).toEqual(['Speed tier "turbo" is not valid. Use the tier\'s id']));
@@ -311,13 +342,13 @@ describe('Settings › Delegation', () => {
     renderPane();
     fireEvent.click(await screen.findByRole('radio', { name: 'This workspace' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
-    click('Delete…');
+    click('Delete route…');
     await waitFor(() => expect(api.save).toHaveBeenCalled());
     expect(api.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Delete this route?', message: 'Review stops taking tasks.' }));
     expect(api.save.mock.calls[0][2].rules).toEqual([policy().rules[0]]);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
-    click('Delete…');
+    click('Delete route…');
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith('local', WORKSPACE, 3));
     // One question for both: the route, and the policy it leaves empty.
     expect(api.confirm).toHaveBeenCalledTimes(2);
@@ -358,6 +389,6 @@ describe('Settings › Delegation', () => {
 
     // The page's Add route opens a new route.
     header!.onClick();
-    expect(await screen.findByRole('heading', { level: 1, name: 'New route' })).toBeTruthy();
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeTruthy();
   });
 });

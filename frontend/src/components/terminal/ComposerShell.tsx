@@ -1,3 +1,4 @@
+import { usePaneVisibilityTransition } from './paneStatusMotion';
 import './mobile.css';
 import React, {
   forwardRef,
@@ -13,9 +14,9 @@ import React, {
 } from 'react';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { useKeyboardDismiss } from '../../hooks/useKeyboardDismiss';
-import { onScreenKeyboardUp } from '../../hooks/useKeyboardInset';
+import { onScreenKeyboardUp, useKeyboardFit } from '../../hooks/useKeyboardInset';
 import { DUR, EASE, KEYBOARD_MOVE } from '../../motion/tokens';
-import { composerMotionAllowed, morphComposer, snapshotComposer, type ComposerSnapshot } from './composerMorph';
+import { boxOf, composerGhost, type Box, composerMotionAllowed, morphComposer, snapshotComposer, type ComposerSnapshot } from './composerMorph';
 
 export type ComposerShellPosition = 'absolute' | 'static';
 
@@ -63,6 +64,8 @@ export interface ComposerShellProps {
   onDragOver?: (e: DragEvent<HTMLDivElement>) => void;
   onDragLeave?: (e: DragEvent<HTMLDivElement>) => void;
   onDrop?: (e: DragEvent<HTMLDivElement>) => void;
+  /** TPane only: how far a phone keyboard lifts the floating card, so the transcript keeps room under it. */
+  onKeyboardLift?: (px: number) => void;
 }
 
 export interface ComposerShellHandle {
@@ -95,6 +98,13 @@ const CARET_ROW = '.terminal-composer__input';
  * so the field shrinks a frame or two after the send itself.
  */
 const SEND_SETTLE_WINDOW_MS = 400;
+/** The floating card's distance from the pane's bottom, and from the top of the screen while the keyboard lifts it. */
+const COMPOSER_EDGE_GAP = 12;
+/** The field's cap while the keyboard lifts the card (index.css). */
+const FIELD_ROOM_VAR = '--composer-field-room';
+/** A lifted field still shows two lines. */
+const MIN_FIELD_ROOM = 48;
+
 /** A rest after a send that lowers the keyboard, timed like the keyboard (composerMorph's override). */
 const KEYBOARD_REST = {
   duration: KEYBOARD_MOVE.duration * 1000,
@@ -105,8 +115,9 @@ interface PreBlocksBox {
   /** Its top, from the composer's bottom edge (which stays put). */
   top: number | null;
   height: number;
-  /** Elements inside: a queued message added under a capped height still counts. */
-  count: number;
+  /** Identity also catches an addition that replaces a departing row under the height cap. */
+  elements: Set<Element>;
+  rows: Map<HTMLElement, Box>;
 }
 
 interface SettleStart {
@@ -116,11 +127,17 @@ interface SettleStart {
   pre: PreBlocksBox;
 }
 
-function measurePreBlocks(root: HTMLElement, bottom: number): PreBlocksBox {
+function measurePreBlocks(root: HTMLElement, origin: DOMRect): PreBlocksBox {
   const pre = root.querySelector(PRE_BLOCKS);
-  if (!pre) return { top: null, height: 0, count: 0 };
-  const rect = pre.getBoundingClientRect();
-  return { top: rect.top - bottom, height: rect.height, count: pre.querySelectorAll('*').length };
+  const rows = new Map<HTMLElement, Box>();
+  for (const row of pre?.children ?? []) {
+    if (!(row instanceof HTMLElement)) continue;
+    const box = boxOf(row, origin);
+    if (box) rows.set(row, box);
+  }
+  const rect = pre?.getBoundingClientRect();
+  return { top: rect ? rect.top - origin.bottom : null, height: rect?.height ?? 0,
+    elements: new Set(pre?.querySelectorAll('*')), rows };
 }
 
 function measureSettleStart(root: HTMLElement): SettleStart {
@@ -129,18 +146,18 @@ function measureSettleStart(root: HTMLElement): SettleStart {
   return {
     height: box.height,
     caretTop: caretRow ? caretRow.getBoundingClientRect().top - box.bottom : null,
-    pre: measurePreBlocks(root, box.bottom),
+    pre: measurePreBlocks(root, box),
   };
 }
 
 /**
- * The pre-blocks changed since the send: a queued message (Send next) can
+ * Pre-blocks were added since the send: a queued message (Send next) can
  * land in the commit that empties the field, and rows sliding down from
  * their old places would cross it. Such a send snaps.
  */
-function preBlocksChanged(root: HTMLElement, from: SettleStart): boolean {
-  const now = measurePreBlocks(root, root.getBoundingClientRect().bottom);
-  return now.count !== from.pre.count || Math.abs(now.height - from.pre.height) >= 1;
+function preBlocksAdded(root: HTMLElement, from: SettleStart): boolean {
+  const pre = root.querySelector(PRE_BLOCKS);
+  return Array.from(pre?.querySelectorAll('*') ?? []).some(el => !from.pre.elements.has(el));
 }
 
 /**
@@ -173,6 +190,7 @@ function settleComposerHeight(root: HTMLElement, frame: HTMLElement, from: Settl
   root.setAttribute('data-morphing', '');
   const timing: KeyframeAnimationOptions = { duration: DUR.enter * 1000, easing: `cubic-bezier(${EASE.out.join(', ')})` };
   const animations: Animation[] = [];
+  const ghosts: HTMLElement[] = [];
   try {
     animations.push(frame.animate([{ top: `${box.height - from.height - border}px` }, { top: `${-border}px` }], timing));
     const slide = (el: HTMLElement | null, fromTop: number | null) => {
@@ -183,6 +201,19 @@ function settleComposerHeight(root: HTMLElement, frame: HTMLElement, from: Settl
     };
     if (from.pre.height > 0) slide(root.querySelector<HTMLElement>(PRE_BLOCKS), from.pre.top);
     slide(root.querySelector<HTMLElement>(CARET_ROW), from.caretTop);
+    for (const [row, position] of from.pre.rows) {
+      if (root.contains(row)) continue;
+      const viewportTop = from.pre.top ?? position.y;
+      const clippedTop = Math.max(0, viewportTop - position.y);
+      const clippedBottom = Math.max(0, position.y + position.h - viewportTop - from.pre.height);
+      if (clippedTop + clippedBottom >= position.h) continue;
+      const ghost = composerGhost(root, row, position, box.height, border);
+      if (clippedTop || clippedBottom) ghost.style.clipPath = `inset(${clippedTop}px 0 ${clippedBottom}px)`;
+      ghosts.push(ghost);
+      animations.push(ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: DUR.enter * 1000 * 0.6, easing: timing.easing, fill: 'forwards',
+      }));
+    }
   } catch {
     // An easing the browser rejects: no animation rather than a broken one.
   }
@@ -191,6 +222,7 @@ function settleComposerHeight(root: HTMLElement, frame: HTMLElement, from: Settl
     if (done) return;
     done = true;
     for (const animation of animations) animation.cancel();
+    ghosts.forEach(ghost => ghost.remove());
     // Hand the frame back without its colour transition replaying.
     const transition = root.style.transition;
     root.style.transition = 'none';
@@ -244,13 +276,47 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
       onDragOver,
       onDragLeave,
       onDrop,
+      onKeyboardLift,
     } = props;
 
+    const animateDrag = usePaneVisibilityTransition(dragHover);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const preBlocksRef = useRef<HTMLDivElement | null>(null);
     const [isFocused, setIsFocused] = useState(false);
     const phone = usePhoneLayout();
     const canCollapse = collapsible && phone;
+    // While its field has focus on a phone, the floating card rides on the
+    // keyboard: iOS pans the page only as far as the caret, which left the
+    // send row under the keyboard's form bar. The phone's pane runs to the
+    // layout viewport's bottom, so the keyboard's inset is the lift.
+    const keyboard = useKeyboardFit(phone && isFocused && position === 'absolute');
+    const keyboardLift = keyboard?.bottom ?? 0;
+    const onKeyboardLiftRef = useRef(onKeyboardLift);
+    onKeyboardLiftRef.current = onKeyboardLift;
+    useLayoutEffect(() => { onKeyboardLiftRef.current?.(keyboardLift); }, [keyboardLift]);
+    useLayoutEffect(() => () => onKeyboardLiftRef.current?.(0), []);
+    // Lifted, the card keeps its top on screen and below its pane's top: the
+    // field scrolls inside the room left, less the card's own chrome
+    // (index.css reads the var).
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root || !keyboard) return;
+      const fit = () => {
+        const field = root.querySelector<HTMLElement>('.ProseMirror');
+        if (!field) return;
+        const top = Math.max(window.visualViewport?.offsetTop ?? 0, root.offsetParent?.getBoundingClientRect().top ?? 0) + COMPOSER_EDGE_GAP;
+        const room = root.getBoundingClientRect().bottom - top;
+        const chrome = root.offsetHeight - field.offsetHeight;
+        root.style.setProperty(FIELD_ROOM_VAR, `${Math.max(MIN_FIELD_ROOM, Math.floor(room - chrome))}px`);
+      };
+      fit();
+      const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(fit) : null;
+      observer?.observe(root);
+      return () => {
+        observer?.disconnect();
+        root.style.removeProperty(FIELD_ROOM_VAR);
+      };
+    }, [keyboard]);
     const [engaged, setEngaged] = useState(false);
     // Queued messages, quotes and attachments render here; never hide them.
     // A block marked data-composer-ambient (what the message will say about
@@ -365,7 +431,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         if (endSettle) { stop(); return; }
         const height = root.getBoundingClientRect().height;
         if (Math.abs(height - from.height) < 1) return;
-        if (height > from.height || preBlocksChanged(root, from)) { stop(); return; }
+        if (height > from.height || preBlocksAdded(root, from)) { stop(); return; }
         window.clearTimeout(timer);
         endSettle = settleComposerHeight(root, frame, from, stop);
       });
@@ -457,7 +523,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
             ...(contentMaxWidth != null
               ? { maxWidth: contentMaxWidth, marginLeft: 'auto', marginRight: 'auto' }
               : {}),
-            bottom: 12,
+            bottom: COMPOSER_EDGE_GAP + keyboardLift,
             zIndex: 1,
           }
         : {};
@@ -498,7 +564,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
             : recededSurface
               ? 'none'
               : 'var(--term-composer-shadow-muted)',
-          transition: 'background var(--t-soft) ease-out, border-color var(--t-soft) ease-out, box-shadow var(--t-soft) ease-out',
+          transition: `background var(--t-soft) ease-out, border-color var(--t-soft) ease-out, box-shadow var(--t-soft) ease-out${animateDrag ? ', outline-color var(--t-quick) var(--t-ease)' : ''}`,
           // Shell chrome inherits this font size. Defaults to --fs-md; Home
           // overrides via --composer-chrome-size to scale the whole shell up
           // for its hero composer.
@@ -514,6 +580,9 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         {preBlocks && (
           <div
             ref={preBlocksRef}
+            onScroll={event => {
+              if (!collapsed && settledRef.current) settledRef.current.preBlockScrollTop = event.currentTarget.scrollTop;
+            }}
             className="composer-pre-blocks-scroll hide-sb"
             style={{
               maxHeight: 'var(--composer-pre-blocks-max-h, 260px)',
@@ -557,7 +626,9 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
           ref={toolbarRef}
           className="terminal-composer__toolbar"
           style={{
-            padding: 'var(--composer-toolbar-padding, 4px 10px 8px 10px)',
+            // + starts where the input's first mark does (12px less its glyph's
+            // 8.75px edge), and send sits as far from the right as from the bottom.
+            padding: 'var(--composer-toolbar-padding, 4px 8px 8px 3.25px)',
             // At rest its kept controls join the input row.
             display: collapsed ? 'contents' : 'flex',
             alignItems: 'center',

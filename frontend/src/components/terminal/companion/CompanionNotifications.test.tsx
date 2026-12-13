@@ -197,7 +197,7 @@ describe('the Topbar button (DESIGN-v2 §1.2)', () => {
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab });
   });
 
-  it('caps the badge at 9+, and shows a New dot before the first open', () => {
+  it('caps the badge at 9+, and shows no dot or new label before the first open', () => {
     resetCompanionStoreForTests({ assistant: ready, snapshot: companionSnapshot({ items: Array.from({ length: 12 }, (_, index) => companionItem(`i-${index}`)) }) });
     const view = render(<CompanionTopbarButton />);
     expect(screen.getByRole('button', { name: 'Michi, 12 new' }).textContent).toBe('9+');
@@ -205,7 +205,9 @@ describe('the Topbar button (DESIGN-v2 §1.2)', () => {
     resetCompanionStoreForTests({ assistant: ready, snapshot: companionSnapshot() });
     resetCompanionPanelForTests({ openedBefore: false });
     render(<CompanionTopbarButton />);
-    expect(screen.getByRole('button', { name: 'Michi, new' }).querySelector('.companion-topbar-btn__new')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Michi' });
+    expect(button.querySelector('.companion-topbar-btn__new')).toBeNull();
+    expect(button.querySelector('.companion-topbar-btn__badge')).toBeNull();
   });
 
   it('shows with the conversation alone, before (or without) any Companion snapshot', () => {

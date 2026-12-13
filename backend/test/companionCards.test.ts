@@ -241,8 +241,23 @@ describe('Companion cards added by R2', () => {
       await applyCompanionCard(change.id, T0 + 3);
       assert.deepEqual(getCompanionSettings().watches.map((watch) => [watch.notify, watch.packages, watch.addedAt]), [['now', [], T0 + 1]], 'replaced, still added when it was');
 
+      // A script is on the card as it will run, and saved only by Apply.
+      const scripted = proposeCompanionCard({ kind: 'watches.update', payload: {
+        add: [{ kind: 'cr.script', name: 'CRs in my ticket emails', script: 'michi tool call email_search \'{"query":"SIM","limit":25}\' | grep -oE "CR-[0-9]+"', relation: 'asks' }],
+      } }, T0 + 3);
+      assert.deepEqual(scripted.payload, { add: [{
+        kind: 'cr.script', name: 'CRs in my ticket emails', script: 'michi tool call email_search \'{"query":"SIM","limit":25}\' | grep -oE "CR-[0-9]+"', relation: 'asks', notify: 'digest',
+      }] });
+      assert.equal(scripted.summary, 'Watch CRs the script “CRs in my ticket emails” finds');
+      assert.equal(getCompanionSettings().watches.some((watch) => watch.kind === 'cr.script'), false, 'nothing before Apply');
+      await applyCompanionCard(scripted.id, T0 + 3);
+      const saved = getCompanionSettings().watches.find((watch) => watch.kind === 'cr.script')!;
+      assert.deepEqual([saved.origin, saved.relation, saved.script?.startsWith('michi tool call email_search')], ['agent', 'asks', true]);
+      patchCompanionSettings({ watches: getCompanionSettings().watches.filter((watch) => watch.kind !== 'cr.script') }, T0 + 3);
+
       for (const [payload, message] of [
         [{}, /add or remove at least one watch/],
+        [{ add: [{ kind: 'cr.script', name: 'No script' }] }, /^payload: add\[0\]\.script must be 1 to 4000 characters/],
         [{ remove: ['cr.author:nobody'] }, /nothing is watched as cr\.author:nobody/],
         [{ add: [{ kind: 'cr.author', subject: 'bad alias' }] }, /^payload: add\[0\]\.subject must be a user alias/],
         [{ add: [{ kind: 'pipeline', subject: 'P', packages: ['X'] }] }, /takes no packages/],

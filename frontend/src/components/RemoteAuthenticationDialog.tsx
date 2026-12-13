@@ -21,7 +21,7 @@ export function RemoteSignInNotices() {
   const open = useRemoteAuthentication();
   const waiting = usePendingRemoteAuthentications().filter(issue => issue.key !== open?.key);
   useAnnounceNew(waiting.map(issue => issue.key), () => `${waiting[waiting.length - 1]?.target.host}: sign-in needs attention`);
-  return <AnimatePresence initial={false}>
+  return <AnimatePresence initial={false} mode="popLayout">
     {waiting.map(issue => <NoticeMotion key={issue.key} noticeKey={issue.key}><SignInNotice issue={issue} /></NoticeMotion>)}
   </AnimatePresence>;
 }

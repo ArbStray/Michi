@@ -44,7 +44,8 @@ export function prepareShowBlocks(args: { blocks?: unknown; title?: unknown }, t
         ok: true,
         payload: { blocks, ...(checked.title ? { title: checked.title } : {}), fallbackText },
         text: answered
-            ? `Showed ${count} to the user. Their answer arrives as their next message; end your turn and wait for it.`
+            ? `Showed ${count} to the user below your text, which they already see. If your reply does not yet give what this turn found or made, with its links, write that now in the user's language; `
+                + `otherwise add only one short sentence saying what you are waiting for, without repeating your answer, then end your turn; their answer arrives as their next message.`
             : `Showed ${count} to the user.`,
     };
 }

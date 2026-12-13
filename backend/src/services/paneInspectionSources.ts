@@ -13,6 +13,7 @@ export function readRunEventsThrough(
     const page = repository.listEvents(ownerUserId, runId, afterSeq, 1000)
       .filter((event) => event.seq <= watermark);
     if (!page.length || page[page.length - 1].seq <= afterSeq) {
+      if (repository.getRun(ownerUserId, runId)?.eventsClearedAt !== undefined) return [];
       throw new PaneInspectionError('SOURCE_UNAVAILABLE', 'events', 'run event history is incomplete at the captured watermark');
     }
     events.push(...page);

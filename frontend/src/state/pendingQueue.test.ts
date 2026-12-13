@@ -70,23 +70,6 @@ describe('dequeue-message reducer', () => {
   });
 });
 
-describe('flush-queue reducer', () => {
-  it('empties pendingQueued and queueErrored', () => {
-    const state = {
-      n1: baseNode({ pendingQueued: [queued('q1'), queued('q2')], queueErrored: true }),
-    };
-    const next = reduceNodes(state, { type: 'flush-queue', nodeId: 'n1' });
-    expect(next.n1.pendingQueued).toBeUndefined();
-    expect(next.n1.queueErrored).toBeUndefined();
-  });
-
-  it('is a no-op when queue is already empty', () => {
-    const state = { n1: baseNode() };
-    const next = reduceNodes(state, { type: 'flush-queue', nodeId: 'n1' });
-    expect(next).toBe(state);
-  });
-});
-
 describe('mark-queue-errored reducer', () => {
   it('sets queueErrored without touching the queue', () => {
     const m1 = queued('q1');

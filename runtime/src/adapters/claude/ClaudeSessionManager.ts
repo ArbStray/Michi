@@ -16,7 +16,7 @@ import type { AgentToolBridge } from '../../contract/tools';
 import type { McpSlotProvider } from '../../contract/mcp';
 import { ownerMode, type MetadataOutputMode, type RuntimeHost } from '../../contract/host';
 import type { ClaudeAdapterOptions } from './claudeAdapterOptions';
-import { ClaudeSession, type SelfTurnInfo } from './ClaudeSession';
+import { ClaudeSession, type ClaudeSessionDeps, type SelfTurnInfo } from './ClaudeSession';
 import { ClaudeWarmPool } from './ClaudeWarmPool';
 
 /** How long after its last use an idle session holding background work is never reclaimed. */
@@ -199,6 +199,28 @@ export class ClaudeSessionManager {
       { owner, ownerUserId: opts.ownerUserId, profileHash: opts.profileHash }, (s) => s.getOwnerUserId()));
   }
 
+  private sessionOptions(opts: CreateClaudeSessionOptions | LoadClaudeSessionOptions, owner: RuntimeSessionOwner): ClaudeSessionDeps {
+    return {
+      nodeId: opts.id,
+      owner,
+      cwd: opts.cwd,
+      workspaceId: opts.workspaceId ?? null,
+      parentChatId: opts.parentChatId,
+      model: opts.model ?? undefined,
+      systemPromptAppend: this.systemPromptFor(opts.toolProfile),
+      mcpRegistry: this.deps.mcpRegistry,
+      bridge: this.deps.bridge,
+      options: this.deps.options,
+      ownerUserId: opts.ownerUserId ?? null,
+      profileHash: opts.profileHash ?? null,
+      replayHistory: opts.replayHistory,
+      toolProfile: opts.toolProfile,
+      permissionBroker: opts.permissionBroker,
+      reasoning: opts.reasoning ?? null,
+      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
+    };
+  }
+
   private async createFreshSession(opts: CreateClaudeSessionOptions): Promise<ClaudeSession> {
     if (this.shuttingDown) {
       throw new ClaudeConcurrencyError('ClaudeRuntime is shutting down');
@@ -242,24 +264,8 @@ export class ClaudeSessionManager {
         this.host.observability.perf.mark('warmpool:cold_spawn', { cwd: opts.cwd, model, waitForWarm: !!this.deps.waitForWarm });
         releaseReservation = await this.reserveSlot('active');
         session = new ClaudeSession(opts.id, {
-          nodeId: opts.id,
-          owner,
-          cwd: opts.cwd,
-          workspaceId: opts.workspaceId ?? null,
-          parentChatId: opts.parentChatId,
-          model: opts.model ?? undefined,
-          systemPromptAppend: this.systemPromptFor(opts.toolProfile),
-          mcpRegistry: this.deps.mcpRegistry,
-          bridge: this.deps.bridge,
-          options: this.deps.options,
-          ownerUserId: opts.ownerUserId ?? null,
-          profileHash: opts.profileHash ?? null,
-          replayHistory: opts.replayHistory,
-          toolProfile: opts.toolProfile,
-          permissionBroker: opts.permissionBroker,
-          reasoning: opts.reasoning ?? null,
+          ...this.sessionOptions(opts, owner),
           ...(opts.ephemeral ? { ephemeral: true } : {}),
-          ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
         });
         releasePending = this.trackPendingSession(session);
         await session.spawnFresh(opts.forkFromNativeSessionId);
@@ -300,25 +306,7 @@ export class ClaudeSessionManager {
     if (existing) return existing;
 
     const releaseReservation = await this.reserveSlot('active');
-    const session = new ClaudeSession(opts.id, {
-      nodeId: opts.id,
-      owner,
-      cwd: opts.cwd,
-      workspaceId: opts.workspaceId ?? null,
-      parentChatId: opts.parentChatId,
-      model: opts.model ?? undefined,
-      systemPromptAppend: this.systemPromptFor(opts.toolProfile),
-      mcpRegistry: this.deps.mcpRegistry,
-      bridge: this.deps.bridge,
-      options: this.deps.options,
-      ownerUserId: opts.ownerUserId ?? null,
-      profileHash: opts.profileHash ?? null,
-      replayHistory: opts.replayHistory,
-      toolProfile: opts.toolProfile,
-      permissionBroker: opts.permissionBroker,
-      reasoning: opts.reasoning ?? null,
-      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
-    });
+    const session = new ClaudeSession(opts.id, this.sessionOptions(opts, owner));
     const releasePending = this.trackPendingSession(session);
 
     try {

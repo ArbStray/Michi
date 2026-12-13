@@ -1,6 +1,8 @@
 import {
   COMPANION_CHECKIN_KINDS,
+  COMPANION_SOURCE_WORDS,
   companionAgo,
+  companionSourceTroubles,
   companionItemRaise,
   companionGroupMatches,
   type CompanionTodayGroup,
@@ -56,9 +58,10 @@ type CompanionTodayAction =
  * A fact a row shows as a tag ahead of its summary, not as words in it
  * (owner, 2026-11-22): `due` a deadline the item states, `wait` what a
  * conversation waits for or how long a CR has, `fail` a turn that failed,
- * `plain` anything else (a CR's revision).
+ * `plain` anything else (a CR's revision). `title` is the whole sentence,
+ * for a pointer over the tag; `icon` a glyph ahead of its words.
  */
-export interface CompanionTodayTag { tone: 'due' | 'wait' | 'fail' | 'plain'; text: string }
+export interface CompanionTodayTag { tone: 'due' | 'wait' | 'fail' | 'plain'; text: string; title?: string; icon?: 'reply' }
 
 /** One row: a single item, or several of one kind that read as one line. */
 export interface CompanionTodayEntry {
@@ -166,6 +169,8 @@ interface Placement {
   kind: string;
 }
 
+const reviewPlacement: Placement = { place: WAITING, rank: 8, kind: 'cr-review' };
+
 /**
  * Every subtype's place. A kind's rank is about who is blocked, not about
  * which source it came from: a production deployment that failed and a
@@ -189,16 +194,17 @@ const PLACE: Readonly<Record<CompanionItemSubtype, (item: CompanionItemDto) => P
   reminder_due: () => ({ place: WAITING, rank: 3, kind: 'reminder' }),
   cr_needs_attention: () => ({ place: WAITING, rank: 4, kind: 'cr-reply' }),
   email_unread: () => ({ place: ASIDE, rank: 0, kind: 'mail' }),
-  cr_review_requested: () => ({ place: WAITING, rank: 8, kind: 'cr-review' }),
-  cr_review_stale: () => ({ place: WAITING, rank: 8, kind: 'cr-review' }),
+  cr_review_requested: () => reviewPlacement,
+  cr_review_stale: () => reviewPlacement,
   cr_approved: () => ({ place: MINE, rank: 0, kind: 'cr-approved' }),
   cr_unpublished: () => ({ place: MINE, rank: 1, kind: 'cr-draft' }),
   michi_stalled: () => ({ place: MINE, rank: 2, kind: 'michi-stalled' }),
   cr_stale: () => ({ place: MINE, rank: 3, kind: 'cr-idle' }),
   michi_done: () => ({ place: ASIDE, rank: 1, kind: 'michi-done' }),
   cr_merged: () => ({ place: ASIDE, rank: 2, kind: 'cr-merged' }),
-  // Someone the user watches: worth a look, never waiting on them.
-  cr_watched: () => ({ place: ASIDE, rank: 2, kind: 'cr-watched' }),
+  cr_watched: (item) => item.facts.relation === 'asks'
+    ? reviewPlacement
+    : { place: ASIDE, rank: 2, kind: 'cr-watched' },
   pipeline_recovered: () => ({ place: ASIDE, rank: 3, kind: 'pipeline-recovered' }),
   meeting_soon: () => ({ place: ASIDE, rank: 4, kind: 'meeting-soon' }),
   system_auth: () => ({ place: HEALTH, rank: 0, kind: 'auth' }),
@@ -255,6 +261,8 @@ interface RowSpec {
   one(item: CompanionItemDto, now: number, name: string): Row;
   /** Several, as one line; absent for a kind that never groups. */
   many?(items: readonly CompanionItemDto[], now: number, name: string): Row;
+  /** One of several, opened under that line, where it reads as `one` unless this says less (what the line already says). */
+  member?(item: CompanionItemDto, now: number, name: string): Row;
 }
 
 const open = (label: string, item: CompanionItemDto): CompanionTodayAction | null => (item.target ? { kind: 'open', label, item } : null);
@@ -288,14 +296,41 @@ function waitWords(item: CompanionItemDto): Pick<Row, 'summary' | 'tags'> {
   return { summary: rest || null, tags: [tag] };
 }
 
-/** A CR waiting on the user's review: its title, who asked, and its revision and wait as tags. */
+/** Where a CR came from: its Slack channel or the script watch that found it. */
+function channelTags(item: CompanionItemDto): CompanionTodayTag[] {
+  const channel = factText(item, 'channel');
+  const source = channel ? `#${channel}` : factText(item, 'sourceName');
+  return source ? [{ tone: 'plain', text: source }] : [];
+}
+
+/**
+ * Why a review is back with the user, as one tag (owner, 2026-12-09):
+ * someone answered their comment, or a revision came after the one they
+ * commented on (`reviewedRevision`, null when they never commented: then
+ * nothing says so). A backend that does not send that fact keeps the plain
+ * revision.
+ */
+function reviewTurnTag(item: CompanionItemDto, revision: number | null): CompanionTodayTag | null {
+  if (item.facts.answered === true) {
+    return { tone: 'wait', icon: 'reply', text: 'Replied', title: `Someone replied to your comment${revision !== null ? ` on rev ${revision}` : ''}` };
+  }
+  if (item.facts.reviewedRevision === undefined) return revision !== null && revision > 1 ? { tone: 'plain', text: `rev ${revision}` } : null;
+  const reviewed = factNumber(item, 'reviewedRevision');
+  if (reviewed === null || revision === null || reviewed >= revision) return null;
+  // The row's own time already says when it last moved; Last touched is not when the revision was posted.
+  return { tone: 'wait', text: `rev ${reviewed}→${revision}`, title: `You commented on rev ${reviewed} · now rev ${revision}` };
+}
+
+/** A CR waiting on the user's review: its title, who asked, and why it is back, its wait and its channel as tags. */
 function reviewRow(item: CompanionItemDto): Row {
   const author = factText(item, 'author');
   const revision = factNumber(item, 'revision');
   const days = factNumber(item, 'idleWorkdays');
   const tags: CompanionTodayTag[] = [];
-  if (revision !== null && revision > 1) tags.push({ tone: 'plain', text: `rev ${revision}` });
+  const turn = reviewTurnTag(item, revision);
+  if (turn) tags.push(turn);
   if (days !== null && days >= 1) tags.push({ tone: 'wait', text: plural(Math.floor(days), 'day') });
+  tags.push(...channelTags(item));
   return {
     title: crTitle(item) ?? `${crOf(item)} is waiting for your review`,
     summary: [author, crOf(item)].filter((part): part is string => !!part).join(' · '),
@@ -304,6 +339,9 @@ function reviewRow(item: CompanionItemDto): Row {
     action: open('Review it', item),
   };
 }
+
+/** A failed job's name, out of the title sources/michi.ts gives it ('Scheduled job "<name>" failed'). */
+const jobName = (item: CompanionItemDto): string => item.title.replace(/^Scheduled job "(.+)" (failed|timed out)$/, '$1');
 
 /** What each row of "Waiting on you" says, and the one step it offers. */
 const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
@@ -338,16 +376,23 @@ const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
   'michi-waiting': {
     one: (item) => ({ title: item.title, ...waitWords(item), action: open(item.facts.wait === 'approval' ? 'Go approve' : 'Go answer', item) }),
     many: (items) => ({
-      title: `${items.length} conversations are waiting on you`,
+      title: `${items.length} conversations need you`,
       summary: list(items.map((item) => `${item.title} (${item.facts.wait === 'approval' ? 'approval' : 'answer'})`)),
       action: first('Start with the oldest', items),
     }),
   },
   'job-failed': {
     one: (item) => ({ title: item.title, summary: item.summary, action: open('See the error', item) }),
+    // Under "N scheduled jobs failed" a job is its name; one that timed out says so (owner, 2026-12-02).
+    member: (item) => ({
+      title: jobName(item),
+      summary: item.summary,
+      tags: item.facts.status === 'timed_out' ? [{ tone: 'fail', text: 'Timed out' }] : undefined,
+      action: open('See the error', item),
+    }),
     many: (items) => ({
       title: `${items.length} scheduled jobs failed`,
-      summary: list(items.map((item) => item.title.replace(/^Scheduled job "(.+)" (failed|timed out)$/, '$1'))),
+      summary: list(items.map(jobName)),
       action: first('See the first error', items),
     }),
   },
@@ -471,18 +516,15 @@ const MINE_FOLDS: Readonly<Record<string, (items: readonly CompanionItemDto[], n
 const ASIDE_GROUPS: Readonly<Record<string, (items: readonly CompanionItemDto[]) => string>> = {
   'michi-done': (items) => `${items.length} conversations finished`,
   'cr-merged': (items) => `${items.length} CRs merged`,
-  'cr-watched': (items) => `${items.length} CRs by people you watch`,
+  // People and channels alike (owner, 2026-12-01): each row's tag says which channel.
+  'cr-watched': (items) => `${items.length} CRs you watch`,
   'pipeline-recovered': (items) => `${items.length} pipelines recovered`,
   'meeting-soon': (items) => `${items.length} meetings start soon`,
 };
 
 // ── health ──────────────────────────────────────────────────────────────────
 
-const SOURCE_WORDS: Readonly<Record<CompanionConfigurableSource, string>> = Object.freeze({
-  michi: 'Michi conversations', cr: 'CRs', pipeline: 'pipelines', email: 'mail', calendar: 'calendar',
-});
-
-/** The sources Auth's session stands in front of (the local conversations need none). */
+/** The sources Authentication's session stands in front of (the local conversations need none). */
 const AUTH_SOURCES: readonly CompanionConfigurableSource[] = Object.freeze(['cr', 'pipeline', 'email', 'calendar']);
 
 const CHECKIN_KINDS: ReadonlySet<CompanionCheckinKind> = new Set(COMPANION_CHECKIN_KINDS);
@@ -523,21 +565,18 @@ function cannotThink(activity: readonly CompanionRunDto[], now: number): Compani
   };
 }
 
-/** Which source a trouble item is about, and why it is in trouble, in a few words. */
-function sourceTrouble(item: CompanionItemDto): { kind: CompanionConfigurableSource | null; word: string; why: string } {
-  const raw = factText(item, 'source');
-  const kind = raw !== null && raw in SOURCE_WORDS ? raw as CompanionConfigurableSource : null;
+/** Why a source is in trouble, in a few words. */
+function troubleWhy(item: CompanionItemDto): string {
   const error = factText(item, 'error');
-  const why = error === 'timeout' ? 'it took too long'
+  return error === 'timeout' ? 'it took too long'
     : item.summary ? firstSentence(item.summary).replace(/^[A-Z]/, (letter) => letter.toLowerCase())
       : 'the reason is unclear';
-  return { kind, word: kind ? SOURCE_WORDS[kind] : item.title.replace(/^Couldn’t check your /, ''), why };
 }
 
 function healthLines(items: readonly CompanionItemDto[], settings: CompanionSettings, activity: readonly CompanionRunDto[], now: number): CompanionTodayHealth[] {
   const lines: CompanionTodayHealth[] = [];
   if (items.some((item) => item.subtype === 'system_auth')) {
-    const blocked = AUTH_SOURCES.filter((kind) => settings.sources[kind].enabled).map((kind) => SOURCE_WORDS[kind]);
+    const blocked = AUTH_SOURCES.filter((kind) => settings.sources[kind].enabled).map((kind) => COMPANION_SOURCE_WORDS[kind]);
     lines.push({
       key: 'auth',
       text: `Auth expired, so Michi can’t see your ${andList(blocked)}. Refresh your credentials, then check again.`,
@@ -546,7 +585,8 @@ function healthLines(items: readonly CompanionItemDto[], settings: CompanionSett
   }
   const think = cannotThink(activity, now);
   if (think) lines.push(think);
-  const troubles = items.filter((item) => item.subtype === 'system_source_error').map(sourceTrouble);
+  // The same sources the status line names (companionSourceTroubles), so its words lead here.
+  const troubles = companionSourceTroubles(items).map((trouble) => ({ ...trouble, why: troubleWhy(trouble.item) }));
   if (troubles.length === 1) {
     lines.push({
       key: 'source-error',
@@ -592,7 +632,7 @@ function compactEntry(kind: string, item: CompanionItemDto, now: number): Compan
   const spec = COMPACT[kind](item, now);
   return {
     key: `${kind}:${item.id}`, kind, items: [item], title: spec.title, summary: spec.summary, meta: spec.meta, action: spec.action,
-    now: item.severity === 'now', members: null, tags: dueTags(item), reason: item.triage?.reason ?? null,
+    now: item.severity === 'now', members: null, tags: [...dueTags(item), ...(kind === 'cr-watched' ? channelTags(item) : [])], reason: item.triage?.reason ?? null,
   };
 }
 
@@ -616,7 +656,7 @@ function waitingEntry(kind: string, items: readonly CompanionItemDto[], now: num
     people: row.people,
     reason: row.reason ?? null,
     members: single ? null : items.map((item) => {
-      const member = one(item);
+      const member = spec.member ? withRaise(spec.member(item, now, name), item, now, name) : one(item);
       return {
         key: `${kind}:${item.id}`, kind, items: [item], title: member.title, summary: member.summary, meta: companionItemTime(item, now), action: member.action,
         now: item.severity === 'now', members: null, tags: member.tags, people: member.people, reason: member.reason ?? null,
@@ -747,6 +787,6 @@ export function companionTodayView(input: CompanionTodayInput, now: number): Com
 
 /** The header over the rows: what waits, counted from the rows themselves. */
 export function companionTodayHeadline(waiting: number): string {
-  if (waiting === 0) return 'Nothing is waiting on you';
-  return `${waiting} waiting on you`;
+  if (waiting === 0) return 'Nothing needs you';
+  return `${waiting} need you`;
 }

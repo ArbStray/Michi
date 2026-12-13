@@ -71,7 +71,7 @@ async function createLiveHarness() {
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => server.once('listening', resolve));
   const model = process.env.MICHI_CLAUDE_SDK_LIVE_MODEL ?? 'sonnet';
-  const runtime = new ClaudeRuntime({ ...claudeTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }, mcpSlots: registry });
+  const runtime = new ClaudeRuntime({ ...claudeTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }, mcpSlots: registry });
   const hub = new ChatHub({ retentionMs: 1000, titleGenerator: null });
   const options = { cwd, workspaceId: 'ws', model, reasoning: 'low' as const, enableFollowUps: false };
   async function session(id: string, extra: Partial<NewAgentSessionOptions> = {}) {
@@ -115,7 +115,7 @@ async function createLiveHarness() {
 }
 
 test('real SDK: durable historical fork, restart, native question, policy and interrupt', LIVE, async (t) => {
-  const { cwd, repo, runtime, hub, options, node, session, turn, durable, cleanup } = await createLiveHarness();
+  const { cwd, repo, runtime, options, node, session, turn, durable, cleanup } = await createLiveHarness();
   try {
     await t.test('historical fork keeps 6241 while parent and resumed parent keep 7352', async () => {
       const parent = await session('parent');

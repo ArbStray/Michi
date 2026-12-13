@@ -1,3 +1,4 @@
+import { agentSpawnEnv } from "../../../agents/agentSpawnEnv";
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import { homedir } from "os";
@@ -67,6 +68,7 @@ export function selectGrokAuthMethod(
 function probeGrokText(bin: string, args: string[]): string {
     try {
         return execFileSync(bin, args, {
+            env: agentSpawnEnv(),
             encoding: "utf8",
             timeout: 4000,
             stdio: ["ignore", "pipe", "pipe"],

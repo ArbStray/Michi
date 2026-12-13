@@ -10,6 +10,7 @@ type EdgeWithAnchor = ProjectEdge & { anchorMessageId?: string; createdAt?: numb
 export interface ChildAnchor {
   childNodeId: string;
   title: string;
+  automaticallyNamed?: boolean;
   /** Child transcript message count, captured by the structural anchor selector. */
   messageCount?: number;
   /** From edge.createdAt — set at fork time, NOT from child's first message. */
@@ -26,7 +27,8 @@ const QUESTION_CHARS = 160;
 export const BRANCH_TITLE_CHARS = 40;
 const REPLY_CHARS = 180;
 
-function childTitle(n: ChatNodeState): string {
+/** A conversation's name: its title, else its first question. */
+export function conversationTitle(n: ChatNodeState): string {
   return (
     n.title ||
     deriveConversationTitle(n.messages.find((m) => m.role === 'user')?.text, BRANCH_TITLE_CHARS) ||
@@ -40,19 +42,19 @@ function cut(words: string, limit: number): string | undefined {
 }
 
 /** Markdown down to its words, on one line. Underscores inside a word (snake_case) stay. */
+export function markdownPlain(text: string): string {
+  return text
+    .replace(/```[^\n]*\n?/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s?)/gm, '')
+    .replace(/[*`~|]+/g, '')
+    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function markdownWords(text: string, limit: number): string | undefined {
-  return cut(
-    text
-      .slice(0, limit * 4)
-      .replace(/```[^\n]*\n?/g, ' ')
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s?)/gm, '')
-      .replace(/[*`~|]+/g, '')
-      .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1')
-      .replace(/\s+/g, ' ')
-      .trim(),
-    limit,
-  );
+  return cut(markdownPlain(text.slice(0, limit * 4)), limit);
 }
 
 /**
@@ -91,7 +93,8 @@ export function buildAnchorMap(
     const arr = out.get(e.anchorMessageId) ?? [];
     arr.push({
       childNodeId: child.nodeId,
-      title: childTitle(child),
+      title: conversationTitle(child),
+      ...(child.automaticTitle && child.automaticTitle === child.title ? { automaticallyNamed: true } : {}),
       messageCount: nodeMessageCount(child),
       createdAt: e.createdAt ?? 0,
       status: child.status,
@@ -142,4 +145,54 @@ export function computeSurvivingMessageIds(
   fromIndex: number | undefined,
 ): Set<string> {
   return new Set(retryTrimmedMessages(messages, fromIndex).map((m) => m.id));
+}
+
+/** A display hand-off between the user row being trimmed and one particular send. */
+export interface RerunReplacement {
+  nodeId: string;
+  rowKey: string;
+  replacedId: string;
+  at: number;
+  /** Latest surviving user row if the trim commits before the send. */
+  previousUserKey: string | null;
+  userMessageId: string;
+  /** The send stopped, was refused, or ran as a command without a user row. */
+  signal: AbortSignal;
+}
+
+export function rerunReplacement(
+  nodeId: string,
+  messages: readonly ChatMessage[],
+  fromIndex: number | undefined,
+  userMessageId: string,
+  signal: AbortSignal,
+): RerunReplacement | null {
+  const surviving = retryTrimmedMessages(messages, fromIndex);
+  const kept = surviving.length;
+  const replaced = messages[kept];
+  if (!replaced || replaced.role !== 'user') return null;
+  const previousUser = surviving.findLast(m => m.role === 'user');
+  return {
+    nodeId,
+    rowKey: replaced.clientKey ?? replaced.id,
+    replacedId: replaced.id,
+    at: kept,
+    previousUserKey: previousUser?.clientKey ?? previousUser?.id ?? null,
+    userMessageId,
+    signal,
+  };
+}
+
+// Announced before the trim, while listening panes can still capture their rows.
+// A transcript opened later mounts the replacement as ordinary settled history.
+type RerunListener = (rerun: RerunReplacement) => void;
+const rerunListeners = new Set<RerunListener>();
+
+export function announceRerun(rerun: RerunReplacement): void {
+  for (const listener of [...rerunListeners]) listener(rerun);
+}
+
+export function onRerun(listener: RerunListener): () => void {
+  rerunListeners.add(listener);
+  return () => { rerunListeners.delete(listener); };
 }

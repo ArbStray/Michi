@@ -1,3 +1,6 @@
+import { useOverlaySwap } from './ui/useOverlaySwap';
+import { LabelSwap } from './terminal/agentBlockMotion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { useEffect, useState } from 'react';
 import { ServerOffIcon } from './terminal/icons';
 import { retryRemoteConnection, useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../state/remoteRecovery';
@@ -37,14 +40,17 @@ export function RemoteRecoveryDrawer({ open, onClose, motion, onPresenceChange }
 }
 
 function RemoteRecoveryMachine({ issue }: { issue: RemoteRecoveryIssue }) {
+  const reduced = useReducedMotion();
+  const swap = useOverlaySwap(Number(issue.retrying));
+  const status = issue.retrying ? issue.diagnostic.severity === 'info' ? issue.diagnostic.message : 'Reconnecting now…' : 'Waiting to reconnect automatically';
   const [expanded, setExpanded] = useState(false);
   return <section className="remote-recovery-machine" aria-label={`Remote recovery: ${issue.name}`}>
     <div className="remote-recovery-machine__heading">
       <ServerOffIcon size="lg" aria-hidden="true" />
       <h3>{issue.name}</h3>
-      <Button size="sm" disabled={issue.retrying} onClick={() => { void retryRemoteConnection(issue.connectionId); }}>{issue.retrying ? 'Trying…' : 'Try again'}</Button>
+      <Button size="sm" busy={issue.retrying} busyLabel="Trying…" onClick={() => { void retryRemoteConnection(issue.connectionId); }}>Try again</Button>
     </div>
-    <p className="remote-recovery-machine__status" role="status">{issue.retrying ? issue.diagnostic.severity === 'info' ? issue.diagnostic.message : 'Reconnecting now…' : 'Waiting to reconnect automatically'}</p>
+    <p className="remote-recovery-machine__status" role="status">{reduced ? status : <LabelSwap key={swap.generation} k={String(issue.retrying)}>{status}</LabelSwap>}</p>
     <details className="remote-recovery-machine__diagnostics" onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>Connection details</summary>
       {expanded && <>

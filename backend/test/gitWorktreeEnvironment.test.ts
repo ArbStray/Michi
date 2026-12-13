@@ -141,6 +141,54 @@ describe('GitWorktreeEnvironment', () => {
     assert.throws(() => git(repo, 'cat-file', '-e', result.commitId), 'no permanent handoff ref after cleanup');
   });
 
+  test('a checkout removed outside Michi still answers Changes, Apply and the handoff from its pinned commit', async () => {
+    const { provider, worktrees } = environment(['by-hand']);
+    const lease = await provider.prepare(input('run-by-hand'));
+    const target = { worktreePath: lease.snapshot.cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    writeIn(target.worktreePath, 'output.txt', 'result\n');
+    const handoff = await worktrees.gitHandoff(target, 'run-by-hand', null);
+    assert.equal(handoff.status, 'ready');
+    git(repo, 'worktree', 'remove', '--force', target.worktreePath); // as a disk cleanup does
+    git(repo, 'gc', '--prune=now');
+    assert.deepEqual(await worktrees.listChanges(target), [{ path: 'output.txt', added: 1, removed: 0 }]);
+    assert.deepEqual(await environment().worktrees.gitHandoff(target, 'run-by-hand', null), handoff);
+    assert.deepEqual(await worktrees.applyChanges(target), { status: 'applied', files: [{ path: 'output.txt', added: 1, removed: 0 }] });
+    assert.equal(fs.readFileSync(path.join(repo, 'output.txt'), 'utf8'), 'result\n');
+    assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-runs').length, 0);
+  });
+
+  test('releasing a finished checkout removes it and keeps its pinned commit for Changes', async () => {
+    const { provider, worktrees } = environment(['released']);
+    const lease = await provider.prepare(input('run-released'));
+    const target = { worktreePath: lease.snapshot.cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo };
+    writeIn(target.worktreePath, 'output.txt', 'result\n');
+    assert.equal((await worktrees.gitHandoff(target, 'run-released', null)).status, 'ready');
+    assert.equal(await worktrees.releaseCheckout(target), true);
+    assert.equal(fs.existsSync(target.worktreePath), false);
+    assert.ok(!git(repo, 'worktree', 'list', '--porcelain').includes(target.worktreePath));
+    git(repo, 'gc', '--prune=now');
+    assert.deepEqual(await worktrees.listChanges(target), [{ path: 'output.txt', added: 1, removed: 0 }]);
+    assert.equal(await worktrees.releaseCheckout(target), false);
+  });
+
+  test('keeps a checkout edited after its handoff or without a pinned result', async () => {
+    const { provider, worktrees } = environment(['late', 'unpinned']);
+    const late = await provider.prepare(input('run-late'));
+    const lateTarget = { worktreePath: late.snapshot.cwd, baseCommit: late.snapshot.baseCommit!, targetCwd: repo };
+    writeIn(lateTarget.worktreePath, 'output.txt', 'result\n');
+    assert.equal((await worktrees.gitHandoff(lateTarget, 'run-late', null)).status, 'ready');
+    writeIn(lateTarget.worktreePath, 'late.txt', 'after the handoff\n');
+    assert.equal(await worktrees.releaseCheckout(lateTarget), false);
+    assert.equal(fs.readFileSync(path.join(lateTarget.worktreePath, 'late.txt'), 'utf8'), 'after the handoff\n');
+    const unpinned = await provider.prepare(input('run-unpinned'));
+    const unpinnedTarget = { ...lateTarget, worktreePath: unpinned.snapshot.cwd };
+    writeIn(unpinnedTarget.worktreePath, 'output.txt', 'partial\n');
+    assert.equal(await worktrees.releaseCheckout(unpinnedTarget), false);
+    assert.equal(fs.existsSync(unpinnedTarget.worktreePath), true);
+    git(repo, 'worktree', 'remove', '--force', unpinnedTarget.worktreePath);
+    await assert.rejects(worktrees.listChanges(unpinnedTarget), (error) => errorCode(error) === 'worktree_missing');
+  });
+
   test('unchanged, unrecorded, and review-only worktrees never publish a commit', async () => {
     write('draft.txt', 'inherited draft');
     const { provider, worktrees } = environment(['none', 'legacy']);

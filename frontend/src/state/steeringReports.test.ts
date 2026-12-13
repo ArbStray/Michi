@@ -61,7 +61,7 @@ describe('steering reports', () => {
     expect(visibleMessageText(state.nodes.n.messages[0])).toBe('Answer\n');
   });
 
-  it('observer replay attaches to the correct assistant once and reset clears reports', () => {
+  it('observer replay attaches to the correct assistant once', () => {
     const dispatch = vi.fn();
     const handlers = createBackgroundTurnBinding({ chatId: 'n', nodeId: 'n', dispatch, lastTurnRef: { current: '' }, lastSeqRef: { current: -1 } }).createHandlers();
     const event: ChatStreamEvent = { event: 'steering_report', data: { reports: [report], assistantId: 'a', turnId: 't', seq: 2 } };
@@ -71,7 +71,5 @@ describe('steering reports', () => {
     let nodes: Record<string, ChatNodeState> = { n: node({ id: 'a', role: 'assistant', text: '', blocks: [], toolCalls: [], streaming: true }) };
     nodes = reduceNodes(nodes, { type: 'steering-report', nodeId: 'n', assistantId: 'a', reports: [report] });
     expect(nodes.n.messages[0].steeringReports).toEqual([report]);
-    nodes = reduceNodes(nodes, { type: 'block-reset', nodeId: 'n', assistantId: 'a' });
-    expect(nodes.n.messages[0].steeringReports).toBeUndefined();
   });
 });

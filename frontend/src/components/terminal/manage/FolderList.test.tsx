@@ -24,6 +24,8 @@ describe('FolderList label', () => {
   it('saves nothing when the label is left as it was', () => {
     const { onUpdateLabel, field } = renderList();
     expect(field.value).toBe('docs');
+    expect(screen.getByText('/code/docs')).toBeTruthy();
+    expect(document.querySelector<HTMLElement>('[aria-label="Remove folder"]')?.style.visibility).toBe('hidden');
     fireEvent.blur(field);
     expect(onUpdateLabel).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox')).toBeNull();

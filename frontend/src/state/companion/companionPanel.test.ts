@@ -40,15 +40,16 @@ beforeEach(() => {
 afterEach(() => { document.body.innerHTML = ''; });
 
 describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
-  it('⌘J: closed → open on Chat with the composer focused; on Chat with focus elsewhere → back to the composer; focus in the panel → close', () => {
+  it('⌘J: closed → open on Chat with the composer focused; open → close, with focus on the page too', () => {
     const { composer, outside } = mountPanel();
     outside.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 1 });
-    // Focus left the panel for the page: ⌘J brings it back to the composer.
+    // Focus left the panel for the page: ⌘J still closes it (owner 2026-12-10).
     outside.focus();
     toggleCompanionPanel('chat');
-    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 2 });
+    expect(getCompanionPanelState()).toMatchObject({ open: false, composerFocusSeq: 1 });
+    toggleCompanionPanel('chat');
     composer.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState().open).toBe(false);
@@ -75,7 +76,7 @@ describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
     expect(getCompanionPanelState().open).toBe(false);
   });
 
-  it('⌘J opens on Chat when what waits in Today is all seen, and keeps an open Chat on Chat', () => {
+  it('⌘J opens on Chat when what waits in Today is all seen', () => {
     resetCompanionStoreForTests({
       assistant: { status: 'ready', info: assistantInfo('v1') as never, error: null },
       snapshot: companionSnapshot({ items: [companionItem('seen', { status: 'seen' })] }),
@@ -84,22 +85,18 @@ describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
     outside.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
-    resetCompanionStoreForTests({
-      assistant: { status: 'ready', info: assistantInfo('v1') as never, error: null },
-      snapshot: companionSnapshot({ items: [companionItem('new')] }),
-    });
-    outside.focus();
-    toggleCompanionPanel('chat');
-    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 2 });
   });
 
-  it('⇧⌘J: opens on Today, moving focus into the panel; on Today with focus in it, closes', () => {
-    const { composer } = mountPanel();
+  it('⇧⌘J: opens on Today, moving focus into the panel; switches Chat to Today; on Today closes, with focus on the page too', () => {
+    const { outside } = mountPanel();
     toggleCompanionPanel('today');
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today', panelFocusSeq: 1 });
-    composer.focus();
+    outside.focus();
     toggleCompanionPanel('today');
     expect(getCompanionPanelState().open).toBe(false);
+    toggleCompanionPanel('chat');
+    toggleCompanionPanel('today');
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
   });
 
   it('closing hands focus back to where it was when the panel opened, else to the Topbar button', () => {

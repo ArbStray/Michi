@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { BackgroundTaskInfo } from 'michi-shared';
 import type { BackgroundCommandItem } from '../../../state/backgroundWork';
@@ -69,6 +69,7 @@ describe('CommandCard', () => {
     api.stopBackgroundTask.mockResolvedValue(undefined);
     render(<Harness items={[item(task('build'))]} />);
     fireEvent.click(within(screen.getByTestId('background-command-row')).getByRole('button', { name: /Run build/ }));
+    expect(screen.queryByText('Reading output…')).toBeNull();
     expect(await screen.findByText(/PASS a\.test\.ts/)).toBeTruthy();
     expect(screen.getByTestId('background-command-output').textContent).not.toContain('\u001b');
     expect(screen.getByText('make build')).toBeTruthy();

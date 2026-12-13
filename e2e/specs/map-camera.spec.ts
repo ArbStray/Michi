@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 
 // Map camera: default framing (small graphs enlarge, larger graphs frame the
@@ -7,7 +7,7 @@ import { installMockApi } from '../fixtures/mockApi';
 
 type Shape = { branches: number; depth: number };
 
-async function boot(page: Page, shape: Shape) {
+async function boot(page: Page, shape: Shape, beforeOpen?: () => Promise<void>) {
   await installMockApi(page);
   await page.addInitScript(({ branches, depth }) => {
     localStorage.clear(); sessionStorage.clear();
@@ -43,6 +43,7 @@ async function boot(page: Page, shape: Shape) {
   }, shape);
   await page.goto('/');
   await page.getByText('root conversation', { exact: true }).first().click();
+  await beforeOpen?.();
   await page.keyboard.press('ControlOrMeta+m');
   await expect(card(page, 'root')).toBeVisible();
   // Let ELK (async) settle and any auto re-frame tween finish.
@@ -72,6 +73,63 @@ async function fullyOnScreen(page: Page, id: string) {
 }
 
 test.use({ viewport: { width: 1440, height: 900 } });
+
+type OpeningFrame = { x: number; y: number; width: number; height: number }[];
+type OpeningWindow = Window & { mapOpeningFrames: OpeningFrame[]; mapOpeningFrameId: number };
+
+async function recordOpening(page: Page) {
+  await page.evaluate(() => {
+    const host = window as OpeningWindow;
+    cancelAnimationFrame(host.mapOpeningFrameId);
+    host.mapOpeningFrames = [];
+    const record = () => {
+      const world = document.querySelector<HTMLElement>('[data-map-world]');
+      if (world?.checkVisibility() && getComputedStyle(world).visibility === 'visible') {
+        host.mapOpeningFrames.push(Array.from(world.querySelectorAll<HTMLElement>(':scope > [data-map-node]'), node => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { x, y, width, height };
+        }));
+      }
+      host.mapOpeningFrameId = requestAnimationFrame(record);
+    };
+    host.mapOpeningFrameId = requestAnimationFrame(record);
+  });
+}
+
+async function expectSettledOpening(page: Page, testInfo: TestInfo, name: string) {
+  const frames = await page.evaluate(() => (window as OpeningWindow).mapOpeningFrames);
+  await testInfo.attach(name, { body: JSON.stringify(frames), contentType: 'application/json' });
+  expect(frames.length).toBeGreaterThan(2);
+  const last = frames.at(-1)!;
+  const movement = Math.max(...frames.flatMap(frame => frame.map((box, i) =>
+    Math.max(...(['x', 'y', 'width', 'height'] as const).map(key => Math.abs(box[key] - last[i][key]))))));
+  expect(movement, 'existing cards must already be at their final position when first visible').toBeLessThan(1);
+  await expect(page.locator('.map-card--in')).toHaveCount(0);
+}
+
+test.describe('opening a static map', () => {
+  for (const width of [1440, 390]) {
+    test(`the first visible layout stays settled at ${width}px`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await boot(page, { branches: 4, depth: 2 }, () => recordOpening(page));
+      await expectSettledOpening(page, testInfo, 'first-opening');
+
+      await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
+      await recordOpening(page);
+      await page.getByRole('tab', { name: 'Graph', exact: true }).click();
+      await expect(card(page, 'root')).toBeVisible();
+      await page.waitForTimeout(600);
+      await expectSettledOpening(page, testInfo, 'return-from-timeline');
+    });
+  }
+
+  test('an unavailable layout engine shows a settled fallback', async ({ page }, testInfo) => {
+    await page.route(/\/[^/]*elk[^/]*\.js(?:\?.*)?$/, route => route.abort());
+    await boot(page, { branches: 4, depth: 2 }, () => recordOpening(page));
+    await expectSettledOpening(page, testInfo, 'fallback-opening');
+    await expect(page.locator('[data-map-world] > [data-map-node]')).toHaveCount(9);
+  });
+});
 
 test('a small graph is enlarged past 100%', async ({ page }) => {
   await boot(page, { branches: 1, depth: 1 });

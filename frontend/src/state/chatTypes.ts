@@ -1,4 +1,4 @@
-import type { AgentSessionState, ChatStreamEnvelope, ChatStreamPayloads, SteerMessageOptions } from 'michi-shared';
+import type { AgentSessionState, ChatStreamEnvelope, ChatStreamPayloads, SteerMessageOptions, TrimSnapshot } from 'michi-shared';
 import type { AgentCommand, AgentReasoning, PlanEntry, RuntimeId, SessionMode } from '../services/api';
 import type { AgentStatus, PermissionRequest, TreeMessagePageEntry } from '../services/api';
 import type { MentionKind, MentionRecord } from '../components/mentions';
@@ -8,6 +8,7 @@ import type { AgentRunWakeSource, AutoContinueSource, BranchOverviewEntry, LeanN
 import type { CompanionPostMetadata, CompanionSendSource, CompanionTurnMetadata, DurableMessageMetadata, NarrationOption, ThreadMessageSource, TurnStartAssistantMetadata } from 'michi-shared';
 import type { PaneItem, PaneLauncherChoice } from './paneItems';
 
+export type { TrimSnapshot } from 'michi-shared';
 export type { AgentStatus, PermissionRequest } from '../services/api';
 
 export interface DigestState {
@@ -145,6 +146,7 @@ export interface UserSendMeta {
   sendAfter?: Promise<boolean>;
   /** A retry of an Agent Run wake's prompt: it stays Michi's message (ChatMessage.agentRunWake). */
   agentRunWake?: AgentRunWakeSource;
+  redoes?: import('michi-shared').RedoneMessageSource;
   /** Quoted passage for this turn. Rendered as a chip in the bubble. */
   quotedText?: string;
   /** Where quotedText came from (ChatMessage.quoteSource), for a retry's framing. */
@@ -396,30 +398,6 @@ export interface ComposerDraft {
   quoteSource?: import('../lib/quoteSource').AnyQuoteSource;
 }
 
-/**
- * Undo payload stamped onto a node when it is sent to trash via single-node
- * trim (Phase 2). Mirrors the backend `TrimSnapshot` so the same JSON
- * round-trips through the sync layer. Captures the minimum needed to reverse
- * the operation:
- *
- * - `parentId`     — the trimmed node's parent at trim time. Restore puts
- *                    the node back under this id; if that ancestor is itself
- *                    trimmed/gone, the resolver walks the snapshot chain up
- *                    until it finds a live ancestor (or null = new root).
- * - `childrenIds`  — the ids that became the trimmed node's children at
- *                    trim time. Restore re-steals the ones still alive AND
- *                    still parented to the resolved target parent.
- * - `wasTreeRoot`  — set when the trimmed node was a tree root. Restore
- *                    re-seats the tree's `rootNodeId` (or recreates the
- *                    tree row if trim dropped it because the node had no
- *                    live children at trim time).
- */
-export interface TrimSnapshot {
-  parentId: string | null;
-  childrenIds: string[];
-  wasTreeRoot: { treeId: string } | null;
-}
-
 export interface ChatNodeState {
   /** Server-owned native Page helper binding. Hydrated for embedding only;
    * never accepted from workspace sync writes. */
@@ -430,6 +408,15 @@ export interface ChatNodeState {
   /** Server-owned: the Scheduled-only job whose run made this thread; it shows
    * only on the Scheduled page until moved to the workspace (cleared). */
   scheduledOnlyJobId?: string | null;
+  /** Server-owned, on a tree's root: who started the conversation when the
+   * person did not (a scheduled job's run, Michi's own work). Null or absent
+   * (an older backend): the person. Recent lists it by this (conversationOrigin.ts). */
+  origin?: 'scheduled' | 'michi' | null;
+  /** Server-owned: the job whose run made it, as its own backend names it, when `origin` is 'scheduled'. */
+  originJobId?: string | null;
+  /** Server-owned: when the person first wrote in it after its first message
+   * (or moved a Scheduled-only run to its workspace). Set: it is theirs too. */
+  claimedAt?: number | null;
   /**
    * Server-owned: a temporary chat (nodes.memory_mode 'off'), chosen on Home
    * before its first message and never changed after. It reads and writes no
@@ -537,6 +524,8 @@ export interface ChatNodeState {
   /** Transient marker for titles created by a user/domain action. Runtime titles
    * are persisted by the backend turn writer and must not schedule a second write. */
   titleNeedsPersistence?: boolean;
+  /** Title assigned by the running turn, for its on-screen branch anchors. */
+  automaticTitle?: string;
   /** Agent-maintained append-only journal of per-turn overview entries,
    * rendered chronologically in the active thread's Branches document. */
   branchOverviewEntries?: BranchOverviewEntry[];
@@ -560,7 +549,7 @@ export interface ChatNodeState {
   streamingStartedAt?: number;
   error?: string;
   /** Classification of the last error (Kiro runtime): 'connection' | 'auth' |
-   * 'generic'. Drives the error banner variant + Test Connection affordance.
+   * 'generic'. Drives the error banner variant + Test connection affordance.
    * Undefined for unclassified errors / non-Kiro runtimes. Transient only —
    * not persisted; cleared when a new turn starts. */
   errorKind?: string;
@@ -824,7 +813,7 @@ export interface Tree {
  */
 export interface ArtifactEntry {
   id: string;
-  /** Unique per project, [\p{L}\p{N}_-]+. */
+  /** Unique per project ignoring case; follows the shared rule (artifactNameProblem in michi-shared). */
   name: string;
   /** '' for link artifacts (they carry `url`). Otherwise the path/rel-path. */
   filePath: string;
@@ -932,7 +921,6 @@ export type ChatAction =
       modelId?: string | null;
       reasoning?: AgentReasoning | null;
     }
-  | { type: 'unbind-chat'; nodeId: string }
   | {
       type: 'user-send';
       nodeId: string;
@@ -1011,7 +999,6 @@ export type ChatAction =
   | { type: 'apply-seq'; nodeId: string; turnId: string; seq: number }
   | { type: 'active-turn'; nodeId: string; assistantId: string; turnId: string }
   | { type: 'apply-background-seq'; nodeId: string; turnId: string; seq: number }
-  | { type: 'block-reset'; nodeId: string; assistantId: string }
   | { type: 'realign-assistant-id'; nodeId: string; fromId: string; toId: string }
   | {
       /**
@@ -1036,11 +1023,7 @@ export type ChatAction =
   | { type: 'tool-calls-loaded'; nodeId: string; byMessage: Record<string, ToolCallState[]> }
   | { type: 'retry-trim'; nodeId: string; fromIndex?: number }
   | { type: 'heartbeat'; nodeId: string; idleMs: number }
-  | { type: 'set-minimized'; nodeId: string; minimized: boolean }
-  | { type: 'set-position'; nodeId: string; position: { x: number; y: number } }
-  | { type: 'clear-positions'; nodeIds: string[] }
   | { type: 'consume-links'; nodeId: string; peerIds: string[] }
-  | { type: 'forget-consumed-link'; nodeId: string; peerId: string }
   | { type: 'create-digest'; nodeId: string; projectId: string; sources: string[] }
   | { type: 'digest-started'; nodeId: string }
   | { type: 'digest-chunk'; nodeId: string; text: string }
@@ -1128,9 +1111,11 @@ export type ChatAction =
   | { type: 'clear-comments'; nodeId: string }
   | { type: 'queue-message'; nodeId: string; message: PendingQueuedMessage }
   | { type: 'dequeue-message'; nodeId: string; messageId: string }
-  | { type: 'flush-queue'; nodeId: string }
   | { type: 'mark-queue-errored'; nodeId: string; stopped?: boolean }
   | { type: 'resume-queue'; nodeId: string };
+
+export type ArtifactChange = Pick<ArtifactEntry, 'name' | 'filePath' | 'url' | 'type' | 'size' | 'origin' | 'kind' | 'pageId'>
+  & Partial<Pick<ArtifactEntry, 'id' | 'source'>>;
 
 export type ProjectAction =
   | { type: 'create-tree'; treeId: string; rootNodeId: string; now: number; kind?: 'normal' | 'merge' }
@@ -1147,41 +1132,16 @@ export type ProjectAction =
       projectId: string;
       /** The id a new artifact of this window takes (no context.id); one is made up when absent. */
       newId?: string;
-      context: {
-        id?: string;
-        name: string;
-        filePath: string;
-        url?: string;
-        type?: 'doc' | 'file' | 'image' | 'link';
-        size?: number;
-        source?: 'user' | 'agent';
-        origin?: { nodeId: string; messageId?: string };
-        kind?: 'embedded' | 'reference' | 'symlink';
-        /** The Artifact's page, as the backend reported it (artifact_saved / artifact_updated). */
-        pageId?: string;
-      };
+      context: ArtifactChange;
     }
   | {
       type: 'update-context-by-name';
       projectId: string;
-      context: {
-        id?: string;
-        name: string;
-        filePath: string;
-        url?: string;
-        type?: 'doc' | 'file' | 'image' | 'link';
-        size?: number;
-        source?: 'user' | 'agent';
-        origin?: { nodeId: string; messageId?: string };
-        kind?: 'embedded' | 'reference' | 'symlink';
-        /** The Artifact's page, as the backend reported it (artifact_saved / artifact_updated). */
-        pageId?: string;
-      };
+      context: ArtifactChange;
     }
   | { type: 'delete-context'; projectId: string; contextId: string }
   | { type: 'pin-context'; projectId: string; contextId: string; now: number }
-  | { type: 'unpin-context'; projectId: string; contextId: string }
-  | { type: 'rename-context'; projectId: string; contextId: string; newName: string };
+  | { type: 'unpin-context'; projectId: string; contextId: string };
 
 export interface ChatContextValue {
   projects: Project[];
@@ -1190,7 +1150,6 @@ export interface ChatContextValue {
   order: string[];
   edges: ProjectEdge[];
   theme: Theme;
-  toggleTheme: () => void;
   createProject: (name?: string, cwd?: string, folders?: FolderEntry[], backendConnectionId?: string) => Promise<string>;
   /**
    * Activate the singleton "Chats" workspace, lazily creating it (and a root
@@ -1234,7 +1193,8 @@ export interface ChatContextValue {
   /** Carry on a turn a restart or expired credentials cut short, or one its answer marks stopped or ended early, with a continuation prompt; the original request is not re-sent. */
   resumeLastTurn: (nodeId: string, binding?: SendBindingMeta) => void;
   /** Trim from a given user message index and resend with new (edited) text. */
-  editAndResend: (nodeId: string, fromIndex: number, newText: string, binding?: SendBindingMeta) => void;
+  /** False, and nothing sent, while a turn runs on the conversation. */
+  editAndResend: (nodeId: string, fromIndex: number, newText: string, binding?: SendBindingMeta) => boolean;
   createChildChat: (
     parentNodeId: string,
     firstMessage: string,
@@ -1330,11 +1290,7 @@ export interface ChatContextValue {
    * row count; rejects on the first backend failure.
    */
   emptyTrashAsync: () => Promise<{ purged: number }>;
-  setMinimized: (nodeId: string, minimized: boolean) => void;
   setPaneWidth: (paneId: string, width: number | undefined) => void;
-  setNodePosition: (nodeId: string, position: { x: number; y: number }) => void;
-  /** Clears legacy manual positions for every node in the active project. */
-  resetLayout: (projectId: string) => void;
   /**
    * Fan out N research branches from a parent node, each seeded with its own
    * starting message. Returns the new node ids in input order.
@@ -1343,6 +1299,7 @@ export interface ChatContextValue {
     parentNodeId: string,
     topics: string[],
     opts?: { anchorMessageId?: string },
+    binding?: SendBindingMeta,
   ) => Promise<string[]>;
   /**
    * Open a chat and its branches as panes side by side: the branches right
@@ -1351,15 +1308,6 @@ export interface ChatContextValue {
    * another tree are skipped.
    */
   openPanesSideBySide: (callerNodeId: string, childNodeIds: readonly string[], opts?: { focusNodeId?: string }) => void;
-  /**
-   * Link two existing nodes (no-op if already linked or self-loop). A link
-   * is a bidirectional context bridge: next time either node sends a
-   * message, the other's latest reply is injected into its agent session.
-   * Returns true iff a new edge was created.
-   */
-  linkNodes: (a: string, b: string) => boolean;
-  /** Remove the link edge between a and b (no-op if absent). */
-  unlinkNodes: (a: string, b: string) => void;
   /** Create a digest node whose sources are the given chat node ids. */
   createDigest: (projectId: string, sources: string[], customPrompt?: string) => Promise<string>;
   /** Re-run digest generation for an existing digest node, aborting any in-flight gen. */
@@ -1398,6 +1346,8 @@ export interface ChatContextValue {
   openPagePane: (page: { pageId: string; workspaceId: string; backendConnectionId: string; title?: string }) => string;
   /** Open a secure native browser surface. */
   openBrowserPane: (url?: string) => string;
+  /** The Terminal open beside the active thread, else a new one in the active workspace (⌃`). Throws without a user workspace. */
+  openTerminalPane: () => string;
   /** Patch serializable pane metadata such as title, URL, or view mode. */
   updatePaneItem: (paneId: string, patch: Partial<PaneItem>) => void;
   /** Non-node pane descriptors, keyed by pane id. Runtime objects never enter React state. */
@@ -1478,14 +1428,15 @@ export interface ChatContextValue {
   pinContext: (contextId: string) => void;
   /** Answer a pending tool-call permission request. Resolves whether the answer landed (false after the failure toast). */
   resolvePermission: (nodeId: string, optionId: string) => Promise<boolean>;
-  /** Deny/cancel a pending tool-call permission request. */
-  denyPermission: (nodeId: string) => void;
   /** Submit answers to a pending AskUserQuestion request. Resolves whether the response landed. */
   resolveUserInputRequest: (nodeId: string, answers: Array<{ question: string; answer: string }>) => Promise<boolean>;
   /** Skip/dismiss a pending AskUserQuestion request. Resolves whether the response landed. */
   skipUserInputRequest: (nodeId: string) => Promise<boolean>;
   /** Whether initial data has been loaded from backend/localStorage. */
   hydrated: boolean;
+  /** Latest failed startup workspace read; hydration remains blocked. */
+  hydrationError: string | null;
+  retryHydration: () => void;
   /** Tree-level multi-select for bulk operations. */
   treeSelection: ReadonlySet<string>;
   toggleTreeSelection: (treeId: string) => void;
@@ -1497,9 +1448,6 @@ export interface ChatContextValue {
   bulkArchiveTrees: () => void;
   bulkDeleteTrees: () => void;
   bulkUnarchiveTrees: () => void;
-  /** Current search term to highlight in chat messages. Null when inactive. */
-  searchHighlightTerm: { term: string; nodeId: string } | null;
-  setSearchHighlightTerm: (term: { term: string; nodeId: string } | null) => void;
   /**
    * Queue a reply-to-selection on a node. Persists only in memory and
    * flushes on the next outgoing prompt. `quotedText` is the selected
@@ -1524,10 +1472,6 @@ export interface ChatContextValue {
   queueMessage: (nodeId: string, message: PendingQueuedMessage) => void;
   /** Remove a queued message by id (the user took it back to edit). */
   dequeueMessage: (nodeId: string, messageId: string) => void;
-  /** Clear the queue and the errored flag on a node. */
-  flushQueue: (nodeId: string) => void;
-  /** Mark the queue paused after a stream error. */
-  markQueueErrored: (nodeId: string) => void;
   /** Send a paused queue's next batch now (its turn errored or was stopped). */
   sendQueuedNow: (nodeId: string) => void;
   /** Whether the sidebar is filtered to unread-only. Session-scoped (not persisted). */
@@ -1573,8 +1517,9 @@ export type ChatProjectsValue = Pick<
   | 'focusedNodeId'
   | 'selection'
   | 'hydrated'
+  | 'hydrationError'
+  | 'retryHydration'
   | 'treeSelection'
-  | 'searchHighlightTerm'
   | 'unreadFilterOn'
 >;
 
@@ -1626,7 +1571,6 @@ export type ChatActionsValue = Pick<
   | 'trimNode'
   | 'extractNodeTree'
   | 'archiveNode'
-  | 'setMinimized'
   | 'setPaneWidth'
   | 'openPane'
   | 'openPaneInTree'
@@ -1659,7 +1603,6 @@ export type ChatActionsValue = Pick<
   | 'setChatPermissionMode'
   | 'setChatUltracode'
   | 'setChatServiceTier'
-  | 'denyPermission'
   | 'resolveUserInputRequest'
   | 'skipUserInputRequest'
   | 'addPendingComment'
@@ -1684,6 +1627,7 @@ export type ChatActionsValue = Pick<
   | 'openFilePane'
   | 'openPagePane'
   | 'openBrowserPane'
+  | 'openTerminalPane'
   | 'updatePaneItem'
   | 'setUnreadFilterOn'
   | 'markAllRead'

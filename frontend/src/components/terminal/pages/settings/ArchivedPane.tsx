@@ -22,7 +22,7 @@ import {
 import { useFocusAfterChange } from './useFocusAfterChange';
 
 const wsStyle = (id: string) => ({ '--ws-accent': workspaceAccent(id) }) as React.CSSProperties;
-const noun = (entry: ArchiveEntry) => entry.kind === 'tree' ? 'Thread' : 'Node';
+const noun = (entry: ArchiveEntry) => entry.kind === 'tree' ? 'Thread' : 'Chat';
 
 /**
  * Settings › Archived: threads and single nodes archived out of the sidebar,
@@ -156,8 +156,8 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
 
   const row = (entry: ArchiveEntry) => <HistoryRow key={entry.key} id={entry.key} icon={entry.kind === 'tree' ? ChatIcon : BranchIcon} title={entry.title} query={query}
     meta={entry.kind === 'node'
-      ? [entry.fromTitle ? `Node from “${entry.fromTitle}”` : 'Archived node', ...(phone ? [] : [plural(entry.messageCount, 'message')])]
-      : [plural(entry.nodeCount, 'node'), ...(phone ? [] : [plural(entry.messageCount, 'message')])]}
+      ? [entry.fromTitle ? `Chat from “${entry.fromTitle}”` : 'Archived chat', ...(phone ? [] : [plural(entry.messageCount, 'message')])]
+      : [plural(entry.nodeCount, 'chat'), ...(phone ? [] : [plural(entry.messageCount, 'message')])]}
     when={{ label: relativeDeletion(entry.archivedAt, now), dateTime: entry.archivedAt ? new Date(entry.archivedAt).toISOString() : undefined,
       title: entry.archivedAt ? `Archived ${new Date(entry.archivedAt).toLocaleString()}` : undefined }}
     selected={selected.has(entry.key)} selecting={selecting} busy={false} menuOpen={menu?.key === entry.key}
@@ -171,8 +171,8 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
       details={[
         { label: 'Workspace', value: <span className="settings-history__ws" style={wsStyle(detail.project.id)}>{detail.project.name}</span> },
         { label: 'Archived', value: detail.archivedAt ? new Date(detail.archivedAt).toLocaleString() : 'Unknown date' },
-        ...(detail.kind === 'node' ? [{ label: 'Archived from', value: detail.fromTitle ? `“${detail.fromTitle}”. Unarchiving puts the node back under its parent.` : 'Unarchiving puts the node back where it was.' }] : []),
-        { label: 'Contains', value: `${plural(detail.nodeCount, 'node')} · ${plural(detail.messageCount, 'message')}` },
+        ...(detail.kind === 'node' ? [{ label: 'Archived from', value: detail.fromTitle ? `“${detail.fromTitle}”. Unarchiving puts the chat back under its parent.` : 'Unarchiving puts the chat back where it was.' }] : []),
+        { label: 'Contains', value: `${plural(detail.nodeCount, 'chat')} · ${plural(detail.messageCount, 'message')}` },
       ]}
       actions={<>
         <Button variant="primary" onClick={() => unarchive([detail])}><ArchiveRestoreIcon aria-hidden="true" />Unarchive</Button>
@@ -192,13 +192,12 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
     action={<Button size="sm" onClick={() => { setQuery(''); setWorkspaceId(null); search.current?.focus(); }}>Show all threads</Button>}>
     {`Nothing archived matches "${query.trim()}".`}
   </HistoryEmpty>;
-  else list = groups.map(group => <HistoryGroup key={group.project.id} title={group.project.name} count={group.entries.length}
+  else list = groups.map(group => <HistoryGroup key={group.project.id} title={group.project.name} count={group.entries.length} countScope={query} population={entries.length}
     badge={<span className="settings-history__badge" style={wsStyle(group.project.id)} aria-hidden="true">{initialOf(group.project.name)}</span>}>
     {group.entries.map(row)}
   </HistoryGroup>);
 
   return <div className="settings-history" ref={root} aria-busy={!hydrated}>
-    {entries.length > 0 && <p className="settings-history__lede">Archived threads stay here until you unarchive them.</p>}
     {hydrated && entries.length > 0 && <HistoryToolbar selecting={selecting} onClearSelection={clearSelection}>
       {selecting ? <SelectionBar count={shownSelected.length} total={matching.length} onCancel={clearSelection} cancelRef={cancelRef}
         onToggleAll={() => setSelected(shownSelected.length === matching.length ? new Set() : new Set(matching.map(entry => entry.key)))}>

@@ -22,7 +22,7 @@ vi.mock('../../state/chatStore', () => ({
     selection: new Set<string>(),
     clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(),
     createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(),
-    unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(), setSearchHighlightTerm: vi.fn(),
+    unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(),
   }),
   useChatNodesSnapshot: () => store.nodes,
   selectAllChats: () => [],

@@ -18,6 +18,7 @@ interface RawNode {
 
 function raw(id: string, spec: {
   name?: string;
+  settings?: string | null;
   deleted_at?: number | null;
   archived_at?: number | null;
   active_tree_id?: string | null;
@@ -27,7 +28,7 @@ function raw(id: string, spec: {
 }) {
   return {
     workspace: {
-      id, name: spec.name ?? id, created_at: 1, updated_at: 1, settings: null,
+      id, name: spec.name ?? id, created_at: 1, updated_at: 1, settings: spec.settings ?? null as string | null,
       active_tree_id: spec.active_tree_id ?? spec.trees?.[0]?.id ?? null,
       deleted_at: spec.deleted_at ?? null, archived_at: spec.archived_at ?? null, pinned_at: null,
     },
@@ -144,6 +145,19 @@ describe('reconcileWorkspaceStructure', () => {
     expect(result.adoptions).toEqual([]);
   });
 
+  it('takes who started a thread and its claim from the backend, keeping its live state', () => {
+    const marked = base();
+    Object.assign(marked.nodes[2], { origin: 'scheduled', origin_job_id: 'job-1' });
+    const local = store(marked);
+    expect(local.nodes.n3).toMatchObject({ origin: 'scheduled', originJobId: 'job-1', claimedAt: null });
+    local.nodes.n3 = { ...local.nodes.n3, status: 'streaming' };
+    const claimed = base();
+    Object.assign(claimed.nodes[2], { origin: 'scheduled', origin_job_id: 'job-1', claimed_at: 77 });
+    const result = merge(local, [['ws-1', claimed]])!;
+    expect(result.nodes.n3).toMatchObject({ origin: 'scheduled', originJobId: 'job-1', claimedAt: 77, status: 'streaming' });
+    expect(result.adoptions).toEqual([]);
+  });
+
   it('keeps what this window changed and has not seen confirmed', () => {
     const local = store(base());
     local.projects[0] = { ...local.projects[0], name: 'Mine' };
@@ -160,6 +174,23 @@ describe('reconcileWorkspaceStructure', () => {
     expect(result.projects[0]).toMatchObject({ name: 'Mine', archivedAt: 9 });
     expect(result.nodes.n1.title).toBeUndefined();
     expect(result.adoptions[0].workspace).toEqual({ archivedAt: 9 });
+  });
+
+  it('takes Instructions another window or an agent saved, unless this window has an unsaved settings change', () => {
+    const local = store(raw('ws-1', { settings: JSON.stringify({ instructions: 'Old' }) }));
+    const server = raw('ws-1', { settings: JSON.stringify({ instructions: 'New' }) });
+    const result = merge(local, [['ws-1', server]])!;
+    expect(result.projects[0].instructions).toBe('New');
+    expect(result.adoptions[0].workspace).toEqual({ instructions: 'New' });
+
+    const cleared = merge(local, [['ws-1', raw('ws-1', {})]])!;
+    expect(cleared.projects[0].instructions).toBeUndefined();
+    expect(cleared.adoptions[0].workspace).toEqual({ instructions: undefined });
+
+    const edited = merge(local, [['ws-1', server]], {
+      guards: quiet({ workspaceFieldEdited: (_project, field) => field === 'settings' }),
+    });
+    expect(edited).toBeNull();
   });
 
   it('brings in new trees and threads as placeholders and leaves the active tree', () => {

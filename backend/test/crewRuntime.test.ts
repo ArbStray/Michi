@@ -19,8 +19,8 @@ import { runOwner } from './helpers/owners';
 
 const bridge: AgentToolBridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 const ENV_KEYS = ['MICHI_CREW_ACP_BIN', 'KIROCREW_HOME', 'MICHI_CREW_APP', 'MICHI_KIRO_ENGINE'] as const;
@@ -63,21 +63,6 @@ function createCrew(): AcpAgentRuntime {
   assert.ok(factory, 'crew factory registered');
   return factory.create({ bridge, mcpPort: 0, defaultCwd: '/tmp/crew-default', host: michiTestHost() }) as AcpAgentRuntime;
 }
-
-const ORIGINAL_KIRO_CAPABILITIES = {
-  modes: true,
-  permissions: true,
-  models: true,
-  providerModels: false,
-  reasoning: true,
-  supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
-  apiKeys: false,
-  warmSessions: true,
-  saveContext: true,
-  spawnBranches: true,
-  nativeResume: true,
-  nativeResumeSettings: ['model', 'reasoning'],
-};
 
 describe('crew runtime registration', () => {
   test('crew descriptor hides App-refused steer, offers Gateway compaction, stop record, roster and credits', () => {

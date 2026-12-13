@@ -1,6 +1,6 @@
 import { serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
-import { isWorkspaceStructureCursor, parseLeanNodeFields, redactRemoteLog, type WorkspaceStructureCursor } from 'michi-shared';
+import { isWorkspaceStructureCursor, parseLeanNodeFields, redactRemoteLog, type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor } from 'michi-shared';
 import {
   activeBackendApiBase,
   backendApiBase,
@@ -15,20 +15,7 @@ import { RemoteServiceRecoveryError } from './remoteRecovery';
 
 // ── Persistence API ──
 
-export interface ProfileActivityDay {
-  dateKey: string;
-  nodes: number;
-  branches: number;
-  messages: number;
-}
-
-export interface ProfileActivitySnapshot {
-  totalNodes: number;
-  totalThreads: number;
-  totalBranches: number;
-  totalMessages: number;
-  days: ProfileActivityDay[];
-}
+export type { ProfileActivityDay, ProfileActivitySnapshot } from 'michi-shared';
 
 function isActivityCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -276,12 +263,6 @@ export async function fetchNodeWorkspace(
   const body = await res.json() as { workspaceId?: unknown; treeId?: unknown };
   if (typeof body.workspaceId !== 'string' || !body.workspaceId) throw new Error('fetchNodeWorkspace: unexpected answer');
   return { workspaceId: body.workspaceId, treeId: typeof body.treeId === 'string' ? body.treeId : null };
-}
-
-export async function fetchWorkspace(id: string, signal?: AbortSignal): Promise<unknown> {
-  const res = await backendFetch(`${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}`, { signal });
-  if (!res.ok) throw new Error(`fetchWorkspace failed: ${res.status}`);
-  return res.json();
 }
 
 export interface PersistenceCapabilities {

@@ -1,6 +1,7 @@
 import { extractToolUsePurpose } from "michi-shared";
 import { omitInlineImages, truncateToolOutput, truncateToolPayload } from "michi-runtime/internal/contract/toolPayload";
 import { contextFillPercentage } from "michi-runtime/internal/contract/usage";
+import { providerBoundaryErrorCode } from "michi-runtime/internal/core/providerTurnError";
 import type { NormalizedEvent } from "../../services/chatEvents";
 import type { SpawnedBranch } from "../toolBridge";
 import { PI_TODO_TOOL_NAME, todoPlanFromResult } from "./piTodoTool";
@@ -44,7 +45,8 @@ export interface MappedTurnUsage {
     /** Of inputTokens, those read from the provider's prompt cache. */
     cachedInputTokens?: number;
     outputTokens: number;
-    totalCost: number;
+    /** Undefined before the first usage, null once any call lacks a price. */
+    totalCost?: number | null;
 }
 
 /**
@@ -52,19 +54,33 @@ export interface MappedTurnUsage {
  * counting `input` alone undercounts every cached request (DeepSeek and
  * Anthropic cache most of a long turn's prompt).
  */
-function addUsage(cumulative: MappedTurnUsage, usage: { input?: number; cacheRead?: number; cacheWrite?: number; output?: number; cost?: { total?: number } }): void {
+function addUsage(cumulative: MappedTurnUsage, usage: { input?: number; cacheRead?: number; cacheWrite?: number; output?: number; cost?: { total?: number } }, priced: boolean): void {
     const cacheRead = usage.cacheRead ?? 0;
     cumulative.inputTokens += (usage.input ?? 0) + cacheRead + (usage.cacheWrite ?? 0);
     cumulative.cachedInputTokens = (cumulative.cachedInputTokens ?? 0) + cacheRead;
     cumulative.outputTokens += usage.output ?? 0;
-    cumulative.totalCost += usage.cost?.total ?? 0;
+    const cost = usage.cost?.total;
+    cumulative.totalCost = priced && cumulative.totalCost !== null && typeof cost === 'number' && Number.isFinite(cost) && cost >= 0
+        ? (cumulative.totalCost ?? 0) + cost : null;
 }
+
+/** The tail of a running tool's partial result as plain text, for its progress line. */
+function progressText(partial: any): string | undefined {
+    const blocks = Array.isArray(partial?.content) ? partial.content : [];
+    const text = blocks.filter((block: any) => block?.type === "text" && typeof block.text === "string").map((block: any) => block.text).join("");
+    if (!text) return undefined;
+    return text.length > PROGRESS_TAIL_CHARS ? text.slice(-PROGRESS_TAIL_CHARS) : text;
+}
+
+/** How much of a running tool's output its progress line carries (Codex shows the last 200 characters). */
+const PROGRESS_TAIL_CHARS = 200;
 
 export interface MapperContext {
     /** Mutated as turns accumulate within one Agent run. */
     cumulative: MappedTurnUsage;
     /** The context the next call sends: the latest call's prompt and output, or the compacted size. */
     contextTokens?: number;
+    pricingKnown?: (modelId?: string) => boolean;
     /** Provided by the caller; used for the run-end context_usage event. */
     contextWindow?: number;
     /** Wall-clock ms of when prompt() began. Set by the caller. */
@@ -90,7 +106,7 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
         case "message_end": {
             const m = event.message;
             if (m?.role === "assistant" && m.usage) {
-                addUsage(ctx.cumulative, m.usage);
+                addUsage(ctx.cumulative, m.usage, ctx.pricingKnown?.(m.model) ?? true);
                 const prompt = (m.usage.input ?? 0) + (m.usage.cacheRead ?? 0) + (m.usage.cacheWrite ?? 0);
                 // A failed call reports no prompt; the context it would have sent is unchanged.
                 if (prompt > 0) {
@@ -100,6 +116,7 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                     if (pct !== undefined) yield { kind: "context_usage", contextUsagePercentage: pct };
                 }
             }
+            if (m?.role === "assistant" && !m.usage) ctx.cumulative.totalCost = null;
             if (m?.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted") ctx.terminalError = undefined;
             if (m?.role === "assistant" && m.stopReason === "error") {
                 ctx.terminalError = formatAssistantError(m.errorMessage);
@@ -213,12 +230,13 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                 ...(ctx.cumulative.cachedInputTokens ? { cachedInputTokens: ctx.cumulative.cachedInputTokens } : {}),
                 outputTokens: ctx.cumulative.outputTokens,
                 totalTokens: ctx.cumulative.inputTokens + ctx.cumulative.outputTokens,
-                charge: { amount: ctx.cumulative.totalCost, unit: "USD", provenance: "sdk_estimate" },
+                ...(ctx.cumulative.totalCost == null ? {} : { charge: { amount: ctx.cumulative.totalCost, unit: "USD" as const, provenance: "sdk_estimate" as const } }),
                 turnDurationMs: Date.now() - ctx.runStartMs,
                 source: "estimated",
             };
             if (ctx.terminalError) {
-                yield { kind: "runtime_error", error: ctx.terminalError };
+                const code = providerBoundaryErrorCode(ctx.terminalError);
+                yield { kind: "runtime_error", error: ctx.terminalError, ...(code ? { code } : {}) };
                 yield { kind: "turn_end", stopReason: "error" };
             } else {
                 yield { kind: "turn_end" };
@@ -245,17 +263,22 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
             };
             return;
 
-        case "tool_execution_update":
+        case "tool_execution_update": {
+            // Live progress goes in `detail`, as Codex streams command output:
+            // the durable projection reads an `output` as the tool having
+            // finished, so a stopped command would be recorded as completed.
+            const progress = progressText(event.partialResult);
             yield {
                 kind: "tool_call_update",
                 toolCallId: event.toolCallId,
                 title: event.toolName ?? "",
                 status: "in_progress",
                 kindType: "execute",
-                output: truncateToolOutput(omitInlineImages(event.args ?? event.partialResult ?? event.result)),
+                ...(progress ? { detail: progress } : {}),
                 ...toolIdentity(event.toolName),
             };
             return;
+        }
 
         case "compaction_start":
         case "session_compaction_start":
@@ -264,7 +287,10 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
 
         case "compaction_end":
         case "session_compaction_end":
-            if (event.result?.usage) addUsage(ctx.cumulative, event.result.usage);
+            if (event.result) {
+                if (event.result.usage) addUsage(ctx.cumulative, event.result.usage, ctx.pricingKnown?.(event.result.model) ?? true);
+                else ctx.cumulative.totalCost = null;
+            }
             if (typeof event.result?.estimatedTokensAfter === "number") {
                 const tokens: number = event.result.estimatedTokensAfter;
                 ctx.contextTokens = tokens;

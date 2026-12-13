@@ -167,8 +167,8 @@ export function usePageActions(options: {
         {options.readOnly && <p role="status">Page changes are unavailable. Reconnect before editing.</p>}
         <footer>
           <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy || options.readOnly || ((action.kind === 'create' || action.kind === 'rename') && !value.trim())}>
-            {busy ? 'Saving…' : action.kind === 'create' ? 'Create page' : action.kind === 'move' ? 'Move' : 'Save'}
+          <Button busy={busy} busyLabel="Saving…" type="submit" variant="primary" disabled={options.readOnly || ((action.kind === 'create' || action.kind === 'rename') && !value.trim())}>
+            {action.kind === 'create' ? 'Create page' : action.kind === 'move' ? 'Move' : 'Save'}
           </Button>
         </footer>
       </form>

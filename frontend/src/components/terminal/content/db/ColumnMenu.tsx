@@ -36,7 +36,7 @@ export const TYPE_ICON: Record<MichiDbColumnType, IconComponent> = {
 };
 
 /** All threads' built-ins read by what they are, not their storage type. */
-export function columnIcon(db: Pick<MichiDatabase, 'id' | 'kind'>, column: MichiDbColumn): IconComponent {
+export function columnIcon(column: MichiDbColumn): IconComponent {
   if (column.builtin && column.id === 'project') return FolderIcon;
   if (column.builtin && column.id === 'lastActivity') return ClockIcon;
   return TYPE_ICON[column.type];

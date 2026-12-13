@@ -181,8 +181,8 @@ describe('PaneInspectionService.inspect', () => {
   test('desktop null-owner MCP tools use the bound workspace; cloud remains fail-closed', async () => {
     seedNode('desktop-node');
     const slot = new McpSlotRegistry().create('desktop-session', tmpDir, null, {
-      onSpawnBranches: async () => [], onSaveArtifact: () => null,
-      onUpdateArtifact: () => null, onShowImage: () => ({ error: 'unused' }),
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+      onUpdateArtifact: () => { throw new Error('unexpected artifact write'); }, onShowImage: () => ({ error: 'unused' }),
     }, { workspaceId: WORKSPACE, nodeId: 'desktop-node' });
     const tools = (buildMcpServerForSlot(slot) as unknown as {
       _registeredTools: Record<string, { handler: (args: unknown) => Promise<{ isError?: boolean; content: Array<{ text: string }> }> }>;
@@ -204,8 +204,8 @@ describe('PaneInspectionService.inspect', () => {
 
   test('MCP inspection tools respect both registration and invocation allowlists', async () => {
     const slot = new McpSlotRegistry().create('run-session', tmpDir, OWNER, {
-      onSpawnBranches: async () => [], onSaveArtifact: () => null,
-      onUpdateArtifact: () => null, onShowImage: () => ({ error: 'unused' }),
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+      onUpdateArtifact: () => { throw new Error('unexpected artifact write'); }, onShowImage: () => ({ error: 'unused' }),
     }, { workspaceId: WORKSPACE });
     slot.exposedToolNames = new Set(['inspect_pane']);
     const tools = (buildMcpServerForSlot(slot) as unknown as {
@@ -553,7 +553,7 @@ describe('PaneInspectionService.inspect — surface targets (P1-6b)', () => {
     opts: { workspaceId?: string; treeId?: string | null; title?: string | null } = {},
   ): string {
     const presenceCaller = { ownerUserId: OWNER, workspaceId: opts.workspaceId ?? WORKSPACE, connectionId: 'conn-1' };
-    const { registrationId, paneId } = __testOnlyPanePresenceRegistry.allocateSurfaceRegistration(presenceCaller, kind);
+    const { paneId } = __testOnlyPanePresenceRegistry.allocateSurfaceRegistration(presenceCaller, kind);
     const result = __testOnlyPanePresenceRegistry.submitPresence(
       presenceCaller,
       {

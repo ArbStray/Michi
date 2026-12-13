@@ -223,7 +223,7 @@ describe('conversation completion increments', () => {
     const registry = new McpSlotRegistry();
     const slot = registry.create('session', dir, null, {
       owner: chatOwner('ws'),
-      onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'not supported' }),
     }, { workspaceId: 'ws', nodeId: 'ws' });
     const server = buildMcpServerForSlot(slot);

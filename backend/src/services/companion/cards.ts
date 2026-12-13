@@ -300,7 +300,9 @@ function validatePayload(kind: CompanionCardKind, raw: unknown, now: number): Pa
       if (add.length > 0) {
         result.add = add.map((watch) => ({
           // A rule's subject is what its parts make (parseWatchInput leaves a given one out).
-          kind: watch.kind, ...(watch.kind === 'cr.rule' ? {} : { subject: watch.subject }),
+          kind: watch.kind, ...(watch.kind === 'cr.rule' || watch.kind === 'cr.script' ? {} : { subject: watch.subject }),
+          // A script is shown on the card as it will run: Apply is the user's approval of exactly this text.
+          ...(watch.kind === 'cr.script' ? { name: watch.name, script: watch.script, relation: watch.relation } : {}),
           ...(watch.authors?.length ? { authors: watch.authors } : {}),
           ...(watch.reviewers?.length ? { reviewers: watch.reviewers } : {}),
           ...(watch.packages.length > 0 ? { packages: watch.packages } : {}),

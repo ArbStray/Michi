@@ -81,6 +81,15 @@ describe('MergeBanner', () => {
     vi.mocked(mergePreambleModule.estimateMergePreambleTokens).mockReturnValue(0);
   });
 
+  it('fades a warning when the estimate crosses the threshold while shown', () => {
+    const { rerender } = render(<MergeBanner nodeId="n-merge" />);
+    vi.mocked(mergePreambleModule.estimateMergePreambleTokens).mockReturnValue(mergePreambleModule.MERGE_PREAMBLE_TOKEN_WARN + 1);
+    rerender(<MergeBanner nodeId="n-merge" />);
+    expect(screen.getByRole('alert').hasAttribute('data-banner-arrival')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('renders nothing when node already has messages (first message sent)', () => {
     vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(
       makeNodes({

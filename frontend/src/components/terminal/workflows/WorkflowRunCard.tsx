@@ -1,10 +1,11 @@
+import { RunChip } from './RunChip';
 import React from 'react';
 import { isWorkflowRunTerminal, isWorkflowWorkNode, workflowProgress, type WorkflowAction, type WorkflowRunDtoV1 } from 'michi-shared';
 import {
   ACTION_LABEL,
   NODE_STATUS_COLOR,
   RUNTIME_LABEL,
-  RUN_NOUN,
+  runNounTitle,
   WORKFLOW_STATUS_LABEL,
   workflowChipOf,
   workflowElapsedLabel,
@@ -18,14 +19,15 @@ import { WorkflowApprovals } from './WorkflowApprovals';
 import { RuntimeDot, RuntimeNames } from './RuntimeDot';
 import { worktreeChangesLine } from './WorktreeChanges';
 import type { WorkflowPendingKind } from '../../../state/workflowDomain';
-import { FadeOnChange, RevealOnShow } from '../agentBlockMotion';
+import { RevealOnShow } from '../agentBlockMotion';
 import { useNow } from '../../../hooks/useNow';
 import { buttonAt, useFocusAfterAction } from '../../../hooks/useFocusAfterAction';
 import { cardClickOpens } from '../../../lib/cardClick';
 import { HoverTip } from '../../ui/Popover';
 import { WorkflowIcon } from '../icons';
 import { SEGMENT_COLOR } from '../backgroundWork/workCardParts';
-import './runChip.css';
+import { waitingNodeIds, workflowDisplayName } from '../backgroundWork/workflowCardModel';
+import { cardStages, defaultStage, nodeTree } from '../backgroundWork/workflowStages';
 import './WorkflowRunCard.css';
 
 /**
@@ -73,8 +75,11 @@ export function WorkflowActions({ run, pending, onAction, focusFallback }: {
 /** One cell per agent/step, colored by status (a change eases in); hover names it. */
 function ProgressRow({ run }: { run: WorkflowRunDtoV1 }) {
   const leaves = run.nodes.filter(isWorkflowWorkNode);
-  if (leaves.length === 0) return null;
-  const progress = workflowProgress(run);
+  const stages = cardStages(run, nodeTree(run.nodes), waitingNodeIds(run), runNounTitle(run.runtime));
+  const current = defaultStage(stages);
+  if (!current) return null;
+  // The stage count is stable across rounds; a failure still shows here, not only in the drawer.
+  const failed = workflowProgress(run).failed;
   return (
     <div className="workflow-run-card__progress">
       <div aria-hidden className="workflow-run-card__segments">
@@ -91,8 +96,8 @@ function ProgressRow({ run }: { run: WorkflowRunDtoV1 }) {
         ))}
       </div>
       <span className="workflow-run-card__count">
-        <b>{progress.done}</b>/{progress.total} {RUN_NOUN[run.runtime]}
-        {progress.failed > 0 && <span style={{ color: 'var(--term-danger-text)' }}> · {progress.failed} failed</span>}
+        {current.title} · <b>{stages.indexOf(current) + 1}</b>/{stages.length}
+        {failed > 0 && <span style={{ color: 'var(--term-danger-text)' }}> · {failed} failed</span>}
       </span>
     </div>
   );
@@ -105,12 +110,19 @@ export function WorkflowRunCard({ run, pending, error, onOpen, onAnswer }: {
   onOpen?: () => void;
   onAnswer?: (approvalId: string, optionId: string) => void;
 }) {
+  const pointerAnswer = React.useRef(false);
+  const answered = React.useRef<string | null>(null);
   const stepRuns = useCardRuns(run);
   const live = !isWorkflowRunTerminal(run.status);
   const now = useNow(1_000, live);
   const doing = workflowNow(run, now);
   const chip = workflowChipOf(run);
   const needsYou = chip.kind === 'needs-you';
+  // A receipt received from another card cuts immediately. Only the last approval
+  // answered here by pointer leaves a collapsing, inert copy of its controls.
+  React.useLayoutEffect(() => {
+    if (error || (needsYou && !run.approvals?.some(approval => approval.id === answered.current))) answered.current = null;
+  }, [run.approvals, error, needsYou]);
   const waiting = chip.kind === 'waiting';
   const tokens = workflowTokensLabel(run);
   // A script run names the runtimes its steps use (U1); Claude's and Kiro's name their own.
@@ -127,18 +139,8 @@ export function WorkflowRunCard({ run, pending, error, onOpen, onAnswer }: {
     >
       <div className="workflow-run-card__top">
         <HoverTip label="Workflow"><span className="workflow-run-card__icon-wrap"><WorkflowIcon size="lg" className="workflow-run-card__icon" /></span></HoverTip>
-        <h3 className="workflow-run-card__name">{run.name}</h3>
-        {/* A new status fades in in its colour; sections that appear later grow in. */}
-        <FadeOnChange
-          k={chip.kind}
-          className="run-chip"
-          style={{ color: chip.color, background: chip.fill }}
-        >
-          {waiting ? <span aria-hidden>◷</span>
-            : live ? <span className={run.status === 'running' && !needsYou ? 'term-dot-i term-dot-i--run' : 'term-dot-i'} aria-hidden /> : null}
-          {chip.label}
-          <span className="run-chip__time">{workflowElapsedLabel(run, now)}</span>
-        </FadeOnChange>
+        <h3 className="workflow-run-card__name">{workflowDisplayName(run.name)}</h3>
+        <RunChip {...chip} time={workflowElapsedLabel(run, now)} />
       </div>
       {run.description && run.description !== run.name && (
         <p className="workflow-run-card__description">{run.description}</p>
@@ -162,8 +164,13 @@ export function WorkflowRunCard({ run, pending, error, onOpen, onAnswer }: {
           <span className="workflow-run-card__doing" style={run.status === 'paused' ? { color: 'var(--term-waiting-text)' } : undefined}>{doing?.detail}</span>
         </div>
       </RevealOnShow>
-      <RevealOnShow show={needsYou}>
-        <div data-card-click="ignore" style={{ marginTop: 10 }}><WorkflowApprovals run={run} busy={pending === 'answer'} onAnswer={onAnswer} /></div>
+      <RevealOnShow show={needsYou} collapseOnHide={!error && answered.current !== null}>
+        <div data-card-click="ignore" style={{ marginTop: 10 }} onClickCapture={event => { pointerAnswer.current = event.detail > 0; }}>
+          <WorkflowApprovals run={run} busy={pending === 'answer'} onAnswer={onAnswer && ((id, option) => {
+            answered.current = pointerAnswer.current ? id : null;
+            onAnswer(id, option);
+          })} />
+        </div>
       </RevealOnShow>
       <RevealOnShow show={!live && !!run.statusDetail && run.status !== 'completed'}>
         <p className="workflow-run-card__detail" style={{ color: run.status === 'failed' ? 'var(--term-danger-text)' : 'var(--term-muted)' }}>{run.statusDetail}</p>

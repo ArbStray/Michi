@@ -14,7 +14,7 @@ import { closeDb, initDb } from '../src/services/db';
 import { michiTestHost } from './helpers/michiTestHost';
 import { chatOwner } from './helpers/owners';
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => { resolve = r; });

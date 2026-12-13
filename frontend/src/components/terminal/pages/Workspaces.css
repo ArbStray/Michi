@@ -27,3 +27,17 @@
 .workspaces-row:not([data-active]):has(:focus-visible) {
   background: var(--term-hover-bg, var(--term-alt));
 }
+
+.workspaces-live {
+  font-family: var(--ui-font);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--term-run);
+  font-weight: 700;
+  letter-spacing: var(--ls-caps);
+}
+
+.workspaces-live--measure { position: absolute; visibility: hidden; pointer-events: none; }
+.workspaces-live--measure::after { content: 'LIVE'; }

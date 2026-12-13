@@ -1,3 +1,5 @@
+import { useFadeOnShow, usePreviousIds } from '../useFadeOnShow';
+import { receiptUndoCount } from './CompanionActivity';
 import { rememberChoiceUndo } from '../../../state/companion/companionChoiceUndo';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
@@ -88,6 +90,7 @@ import {
   type CompanionCardContext,
   type CompanionCardPart,
 } from '../../../state/companion/companionCards';
+import { CompanionScriptDetails } from './CompanionScriptDetails';
 import { CompanionVisibleText } from './CompanionVisibleText';
 import { CompanionGetStartedSlot } from './CompanionGetStarted';
 import { companionItemUrls, companionLinkVerdict } from '../../../state/companion/companionLinks';
@@ -136,6 +139,13 @@ function CardPart({ part }: { part: CompanionCardPart }) {
           <div className="companion-card__text"><CompanionVisibleText text={part.text} /></div>
         </div>
       );
+    case 'script':
+      return (
+        <div className="companion-card__block">
+          <p><CompanionVisibleText text={part.name} /> · {part.relation}</p>
+          <CompanionScriptDetails script={part.text} />
+        </div>
+      );
     case 'fields':
       return (
         <dl className="companion-card__fields">
@@ -169,7 +179,8 @@ function CardPart({ part }: { part: CompanionCardPart }) {
  * as its words. A change too long for its box enables Apply once the box was
  * scrolled to the end, so nothing is approved unseen.
  */
-function ProposalCard({ card, context, speaker, busy, onDecide }: {
+function ProposalCard({ fresh, card, context, speaker, busy, onDecide }: {
+  fresh: boolean;
   card: CompanionCardDto;
   context: CompanionCardContext;
   speaker: string;
@@ -181,6 +192,7 @@ function ProposalCard({ card, context, speaker, busy, onDecide }: {
     () => companionHiddenCharacterCount(preview) + companionHiddenCharacters(card.summary) + companionHiddenCharacters(card.reason ?? '') > 0,
     [card.reason, card.summary, preview],
   );
+  const [enter] = useState(fresh);
   const detailsRef = useRef<HTMLDivElement>(null);
   const [readAll, setReadAll] = useState(false);
   const check = useCallback(() => {
@@ -196,7 +208,7 @@ function ProposalCard({ card, context, speaker, busy, onDecide }: {
     return () => observer.disconnect();
   }, [check, preview]);
   return (
-    <div className="companion-card" role="group" aria-label={card.summary}>
+    <div className="companion-card" data-fade-in={enter ? '' : undefined} role="group" aria-label={card.summary}>
       <div className="companion-card__summary"><CompanionVisibleText text={card.summary} /></div>
       {hidden && (
         <p className="companion-card__warn">
@@ -222,7 +234,7 @@ function ProposalCard({ card, context, speaker, busy, onDecide }: {
 }
 
 /** The changes the Companion proposed, each with Apply and Dismiss (only the user's click changes anything). */
-export function CardStrip({ cards, snapshot }: { cards: readonly CompanionCardDto[]; snapshot: CompanionSnapshot }) {
+export function CardStrip({ cards, snapshot, previous }: { previous?: ReadonlySet<string> | null; cards: readonly CompanionCardDto[]; snapshot: CompanionSnapshot }) {
   const [busy, setBusy] = useState<string | null>(null);
   const projects = useOptionalChatProjects()?.projects;
   const { goals, items, rules, settings } = snapshot;
@@ -257,7 +269,7 @@ export function CardStrip({ cards, snapshot }: { cards: readonly CompanionCardDt
   return (
     <>
       {cards.map((card) => (
-        <ProposalCard key={card.id} card={card} context={context} speaker={settings.displayName} busy={busy === card.id}
+        <ProposalCard fresh={!!previous && !previous.has(card.id)} key={card.id} card={card} context={context} speaker={settings.displayName} busy={busy === card.id}
           onDecide={(target, decision) => { void decide(target, decision); }} />
       ))}
     </>
@@ -381,7 +393,7 @@ const GOAL_ACTIONS: Record<string, string> = { add: 'Added', reword: 'Reworded',
  * for more than one) as the list's last line. A title is only one that existed
  * before the check-in; reasons are its words, shown as plain text.
  */
-function CompanionReceipt({ post, name }: { post: CompanionPostMetadata; name: string }) {
+function CompanionReceipt({ post, name, postedAt }: { post: CompanionPostMetadata; name: string; postedAt?: number }) {
   // Read here, not handed down: the titles and "Undone" follow each snapshot (an undo from Activity
   // or another window) without the conversation re-rendering (F1a-review #12).
   const { snapshot } = useCompanion();
@@ -393,7 +405,7 @@ function CompanionReceipt({ post, name }: { post: CompanionPostMetadata; name: s
     ?? snapshot?.items.find((item) => item.id === id)?.title ?? null;
   const isUndone = undone || !!run?.undoneAt;
   // Only sends: nothing "Undo all" could take back, so no button (the backend answers a send as not undoable).
-  const undoable = post.changes.filter((change) => change.kind !== 'send').length;
+  const undoable = receiptUndoCount(post.changes, isUndone ? undefined : run?.finishedAt ?? postedAt ?? run?.startedAt);
   // One change: Undo is its row's own action; more: "Undo all" is the list's last line.
   const single = post.changes.length === 1 && undoable === 1;
   const rows: RevealRow[] = post.changes.map((change, index) => {
@@ -664,7 +676,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
         const change = byMessage.get(message.id);
         return (
           <>
-            <RevealOnShow show={!!receipt?.changes.length}>{receipt && <CompanionReceipt post={receipt} name={name} />}</RevealOnShow>
+            <RevealOnShow show={!!receipt?.changes.length}>{receipt && <CompanionReceipt post={receipt} name={name} postedAt={message.createdAt} />}</RevealOnShow>
             <CompanionTurnNotes message={message} name={name} taintNote={taintNote} />
             {change && (
               <div className="meta-chat-runtime-switch" role="separator" aria-label={`From here on: ${runtimeName(change.runtimeId)}`}>
@@ -708,18 +720,21 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
   const onScreen = assistantPageCaption(pendingAssistantPage(composer));
 
   const target = panel.target;
+  const screenFade = useFadeOnShow(!!onScreen && !!nodeId);
+  const targetFade = useFadeOnShow(!!target);
+  const previousCards = usePreviousIds(snapshot?.cards ?? null);
   const preBlocks = useCallback((draftHasText: boolean) => (
     <>
       {showUpgradeNote && <UpgradeNote name={name} onDismiss={dismissNote} />}
       {onScreen && nodeId && (
         // On a phone the composer rests as one row without it; opening the composer shows it again.
-        <span className="meta-chat-panel__target" data-on-screen="" data-composer-ambient="">
+        <span className="meta-chat-panel__target" data-fade-in={screenFade} data-on-screen="" data-composer-ambient="">
           On screen: {onScreen}
           <button type="button" aria-label="Don’t send what’s on screen" onClick={() => dismissAssistantPage(nodeId)}><CloseIcon /></button>
         </span>
       )}
       {target && (
-        <span className="meta-chat-panel__target">
+        <span className="meta-chat-panel__target" data-fade-in={targetFade}>
           Targeting: {target.title || 'this block'}
           <button type="button" aria-label="Clear target" onClick={() => setCompanionTarget(null)}><CloseIcon /></button>
         </span>
@@ -728,7 +743,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
         <MetaChatSuggestions suggestions={suggestions} busy={busy} onSuggestion={(suggestion) => fillSuggestion(suggestion.label)} />
       )}
     </>
-  ), [showUpgradeNote, name, dismissNote, onScreen, nodeId, target, suggestions, busy, fillSuggestion]);
+  ), [screenFade, targetFade, showUpgradeNote, name, dismissNote, onScreen, nodeId, target, suggestions, busy, fillSuggestion]);
 
   // The first run's closing question (F1a-review #5): an option that continues in another conversation
   // opens it with its draft, unsent, instead of being sent here as a message.
@@ -796,7 +811,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
     <div className="companion-chat" role="tabpanel" aria-label="Chat">
       {snapshot && cards.length > 0 && (
         <div className="companion-strip">
-          <CardStrip cards={cards} snapshot={snapshot} />
+          <CardStrip previous={previousCards} cards={cards} snapshot={snapshot} />
         </div>
       )}
       {body}

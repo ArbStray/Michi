@@ -1,5 +1,6 @@
 import type { ChatNodeState, SubagentInfo, ToolCallState } from '../../../state/chatTypes';
 import { conversationSubagents, type ConversationSubagentState } from '../../../state/backgroundWork';
+import { RUN_STATUS_WORD } from '../backgroundWork/runNesting';
 import {
   delegationToolInfo,
   filterSubagentRelayedTools,
@@ -30,12 +31,13 @@ export function subagentTone(subagent: SubagentInfo, active?: boolean): Subagent
 }
 
 export const SUBAGENT_TONE_LABEL: Record<SubagentTone, string> = {
-  running: 'working',
-  completed: 'completed',
-  failed: 'failed',
-  cancelled: 'stopped',
-  background: 'in background',
-  ended: 'ended',
+  running: RUN_STATUS_WORD.running,
+  completed: RUN_STATUS_WORD.completed,
+  failed: RUN_STATUS_WORD.failed,
+  cancelled: RUN_STATUS_WORD.cancelled,
+  // No drawer status says these two: a turn that closed while its agent runs on, and an agent no longer tracked.
+  background: 'In background',
+  ended: 'Ended',
 };
 
 export const SUBAGENT_TONE_COLOR: Record<SubagentTone, string> = {
@@ -332,10 +334,22 @@ export function subagentsForTool(tool: ToolCallState, roster: readonly SubagentI
  * reports any of them; a copy that only repeats an end recorded earlier
  * does not move it (ConversationSubagentEntry.reportMessageId). The
  * Background work drawer opened from it lists the same agents.
+ *
+ * `runs` are the conversation's Agent Runs by the message whose turn
+ * started them (agentRunRosterByMessage). Those the turn did not wait for
+ * (SubagentInfo.background) are background agents too, reported by that
+ * message: their spawn line only says they started (owner 2026-12-09).
  */
-export function inlineSubagentRoster(node: ChatNodeState): { messageId: string; subagents: SubagentInfo[] } | undefined {
+export function inlineSubagentRoster(
+  node: ChatNodeState,
+  runs?: ReadonlyMap<string, readonly SubagentInfo[]>,
+): { messageId: string; subagents: SubagentInfo[] } | undefined {
   const entries = conversationSubagents(node);
-  if (entries.length === 0) return undefined;
+  const launched: Array<{ subagent: SubagentInfo; messageId: string }> = [];
+  for (const [messageId, roster] of runs ?? []) {
+    for (const subagent of roster) if (subagent.background) launched.push({ subagent, messageId });
+  }
+  if (entries.length === 0 && launched.length === 0) return undefined;
   const toolIds = new Set<string>();
   const delegationTools: ToolCallState[] = [];
   for (const message of node.messages) {
@@ -348,10 +362,10 @@ export function inlineSubagentRoster(node: ChatNodeState): { messageId: string; 
     ? toolIds.has(entry.parentToolCallId)
     : delegationTools.some((tool) => subagentTitleMatches(tool, entry)));
   const listed = entries.filter((entry) => entry.backgrounded || !claimed(entry.subagent));
-  const reports = new Set(listed.map((entry) => entry.reportMessageId));
+  const reports = new Set([...listed.map((entry) => entry.reportMessageId), ...launched.map((run) => run.messageId)]);
   for (let index = node.messages.length - 1; index >= 0; index -= 1) {
     const messageId = node.messages[index].id;
-    if (reports.has(messageId)) return { messageId, subagents: listed.map((entry) => entry.subagent) };
+    if (reports.has(messageId)) return { messageId, subagents: [...listed.map((entry) => entry.subagent), ...launched.map((run) => run.subagent)] };
   }
   return undefined;
 }

@@ -78,7 +78,7 @@ export function CreateSpaceDialog({ activeWorkspaceId, onClose, onCreated }: {
 
   return (
     // Esc, Back, the scrim and × close it, except while the page is being created.
-    <ModalShell open onClose={onClose} title="Create a page" width={440} dismissible={!creating} captureEscape>
+    <ModalShell open onClose={onClose} title="New page" width={440} dismissible={!creating} captureEscape>
       <form className="spaces-modal" onSubmit={(event) => void submit(event)}>
         {connections.length > 1 && <label>Backend<select className="ui-select" disabled={Boolean(createdPage)} value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
           {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
@@ -101,20 +101,20 @@ const WorkspaceHomeView = React.lazy(() => import('./home/WorkspaceHome'));
 const AllTasksView = React.lazy(() => import('./allTasks/AllTasksPage'));
 
 /** The Spaces landing page: its own blocks, and the sections Michi counts from conversation state. */
-export function SpacesHome({ now }: { now?: Date }) {
+export function SpacesHome() {
   // While its code loads, the Home's header holds its place, with one line where its blocks go (TR-30).
   const loading = <main className="area-settings michi-doc space-doc spaces-home term-scrollbar" aria-busy="true" aria-labelledby="spaces-home-loading-title">
     <div className="area-settings__doc spaces-home__doc">
       <header className="spaces-home__head">
         <div className="spaces-home__title-row">
-          <h1 id="spaces-home-loading-title" className="spaces-home__title">Home</h1>
-          <span className="spaces-home__date">{homeDateLabel(now ?? new Date())}</span>
+          <h1 id="spaces-home-loading-title" className="spaces-home__title">Pages</h1>
+          <span className="spaces-home__date">{homeDateLabel(new Date())}</span>
         </div>
       </header>
-      <LoadingNote className="space-doc__status" label="Loading Home…" />
+      <LoadingNote className="space-doc__status" label="Loading Pages…" />
     </div>
   </main>;
-  return <React.Suspense fallback={loading}><SpacesHomeView now={now} /></React.Suspense>;
+  return <React.Suspense fallback={loading}><SpacesHomeView /></React.Suspense>;
 }
 
 /** A workspace's home in Spaces: the Meta agent's page, the workspace's Spaces and its conversations. */

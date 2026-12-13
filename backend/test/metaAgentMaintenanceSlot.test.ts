@@ -14,7 +14,7 @@ function maintenanceSlot(context: MaintenanceExecutionContext | null) {
     exposedToolNames: new Set(META_AGENT_MAINTENANCE_TOOL_NAMES),
     getActiveMaintenanceExecutionContext: () => context,
     isServing: () => true,
-    onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+    onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unused' }),
   }, { workspaceId: 'ws-1' });
 }

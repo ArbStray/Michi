@@ -14,7 +14,7 @@ import { log } from '../src/services/logger';
 import { runOwner } from './helpers/owners';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const drain = async (iterator: AsyncIterable<NormalizedEvent>) => {
   const events: NormalizedEvent[] = [];
   for await (const event of iterator) events.push(event);
@@ -794,7 +794,7 @@ test('Claude rejects an unknown approval option, and allow_session from a run', 
 test('completed SDK turns persist their last parent message and original user UUID before yielding completion', async t => {
   const h = harness(t), session = h.session();
   const anchors: any[] = [];
-  t.mock.method(require('../src/services/claudeForkAnchors'), 'saveClaudeForkAnchor', (anchor: any) => anchors.push(anchor));
+  t.mock.method(require('../src/services/nativeForkAnchors'), 'saveForkAnchor', (anchor: any) => anchors.push(anchor));
   await session.spawnFresh();
   let outgoing: any;
   h.children[0].stdin.on('data', data => { outgoing = JSON.parse(data.toString()); });
@@ -825,7 +825,7 @@ test('completed SDK turns persist their last parent message and original user UU
 
 test('native fork anchor persistence failure keeps the visible answer successful', async t => {
   const h = harness(t), session = h.session();
-  t.mock.method(require('../src/services/claudeForkAnchors'), 'saveClaudeForkAnchor', () => { throw new Error('write unavailable'); });
+  t.mock.method(require('../src/services/nativeForkAnchors'), 'saveForkAnchor', () => { throw new Error('write unavailable'); });
   await session.spawnFresh();
   const active = drain(session.send('answer', { assistantMessageId: 'michi-assistant' }));
   await tick();

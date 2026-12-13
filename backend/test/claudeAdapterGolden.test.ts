@@ -278,7 +278,7 @@ function stubMichi(t: TestContext, stubs: Stubs): void {
   t.mock.method(db, 'getNode', (nodeId: string) => stubs.nodes?.[nodeId]);
   t.mock.method(db, 'getWorkspace', (workspaceId: string) => stubs.workspaces?.[workspaceId]);
   t.mock.method(require('michi-runtime/internal/adapters/claude/claudeProjectsPath'), 'claudeTranscriptFindable', async () => true);
-  t.mock.method(require('../src/services/claudeForkAnchors'), 'saveClaudeForkAnchor', (input: unknown) => {
+  t.mock.method(require('../src/services/nativeForkAnchors'), 'saveForkAnchor', (input: unknown) => {
     recorder.current.forkAnchors.push(input);
     recorder.current.timeline.push('saveClaudeForkAnchor');
   });
@@ -289,8 +289,8 @@ function stubMichi(t: TestContext, stubs: Stubs): void {
 function bridge() {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
     agentRunToolsForSession: (binding: unknown) => {
       recorder.current.agentRunBindings.push(binding);
       return { spawn: async () => ({}), check: async () => ({}), wait: async () => ({}), cancel: async () => ({}) } as never;

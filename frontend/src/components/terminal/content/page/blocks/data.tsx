@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { BlockProps } from '../blockTypes';
 import { isPlanSchedule, list, num, objects, pct, planActualModel, planScheduleModel, str, timelineWhen } from '../michiPageModel';
 import { ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon } from '../../../icons';
@@ -530,9 +530,11 @@ export function NextStepsBlock({ block, ctx }: BlockProps) {
                 {unblocks && <span className="michi-doc-steps__unblocks">Unblocks {unblocks}</span>}
               </span>
               {start && (
-                <Button size="sm" className="michi-doc-steps__start" onClick={() => start(str(it.text))}>
-                  <ChatIcon size="sm" aria-hidden="true" />Start a conversation
-                </Button>
+                <span className="michi-doc-steps__bar">
+                  <Button size="sm" className="michi-doc-steps__start" onClick={() => start(str(it.text))}>
+                    <ChatIcon size="sm" aria-hidden="true" />Start a conversation
+                  </Button>
+                </span>
               )}
             </li>
           );

@@ -15,7 +15,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import type { ReviewSourceRef } from 'michi-shared';
 import { setupReviewRoutes } from '../src/routes/review';
 import { ReviewError } from 'michi-review';
 import { createReviewService, parseReviewSourceRef, parseReviewSourceRequest } from '../src/services/review/service';
@@ -66,6 +65,7 @@ beforeEach(async () => {
     turnToolCalls: (_req, workspaceId, nodeId, turnId) => (workspaceId === 'ws1' && nodeId === 'node-1' && turnId === 'turn-1'
       ? JSON.stringify([{ title: 'Edit', status: 'completed', inputJson: JSON.stringify({ path: path.join(root, 'a.ts') }) }])
       : undefined),
+    turnRecord: () => null,
   });
   const app = express();
   // A cloud backend's session middleware puts the signed-in user here.

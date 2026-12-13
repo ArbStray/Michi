@@ -1,14 +1,19 @@
 import { useDesktopLifetime } from '../../scheduled/useDesktopLifetime';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { shouldShowLifetimeRows } from './desktopLifetime';
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { API_BASE_URL } from '../../../../config/env';
+import { writeResource } from '../../../../state/pages/resourceCache';
+import { useCachedRead } from '../../../../state/cachedRead';
 import React from 'react';
-import type { ScheduledJobSettings } from 'michi-shared';
+import { SCHEDULED_JOB_AGENT_RUNS, type ScheduledJobSettings } from 'michi-shared';
 import { getScheduledJobSettings, updateScheduledJobSettings } from '../../../../services/api/scheduledJobs';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { useBackgroundService } from '../../scheduled/useBackgroundService';
 import { Switch } from '../../../ui/controls';
+import { Segmented } from '../../../ui/Segmented';
 import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
-import { Radio } from './controls';
+import { useSettingsSave } from './useSettingsSave';
 import { keepRunningShown } from './KeepRunningRow';
 import { KEEP_RUNNING_LABEL } from './residencyCopy';
 import { SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
@@ -122,47 +127,54 @@ function LifetimeRows({
 }
 
 function ScheduledJobDefaults() {
-  const [settings, setSettings] = React.useState<ScheduledJobSettings | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  const [saving, setSaving] = React.useState(false);
-  const [attempt, setAttempt] = React.useState(0);
-  const [failedPatch, setFailedPatch] = React.useState<Partial<ScheduledJobSettings> | null>(null);
-  React.useEffect(() => {
-    setError(null);
-    let active = true;
-    getScheduledJobSettings().then((value) => { if (active) setSettings(value); })
-      .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load defaults'); });
-    return () => { active = false; };
-  }, [attempt]);
-  const save = async (patch: Partial<ScheduledJobSettings>) => {
-    setSaving(true);
-    setFailedPatch(patch);
-    setError(null);
-    try { setSettings(await updateScheduledJobSettings(patch)); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save default'); }
-    finally { setSaving(false); }
-  };
-  const failure = error && <SettingsErrorRow message={error} onRetry={() => {
-    if (failedPatch) void save(failedPatch);
-    else setAttempt((value) => value + 1);
-  }} />;
+  const key = useSettingsResourceKey('scheduled-defaults', API_BASE_URL);
+  const { data: settings, error: readError, refresh } = useCachedRead(key, () => getScheduledJobSettings());
+  const { pending, save: enqueue } = useSettingsSave();
+  type Field = keyof ScheduledJobSettings;
+  type Failure = { message: string; onRetry: () => void };
+  const [failures, setFailures] = React.useState<Partial<Record<Field, Failure>>>({});
+  function save<K extends Field>(field: K, value: ScheduledJobSettings[K]) {
+    setFailures(previous => ({ ...previous, [field]: undefined }));
+    void enqueue(typeof value === 'string' ? value : field, async () => {
+      try { writeResource(key, await updateScheduledJobSettings({ [field]: value })); }
+      catch (reason) {
+        const message = reason instanceof Error ? reason.message : 'Could not save default';
+        setFailures(previous => ({ ...previous, [field]: { message, onRetry: () => save(field, value) } }));
+      }
+    });
+  }
+  function saveError(field: Field) {
+    const failure = failures[field];
+    return failure && <SettingsErrorRow {...failure} />;
+  }
+  const busyMode = pending.has('fresh') ? 'fresh' : pending.has('persistent') ? 'persistent' : undefined;
+  const busyAgentRuns = SCHEDULED_JOB_AGENT_RUNS.find(value => pending.has(value));
   return <>
     <SettingsRow label="Default scheduled job thread"
-      description="Applies to new jobs.">
-      {settings && <fieldset disabled={saving}>
-        <Radio label="Default scheduled job thread" value={settings.sessionMode} onChange={(sessionMode) => void save({ sessionMode })} opts={[
-          { value: 'persistent', label: 'One ongoing thread', description: 'Each job continues its own conversation across runs.' },
-          { value: 'fresh', label: 'New thread each run', description: 'Each run starts a separate conversation.' },
-        ]} />
-      </fieldset>}
-      {!settings && !error && <SettingsSkeleton rows={1} />}
-      {failedPatch?.requireCreateApproval === undefined && failure}
+      description="Applies to new jobs."
+      control={settings && <Segmented label="Default scheduled job thread" value={settings.sessionMode} disabled={busyMode !== undefined} onChange={(sessionMode) => save('sessionMode', sessionMode)} opts={[
+          { value: 'persistent', label: 'One ongoing thread' },
+          { value: 'fresh', label: 'New thread each run' },
+        ]} />}>
+      {!settings && !readError && <SettingsSkeleton rows={1} />}
+      {readError && <SettingsErrorRow message={readError} onRetry={() => void refresh()} />}
+      {saveError('sessionMode')}
     </SettingsRow>
     <SettingsRow label="Ask before agents create scheduled jobs"
       tip="When off, agents can save jobs immediately. Changing, running or deleting a job always asks."
-      disabled={!settings} control={<Switch on={settings?.requireCreateApproval ?? false} disabled={!settings || saving} aria-label="Ask before agents create scheduled jobs"
-        onChange={(requireCreateApproval) => { if (settings && !saving) void save({ requireCreateApproval }); }} />}>
-      {failedPatch?.requireCreateApproval !== undefined && failure}
+      disabled={!settings} control={<Switch on={settings?.requireCreateApproval ?? false} disabled={!settings} busy={pending.has('requireCreateApproval')} aria-label="Ask before agents create scheduled jobs"
+        onChange={(requireCreateApproval) => { if (settings) save('requireCreateApproval', requireCreateApproval); }} />}>
+      {saveError('requireCreateApproval')}
+    </SettingsRow>
+    <SettingsRow label="Agent Runs in scheduled runs"
+      control={settings && <Segmented label="Agent Runs in scheduled runs" value={settings.agentRuns} disabled={busyAgentRuns !== undefined}
+        onChange={(value) => save('agentRuns', value)} opts={[
+          { value: 'off', label: 'Off' },
+          { value: 'ask', label: 'Ask each time' },
+          { value: 'allow', label: 'Allowed' },
+        ]} />}>
+      {!settings && !readError && <SettingsSkeleton rows={1} />}
+      {saveError('agentRuns')}
     </SettingsRow>
   </>;
 }

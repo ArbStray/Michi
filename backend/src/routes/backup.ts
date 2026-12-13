@@ -207,7 +207,6 @@ function contextRowForSave(source: ContextRow, id: string, workspaceId: string,
     name: source.name,
     file_path: portableBackupRelativePath(source.file_path),
     size: source.size ?? null,
-    auto_inject: source.auto_inject,
     source: source.source,
     type: source.type ?? null,
     url: portableUrl(source.url),
@@ -383,8 +382,11 @@ export function setupBackupRoutes(): express.Router {
       if (reserved) {
         return res.status(400).json({ code: 'reserved_node_id', error: `Invalid backup: node id ${reserved.id} is reserved for Michi's check-ins` });
       }
-      const portableWorkspaces = body.workspaces.filter(portable).map(sanitizeWorkspace);
-      portableWorkspaces.forEach(validateWorkspaceGraph);
+      const checked = body.workspaces.filter(portable).map(sanitizeWorkspace);
+      checked.forEach(validateWorkspaceGraph);
+      // Checked whole first, so a cut never hides a bad reference: files made before
+      // pruneWorkspace skipped maintenance transcripts still hold them.
+      const portableWorkspaces = checked.map((workspace) => pruneWorkspace(workspace));
       const allTrees = portableWorkspaces.flatMap((workspace) => workspace.trees);
       const allNodes = portableWorkspaces.flatMap((workspace) => workspace.nodes);
       const allMessages = portableWorkspaces.flatMap((workspace) => workspace.messages);

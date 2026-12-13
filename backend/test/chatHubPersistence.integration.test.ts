@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { BACKEND_RESTARTED_ERROR, type ChatStreamEvent } from 'michi-shared';
+import { BACKEND_RESTARTED_ERROR, userTurnAssistantId, type ChatStreamEvent } from 'michi-shared';
 import { ChatHub } from '../src/agents/chatHub';
 import type { AgentSession } from '../src/agents/types';
 import { chatReplayUnavailable } from '../src/routes/chatReplay';
@@ -15,6 +15,9 @@ import {
   saveNode, saveTree, saveWorkspace,
 } from '../src/services/dbRepository';
 import { listInterruptedTurns } from '../src/services/interruptedTurns';
+import { getTurnChanges } from '../src/services/repository/turnChanges';
+import { createReviewService } from '../src/services/review/service';
+import { recordFinalizedTurnChanges } from '../src/services/review/turnChanges';
 
 function iterator(events: NormalizedEvent[]): AsyncIterableIterator<NormalizedEvent> {
   let index = 0;
@@ -49,6 +52,41 @@ describe('ChatHub authoritative persistence integration', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('records the files a turn changed under its saved assistant message, for its Review', async () => {
+    const worktree = path.join(tmpDir, 'Michi-wt-gone');
+    fs.mkdirSync(path.join(worktree, '.git'), { recursive: true });
+    const session: AgentSession = {
+      id: 'chat-1', runtimeId: 'claude', getHistory: () => [], getPendingAssistant: () => undefined,
+      send: () => iterator([
+        { kind: 'tool_call', toolCallId: 'edit-1', title: 'Edit', status: 'running' },
+        { kind: 'tool_call_update', toolCallId: 'edit-1', title: '', status: 'completed', output: 'ok' },
+        { kind: 'file_change', toolCallId: 'edit-1', path: path.join(worktree, 'src/a.ts'), before: 'one\n', after: 'two\n' },
+        { kind: 'chunk', text: 'Edited.' },
+        { kind: 'turn_end', stopReason: 'end_turn' },
+      ]),
+      cancel: () => {},
+    };
+    const hub = new ChatHub({ retentionMs: 100 });
+    // As server.ts wires it.
+    hub.onTurnFinalized((turn) => { void recordFinalizedTurnChanges(turn); });
+    const started = await hub.startTurn({ chatId: 'chat-1', nodeId: 'node-1', text: 'edit', session, turnId: 'turn-1' });
+    await started.done;
+    const messageId = userTurnAssistantId('node-1', 'turn-1');
+    let record = getTurnChanges('node-1', messageId);
+    for (let i = 0; !record && i < 100; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      record = getTurnChanges('node-1', messageId);
+    }
+    assert.deepEqual(record?.files.map((file) => [file.path, file.additions, file.deletions]), [['src/a.ts', 1, 1]]);
+    // The worktree is gone; the Review still reads the turn from its record.
+    fs.rmSync(worktree, { recursive: true, force: true });
+    const review = createReviewService({ resolveRoot: () => tmpDir });
+    const ref = { kind: 'turn' as const, workspaceId: 'ws-1', nodeId: 'node-1', turnId: messageId };
+    const source = await review.source({} as never, ref);
+    assert.deepEqual(source.files.map((file) => file.path), ['src/a.ts']);
+    assert.deepEqual((await review.file({} as never, ref, 'src/a.ts')).lines, [{ t: '-', o: 1, s: 'one' }, { t: '+', n: 1, s: 'two' }]);
   });
 
   test('persists the full projected turn even after the only subscriber disconnects', async () => {

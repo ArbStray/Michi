@@ -1,72 +1,81 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { afterPaneMotion, scrollWithPaneLayout } from './paneReveal';
+import { scrollStripTo } from './paneReveal';
 
 let frame: FrameRequestCallback | undefined;
 beforeEach(() => {
+  frame = undefined;
   vi.stubGlobal('requestAnimationFrame', vi.fn(callback => { frame = callback; return 1; }));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(target = 1100) {
   const strip = document.createElement('div');
   strip.scrollLeft = 100;
   let progress = 0;
-  const animation = Object.assign(new EventTarget(), {
+  const clock = Object.assign(new EventTarget(), {
     effect: { getComputedTiming: () => ({ progress }) },
-  }) as unknown as Animation;
+    cancel: vi.fn(() => { clock.dispatchEvent(new Event('cancel')); }),
+  });
+  strip.animate = vi.fn(() => clock as unknown as Animation);
   const mirror = vi.fn();
-  const stop = scrollWithPaneLayout(strip, animation, 1100, mirror);
-  return { strip, animation, mirror, stop, step: (value: number) => { progress = value; frame?.(0); } };
+  const ended = vi.fn();
+  const stop = scrollStripTo(strip, target, 220, mirror, ended);
+  return { strip, clock, mirror, ended, stop, step: (value: number) => { progress = value; frame?.(0); } };
 }
 
-describe('pane reveal', () => {
-  it('commits visual focus after the final scroll write, including a stationary expansion', async () => {
-    const { strip, animation, step } = setup();
-    const arrive = vi.fn(() => expect(strip.scrollLeft).toBe(1100));
-    afterPaneMotion(animation, arrive);
+describe('scrollStripTo', () => {
+  it('runs a clock of its own on the pane curve and writes each offset to the strip and the captions', () => {
+    const { strip, clock, mirror, ended, step } = setup();
+    expect(strip.animate).toHaveBeenCalledWith([], { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+    expect(strip.scrollLeft).toBe(100);
     step(0.5);
-    expect(arrive).not.toHaveBeenCalled();
-    animation.dispatchEvent(new Event('finish'));
-    await Promise.resolve();
-    expect(arrive).toHaveBeenCalledTimes(1);
-
-    const stationary = new EventTarget() as Animation;
-    const atRest = vi.fn();
-    scrollWithPaneLayout(strip, stationary, strip.scrollLeft, vi.fn());
-    afterPaneMotion(stationary, atRest);
-    expect(atRest).not.toHaveBeenCalled();
-    stationary.dispatchEvent(new Event('finish'));
-    await Promise.resolve();
-    expect(atRest).toHaveBeenCalledTimes(1);
+    expect(strip.scrollLeft).toBe(600);
+    expect(mirror).toHaveBeenLastCalledWith(600);
+    expect(ended).not.toHaveBeenCalled();
+    clock.dispatchEvent(new Event('finish'));
+    expect(strip.scrollLeft).toBe(1100);
+    expect(mirror).toHaveBeenLastCalledWith(1100);
+    expect(ended).toHaveBeenCalledOnce();
+    // Finished, a late frame writes nothing more.
+    step(0.2);
+    expect(strip.scrollLeft).toBe(1100);
   });
 
-  it('settles immediately without motion and discards cancelled or superseded completion', async () => {
-    const arrive = vi.fn();
-    afterPaneMotion(null, arrive);
-    expect(arrive).toHaveBeenCalledTimes(1);
-    arrive.mockClear();
-    const animation = new EventTarget() as Animation;
-    const stop = afterPaneMotion(animation, arrive);
-    animation.dispatchEvent(new Event('finish'));
-    stop();
-    await Promise.resolve();
-    expect(arrive).not.toHaveBeenCalled();
-    afterPaneMotion(animation, arrive);
-    animation.dispatchEvent(new Event('cancel'));
-    animation.dispatchEvent(new Event('finish'));
-    await Promise.resolve();
-    expect(arrive).not.toHaveBeenCalled();
-  });
-
-  it('cancels an interrupted reveal and starts the next one at the current offset', () => {
-    const { strip, animation, step } = setup();
+  it('stays where it is when stopped, and the next scroll starts from there', () => {
+    const { strip, clock, ended, stop, step } = setup();
     step(0.4);
-    animation.dispatchEvent(new Event('cancel'));
+    stop();
+    expect(clock.cancel).toHaveBeenCalledOnce();
+    expect(ended).toHaveBeenCalledOnce();
     step(0.8);
     expect(strip.scrollLeft).toBe(500);
-    scrollWithPaneLayout(strip, animation, 1500, vi.fn());
+    scrollStripTo(strip, 1500, 220, vi.fn());
     step(0.5);
     expect(strip.scrollLeft).toBe(1000);
+  });
+
+  it.each(['pointerdown', 'wheel', 'touchstart'])('leaves the strip to the user on %s', (type) => {
+    const { strip, ended, step } = setup();
+    step(0.3);
+    strip.dispatchEvent(new Event(type));
+    step(0.9);
+    expect(strip.scrollLeft).toBe(400);
+    expect(ended).toHaveBeenCalledOnce();
+  });
+
+  it('starts no clock for a strip already there, and lands at once where nothing can animate', () => {
+    const there = setup(100);
+    expect(there.strip.animate).not.toHaveBeenCalled();
+    expect(there.mirror).toHaveBeenCalledWith(100);
+    expect(there.ended).toHaveBeenCalledOnce();
+
+    const strip = document.createElement('div');
+    strip.animate = undefined as unknown as HTMLElement['animate'];
+    strip.scrollTo = vi.fn((options: ScrollToOptions) => { strip.scrollLeft = options.left ?? 0; }) as unknown as typeof strip.scrollTo;
+    const mirror = vi.fn();
+    scrollStripTo(strip, 300, 220, mirror);
+    expect(strip.scrollTo).toHaveBeenCalledWith({ left: 300, behavior: 'instant' });
+    expect(mirror).toHaveBeenCalledWith(300);
   });
 });

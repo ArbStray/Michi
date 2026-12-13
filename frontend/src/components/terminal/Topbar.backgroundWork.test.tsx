@@ -134,7 +134,7 @@ describe('Topbar background work badges', () => {
 
     // n1's agent finishes: only its badge goes.
     act(() => store.set({ ...store.value.getNodes(), n1: node('n1', { status: 'streaming' }, [subagent({ sessionId: 'a', status: 'terminated', outcome: 'completed' })]) }));
-    expect(badgeOf('n1')).toBeNull();
+    expect(badgeOf('n1')?.closest('[inert][aria-hidden="true"]')).toBeTruthy();
     expect(badgeOf('n3')?.textContent).toBe('2');
 
     // The feed's snapshot lists no live background agent for n3: the
@@ -175,13 +175,16 @@ describe('Topbar background work button', () => {
         subscribe: (_ws, options) => { feed = options; return () => {}; },
         listRuns: vi.fn(async () => [resource]),
         getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: resource.value, events, interactions: [interaction], attempts: [], delegation: null } })),
-        getEvents: vi.fn(async () => []), spawnRun: vi.fn(), sendInput: vi.fn(), cancelRun: vi.fn(),
+        getEvents: vi.fn(async () => []), cancelRun: vi.fn(),
       };
+      // Map has no pane captions, so the button speaks for the panes there.
       render(<PrefsProvider><ChatNodeStoreContext.Provider value={store.value}><AgentDomainProvider api={api}>
-        <TerminalTopbar page="dashboard" onNav={() => {}} sidebarCollapsed onToggleSidebar={() => {}} navigation={navigation} />
+        <TerminalTopbar page="map" onNav={() => {}} sidebarCollapsed onToggleSidebar={() => {}} navigation={navigation} />
       </AgentDomainProvider></ChatNodeStoreContext.Provider></PrefsProvider>);
       await act(async () => feed.onOpen?.());
-      expect(await screen.findByRole('button', { name: `Background work · ${label} 1 · Restricted 1 · Write file · Read-only directory.` })).toBeTruthy();
+      const button = await screen.findByRole('button', { name: `Background work · ${label} 1 · Restricted 1 · Write file · Read-only directory.` });
+      expect(button.textContent).toBe(`${label}1·Restricted1`);
+      expect(button.querySelectorAll('svg')).toHaveLength(2);
       expect(api.getDetail).toHaveBeenCalledTimes(1);
     },
   );
@@ -197,7 +200,7 @@ describe('Topbar background work button', () => {
       listRuns: vi.fn(async () => [{ ...resource, value: { ...resource.value, id: 'foreign', workspaceId: 'elsewhere', title: 'Wrong workspace' } }]),
       getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: snapshot, events: [...events], interactions: [], attempts: [], delegation: null } })),
       getEvents: vi.fn(async () => []),
-      spawnRun: vi.fn(), sendInput: vi.fn(), cancelRun: vi.fn(),
+      cancelRun: vi.fn(),
     };
     const ui = (showDrawer: boolean, page: 'dashboard' | 'map' = 'dashboard') => (
       <PrefsProvider><ChatNodeStoreContext.Provider value={store.value}><AgentDomainProvider api={api}>
@@ -205,21 +208,30 @@ describe('Topbar background work button', () => {
         {showDrawer && <BackgroundWorkDrawer open onClose={() => {}} motion="instant" request={{ nodeId: 'n1' }} requestSeq={1} />}
       </AgentDomainProvider></ChatNodeStoreContext.Provider></PrefsProvider>
     );
-    const view = render(ui(false));
+    // Map has no pane captions: the button speaks for the panes there.
+    const view = render(ui(false, 'map'));
     const send = async (seq: number, type: AgentRunEventType, payload: AgentRunEventV1['payload']) => {
       const event = { version: 1 as const, runId: 'r1', seq, type, attemptId: null, payload, createdAt: 20 + seq };
       events.push(event);
       await act(async () => { await feeds[0].onEnvelope({ version: 1, event: 'agent_run_event', runId: 'r1', seq, eventData: event, gapAfterSeq: null, emittedAt: event.createdAt }); });
     };
     const button = () => screen.queryByTestId('topbar-background-work');
+    // n1's caption badge states its Run as the button does (it counted no Runs before).
+    const caption = () => view.container.querySelector('[data-pane-caption-id="n1"] [data-testid="pane-background-work-badge"]');
     await act(async () => feeds[0].onOpen?.());
     expect(button()).toBeNull();
     await send(0, AgentRunEventType.RunStatusChanged, { from: null, to: 'queued' });
     expect(button()?.getAttribute('aria-label')).toBe('Background work · Queued 1');
-    view.rerender(ui(true));
+    view.rerender(ui(true, 'map'));
     expect(screen.getByRole('button', { name: 'Fixture review, Queued' }).textContent).toContain('Queued');
     await send(1, AgentRunEventType.RunStatusChanged, { from: 'queued', to: 'preparing' });
     await send(2, AgentRunEventType.RunStatusChanged, { from: 'preparing', to: 'running' });
+    view.rerender(ui(true));
+    expect(caption()?.getAttribute('aria-label')).toBe('Background work · Running 1');
+    expect(caption()?.textContent).toBe('1');
+    // On Dashboard the captions state each pane's work: no top-bar button.
+    expect(button()).toBeNull();
+    view.rerender(ui(true, 'map'));
     expect(button()?.textContent).toBe('Running1');
     await send(3, AgentRunEventType.InteractionRequested, { interactionId: 'p', kind: 'permission' });
     expect(button()?.getAttribute('aria-label')).toBe('Background work · Waiting 1');
@@ -228,6 +240,10 @@ describe('Topbar background work button', () => {
     await send(4, AgentRunEventType.InteractionResolved, { interactionId: 'p', status: 'resolved' });
     await send(5, AgentRunEventType.PermissionDenied, { version: 1, tool: 'Write', reason: 'Outside the worktree.' });
     expect(button()?.getAttribute('aria-label')).toBe('Background work · Running 1 · Restricted 1 · Write · Outside the worktree.');
+    view.rerender(ui(true));
+    expect(caption()?.getAttribute('aria-label')).toBe('Background work · Running 1 · Restricted 1 · Write · Outside the worktree.');
+    expect(caption()?.textContent).toBe('1·1');
+    view.rerender(ui(true, 'map'));
     const row = screen.getByRole('button', { name: 'Fixture review, Running · Restricted' });
     act(() => row.click());
     expect(screen.getByRole('group', { name: 'Restricted' }).textContent).toContain('Outside the worktree.');
@@ -286,7 +302,7 @@ describe('Topbar background work button', () => {
         <ChatNodeStoreContext.Provider value={store.value}>
           <WorkflowDomainProvider api={api}>
             <Subscribe />
-            <TerminalTopbar page="dashboard" onNav={() => {}} sidebarCollapsed={false} onToggleSidebar={() => {}} navigation={navigation} />
+            <TerminalTopbar page="map" onNav={() => {}} sidebarCollapsed={false} onToggleSidebar={() => {}} navigation={navigation} />
           </WorkflowDomainProvider>
         </ChatNodeStoreContext.Provider>
       </PrefsProvider>,
@@ -322,6 +338,22 @@ describe('Topbar background work button', () => {
     act(() => button()!.click());
     window.removeEventListener('michi:open-background-work', listener);
     expect(opened).toEqual([{ nodeId: 'n1' }]);
+  });
+
+  it('is not shown over Dashboard pane captions, which state each pane themselves', () => {
+    const store = nodeStore({ n1: node('n1', { status: 'streaming' }, [subagent({ sessionId: 'a' })]), n2: node('n2'), n3: node('n3') });
+    const api: WorkflowDomainApi = { get: vi.fn(), act: vi.fn(), answer: vi.fn(), subscribe: vi.fn(() => () => {}) };
+    const ui = (page: 'dashboard' | 'map') => (
+      <PrefsProvider><ChatNodeStoreContext.Provider value={store.value}><WorkflowDomainProvider api={api}>
+        <TerminalTopbar page={page} onNav={() => {}} sidebarCollapsed={false} onToggleSidebar={() => {}} navigation={navigation} />
+      </WorkflowDomainProvider></ChatNodeStoreContext.Provider></PrefsProvider>
+    );
+    const view = render(ui('dashboard'));
+    const button = () => view.container.querySelector('[data-testid="topbar-background-work"]');
+    expect(view.container.querySelector('[data-pane-caption-id="n1"] [data-testid="pane-background-work-badge"]')?.textContent).toBe('1');
+    expect(button()).toBeNull();
+    view.rerender(ui('map'));
+    expect(button()?.getAttribute('aria-label')).toBe('1 subagent running. Show background work');
   });
 
   it('falls back to another open conversation with running work, and hides when there is none', () => {

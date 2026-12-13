@@ -74,6 +74,14 @@ the effort slider: Claude Code's multi-agent mode, which runs a workflow for
 each substantive task and uses many more tokens. It is per chat and off for new
 and branched chats; the switch says when the model or setup cannot run it.
 
+Settings › Experimental › **Claude Code Mode** starts new Claude chats in
+Claude Code's experimental Code Mode: the model writes a short JavaScript
+script that makes several tool calls in one step. Each script shows as a
+"Ran a script" line before the calls it made; expand it to read the code. A
+chat keeps the mode it started in, also when it is resumed or branched; to use
+Code Mode in an existing chat, start a new one. Only Opus 5.5, Sonnet 5.5 and
+Haiku 5.5 run it; other models answer as usual.
+
 Michi titles a new Claude thread beside its first turn, with a separate one-turn
 CLI call on a small model (`MICHI_TITLE_MODEL_CLAUDE`, default `haiku`; `off`
 turns these titles off). Unless the warm pool is off

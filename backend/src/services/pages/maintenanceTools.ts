@@ -1,5 +1,5 @@
 import { PAGE_BLOCK_TYPES, PAGE_LIMITS, pageBlockInputSchema, TASK_COLUMN } from 'michi-shared';
-import type { BlockSource, MaintenanceResourceKind } from 'michi-shared';
+import type { MaintenanceResourceKind } from 'michi-shared';
 import { MAINTENANCE_CORE_TOOL_NAMES } from '../../agents/maintenancePolicy';
 import {
   homeRunFor, listHistory, readHistoryNode, readHistoryOverview, readTargetPage, readWorkspaceHome, recordTargetNoChange, writeTargetPage,
@@ -14,7 +14,7 @@ import { pageBudgetStatus, type PageBudgetStatus } from './pageBudget';
 import { listEditTasks, moveBlocksToTopicPage, previewHomePage, writeEditTasks } from '../metaAgent/homeEditTools';
 import {
   assertMaintenanceAuthority, assertMaintenanceResourceCurrent, freezeMaintenanceResourcePayload, getMaintenancePlan, getMaintenanceReceipt,
-  maintenanceAuthority, maintenanceOperationKey, maintenancePayloadHash, persistMaintenanceReceiptInTransaction,
+  maintenanceAuthority, maintenanceOperationKey, receiptMatchesOperation, persistMaintenanceReceiptInTransaction,
 } from './maintenanceRepository';
 import { runInTransaction } from '../db';
 import { withoutSources } from '../metaAgent/firstRunSources';
@@ -134,14 +134,12 @@ function noChange(context: MaintenanceExecutionContext, args: Record<string, unk
     const receipt = getMaintenanceReceipt(operationKey);
     if (!receipt) return null;
     if (receipt.planId !== context.planId || receipt.jobId !== context.jobId || receipt.sourceTurnId !== sourceTurnId ||
-        receipt.payloadHash !== maintenancePayloadHash(payload, assignedIds) || JSON.stringify(receipt.payload) !== JSON.stringify(payload) ||
-        JSON.stringify(receipt.assignedIds) !== JSON.stringify(assignedIds) ||
-        JSON.stringify(receipt.evidence) !== JSON.stringify(selected.evidence)) {
+        !receiptMatchesOperation(receipt, payload, assignedIds, selected.evidence)) {
       throw new PageWriteError(409, 'stale_revision', 'Maintenance receipt does not match this no-change decision');
     }
     return receipt;
   });
-  if (prior) return prior;
+  if (prior) return 'result' in prior ? prior : { outcome: prior.outcome };
   if (!['routing', 'processing'].includes(plan.state)) throw new PageWriteError(409, 'stale_revision', 'Maintenance plan is terminal');
   // Giving up on a busy page would lose this source's update to it: leave it pending instead.
   if (kind === 'page') deferIfPageLeased(context, sourceTurnId as string, args.resourceId, now);
@@ -163,7 +161,7 @@ function noChange(context: MaintenanceExecutionContext, args: Record<string, unk
       execution: context.execution, evidence: selected.evidence, now,
     });
   });
-  return receipt;
+  return 'result' in receipt ? receipt : { outcome: receipt.outcome };
 }
 
 /** Build the restricted, closed-schema MCP tool set for one scheduled run. */

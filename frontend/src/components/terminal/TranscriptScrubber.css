@@ -2,6 +2,8 @@
    transcript's right edge between the top fade and the composer; TPane sets
    its top and bottom. Only the handle takes touches, and only while it is out. */
 .transcript-scrubber {
+  --scrub-slide-time: var(--t-collapse);
+  --scrub-curve: cubic-bezier(0.32, 0.72, 0, 1);
   position: absolute;
   left: 0;
   right: 0;
@@ -49,7 +51,8 @@
   opacity: 0;
   transform: translateX(26px);
   transition:
-    transform var(--t-enter) var(--t-ease),
+    transform var(--scrub-slide-time) var(--scrub-curve),
+    width var(--scrub-width-time, var(--t-soft)) var(--t-ease),
     opacity var(--t-soft) var(--t-ease),
     background var(--t-soft),
     color var(--t-soft),
@@ -80,9 +83,16 @@
   opacity: 0;
   transform: translateX(10px) scale(.96);
   transform-origin: right center;
-  transition: opacity var(--t-soft) var(--t-ease), transform var(--t-enter) var(--t-ease);
+  transition: opacity var(--t-soft) var(--t-ease), transform var(--scrub-slide-time) var(--scrub-curve);
   pointer-events: none;
 }
+.transcript-scrubber__handle[data-shown], .transcript-scrubber__bubble[data-shown] {
+  --scrub-slide-time: var(--t-enter);
+  --scrub-curve: cubic-bezier(0.23, 1, 0.32, 1);
+}
+.transcript-scrubber__handle[data-width-instant] { --scrub-width-time: 0s; }
+.transcript-scrubber__handle[data-slide-instant] { --scrub-slide-time: 0s; }
+.transcript-scrubber__bubble[data-instant] { transition: none; }
 .transcript-scrubber__bubble[data-shown] { opacity: 1; transform: none; }
 
 .transcript-scrubber__meta {
@@ -118,9 +128,14 @@
   outline-offset: 2px;
 }
 
+.terminal-message-frame[data-scrub-target='decaying'] :is(.terminal-message-user, .terminal-message-user-editing) {
+  outline-color: transparent;
+  transition: outline-color var(--t-slow) ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .transcript-scrubber__grip, .transcript-scrubber__bubble { transition: opacity var(--t-soft); }
-  .transcript-scrubber__bubble { transform: none; }
+  .transcript-scrubber__grip, .transcript-scrubber__bubble { transform: none; }
   .transcript-scrubber__text[data-dir] { animation: none; }
 }
-html[data-reduce-motion='on'] .transcript-scrubber__bubble { transform: none; }
+html[data-reduce-motion='on'] :is(.transcript-scrubber__grip, .transcript-scrubber__bubble) { transform: none; }

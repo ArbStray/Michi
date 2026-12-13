@@ -15,28 +15,10 @@
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
   --color-accent-soft: var(--accent-soft);
-  --color-danger: var(--danger);
-  --color-ok: var(--ok);
-  --color-background: var(--surface);
-  --color-foreground: var(--fg);
-  --color-card: var(--surface);
-  --color-card-foreground: var(--fg);
-  --color-popover: var(--surface);
-  --color-popover-foreground: var(--fg);
-  --color-primary: var(--accent);
-  --color-primary-foreground: var(--accent-fg);
-  --color-secondary: var(--surface-muted);
-  --color-secondary-foreground: var(--fg);
-  --color-muted-foreground: var(--fg-muted);
-  --color-border: var(--line);
-  --color-input: var(--line);
-  --color-ring: var(--accent);
-  --color-sidebar: var(--surface-muted);
 
   /* Font families */
   --font-sans: var(--ui-font);
   --font-mono: 'Geist Mono', var(--cjk-alias), 'IBM Plex Mono', Menlo, ui-monospace, monospace;
-  --font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', serif;
 }
 
 /* Two-font system:
@@ -134,18 +116,38 @@
   }
 }
 
-/* Configure the typography plugin's prose colors against our theme tokens. */
-@layer base {
-  .prose {
-    --tw-prose-body: var(--fg);
-    --tw-prose-headings: var(--fg);
-    --tw-prose-links: var(--term-accent-text);
-    --tw-prose-bold: var(--fg);
-    --tw-prose-quotes: var(--fg-muted);
-    --tw-prose-code: var(--fg);
-    --tw-prose-hr: var(--line);
-    --tw-prose-th-borders: var(--line);
-  }
+/* Prose colours: the palette's text roles. Not in @layer base: the typography
+   plugin declares its own grays on .prose in a later layer, which beat a remap
+   there, so each surface patched its own subset and tables, rules and quotes
+   kept the plugin's slate (near-black on the dark palettes). Every colour the
+   plugin reads is set here except pre-code and pre-bg: fenced code draws its
+   own block (.michi-code-pre). A surface's inline vars still win (thoughts). */
+.prose {
+  --tw-prose-body: var(--term-fg);
+  --tw-prose-headings: var(--term-fg);
+  --tw-prose-lead: var(--term-mid);
+  --tw-prose-links: var(--term-accent-text);
+  --tw-prose-bold: var(--term-fg);
+  --tw-prose-counters: var(--term-mid);
+  --tw-prose-bullets: var(--term-mid);
+  --tw-prose-hr: var(--term-line);
+  --tw-prose-quotes: var(--term-mid);
+  --tw-prose-quote-borders: var(--term-line);
+  --tw-prose-captions: var(--term-mid);
+  --tw-prose-kbd: var(--term-fg);
+  --tw-prose-kbd-shadows: color-mix(in srgb, var(--term-fg) 10%, transparent);
+  --tw-prose-code: var(--term-fg);
+  --tw-prose-th-borders: var(--term-line);
+  --tw-prose-td-borders: var(--term-line);
+}
+/* Headings are 600 (tokens.md TK-12), not the plugin's 800 and 700, and bold
+   inside one does not go heavier. :where() keeps a surface's own heading rule
+   (the transcript's) above these. */
+:where(.prose) :is(h1, h2) {
+  font-weight: 600;
+}
+:where(.prose) :is(h1, h2, h3, h4) :is(strong, b) {
+  font-weight: inherit;
 }
 
 /* ---- Global prose polish (chat, FilePane, ArtifactPane) ------------------
@@ -215,6 +217,13 @@
 .prose a:hover {
   text-decoration-color: currentColor;
 }
+/* A link keeps the weight of the words around it; ink and underline mark it.
+   @tailwindcss/typography sets 500, which drew links one face above body text,
+   a link in bold one face below it, and a sent link heavier than it was in the
+   composer. :where() keeps this below a component's own class (.ui-btn--primary). */
+:where(.prose) a {
+  font-weight: inherit;
+}
 
 /* ----------------------------------------------------------------------------
    Message typography (Michi messages + user bubbles).
@@ -271,7 +280,7 @@
 }
 /* Feature components provide the outer block; their nested table/pre keeps
    its own internal layout rather than adding a second paragraph margin. */
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(.michi-code-block, .michi-table-feature, .michi-mermaid-block) {
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(.michi-code-block, .michi-table-feature, .michi-mermaid-frame) {
   margin-block: var(--message-prose-flow) 0;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose .michi-table-feature table {
@@ -280,7 +289,7 @@
 /* Use leading margins, including the previous semantic block across the
    display:contents roots used during streaming. Whitespace blocks are ignored
    by the splitter metadata, so completion does not change the rhythm. */
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block) {
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-frame) {
   margin-block: var(--message-prose-flow) 0;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol) {
@@ -334,11 +343,11 @@
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h5, h6) {
   font-size: 0.875em;
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(h1, h2, h3, h4, h5, h6) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-frame, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='heading'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 0.667);
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol, dl) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(ul, ol, dl) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-frame, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='list'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 2);
 }
@@ -346,7 +355,7 @@
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='list'] > :is(h1, h2, h3, h4, h5, h6) {
   margin-block-start: calc(var(--message-prose-flow) * max(2, var(--message-heading-space)));
 }
-:is(.terminal-message-assistant, .terminal-message-user) .prose :where(table, .michi-table-feature) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-block, h1, h2, h3, h4, h5, h6),
+:is(.terminal-message-assistant, .terminal-message-user) .prose :where(table, .michi-table-feature) + :where(p, ul, ol, dl, blockquote, pre, table, figure, details, .michi-code-block, .michi-table-feature, .michi-mermaid-frame, h1, h2, h3, h4, h5, h6),
 :is(.terminal-message-assistant, .terminal-message-user) .prose[data-markdown-after='table'] > :first-child {
   margin-block-start: calc(var(--message-prose-flow) * 2);
 }
@@ -414,7 +423,6 @@
   text-underline-offset: 3px;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose code > a[data-file-link]:is(:hover, :focus-visible) { text-decoration-color: currentColor; }
-:is(.terminal-message-assistant, .terminal-message-user) .prose code > a[data-file-link] > .michi-file-link__glyph { display: none; }
 
 /* Focus recede. An unfocused pane's SURFACE sinks toward the palette's deep
    surface (--term-recede-fill); the text, code and controls it holds keep
@@ -472,6 +480,19 @@
 [data-caption-titles][data-caption-fade] {
   -webkit-mask-image: linear-gradient(to right, #000 var(--caption-fade-start), transparent var(--caption-fade-end));
   mask-image: linear-gradient(to right, #000 var(--caption-fade-start), transparent var(--caption-fade-end));
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+/* The fills give way to the top bar's own surface over CAPTION_FILL_FADE
+   before the cluster and are gone beneath it, so no pane's colour, focus
+   recede or rule lies under the icons, wherever the boundary between two
+   panes stops (owner 2026-12-08). The same kind of mask as the titles', on a
+   layer of its own that does not scroll (captionFade.ts). */
+@property --caption-fill-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --caption-fill-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+[data-caption-fills-layer][data-caption-fill-fade] {
+  -webkit-mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
+  mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
 }
@@ -541,6 +562,45 @@
    so its box never swallows a click or tap meant for the line under it. */
 .t-user-msg-actions { pointer-events: none; }
 
+.copy-feedback-glyph { display: inline-grid; }
+.copy-feedback-glyph > svg {
+  grid-area: 1 / 1;
+  transition: opacity var(--t-brief) linear;
+}
+.copy-feedback-glyph[data-copied='true'] > :first-child,
+.copy-feedback-glyph[data-copied='false'] > :last-child { opacity: 0; }
+.copy-feedback-glyph[data-instant] > svg { transition-property: none; }
+:root[data-reduce-motion='on'] .copy-feedback-glyph > svg { transition-duration: var(--t-brief) !important; }
+@media (prefers-reduced-motion: reduce) {
+  .copy-feedback-glyph > svg { transition-duration: var(--t-brief) !important; }
+}
+.user-message-layer[data-leaving] {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+}
+.t-plan { margin-bottom: 8px; font-family: var(--ui-font); }
+.t-plan__body { margin-left: calc(-1 * var(--agent-line-hang)); }
+.t-plan__kicker {
+  padding-left: 24px;
+  margin-bottom: 2px;
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+  letter-spacing: var(--ls-caps-wide);
+}
+.t-plan-entry {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+  padding: 2px 0;
+  font: 400 var(--fs-lg)/18px var(--ui-font);
+  color: var(--term-muted);
+  transition: color var(--t-soft) var(--t-ease);
+}
+.t-plan-entry[data-status='in_progress'] { color: var(--term-fg); }
+.t-plan-entry[data-status='completed'] > :last-child { text-decoration: line-through; }
+
 /* A message's actions (MessageBlock's MessageActions) show while it is
    hovered, from CSS alone: a pointer over a message, even a streaming one,
    commits no render (ST-27). The latest answer's meta line stays shown. A
@@ -605,13 +665,18 @@
 }
 
 /* An answer's meta line (MessageBlock): copy, retry and branch, then
-   "time · tokens" in the chrome's 12px. The copy glyph lines up with the
-   prose; its button's padding hangs into the gutter. */
+   "time · tokens" in the chrome's 12px. With a fine pointer the copy glyph
+   shares one centre with the Subagents line's diamond and the Explore further
+   arrows, ~10px in from the prose edge (e2e/specs/answer-footer-alignment).
+   Touch keeps its 40px buttons where they are. */
 .t-answer-meta {
   display: flex;
   align-items: center;
   min-width: 0;
-  margin: 4px 0 0 -6px;
+  margin: 4px 0 0 -2px;
+}
+@media (hover: none) and (pointer: coarse) {
+  .t-answer-meta { margin-left: -6px; }
 }
 .t-answer-meta__text {
   min-width: 0;
@@ -675,8 +740,8 @@
   contain: content;
   overflow: hidden;
   border: 1px solid var(--term-line, var(--line));
-  border-radius: var(--ui-radius);
-  background: color-mix(in srgb, var(--term-bg, var(--app-bg)) 82%, var(--term-surface, var(--surface)));
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-surface, var(--surface));
   color: var(--term-fg, var(--fg));
 }
 
@@ -685,10 +750,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 30px;
-  padding: 0 8px 0 10px;
+  min-height: 24px;
+  padding: 0 8px 0 13px;
   border-bottom: 1px solid var(--term-line, var(--line));
-  background: color-mix(in srgb, var(--term-surface, var(--surface)) 72%, transparent);
+  background: color-mix(in srgb, var(--term-bg, var(--app-bg)) 55%, var(--term-surface, var(--surface)));
   font-family: var(--ui-font);
 }
 
@@ -767,7 +832,7 @@
 .michi-code-pre {
   min-width: max-content;
   margin: 0 !important;
-  padding: 11px 12px !important;
+  padding: 11px 14px 12px !important;
   border: 0;
   background: transparent !important;
   color: inherit;
@@ -978,15 +1043,8 @@
   }
 }
 
-/* ───────────────────────────────────────────────────────────────────────
-   Assistant code-block chrome — design variants 01 Hairline / 02 Header rule.
-   Switched from Settings → Appearance → Code block, via the `data-code-block`
-   attribute on <html>. Both kill the GitHub-ish accent pill in favour of a
-   quiet mono label, square 3px corners, and copy-on-hover.
-   ─────────────────────────────────────────────────────────────────────── */
-.michi-code-block { border-radius: var(--ui-radius-sm); }
-
-/* base label = the header-variant treatment (also the no-attribute fallback). */
+/* Assistant code-block chrome: the language as a quiet lowercase mono label
+   in the 24px header bar (.michi-code-header), copy on hover. */
 .michi-code-language {
   flex: 0 0 auto;
   max-width: min(70%, 280px);
@@ -1056,57 +1114,6 @@
   }
 }
 
-/* 01 Hairline pane (quietest): no header bar, no fill; just a hairline
-   border and a faint uppercase mono overline over the page background. */
-[data-code-block="hairline"] .michi-code-block {
-  background: transparent;
-}
-[data-code-block="hairline"] .michi-code-header {
-  min-height: 0;
-  /* left padding matches the code body's 14px so the overline and the first
-     code column share one left edge */
-  padding: 8px 8px 0 14px;
-  border-bottom: 0;
-  background: transparent;
-}
-[data-code-block="hairline"] .michi-code-language {
-  font-size: var(--fs-xs);
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
-  color: var(--term-muted);
-}
-[data-code-block="hairline"] .michi-code-pre { padding: 4px 14px 13px !important; }
-
-/* 02 Header rule (classic terminal): a 24px divider bar showing just
-   the language. */
-[data-code-block="header"] .michi-code-block {
-  background: var(--term-surface, var(--surface));
-}
-[data-code-block="header"] .michi-code-header {
-  min-height: 24px;
-  padding: 0 8px 0 13px;
-  border-bottom: 1px solid var(--term-line, var(--line));
-  background: color-mix(in srgb, var(--term-bg, var(--app-bg)) 55%, var(--term-surface, var(--surface)));
-}
-[data-code-block="header"] .michi-code-pre { padding: 11px 14px 12px !important; }
-
-/* ───────────────────────────────────────────────────────────────────────
-   Code wrap — Settings → Appearance → Code wrap, via `data-code-wrap` on
-   <html>. Default (off / attribute absent) keeps the horizontal-scroll
-   behaviour above. When on, long lines break at the container edge instead,
-   and long unbroken tokens (URLs, base64) break mid-word so nothing escapes
-   the box.
-   ─────────────────────────────────────────────────────────────────────── */
-[data-code-wrap="on"] .michi-code-scroll {
-  overflow-x: hidden;
-}
-[data-code-wrap="on"] .michi-code-pre {
-  min-width: 0;
-}
-[data-code-wrap="on"] .michi-code-line {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 /* Phones always wrap: a block that scrolls sideways under a finger reads as
    the page itself sliding. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
@@ -1149,6 +1156,39 @@
 /* The long-message fade belongs to its content, never its expansion control. */
 .t-user-text-toggle { color: var(--term-muted); }
 .t-user-text-toggle:is(:hover, :focus-visible) { color: var(--term-fg); }
+
+/* A one-line note whose text folds open under it (FoldLine.tsx): an
+   Answered line, a plan's results, a scheduled or automatic prompt. The
+   whole line toggles and its › turns 90° (UX-PD-02): the › is the line's
+   button, its ::after covers the line, and a link in the caption sits above
+   it (ST-20). Hovering the line lights it; the focus ring goes round it. */
+.t-fold-line { position: relative; }
+.t-fold-line__toggle {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-muted);
+  cursor: pointer;
+}
+.t-fold-line__toggle::after { content: ''; position: absolute; inset: -2px -4px; border-radius: var(--ui-radius-sm); }
+.t-fold-line__toggle:focus-visible { outline: none; }
+.t-fold-line:has(> .t-fold-line__toggle:focus-visible) { outline: var(--focus-ring); outline-offset: 2px; border-radius: var(--ui-radius-sm); }
+.t-fold-line .terminal-message-thread-link { position: relative; z-index: 1; }
+@media (hover: hover) {
+  .t-fold-line:has(> .t-fold-line__toggle:hover),
+  .t-fold-line__toggle:hover { color: var(--term-fg); }
+}
+.t-fold-line__chev { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.t-fold-line__toggle[aria-expanded='true'] .t-fold-line__chev { transform: rotate(90deg); }
+/* "N files changed" (DiffReceipt.tsx): the same › turning 90°. */
+.diff-receipt__chev { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.diff-receipt__head[aria-expanded='true'] .diff-receipt__chev { transform: rotate(90deg); }
+/* Touch: a 40px-tall line (ST-21); the negative margin keeps its place. */
+@media (hover: none) and (pointer: coarse) {
+  .t-fold-line { min-height: 40px; margin-block: -11px; }
+}
 
 .terminal-message-steered,
 .terminal-message-skill,
@@ -1229,8 +1269,13 @@
   font-size: var(--fs-xs);
   color: var(--term-muted);
 }
-.user-edit-footer .user-edit-action:hover {
+.user-edit-footer .user-edit-action:hover:not([aria-disabled='true']) {
   color: var(--term-fg);
+}
+/* Resend or Retry while a turn runs (ST-11/ST-12): the reason is the footer's hint. */
+.user-edit-footer .user-edit-action[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .user-edit-footer .user-edit-action kbd {
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -1250,7 +1295,6 @@
   --surface: var(--term-surface);
   --surface-muted: var(--term-alt);
   --surface-hover: var(--term-alt);
-  --surface-alt: var(--term-alt);
   --fg: var(--term-fg);
   --fg-muted: var(--term-mid);
   --fg-subtle: var(--term-muted);
@@ -1323,26 +1367,22 @@ body {
   --term-content-gap: 0px;
   --term-dashboard-padding: 0px;
   --term-dashboard-gap: 0px;
-  --term-topbar-height: 40px;
-  --term-topbar-bg: var(--term-surface);
-  --term-topbar-border: 1px solid var(--term-line);
-  --term-topbar-outline: none;
-  --term-topbar-radius: 0px;
   /* Sidebar solidity is driven by prefs.sidebarTranslucency via
      --term-sidebar-solid-alpha (0..1; 1 = opaque). Fallback 0.72 keeps the
      historical default if the pref effect hasn't run yet (SSR / first paint). */
   --term-sidebar-solid-alpha: 0.72;
   --term-sidebar-bg: color-mix(in srgb, var(--term-sidebar-tint, var(--term-surface)) calc(var(--term-sidebar-solid-alpha) * 100%), transparent);
-  --term-sidebar-border: 1px solid var(--term-line);
   --term-sidebar-outline: none;
   --term-sidebar-radius: 0px;
   --term-pane-bg: var(--term-surface);
-  /* The user bubble: whatever it sits on lifted by a little of the text
-     colour, so it reads as a card in light and dark palettes alike. The lift
-     is 4% of the text over nothing, not over --term-pane-bg: composited on
-     the pane the two are the same colour, and the translucent one follows the
-     pane down when it recedes instead of staying a lighter card on it. */
-  --term-user-bubble-bg: color-mix(in srgb, var(--term-fg) 4%, transparent);
+  /* One step up from whatever it sits on: a little of the text colour, so it
+     reads as a card in light and dark palettes alike. The lift is 4% of the
+     text over nothing, not over --term-pane-bg: composited on the pane the
+     two are the same colour, and the translucent one follows the pane down
+     when it recedes instead of staying a lighter card on it. A card in a pane
+     that sits level with it draws no fill at all, for the same reason. */
+  --term-lift-bg: color-mix(in srgb, var(--term-fg) 4%, transparent);
+  --term-user-bubble-bg: var(--term-lift-bg);
   --term-pane-border: none;
   --term-pane-divider: 1px solid var(--term-line);
   --term-pane-radius: 0px;
@@ -1364,8 +1404,8 @@ body {
                    inline content fading as it leaves
        enter       drawers, modals, scrims and overlays arriving
        exit        modals, toasts, notices and list items leaving
-       move        on-screen layout moves and settles, pane tracks opening,
-                   the canvas camera
+       move        on-screen layout moves and settles, the pane strip's
+                   scroll to a new pane, the canvas camera
        collapse    disclosures, drawers, sheets and panels closing
        scrim-exit  a drawer's or sheet's scrim, clearing just before its
                    panel has collapsed
@@ -1397,13 +1437,6 @@ body {
   --term-composer-shadow: 0 1px 0 rgba(0,0,0,0.04), 0 2px 6px rgba(0,0,0,0.10);
   --term-composer-shadow-muted: 0 1px 0 rgba(0,0,0,0.03), 0 1px 3px rgba(0,0,0,0.06);
   --term-message-radius: 0px;
-  --term-status-bg: var(--term-bg);
-  --term-status-fg: var(--term-mid);
-  --term-status-radius: 0px;
-  /* Branch rail tints — used by sidebar BranchRow at depths 1/2/3+. */
-  --term-rail-1: var(--term-line);
-  --term-rail-2: color-mix(in srgb, var(--term-line) 70%, var(--term-bg));
-  --term-rail-3: color-mix(in srgb, var(--term-line) 40%, var(--term-bg));
   /* ── Glass materials: the sidebar and the overlays are separate ──────────────
      The sidebar is thin glass: its solidity follows the translucency slider and
      the --term-shell-bg wash painted behind it shows through, unblurred.
@@ -1533,6 +1566,11 @@ body {
 }
 .sb-unread-dot[data-unread='self'] { background: var(--term-digest); }
 .sb-unread-dot[data-unread='within'] { box-shadow: inset 0 0 0 1.5px var(--term-digest); }
+.shell-badge-dot { transform: scale(0); }
+.shell-badge-dot[data-set] {
+  transform: scale(1);
+  transition: transform var(--t-enter) cubic-bezier(.23, 1, .32, 1) var(--t-brief);
+}
 .sb-unread-dot--inline {
   position: relative;
   top: auto;
@@ -1542,6 +1580,11 @@ body {
 /* Classic workspace rows keep it mounted while read, so a reply scales it in
    there too: it takes no room, and the margin cancels the 4px gap the name
    row (.ws-head__name) puts before it. */
+.sb-unread-dot--inline:is([data-unread='self'], [data-unread='within']) {
+  transition: transform var(--t-enter) cubic-bezier(.23, 1, .32, 1) var(--t-brief),
+    width var(--t-move) cubic-bezier(.32, .72, 0, 1) var(--t-brief),
+    margin-inline-start var(--t-move) cubic-bezier(.32, .72, 0, 1) var(--t-brief);
+}
 .sb-unread-dot--inline[data-unread='none'] {
   width: 0;
   margin-inline-start: -4px;
@@ -1791,13 +1834,26 @@ html[data-vibrancy="on"],
   padding: var(--composer-input-padding, 10px 12px 4px 12px);
 }
 
+[data-pane-notice-arrived], .pane-content-arrived { animation: fadeIn var(--t-brief) cubic-bezier(0.23, 1, 0.32, 1); }
+.pane-file-drop { display: flex; opacity: 0; }
+.pane-file-drop[data-visible] { opacity: 1; }
+.pane-file-drop[data-transition] { transition: opacity var(--t-dismiss) var(--t-ease); }
+.pane-file-drop[data-visible][data-transition] { transition-duration: var(--t-soft); }
+
 /* Drag-hover outline — driven by ComposerShell's dragHover prop. */
-.terminal-composer.is-drag-hover {
-  outline: 1px dashed var(--term-accent);
+.terminal-composer {
+  outline: 1px dashed transparent;
   outline-offset: -2px;
 }
+.terminal-composer.is-drag-hover { outline-color: var(--term-accent); }
 
 /* ===== Redesign animations ===== */
+.composer-citation-landing { animation: composer-citation-landing calc(var(--t-slow) * 2 + var(--t-enter)) linear; }
+@keyframes composer-citation-landing {
+  0%, 30% { background-color: var(--term-accent-f); animation-timing-function: ease-out; }
+  to { background-color: transparent; }
+}
+
 @keyframes fadeIn {
   from { opacity: 0; }
   to   { opacity: 1; }
@@ -1867,6 +1923,7 @@ html[data-vibrancy="on"],
 }
 /* The pane's activity row (StreamActivityIndicator) fades in only when its
    turn has just started on screen; a re-show or remount comes settled. */
+[data-banner-arrival] { animation: fadeIn var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1); }
 .t-stream-activity[data-fresh] { animation: fadeIn var(--t-brief) ease-out; }
 
 /* ── Tool call / thinking status language (ToolCallGroup, TermThoughtBlock) ──
@@ -2011,11 +2068,6 @@ html[data-vibrancy="on"],
    Replaces inline onMouseEnter style mutations with smooth CSS transitions.
    Hover paints only for a real pointer, so a tap leaves nothing lit (ST-02);
    :active, outside the gate, gives taps their press. */
-.t-hover-bg-line {
-  transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
-}
-.t-hover-bg-line:hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
-
 .t-hover-bg-alt {
   transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
@@ -2089,6 +2141,14 @@ html[data-vibrancy="on"],
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* The warning mark that opens a line of notice text (WarningIcon size="sm"
+   beside 10-12px text): in the line (an svg is a block by default), on the
+   text's middle, in the text's colour. */
+.t-notice-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-inline-end: 4px;
+}
 /* Top-bar icon buttons (TopbarIconButton, the pane and browser launchers):
    faint at rest, --term-fg hovered or on. In CSS, so the hover ink wins
    (ST-05). */
@@ -2141,8 +2201,9 @@ html[data-vibrancy="on"],
   border: 1px solid transparent;
   background: transparent;
   color: var(--term-mid);
-  transition: background var(--t-quick) var(--t-ease);
+  transition: background var(--t-quick) var(--t-ease), color var(--t-soft) var(--t-ease);
 }
+.pane-caption[data-focus-instant] { transition-property: background; }
 .pane-caption[data-focused] { color: var(--term-fg); }
 @media (hover: hover) {
   .pane-caption:hover {
@@ -2150,6 +2211,7 @@ html[data-vibrancy="on"],
     background: var(--term-hover-bg, var(--term-alt));
   }
 }
+.pane-caption-badge[data-instant] { width: auto !important; }
 .pane-caption-badge {
   border: 1px solid transparent;
   background: transparent;
@@ -2168,6 +2230,14 @@ html[data-vibrancy="on"],
 .pane-caption-badge[data-state='waiting'] {
   background: var(--term-select-f);
   color: var(--term-waiting-text);
+}
+/* A caption cell narrower than this drops the badge's words and keeps its
+   glyph and count: the title has given its room by then, and the tooltip
+   still says it. The cell's width is its pane track's (px), never its
+   content's, so it can be a size container. */
+[data-pane-caption-id] { container: pane-caption / inline-size; }
+@container pane-caption (max-width: 240px) {
+  .pane-caption-badge__word { display: none; }
 }
 
 /* Single-page mode's pane tabs (PaneTabStrip.tsx): the selected tab is a
@@ -2446,14 +2516,6 @@ html[data-vibrancy="on"],
 @media (hover: none) and (pointer: coarse) {
   .t-followups-meta-toggle { min-height: 40px; margin-block: -7px; }
 }
-.t-followups-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 16px 10px;
-  color: var(--term-mid);
-  font-size: var(--fs-lg);
-}
 /* Loading older messages: in Load older's box, so the swap moves nothing, and
    seen only once the read passes SPINNER_DELAY_MS (design/states.md ST-14). */
 .t-older-loading {
@@ -2492,17 +2554,18 @@ html[data-vibrancy="on"],
    re-expanded rows never replay the pop. A row waiting out its delay holds
    the pop's first frame (fill both) instead of showing settled first. */
 .t-followup-row[data-arriving] {
-  animation: t-followup-pop var(--t-enter) var(--t-ease) both;
+  animation: t-followup-pop var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1) both;
   animation-delay: var(--followup-delay, 0ms);
 }
 .t-followup-row + .t-followup-row {
   border-top: 1px solid color-mix(in srgb, var(--term-line) 55%, transparent);
 }
 /* ↳ before the text, over the text button's left padding: a click on it is
-   the button's. It lines up with the first line of text. */
+   the button's. It lines up with the first line of text, its centre with the
+   meta line's copy glyph and the Subagents line's diamond. */
 .t-followup-lead {
   position: absolute;
-  left: 6px;
+  left: 4px;
   top: calc(8px + (1.45em - 14px) / 2);
   display: inline-flex;
   color: var(--term-faint);
@@ -2532,7 +2595,8 @@ html[data-vibrancy="on"],
   color: var(--term-mid);
   line-height: 1.45;
 }
-.t-followup-lead + .t-followup-text { padding-left: 28px; }
+/* The text starts where the Subagents line's does, 24px in. */
+.t-followup-lead + .t-followup-text { padding-left: 24px; }
 .t-followup-text:focus-visible,
 .t-followup-branch:focus-visible,
 .t-followups-toggle:focus-visible {
@@ -2541,7 +2605,8 @@ html[data-vibrancy="on"],
 }
 /* Branch: the glyph at the right edge, "Branch" before it while the row is
    hovered or holds keyboard focus (row-reverse keeps the glyph first in the
-   DOM). The whole area takes the click. */
+   DOM). The whole area takes the click. Its glyph ends where the Explore
+   further chevron, the Details glyph and the send button do. */
 .t-followup-branch {
   display: flex;
   flex-direction: row-reverse;
@@ -2551,7 +2616,7 @@ html[data-vibrancy="on"],
   gap: 6px;
   min-width: 0;
   min-height: 34px;
-  padding: 0 20px 0 8px;
+  padding: 0 8px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -2565,8 +2630,9 @@ html[data-vibrancy="on"],
 }
 .t-followup-branch-label { white-space: nowrap; }
 /* Branched from here (phones): the text steps back a shade, the check takes the accent. */
-.t-followup-row[data-branched='true'] .t-followup-text { color: var(--term-muted); transition: color var(--t-decay) ease; }
-.t-followup-row[data-branched='true'] .t-followup-branch { color: var(--term-accent-text); }
+.t-followup-row[data-branched='true'] .t-followup-text { color: var(--term-muted); transition: color var(--t-decay) var(--t-ease); }
+.t-followup-row[data-branched='true'] .t-followup-branch { color: var(--term-accent-text); transition: color var(--t-soft) var(--t-ease); }
+.t-followup-row[data-branched]:not([data-branch-tap]) :is(.t-followup-text, .t-followup-branch) { transition: none; }
 .t-followup-branch:focus-visible {
   color: var(--term-accent-text);
 }
@@ -2621,10 +2687,6 @@ html[data-vibrancy="on"],
     opacity: 0;
     transform: translateY(7px) scale(0.985);
   }
-  70% {
-    opacity: var(--followup-final-opacity);
-    transform: translateY(-1px) scale(1);
-  }
   100% {
     opacity: var(--followup-final-opacity);
     transform: translateY(0) scale(1);
@@ -2654,18 +2716,37 @@ html[data-vibrancy="on"],
    (between end-of-text and arrival of the actual follow-up list). A slow
    pulse signals "the model is still working" so the 2-5s wait after
    streaming ends doesn't look like the agent froze. */
+.t-followup-layers { display: grid; position: relative; }
+.t-followup-layers > div { grid-area: 1 / 1; min-width: 0; }
+.t-followup-placeholder[data-leaving] {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  animation: fadeIn var(--t-decay) var(--t-ease) reverse both;
+}
 .t-followup-skeleton {
+  display: flex;
+  align-items: center;
+  min-height: max(34px, calc(1.45em + 16px));
+  font-size: var(--followup-text-size);
+}
+.t-followup-skeleton + .t-followup-skeleton { border-top: 1px solid var(--term-line); box-sizing: content-box; }
+@media (hover: none) and (pointer: coarse) {
+  .t-followup-skeleton { font-size: var(--branch-ui-text-size, 15.5px); min-height: max(44px, calc(1.45em + 24px)); }
+}
+.t-followup-skeleton::before {
+  content: '';
   height: 12px;
   width: 78%;
-  margin: 14px 16px;
+  margin-inline: 16px;
   border-radius: var(--ui-radius-sm);
   background: var(--term-alt);
   animation: t-skeleton-pulse-soft var(--t-loop) ease-in-out infinite;
 }
-.t-followup-skeleton:nth-child(2) { width: 86%; }
-.t-followup-skeleton:nth-child(3) { width: 66%; }
+.t-followup-skeleton:nth-child(2)::before { width: 86%; }
+.t-followup-skeleton:nth-child(3)::before { width: 66%; }
 @media (prefers-reduced-motion: reduce) {
-  .t-followup-skeleton { animation: none; }
+  .t-followup-skeleton::before { animation: none; }
 }
 
 /* Interactive utility classes. Used directly on inline-styled elements (legacy
@@ -2737,6 +2818,7 @@ html[data-vibrancy="on"],
   display: inline-block;
   transition: transform var(--t-soft) var(--t-ease);
 }
+button[data-instant-turn] > .t-chevron { transition: none; }
 .t-chevron[data-open] {
   transform: rotate(90deg);
 }
@@ -2746,33 +2828,6 @@ html[data-vibrancy="on"],
    → tree row spacing (~8px = label bottom-pad 4 + row top-pad 4-5). */
 .sb-section-items > *:first-child {
   margin-top: 0px !important;
-}
-
-/* Tab — non-focused tabs only. */
-.t-tab-hover {
-  cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease),
-              border-bottom-color var(--t-quick) var(--t-ease),
-              color var(--t-quick) var(--t-ease);
-}
-.t-tab-hover:not(.is-focused):hover {
-  background: var(--term-hover-bg, var(--term-alt)) !important;
-  border-bottom-color: var(--term-line) !important;
-}
-.t-tab-hover:not(.is-focused):hover .t-tab-title {
-  color: var(--term-fg) !important;
-}
-
-/* Chip — small bordered tag. */
-.t-chip-hover {
-  cursor: pointer;
-  transition: color var(--t-quick) var(--t-ease),
-              border-color var(--t-quick) var(--t-ease),
-              background var(--t-quick) var(--t-ease);
-  border-radius: var(--ui-radius-sm);
-}
-.t-chip-hover:hover {
-  background: var(--term-hover-bg, var(--term-alt));
 }
 
 /* Workspace row hover actions — chevron + ⋯ + compose icon appear only on
@@ -2850,8 +2905,6 @@ html[data-vibrancy="on"],
   margin: 8px 12px 0;
   border-left: 2px solid var(--tone);
 }
-.t-pre-block.tone-accent { --tone: var(--term-accent); }
-.t-pre-block.tone-muted  { --tone: var(--term-line-s); }
 .t-pre-block.tone-mauve  { --tone: var(--term-mauve); }
 
 .t-pre-block-col {
@@ -2902,6 +2955,10 @@ html[data-vibrancy="on"],
   color: var(--term-muted);
 }
 .t-queue-lead { color: var(--term-mid); }
+/* A phone's Steer (PaneComposerPreBlocks.tsx): the caption's one action, far
+   from Stop, its arrow in the queue's waiting hue. */
+.t-queue-steer { flex-shrink: 0; margin-left: auto; }
+.t-queue-steer svg { color: var(--term-waiting); }
 .t-queue[data-tone='stopped'] .t-queue-lead { color: var(--term-waiting-text); }
 .t-queue[data-tone='failed'] .t-queue-lead { color: var(--term-danger-text); }
 .t-queue-lines {
@@ -2933,10 +2990,6 @@ html[data-vibrancy="on"],
   transition: background var(--t-quick) var(--t-ease),
               color var(--t-quick) var(--t-ease);
 }
-/* The queue mounts settled (MO-01); only what was queued while its composer
-   shows fades in. */
-.t-queue-cap[data-fresh],
-.t-queue-line[data-fresh] { animation: fadeIn var(--t-enter) ease-out; }
 @media (hover: hover) {
   .t-queue-line:not([aria-disabled='true']):hover {
     background: var(--term-hover-bg, var(--term-alt));
@@ -3177,6 +3230,15 @@ ol.t-ctx-list,
 }
 /* The whole pending row opens the editor. The independent × sits above it
    in the last grid column. */
+.comment-editor-swap { position: relative; min-width: 0; }
+.comment-editor-layer[inert] { position: absolute; inset: 0; pointer-events: none; }
+.t-ctx > .comment-editor-swap { grid-area: 1 / 1 / -1 / -1; }
+.t-ctx > .comment-editor-swap, .t-ctx .comment-editor-layer {
+  display: grid;
+  grid-template: inherit;
+  gap: inherit;
+}
+.t-ctx .comment-editor-layer { grid-area: 1 / 1 / -1 / -1; }
 .t-ctx-row-edit {
   grid-area: 1 / 1 / -1 / -1;
   display: grid;
@@ -3270,10 +3332,20 @@ ol.t-ctx-list,
 @media (hover: none) and (pointer: coarse) {
   .t-ctx-btn::after { inset: -10px; }
   .t-ctx-list.is-msg > .t-ctx:has(> .t-ctx-btn),
-  .t-ctx.is-msg:has(> .t-ctx-btn) { min-height: 32px; }
+  .t-ctx.is-msg:has(> .t-ctx-btn),
+  .t-ctx.is-msg:has(.t-ctx-jump) { min-height: 32px; }
+}
+/* A sent row unfolds from anywhere on it (UX-PD-02): the chevron's ::after
+   covers the row, on touch too, so hovering the row lights the chevron. */
+.t-ctx:has(> .t-ctx-toggle) { position: relative; }
+.t-ctx-btn.t-ctx-toggle { position: static; }
+.t-ctx-btn.t-ctx-toggle::after { inset: 0; }
+/* On touch a one-line row is 32px: its target reaches 4px into the 8px under and above it, 40px (ST-21). */
+@media (hover: none) and (pointer: coarse) {
+  .t-ctx-btn.t-ctx-toggle::after { inset: -4px 0; }
 }
 .t-ctx-toggle svg { transition: transform var(--t-soft) var(--t-ease); }
-.t-ctx-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.t-ctx-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 
 /* ── The composer's tray (.t-ctx-tray, ContextTray.tsx) ─────────────────────
    What travels with the next send, as one row of chips instead of a stack of
@@ -3337,7 +3409,7 @@ ol.t-ctx-list,
   transition: border-color var(--t-quick) var(--t-ease);
 }
 .t-ctx-chip.is-quote { --tone: var(--term-accent); }
-.t-ctx-chip[data-fresh] { animation: fadeIn var(--t-enter) ease-out; }
+
 @media (hover: hover) {
   .t-ctx-chip:hover { border-color: color-mix(in srgb, var(--term-fg) 28%, var(--term-line)); }
 }
@@ -3638,14 +3710,6 @@ ol.t-ctx-list,
   .t-ctx-toggle svg { transition: none; }
 }
 
-/* Attachment variant — caption on top, inline chips wrap below.
-   Block becomes a column container; chips themselves are transparent
-   with thin border so they read as light atomic tokens, not panels. */
-.t-pre-block.is-att {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-}
 /* Generated branches are full-row destinations, not quote blocks: one framed
    list under its heading, in the workflow card's shell (WorkflowRunCard.css). */
 .t-branch-anchors {
@@ -3664,7 +3728,7 @@ ol.t-ctx-list,
 }
 .t-branch-anchors-heading span { color: var(--term-muted); }
 .t-branch-anchors-list {
-  --workflow-card-bg: color-mix(in srgb, var(--term-alt) 32%, var(--term-surface));
+  --workflow-card-bg: var(--term-lift-bg);
   border: 1px solid var(--term-line);
   border-radius: var(--term-composer-radius);
   background: var(--workflow-card-bg);
@@ -3898,6 +3962,7 @@ ol.t-ctx-list,
   font-weight: 600;
   line-height: 1.45;
 }
+.t-branch-card-title > span > span { overflow: hidden; text-overflow: ellipsis; }
 .t-branch-card-item.is-compact .t-branch-card-title { font-weight: 500; }
 .t-branch-card-state {
   flex-shrink: 0;
@@ -3944,6 +4009,61 @@ ol.t-ctx-list,
   .t-branch-card-typing .typing-dot { animation: none; }
 }
 
+/* QuoteChip: a sent quote's way back to the passage it was taken from
+   (quoteOrigins). The ↰ follows the passage on its line, above the row's
+   unfold (the chevron's ::after covers the row), in the tone the parent
+   underlines the passage with. Hovering the row shows the card below, in the
+   branch card's frame: the passage among the words around it, underlined as
+   it is there. */
+.t-ctx-btn.t-ctx-jump {
+  grid-area: auto;
+  flex-shrink: 0;
+  align-self: center;
+  z-index: 1;
+  color: var(--term-mauve);
+}
+.t-quote-origin-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-md);
+  line-height: 1.65;
+  color: var(--term-muted);
+}
+.t-quote-origin-passage {
+  color: var(--term-fg);
+  text-decoration: underline dotted var(--term-mauve) 1.5px;
+  text-underline-offset: 3px;
+}
+/* The middle of a long passage, left out (splitQuotePreview). */
+.t-quote-origin-gap {
+  margin: 0 4px;
+  padding: 0 4px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+}
+
+/* A passage a jump landed on (TPane jumpToMessage): its mark's tint, there
+   at once and decaying over --t-slow, as .t-msg-flash marks a message. One
+   asked for from another pane may still be arriving, so it holds first, as
+   the Pages reveal does (MO-24). */
+.t-branch-anchor-underline.t-quote-flash { --flash-tone: var(--term-mauve); }
+.t-reply-quote-mark.t-quote-flash { --flash-tone: var(--tone); }
+.t-quote-flash { animation: t-quote-flash-anim var(--t-slow) ease-out; }
+.t-quote-flash.is-held { animation: t-quote-held-flash-anim calc(var(--t-slow) * 2 + var(--t-enter)) ease-out; }
+@keyframes t-quote-flash-anim {
+  0% { background: color-mix(in srgb, var(--flash-tone) 35%, transparent); }
+  100% { background: transparent; }
+}
+@keyframes t-quote-held-flash-anim {
+  0%, 30% { background: color-mix(in srgb, var(--flash-tone) 35%, transparent); }
+  100% { background: transparent; }
+}
+
 .t-att-chips {
   display: flex;
   flex-wrap: wrap;
@@ -3962,15 +4082,6 @@ ol.t-ctx-list,
   color: var(--term-fg);
   max-width: 280px;
 }
-.t-att-chip-x {
-  color: var(--term-muted);
-  cursor: pointer;
-  user-select: none;
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  line-height: 1;
-}
-.t-att-chip-x:hover { color: var(--term-danger); }
 
 /* Sent-message image thumbnail button */
 .t-att-thumb-btn {
@@ -4049,7 +4160,6 @@ ol.t-ctx-list,
   padding: 7px 10px;
   border-left: 2px solid var(--term-accent);
   font-family: var(--ui-font);
-  animation: fadeIn var(--t-enter) ease-out;
 }
 .t-upload-progress.is-compact {
   margin: 8px 12px;
@@ -4149,6 +4259,14 @@ ol.t-ctx-list,
   white-space: nowrap;
   min-width: 0;
 }
+/* useWidthSettle (motion/useWidthSettle.ts): while a chip's width settles its
+   label clips, and its end is measured without what is leaving and with the
+   slots coming in open. */
+.t-toolbar-chip[data-width-settling] .t-chip-label { text-overflow: clip; }
+[data-settle-measure] [data-leaving] { display: none !important; }
+/* While useHeightSettle tweens an element's height, its edge reveals the content already in place. */
+[data-height-settling] { overflow: hidden; }
+[data-settle-measure] [data-glyph-slot] { width: auto !important; margin-left: 0 !important; }
 /* Touch browsers keep :hover on the last-tapped element until the next tap
    elsewhere, so hover only paints for a real pointer; :active still gives
    taps their press. */
@@ -4184,10 +4302,6 @@ ol.t-ctx-list,
 .t-toolbar-chip[data-icononly="true"] > .t-chip-label {
   display: none;
 }
-/* The agent chip's ⌄ (PaneComposerToolbarLeft) turns like the model chip's. */
-.composer-agent-chevron { flex-shrink: 0; transform: rotate(90deg); color: var(--term-muted); }
-.t-toolbar-chip[aria-expanded="true"] > .composer-agent-chevron { transform: rotate(-90deg); }
-.t-toolbar-chip[data-icononly="true"] > .composer-agent-chevron { display: none; }
 .t-toolbar-chip:disabled,
 .t-toolbar-chip[aria-disabled="true"] {
   cursor: not-allowed;
@@ -4251,8 +4365,17 @@ ol.t-ctx-list,
   background-clip: content-box;
   border-radius: calc(var(--ui-radius) + var(--composer-send-inset, 2px));
 }
-/* The plate stands a little apart from the icon before it. */
-.terminal-composer__toolbar .t-action-btn:not(.is-outline) { margin-left: 4px; }
+/* One rhythm for the composer toolbar (e2e/specs/composer-alignment.spec.ts):
+   every glyph draws composerGlyphDrawn (PaneComposerToolbarLeft) and sits one
+   edge inside its control, so neighbours are two edges plus the toolbar's gap
+   apart: 8.75 + 4 + 8.75 = 21.5px here, 13 + 0 + 13 = 26px in a phone's 40px
+   boxes (mobile.css). A 30px icon box gives its 12.5px glyph that edge by
+   itself; a chip's padding is the edge less the margin its first glyph and its
+   last glyph or word keep in their own boxes. The send plate, 2px inside its box,
+   stands one gap plus 7px off its neighbour. */
+.terminal-composer__toolbar .composer-agent-chip:not([data-icononly]) { padding: 0 7px; }
+.terminal-composer__toolbar .t-permission-chip:not([data-icononly]) { padding: 0 9px 0 8px; }
+.terminal-composer__toolbar .t-action-btn:not(.is-outline) { margin-left: 7px; }
 /* Send next's accent ring is an inset outline, so it rings the plate rather
    than the hit box; keyboard focus swaps in the usual focus ring. */
 .t-action-btn.is-queue {
@@ -4321,15 +4444,6 @@ ol.t-ctx-list,
    hint for a key the on-screen keyboard does not have. */
 @media (hover: none) {
   .t-action-btn .t-action-kbd { display: none; }
-}
-
-/* Sidebar contexts row — show subtle background on hover so the row
-   reads as clickable. */
-.t-context-row-hover {
-  transition: background var(--t-quick) var(--t-ease);
-}
-.t-context-row-hover:hover {
-  background: var(--term-hover-bg, var(--term-alt));
 }
 
 /* Sidebar Search trigger — hover lifts background to alt, brightens text. */
@@ -4410,20 +4524,9 @@ ol.t-ctx-list,
   color: var(--term-fg);
 }
 
-/* Danger-outlined button (a failed turn's retry and connection test): tinted
-   on hover, and not while disabled for a running check. */
-.t-danger-outline-btn {
-  background: transparent;
-  cursor: pointer;
-}
-.t-danger-outline-btn:hover:not(:disabled) {
-  background: var(--term-danger-f);
-}
-
 /* The hand-rolled buttons above take the disabled look of .ui-btn (ST-11). */
 .ws-action-btn:disabled,
-.t-border-btn:disabled,
-.t-danger-outline-btn:disabled {
+.t-border-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -4619,9 +4722,7 @@ ol.t-ctx-list,
    ----------------------------------------------------------------------- */
 :root {
   /* Corner radius for every floating surface (menus, modals, popovers, toasts),
-     in-flow card and box, button and tab pill. Overwritten live from the
-     Appearance "Corner radius" pref (prefs.tsx); these are its defaults. -sm is
-     half the surface radius, for rows / buttons / tooltips nested inside a
+     in-flow card and box, button and tab pill. -sm is half the surface radius, for rows / buttons / tooltips nested inside a
      surface; -lg is double, for hover cards (the branch card), the raised pane
      tab and a sheet's top corners, never an in-flow card. Panes, bars and
      edge-docked drawers stay square — they have no free corner to round. -pill is for dots,
@@ -4742,7 +4843,8 @@ ol.t-ctx-list,
 .mention-editor-host .ProseMirror {
   outline: none;
   min-height: calc(var(--composer-body-size, var(--message-body-size)) * var(--message-body-leading) * var(--composer-min-rows, 1.5));
-  max-height: min(50vh, calc(var(--composer-body-size, var(--message-body-size)) * var(--message-body-leading) * 18));
+  /* --composer-field-room: ComposerShell, while a phone keyboard lifts the card. */
+  max-height: min(50vh, calc(var(--composer-body-size, var(--message-body-size)) * var(--message-body-leading) * 18), var(--composer-field-room, 100vh));
   overflow-y: auto;
   box-sizing: border-box;
   width: 100%;
@@ -4933,6 +5035,8 @@ ol.t-ctx-list,
   .shell-notices { transition: opacity var(--t-enter) var(--t-ease); }
   .shell-notices[data-aside] { transform: none; }
 }
+.overlay-read-arrived { animation: fadeIn var(--t-brief) ease-out; }
+
 .shell-notice-motion {
   pointer-events: auto;
   max-width: 100%;
@@ -4956,6 +5060,13 @@ ol.t-ctx-list,
 }
 .ask-notice-head {
   cursor: pointer;
+}
+/* The head block that moved on fades out over the next one (LabelSwap), out of
+   flow so the card takes the new block's height at once and settles to it
+   (useHeightSettle on the card). */
+.ask-notice-head [data-leaving] {
+  position: absolute;
+  inset: 0 0 auto 0;
 }
 @media (hover: hover) {
   .shell-notice--ask:has(.ask-notice-head:hover) {
@@ -5306,6 +5417,11 @@ ol.t-ctx-list,
   --term-accent-btn-bg: var(--term-accent);
   --term-accent-btn-fg: var(--term-surface);
   --term-accent-btn-hover: color-mix(in srgb, var(--term-accent-btn-bg) 88%, var(--term-fg));
+  /* The composer's Stop: the accent button's pair, which cssVarsFor() swaps
+     for running's where the accent is the ink (White, Black; TK-Q16). */
+  --term-stop-btn-bg: var(--term-accent-btn-bg);
+  --term-stop-btn-fg: var(--term-accent-btn-fg);
+  --term-stop-btn-hover: var(--term-accent-btn-hover);
   --term-waiting-text: var(--term-waiting, var(--term-select));
   /* Accent WORDS; fills, borders and glyphs keep --term-accent. cssVarsFor()
      sets the per-palette, per-accent value (lifted toward fg where the accent
@@ -5391,6 +5507,20 @@ ol.t-ctx-list,
 .t-action-btn.is-primary:not(:disabled, [aria-disabled='true']):active {
   background-color: var(--term-accent-btn-hover);
 }
+/* Stop is Send's plate with the Stop pair: the accent button's, or running's
+   where the accent is the ink (tokens.ts stopButtonFor). */
+.t-action-btn.is-primary.is-stop {
+  background-color: var(--term-stop-btn-bg);
+  color: var(--term-stop-btn-fg);
+}
+@media (hover: hover) {
+  .t-action-btn.is-primary.is-stop:hover {
+    background-color: var(--term-stop-btn-hover);
+  }
+}
+.t-action-btn.is-primary.is-stop:not(:disabled, [aria-disabled='true']):active {
+  background-color: var(--term-stop-btn-hover);
+}
 /* ghost — no border, quiet */
 .ui-btn--ghost {
   border-color: transparent;
@@ -5406,12 +5536,6 @@ ol.t-ctx-list,
 .ui-btn--ghost:not(:disabled, [aria-disabled='true']):active {
   color: var(--term-fg);
   background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
-}
-/* action — small bordered, used inside dense drawer rows */
-.ui-btn--action {
-  font-size: var(--fs-sm);
-  padding: 3px 8px;
-  color: var(--term-mid);
 }
 .ui-btn--sm {
   font-size: var(--fs-sm);
@@ -5455,17 +5579,16 @@ ol.t-ctx-list,
   height: var(--composer-chip-height, 30px);
   padding-inline: 10px;
   flex-shrink: 0;
-  position: relative;
 }
 .composer-steer-key { color: var(--term-muted); font-size: var(--fs-sm); }
-.ui-btn.composer-steer[data-phone] { width: var(--composer-chip-height, 30px); padding: 0; }
-.composer-steer-count { display: none; }
 
 /* BusyLabel (controls.tsx): the label and its in-flight form share one grid
    cell, so the control keeps the wider one's width as they swap. */
 .ui-busy-label { display: inline-grid; gap: inherit; }
 .ui-busy-label > * { grid-area: 1 / 1; display: inline-flex; align-items: center; justify-content: center; gap: inherit; }
-.ui-busy-label > [aria-hidden='true'] { visibility: hidden; }
+.ui-busy-label > * { transition: opacity var(--t-brief) var(--t-ease); }
+.ui-busy-label > [aria-hidden='true'] { opacity: 0; pointer-events: none; user-select: none; transition: opacity var(--t-dismiss) linear; }
+button:focus-visible .ui-busy-label > * { transition: none; }
 
 /* ── Text link outside prose · .ui-link ──────────────────────────────────────
    Accent words that underline on hover, as a link in prose does. */
@@ -5547,6 +5670,10 @@ button.ui-switch::after { content: ''; position: absolute; inset: -2px 0; }
   color: var(--permission-tone-text);
   border-color: color-mix(in srgb, var(--permission-tone) 50%, var(--term-line));
   background: color-mix(in srgb, var(--permission-tone) 9%, var(--term-surface));
+}
+/* Touch: ST-21's 40px button, as the notice corner's (mobile.css). */
+@media (hover: none) and (pointer: coarse) {
+  .ui-btn.t-permission-choice { min-height: 40px; padding-inline: 14px; }
 }
 
 /* ── Text input / select primitive · .ui-input / .ui-select ──────────────────
@@ -5760,8 +5887,21 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
 /* Centered modal card. Material is .term-glass (applied by ModalShell); this
    class owns sizing. Over its scrim it needs no drawn edge: the border stays,
    transparent, for forced-colors mode and the layout, and of the glass's
-   shadows only the cast, the same with live, frozen or solid glass. */
+   shadows only the cast, the same with live, frozen or solid glass. What sets
+   it apart is its surface against the dimmed page, so inside it the grounds
+   and lines are the dialog's own (tokens.ts dialogVarsFor: Black's are lifted
+   a step, every other palette's are its own). */
 .ui-modal-panel {
+  --term-surface: var(--term-dialog-surface);
+  --term-alt: var(--term-dialog-alt);
+  --term-hover-bg: var(--term-dialog-alt);
+  --term-alt2: var(--term-dialog-alt2);
+  --term-line: var(--term-dialog-line);
+  --term-line-s: var(--term-dialog-line-s);
+  --term-accent-f: var(--term-dialog-accent-f);
+  --term-mauve-f: var(--term-dialog-mauve-f);
+  /* Declared on :root, so it read the page's surface: read the dialog's. */
+  --term-surface-glass: color-mix(in srgb, color-mix(in srgb, var(--term-accent) 6%, var(--term-surface)) 46%, transparent);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -6103,26 +6243,18 @@ html[data-page-hidden] .typing-dot {
   animation: map-glow-breathe var(--t-loop-slow) ease-in-out infinite;
 }
 
-/* The `● streaming` dot blinks so a still frame still reads as "live". */
+/* The ● beside the Timeline's LIVE and now, and a live row of the Doc view,
+   blinks so a still frame still reads as "live". */
 @keyframes map-live-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 .map-card__live-dot { animation: map-live-blink var(--t-loop) ease-in-out infinite; }
 
-/* 未读微光 — reply done but not yet seen: a slow green pulse, distinct from the
-   accent streaming breathe (accent = live, green = done, waiting). Its ring is
-   painted once and fades in and out the same way. */
+/* 未读 — reply done but not yet seen: a still green dot, distinct from the
+   accent streaming breathe (accent = live, green = done, waiting). It does not
+   move: unread is a trace at the edge of attention, not work in flight
+   (UX-AT-04). */
 .map-card__unread-dot {
   position: absolute; top: 9px; right: 9px; width: 7px; height: 7px; border-radius: var(--ui-radius-pill);
   background: var(--term-digest); z-index: 2;
-}
-.map-card__unread-dot::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--term-digest) 40%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  animation: map-glow-breathe var(--t-loop-slow) ease-in-out infinite;
 }
 
 /* Expanded section grows down from the card body. The wrapper animates its
@@ -6187,7 +6319,7 @@ html[data-page-hidden] .typing-dot {
 /* Reduced motion: new cards and edges are simply there, and the live glows
    stay off (the in-app toggle's global rule below covers the rest). */
 @media (prefers-reduced-motion: reduce) {
-  .map-card--in, .map-card--breathe::after, .map-card__live-dot, .map-card__unread-dot::after, .map-edge--flow { animation: none; }
+  .map-card--in, .map-card--breathe::after, .map-card__live-dot, .map-edge--flow { animation: none; }
   .map-edge--draw { animation: none; stroke-dasharray: none; }
 }
 
@@ -6208,10 +6340,6 @@ html[data-page-hidden] .typing-dot {
   border-left: 3px solid var(--term-mauve, var(--term-accent)) !important;
   background: color-mix(in srgb, var(--term-mauve) 4%, var(--term-surface)) !important;
 }
-
-/* Floating topbar back link. */
-.map-topbar__back { transition: color var(--t-soft); }
-.map-topbar__back:hover { color: var(--term-fg); }
 
 /* The selection bar's actions (Map.tsx): surface plates on the inverted bar,
    filled on hover and press, ringed inside the plate, where --focus-ring
@@ -6312,4 +6440,66 @@ html[data-page-hidden] .typing-dot {
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.michi-mermaid-frame { margin: var(--message-paragraph-spacing, 1em) 0; position: relative; display: grid; min-width: 0; }
+.prose .michi-mermaid-frame :is(.michi-mermaid-block, .michi-code-block) { margin-block: 0; }
+.michi-mermaid-frame > * { grid-area: 1 / 1; min-width: 0; }
+.michi-mermaid-frame[data-arriving] { overflow: clip; }
+.michi-mermaid-frame[data-arriving] > .michi-mermaid-source {
+  position: absolute; inset: 0; pointer-events: none;
+  animation: michi-markdown-disappear var(--t-dismiss) linear forwards;
+}
+.michi-mermaid-frame[data-arriving] > .michi-mermaid-block,
+.prose .katex.math-arriving { animation: michi-markdown-appear var(--t-brief) ease-out; }
+@keyframes michi-markdown-disappear { to { opacity: 0; } }
+@keyframes michi-markdown-appear { from { opacity: 0; } to { opacity: 1; } }
+.math-pending { color: var(--term-muted); }
+.michi-markdown-picture { display: grid; background: var(--term-alt); place-items: center; aspect-ratio: 4 / 3; overflow: hidden; }
+.prose .michi-markdown-picture img { width: 100%; height: 100%; margin: 0; object-fit: contain; opacity: 0; transition: opacity var(--t-brief); }
+.prose .michi-markdown-picture img[data-loaded] { opacity: 1; }
+:root[data-reduce-motion='on'] .prose .katex.math-arriving { animation: none; }
+:root[data-reduce-motion='on'] .michi-markdown-picture img { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .prose .katex.math-arriving { animation: none; }
+  .michi-markdown-picture img { transition: none; }
+}
+.michi-table-copy-label { display: inline-grid; justify-items: start; }
+.michi-table-copy-label::before { content: 'Copied'; visibility: hidden; }
+.michi-table-copy-label > *, .michi-table-copy-label::before { grid-area: 1 / 1; }
+
+/* The mic draws 14 of its 20 units' height in width, so a square box would
+   leave 1.875px more beside it than the toolbar's 8.75px edge (composer
+   rhythm above): its box is narrower by that on each side. */
+.terminal-composer__toolbar .composer-dictate {
+  flex: none;
+  width: calc(var(--composer-chip-height, 30px) - 3.75px);
+  height: var(--composer-chip-height, 30px);
+  padding: 0;
+  justify-content: center;
+}
+.composer-dictate[aria-pressed='true'] svg {
+  color: var(--term-run);
+  animation: termBreathe var(--t-loop) ease-in-out infinite;
+}
+.dictation-partial, .dictation-notice { color: var(--term-muted); }
+.dictation-notice { display: flex; align-items: center; gap: 6px; padding-inline: 12px; font-size: var(--fs-md); }
+.dictation-notice[data-code='connection_lost'] { color: var(--term-danger-text); }
+.dictation-notice .t-icon-btn { min-width: 24px; min-height: 24px; }
+@media (pointer: coarse) {
+  .dictation-notice button, .dictation-notice .t-icon-btn { min-width: 40px; min-height: 40px; }
+}
+.terminal-composer:has(.composer-dictate[aria-pressed='true']) .mention-editor-host[data-empty='true'] > .mention-editor-placeholder {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--term-muted);
+  /* The field's own type, so "Listening…" sits on its first line, level with ›_. */
+  font-family: var(--message-latin-font), var(--message-cjk-font);
+  font-size: var(--composer-body-size, var(--message-body-size));
+  line-height: var(--message-body-leading);
+}
+.terminal-composer__input:has(.dictation-partial) :is(.terminal-composer__hint, .mention-editor-host > .mention-editor-placeholder) {
+  visibility: hidden;
 }

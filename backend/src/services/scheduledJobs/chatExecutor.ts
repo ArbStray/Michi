@@ -225,7 +225,11 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
         node: { id: nodeId, treeId, parentNodeId: null, kind: 'chat', title: runTitle(job, now), createdAt: now },
         edges: [],
         ownerUserId: workspace.owner_user_id ?? null,
-      }, scheduledOnlyJobId ? { scheduledOnlyJobId } : {});
+      }, {
+        ...(scheduledOnlyJobId ? { scheduledOnlyJobId } : {}),
+        // The job's run, not the person, started it (Recent lists it under Scheduled); maintenance has its own mark.
+        ...(job.executionKind === 'maintenance' || hooks.maintenanceContext ? {} : { origin: { kind: 'scheduled' as const, jobId: job.id } }),
+      });
       created = true;
       // Seed the profile the session will be opened with; ensureParentSession
       // reads it from the node, exactly as for a thread the user created.

@@ -57,7 +57,7 @@ vi.mock('../../state/chatStore', () => ({
     selection: new Set<string>(),
     clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(),
     createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: store.activateTree, archiveTree: vi.fn(),
-    unarchiveTree: vi.fn(), selectProject: store.selectProject, setFocusedNodeId: vi.fn(), setSearchHighlightTerm: vi.fn(),
+    unarchiveTree: vi.fn(), selectProject: store.selectProject, setFocusedNodeId: vi.fn(),
   }),
   useChatNodesSnapshot: () => store.nodes,
   selectAllChats: () => [{ id: 'n-b2', title: 'Small talk', projectId: 'ws-b', projectName: 'Michi' }],

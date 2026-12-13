@@ -90,7 +90,7 @@ export function ChartBlock({ block }: BlockProps) {
                   />
                 )))}
               </>
-            ) : labels.map((label, j) => (
+            ) : labels.map((_, j) => (
               <div key={j} className="michi-doc-chart__col" data-stacked={stacked || undefined}>
                 {/* Stacked, the first series sits at the bottom, so it is drawn last. */}
                 {(stacked ? [...series].reverse() : series).map((s) => (

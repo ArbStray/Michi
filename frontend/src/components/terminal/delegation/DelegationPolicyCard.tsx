@@ -40,13 +40,15 @@ function Rules({ policy, connectionId }: { policy: DelegationPolicyBodyV1; conne
           <div key={rule.taskClass} className="dp-route" data-testid="delegation-rule">
             <div className="dp-line">
               <span className="dp-tag">{taskClassLabel(rule.taskClass)}</span>
-              <span className="dp-arrow" aria-hidden>→</span>
-              {profile ? <ProfileTarget profile={profile} connectionId={connectionId} /> : <span className="dp-model">{rule.profile} (no such profile)</span>}
-              {rule.access === 'write'
-                ? <span className="mm-pill" title="Runs in its own git worktree"><BranchIcon size="sm" />worktree</span>
-                : rule.access === 'scoped_write'
-                  ? <span className="mm-pill" title={rule.writable?.join(', ')}><FolderIcon size="sm" />{folderCountLabel(rule.writable?.length ?? 0)}</span>
-                  : <span className="mm-pill">{ACCESS_LABEL[rule.access]}</span>}
+              <span className="dp-rest">
+                <span className="dp-arrow" aria-hidden>→</span>
+                {profile ? <ProfileTarget profile={profile} connectionId={connectionId} /> : <span className="dp-model">{rule.profile} (no such profile)</span>}
+                {rule.access === 'write'
+                  ? <span className="mm-pill" title="Runs in its own git worktree"><BranchIcon size="sm" />worktree</span>
+                  : rule.access === 'scoped_write'
+                    ? <span className="mm-pill" title={rule.writable?.join(', ')}><FolderIcon size="sm" />{folderCountLabel(rule.writable?.length ?? 0)}</span>
+                    : <span className="mm-pill">{ACCESS_LABEL[rule.access]}</span>}
+              </span>
             </div>
             {rule.when && <p className="dp-when">{rule.when}</p>}
           </div>
@@ -138,8 +140,10 @@ export function DelegationPolicyCard({ draft, current, connectionId, pending, er
             <div key={name} className="dp-route" data-testid="delegation-profile">
               <div className="dp-line">
                 <span className="dp-tag is-plain">{name}</span>
-                <span className="dp-arrow" aria-hidden>→</span>
-                <ProfileTarget profile={policy.profiles[name]} connectionId={connectionId} />
+                <span className="dp-rest">
+                  <span className="dp-arrow" aria-hidden>→</span>
+                  <ProfileTarget profile={policy.profiles[name]} connectionId={connectionId} />
+                </span>
               </div>
             </div>
           ))}
@@ -163,8 +167,8 @@ export function DelegationPolicyCard({ draft, current, connectionId, pending, er
         </span>
         {!readOnly && (
           <span className="mm-foot__acts">
-            <Button variant={stale ? 'primary' : 'ghost'} size="sm" disabled={busy} onClick={onDiscard}>{pending === 'discard' ? 'Discarding…' : 'Discard'}</Button>
-            {!stale && <Button variant="primary" size="sm" disabled={busy} onClick={onConfirm}>{pending === 'confirm' ? 'Saving…' : 'Save rules'}</Button>}
+            <Button busy={pending === 'discard'} busyLabel="Discarding…" variant={stale ? 'primary' : 'ghost'} disabled={(busy && pending !== 'discard')} onClick={onDiscard}>Discard</Button>
+            {!stale && <Button busy={pending === 'confirm'} busyLabel="Saving…" variant="primary" disabled={(busy && pending !== 'confirm')} onClick={onConfirm}>Save rules</Button>}
           </span>
         )}
       </div>

@@ -30,7 +30,6 @@ const apiMocks = vi.hoisted(() => ({
   fetchTreeMessageSnapshot: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessagePage: vi.fn(async (..._args: unknown[]): Promise<TreeMessagePage> => ({ messages: [] })),
   fetchWorkspaces: vi.fn(),
-  fetchWorkspace: vi.fn(),
   applyWorkspaceCommands: vi.fn(async () => {}),
   listBackendConnections: vi.fn(async (): Promise<BackendConnectionSummary[]> => []),
 }));
@@ -41,13 +40,12 @@ vi.mock('../services/api', () => ({
   fetchTreeMessageSnapshot: apiMocks.fetchTreeMessageSnapshot,
   fetchTreeMessagePage: apiMocks.fetchTreeMessagePage,
   fetchWorkspaces: apiMocks.fetchWorkspaces,
-  fetchWorkspace: apiMocks.fetchWorkspace,
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
   listBackendConnections: apiMocks.listBackendConnections,
 }));
 
 import { getRemoteRecoveryIssues, retryRemoteWorkspace } from './remoteRecovery';
-import { ACTIVE_TREE_EAGER_BUDGET_MS, activeProjectKey, LEGACY_STATE_KEY, useWorkspacePersistence } from './workspacePersistence';
+import { ACTIVE_TREE_EAGER_BUDGET_MS, activeProjectKey, LEGACY_STATE_KEY, stateIndexKey, stateProjectKey, useWorkspacePersistence } from './workspacePersistence';
 import { STATE_SCHEMA_VERSION } from './chatHydration';
 import { LOCAL_TREE_FIRST_PAGE, TreeMessageRequests } from './treeMessageRequests';
 
@@ -89,14 +87,29 @@ function useHarness(initialActiveProjectId: string | null = null, windowId?: str
   const [structureVersion] = useState(0);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
-  const { structureGuards } = useWorkspacePersistence({
+  const { structureGuards, hydrationError, retryHydration } = useWorkspacePersistence({
     projects, activeProjectId, nodes, structureVersion, hydrated, nodesRef,
     setProjects, setActiveProjectId, setNodes, setHydrated, windowId, treeMessageRequests,
   });
-  return { hydrated, projects, projectsCount: projects.length, activeProjectId, nodes, setProjects, setNodes, structureGuards };
+  return { hydrated, projects, projectsCount: projects.length, activeProjectId, nodes, setProjects, setNodes, structureGuards, hydrationError, retryHydration };
 }
 
 describe('cold-start hydration barrier', () => {
+  it('exposes a failed boot read and retries in place without opening the barrier early', async () => {
+    apiMocks.fetchAllWorkspacesMeta.mockRejectedValueOnce(new Error('connection refused'))
+      .mockResolvedValue([backendWorkspaceRow]);
+    const { result } = renderHook(() => useHarness());
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.hydrationError).toBe('connection refused');
+    expect(result.current.hydrated).toBe(false);
+    expect(result.current.projects).toEqual([]);
+    await act(async () => { result.current.retryHydration(); });
+    expect(apiMocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(2);
+    expect(result.current.hydrationError).toBeNull();
+    expect(result.current.hydrated).toBe(true);
+    expect(result.current.projects[0].name).toBe('Recovered');
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     localStorage.clear();
@@ -807,5 +820,54 @@ describe('cold-start hydration barrier', () => {
 
     capability.resolve(V2_CAPABILITIES);
     await act(async () => { await Promise.resolve(); });
+  });
+
+  // A key that holds chat state: the single blob, the index or a project blob.
+  // The per-window active-workspace key is small UI state and may stay.
+  const isStateKey = (key: string) => (key === LEGACY_STATE_KEY || key.startsWith(`${LEGACY_STATE_KEY}:`)) && !key.endsWith(':activeProject');
+  const storedStateKeys = () => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '').filter(isStateKey).sort();
+
+  it('removes the durable localStorage mirror only once the backend has hydrated the store', async () => {
+    const mirror = [LEGACY_STATE_KEY, stateIndexKey(LEGACY_STATE_KEY), stateProjectKey(LEGACY_STATE_KEY, 'ws-1')].sort();
+    localStorage.setItem(LEGACY_STATE_KEY, JSON.stringify({
+      version: STATE_SCHEMA_VERSION, activeProjectId: 'ws-1', projects: [savedProject('ws-1')], nodes: { 'n-ws-1': savedNode('ws-1') },
+    }));
+    localStorage.setItem(stateIndexKey(LEGACY_STATE_KEY), JSON.stringify({ version: STATE_SCHEMA_VERSION, activeProjectId: 'ws-1', projectIds: ['ws-1'] }));
+    localStorage.setItem(stateProjectKey(LEGACY_STATE_KEY, 'ws-1'), JSON.stringify({ project: savedProject('ws-1'), nodes: { 'n-ws-1': savedNode('ws-1') } }));
+    apiMocks.fetchAllWorkspacesMeta.mockRejectedValueOnce(new Error('connection refused'))
+      .mockResolvedValue([backendWorkspaceRow]);
+
+    const { result } = renderHook(() => useHarness());
+    await act(async () => { await Promise.resolve(); });
+    // An unreachable backend confirmed nothing: the mirror stays.
+    expect(result.current.hydrated).toBe(false);
+    expect(storedStateKeys()).toEqual(mirror);
+
+    await act(async () => { result.current.retryHydration(); });
+    expect(result.current.hydrated).toBe(true);
+    expect(result.current.projects[0].name).toBe('Recovered');
+    expect(storedStateKeys()).toEqual([]);
+  });
+
+  it('writes no chat state to localStorage when the store changes after a backend hydration', async () => {
+    apiMocks.fetchAllWorkspacesMeta.mockResolvedValue([backendWorkspaceRow]);
+    const { result } = renderHook(() => useHarness(null, 'win-a'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(result.current.hydrated).toBe(true);
+
+    apiMocks.applyWorkspaceCommands.mockClear();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      await act(async () => { result.current.setProjects((projects) => projects.map((project) => ({ ...project, name: 'Renamed' }))); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+      // The change is saved, and the backend is where it goes.
+      expect(apiMocks.applyWorkspaceCommands).toHaveBeenCalledWith('ws-1', expect.any(String), expect.arrayContaining([
+        expect.objectContaining({ type: 'workspace.upsert', payload: expect.objectContaining({ name: 'Renamed' }) }),
+      ]));
+      expect(setItem.mock.calls.map(([key]) => String(key)).filter(isStateKey)).toEqual([]);
+      expect(storedStateKeys()).toEqual([]);
+    } finally {
+      setItem.mockRestore();
+    }
   });
 });

@@ -19,14 +19,13 @@ function closeOthersTargets(
 /** Close Others for a pane caption, tab, phone title or switcher row, and when it applies. */
 export function useCloseOtherPanes(): { closeOtherPanes: (keepId: string) => void; canCloseOtherPanes: (keepId: string) => boolean } {
   const panes = useChatPanes();
-  const { closePane, focusPane, setPaneWidth } = useChatActions();
+  const { closePane, focusPane } = useChatActions();
   const closeOtherPanes = useCallback((keepId: string) => {
     // One ⌘Z reopens them all.
     recordUndoGroup(() => { for (const id of closeOthersTargets(keepId, panes)) closePane(id); }, (n) => `Closed ${n} panes`);
+    // Left alone, it fills the strip (resolvePaneLayout) and keeps its width for the next pane.
     focusPane(keepId);
-    // A lone pane with no width of its own fills the window.
-    setPaneWidth(keepId, undefined);
-  }, [panes, closePane, focusPane, setPaneWidth]);
+  }, [panes, closePane, focusPane]);
   const canCloseOtherPanes = useCallback((keepId: string) => closeOthersTargets(keepId, panes).length > 0, [panes]);
   return { closeOtherPanes, canCloseOtherPanes };
 }

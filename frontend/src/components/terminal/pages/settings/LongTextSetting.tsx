@@ -1,8 +1,14 @@
+import { SettingsEditor } from './SettingsMotion';
+import { DisclosureChevron, timeDisclosureTurn } from '../../primitives';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { DUR, EASE } from '../../../../motion/tokens';
+import { useReducedMotion } from '../../../../hooks/useReducedMotion';
+import { lastInputWasKeyboard } from '../../../../lib/inputModality';
 import { createPortal } from 'react-dom';
 import { useBackLayer } from '../../../../lib/backStack';
 import { isImeComposing } from '../../../../lib/ime';
-import { KEYBOARD_UP_PX, keyboardHeightOf } from '../../../../hooks/useKeyboardInset';
+import { KEYBOARD_UP_PX, keyboardHeightOf, visibleHeightOf } from '../../../../hooks/useKeyboardInset';
 import { BottomSheet } from '../../../ui/BottomSheet';
 import { Button } from '../../../ui/controls';
 import { useOverlayFocus } from '../../../ui/useOverlayFocus';
@@ -19,6 +25,7 @@ export interface LongTextSettingProps {
   /** The setting's name, which also names its field: "Your instructions". */
   label: string;
   tip?: string;
+  disclosureChevron?: boolean;
   value: string;
   maxLength: number;
   placeholder: string;
@@ -61,14 +68,14 @@ export function LongTextSetting(props: LongTextSettingProps) {
     return (
       <>
         <SettingsNavRow label={props.label} tip={props.tip} description={<>{preview}{!open && alert}</>} onOpen={() => setOpen(true)} />
-        {open && <LongTextScreen {...props} onClose={() => setOpen(false)} />}
+        <AnimatePresence initial={false}>{open && <LongTextScreen key="editor" {...props} onClose={() => setOpen(false)} />}</AnimatePresence>
       </>
     );
   }
   return (
     <SettingsRow label={props.label} tip={props.tip} description={!open && preview}
-      control={!open && <Button ref={opener} size="sm" aria-label={`Edit ${props.label.toLowerCase()}`} onClick={() => setOpen(true)}>Edit</Button>}>
-      {open && <LongTextInPlace {...props} onClose={close} />}
+      control={(!open || props.disclosureChevron) && <Button disabled={open} ref={opener} size="sm" aria-label={`Edit ${props.label.toLowerCase()}`} aria-expanded={open} onClickCapture={timeDisclosureTurn} onClick={() => setOpen(true)}>{props.disclosureChevron && <DisclosureChevron open={open} />}Edit</Button>}>
+      <SettingsEditor>{open && <LongTextInPlace {...props} onClose={close} />}</SettingsEditor>
       {alert}
     </SettingsRow>
   );
@@ -141,7 +148,8 @@ interface VisibleBox { top: number; height: number; keyboard: boolean }
 /**
  * The part of the screen the user sees: iOS lays the keyboard over the page
  * and pans to the field rather than resizing it, so a screen sized to the
- * visual viewport keeps its header and the end of its text above the keyboard.
+ * visual viewport keeps its header and the end of its text above the keyboard
+ * and the iPhone's form bar.
  */
 function useVisibleBox(): VisibleBox | null {
   const [box, setBox] = useState<VisibleBox | null>(null);
@@ -149,7 +157,7 @@ function useVisibleBox(): VisibleBox | null {
     const viewport = window.visualViewport;
     if (!viewport) return;
     const update = () => {
-      const next = { top: Math.round(viewport.offsetTop), height: Math.round(viewport.height), keyboard: keyboardHeightOf(viewport) >= KEYBOARD_UP_PX };
+      const next = { top: Math.round(viewport.offsetTop), height: visibleHeightOf(viewport), keyboard: keyboardHeightOf(viewport) >= KEYBOARD_UP_PX };
       setBox((previous) => (previous && previous.top === next.top && previous.height === next.height && previous.keyboard === next.keyboard ? previous : next));
     };
     update();
@@ -170,12 +178,16 @@ function LongTextScreen({ label, value, maxLength, placeholder, changedNote, err
   const titleId = useId();
   const box = useVisibleBox();
   const [confirming, setConfirming] = useState(false);
-  useOverlayFocus({ open: true, panelRef: panel, initialFocus: 'panel', restore: 'always' });
+  const present = useIsPresent();
+  const reduce = useReducedMotion();
+  const [slideIn] = useState(() => !reduce && !lastInputWasKeyboard());
+  useOverlayFocus({ open: present, panelRef: panel, initialFocus: 'panel', restore: 'always' });
   const close = () => { if (changed) setConfirming(true); else onClose(); };
   const latest = useRef({ close, confirming });
   latest.current = { close, confirming };
-  useBackLayer(true, { back: () => { if (!latest.current.confirming) latest.current.close(); } });
+  useBackLayer(present, { back: () => { if (!latest.current.confirming) latest.current.close(); } });
   useEffect(() => {
+    if (!present) return;
     const onKey = (event: KeyboardEvent) => {
       // The confirmation closes on its own Escape.
       if (event.key !== 'Escape' || isImeComposing(event) || latest.current.confirming) return;
@@ -185,13 +197,16 @@ function LongTextScreen({ label, value, maxLength, placeholder, changedNote, err
     };
     window.addEventListener('keydown', onKey, { capture: true });
     return () => window.removeEventListener('keydown', onKey, { capture: true });
-  }, []);
+  }, [present]);
 
   return (
     <>
       {createPortal(
-        <div className="long-text-screen">
-          <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="long-text-screen__panel"
+        <motion.div className="long-text-screen" inert={!present} aria-hidden={!present || undefined}
+          style={{ pointerEvents: present ? undefined : 'none' }} initial={slideIn ? { y: '100%' } : false}
+          animate={{ y: 0, transition: { duration: DUR.enter, ease: EASE.term } }}
+          exit={{ y: reduce || lastInputWasKeyboard() ? 0 : '100%', transition: { duration: reduce || lastInputWasKeyboard() ? 0 : DUR.collapse, ease: EASE.drawer } }}>
+          <div ref={panel} role={present ? 'dialog' : undefined} aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="long-text-screen__panel"
             data-keyboard={box?.keyboard || undefined} style={box ? { top: box.top, height: box.height } : undefined}>
             <div className="long-text-screen__bar">
               <button type="button" className="t-icon-btn long-text-screen__close" aria-label="Close" onClick={close}><CloseIcon /></button>
@@ -205,7 +220,7 @@ function LongTextScreen({ label, value, maxLength, placeholder, changedNote, err
               placeholder={placeholder} onChange={(event) => draft.change(event.target.value)} onKeyDown={onKeyDown} />
             <div className="long-text-screen__foot"><Count length={draft.text.length} maxLength={maxLength} /></div>
           </div>
-        </div>,
+        </motion.div>,
         document.body,
       )}
       <BottomSheet open={confirming} onClose={() => setConfirming(false)} aria-label="Discard changes?">

@@ -1,6 +1,6 @@
 import dagre from '@dagrejs/dagre';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalMap from './Map';
 
 const createMergedChat = vi.hoisted(() => vi.fn(async () => 'merged'));
@@ -14,6 +14,25 @@ const storeState = vi.hoisted(() => ({
   selection: new Set<string>(),
 }));
 const prefsState = vi.hoisted(() => ({ digestEnabled: true }));
+
+function measureMap() {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.hasAttribute('data-map-card-head')) return;
+      this.callback([{ target, borderBoxSize: [{ blockSize: 198 }] } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 vi.mock('../../../state/prefs', async () => {
   const actual = await vi.importActual<any>('../../../state/prefs');
@@ -214,7 +233,8 @@ describe('Map selection actions', () => {
     }
   });
 
-  it('dims the chats a Merge with the selection would refuse, and says why', () => {
+  it('dims the chats a Merge with the selection would refuse, and says why', async () => {
+    measureMap();
     // Thread t1 is n1 -> n2 and n1 -> n3; n2's merge thread t2 (root M) is on its Map.
     storeState.project = {
       ...sameTreeProject(),
@@ -245,7 +265,8 @@ describe('Map selection actions', () => {
     expect(document.querySelector('.map-card--anc')?.getAttribute('data-map-node')).toBe('n1');
     expect(dimmed()).toEqual([]);
     fireEvent.keyDown(document, { key: 'Tab' });
-    act(() => { screen.getByRole('button', { name: 'Node n3' }).focus(); });
+    const blockedHead = await screen.findByRole('button', { name: 'Node n3' });
+    act(() => { blockedHead.focus(); });
     expect(screen.getByRole('tooltip').textContent).toBe('Wait for streaming to finish before merging.');
     act(() => { screen.getByRole('button', { name: 'Node M' }).focus(); });
     expect(screen.getByRole('tooltip').textContent).toBe('Merge needs chats from one thread.');
@@ -433,6 +454,18 @@ describe('Map graph contents', () => {
 });
 
 describe('Map three-view switch', () => {
+  it('does not animate existing cards as arrivals when switching trees', async () => {
+    measureMap();
+    storeState.project = twoThreadProject();
+    storeState.nodes = { n1: node('n1'), n2: node('n2'), x: node('x'), x1: node('x1') };
+    const view = render(<TerminalMap />);
+    await screen.findByRole('button', { name: 'Node n1' });
+    storeState.project = { ...storeState.project, activeTreeId: 't2' };
+    view.rerender(<TerminalMap />);
+    await screen.findByRole('button', { name: 'Node x' });
+    expect(document.querySelector('.map-card--in')).toBeNull();
+  });
+
   it('switching to Timeline renders lane content and drops the graph cards', () => {
     storeState.nodes = {
       n1: { ...node('n1'), branchOverviewEntries: [{ at: 1000, text: 'first progress step' }] },
@@ -469,11 +502,12 @@ describe('Map card expand', () => {
     expect(wrap()?.getAttribute('data-expanded')).toBe('false');
   });
 
-  it('gives each card a head button the keyboard reaches: Enter expands it, Space selects it', () => {
+  it('gives each card a head button the keyboard reaches: Enter expands it, Space selects it', async () => {
+    measureMap();
     storeState.nodes = { n1: node('n1'), n2: node('n2') };
     toggleSelection.mockClear();
     render(<TerminalMap />);
-    const head = screen.getByRole('button', { name: 'Node n1' });
+    const head = await screen.findByRole('button', { name: 'Node n1' });
     expect(head.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(head); // Enter on a button is its click
     expect(head.getAttribute('aria-expanded')).toBe('true');

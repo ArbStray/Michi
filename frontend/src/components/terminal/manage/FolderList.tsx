@@ -27,6 +27,7 @@ export default function FolderList({
   onUpdateLabel,
 }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [nameHeight, setNameHeight] = useState(0);
   const [remotePath, setRemotePath] = useState('');
 
   const handleAdd = async () => {
@@ -133,6 +134,7 @@ export default function FolderList({
                 onCommit={(label) => onUpdateLabel(projectId, f.id, label)}
                 onEnd={() => setEditingId(null)}
                 style={{
+                  display: 'block', height: nameHeight, boxSizing: 'border-box',
                   width: '100%',
                   fontSize: 'var(--fs-md)',
                   fontFamily: 'var(--ui-font)',
@@ -144,51 +146,38 @@ export default function FolderList({
                   outline: 'none',
                 }}
               />
+            ) : idx > 0 ? (
+              <button type="button" className="manage-folder__name" title="Click to rename" onClick={event => {
+                setNameHeight(event.currentTarget.offsetHeight);
+                setEditingId(f.id);
+              }}>
+                {f.label || pathBasename(f.path)}
+              </button>
             ) : (
-              <>
-                {idx > 0 ? (
-                  <button type="button" className="manage-folder__name" title="Click to rename" onClick={() => setEditingId(f.id)}>
-                    {f.label || pathBasename(f.path)}
-                  </button>
-                ) : (
-                  <div className="manage-folder__name">
-                    {f.label || pathBasename(f.path)}
-                    <span style={{
-                      fontSize: 'var(--fs-xs)',
-                      color: 'var(--term-muted)',
-                      marginLeft: 6,
-                      fontWeight: 400,
-                    }}>
-                      (working directory)
-                    </span>
-                  </div>
-                )}
-                <div
-                  style={{
-                    fontSize: 'var(--fs-sm)',
-                    color: 'var(--term-muted)',
-                    fontFamily: 'var(--font-mono)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={f.path}
-                >
-                  {f.path}
-                </div>
-              </>
+              <div className="manage-folder__name">
+                {f.label || pathBasename(f.path)}
+                <span style={{ fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', marginLeft: 6, fontWeight: 400 }}>
+                  (working directory)
+                </span>
+              </div>
             )}
+            <div style={{
+              fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', fontFamily: 'var(--font-mono)',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }} title={f.path}>
+              {f.path}
+            </div>
           </div>
 
           {/* Delete button (not for index 0) */}
-          {idx > 0 && editingId !== f.id && (
+          {idx > 0 && (
             <HoverTip label="Remove folder">
               <button
                 type="button"
                 className="t-icon-btn manage-icon-btn"
                 onClick={() => onRemoveFolder(projectId, f.id)}
                 aria-label="Remove folder"
-                style={{ flexShrink: 0 }}
+                style={{ flexShrink: 0, visibility: editingId === f.id ? 'hidden' : undefined }}
               >
                 <CloseIcon aria-hidden="true" />
               </button>

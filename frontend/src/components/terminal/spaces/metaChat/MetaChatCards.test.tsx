@@ -106,7 +106,7 @@ describe('MetaChatCards', () => {
   });
 
   it('reads an earlier undo back from the page history', async () => {
-    api.listPageChanges.mockResolvedValue({ changes: [{ id: 'c1', seq: 7, applicationState: 'reverted', proposalState: null }], nextAfter: 7, nextBefore: null, hasMore: false });
+    api.listPageChanges.mockResolvedValue({ changes: [{ id: 'c1', seq: 7, applicationState: 'reverted', proposalState: null, source: { kind: 'chat' }, createdAt: Date.now() }], nextAfter: 7, nextBefore: null, hasMore: false });
     render(<MetaChatCards tools={[editTool('t2', { applied: [block('c1', 7, '进展')] })]} context={context} />);
     expect(await screen.findByRole('button', { name: 'Restore' })).toBeTruthy();
     expect(api.listPageChanges).toHaveBeenCalledWith('pg-r', expect.objectContaining({ workspaceId: 'ws-r', afterSeq: 6 }));

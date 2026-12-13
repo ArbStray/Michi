@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { michiNodeLink } from 'michi-shared';
 import { parseAssistantLink } from './assistantLinks';
 
 describe('parseAssistantLink', () => {
   it('accepts native threads', () => {
     expect(parseAssistantLink('michi://node/n-123')).toEqual({ kind: 'node', id: 'n-123' });
+  });
+
+  it('reads the conversation links the thread tools hand agents', () => {
+    expect(parseAssistantLink(michiNodeLink('n-88ade702-5978-4703-9ac7-59f13137e64e'))).toEqual({ kind: 'node', id: 'n-88ade702-5978-4703-9ac7-59f13137e64e' });
   });
 
   it('reads a link to one message of a thread', () => {

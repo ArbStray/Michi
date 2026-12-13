@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useChatProjects } from '../../state/chatStore';
+import { useBannerArrival } from './useBannerArrival';
 import { BusyLabel } from '../ui/controls';
 
 /**
@@ -18,9 +19,10 @@ export default function WarmFailedBanner() {
   const [retrying, setRetrying] = useState(false);
   useEffect(() => { if (agentStatusUnreachable) setRetrying(false); }, [agentStatusUnreachable]);
   useEffect(() => { setRetrying(false); }, [agentStatus]);
+  const arrival = useBannerArrival(!agentStatus && !!warmFailedError);
   if (agentStatus || !warmFailedError) return null;
   return (
-    <div className="boot-warm-failed" role="alert" aria-busy={retrying || undefined}>
+    <div className="boot-warm-failed" data-banner-arrival={arrival} role="alert" aria-busy={retrying || undefined}>
       Runtime failed to start: {warmFailedError}.{' '}
       <button
         type="button"

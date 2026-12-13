@@ -11,7 +11,7 @@ import { blockSnapshot, type BlockSnapshot } from './changeSnapshots';
 import { dismissPendingProposals, getTargetHead, insertChange, setTargetHead } from './historyRepository';
 import {
   assertMaintenanceAuthority, assertMaintenanceResourceCurrent, getMaintenancePlan, getMaintenanceReceipt,
-  maintenanceOperationKey, persistMaintenanceReceiptInTransaction,
+  maintenanceOperationKey, receiptMatchesOperation, type MaintenanceReplayOutcome, persistMaintenanceReceiptInTransaction,
 } from './maintenanceRepository';
 import type { AuthorityInput } from './maintenanceRepository';
 import { validateMaintenanceSegmentSourceReferences, validateSegmentSourceReferences } from './segmentSources';
@@ -362,7 +362,7 @@ export function applyAgentPageEdits(args: {
 }
 
 /** Applies a frozen maintenance page edit set and commits its receipt in the same savepoint. */
-export function applyMaintenancePageSet(args: ApplyMaintenancePageSetInput): PageWriteResult {
+export function applyMaintenancePageSet(args: ApplyMaintenancePageSetInput): PageWriteResult | MaintenanceReplayOutcome {
   assertPageRequestSize(args.ops);
   const now = pageTimestamp(args.now);
   if (!Number.isSafeInteger(args.expectedRevision) || args.expectedRevision < 1 ||
@@ -409,9 +409,10 @@ export function applyMaintenancePageSet(args: ApplyMaintenancePageSetInput): Pag
     if (existing) {
       if (existing.planId !== args.planId || existing.jobId !== args.authority.jobId || existing.sourceTurnId !== args.sourceTurnId ||
           existing.generation !== args.generation || existing.payloadHash !== args.payloadHash ||
-          !sameCanonical(existing.payload, payload) || !sameCanonical(existing.assignedIds, args.assignedIds) || !sameCanonical(existing.evidence, args.evidence)) {
+          !receiptMatchesOperation(existing, payload, args.assignedIds, args.evidence)) {
         throw new PageWriteError(409, 'stale_revision', 'Maintenance receipt does not match this operation set');
       }
+      if (!('result' in existing)) return { outcome: existing.outcome };
       const saved = existing.result as PageWriteResult;
       if (!saved || saved.resource?.kind !== 'page' || saved.resource.id !== args.pageId || !Array.isArray(saved.applied) ||
           !Array.isArray(saved.proposed) || !Array.isArray(saved.rejected)) {

@@ -18,8 +18,13 @@ import type { McpSlotRegistry } from '../src/services/mcpServer';
 import { michiTestHost } from './helpers/michiTestHost';
 import { michiKiroRestrictedAgent } from '../src/agents/kiro/kiroMetaAgent';
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const mcpRegistry = { create: () => ({ slotId: 'slot' }), dispose: async () => {}, get: () => undefined } as unknown as McpSlotRegistry;
+
+test('Pi describes the file and shell boundaries', () => {
+  assert.equal(staticRuntimeDescriptor('pi').harness.sandbox.notes,
+    'File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation.');
+});
 
 const created: AgentRuntime[] = [];
 after(async () => { await Promise.all(created.map((runtime) => runtime.shutdown())); });

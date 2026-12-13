@@ -15,8 +15,8 @@ import { chatOwner, runOwner } from './helpers/owners';
 
 const callbacks = (over: Partial<McpSlotCallbacks> = {}): McpSlotCallbacks => ({
   onSpawnBranches: async () => [],
-  onSaveArtifact: () => null,
-  onUpdateArtifact: () => null,
+  onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+  onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
   ...over,
 });
 

@@ -1,11 +1,12 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { PaneMessageList, isFreshMessage } from './PaneMessageList';
 import type { ChatAction, ChatNodeState } from '../../state/chatTypes';
 import { reduceNodes } from '../../state/chatReducers';
 import { DEFAULT_PREFS } from '../../state/prefs';
 import { FRESH_MS } from '../../motion/useFresh';
+import { announceRerun, rerunReplacement } from '../../state/branchAnchors';
 
 vi.mock('../MarkdownContent', () => ({
   default: ({ text }: { text: string }) => <span>{text}</span>,
@@ -23,7 +24,7 @@ const noop = () => {};
 function list(node: ChatNodeState, extra: Partial<React.ComponentProps<typeof PaneMessageList>> = {}) {
   return <PaneMessageList
     node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={node.status === 'streaming'}
-    onRetryTurn={noop} onEditUserMessage={noop}
+    onRetryTurn={noop}
     onContinueFollowUp={noop} onBranchFollowUp={noop} {...extra}
   />;
 }
@@ -117,6 +118,192 @@ describe('PaneMessageList message motion', () => {
     expect(entered(frame(container, 'u-steer'))).toBe(true);
   });
 
+  describe('a rerun (Retry, Edit-and-resend)', () => {
+    // The store's trim and resend, as one commit: the announcement first, then the rows.
+    const rerun = (node: ChatNodeState, fromIndex: number | undefined, text: string, assistantId = 'a-again', controller = new AbortController()) => {
+      const announced = rerunReplacement(node.nodeId, node.messages, fromIndex, `u-${assistantId}`, controller.signal)!;
+      const next = reduce(reduce(node, { type: 'retry-trim', nodeId: node.nodeId, fromIndex }),
+        { type: 'user-send', nodeId: node.nodeId, assistantId, userText: text });
+      return { announced, next };
+    };
+
+    it('keeps the user bubble’s row across a Retry, and fades the old reply out over the placeholder', async () => {
+      const { container, rerender } = render(list(hydrated));
+      const user = frame(container, 'u-old');
+      const bubble = user.firstElementChild;
+      const { announced, next } = rerun(hydrated, undefined, 'earlier question');
+      act(() => {
+        announceRerun(announced);
+        rerender(list(next));
+      });
+      // The same row, now the resend's message, with no entrance of its own.
+      expect(frame(container, 'u-a-again')).toBe(user);
+      expect(user.firstElementChild).toBe(bubble);
+      expect(entered(user)).toBe(false);
+      expect(frame(container, 'u-old')).toBeNull();
+      // The new reply's placeholder fades in; the old answer leaves over it, out of reach.
+      const reply = frame(container, 'a-again');
+      expect(entered(reply)).toBe(true);
+      const leaving = reply.querySelector('.terminal-message-leaving') as HTMLElement;
+      expect(leaving.textContent).toContain('earlier answer');
+      expect(leaving.getAttribute('aria-hidden')).toBe('true');
+      expect(leaving.hasAttribute('inert')).toBe(true);
+      expect(leaving.style.position).toBe('absolute');
+      expect(leaving.querySelector('[data-msg-id]')).toBeNull();
+      await waitFor(() => expect(reply.querySelector('.terminal-message-leaving')).toBeNull());
+      // The row keeps its key through the server's rename too.
+      rerender(list(reduce(next, { type: 'realign-assistant-id', nodeId: 'n1', fromId: 'a-again', toId: 'a-server' })));
+      expect(frame(container, 'u-a-server')).toBe(user);
+    });
+
+    it('under reduced motion the old reply leaves at once, and the bubble still keeps its row', () => {
+      const { container, rerender } = render(list(hydrated, { prefs: { ...DEFAULT_PREFS, reduceMotion: true } }));
+      const user = frame(container, 'u-old');
+      const { announced, next } = rerun(hydrated, undefined, 'earlier question');
+      act(() => {
+        announceRerun(announced);
+        rerender(list(next, { prefs: { ...DEFAULT_PREFS, reduceMotion: true } }));
+      });
+      expect(frame(container, 'u-a-again')).toBe(user);
+      expect(container.querySelector('.terminal-message-leaving')).toBeNull();
+    });
+
+    it('an edit-and-resend of an older message keeps its row and lets every later row leave', async () => {
+      const longer: ChatNodeState = {
+        ...hydrated,
+        messages: [...hydrated.messages,
+          { id: 'u-late', role: 'user', text: 'later question', toolCalls: [], createdAt: 3 },
+          { id: 'a-late', role: 'assistant', text: 'later answer', toolCalls: [], createdAt: 4 }],
+      };
+      const { container, rerender } = render(list(longer));
+      const user = frame(container, 'u-old');
+      const { announced, next } = rerun(longer, 0, 'earlier question, edited');
+      act(() => {
+        announceRerun(announced);
+        rerender(list(next));
+      });
+      expect(frame(container, 'u-a-again')).toBe(user);
+      expect(user.textContent).toContain('earlier question, edited');
+      const leaving = frame(container, 'a-again').querySelector('.terminal-message-leaving')!;
+      expect(leaving.textContent).toContain('earlier answer');
+      expect(leaving.textContent).toContain('later question');
+      expect(leaving.textContent).toContain('later answer');
+      await waitFor(() => expect(container.querySelector('.terminal-message-leaving')).toBeNull());
+    });
+
+    it('keeps the same DOM row through two retries and an id realignment', () => {
+      const { container, rerender } = render(list(hydrated));
+      const row = frame(container, 'u-old');
+      const first = rerun(hydrated, undefined, 'earlier question');
+      act(() => { announceRerun(first.announced); rerender(list(first.next)); });
+      const renamed = reduce(first.next, { type: 'realign-assistant-id', nodeId: 'n1', fromId: 'a-again', toId: 'a-server' });
+      rerender(list(renamed));
+      const second = rerun(renamed, undefined, 'earlier question', 'a-second');
+      act(() => { announceRerun(second.announced); rerender(list(second.next)); });
+      expect(frame(container, 'u-a-second')).toBe(row);
+    });
+
+    it('holds the edited row across a committed trim until its delayed resend lands', () => {
+      vi.useFakeTimers();
+      try {
+        const { container, rerender } = render(list(hydrated, { editingMessageId: 'u-old' }));
+        const user = frame(container, 'u-old');
+        const { announced, next } = rerun(hydrated, 0, '/late');
+        act(() => {
+          announceRerun(announced);
+          rerender(list(reduce(hydrated, { type: 'retry-trim', nodeId: 'n1', fromIndex: 0 })));
+        });
+        expect(frame(container, 'u-old')).toBe(user);
+        expect(user.querySelector('textarea')).toBeTruthy();
+        expect(user.hasAttribute('inert')).toBe(true);
+        act(() => { vi.advanceTimersByTime(FRESH_MS + 1); });
+        expect(frame(container, 'u-old')).toBe(user);
+        rerender(list(next));
+        expect(frame(container, 'u-a-again')).toBe(user);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('while a delayed resend waits, the turn above keeps its spacing and is not drawn as the tail', () => {
+      const longer: ChatNodeState = {
+        ...hydrated,
+        followUps: ['Ask about the next step'],
+        messages: [...hydrated.messages,
+          { id: 'u-late', role: 'user', text: 'later question', toolCalls: [], createdAt: 3 },
+          { id: 'a-late', role: 'assistant', text: 'later answer', toolCalls: [], createdAt: 4 }],
+      };
+      const prefs = { ...DEFAULT_PREFS, enableFollowUps: true };
+      const { container, rerender } = render(list(longer, { prefs }));
+      const above = frame(container, 'a-old');
+      const user = frame(container, 'u-late');
+      // The tail's meta line carries the follow-ups toggle; the answer above has none.
+      const toggleIn = (el: HTMLElement) => el.querySelector('button[aria-controls]');
+      expect(toggleIn(frame(container, 'a-late'))).not.toBeNull();
+      expect(toggleIn(above)).toBeNull();
+      expect(above.dataset.nextRole).toBe('user');
+      const { announced, next } = rerun(longer, undefined, 'later question');
+      act(() => {
+        announceRerun(announced);
+        rerender(list(reduce(longer, { type: 'retry-trim', nodeId: 'n1', fromIndex: undefined }), { prefs }));
+      });
+      // The held row is still there, and the answer above keeps the gap before it and stays a plain answer.
+      expect(frame(container, 'u-late')).toBe(user);
+      expect(frame(container, 'a-old')).toBe(above);
+      expect(above.dataset.nextRole).toBe('user');
+      expect(toggleIn(above)).toBeNull();
+      rerender(list(next, { prefs }));
+      expect(frame(container, 'u-a-again')).toBe(user);
+      expect(above.dataset.nextRole).toBe('user');
+    });
+
+    it('only the announced send can claim the row and an abandoned replacement releases it', () => {
+      const { container, rerender } = render(list(hydrated));
+      const user = frame(container, 'u-old');
+      const controller = new AbortController();
+      const { announced } = rerun(hydrated, 0, '/command', 'a-command', controller);
+      const trimmed = reduce(hydrated, { type: 'retry-trim', nodeId: 'n1', fromIndex: 0 });
+      act(() => { announceRerun(announced); rerender(list(trimmed)); });
+      const unrelated = reduce(trimmed, { type: 'user-send', nodeId: 'n1', assistantId: 'a-local', userText: 'next question' });
+      rerender(list(unrelated));
+      // It shows, as a row of its own, after the held one.
+      expect(frame(container, 'u-a-local')).not.toBeNull();
+      expect(frame(container, 'u-a-local')).not.toBe(user);
+      expect(user.compareDocumentPosition(frame(container, 'u-a-local')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(container.querySelector('.terminal-message-leaving')).toBeNull();
+      act(() => controller.abort());
+      expect(frame(container, 'u-old')).toBeNull();
+    });
+
+    it('the leaving reply keeps its error explanation and leaves out a hidden wake prompt', () => {
+      const failed: ChatNodeState = { ...hydrated, status: 'error', error: 'setup refused', messages: [
+        ...hydrated.messages,
+        { id: 'wake', role: 'user', text: 'hidden wake', toolCalls: [], agentRunWake: { kind: 'end', runIds: ['r'] } },
+        { id: 'failed', role: 'assistant', text: '', toolCalls: [] },
+      ] };
+      const { container, rerender } = render(list(failed));
+      const { announced, next } = rerun(failed, 0, 'edited');
+      expect(container.textContent).toContain('setup refused');
+      act(() => { announceRerun(announced); rerender(list(next)); });
+      const leaving = container.querySelector('.terminal-message-leaving');
+      expect(leaving?.textContent).toContain('setup refused');
+      expect(leaving?.textContent).not.toContain('hidden wake');
+    });
+
+    it('a transcript opened after the rerun shows the same rows, settled', () => {
+      const { next } = rerun(hydrated, undefined, 'earlier question');
+      const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + FRESH_MS);
+      try {
+        const { container } = render(list(next));
+        expect(Array.from(container.querySelectorAll('[data-msg-id]'), (el) => el.getAttribute('data-msg-id'))).toEqual(['u-a-again', 'a-again']);
+        expect(entered(frame(container, 'u-a-again'))).toBe(false);
+        expect(container.querySelector('.terminal-message-leaving')).toBeNull();
+      } finally {
+        later.mockRestore();
+      }
+    });
+  });
+
   describe('follow-ups', () => {
     const withFollowUps: ChatNodeState = { ...hydrated, followUps: ['Dig into the cache', 'Compare with v1'] };
     const followUpPrefs = { ...DEFAULT_PREFS, enableFollowUps: true };
@@ -138,14 +325,14 @@ describe('PaneMessageList message motion', () => {
       await waitFor(() => expect(section.isConnected).toBe(false));
     });
 
-    it('a loading section replaced mid-stream goes at once, not over the typing answer', () => {
+    it('a loading section keeps its boxes while the typing answer withholds the questions', () => {
       const loading: ChatNodeState = { ...hydrated, status: 'streaming', followUpsGenerating: true };
       const { rerender } = render(list(loading, { prefs: followUpPrefs }));
       expect(screen.getByRole('region', { name: 'Explore further' })).not.toBeNull();
       // The questions arrived; the answer is still typing, so none show yet.
       rerender(list({ ...loading, followUps: ['Dig into the cache'] }, { prefs: followUpPrefs }));
-      expect(screen.queryByRole('region', { name: 'Explore further' })).toBeNull();
-      expect(document.querySelector('.t-followups')).toBeNull();
+      expect(screen.getByRole('region', { name: 'Explore further' }).getAttribute('aria-busy')).toBe('true');
+      expect(screen.queryByText('Dig into the cache')).toBeNull();
     });
 
     it('goes at once when the loading ends with no follow-ups, or a turn starts without a new message', () => {
@@ -213,12 +400,11 @@ describe('PaneMessageList message motion', () => {
     expect(screen.getByRole('button', { name: 'Explore further' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('spins the follow-ups loader (motion-safe only)', () => {
+  it('announces loading without adding a status line above the skeleton', () => {
     render(list({ ...hydrated, status: 'streaming', followUpsGenerating: true }, {
       prefs: { ...DEFAULT_PREFS, enableFollowUps: true },
     }));
-    expect(screen.getByText('Preparing next steps…')).not.toBeNull();
-    const loader = document.querySelector('.t-followups-loading svg');
-    expect(loader?.getAttribute('class')).toContain('motion-safe:animate-spin');
+    expect(screen.getByText('Preparing next steps…').classList.contains('sr-only')).toBe(true);
+    expect(document.querySelector('.t-followup-skeleton')).not.toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { deleteWorkspace, saveNode } from '../src/services/dbRepository';
-import { createDatabase, createPage, deletePage, getDatabase, getMaintenanceDatabasePage, getPage, listPageTrash, listPages, listSpaces, purgePageDeletionGroup, purgeWorkspacePages, restorePageDeletionGroup, savePageContent, updatePageMetadata } from '../src/services/pages/repository';
+import { createDatabase, createPage, deletePage, getDatabase, getMaintenanceDatabasePage, getPage, listPageTrash, listPages, listSpaces, prunePageRevisionSnapshots, purgePageDeletionGroup, purgeWorkspacePages, restorePageDeletionGroup, savePageContent, updatePageMetadata } from '../src/services/pages/repository';
 
 let dir: string;
 let oldData: string | undefined;
@@ -59,6 +59,24 @@ test('creates nested template pages with revision snapshots, refs and owner-scop
   assert.equal(getPage(root.id, 'alice').title, 'Release');
   assert.throws(() => listPages('ws', 'bob'), /Workspace not found/);
   assert.equal(stale.id, root.id);
+});
+
+test('keeps creation snapshots and titles and sources for later revisions, including legacy rows', () => {
+  const page = createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: 'First', now: 10 });
+  const rows = () => getDb().prepare('SELECT snapshot,source FROM page_revisions WHERE page_id=? ORDER BY revision')
+    .all(page.id) as Array<{ snapshot: string; source: string }>;
+  const creation = rows()[0]!;
+  assert.deepEqual(JSON.parse(creation.snapshot).blocks, page.blocks);
+  updatePageMetadata(page.id, 'alice', { title: 'Second' }, { expectedRevision: 1 });
+  updatePageMetadata(page.id, 'alice', { title: 'Third' }, { expectedRevision: 2 });
+  const saved = rows();
+  assert.deepEqual(saved.slice(1).map(row => JSON.parse(row.snapshot)), [{ title: 'Second' }, { title: 'Third' }]);
+  getDb().prepare("UPDATE page_revisions SET snapshot=json_set(snapshot,'$.blocks',json('[{}]')) WHERE revision>1").run();
+  assert.deepEqual(prunePageRevisionSnapshots(100, 1), { changed: 1, more: true });
+  assert.deepEqual(prunePageRevisionSnapshots(100, 1), { changed: 1, more: false });
+  assert.deepEqual(prunePageRevisionSnapshots(100), { changed: 0, more: false });
+  assert.deepEqual(rows(), saved);
+  assert.deepEqual(rows()[0], creation);
 });
 
 test('page and maintenance row cursors resume at the next row and reject unsafe positions', () => {

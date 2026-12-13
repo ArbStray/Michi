@@ -1,3 +1,4 @@
+import { agentSpawnEnv } from "../agentSpawnEnv";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { killProcessTree, spawnAgentProcess } from "../processTree";
 import fs from "node:fs";
@@ -143,7 +144,7 @@ export class AntigravitySession implements AgentSession {
 
     const child = spawnAgentProcess(this.binaryPath, args, {
       cwd: this.cwd,
-      env: process.env,
+      env: agentSpawnEnv(),
     });
     this.activeChild = child;
     const stderr: string[] = [];

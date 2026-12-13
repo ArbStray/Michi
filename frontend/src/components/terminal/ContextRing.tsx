@@ -1,6 +1,9 @@
-import React, { useRef, useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useMemo, useCallback, useEffect, useLayoutEffect } from 'react';
+import { AnimatePresence, useIsPresent } from 'motion/react';
+import { GlyphSlot } from './agentBlockMotion';
 import { formatTokenCount } from 'michi-shared';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { composerGlyphDrawn } from './PaneComposerToolbarLeft';
 import { lastInputWasKeyboard, lastInputWasTouch } from '../../lib/inputModality';
 import { PopoverSurface } from '../ui/Popover';
 import { useAnchoredPosition } from '../ui/useAnchoredPosition';
@@ -21,9 +24,9 @@ export interface ContextRingProps {
 /** The ring stays out of the toolbar until more than half the window is used. */
 export const CONTEXT_RING_MIN_PERCENT = 50;
 
-/** Toolbar icon sizes (PaneComposerToolbarLeft): 16px on desktop, 18px on a phone. */
-const RING_DESKTOP = { size: 16, stroke: 1.75 };
-const RING_PHONE = { size: 18, stroke: 2 };
+/** The ring draws the toolbar glyphs' one size (composerGlyphDrawn). */
+const RING_DESKTOP = { size: composerGlyphDrawn(false), stroke: 1.75 };
+const RING_PHONE = { size: composerGlyphDrawn(true), stroke: 2 };
 
 /**
  * Color ramp: green → yellow → orange → red as context fills up.
@@ -56,10 +59,33 @@ export const ContextRing = React.memo(function ContextRing({
 }: ContextRingProps) {
   const rawPct = percentage ?? 0;
   const pct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
-  const visible = percentage != null && pct > CONTEXT_RING_MIN_PERCENT;
+  const phone = usePhoneLayout();
+  return <AnimatePresence initial={false}>
+    {pct > CONTEXT_RING_MIN_PERCENT && (
+      <VisibleRing key="context" pct={pct} phone={phone} usageSummary={usageSummary} />
+    )}
+  </AnimatePresence>;
+});
+
+function VisibleRing({ pct, phone, usageSummary }: {
+  pct: number; phone: boolean; usageSummary: ContextRingProps['usageSummary'];
+}) {
+  const present = useIsPresent();
   const anchorRef = useRef<HTMLDivElement>(null);
+  const [slotWidth, setSlotWidth] = useState(phone ? 40 : 30);
+  // The chip's CSS owns the hit target, including narrow windows with a fine pointer.
+  useLayoutEffect(() => {
+    const ring = anchorRef.current;
+    if (!ring) return;
+    const measure = () => { if (ring.offsetWidth) setSlotWidth(ring.offsetWidth); };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(ring);
+    return () => observer.disconnect();
+  }, []);
   const [hovered, setHovered] = useState(false);
-  const { size, stroke } = usePhoneLayout() ? RING_PHONE : RING_DESKTOP;
+  const { size, stroke } = phone ? RING_PHONE : RING_DESKTOP;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
 
@@ -89,19 +115,19 @@ export const ContextRing = React.memo(function ContextRing({
     return () => document.removeEventListener('pointerdown', closeOutside, true);
   }, [hovered]);
 
-  if (!visible) return null;
-
   const color = ringColor(pct);
   const summary = usageSummary;
   const centre = size / 2;
 
   return (
-    <>
+    <GlyphSlot size={slotWidth} gap={phone ? 0 : 4}>
       <div
         ref={anchorRef}
         className="t-toolbar-chip is-icon-only composer-context-ring"
         data-icononly="true"
-        tabIndex={0}
+        inert={!present}
+        aria-hidden={present ? undefined : true}
+        tabIndex={present ? 0 : -1}
         onMouseEnter={onEnter}
         onMouseLeave={onLeave}
         onClick={onTap}
@@ -144,10 +170,10 @@ export const ContextRing = React.memo(function ContextRing({
         </svg>
       </div>
 
-      {hovered && <ContextRingTooltip anchorRef={anchorRef} pct={pct} color={color} summary={summary} onDismiss={close} />}
-    </>
+      {present && hovered && <ContextRingTooltip anchorRef={anchorRef} pct={pct} color={color} summary={summary} onDismiss={close} />}
+    </GlyphSlot>
   );
-});
+}
 
 /* ------------------------------------------------------------------ */
 /*  Tooltip                                                           */

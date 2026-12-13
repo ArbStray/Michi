@@ -1,7 +1,6 @@
-import { artifactNameKey } from 'michi-shared';
 import { backendConnectionIdForNode } from '../config/backendConnections';
 import { remoteEntityIdentity, serverEntityId } from '../config/backendIdentity';
-import type { ChatNodeState, ArtifactEntry } from './chatTypes';
+import type { ChatNodeState } from './chatTypes';
 import { visibleMessageText } from './assistantBlocks';
 import { readNodeMentionTokens, replaceNodeMentionTokens } from '../lib/nodeMentionTokens';
 
@@ -9,30 +8,6 @@ export interface NodeMentionScope { workspaceId: string; backendConnectionId: st
 
 function nodeInScope(node: ChatNodeState, scope: NodeMentionScope): boolean {
     return node.projectId === scope.workspaceId && backendConnectionIdForNode(node.nodeId) === scope.backendConnectionId;
-}
-
-/**
- * Extract @mentions from text and resolve them against project artifacts.
- * Returns deduped ArtifactEntry[] (by id). Unresolved mentions are ignored.
- */
-export function resolveAtMentions(
-    text: string,
-    artifacts: ArtifactEntry[],
-): ArtifactEntry[] {
-    // Allow `.` so filenames like `report.md` are resolvable as `@report.md`.
-    const re = /(?:^|\s)@([\p{L}\p{N}_.-]+)/gu;
-    const seen = new Set<string>();
-    const result: ArtifactEntry[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
-        const name = artifactNameKey(m[1]);
-        const entry = artifacts.find(c => artifactNameKey(c.name) === name);
-        if (entry && !seen.has(entry.id)) {
-            seen.add(entry.id);
-            result.push(entry);
-        }
-    }
-    return result;
 }
 
 /**
@@ -47,7 +22,8 @@ export function resolveAtNodeMentions(
     const seen = new Set<string>();
     const result: ChatNodeState[] = [];
     for (const { nodeId, start } of readNodeMentionTokens(text)) {
-        if (start > 0 && !/\s/.test(text[start - 1])) continue;
+        // As the @ picker opens: anywhere but right after an ASCII letter, digit or `_`.
+        if (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) continue;
         const node = nodes[nodeId];
         if (node && (!scope || nodeInScope(node, scope)) && !seen.has(nodeId)) {
             seen.add(nodeId);

@@ -68,7 +68,7 @@
 .ask-approval-fact > svg { flex: none; color: var(--term-muted); }
 .ask-approval-fact b { font-weight: 600; color: var(--term-fg); }
 .ask-approval-fact[data-tone='warn'] { background: var(--term-waiting-f); color: var(--term-waiting-text); }
-.ask-approval-fact[data-tone='danger'] { background: color-mix(in srgb, var(--term-danger) 12%, var(--term-surface)); color: var(--term-danger-text); }
+.ask-approval-fact[data-tone='danger'] { background: color-mix(in srgb, var(--term-danger) 12%, transparent); color: var(--term-danger-text); }
 .ask-approval-fact[data-tone] > svg,
 .ask-approval-fact[data-tone] b { color: inherit; }
 .ask-approval-text {

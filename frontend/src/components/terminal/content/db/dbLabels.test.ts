@@ -24,7 +24,7 @@ describe('names in English', () => {
   });
 
   it("uses Michi's state names on All threads", () => {
-    expect(optionName(threads, tcol('state'), 'waiting')).toBe('Waiting on you');
+    expect(optionName(threads, tcol('state'), 'waiting')).toBe('Needs you');
     expect(optionName(threads, tcol('state'), 'done', 'agent')).toBe('Agent says done');
     expect(optionName(threads, tcol('project'), 'p1')).toBe('agent-desk');
     expect(groupName(threads, tcol('state'), null, '')).toBe('Empty');

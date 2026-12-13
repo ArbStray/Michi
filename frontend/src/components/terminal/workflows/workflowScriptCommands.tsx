@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo } from 'react';
-import type { WorkflowScriptSource } from 'michi-shared';
+import type { WorkflowScriptSource, WorkflowTemplateLastRunV1, WorkflowTemplateShapeV1 } from 'michi-shared';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import type { WorkflowSaveTarget } from './WorkflowSaveRow';
 
@@ -67,7 +67,14 @@ export interface WorkflowLibraryEntry {
   trustId?: string;
   /** Of the file as listed. */
   sha256?: string;
-  lastRunAt?: number;
+  /** When an agent should pick it (meta.whenToUse). */
+  whenToUse?: string;
+  /** Relative to its source directory: `<name>.js`. */
+  relPath?: string;
+  /** Its steps and roles as meta writes them; absent when meta is not a plain literal. */
+  shape?: WorkflowTemplateShapeV1;
+  /** Its latest ended run in this workspace. */
+  lastRun?: WorkflowTemplateLastRunV1;
 }
 
 /**

@@ -1,4 +1,4 @@
-import React from 'react';
+import { useId, type CSSProperties } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
 import { Button } from '../ui/controls';
@@ -13,28 +13,32 @@ interface PermissionBannerProps {
   copy?: PermissionCopy;
   onRespond: (optionId: string) => void;
   readOnly?: boolean;
+  /** The pane's reading column (TPane's innerWrap): the bar's content lines up with the transcript above it. */
+  contentStyle?: CSSProperties;
 }
 
-export default function PermissionBanner({ permission, copy, onRespond, readOnly = false }: PermissionBannerProps) {
+export default function PermissionBanner({ permission, copy, onRespond, readOnly = false, contentStyle }: PermissionBannerProps) {
   const headline = copy?.headline ?? permission.title;
   const detail = copy ? copy.detail : permission.detail;
   const { reject: rejectOptions, allow: allowOptions } = permissionChoices(permission.options);
   const hasTrustChoices = allowOptions.some((o) => o.kind === 'allow_session');
+  const hasAlwaysChoices = allowOptions.some((o) => o.kind === 'allow_always');
+  const scopeId = useId();
+  const scopeStyle = { color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' };
 
   return (
     <div
       role="group"
       aria-label="Permission request"
       style={{
+        // The fill runs the pane's width; the content keeps the transcript's gutter and column.
         borderTop: '1px solid var(--term-line)',
-        padding: '12px 14px',
+        padding: '12px var(--pane-gutter)',
         background: 'var(--term-alt)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
         flexShrink: 0,
       }}
     >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, ...contentStyle }}>
       <div
         role="status"
         aria-live="polite"
@@ -76,7 +80,13 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
           {detail}
         </pre>
       )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+      {hasAlwaysChoices && <div id={`${scopeId}-always`} style={scopeStyle}>
+        Always allow covers this tool in this chat only.
+      </div>}
+      {hasTrustChoices && <div id={`${scopeId}-trust`} style={scopeStyle}>
+        Trust covers all tools until this session is recreated or its permissions change.
+      </div>}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
         {readOnly ? (
           <div
             style={{
@@ -110,6 +120,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
                 variant="secondary"
                 className="t-permission-choice"
                 disabled={o.disabled}
+                aria-describedby={o.kind === 'allow_always' ? `${scopeId}-always` : o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
                 title={o.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
                 onClick={() => onRespond(o.optionId)}
               >
@@ -121,9 +132,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
         </>
         )}
       </div>
-      {hasTrustChoices && <div style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' }}>
-        Trust applies only to this conversation. Session trust ends when the runtime session is recreated. Select Ask to clear trust.
-      </div>}
+      </div>
     </div>
   );
 }

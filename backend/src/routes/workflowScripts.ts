@@ -3,6 +3,7 @@ import {
   WORKFLOW_SCRIPT_SOURCES,
   type WorkflowRunDtoV1,
   type WorkflowScriptSource,
+  type WorkflowTemplateLastRunV1,
   type WorkflowTemplateSummaryV1,
   type WorkflowTemplateV1,
 } from 'michi-shared';
@@ -10,6 +11,7 @@ import { requestAgentOwnerOrNull, workspaceOwnerMatches } from '../services/agen
 import { getWorkspace } from '../services/dbRepository';
 import { log } from '../services/logger';
 import {
+  builtinHasPlaceholderRoles,
   listWorkflowTemplates,
   readWorkflowTemplate,
   saveWorkflowTemplate,
@@ -17,6 +19,8 @@ import {
   type WorkflowLibraryRoots,
   type WorkflowTemplateFile,
 } from '../services/workflows/library';
+import { listTemplateLastRuns } from '../services/workflows/lastRuns';
+import { readMetaShape } from '../services/workflows/scriptMeta';
 import {
   isWorkflowTrusted,
   listWorkflowTrust,
@@ -103,14 +107,20 @@ function sourceOf(value: unknown): WorkflowScriptSource {
   return value as WorkflowScriptSource;
 }
 
-function summary(template: WorkflowTemplateFile, trust: readonly WorkflowTrustRecord[]): WorkflowTemplateSummaryV1 {
+function summary(template: WorkflowTemplateFile, trust: readonly WorkflowTrustRecord[], lastRun?: WorkflowTemplateLastRunV1): WorkflowTemplateSummaryV1 {
   const row = trustFor(trust, template);
+  const shape = readMetaShape(template.script);
+  if (shape && template.source === 'builtin' && builtinHasPlaceholderRoles(template.name)) {
+    for (const role of Object.values(shape.roles)) delete role.runtime;
+  }
   return {
     name: template.name,
     source: template.source,
     relPath: template.relPath,
     sha256: template.sha256,
     bytes: template.bytes,
+    ...(shape ? { shape } : {}),
+    ...(lastRun ? { lastRun } : {}),
     ...(template.description !== undefined ? { description: template.description } : {}),
     ...(template.whenToUse !== undefined ? { whenToUse: template.whenToUse } : {}),
     trusted: isWorkflowTrusted(trust, template),
@@ -148,7 +158,9 @@ export function setupWorkflowScriptRoutes(deps: WorkflowScriptRouteDeps): expres
     const owner = ownerOf(req);
     const { roots, workspaceId } = libraryFor(owner, req.query.workspaceId);
     const trust = listWorkflowTrust(owner, workspaceId);
-    res.json({ templates: listWorkflowTemplates(roots).map((template) => summary(template, trust)) });
+    const lastRuns = listTemplateLastRuns(owner, workspaceId);
+    res.json({ templates: listWorkflowTemplates(roots).map((template) =>
+      summary(template, trust, lastRuns.get(`${template.source}:${template.name}`))) });
   }));
 
   router.get('/workflows/:source/:name', route((req, res) => {

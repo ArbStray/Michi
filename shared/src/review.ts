@@ -8,8 +8,6 @@
  * reaches a model.
  */
 
-export type ReviewSourceKind = 'cr' | 'worktree' | 'commit' | 'branch' | 'turn';
-
 /** Which revisions a CR view compares; `from: 'base'` is the change's base. */
 export interface CrRevisionPair {
   from: number | 'base';
@@ -21,6 +19,7 @@ export type ReviewSourceRef =
   | { kind: 'worktree'; workspaceId: string; against: 'HEAD' | 'staged' | 'upstream' }
   | { kind: 'commit'; workspaceId: string; sha: string }
   | { kind: 'branch'; workspaceId: string; base: string; head: string }
+  /** `turnId`: the turn's assistant message id, as the chat holds it (ChatMessage.id), not turns.turn_id. */
   | { kind: 'turn'; workspaceId: string; nodeId: string; turnId: string };
 
 const CR_ID = /^CR-\d{1,12}$/;
@@ -157,6 +156,11 @@ export interface ReviewSource {
   cr?: CrMeta;
   /** Set when some data couldn't be fetched; names what is missing. */
   partial?: { missing: string[] };
+  /**
+   * A turn read from its record of what it changed (backend services/review/turnChanges.ts). `kept`: the
+   * diffs are there; `cleared` (after 30 days) and `too_large` (over 1 MiB) list the files without them.
+   */
+  turnRecord?: { diffs: 'kept' | 'cleared' | 'too_large' };
 }
 
 /* ── Drafts: every action on a card waits here until one Send ── */

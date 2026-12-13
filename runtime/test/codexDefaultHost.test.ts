@@ -98,7 +98,7 @@ function slotProvider(created: McpSlotCallbacks[]): McpSlotProvider {
   } as unknown as McpSlotProvider;
 }
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 /** A Codex runtime on the fake app-server, without Michi's host or host text unless given. */
 function codexRuntime(t: TestContext, options: { host?: RuntimeHost; hostText?: CodexHostText; userServers?: string[]; cwd?: string } = {}) {

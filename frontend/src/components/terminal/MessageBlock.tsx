@@ -1,5 +1,5 @@
 import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, formatTokenCount, isCheckinNodeId, openingFence, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, animate, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { DUR, EASE } from '../../motion/tokens';
 import { AssistantBlock, ChatMessage, ToolCallState, SubagentInfo, UserInputRequest } from '../../state/chatTypes';
@@ -17,6 +17,8 @@ import { visibleGroupTools } from './subagents/subagentPresentation';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
 import { TurnReceipts } from './TurnReceipts';
+import { FoldLine } from './FoldLine';
+import { useClipped } from './ContextItem';
 import { MultiModelReceipt } from './multiModel/MultiModelReceipt';
 import { WorkflowScriptReceipt } from './workflows/WorkflowScriptReceipt';
 import { DelegationPolicyReceipt } from './delegation/DelegationPolicyReceipt';
@@ -24,9 +26,10 @@ import { MessageWorkflowRuns } from './workflows/MessageWorkflowRuns';
 import type { WorkflowPlacement } from '../../state/workflowDomain';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
 import type { TerminalDensity } from '../../state/prefs';
-import { Reveal, RevealOnShow, revealOpened } from './agentBlockMotion';
+import { GlyphSwap, LabelSwap, Reveal, RevealOnShow, revealOpened } from './agentBlockMotion';
+import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { useFindReveal, type FindProbe } from './findFolds';
-import type { PlanEntry } from '../../services/api';
+import type { PlanEntry, RuntimeHealthResult } from '../../services/api';
 import MarkdownContent from '../MarkdownContent';
 import { MarkdownTableLiveContext } from '../MarkdownFeatureTable';
 import { michiOneLine } from './content/michiPlainText';
@@ -48,6 +51,7 @@ import {
 import { answerVisibleText, assistantRawHead, hasAssistantBlocks, visibleMessageText } from '../../state/assistantBlocks';
 import type { ChildAnchor } from '../../state/branchAnchors';
 import { replyQuoteKey, replyQuotesEqual, type ReplyQuote } from '../../state/replyQuotes';
+import { quoteOriginEqual, type QuoteOrigin } from '../../state/quoteOrigins';
 import { ANCHOR_GROW_FROM, ANCHOR_GROW_STYLE, ANCHOR_GROW_TO, BranchAnchorRow } from './BranchAnchorRow';
 import { isFresh } from '../../motion/useFresh';
 import { BranchQuoteMarks } from './BranchQuoteMarks';
@@ -58,6 +62,11 @@ import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer } from './paneFocus';
+import { ActionMenu } from '../ui/ActionMenu';
+import { ErrorDetails } from '../ui/ErrorDetails';
+import { Button } from '../ui/controls';
+import './ErrorTail.css';
+import { HoverTip } from '../ui/Popover';
 import UserInputBanner, { ResolvedUserInput } from './UserInputBanner';
 import { useChatActions, useOptionalNodesSelector } from '../../state/chatStore';
 import { askAnsweredInChat } from './askAnsweredInChat';
@@ -65,7 +74,7 @@ import { useIsCompanionNodeId } from '../../state/companion/companionStore';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useCompanionName } from '../../state/companion/companionName';
 import { CompanionGlyph } from './companion/CompanionGlyph';
-import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CopyIcon, EditIcon, ForkIcon, LockIcon, PlayIcon, RetryIcon, SettingsIcon, SubagentIcon } from './icons';
+import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, EditIcon, ForkIcon, LockIcon, PlayIcon, RetryIcon, SubagentIcon, TurningChevronRightIcon } from './icons';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { formatMessageTime } from '../../lib/messageTime';
 import { CONTENT_LANG_HEAD, contentLang } from '../../lib/contentLang';
@@ -78,6 +87,10 @@ import { MarkdownLinkRendererContext } from '../markdownLinkRenderer';
 import { TURN_TAINT_LINE, type TurnTaintNote } from '../../state/companion/turnTaintNote';
 
 const StreamingMarkdownContent = React.lazy(() => import('./StreamingMarkdownContent'));
+
+// The footers of an open edit and a Retry confirmation (user messages).
+const REPLACES_HINT = 'Replaces this message and everything after it';
+const TURN_RUNNING_HINT = 'Wait for the current reply to finish';
 
 /**
  * Context providing the current node's pendingUserInput so that inline
@@ -210,6 +223,7 @@ function MessageActions({
   time,
   copyText,
   onRetry,
+  retryRef,
   onEdit,
   editRef,
   onBranch,
@@ -228,6 +242,7 @@ function MessageActions({
   /** The words Copy puts on the clipboard, read at the press. */
   copyText: () => string;
   onRetry?: () => void;
+  retryRef?: React.Ref<HTMLButtonElement>;
   onEdit?: () => void;
   /** The Edit button, which takes focus back when its inline edit closes. */
   editRef?: React.Ref<HTMLButtonElement>;
@@ -247,51 +262,56 @@ function MessageActions({
       style={answer ? undefined : { display: 'flex', alignItems: 'center', marginTop: 4, paddingLeft: 0 }}
     >
       <div className="t-msg-actions" style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); void copy(copyText()); }}
-          className="t-icon-btn t-rest-ink"
-          data-message-action="copy"
-          title="Copy message"
-          aria-label={`Copy message: “${excerpt}”`}
-        >
-          {copyResult === 'copied' ? <CheckIcon /> : <CopyIcon />}
-        </button>
+        <HoverTip label="Copy message">
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); void copy(copyText()); }}
+            className="t-icon-btn t-rest-ink"
+            data-message-action="copy"
+            aria-label={`Copy message: “${excerpt}”`}
+          >
+            <CopyFeedbackGlyph copied={copyResult === 'copied'} />
+          </button>
+        </HoverTip>
         {/* Only while there is a result: a transcript would otherwise hold a live region per message. */}
         {copyStatus && <span className="sr-only" role="status">{copyStatus}</span>}
         {onRetry && (
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onRetry(); }}
-            className="t-icon-btn t-rest-ink"
-            title="Retry this turn"
-            aria-label={`Retry this turn: “${excerpt}”`}
-          >
-            <RetryIcon />
-          </button>
+          <HoverTip label="Retry this turn">
+            <button
+              ref={retryRef}
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onRetry(); }}
+              className="t-icon-btn t-rest-ink"
+              aria-label={`Retry this turn: “${excerpt}”`}
+            >
+              <RetryIcon />
+            </button>
+          </HoverTip>
         )}
         {onEdit && (
-          <button
-            ref={editRef}
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onEdit(); }}
-            className="t-icon-btn t-rest-ink"
-            title="Edit and resend"
-            aria-label={`Edit and resend: “${excerpt}”`}
-          >
-            <EditIcon />
-          </button>
+          <HoverTip label="Edit and resend">
+            <button
+              ref={editRef}
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onEdit(); }}
+              className="t-icon-btn t-rest-ink"
+              aria-label={`Edit and resend: “${excerpt}”`}
+            >
+              <EditIcon />
+            </button>
+          </HoverTip>
         )}
         {onBranch && (
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); onBranch(); }}
-            className="t-icon-btn t-rest-ink"
-            title="Branch from here"
-            aria-label={`Branch from here: “${excerpt}”`}
-          >
-            <BranchIcon />
-          </button>
+          <HoverTip label="Branch from here">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onBranch(); }}
+              className="t-icon-btn t-rest-ink"
+              aria-label={`Branch from here: “${excerpt}”`}
+            >
+              <BranchIcon />
+            </button>
+          </HoverTip>
         )}
         {answer ? (
           (time || usageText) && (
@@ -330,21 +350,22 @@ function MessageActions({
   );
 }
 
+/** The plan on the agent lines' grid: each mark in the 16px icon column, hung where a line's icon hangs, and its words where a line's words start (AgentLineBlocks.css). */
 function TermPlanBlock({ entries }: { entries: PlanEntry[] }) {
   if (entries.length === 0) return null;
   return (
-    <div style={{ borderLeft: '2px solid var(--term-muted)', paddingLeft: 8, marginBottom: 8, fontSize: 'var(--fs-sm)' }}>
-      <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', letterSpacing: 'var(--ls-caps-wide)', marginBottom: 4, fontFamily: 'var(--ui-font)' }}>
-        PLAN
+    <div className="t-plan">
+      <div className="t-plan__body">
+        <div className="t-plan__kicker">PLAN</div>
+        {entries.map((e, i) => (
+          <div key={i} className="t-plan-entry" data-status={e.status}>
+            <GlyphSwap glyph={e.status} justify="center" style={{ height: 18 }}>
+              {e.status === 'completed' ? <CheckIcon size="sm" /> : e.status === 'in_progress' ? '›' : '·'}
+            </GlyphSwap>
+            <span>{e.content}</span>
+          </div>
+        ))}
       </div>
-      {entries.map((e, i) => (
-        <div key={i} style={{ display: 'flex', gap: 6, lineHeight: 1.5, color: e.status === 'completed' ? 'var(--term-muted)' : 'var(--term-fg)' }}>
-          <span style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-xs)', flexShrink: 0 }}>
-            {e.status === 'completed' ? <CheckIcon size="sm" style={{ verticalAlign: 'text-bottom' }} /> : e.status === 'in_progress' ? '›' : '·'}
-          </span>
-          <span style={{ textDecoration: e.status === 'completed' ? 'line-through' : 'none' }}>{e.content}</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -357,6 +378,7 @@ function TermPlanBlock({ entries }: { entries: PlanEntry[] }) {
 interface MessageMotionScope {
   /** True once the message has committed; blocks mounting later are new. */
   mounted: { current: boolean };
+  drawnImages: Set<string>;
 }
 
 const MessageMotionContext = createContext<MessageMotionScope | null>(null);
@@ -474,7 +496,7 @@ export function TermThoughtBlock({
 
   const thoughtProse = (chunk: string, chunkStreaming: boolean | undefined, key?: string) => {
     if (runtimeId === 'codex') return <CodexStepList key={key} text={chunk} streaming={chunkStreaming} />;
-    const prose = { text: chunk, size: 'xs', style: thoughtProseVars, className: '[&_a]:underline' } as const;
+    const prose = { text: chunk, size: 'xs', className: '[&_a]:underline' } as const;
     const settled = <MarkdownContent key={key} {...prose} />;
     if (!chunkStreaming || !streamingMarkdownBlocksEnabled()) return settled;
     // The streaming segment re-parses at the answer's cadence (MO-18), not on
@@ -536,6 +558,7 @@ function PendingDots({ ref }: { ref?: React.Ref<HTMLDivElement> }) {
       exit={{ opacity: 0, transition: { duration: DUR.dismiss } }}
       // Leaving dots are no longer a status.
       aria-hidden={present ? undefined : true}
+      inert={!present}
     >
       <ThinkingIndicator />
     </motion.div>
@@ -716,25 +739,6 @@ export function userTextToMarkdown(text: string): string {
     .join('\n');
 }
 
-const proseVars: React.CSSProperties = {
-  '--tw-prose-body': 'var(--term-fg)',
-  '--tw-prose-headings': 'var(--term-fg)',
-  '--tw-prose-bold': 'var(--term-fg)',
-  '--tw-prose-code': 'var(--term-fg)',
-  '--tw-prose-quotes': 'var(--term-mid)',
-  '--tw-prose-links': 'var(--term-accent-text)',
-  '--tw-prose-counters': 'var(--term-mid)',
-  '--tw-prose-bullets': 'var(--term-mid)',
-} as React.CSSProperties;
-
-const thoughtProseVars: React.CSSProperties = {
-  '--tw-prose-body': 'inherit',
-  '--tw-prose-headings': 'inherit',
-  '--tw-prose-bold': 'inherit',
-  '--tw-prose-code': 'inherit',
-  '--tw-prose-links': 'var(--term-accent-text)',
-} as React.CSSProperties;
-
 /** A user message shows its text as written, `<tags>` included; its CR, task and ticket links are smart links. */
 const USER_FEATURES: import('../MarkdownContent').MarkdownFeatureProfile = {
   literalHtml: true,
@@ -781,7 +785,6 @@ function renderSegments(
                 text={seg.text}
                 size="sm"
                 className={isDark ? 'prose-invert' : ''}
-                style={proseVars}
                 revealTailChars={seg.revealTailChars}
                 features={ANSWER_FEATURES}
               />
@@ -791,7 +794,6 @@ function renderSegments(
               text={seg.text}
               size="sm"
               className={isDark ? 'prose-invert' : ''}
-              style={proseVars}
               revealTailChars={seg.revealTailChars}
               features={ANSWER_FEATURES}
             />
@@ -804,7 +806,6 @@ function renderSegments(
           text={seg.text}
           size="sm"
           className={isDark ? 'prose-invert' : ''}
-          style={proseVars}
           revealTailChars={seg.revealTailChars}
           features={ANSWER_FEATURES}
         />
@@ -863,15 +864,16 @@ function AnswerRunViewInner({
   const toolsById = useMemo(() => toolMap(tools), [tools]);
   const { segments, isSmoothing } = useAnswerRunStream(blocks, toolsById, incomingCarry, runtimeId);
   const streaming = blocks.some((b) => b.kind === 'answer' && b.streaming);
+  const turnLive = useContext(MarkdownTableLiveContext);
   // Update follow-up visibility before paint, including a short answer whose
   // final text and metadata arrive together while the parent still sees false.
   useLayoutEffect(() => {
     onSmoothingChange?.(isSmoothing);
   }, [isSmoothing, onSmoothingChange]);
   return (
-    <>
+    <MarkdownTableLiveContext.Provider value={turnLive || streaming || isSmoothing}>
       {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail })}
-    </>
+    </MarkdownTableLiveContext.Provider>
   );
 }
 
@@ -894,10 +896,6 @@ const AnswerRunView = React.memo(AnswerRunViewInner, (prev, next) =>
 type RenderCluster =
   | { kind: 'agent'; id: string; runs: AssistantRun[] }
   | { kind: 'run'; run: AssistantRun };
-
-function isToolOnlyAnswerRun(run: AssistantRun): boolean {
-  return run.kind === 'answer' && run.blocks.length > 0 && run.blocks.every((b) => b.kind === 'tool');
-}
 
 const isAgentRun = (run: AssistantRun) => run.kind === 'thinking' || isClusterableAnswerRun(run);
 
@@ -1084,9 +1082,9 @@ function LegacyAssistantBody({
     onSmoothingChange?.(isSmoothing);
   }, [isSmoothing, onSmoothingChange]);
   return (
-    <>
+    <MarkdownTableLiveContext.Provider value={!!m.streaming || isSmoothing}>
       {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing })}
-    </>
+    </MarkdownTableLiveContext.Provider>
   );
 }
 
@@ -1151,7 +1149,7 @@ function BlockAssistantBody({ turnActive, turnDurationMs, steers: replySteers, m
   return (
     <>
       {segments.flatMap((segment, k) => {
-        const shown = segment.blocks.length > 0 || (k === last && !!m.streaming);
+        const shown = segment.blocks.length > 0 || k === last;
         // Each stretch after the first is keyed by the steered message above it, which never moves.
         const key = k === 0 ? 'head' : `after:${segments[k - 1].steerId}`;
         return [
@@ -1226,6 +1224,7 @@ function BlockAssistantRuns({
   hidePendingIndicator,
   drawnBlockSets,
 }: BlockAssistantRunsProps) {
+  const motionScope = useContext(MessageMotionContext);
   const runs = useMemo(() => splitAssistantRuns(m.blocks), [m.blocks]);
   const byId = useMemo(() => toolMap(m.toolCalls), [m.toolCalls]);
   const clusters = useMemo(
@@ -1259,7 +1258,7 @@ function BlockAssistantRuns({
   }, [onSmoothingChange, tailAnswerRunId]);
   return (
     <>
-      {m.streaming && <PendingIndicatorSlot show={blocksShowNothing(m.blocks ?? []) && !hidePendingIndicator} />}
+      <PendingIndicatorSlot show={!!m.streaming && !hidePendingIndicator && blocksShowNothing(m.blocks ?? [])} />
       {clusters.map((cluster, clusterIndex) => {
         const following = clusters[clusterIndex + 1];
         const nextBlock = following
@@ -1323,7 +1322,7 @@ function BlockAssistantRuns({
         const run = cluster.run;
         const tools = relevantTools(run.blocks, byId);
         if (run.kind === 'image') {
-          return <ImageBlockView key={run.id} blocks={run.blocks} />;
+          return <ImageBlockView key={run.id} blocks={run.blocks} live={!!m.streaming} drawn={motionScope?.drawnImages} />;
         }
         if (run.kind === 'blocks') {
           return <ChatBlocksView key={run.id} blocks={run.blocks} messageId={m.id} live={!!m.streaming} drawn={drawnBlockSets} />;
@@ -1385,6 +1384,7 @@ function useToggleHeightTween(
   onShut: () => void,
   /** Set when find opened it: it opens at once and scrolls nothing (find scrolls to its match). */
   quietRef?: React.RefObject<boolean>,
+  onOpened?: () => void,
 ): () => boolean {
   const reduceMotion = useReducedMotionConfig() ?? false;
   /** The height a toggle starts from, measured on the click. */
@@ -1433,7 +1433,10 @@ function useToggleHeightTween(
       el.style.overflow = '';
       if (!expanded) onShut();
       // At the end of the transcript there was no room to scroll into until now.
-      else revealOpened(el, smooth);
+      else {
+        onOpened?.();
+        revealOpened(el, smooth);
+      }
     };
     heightMotionRef.current = animate(start, to, {
       duration: expanded ? DUR.expand : DUR.collapse,
@@ -1473,11 +1476,13 @@ function CollapsibleUserText({
   // off until the height has come down to it.
   const [clamping, setClamping] = useState(true);
   const openedByFindRef = useRef(false);
-  const measure = useToggleHeightTween(contentRef, expanded, () => clampHeight, () => setClamping(true), openedByFindRef);
+  const [opening, setOpening] = useState(false);
+  const measure = useToggleHeightTween(contentRef, expanded, () => clampHeight, () => setClamping(true), openedByFindRef, () => setOpening(false));
 
   const toggle = () => {
     const tweens = measure();
     const next = !expanded;
+    setOpening(next && tweens);
     setExpanded(next);
     if (next || !tweens) setClamping(!next);
   };
@@ -1527,10 +1532,7 @@ function CollapsibleUserText({
         id={contentId}
         style={{
           position: 'relative',
-          // The fade lasts as long as the message is collapsed, the clamp only
-          // while the height has come down to it (the disclosure tweens one
-          // and not the other).
-          ...(collapsed ? { maskImage: COLLAPSE_FADE, WebkitMaskImage: COLLAPSE_FADE } : null),
+          ...(collapsed || opening ? { maskImage: COLLAPSE_FADE, WebkitMaskImage: COLLAPSE_FADE } : null),
           ...(collapsed && clamping && clampHeight != null
             ? { maxHeight: clampHeight, overflow: 'hidden' }
             : null),
@@ -1550,7 +1552,7 @@ function CollapsibleUserText({
           aria-controls={contentId}
           style={USER_TEXT_TOGGLE_STYLE}
         >
-          {expanded ? 'Show less' : 'Show more'}
+          <LabelSwap k={expanded ? 'less' : 'more'}>{expanded ? 'Show less' : 'Show more'}</LabelSwap>
         </button>
       )}
     </div>
@@ -1595,48 +1597,140 @@ function ReviewPromptText({ text, head, renderText }: {
   );
 }
 
+/** A run opens with the first three lines of its prompt above the answer. */
+function ScheduledPrompt({ text, lang, children }: { text: string; lang?: string; children: React.ReactNode }) {
+  const [view, setView] = useState<'preview' | 'full' | 'hidden'>('preview');
+  const [closing, setClosing] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const bodyId = useId();
+  const preview = view === 'preview' && !closing;
+  const clipped = useClipped(!preview, text, body);
+  const open = view === 'full' || (preview && !clipped);
+  const quiet = useRef(false);
+  const openedByClick = useRef(false);
+  const measure = useToggleHeightTween(body, view === 'full',
+    () => body.current ? 3 * parseFloat(getComputedStyle(body.current).lineHeight) : null,
+    () => setClosing(false), quiet);
+
+  const revealMatch = (rect: DOMRect) => {
+    if (!body.current || rect.bottom <= body.current.getBoundingClientRect().bottom + 1) return false;
+    quiet.current = true;
+    setView('full');
+  };
+  useFindReveal(body, preview && clipped, range => revealMatch(range.getBoundingClientRect()));
+
+  const toggle = () => {
+    if (view === 'hidden' || !clipped) {
+      openedByClick.current = view === 'hidden';
+      setView(view === 'hidden' ? 'preview' : 'hidden');
+    } else {
+      const tween = measure();
+      setClosing(view === 'full' && tween);
+      setView(view === 'full' ? 'preview' : 'full');
+    }
+  };
+  return (
+    <div className="mm-plan-result">
+      <FoldLine className="mm-plan-result__line" lead={<span className="ic"><ClockIcon /></span>}
+        open={open} onToggle={toggle} controls={view === 'hidden' ? undefined : bodyId}>
+        Scheduled prompt
+      </FoldLine>
+      <Reveal show={view !== 'hidden'} scrollOnOpen={openedByClick}
+        find={{ probe: query => query.text(text), reveal: () => { quiet.current = true; setView('full'); } }}>
+        <div ref={body} id={bodyId} lang={lang} className="terminal-message terminal-message-system mm-plan-result__body"
+          style={{ wordBreak: 'break-word', color: 'var(--term-fg)' }}
+          data-prompt-preview={preview || undefined}
+          onFocusCapture={event => { if (preview && clipped) revealMatch(event.target.getBoundingClientRect()); }}>
+          {children}
+        </div>
+      </Reveal>
+    </div>
+  );
+}
+
+export interface RetryModelOption {
+  id: string;
+  label: string;
+}
+
+/** Another way to recover, offered in the ▾ beside the failure line's own action. */
+interface RecoveryChoice {
+  id: string;
+  label: string;
+  onSelect: () => void;
+}
+
+/** The failure line's own action: the one thing to do next. */
+interface RecoveryAction {
+  testId: string;
+  label: React.ReactNode;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}
+
 /**
- * Terminal error tail below a failed assistant turn. Variants keyed by
- * `errorKind` distinguish unknown outcomes from ordinary execution failures:
- *   - restart interruption: one line and one action, Resume, which carries the
- *     turn on from its kept partial output. Typing a message works as well.
- *   - unknown outcome: check the existing turn; an explicit rerun preserves output.
- *   - connection: the backend already auto-retried once and still failed →
- *     friendly banner + Retry + Test Connection (force-respawn probe).
- *   - auth: SSO/login expired → prompt to re-authenticate (e.g. kiro login).
- *     Retry alone won't help, so no Test Connection button.
- *   - generic / undefined: the original compact "failed · ↻ retry" row, raw
- *     message preserved.
+ * The line below a failed assistant turn: what failed, where, and one action
+ * (UX-CT-03). The words and their × are the only red (ST-16); the action is
+ * the shared Button, the other ways to recover open from the ▾ joined to it,
+ * and the note and the raw text fold under Details. Nothing else on screen
+ * repeats the action: the answer's meta line has no Retry on a failed turn
+ * and the composer's plate stays Send. By `errorKind`:
+ *   - interrupted (a restart, expired credentials): Resume carries the turn
+ *     on from its kept partial output. Typing a message works as well.
+ *   - unknown outcome: Check original turn; Run again, in the ▾, asks first
+ *     and keeps the output.
+ *   - connection, sign-in: Retry, with Test connection in the ▾ (a
+ *     force-respawn probe).
+ *   - overloaded: Retry, with the other models to retry on in the ▾.
+ *   - refused (403): no action; a retry would be refused again.
+ *   - anything else: Turn failed, with the message itself in view.
  */
 function ErrorTail({
   errorMessage,
   errorKind,
   errorRecovery,
   onRetry,
+  retryModels,
+  onRetryOnModel,
   onRunAgain,
   onTestConnection,
   planStep,
+  runtimeId,
+  workspaceId,
 }: {
   errorMessage?: string;
   errorKind?: string;
   errorRecovery?: 'checking' | 'unavailable';
   onRetry?: () => void;
+  retryModels?: readonly RetryModelOption[];
+  onRetryOnModel?: (modelId: string) => void;
   onRunAgain?: () => void;
-  onTestConnection?: () => Promise<{ ok: boolean; detail?: string }>;
+  onTestConnection?: () => Promise<RuntimeHealthResult>;
   /** The turn was a multi-model plan step: its run retries it, or the plan is where to go. */
   planStep?: MultiModelBranchControls;
+  runtimeId?: string | null;
+  workspaceId?: string;
 }) {
-  const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
+  const runtime = useRuntimeLabel(workspaceId, runtimeId ?? undefined) ?? 'Agent';
+  const [testState, setTestState] = useState<'idle' | 'testing' | 'ok' | 'fail' | 'unsupported' | 'not_registered'>('idle');
   const [testDetail, setTestDetail] = useState<string | undefined>();
   const [confirmRerun, setConfirmRerun] = useState(false);
-  // Keep current result hands the keyboard back to Run again, in the commit
-  // that removes the confirmation (ST-10).
-  const runAgainRef = useRef<HTMLButtonElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const detailsId = useId();
+  // The line ends the transcript, so what a click opens under it would open
+  // under the composer: a body opened by hand scrolls itself into view.
+  const detailsByClick = useRef(false);
+  const confirmByClick = useRef(false);
+  // Keep current result hands the keyboard back to the control that offered
+  // Run again, in the commit that removes the confirmation (ST-10).
+  const choicesRef = useRef<HTMLButtonElement>(null);
   const keptRef = useRef(false);
   useLayoutEffect(() => {
     if (confirmRerun || !keptRef.current) return;
     keptRef.current = false;
-    runAgainRef.current?.focus();
+    choicesRef.current?.focus();
   }, [confirmRerun]);
 
   const runTest = async () => {
@@ -1644,23 +1738,13 @@ function ErrorTail({
     setTestState('testing');
     setTestDetail(undefined);
     const result = await onTestConnection();
-    setTestState(result.ok ? 'ok' : 'fail');
+    setTestState(result.ok ? 'ok' : result.code ?? 'fail');
     setTestDetail(result.detail);
-  };
-
-  const btnStyle: React.CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 5,
-    border: '1px solid var(--term-danger)',
-    color: 'var(--term-danger-text)',
-    padding: '3px 10px',
-    font: '600 var(--fs-sm) var(--ui-font)',
-    letterSpacing: 'var(--ls-wide)',
   };
 
   const isConnection = errorKind === 'connection';
   const isAuth = errorKind === 'auth';
+  const forbidden = errorKind === 'provider_forbidden';
   // Codex without `codex login`: not Kiro's session (credential refresh), and nothing was sent, so no resume.
   const loginRequired = errorKind === 'login_required';
   // A plan step's turn is the run's: no resume, inspection or rerun in the pane.
@@ -1670,145 +1754,167 @@ function ErrorTail({
   const credentialsExpired = resumable && interruptionCauseOfKind(errorKind) === 'credentials';
   const checking = errorRecovery === 'checking';
 
-  // Headline scaled to the class. Connection: we already retried once, so say so.
-  const headline = resumable
-    ? credentialsExpired ? 'Credentials expired · sign in again , then resume' : 'Turn interrupted'
+  // What failed, then where or what to do first. Connection: we already retried once, so say so.
+  const [what, rest]: [string, string?] = resumable
+    ? credentialsExpired ? [`${runtime} credentials expired`, 'sign in again, then resume'] : ['Turn interrupted', 'Michi restarted']
     : inspectOriginal
-    ? errorKind === 'turn_persistence_failed' ? 'Result could not be saved' : 'Original result is not confirmed'
+    ? errorKind === 'turn_persistence_failed' ? ['Result could not be saved']
+      : errorKind === 'turn_outcome_unknown' ? ['Couldn’t reach Michi', 'the message may not have arrived']
+      : ['Original result is not confirmed']
     : isConnection
-    ? 'Cannot reach Kiro · auto-retry failed'
+    ? [`Cannot reach ${runtime}`, 'auto-retry failed']
     : loginRequired
-      ? 'Codex is not signed in · run codex login, then retry'
+      ? ['Codex is not signed in', 'run codex login, then retry']
     : isAuth
-      ? 'Kiro session expired · please re-authenticate'
-      : 'failed';
+      ? [`${runtime} session expired`, 'sign in again']
+    : errorKind === 'provider_overloaded'
+      ? [`${runtime} is overloaded`, 'this turn']
+    : forbidden
+      ? [`${runtime} refused the request (403)`]
+      : ['Turn failed'];
+  // An unclassified failure's message is its only explanation, so it stays in view; a named cause folds it.
+  const named = what !== 'Turn failed';
+
+  const own: RecoveryAction | undefined = planStep
+    ? planStep.retrying ? { testId: 'error-tail-retry', label: 'Retrying…', disabled: true, onClick: () => {} }
+      : planStep.retry && !isAuth && !forbidden
+        ? { testId: 'error-tail-retry', icon: <RetryIcon size="sm" />, label: 'Retry', disabled: planStep.busy, onClick: () => planStep.retry?.() }
+        : { testId: 'error-tail-open-plan', label: 'Open plan', onClick: () => planStep.openPlan() }
+    : !forbidden && (resumable || !isAuth) && onRetry
+      ? {
+        testId: 'error-tail-retry',
+        disabled: checking,
+        onClick: () => { setConfirmRerun(false); onRetry(); },
+        ...(resumable ? { icon: <PlayIcon size="sm" />, label: 'Resume' }
+          : inspectOriginal ? { label: checking ? 'Checking original turn…' : 'Check original turn' }
+          : { icon: <RetryIcon size="sm" />, label: 'Retry' }),
+      }
+      : undefined;
+  const choices: RecoveryChoice[] = [];
+  if (!planStep && errorKind === 'provider_overloaded' && onRetry && onRetryOnModel) {
+    for (const model of retryModels ?? []) choices.push({ id: `model:${model.id}`, label: `Retry on ${model.label}`, onSelect: () => onRetryOnModel(model.id) });
+  }
+  if (inspectOriginal && onRunAgain) choices.push({ id: 'run-again', label: 'Run again…', onSelect: () => { confirmByClick.current = !confirmRerun; setConfirmRerun(true); } });
+  if ((isConnection || isAuth || loginRequired) && onTestConnection) choices.push({ id: 'test-connection', label: 'Test connection', onSelect: () => { void runTest(); } });
+  // With no action of its own, the line's button is the first of the other ways.
+  const promoted = own ? undefined : choices.shift();
+  const shown: RecoveryAction | undefined = own ?? (promoted && {
+    testId: `error-tail-${promoted.id}`, label: promoted.label, onClick: promoted.onSelect, disabled: checking || testState === 'testing',
+  });
+
+  const note = resumable
+    ? credentialsExpired
+      ? 'The agent\'s credentials expired while this task was running. Sign in again first, then Resume carries on from here. The output above is kept and its tool calls may already have taken effect.'
+      : 'Michi restarted while this task was running. The output above is kept and its tool calls may already have taken effect. Resume carries on from here; typing a new message works too.'
+    : inspectOriginal
+      ? 'Existing output is kept. Check the original task before running it again; it may already have performed actions.'
+      : undefined;
+  const shownMessage = !resumable && testState !== 'ok' ? errorMessage?.trim() || undefined : undefined;
+  const raw = named ? shownMessage : undefined;
+  const hasDetails = !!note || !!raw;
 
   return (
-    <div style={{ marginTop: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span
-          style={{
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-sm)',
-            letterSpacing: 'var(--ls-wide)',
-            color: 'var(--term-danger-text)',
-          }}
-        >
-          {headline}
+    <div className="error-tail">
+      <div className="error-tail__line">
+        <span className="error-tail__words">
+          <CloseIcon size="sm" className="error-tail__mark" />
+          {/* The failure answers the user's send: it is announced (ST-17). Its note and raw text wait under Details. */}
+          <span role="alert" data-testid="error-tail-words">
+            <span className="error-tail__what">{what}</span>
+            {rest && <span className="error-tail__rest"><span aria-hidden="true"> · </span>{rest}</span>}
+          </span>
         </span>
-        <span style={{ color: 'var(--term-faint)' }}>·</span>
-        {planStep && (planStep.retrying ? (
-          <button type="button" data-testid="error-tail-retry" disabled className="t-danger-outline-btn" style={btnStyle}>
-            Retrying…
-          </button>
-        ) : planStep.retry && !isAuth ? (
-          <button
-            type="button"
-            data-testid="error-tail-retry"
-            disabled={planStep.busy}
-            onClick={(e) => { e.stopPropagation(); planStep.retry?.(); }}
-            className="t-danger-outline-btn"
-            style={btnStyle}
-          >
-            <RetryIcon size="sm" />retry
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="error-tail-open-plan"
-            onClick={(e) => { e.stopPropagation(); planStep.openPlan(); }}
-            className="t-danger-outline-btn"
-            style={btnStyle}
-          >
-            Open plan
-          </button>
-        ))}
-        {!planStep && (resumable || !isAuth) && onRetry && (
-          <button
-            type="button"
-            data-testid="error-tail-retry"
-            disabled={checking}
-            onClick={(e) => { e.stopPropagation(); setConfirmRerun(false); onRetry(); }}
-            className="t-danger-outline-btn"
-            style={btnStyle}
-          >
-            {resumable ? <><PlayIcon size="sm" />Resume</> : inspectOriginal ? checking ? 'Checking original turn…' : 'Check original turn' : <><RetryIcon size="sm" />retry</>}
-          </button>
+        {shown && (
+          <span className="error-tail__action">
+            <Button
+              ref={choices.length === 0 ? choicesRef : undefined}
+              size="sm"
+              data-testid={shown.testId}
+              disabled={shown.disabled}
+              onClick={(e) => { e.stopPropagation(); shown.onClick(); }}
+            >
+              {shown.icon}{shown.label}
+            </Button>
+            {choices.length > 0 && (
+              <Button
+                ref={choicesRef}
+                size="sm"
+                aria-label="More recovery actions"
+                aria-haspopup="menu"
+                aria-expanded={!!menuAnchor}
+                disabled={checking || testState === 'testing'}
+                onClick={(e) => { e.stopPropagation(); setMenuAnchor(menuAnchor ? null : e.currentTarget); }}
+              >
+                <ChevronDownIcon size="sm" aria-hidden />
+              </Button>
+            )}
+          </span>
         )}
-        {inspectOriginal && onRunAgain && (
-          <button ref={runAgainRef} type="button" disabled={checking} className="t-danger-outline-btn" style={btnStyle}
-            onClick={(e) => { e.stopPropagation(); setConfirmRerun(true); }}>
-            Run again
-          </button>
-        )}
-        {(isConnection || isAuth || loginRequired) && onTestConnection && (
+        {hasDetails && (
           <button
             type="button"
-            data-testid="error-tail-test-connection"
-            onClick={(e) => { e.stopPropagation(); void runTest(); }}
-            disabled={testState === 'testing'}
-            className="t-danger-outline-btn"
-            style={btnStyle}
+            className="error-tail__details"
+            aria-expanded={detailsOpen}
+            aria-controls={detailsId}
+            onClick={(e) => { e.stopPropagation(); detailsByClick.current = !detailsOpen; setDetailsOpen(!detailsOpen); }}
           >
-            {testState === 'testing' ? 'Testing…' : <><SettingsIcon size="sm" />Test Connection</>}
+            Details<TurningChevronRightIcon size="sm" groupClassName="error-tail__chev" />
           </button>
         )}
       </div>
-      {resumable && (
-        <div role="status" style={{ marginTop: 6, maxWidth: 720, color: 'var(--term-muted)', font: 'var(--fs-sm) var(--ui-font)', lineHeight: 1.45 }}>
-          {credentialsExpired
-            ? 'The agent\'s credentials expired while this task was running. Sign in again first (for example refresh your credentials), then Resume carries on from here. The output above is kept and its tool calls may already have taken effect.'
-            : 'Michi restarted while this task was running. The output above is kept and its tool calls may already have taken effect. Resume carries on from here; typing a new message works too.'}
+      <AnimatePresence>
+        {menuAnchor && <ActionMenu anchor={menuAnchor} onClose={() => setMenuAnchor(null)} label="More recovery actions"
+          items={choices.map(({ id, label, onSelect }) => ({ id, label, onSelect }))} />}
+      </AnimatePresence>
+      {hasDetails && (
+        <div id={detailsId}>
+          <Reveal show={detailsOpen} scrollOnOpen={detailsByClick}
+            find={{ probe: (query) => query.text(`${note ?? ''}\n${raw ?? ''}`), reveal: () => setDetailsOpen(true) }}>
+            <div className="error-tail__body">
+              {note && <p>{note}</p>}
+              {raw && <pre className="term-scrollbar">{raw}</pre>}
+            </div>
+          </Reveal>
         </div>
       )}
-      {inspectOriginal && (
-        <div role="status" style={{ marginTop: 6, maxWidth: 720, color: 'var(--term-muted)', font: 'var(--fs-sm) var(--ui-font)', lineHeight: 1.45 }}>
-          {checking
-            ? 'Checking the original task without sending it again.'
-            : errorRecovery === 'unavailable'
-              ? 'The original result could not be confirmed. Existing output is kept. Running again may repeat actions.'
-              : 'Existing output is kept. Check the original task before running it again; it may already have performed actions.'}
-        </div>
+      {/* What pressing Check original turn found: it stays in view, as the button is back to what it said. */}
+      {inspectOriginal && errorRecovery === 'unavailable' && (
+        <div role="status" className="error-tail__status">The original result could not be confirmed. Existing output is kept.</div>
       )}
-      {inspectOriginal && confirmRerun && !checking && onRunAgain && (
-        <div role="group" aria-label="Confirm running again" style={{ marginTop: 8, font: 'var(--fs-sm) var(--ui-font)', color: 'var(--term-fg)' }}>
-          <p style={{ margin: '0 0 8px' }}>This sends the same request again and may repeat file changes or other actions. The previous output will stay in this conversation.</p>
+      <RevealOnShow show={inspectOriginal && confirmRerun && !checking && !!onRunAgain} scrollOnOpen={confirmByClick}>
+        <div role="group" aria-label="Confirm running again" className="error-tail__confirm">
+          <p>This sends the same request again and may repeat file changes or other actions. The previous output will stay in this conversation.</p>
           {/* The rerun starts a turn, which takes this whole row away: the
               composer, already there, takes focus first. */}
-          <button type="button" className="t-danger-outline-btn" style={btnStyle} onClick={(e) => { e.stopPropagation(); focusPaneComposer(e.currentTarget); setConfirmRerun(false); onRunAgain(); }}>Run again anyway</button>
-          {' '}
-          <button type="button" className="t-danger-outline-btn" style={btnStyle} onClick={(e) => { e.stopPropagation(); keptRef.current = true; setConfirmRerun(false); }}>Keep current result</button>
+          <Button size="sm" onClick={(e) => { e.stopPropagation(); focusPaneComposer(e.currentTarget); setConfirmRerun(false); onRunAgain?.(); }}>Run again anyway</Button>
+          <Button size="sm" onClick={(e) => { e.stopPropagation(); keptRef.current = true; setConfirmRerun(false); }}>Keep current result</Button>
         </div>
-      )}
+      </RevealOnShow>
       {planStep?.error && (
-        <div role="alert" style={{ marginTop: 6, maxWidth: 720, color: 'var(--term-danger-text)', font: 'var(--fs-sm) var(--ui-font)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
+        <div role="alert" className="error-tail__status" data-tone="danger">
           Retry failed: {planStep.error}
         </div>
       )}
+      {testState === 'testing' && <div role="status" className="error-tail__status">Testing the connection to {runtime}…</div>}
       {testState === 'ok' && (
-        <div style={{ marginTop: 6, color: 'var(--term-digest)', font: 'var(--fs-sm) var(--ui-font)' }}>
-          {resumable ? 'Connection restored — press Resume to carry on.' : 'Connection restored — click retry to resend.'}
+        <div className="error-tail__status" data-tone="ok">
+          {resumable ? 'Connection restored — select Resume to carry on.' : 'Connection restored — select Retry to resend.'}
+        </div>
+      )}
+      {(testState === 'unsupported' || testState === 'not_registered') && (
+        <div role="status" className="error-tail__status">
+          {testState === 'not_registered' ? `${runtime} is not registered. Check its setup in Settings.`
+            : `${runtime} has no connection test. ${resumable && onRetry ? 'Select Resume to continue this turn.'
+              : !planStep && onRetry && !isAuth && !inspectOriginal && !forbidden ? 'Select Retry to resend this turn.' : 'Check its setup in Settings.'}`}
         </div>
       )}
       {testState === 'fail' && (
-        <div style={{ marginTop: 6, maxWidth: 720, color: 'var(--term-danger-text)', font: 'var(--fs-sm) var(--ui-font)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>
-          Kiro is still unreachable{testDetail ? `: ${testDetail}` : '. Check your network or refresh your credentials, then retry.'}
+        <div className="error-tail__status" data-tone="danger">
+          <span>Connection to {runtime} not confirmed</span>
+          <ErrorDetails text={testDetail} />
         </div>
       )}
-      {errorMessage && !resumable && testState !== 'ok' && (
-        <div
-          style={{
-            marginTop: 6,
-            maxWidth: 720,
-            color: 'var(--term-danger-text)',
-            font: 'var(--fs-sm) var(--ui-font)',
-            lineHeight: 1.45,
-            overflowWrap: 'anywhere',
-          }}
-        >
-          {errorMessage}
-        </div>
-      )}
+      {!named && shownMessage && <div className="error-tail__raw">{shownMessage}</div>}
     </div>
   );
 }
@@ -1820,6 +1926,10 @@ interface MessageBlockProps {
   index: number;
   isDark: boolean;
   onRetry?: () => void;
+  retryModels?: readonly RetryModelOption[];
+  onRetryOnModel?: (modelId: string) => void;
+  /** A later turn would be removed by Retry. The current turn's answer does not count. */
+  hasLaterMessages?: boolean;
   onEdit?: () => void;
   /** Fork a new blank child branch anchored at this message. */
   onBranch?: () => void;
@@ -1835,9 +1945,9 @@ interface MessageBlockProps {
   onRunAgain?: () => void;
   /** The latest answer's turn ended early or was stopped: its line under the answer offers Continue. */
   onContinue?: () => void;
-  /** Probe backend connectivity ("Test Connection"). Present only when the
+  /** Probe backend connectivity ("Test connection"). Present only when the
    * error is connection/auth class and a cwd/workspace is resolvable. */
-  onTestConnection?: () => Promise<{ ok: boolean; detail?: string }>;
+  onTestConnection?: () => Promise<RuntimeHealthResult>;
   /** Error tail of a failed multi-model plan step: Retry goes through the run (or points to the plan). */
   planStep?: MultiModelBranchControls;
   /** The branch got no history (the node's fresh_context): a plan prompt's caption says Fresh, whatever it asked. */
@@ -1847,6 +1957,12 @@ interface MessageBlockProps {
   editing?: boolean;
   onEditSave?: (newText: string) => void;
   onEditCancel?: () => void;
+  /**
+   * A turn runs on the conversation (this window's or another device's). An
+   * open editor's Resend and an open Retry confirmation would cancel and
+   * trim it, so they wait: aria-disabled, the reason in the footer (ST-12).
+   */
+  turnRunning?: boolean;
   /**
    * Child branch anchors of this message. Those whose first message quotes
    * a passage of it (quotedText, from Branch on a selection) underline that
@@ -1858,6 +1974,9 @@ interface MessageBlockProps {
   quoteAnchors?: ChildAnchor[];
   /** Passages of this reply that later comments and quotes replied to: underlined too. */
   replyQuotes?: readonly ReplyQuote[];
+  /** Where this user message's quote was taken from, so its row goes back there (quoteOrigins). */
+  quoteOrigin?: QuoteOrigin;
+  onOpenQuoteOrigin?: (origin: QuoteOrigin) => void;
   /**
    * Turn-marker anchors for child branches forked from this message.
    * Rendered as <BranchAnchorRow> rows below the message body and above
@@ -1980,18 +2099,17 @@ function systemInputLine(
   message: ChatMessage,
   ownBubble: boolean,
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void,
-): { icon: React.ReactNode; caption: React.ReactNode; title?: string } | undefined {
+): { icon: React.ReactNode; caption: React.ReactNode; title?: string; open?: true } | undefined {
   if (ownBubble || message.role !== 'user') return undefined;
   const plan = message.threadMessage?.plan;
   if (plan?.step === 'synthesis' || plan?.step === 'addendum' || plan?.step === 'deliver') {
     return { icon: <ForkIcon />, caption: planResultCaption(plan), title: PLAN_SOURCE_TITLE };
   }
   if (message.threadMessage || message.companionSend) return undefined; // Their source links head the relayed text.
-  if (message.scheduledJobId) return { icon: <ClockIcon />, caption: 'Scheduled prompt' };
   if (message.autoContinue) return { icon: <RetryIcon />, caption: `Automatic continuation ${message.autoContinue.n}/${message.autoContinue.of}` };
   const from = message.startedFrom;
   if (from?.kind === 'today' && from.auto) {
-    return { icon: <CompanionGlyph />, caption: <span>From <TodayItemLink itemId={from.itemId} /> · Automatic</span>, title: 'Michi started this for a Today item on its own' };
+    return { icon: <CompanionGlyph />, caption: <span>From <TodayItemLink itemId={from.itemId} /> · Automatic</span>, title: 'Michi started this for a Today item on its own', open: true };
   }
   if (from?.kind === 'thread') {
     return { icon: <SubagentIcon />, caption: <span>From <SpawnParentLink fromNodeId={from.fromNodeId} fromTitle={from.fromTitle} onMentionClick={onMentionClick} /></span> };
@@ -2082,6 +2200,7 @@ function BranchAnchorsSection({ anchors, onOpenBranch }: {
           <BranchAnchorRow
             key={`anchor-${a.childNodeId}`}
             title={a.title}
+            automaticallyNamed={a.automaticallyNamed}
             messageCount={a.messageCount ?? 0}
             createdAt={a.createdAt}
             status={a.status}
@@ -2127,6 +2246,28 @@ const ASSISTANT_ENTRANCE = {
   transition: { duration: DUR.brief, ease: 'linear' },
 } as const;
 
+const EDIT_FADE = { duration: DUR.dismiss, ease: 'linear' } as const;
+const EDIT_HIDDEN = { opacity: 0 };
+const EDIT_VISIBLE = { opacity: 1, transition: { duration: DUR.dismiss, ease: EASE.out } };
+
+function UserMessageLayer({ children }: { children: React.ReactNode }) {
+  const present = useIsPresent();
+  return (
+    <motion.div
+      className="user-message-layer"
+      data-leaving={present ? undefined : ''}
+      inert={!present}
+      aria-hidden={present ? undefined : true}
+      initial={EDIT_HIDDEN}
+      animate={EDIT_VISIBLE}
+      exit={EDIT_HIDDEN}
+      transition={EDIT_FADE}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
 function MessageBlockInner({
   m,
   workspaceId,
@@ -2134,6 +2275,9 @@ function MessageBlockInner({
   index,
   isDark,
   onRetry,
+  retryModels,
+  onRetryOnModel,
+  hasLaterMessages = false,
   onEdit,
   onBranch,
   copyText,
@@ -2153,6 +2297,8 @@ function MessageBlockInner({
   runtimeId,
   quoteAnchors,
   replyQuotes,
+  quoteOrigin,
+  onOpenQuoteOrigin,
   turnAnchors,
   workflowRuns,
   onOpenWorkflowRun,
@@ -2163,6 +2309,7 @@ function MessageBlockInner({
   onVisibleSmoothingChange,
   editing,
   onEditSave,
+  turnRunning = false,
   onEditCancel,
   hideActions,
   pinned,
@@ -2176,13 +2323,36 @@ function MessageBlockInner({
   readOnly,
   steers,
 }: MessageBlockProps) {
-  // A synthesis or addendum wake shows its caption until opened.
-  const [planBodyOpen, setPlanBodyOpen] = useState(false);
+  // A system input shows its caption until opened, unless its line opens shown; a click decides after that.
+  const [planBodyToggled, setPlanBodyOpen] = useState<boolean>();
+  const planOpenedByClick = useRef(false);
   const [answerOpen, setAnswerOpen] = useState(false);
+  // The text an Answered or source line folds (FoldLine); a message shows at most one of them.
+  const foldBodyId = useId();
   const [editText, setEditText] = useState(m.text);
   const editAreaRef = useRef<HTMLTextAreaElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const retryCancelRef = useRef<HTMLButtonElement>(null);
+  const retryCancelledRef = useRef(false);
+  const [confirmRetry, setConfirmRetry] = useState(false);
+  const editHintId = useId();
+  const cancelRetry = () => {
+    retryCancelledRef.current = true;
+    setConfirmRetry(false);
+  };
+  const runRetry = () => {
+    setConfirmRetry(false);
+    onRetry?.();
+  };
+  useLayoutEffect(() => {
+    if (confirmRetry) retryCancelRef.current?.focus();
+    else if (retryCancelledRef.current) {
+      retryCancelledRef.current = false;
+      retryButtonRef.current?.focus();
+    }
+  }, [confirmRetry]);
   // Esc and Cancel hand the keyboard back to this message's Edit button, in
   // the commit that unmounts the field (ST-10). Save starts a turn, which
   // hides Edit, so TPane gives the composer focus instead.
@@ -2228,7 +2398,10 @@ function MessageBlockInner({
   const [entrance] = useState(() => (fresh ? (ownBubble ? USER_ENTRANCE : ASSISTANT_ENTRANCE) : null));
   // Sections that arrive later under it grow in only then (TR-36).
   const lateEnter = entrance !== null;
-  const [motionScope] = useState<MessageMotionScope>(() => ({ mounted: { current: false } }));
+  const [motionScope] = useState<MessageMotionScope>(() => ({
+    mounted: { current: false },
+    drawnImages: new Set(m.blocks?.flatMap(block => block.kind === 'image' ? [block.id] : [])),
+  }));
   useLayoutEffect(() => {
     motionScope.mounted.current = true;
   }, [motionScope]);
@@ -2253,7 +2426,9 @@ function MessageBlockInner({
   );
   const blockAnswerWords = personMessage && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;
   const plan = isUser ? m.threadMessage?.plan : undefined;
-  const systemLine = systemInputLine(m, ownBubble, onMentionClick);
+  const scheduledPrompt = isUser && !ownBubble && !!m.scheduledJobId && !m.threadMessage && !m.companionSend;
+  const systemLine = scheduledPrompt ? undefined : systemInputLine(m, ownBubble, onMentionClick);
+  const planBodyOpen = planBodyToggled ?? !!systemLine?.open;
   // A review prompt opens with its instruction paragraph; the peers' answers follow behind Show all.
   const reviewParagraphs = plan?.step === 'review' ? m.text.trim().split(/\n\s*\n/) : [];
   const reviewHead = reviewParagraphs.length > 1 ? reviewParagraphs[0] : undefined;
@@ -2282,7 +2457,14 @@ function MessageBlockInner({
         </div>
       )}
       {isUser ? (
-        editing && personMessage ? (
+        // The editor and the bubble cross-fade in place (TR-33): Resend puts
+        // the edited message back in this same row, so its bubble arrives
+        // from the editor rather than from nothing. Whatever is here when the
+        // row mounts renders settled.
+        <div style={{ position: 'relative', minWidth: 0 }}>
+        <AnimatePresence initial={false}>
+        <UserMessageLayer key={editing && personMessage ? 'editor' : 'message'}>
+        {editing && personMessage ? (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <div className="terminal-message-user-editing">
               <textarea
@@ -2296,6 +2478,7 @@ function MessageBlockInner({
                   if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
+                    if (turnRunning) return;
                     const trimmed = editText.trim();
                     if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
                     else cancelEdit();
@@ -2307,10 +2490,13 @@ function MessageBlockInner({
                 <button className="user-edit-action" onClick={cancelEdit}>
                   Cancel <kbd>Esc</kbd>
                 </button>
-                <span className="user-edit-hint">Replaces this message and everything after it</span>
+                <span className="user-edit-hint" id={`${editHintId}-edit`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
                 <button
                   className="user-edit-action"
+                  aria-disabled={turnRunning || undefined}
+                  aria-describedby={turnRunning ? `${editHintId}-edit` : undefined}
                   onClick={() => {
+                    if (turnRunning) return;
                     const trimmed = editText.trim();
                     if (trimmed && trimmed !== m.text) onEditSave?.(trimmed);
                     else cancelEdit();
@@ -2326,53 +2512,54 @@ function MessageBlockInner({
           // shows what was picked, so the message is one line, its text a click away.
           // Its words follow the card's: Chinese for a Chinese title.
           <div className="t-block-answer">
-            <div className="t-block-answer__line">
-              <span className="t-block-answer__mark" aria-hidden>↳</span>
-              <span>{m.blockAnswer.title ? blockAnswerWords.answered(m.blockAnswer.title) : blockAnswerWords.answeredUntitled}</span>
-              <button
-                type="button"
-                className="t-hover-fg t-user-text-toggle"
-                aria-expanded={answerOpen}
-                onClick={() => setAnswerOpen((open) => !open)}
-                style={{ ...USER_TEXT_TOGGLE_STYLE, marginTop: 0 }}
-              >
-                {answerOpen ? blockAnswerWords.hide : blockAnswerWords.show}
-              </button>
-            </div>
+            <FoldLine
+              className="t-block-answer__line"
+              lead={<span className="t-block-answer__mark" aria-hidden>↳</span>}
+              open={answerOpen}
+              onToggle={() => setAnswerOpen((open) => !open)}
+              controls={answerOpen ? foldBodyId : undefined}
+            >
+              {m.blockAnswer.title ? blockAnswerWords.answered(m.blockAnswer.title) : blockAnswerWords.answeredUntitled}
+            </FoldLine>
             {answerOpen && (
               <div
+                id={foldBodyId}
                 className="terminal-message terminal-message-user"
                 lang={lang}
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} features={USER_FEATURES} />
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
               </div>
             )}
           </div>
+        ) : scheduledPrompt ? (
+          <ScheduledPrompt text={m.text} lang={lang}>
+            <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
+          </ScheduledPrompt>
         ) : systemLine ? (
           <div className="mm-plan-result" title={systemLine.title}>
-            <div className="mm-plan-result__line">
-              <span className="ic">{systemLine.icon}</span>
+            <FoldLine
+              className="mm-plan-result__line"
+              lead={<span className="ic">{systemLine.icon}</span>}
+              open={planBodyOpen}
+              onToggle={() => {
+                planOpenedByClick.current = !planBodyOpen;
+                setPlanBodyOpen(!planBodyOpen);
+              }}
+              controls={planBodyOpen ? foldBodyId : undefined}
+            >
               {systemLine.caption}
-              <button
-                type="button"
-                className="t-hover-fg t-user-text-toggle"
-                aria-expanded={planBodyOpen}
-                onClick={() => setPlanBodyOpen((open) => !open)}
-                style={{ ...USER_TEXT_TOGGLE_STYLE, marginTop: 0 }}
-              >
-                {planBodyOpen ? 'Hide' : 'Show'}
-              </button>
-            </div>
-            <Reveal show={planBodyOpen} find={{ probe: (query) => query.text(m.text), reveal: () => setPlanBodyOpen(true) }}>
+            </FoldLine>
+            <Reveal show={planBodyOpen} scrollOnOpen={planOpenedByClick} find={{ probe: (query) => query.text(m.text), reveal: () => setPlanBodyOpen(true) }}>
               <div
+                id={foldBodyId}
                 className="terminal-message terminal-message-system mm-plan-result__body"
                 lang={lang}
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} style={proseVars} features={USER_FEATURES} />
+                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
               </div>
             </Reveal>
           </div>
@@ -2406,7 +2593,7 @@ function MessageBlockInner({
             {m.steered && <div className="terminal-message-steered" title="Sent to the active turn">Steered</div>}
             {m.skill && <SkillCaption skill={m.skill} workspaceId={workspaceId} />}
             {m.comments && m.comments.length > 0 && <CommentChips comments={m.comments} messageId={m.id} />}
-            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} />}
+            {m.quotedText && <QuoteChip text={m.quotedText} source={m.quoteSource} replyKey={replyQuoteKey(m.id, 'quote')} origin={quoteOrigin} onOpenOrigin={onOpenQuoteOrigin} />}
             {m.attachments && m.attachments.length > 0 && (
               <AttachmentPills items={m.attachments} workspaceId={workspaceId} />
             )}
@@ -2415,7 +2602,6 @@ function MessageBlockInner({
                 text={userMarkdown(m.text)}
                 size="sm"
                 className={isDark ? 'prose-invert' : ''}
-                style={proseVars}
                 features={userFeatures}
               />
             ) : reviewHead !== undefined ? (
@@ -2427,7 +2613,6 @@ function MessageBlockInner({
                     text={userMarkdown(text)}
                     size="sm"
                     className={isDark ? 'prose-invert' : ''}
-                    style={proseVars}
                     features={userFeatures}
                   />
                 )}
@@ -2438,20 +2623,22 @@ function MessageBlockInner({
                   text={userMarkdown(m.text)}
                   size="sm"
                   className={isDark ? 'prose-invert' : ''}
-                  style={proseVars}
                   features={userFeatures}
                 />
               </CollapsibleUserText>
             )}
           </div>
         </div>
-        )
-      ) : emptyFailedReply ? null : (
+        )}
+        </UserMessageLayer>
+        </AnimatePresence>
+        </div>
+      ) : (
         <div
-          className="terminal-message terminal-message-assistant"
+          className={emptyFailedReply ? undefined : 'terminal-message terminal-message-assistant'}
           lang={lang}
           data-density={density}
-          style={{
+          style={emptyFailedReply ? { display: 'contents' } : {
             // The pane's density scale (index.css); the user bubble's padding is CSS too.
             paddingTop: 'var(--msg-assistant-pad)',
             paddingBottom: 'var(--msg-assistant-pad)',
@@ -2467,16 +2654,17 @@ function MessageBlockInner({
           }}
         >
           <AgentTurnContext.Provider value={agentTurn}>
-          {/* Only a streaming reply's tables wait to settle (MarkdownFeatureTable). */}
-          <MarkdownTableLiveContext.Provider value={!!m.streaming}>
+          {/* Earlier runs keep their columns while the tail drains. Each run also
+              sees its own backlog in the commit that updates its markdown. */}
+          <MarkdownTableLiveContext.Provider value={!!m.streaming || !!hideActions}>
           {showThoughts && m.plan && m.plan.length > 0 && (
             <TermPlanBlock entries={m.plan} />
           )}
           {!hasAssistantBlocks(m) && showThoughts && m.thought && (
             <TermThoughtBlock text={m.thought} streaming={m.streaming} runtimeId={runtimeId} />
           )}
-          {m.streaming && !hasAssistantBlocks(m) && (
-            <PendingIndicatorSlot show={!hidePendingIndicator && !m.text && !m.thought && m.toolCalls.length === 0} />
+          {!hasAssistantBlocks(m) && (
+            <PendingIndicatorSlot show={!!m.streaming && !hidePendingIndicator && !m.text && !m.thought && m.toolCalls.length === 0} />
           )}
           {hasAssistantBlocks(m) ? (
             <BlockAssistantBody
@@ -2491,7 +2679,7 @@ function MessageBlockInner({
               steers={steers}
               turnDurationMs={usageInfo?.durationMs}
             />
-          ) : (
+          ) : emptyFailedReply ? null : (
             <LegacyAssistantBody
               m={m}
               isDark={isDark}
@@ -2514,26 +2702,51 @@ function MessageBlockInner({
       {!isUser && workflowRuns && workflowRuns.length > 0 && (
         <MessageWorkflowRuns runs={workflowRuns} onOpen={onOpenWorkflowRun} enter={lateEnter} />
       )}
-      {!isUser && m.turnEnd && !(m.streaming || hideActions || isErrorTail) && (
-        <TurnEndNote mark={m.turnEnd} onContinue={onContinue} />
-      )}
-      {!isUser && !m.streaming && isErrorTail && (
+      <RevealOnShow show={!isUser && !!m.turnEnd && !(m.streaming || hideActions || isErrorTail)} enter={lateEnter}>
+        {m.turnEnd && <TurnEndNote mark={m.turnEnd} onContinue={onContinue} />}
+      </RevealOnShow>
+      <RevealOnShow show={!isUser && !m.streaming && !!isErrorTail} enter={lateEnter}>
         <ErrorTail
           errorMessage={errorMessage}
           errorKind={errorKind}
           errorRecovery={errorRecovery}
           onRetry={onRetry}
+          retryModels={retryModels}
+          onRetryOnModel={onRetryOnModel}
           onRunAgain={onRunAgain}
           onTestConnection={onTestConnection}
           planStep={planStep}
+          runtimeId={runtimeId}
+          workspaceId={workspaceId}
         />
-      )}
+      </RevealOnShow>
       {turnAnchors && turnAnchors.length > 0 && (
         <BranchAnchorsSection anchors={turnAnchors} onOpenBranch={onOpenBranch} />
       )}
       </MessageHighlight>
       </BranchQuoteMarks>
-      {!(m.streaming || hideActions || runContinues) && (
+      <RevealOnShow show={confirmRetry && !editing}>
+        <div
+          className="user-edit-footer"
+          role="group"
+          aria-label="Retry this turn"
+          onKeyDown={(e) => {
+            if (isImeComposing(e)) return;
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelRetry(); }
+            if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!turnRunning) runRetry(); }
+          }}
+        >
+          <button type="button" ref={retryCancelRef} className="user-edit-action" onClick={cancelRetry}>
+            Cancel <kbd>Esc</kbd>
+          </button>
+          <span className="user-edit-hint" id={`${editHintId}-retry`}>{turnRunning ? TURN_RUNNING_HINT : REPLACES_HINT}</span>
+          <button type="button" className="user-edit-action" onClick={turnRunning ? undefined : runRetry}
+            aria-disabled={turnRunning || undefined} aria-describedby={turnRunning ? `${editHintId}-retry` : undefined}>
+            Retry <kbd>↵</kbd>
+          </button>
+        </div>
+      </RevealOnShow>
+      {!(m.streaming || hideActions || runContinues || editing || confirmRetry) && (
         isUser ? (
           // In a pane transcript the row floats under the bubble, over the
           // next line, instead of holding space (.t-user-msg-actions in
@@ -2546,7 +2759,11 @@ function MessageBlockInner({
               contextNames={contextNames}
               time={formatMessageTime(m.createdAt)}
               copyText={copyText}
-              onRetry={onRetry}
+              onRetry={onRetry ? () => {
+                if (hasLaterMessages) setConfirmRetry(true);
+                else onRetry();
+              } : undefined}
+              retryRef={retryButtonRef}
               onEdit={personMessage ? onEdit : undefined}
               editRef={editButtonRef}
               onBranch={onBranch}
@@ -2563,7 +2780,8 @@ function MessageBlockInner({
             restVisible={actionsAtRest}
             time={formatMessageTime(m.createdAt)}
             copyText={copyText}
-            onRetry={isErrorTail && turnErrorAction(errorKind) === 'inspect-existing-turn' ? undefined : onRetry}
+            // A failed turn's line has the action; the meta line does not repeat it.
+            onRetry={isErrorTail ? undefined : onRetry}
             onBranch={onBranch}
             usageInfo={usageInfo}
             followUps={followUpsToggle}
@@ -2663,8 +2881,12 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.showThoughts === next.showThoughts &&
   prev.density === next.density &&
   !!prev.onRetry === !!next.onRetry &&
+  prev.retryModels === next.retryModels &&
+  prev.onRetryOnModel === next.onRetryOnModel &&
+  !!prev.hasLaterMessages === !!next.hasLaterMessages &&
   !!prev.onEdit === !!next.onEdit &&
   prev.editing === next.editing &&
+  !!prev.turnRunning === !!next.turnRunning &&
   usageEqual(prev.usageInfo, next.usageInfo) &&
   !!prev.isErrorTail === !!next.isErrorTail &&
   prev.errorMessage === next.errorMessage &&
@@ -2679,6 +2901,8 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.runtimeId === next.runtimeId &&
   childAnchorsEqual(prev.quoteAnchors, next.quoteAnchors) &&
   replyQuotesEqual(prev.replyQuotes, next.replyQuotes) &&
+  quoteOriginEqual(prev.quoteOrigin, next.quoteOrigin) &&
+  prev.onOpenQuoteOrigin === next.onOpenQuoteOrigin &&
   childAnchorsEqual(prev.turnAnchors, next.turnAnchors) &&
   sameItems(prev.workflowRuns, next.workflowRuns) &&
   prev.onOpenWorkflowRun === next.onOpenWorkflowRun &&

@@ -1,4 +1,5 @@
 import React from 'react';
+import { RollingCount } from '../content/db/views/RowBits';
 import type { ArtifactEntry } from '../../../state/chatTypes';
 import { artifactType } from '../artifacts/artifactOpen';
 import { manageFileType, MANAGE_LINK_TYPE } from './tokens';
@@ -70,11 +71,12 @@ export default function ContextList({
 
   return (
     <div>
-      <Strip totalBytes={totalBytes} favoriteCount={favoriteCount} onAdd={onAdd} />
+      <Strip filter={norm} totalBytes={totalBytes} favoriteCount={favoriteCount} onAdd={onAdd} />
       {filtered.length === 0 && <ManageListEmpty query={filter.trim()} empty="no artifacts yet — add one above" onClearFilter={onClearFilter} />}
       {TYPE_GROUPS.map((g) => (
         <Section
           key={g.key}
+          filter={norm}
           title={g.title}
           count={(byType.get(g.key) ?? []).length}
           rows={byType.get(g.key) ?? []}
@@ -90,10 +92,12 @@ export default function ContextList({
 }
 
 function Strip({
+  filter,
   totalBytes,
   favoriteCount,
   onAdd,
 }: {
+  filter: string;
   totalBytes: number;
   favoriteCount: number;
   onAdd: () => void;
@@ -117,13 +121,14 @@ function Strip({
       </Button>
       <span style={{ flex: 1 }} />
       <span style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-md)' }}>
-        {favoriteCount} favorite{favoriteCount === 1 ? '' : 's'} · {formatBytes(totalBytes, { empty: '—' })} total
+        <RollingCount key={filter} value={favoriteCount} /> favorite{favoriteCount === 1 ? '' : 's'} · {formatBytes(totalBytes, { empty: '—' })} total
       </span>
     </div>
   );
 }
 
 function Section({
+  filter,
   title,
   count,
   rows,
@@ -133,6 +138,7 @@ function Section({
   onDelete,
   onOpen,
 }: {
+  filter: string;
   title: string;
   count: number;
   rows: ArtifactEntry[];
@@ -173,13 +179,13 @@ function Section({
             fontFamily: 'var(--ui-font)',
           }}
         >
-          · {count}
+          · <RollingCount key={filter} value={count} />
         </span>
         <span style={{ flex: 1 }} />
       </div>
       {rows.map((c) => {
         const isLink = artifactType(c) === 'link';
-        const ft = isLink ? MANAGE_LINK_TYPE : manageFileType(c.name);
+        const ft = isLink ? MANAGE_LINK_TYPE : manageFileType(c.filePath || c.name);
         const metaLine = isLink ? c.url ?? '' : `${c.kind === 'reference' ? '↗ ' : c.kind === 'symlink' ? '⇄ ' : ''}${c.filePath}`;
         const selected = selectedId === c.id;
         return (

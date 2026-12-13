@@ -68,7 +68,7 @@
   padding: 10px 12px;
   border: 1px solid var(--term-line);
   border-radius: min(6px, var(--term-composer-radius));
-  background: var(--term-surface);
+  background: transparent;
   font-size: var(--fs-md);
 }
 .wf-changes-head {
@@ -136,7 +136,7 @@
   padding: 10px 12px;
   border: 1px solid var(--term-line);
   border-radius: min(6px, var(--term-composer-radius));
-  background: var(--term-surface);
+  background: transparent;
   font-size: var(--fs-md);
 }
 .wf-save-label { color: var(--term-muted); }

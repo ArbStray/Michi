@@ -64,6 +64,7 @@
 .settings-history__filter button[aria-pressed='true'] { background: var(--term-alt); color: var(--term-fg); }
 .settings-history__filter button[aria-pressed='true'] em { color: var(--term-muted); }
 .settings-history__filter button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.settings-history__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .settings-history__toolbar .ui-select { width: auto; max-width: 200px; }
 .settings-history__select-all { display: inline-flex; align-items: center; gap: 10px; padding-left: 13px; font-size: var(--fs-lg); font-weight: 500; cursor: pointer; }
 .settings-history__spacer { flex: 1; }
@@ -261,7 +262,10 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 /* ── An item's detail ─────────────────────────────────────────────── */
 /* Item levels drill in from the right. Back also returns to Your memories,
    in one frame (TR-26), so it enters only when opened. */
+.terminal-settings--drawer[data-view='section'] .terminal-settings-content[data-entrance],
+.settings-history__detail[data-entrance],
 .settings-history__detail,
+.notes-level[data-entrance],
 .memory-manage[data-entrance] { animation: settings-history-in var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1); }
 @keyframes settings-history-in { from { opacity: 0; transform: translateX(12px); } }
 .settings-history__back {
@@ -384,8 +388,11 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .settings-history__row:not(:has(.settings-history__check)) .settings-history__open::after { left: 0; }
 .settings-history__row:not(:has(.settings-history__check, .settings-history__actions)) .settings-history__when { opacity: 1; }
 
+:root[data-reduce-motion='on'] .terminal-settings.terminal-settings--drawer .terminal-settings-content[data-entrance],
+:root[data-reduce-motion='on'] .terminal-settings [data-entrance] { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .settings-history__detail { animation: none; }
+  :root .terminal-settings.terminal-settings--drawer .terminal-settings-content[data-entrance],
+  :root .terminal-settings [data-entrance] { animation: none; }
   .settings-history__loading span { animation: none; }
 }
 
@@ -393,10 +400,10 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .terminal-settings:is([data-page='trash'], [data-page='archived']) .terminal-settings-content:has(.settings-history__detail) { display: flex; flex-direction: column; }
 .terminal-settings:is([data-page='trash'], [data-page='archived']) :is(.settings-history:has(.settings-history__detail), .settings-history__detail) { display: flex; flex: 1; flex-direction: column; }
 .terminal-settings:is([data-page='trash'], [data-page='archived']) .settings-history__detail-actions { margin-top: auto; }
-.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__tools[data-selecting] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] .settings-history__spacer { display: none; }
 .terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar[data-selecting] .ui-btn:last-child { grid-area: 1 / 2; }
-.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__toolbar > select { order: 2; flex-basis: 100%; }
+.terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__tools > select { order: 2; flex-basis: 100%; }
 
 .terminal-settings[data-page='trash'] .settings-history__search.ui-search { flex: 1 1 80px; min-width: 0; }
 .terminal-settings--drawer[data-stacked]:is([data-page='trash'], [data-page='archived']) .settings-history__search.ui-search { flex: 1 1 0; min-width: 0; }

@@ -1,4 +1,3 @@
-import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
@@ -24,7 +23,7 @@ function list(nodeId: string, projectId: string) {
   };
   return <PaneMessageList
     node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
   />;
 }
 

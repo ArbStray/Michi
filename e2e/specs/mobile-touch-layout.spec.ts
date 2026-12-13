@@ -134,6 +134,40 @@ async function size(page: Page, selector: string) {
   return box!;
 }
 
+test('Home Today, sidebar view tabs and All workspaces have 40px touch targets', async ({ browser, baseURL }) => {
+  const page = await phone(browser, baseURL);
+  await boot(page);
+  const fingerSized = async (control: Locator) => {
+    await expect(control).toBeVisible();
+    const box = await control.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const after = getComputedStyle(el, '::after');
+      const extended = after.content !== 'none' && after.content !== 'normal';
+      const width = Math.max(rect.width, extended ? parseFloat(after.width) || 0 : 0);
+      const height = Math.max(rect.height, extended ? parseFloat(after.height) || 0 : 0);
+      const x = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      const hitsControl = (dy: number) => {
+        const hit = document.elementFromPoint(x, y + dy);
+        return hit === el || (hit !== null && el.contains(hit));
+      };
+      const at = (dy: number) => { const hit = document.elementFromPoint(x, y + dy); return hit ? `${hit.tagName}.${hit.className}` : 'none'; };
+      return { width, height, top: hitsControl(-height / 2 + 1), bottom: hitsControl(height / 2 - 1), label: `${el.tagName}.${el.className}`, below: at(height / 2 - 1) };
+    });
+    expect(box.width).toBeGreaterThanOrEqual(40);
+    expect(box.height).toBeGreaterThanOrEqual(40);
+    expect(box.top).toBe(true);
+    expect(box.bottom, `${box.label}: bottom edge hits ${box.below}`).toBe(true);
+  };
+  await fingerSized(page.locator('.home-work__open'));
+  await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+  const sidebar = page.locator('.terminal-sidebar');
+  const tabs = sidebar.locator('.sidebar-view-tabs').getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  for (const tab of await tabs.all()) await fingerSized(tab);
+  await fingerSized(sidebar.locator('.sidebar-section-label__action'));
+});
+
 test('message actions, follow-up toggle and sidebar row buttons are finger-sized', async ({ browser, baseURL }) => {
   const page = await phone(browser, baseURL);
   await boot(page);

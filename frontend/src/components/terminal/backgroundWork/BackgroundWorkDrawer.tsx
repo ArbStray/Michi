@@ -1,3 +1,7 @@
+import { LabelSwap } from '../agentBlockMotion';
+import { useWidthSettle } from '../../../motion/useWidthSettle';
+import { useOverlaySwap } from '../../ui/useOverlaySwap';
+import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { isWorkflowScriptRun, type RunSummaryV1, type WorkflowRunDtoV1 } from 'michi-shared';
@@ -281,14 +285,31 @@ const EAGER_CARDS = 4;
  * mount at once, so scrolling up never meets one growing (WebKit does not
  * anchor the scroll).
  */
-function LazyCard({ eager, run, children }: { eager: boolean; run: WorkflowRunDtoV1; children: React.ReactNode }) {
+function LazyCard({ eager, run, children, heights, rowKey }: { heights: Map<string, number>; rowKey: string; eager: boolean; run: WorkflowRunDtoV1; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(eager);
   const seen = useSeenOnScreen(ref, !mounted);
   if ((eager || seen) && !mounted) setMounted(true);
-  if (mounted || eager || seen) return <>{children}</>;
+  React.useLayoutEffect(() => {
+    if (!mounted) return;
+    const card = ref.current?.firstElementChild;
+    if (!card) return;
+    const record = () => {
+      const height = card.getBoundingClientRect().height;
+      if (height > 0) heights.set(rowKey, height);
+    };
+    record();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? card.getBoundingClientRect().height;
+      if (height > 0) heights.set(rowKey, height);
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [mounted, heights, rowKey]);
+  if (mounted || eager || seen) return <div ref={ref}>{children}</div>;
   return (
-    <div ref={ref} data-testid="background-workflow-placeholder" style={{ ...WORK_CARD, minHeight: 132, padding: '14px 16px' }}>
+    <div ref={ref} data-testid="background-workflow-placeholder" style={{ ...WORK_CARD, minHeight: heights.get(rowKey) ?? 132, padding: '14px 16px' }}>
       <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>Workflow · {RUNTIME_LABEL[run.runtime]}</div>
       <div style={{ marginTop: 7, fontSize: 'calc(var(--fs-xl) + 1px)', fontWeight: 600, lineHeight: 1.3, color: 'var(--term-fg)', overflowWrap: 'anywhere' }}>{workflowDisplayName(run.name)}</div>
     </div>
@@ -349,7 +370,8 @@ function WorkSection<T extends { active: boolean }>({ noun, items, keyOf, isFail
  */
 type RowFocus = { key: string; seq: number; threadKey: string; step?: number };
 
-function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetFold, rowFocus, onClose, onMenuOpenChange, focusKey, aboveFocus, nesting }: {
+function WorkGroup({ heights, group, showHeader, expandedKey, onToggle, openFolds, onSetFold, rowFocus, onClose, onMenuOpenChange, focusKey, aboveFocus, nesting }: {
+  heights: Map<string, number>;
   group: WorkGroupValue;
   /** Null without the runs feed: nothing nests. */
   nesting: RunNesting | null;
@@ -416,7 +438,7 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
                 ? <MultiModelWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key}
                   focus={rowFocus?.key === key ? rowFocus : undefined} onClose={onClose} onMenuOpenChange={onMenuOpenChange} />
                 : (
-                  <LazyCard eager={eager || expandedKey === key} run={item.run.value}>
+                  <LazyCard heights={heights} rowKey={key} eager={eager || expandedKey === key} run={item.run.value}>
                     <WorkflowWorkCard runKey={item.runKey} rowKey={key} expanded={expandedKey === key} onToggle={onToggle} />
                   </LazyCard>
                 )}
@@ -481,7 +503,7 @@ function WorkGroup({ group, showHeader, expandedKey, onToggle, openFolds, onSetF
 const NO_FOLDS: ReadonlySet<string> = new Set();
 
 const SCOPES: Array<{ value: Scope; label: string }> = [
-  { value: 'conversation', label: 'This conversation' },
+  { value: 'conversation', label: 'This chat' },
   { value: 'thread', label: 'Whole thread' },
 ];
 
@@ -494,6 +516,15 @@ function ScopeMenu({ scope, onChange, open, onOpenChange, phone }: {
   phone: boolean;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
+  const swap = useOverlaySwap(scope);
+  const reduced = useReducedMotion();
+  useWidthSettle(anchor, String(swap.move));
+  React.useLayoutEffect(() => {
+    const chip = anchor.current;
+    if (!swap.animate && chip?.hasAttribute('data-width-settling')) {
+      chip.getAnimations().forEach(animation => animation.cancel());
+    }
+  }, [swap]);
   const label = SCOPES.find((entry) => entry.value === scope)?.label ?? '';
   return (
     <>
@@ -511,7 +542,7 @@ function ScopeMenu({ scope, onChange, open, onOpenChange, phone }: {
           padding: phone ? '8px 10px' : '4px 7px',
         }}
       >
-        {label}
+        {reduced ? label : <LabelSwap key={swap.generation} k={scope}>{label}</LabelSwap>}
         <span aria-hidden style={{ fontSize: 'var(--fs-2xs)' }}>▾</span>
       </button>
       <AnimatePresence>{open && anchor.current && (
@@ -544,6 +575,9 @@ export interface BackgroundWorkDrawerProps extends Pick<DrawerShellProps, 'open'
 
 export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onClose, motion, onPresenceChange, request, requestSeq }: BackgroundWorkDrawerProps) {
   const { activeProject } = useChatProjects();
+  // Measured card heights belong to one workspace; switching workspaces starts a fresh cache.
+  const heightsProjectId = activeProject?.id;
+  const heights = useMemo(() => { void heightsProjectId; return new Map<string, number>(); }, [heightsProjectId]);
   const focusKey = request.focus ? itemKey(request.nodeId, request.focus) : null;
   const [scope, setScope] = useState<Scope>('conversation');
   const [expandedKey, setExpandedKey] = useState<string | null>(focusKey);
@@ -765,7 +799,7 @@ export default function BackgroundWorkDrawer({ open, onClose, closeAtOnce = onCl
               </span>
             </div>
           ) : shown.map((group, index) => (
-            <WorkGroup key={group.node.nodeId} group={group} showHeader={scope === 'thread'} expandedKey={expandedKey} onToggle={onToggle} openFolds={openFolds} onSetFold={onSetFold}
+            <WorkGroup heights={heights} key={group.node.nodeId} group={group} showHeader={scope === 'thread'} expandedKey={expandedKey} onToggle={onToggle} openFolds={openFolds} onSetFold={onSetFold}
               rowFocus={rowFocus} onClose={closeAtOnce} onMenuOpenChange={onItemMenuOpenChange} focusKey={focusKey} aboveFocus={index < focusGroup} nesting={nesting} />
           ))}
         </div>

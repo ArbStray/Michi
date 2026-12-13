@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { PAGE_LAYOUT_RULE_LIMITS, type PageDto } from 'michi-shared';
 import { addLayoutRule } from '../../../services/api/spacesHome';
 import { notifyPageChanged } from '../../../state/pages/pageEvents';

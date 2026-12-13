@@ -11,7 +11,7 @@ import { loadPiAi, loadPiAgentCore, loadPiTypebox } from '../src/agents/pi/piAi'
 import { chatOwner, runOwner } from './helpers/owners';
 
 const deps: PiSessionDeps = {
-  bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+  bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
   preamble: 'Only follow the host prompt.', cwd: '/tmp', enableFollowUps: false,
   workspaceId: 'workspace', ownerUserId: 'user', owner: runOwner('run', 'attempt'), profileHash: 'profile',
 };

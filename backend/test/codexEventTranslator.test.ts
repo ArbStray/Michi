@@ -5,10 +5,12 @@
  * emitted NormalizedEvents. Uses node:test (NOT vitest).
  */
 
+import './contracts/codex/isolation';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCodexTranslator } from 'michi-runtime/internal/adapters/codex/codexEventTranslator';
 import type { NormalizedEvent } from '../src/services/chatEvents';
+import { activeWire, threadId, turnId, turnNotification } from './contracts/codex/wire';
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -30,6 +32,52 @@ function makeTranslator(): {
 type AnyEv = Record<string, unknown>;
 
 describe('codexEventTranslator', () => {
+  test('only the active parent turn emits diff snapshots, including an empty diff', async (t) => {
+    const wire = await activeWire(t, true);
+    const childId = 'child-thread';
+    wire.send({ method: 'thread/started', params: { thread: { id: childId, parentThreadId: threadId } } });
+    const diff = '@@ -1 +1 @@\n-old\n+new\n';
+    for (const params of [
+      { threadId, turnId, diff },
+      { threadId: childId, turnId: 'child-turn', diff: 'child diff' },
+      { threadId, turnId: 'other-turn', diff: 'other diff' },
+      { threadId, turnId, diff: '' },
+    ]) {
+      wire.send({ method: 'turn/diff/updated', params }, 'ServerNotification');
+    }
+    wire.send(turnNotification('completed'), 'ServerNotification');
+    await wire.drain;
+    assert.ok(wire.events.some(e => e.kind === 'subagent_list_update' && e.subagents.some(s => s.sessionId === childId)));
+    assert.deepEqual(wire.events.filter(e => e.kind === 'turn_diff'), [
+      { kind: 'turn_diff', diff },
+      { kind: 'turn_diff', diff: '' },
+    ]);
+  });
+
+  test('a provider retry ends on resumed output or terminal failure', () => {
+    for (const failed of [false, true]) {
+      const { emitted, feed } = makeTranslator();
+      feed('error', { error: { message: 'busy' }, willRetry: true });
+      if (!failed) feed('item/agentMessage/delta', { delta: 'hello' });
+      feed('turn/completed', { turn: { status: failed ? 'failed' : 'completed' } });
+      assert.deepEqual(emitted.map(e => e.kind), failed
+        ? ['retry_start', 'retry_end', 'usage_summary', 'runtime_error', 'turn_end']
+        : ['retry_start', 'retry_end', 'chunk', 'usage_summary', 'turn_end']);
+    }
+  });
+  test('classifies provider failures only when the turn fails, retaining notification metadata', () => {
+    for (const [error, code] of [
+      [{ message: 'opaque', codexErrorInfo: 'serverOverloaded' }, 'provider_overloaded'],
+      [{ message: 'unexpected status 403 Forbidden: private detail' }, 'provider_forbidden'],
+    ] as const) {
+      const { emitted, feed } = makeTranslator();
+      feed('error', { error, willRetry: true });
+      assert.equal(emitted.some((event) => event.kind === 'runtime_error'), false);
+      feed('turn/completed', { turn: { status: 'failed' } });
+      const failure = emitted.find((event) => event.kind === 'runtime_error');
+      assert.equal(failure?.kind === 'runtime_error' ? failure.code : undefined, code);
+    }
+  });
   // ── Text deltas: agent messages and paragraph breaks ────────────────────
 
   test('deltas of one agent message stream as they come, with nothing added', () => {

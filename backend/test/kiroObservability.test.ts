@@ -13,7 +13,7 @@ import type { AgentToolBridge } from '../src/agents/toolBridge';
 import type { RuntimeObservability } from 'michi-runtime/internal/contract/host';
 import { michiTestHost } from './helpers/michiTestHost';
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 function recordingObservability() {
   const events: Array<[string, ...unknown[]]> = [];

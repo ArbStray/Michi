@@ -63,7 +63,10 @@
             "__michi_internal__": {
               "url": "http://127.0.0.1:3001/api/mcp/fake-slot-1",
               "headers": [],
-              "default_tools_approval_mode": "approve"
+              "default_tools_approval_mode": "approve",
+              "omit_tools_from": [
+                "deferred"
+              ]
             }
           },
           "features": {

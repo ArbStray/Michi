@@ -49,6 +49,20 @@ const rect = (left: number, top: number, width: number, height: number) => ({
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('MultiModelModelPicker', () => {
+  it('offers runtimes without a read-only lane for answers and filters them for synthesis', () => {
+    const dto: ReadyModelsDto = { ...DTO, runtimes: [...DTO.runtimes, { runtimeId: 'crew', label: 'Crew', models: [], defaultProviderId: null, defaultModelId: null, workflowLane: false }] };
+    const ready = { status: 'ready' as const, dto };
+    const legacy = renderPicker({ ready });
+    expect(within(legacy.picker).getByRole('group', { name: 'Crew' })).toBeTruthy();
+    legacy.unmount();
+    const answers = renderPicker({ ready, workflowAccess: 'write' });
+    expect(within(answers.picker).getByRole('group', { name: 'Crew' })).toBeTruthy();
+    answers.unmount();
+    const compare = renderPicker({ ready, workflowAccess: 'read-only' });
+    expect(within(compare.picker).queryByRole('group', { name: 'Crew' })).toBeNull();
+    expect(within(compare.picker).getByRole('group', { name: 'Codex' })).toBeTruthy();
+  });
+
   it('offers the default of a runtime or provider whose model list is empty', () => {
     const { picker, onPick, onLoad } = renderPicker();
     expect(onLoad).toHaveBeenCalledTimes(1);

@@ -1,3 +1,4 @@
+import { useFadeOnShow, usePreviousIds } from '../useFadeOnShow';
 import { useState } from 'react';
 import type { MichiContextItem } from 'michi-shared';
 import { AllThreadsIcon, ChatIcon, CloseIcon, DocIcon, MonitorIcon, SquareCheckIcon } from '../icons';
@@ -27,10 +28,11 @@ export function SentAttachmentChips({ chips }: { chips: readonly SentContextChip
   );
 }
 
-export function AttachmentChip({ item, onRemove }: { item: MichiContextItem; onRemove: () => void }) {
+export function AttachmentChip({ item, onRemove, fresh = false }: { fresh?: boolean; item: MichiContextItem; onRemove: () => void }) {
   const label = attachmentChipLabel(item);
+  const [enter] = useState(fresh);
   return (
-    <span className="assistant-attach" data-assistant-attachment={item.kind}>
+    <span className="assistant-attach" data-fade-in={enter ? '' : undefined} data-assistant-attachment={item.kind}>
       <span className="assistant-attach__icon" aria-hidden="true"><KindIcon kind={item.kind} /></span>
       <span className="assistant-attach__text" title={label}>{label}</span>
       <button type="button" className="assistant-attach__x" aria-label={`Remove ${label}`} onClick={onRemove}><CloseIcon size="sm" /></button>
@@ -46,14 +48,17 @@ export function AttachmentChip({ item, onRemove }: { item: MichiContextItem; onR
 export function AssistantAttachmentsPreBlock({ nodeId }: { nodeId: string }) {
   const { attachments } = useAssistantComposer(nodeId);
   const [expanded, setExpanded] = useState(false);
-  if (attachments.length === 0) return null;
   const visible = expanded ? attachments : attachments.slice(0, VISIBLE_ATTACHMENTS);
   const hidden = attachments.length - visible.length;
+  const previous = usePreviousIds(visible);
+  const moreFade = useFadeOnShow(hidden > 0);
+  if (attachments.length === 0) return null;
   return (
     <div className="assistant-attachments" aria-label="Attached for the assistant">
       {visible.map((item) => (
         <AttachmentChip
           key={`${item.kind}:${item.id}`}
+          fresh={!!previous && !previous.has(item.id)}
           item={item}
           onRemove={() => removeAssistantAttachment(nodeId, item)}
         />
@@ -61,7 +66,7 @@ export function AssistantAttachmentsPreBlock({ nodeId }: { nodeId: string }) {
       {hidden > 0 && (
         <button
           type="button"
-          className="assistant-attach assistant-attach--more"
+          className="assistant-attach assistant-attach--more" data-fade-in={moreFade}
           aria-label={`Show ${hidden} more`}
           onClick={() => setExpanded(true)}
         >

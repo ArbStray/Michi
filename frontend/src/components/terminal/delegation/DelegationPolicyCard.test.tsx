@@ -6,6 +6,9 @@ import type { DelegationPolicyBodyV1, DelegationPolicyDraftV1, DelegationPolicyV
 import { DelegationPolicyCard, POLICY_CHANGED } from './DelegationPolicyCard';
 import { DelegationPolicyReceipt } from './DelegationPolicyReceipt';
 
+/** Text a reader sees: BusyLabel keeps its other label in the same cell, aria-hidden. */
+const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
+
 const api = vi.hoisted(() => ({ fetchDelegationDraft: vi.fn(), answerDelegationDraft: vi.fn() }));
 vi.mock('../../../services/api/delegationPolicies', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../services/api/delegationPolicies')>(),
@@ -113,7 +116,7 @@ describe('DelegationPolicyCard', () => {
       ['native', 'ChangedBuilt-in subagents: Allowed → Use routes'],
       ['limits', 'ChangedLimits: None → 3 at once per chat · 10 min per run'],
     ]);
-    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Saving…' }).getAttribute('aria-disabled')).toBe('true');
     expect((screen.getByRole('button', { name: 'Discard' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole('alert').textContent).toBe('Could not save. Try again.');
     rerender(card({ draft: over, current: saved({ ...POLICY }) }));
@@ -126,7 +129,7 @@ describe('DelegationPolicyCard', () => {
     // Saved again since it was proposed: the backend would refuse Confirm.
     rerender(card({ draft: over, current: saved({ revision: 3 }) }));
     expect(screen.getByTestId('delegation-policy-card').querySelector('.gmeta')?.textContent).toBe(POLICY_CHANGED);
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Discard']);
+    expect(screen.getAllByRole('button').map(visibleText)).toEqual(['Discard']);
     rerender(card({ readOnly: true }));
     expect(screen.queryByRole('button')).toBeNull();
   });

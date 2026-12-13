@@ -28,7 +28,7 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   // Its search starts with focus, and its pages sit in groups beside the page.
   const search = drawer.getByRole('searchbox', { name: 'Search settings' });
   const sections = drawer.getByRole('navigation', { name: 'Settings sections' });
-  await expect(sections.getByRole('group', { name: 'Workspace' }).getByRole('button', { name: 'Machines', exact: true })).toBeVisible();
+  await expect(sections.getByRole('group', { name: 'App' }).getByRole('button', { name: 'Machines', exact: true })).toBeVisible();
   await expect(sections.getByRole('button', { name: 'Keyboard shortcuts', exact: true })).toBeVisible();
   await expect(drawer.getByRole('complementary', { name: 'Preview' })).toBeVisible();
   await expect(areaButton(page, 'settings')).toHaveAttribute('aria-expanded', 'true');
@@ -51,9 +51,9 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   await drawer.getByRole('region', { name: 'Search results' }).getByRole('button', { name: /Notifications/ }).first().click();
   await expect(drawer.getByRole('heading', { level: 1, name: 'Notifications', exact: true })).toBeVisible();
   await expect(search).toHaveValue('');
-  await search.fill('corner');
+  await search.fill('composer size');
   await page.keyboard.press('Enter');
-  await expect(drawer.getByRole('slider', { name: 'Corner radius' })).toBeInViewport();
+  await expect(drawer.getByRole('slider', { name: 'Composer size' })).toBeInViewport();
   await expect(drawer.locator('[data-search-hit]')).toHaveCount(1);
   // Escape clears a query before it closes the window.
   await search.fill('zzz');
@@ -90,7 +90,7 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   await drawer.locator('.ui-overlay-header').getByRole('button', { name: 'Back', exact: true }).click();
   const list = drawer.getByRole('navigation', { name: 'Settings sections' });
   await expect(list).toBeVisible();
-  const machines = list.getByRole('group', { name: 'Workspace' }).getByRole('button', { name: 'Machines', exact: true });
+  const machines = list.getByRole('group', { name: 'App' }).getByRole('button', { name: 'Machines', exact: true });
   await expect(machines).toBeVisible();
   expect((await machines.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(list.getByRole('button', { name: /shortcuts/i })).toHaveCount(0);
@@ -153,4 +153,19 @@ test('a stalled settings category does not block Appearance or category navigati
     release();
     await page.unrouteAll({ behavior: 'wait' });
   }
+});
+
+test('an OS-reduced Settings search hit keeps its accent outline until the marker clears', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installMockApi(page);
+  await bootWithWorkspace(page, 'Settings search hit');
+  await openSettings(page, 'Appearance');
+  await page.evaluate(() => document.documentElement.removeAttribute('data-reduce-motion'));
+  const search = page.getByRole('searchbox', { name: 'Search settings' });
+  await search.fill('composer size');
+  await search.press('Enter');
+  const hit = page.locator('[data-search-hit]');
+  await expect(hit).toHaveCSS('animation-name', 'none');
+  expect(await hit.evaluate(el => getComputedStyle(el).outlineColor)).not.toBe('rgba(0, 0, 0, 0)');
+  await expect(hit).toHaveCount(0);
 });

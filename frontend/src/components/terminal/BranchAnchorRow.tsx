@@ -20,6 +20,7 @@ export const ANCHOR_GROW_STYLE: React.CSSProperties = { display: 'flow-root' };
 export interface BranchAnchorRowProps {
   /** Display title of the child branch. */
   title: string;
+  automaticallyNamed?: boolean;
   /** Number of messages in the child. Renders as "1 message" / "3 messages". */
   messageCount: number;
   /** Unix ms when the fork was created. Used for relative time display. */
@@ -53,8 +54,16 @@ export function BranchStatusLabel({ status, size }: { status: ChatNodeState['sta
   );
 }
 
+/** A manual rename replaces the slot, including any automatic title still leaving. */
+export function BranchTitle({ title, automatic }: { title: string; automatic?: boolean }) {
+  const [slot, setSlot] = React.useState({ title, revision: 0 });
+  if (slot.title !== title) setSlot({ title, revision: automatic ? slot.revision : slot.revision + 1 });
+  return <LabelSwap key={slot.revision} k={title}>{title}</LabelSwap>;
+}
+
 export const BranchAnchorRow = React.memo(function BranchAnchorRow({
   title,
+  automaticallyNamed,
   messageCount,
   createdAt,
   status,
@@ -76,7 +85,7 @@ export const BranchAnchorRow = React.memo(function BranchAnchorRow({
       onClick={onOpen}
     >
       <span className="t-branch-anchor-glyph" aria-hidden><BranchIcon size="lg" /></span>
-      <span className="t-branch-anchor-name">{title}</span>
+      <span className="t-branch-anchor-name"><BranchTitle title={title} automatic={automaticallyNamed} /></span>
       <span className="t-branch-anchor-meta" id={metaId}>
         <BranchStatusLabel status={status} />
         <span className="t-branch-anchor-details">

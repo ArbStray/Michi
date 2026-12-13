@@ -1,60 +1,40 @@
 import React, { useId, useState } from 'react';
 import { isAgentRunSessionId } from '../agentRuns/agentRunSubagent';
-import { AgentRunDetailFoot, AgentRunDetailHead } from '../agentRuns/AgentRunControls';
+import { AgentRunDetailChanges, AgentRunDetailFoot, AgentRunDetailHead, useAgentRunNeedsYou } from '../agentRuns/AgentRunControls';
 import { formatTokenCount } from 'michi-shared';
 import type { SubagentActivity, SubagentInfo } from '../../../state/chatTypes';
 import MarkdownContent from '../../MarkdownContent';
-import { resultProseVars } from '../resultProseVars';
 import { formatDurationMs, isFailedStatus, isRunningStatus } from '../toolCallGrouping';
-import {
-  subagentToolCount,
-  subagentTone,
-} from './subagentPresentation';
-import { CloseIcon } from '../icons';
-import { DisclosureChevron } from '../primitives';
+import { subagentToolCount, subagentTone } from './subagentPresentation';
+import { ClearedSteps } from './ClearedSteps';
+import { ClampedSection, DetailFold, DetailFooter } from './detailParts';
+import { CloseIcon, TurningChevronRightIcon } from '../icons';
 
 /**
  * The expanded body of a subagent in the Background work drawer, opened in
- * place under its row: what it was asked (task), what it did (steps), what
- * it returned (result / error) and what it cost.
+ * place under its row. It shows little until asked: what the agent does now
+ * (its newest steps while it runs), what it needs, and what it returned or
+ * why it failed. Its changes, its steps and its task wait behind fold rows,
+ * and the last row says what ran it beside its one action.
  *
- * It follows a workflow agent's detail: no box and no fill, each label above
- * its content, every line starting where the row's name starts. Its length
- * is on the row, on the row's one clock, so the detail does not repeat it.
+ * It follows a workflow agent's detail: no box and no fill, every part
+ * starting where the row's name starts. Its length is on the row, on the
+ * row's one clock, so the detail does not repeat it.
  */
 
 const MONO = 'var(--font-mono)';
+/** The newest steps the opened list shows before "N earlier", the live block's lines counted. */
 const ACTIVITY_PREVIEW = 12;
-const TASK_PREVIEW_CHARS = 600;
+/** The newest steps shown while it runs, above the folds. */
+const LIVE_STEPS = 3;
+const NO_ACTIVITY: readonly SubagentActivity[] = [];
 
 const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
-
-/** On .t-hover-fg .t-rest-ink buttons: the resting muted ink is the class's, so hover can step it to fg. */
-const textButtonStyle: React.CSSProperties = {
-  border: 0,
-  padding: 0,
-  font: 'inherit',
-  fontSize: 'var(--fs-xs)',
-  cursor: 'pointer',
-  textDecoration: 'underline',
-  textDecorationColor: 'var(--term-line-s)',
-  textUnderlineOffset: 2,
-};
-
-/** A label over its content; the first one sits close to the row. */
-function Section({ label, tone, first, children }: { label: string; tone?: string; first: boolean; children: React.ReactNode }) {
-  return (
-    <>
-      <div style={{ margin: first ? '4px 0 3px' : '10px 0 3px', fontSize: 'var(--fs-xs)', color: tone ?? 'var(--term-muted)' }}>{label}</div>
-      <div style={{ minWidth: 0, fontSize: 'var(--fs-sm)', lineHeight: 1.5, color: 'var(--term-mid)' }}>{children}</div>
-    </>
-  );
-}
 
 /** A tool as a small label and its argument in quiet mono, like the row's summary. */
 function StepLine({ item, now }: { item: SubagentActivity; now: boolean }) {
   if (item.kind === 'message') {
-    return <span style={{ ...ellipsis, flex: 1, color: 'var(--term-mid)' }}>{item.title}</span>;
+    return <span style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-sm)', color: 'var(--term-mid)' }}>{item.title}</span>;
   }
   const tool = item.toolKind || item.title.split(/\s+/)[0] || 'tool';
   const arg = item.detail && item.detail !== item.title ? item.detail : item.title.slice(tool.length).trim();
@@ -66,17 +46,35 @@ function StepLine({ item, now }: { item: SubagentActivity; now: boolean }) {
   );
 }
 
-function ActivityRow({ item, running }: { item: SubagentActivity; running: boolean }) {
-  const [open, setOpen] = useState(false);
-  const hasOutput = item.kind === 'tool' && !!item.output;
-  const failed = isFailedStatus(item.status) || item.status === 'interrupted';
+function stepFailed(item: SubagentActivity): boolean {
+  return isFailedStatus(item.status) || item.status === 'interrupted';
+}
+
+/** A step's line, in the live block and in the list: its failure mark, what it is, and "now" or how long it took. */
+function StepBody({ item, running }: { item: SubagentActivity; running: boolean }) {
   // The step at work while the agent runs: said by its place and "now", not a light.
   const now = running && item.kind === 'tool' && isRunningStatus(item.status);
   const duration = item.startedAt !== undefined && item.endedAt !== undefined && item.endedAt >= item.startedAt
     ? item.endedAt - item.startedAt
     : undefined;
   return (
-    <li data-testid="subagent-activity-row" data-activity-kind={item.kind} style={{ listStyle: 'none', minWidth: 0 }}>
+    <>
+      {stepFailed(item) && <CloseIcon size={8} style={{ flexShrink: 0, color: 'var(--term-danger)' }} />}
+      <StepLine item={item} now={now} />
+      {(now || duration !== undefined) && (
+        <span style={{ flexShrink: 0, paddingLeft: 8, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: now ? 'var(--term-fg)' : 'var(--term-faint)' }}>
+          {now ? 'now' : formatDurationMs(duration!)}
+        </span>
+      )}
+    </>
+  );
+}
+
+function ActivityRow({ item, running, startOpen }: { item: SubagentActivity; running: boolean; startOpen: boolean }) {
+  const hasOutput = item.kind === 'tool' && !!item.output;
+  const [open, setOpen] = useState(startOpen && hasOutput);
+  return (
+    <li data-testid="subagent-activity-row" data-activity-kind={item.kind}>
       <div
         role={hasOutput ? 'button' : undefined}
         tabIndex={hasOutput ? 0 : undefined}
@@ -85,114 +83,108 @@ function ActivityRow({ item, running }: { item: SubagentActivity; running: boole
         onKeyDown={hasOutput ? (event) => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen((value) => !value); }
         } : undefined}
-        className={hasOutput ? 't-hover-fg' : undefined}
-        style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 20, minWidth: 0, cursor: hasOutput ? 'pointer' : 'default' }}
+        className="subagent-step"
       >
-        {failed && <CloseIcon size={8} style={{ flexShrink: 0, color: 'var(--term-danger)' }} />}
-        {item.kind === 'message' && <span aria-hidden style={{ width: 8, flexShrink: 0, color: 'var(--term-faint)', fontSize: 'var(--fs-xs)', lineHeight: 1 }}>›</span>}
-        <StepLine item={item} now={now} />
-        {(now || duration !== undefined) && (
-          <span style={{ flexShrink: 0, paddingLeft: 8, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: now ? 'var(--term-fg)' : 'var(--term-faint)' }}>
-            {now ? 'now' : formatDurationMs(duration!)}
+        <StepBody item={item} running={running} />
+        {hasOutput && (
+          <span aria-hidden className="subagent-step__chev-box">
+            <TurningChevronRightIcon size="sm" groupClassName="subagent-step__chev" />
           </span>
         )}
-        {hasOutput && <DisclosureChevron open={open} style={{ flexShrink: 0, fontSize: 'var(--fs-2xs)', color: 'var(--term-faint)' }} />}
       </div>
       {open && hasOutput && (
-        <pre
-          className="term-scrollbar"
-          style={{
-            margin: '3px 0 5px',
-            padding: '5px 8px',
-            maxHeight: 220,
-            overflowY: 'auto',
-            borderRadius: 'var(--ui-radius)',
-            background: 'var(--term-alt)',
-            fontFamily: MONO,
-            fontSize: 'var(--fs-xs)',
-            lineHeight: 1.5,
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-all',
-            color: failed ? 'var(--term-danger-text)' : 'var(--term-mid)',
-            fontVariantLigatures: 'none',
-          }}
-        >
-          {item.output}
-        </pre>
+        <pre className="term-scrollbar subagent-step__out" data-failed={stepFailed(item) || undefined}>{item.output}</pre>
       )}
     </li>
   );
 }
 
-function ActivityList({ subagent, running }: { subagent: SubagentInfo; running: boolean }) {
-  const [showAll, setShowAll] = useState(false);
-  const activity = subagent.activity ?? [];
-  const hidden = showAll ? 0 : Math.max(0, activity.length - ACTIVITY_PREVIEW);
-  const visible = hidden > 0 ? activity.slice(hidden) : activity;
+/** The newest steps while it runs, newest on top: lines to read, with nothing to open. */
+function LiveSteps({ items }: { items: readonly SubagentActivity[] }) {
+  return (
+    <ul data-testid="subagent-live" aria-label="Latest steps" className="subagent-live">
+      {items.map((item) => (
+        <li key={item.id} data-testid="subagent-live-step" className="subagent-live__line">
+          <StepBody item={item} running />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Every step behind one fold row, newest first. The steps the live block
+ * shows are not repeated; the newest twelve (the live block's counted) list
+ * at once and the rest wait behind "N earlier". A failed agent's newest
+ * failed step starts with its output open, the first time the list opens.
+ * While the live block shows, the row is the rest of the list under it,
+ * "N earlier" in the compact density, and there is none when it shows all.
+ */
+function Steps({ subagent, live, running, failed }: {
+  subagent: SubagentInfo;
+  /** How many of the newest steps the live block shows. */
+  live: number;
+  running: boolean;
+  failed: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [earlierOpen, setEarlierOpen] = useState(false);
+  const [firstOpening, setFirstOpening] = useState(true);
+  const panelId = useId();
+  const earlierId = useId();
+  const cleared = subagent.eventsClearedAt !== undefined;
+  const activity = subagent.activity ?? NO_ACTIVITY;
   const dropped = subagent.activityDropped ?? 0;
+  const rest = activity.slice(0, activity.length - live).reverse();
+  const shown = Math.max(0, ACTIVITY_PREVIEW - live);
+  const first = rest.slice(0, shown);
+  const earlier = rest.slice(shown);
+  const failedSteps = failed ? activity.filter(stepFailed) : NO_ACTIVITY;
+  const startOpenId = firstOpening ? failedSteps[failedSteps.length - 1]?.id : undefined;
+  const count = cleared ? undefined : (
+    <>
+      {activity.length + dropped}
+      {failedSteps.length > 0 && <span className="subagent-fold__bad"> · {failedSteps.length} failed</span>}
+    </>
+  );
+  // Every step is in the live block: nothing is left to fold.
+  if (!cleared && rest.length === 0 && dropped === 0) return null;
+  // Under the live block the row reads as what is left of the list.
+  const underLive = live > 0 && !cleared;
+  const list = (label: string, items: readonly SubagentActivity[]) => items.length > 0 && (
+    <ol aria-label={label} className="subagent-steps">
+      {items.map((item) => <ActivityRow key={item.id} item={item} running={running} startOpen={item.id === startOpenId} />)}
+    </ol>
+  );
+  const notKept = dropped > 0 && (
+    <div className="subagent-steps__dropped">{dropped} earlier {dropped === 1 ? 'step' : 'steps'} not kept</div>
+  );
+  const toggle = () => {
+    // Closing ends the first opening: a failed step's output opens by itself once.
+    if (open) setFirstOpening(false);
+    setOpen((value) => !value);
+  };
   return (
     <>
-      {(hidden > 0 || dropped > 0) && (
-        <div style={{ marginBottom: 2, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
-          {hidden > 0 ? (
-            <button type="button" className="t-hover-fg t-rest-ink" style={textButtonStyle} onClick={() => setShowAll(true)}>
-              Show {hidden} earlier {hidden === 1 ? 'step' : 'steps'}
-            </button>
-          ) : (
-            <span>{dropped} earlier {dropped === 1 ? 'step' : 'steps'} not kept</span>
+      {underLive
+        ? <DetailFold label={`${rest.length + dropped} earlier`} density="compact" open={open} onToggle={toggle} controls={open ? panelId : undefined} />
+        : <DetailFold label="Steps" count={count} open={open} onToggle={toggle} controls={open ? panelId : undefined} />}
+      {open && (
+        <div id={panelId} className="subagent-panel">
+          {cleared ? <ClearedSteps /> : (
+            <>
+              {list('Steps', first)}
+              {earlier.length > 0 ? (
+                <>
+                  <DetailFold label={`${earlier.length} earlier`} density="compact" open={earlierOpen} onToggle={() => setEarlierOpen((value) => !value)} controls={earlierOpen ? earlierId : undefined} />
+                  {earlierOpen && <div id={earlierId} className="subagent-panel">{list('Earlier steps', earlier)}{notKept}</div>}
+                </>
+              ) : notKept}
+            </>
           )}
         </div>
       )}
-      <ol aria-label="Subagent activity" style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {visible.map((item) => <ActivityRow key={item.id} item={item} running={running} />)}
-      </ol>
     </>
-  );
-}
-
-function TaskText({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const taskId = useId();
-  const long = text.length > TASK_PREVIEW_CHARS;
-  const shown = expanded || !long ? text : `${text.slice(0, TASK_PREVIEW_CHARS).trimEnd()}…`;
-  return (
-    <>
-      <div id={taskId} data-testid="subagent-task" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{shown}</div>
-      {long && (
-        <button
-          type="button"
-          className="t-hover-fg t-rest-ink"
-          aria-expanded={expanded}
-          aria-controls={taskId}
-          style={{ ...textButtonStyle, marginTop: 3 }}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? 'Show less' : 'Show full task'}
-        </button>
-      )}
-    </>
-  );
-}
-
-/** What it cost and what ran it; its length is on the row. */
-function MetaLine({ subagent }: { subagent: SubagentInfo }) {
-  const tools = subagentToolCount(subagent);
-  const parts = [
-    subagent.model,
-    subagent.usage?.totalTokens !== undefined ? `${formatTokenCount(subagent.usage.totalTokens)} tokens` : undefined,
-    tools > 0 ? `${tools} ${tools === 1 ? 'tool' : 'tools'}` : undefined,
-    subagent.source,
-  ].filter(Boolean);
-  if (parts.length === 0) return null;
-  return (
-    <div data-testid="subagent-meta" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
-      {parts.map((part, index) => (
-        <React.Fragment key={`${part}-${index}`}>
-          {index > 0 && <span aria-hidden>·</span>}
-          <span>{part}</span>
-        </React.Fragment>
-      ))}
-    </div>
   );
 }
 
@@ -213,55 +205,64 @@ export function SubagentDetail({ subagent, active, style, id }: {
   /** Placement under the row (its margins line the text up with the row's name). */
   style?: React.CSSProperties;
 }) {
-  const activityCount = (subagent.activity?.length ?? 0) + (subagent.activityDropped ?? 0);
+  const activity = subagent.activity ?? NO_ACTIVITY;
   const running = subagent.status === 'working' && active !== false;
   const agentRun = isAgentRunSessionId(subagent.sessionId);
+  const tone = subagentTone(subagent, active);
   // Reads "stopped" (SUBAGENT_TONE_LABEL), so its error is a reason, not a failure.
-  const stopped = subagentTone(subagent, active) === 'cancelled';
-  const sections: Array<{ label: string; tone?: string; body: React.ReactNode }> = [];
-  if (subagent.prompt) sections.push({ label: 'Task', body: <TaskText text={subagent.prompt} /> });
-  if (activityCount > 0) sections.push({ label: 'Steps', body: <ActivityList subagent={subagent} running={running} /> });
-  if (subagent.error) {
-    sections.push({
-      label: stopped ? 'Why it stopped' : 'Error',
-      tone: stopped ? undefined : 'var(--term-danger-text)',
-      body: (
-        <pre
-          data-testid="subagent-error"
-          data-error-tone={stopped ? 'stopped' : 'error'}
-          style={{ margin: 0, fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: stopped ? 'var(--term-mid)' : 'var(--term-danger-text)' }}
-        >
-          {subagent.error}
-        </pre>
-      ),
-    });
-  }
-  if (subagent.result) {
-    sections.push({
-      label: 'Result',
-      body: (
-        <div data-testid="subagent-result">
-          {/* Typography has no prose-xs; the wrapper size scales its em-based children. */}
-          <MarkdownContent text={subagent.result} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />
-        </div>
-      ),
-    });
-  }
+  const stopped = tone === 'cancelled';
+  const cleared = subagent.eventsClearedAt !== undefined;
+  const hasSteps = cleared || activity.length + (subagent.activityDropped ?? 0) > 0;
+  // A Run that waits on the person leads with its request, not with the steps before it.
+  const needsYou = useAgentRunNeedsYou(subagent.sessionId);
+  const live = running && !cleared && !needsYou ? activity.slice(-LIVE_STEPS).reverse() : NO_ACTIVITY;
+  const hasBody = !!subagent.prompt || hasSteps || !!subagent.error || !!subagent.result;
   const note = subagent.background && subagent.status !== 'working' && !subagent.outcome
-    ? { text: 'Still running after this turn ended. Its result arrives with a later reply.', color: 'var(--term-mid)' }
-    : sections.length === 0 && !subagent.background
-      ? { text: running ? 'Waiting for the first step…' : 'The runtime reported no detail for this subagent.', color: 'var(--term-muted)' }
+    ? { text: 'Still running after this turn ended. Its result arrives with a later reply.', quiet: false }
+    : !hasBody && !subagent.background
+      ? { text: running ? 'Waiting for the first step…' : 'The runtime reported no detail for this subagent.', quiet: true }
       : undefined;
+  const tokens = subagent.usage?.totalTokens !== undefined ? `${formatTokenCount(subagent.usage.totalTokens)} tokens` : undefined;
+  // The Steps row counts the steps; where it shows no count, the footer keeps the runtime's tool count.
+  const toolCount = !hasSteps || cleared ? subagentToolCount(subagent) : 0;
+  const tools = toolCount > 0 ? `${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}` : undefined;
+  const ownLine = [subagent.model, tokens, tools, subagent.source];
   return (
-    <div id={id ?? subagentDetailDomId(subagent)} data-testid="subagent-detail" style={{ fontFamily: 'var(--ui-font)', minWidth: 0, ...style }}>
-      {/* An Agent Run's runtime, speed and where it works, and its approvals, above what it did. */}
+    <div id={id ?? subagentDetailDomId(subagent)} data-testid="subagent-detail" className="subagent-detail" style={style}>
+      {/* What an Agent Run waits on the person for, above what it does. */}
       {agentRun && <AgentRunDetailHead sessionId={subagent.sessionId} />}
-      {sections.map((section, index) => (
-        <Section key={section.label} label={section.label} tone={section.tone} first={index === 0}>{section.body}</Section>
-      ))}
-      {note && <div style={{ marginTop: sections.length ? 10 : 4, fontSize: 'var(--fs-sm)', lineHeight: 1.5, color: note.color }}>{note.text}</div>}
-      <MetaLine subagent={subagent} />
-      {agentRun && <AgentRunDetailFoot sessionId={subagent.sessionId} />}
+      {live.length > 0 && <LiveSteps items={live} />}
+      {subagent.error && (
+        <ClampedSection kind="error" name={stopped ? 'Why it stopped' : 'Error'} label={stopped ? 'Why it stopped' : undefined} text={subagent.error}>
+          <pre
+            data-testid="subagent-error"
+            data-error-tone={stopped ? 'stopped' : 'error'}
+            style={{ margin: 0, fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: stopped ? 'var(--term-mid)' : 'var(--term-danger-text)' }}
+          >
+            {subagent.error}
+          </pre>
+        </ClampedSection>
+      )}
+      {subagent.result && (
+        <ClampedSection kind="result" name="Result" text={subagent.result}>
+          <div data-testid="subagent-result" className="subagent-result">
+            {/* Typography has no prose-xs; the wrapper size scales its em-based children. The detail's own size, as the task's. */}
+            <MarkdownContent text={subagent.result} size="sm" style={{ fontSize: 'var(--fs-sm)', lineHeight: 1.5 }} />
+          </div>
+        </ClampedSection>
+      )}
+      {agentRun && <AgentRunDetailChanges sessionId={subagent.sessionId} />}
+      {hasSteps && <Steps subagent={subagent} live={live.length} running={running} failed={tone === 'failed'} />}
+      {subagent.prompt && (
+        <ClampedSection kind="task" name="Task" label="Task" text={subagent.prompt}>
+          <div data-testid="subagent-task" className="subagent-task-text">{subagent.prompt}</div>
+        </ClampedSection>
+      )}
+      {note && <div className="subagent-note" data-quiet={note.quiet || undefined}>{note.text}</div>}
+      {/* What ran it and what it cost; an Agent Run's line names its runtime and carries Stop or Continue as branch. */}
+      {agentRun
+        ? <AgentRunDetailFoot sessionId={subagent.sessionId} counted={[tokens, tools]} unread={ownLine} />
+        : <DetailFooter items={ownLine} />}
     </div>
   );
 }

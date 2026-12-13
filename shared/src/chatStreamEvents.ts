@@ -32,6 +32,13 @@ export interface BlockAnswerSource {
   title: string;
 }
 
+/** The earlier user message a Resume, Continue or Retry carries on with (DurableMessageMetadata.redoes). */
+export interface RedoneMessageSource {
+  messageId: string;
+  /** That message's scheduled job, when it was one's: a Retry replaces the row, so its id may name nothing. */
+  scheduledJobId?: string;
+}
+
 export interface DurableMessageMetadata {
   /** This user message answers a block a reply showed; the transcript draws it as one line under that reply, its text a click away. */
   blockAnswer?: BlockAnswerSource;
@@ -90,6 +97,13 @@ export interface DurableMessageMetadata {
    * prompt the agent got as its text. Michi's, not the user's.
    */
   agentRunWake?: AgentRunWakeSource;
+  /**
+   * On a user message: the user sent it to carry on with or redo the turn of
+   * an earlier user message of the same chat (Resume, Continue, Retry), so
+   * that turn's rules carry over: a scheduled job's stays the job's
+   * (backend services/scheduledJobs/agentRuns.ts).
+   */
+  redoes?: RedoneMessageSource;
   /**
    * On the first user message of a conversation Michi opened: a Today item
    * or the chat that spawned it, named over the message (startedFrom.ts).
@@ -288,6 +302,23 @@ export const CHAT_STREAM_EVENTS = {
 export type ChatStreamEventName =
   typeof CHAT_STREAM_EVENTS[keyof typeof CHAT_STREAM_EVENTS];
 
+export interface ArtifactChangePayload {
+  contextId?: string;
+  name: string;
+  filePath: string;
+  size?: number;
+  pageId?: string;
+}
+
+/** A type alias, not an interface: callers read these payloads as plain records. */
+export type TokenCounts = {
+  totalTokens?: number;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
+};
+
 export interface ChatStreamPayloads {
   chunk: { text: string };
   thought: { text: string };
@@ -303,8 +334,8 @@ export interface ChatStreamPayloads {
   commands: { commands: AgentCommand[] };
   session_state: AgentSessionState;
   /** pageId: the Artifact's page, from a backend with unified pages (docs/features/unified-pages.md). */
-  artifact_saved: { contextId?: string; name: string; filePath: string; size?: number; pageId?: string };
-  artifact_updated: { contextId?: string; name: string; filePath: string; size?: number; pageId?: string };
+  artifact_saved: ArtifactChangePayload;
+  artifact_updated: ArtifactChangePayload;
   /** An agent removed this artifact's registration (delete_artifact); its file stays on disk. */
   artifact_deleted: { contextId?: string; name: string };
   permission_resolved: { requestId: number };
@@ -322,18 +353,13 @@ export interface ChatStreamPayloads {
   subagent_list_update: { subagents: SubagentPatch[] };
   subagent_tool_activity: SubagentActivityPayload;
   context_usage: { contextUsagePercentage: number };
-  usage_summary: {
+  usage_summary: TokenCounts & {
     contextUsagePercentage?: number;
     /** Legacy native credit amount; currency charges use charge. */
     totalCredits?: number;
     charge?: UsageCharge;
     turnDurationMs?: number;
     source?: string;
-    totalTokens?: number;
-    inputTokens?: number;
-    cachedInputTokens?: number;
-    outputTokens?: number;
-    reasoningOutputTokens?: number;
   };
   cancel_phase: { phase: "requested" | "acknowledged" | "settled" };
   queue_update: { steering: string[]; followUp: string[] };
@@ -537,7 +563,7 @@ function parseUsageCharge(value: unknown): UsageCharge | undefined {
   return { amount, unit: raw.unit, provenance };
 }
 
-function parsePlanEntries(value: unknown): PlanEntry[] {
+export function parsePlanEntries(value: unknown): PlanEntry[] {
   if (!Array.isArray(value)) return [];
   return value.map((entry) => {
     const raw = objectOrEmpty(entry);
@@ -600,6 +626,17 @@ function parseCommands(value: unknown): AgentCommand[] {
   }));
 }
 
+function parseArtifactChange(data: Record<string, unknown>): ArtifactChangePayload {
+  const pageId = optionalString(data.pageId);
+  return {
+    contextId: optionalString(data.contextId),
+    name: stringOrEmpty(data.name),
+    filePath: stringOrEmpty(data.filePath),
+    size: optionalFiniteNumber(data.size),
+    ...(pageId ? { pageId } : {}),
+  };
+}
+
 const parsers = {
   chunk: (data) => ({ text: stringOrEmpty(data.text) }),
   thought: (data) => ({ text: stringOrEmpty(data.text) }),
@@ -619,20 +656,8 @@ const parsers = {
   },
   session_state: parseSessionState,
   commands: (data) => ({ commands: parseCommands(data.commands) }),
-  artifact_saved: (data) => ({
-    contextId: optionalString(data.contextId),
-    name: stringOrEmpty(data.name),
-    filePath: stringOrEmpty(data.filePath),
-    size: optionalFiniteNumber(data.size),
-    ...(optionalString(data.pageId) ? { pageId: optionalString(data.pageId) } : {}),
-  }),
-  artifact_updated: (data) => ({
-    contextId: optionalString(data.contextId),
-    name: stringOrEmpty(data.name),
-    filePath: stringOrEmpty(data.filePath),
-    size: optionalFiniteNumber(data.size),
-    ...(optionalString(data.pageId) ? { pageId: optionalString(data.pageId) } : {}),
-  }),
+  artifact_saved: parseArtifactChange,
+  artifact_updated: parseArtifactChange,
   artifact_deleted: (data) => ({
     contextId: optionalString(data.contextId),
     name: stringOrEmpty(data.name),

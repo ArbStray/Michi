@@ -104,6 +104,7 @@ describe('ChatBlocksView', () => {
     ]);
     // Each card is now what was sent, in place: no controls to send it again.
     expect(screen.getAllByText(/^Submitted ·/)).toHaveLength(4);
+    expect(document.querySelectorAll('[data-card-handoff] > .t-cb-card[data-row]')).toHaveLength(4);
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
     expect(within(card('Which day?')).getByText('Tuesday')).toBeTruthy();
     // The buttons card shows only the one pressed, as the answer to its Next step.

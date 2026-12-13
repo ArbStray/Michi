@@ -119,10 +119,10 @@ for (const mode of ['success', 'failed', 'late', 'missing'] as const) {
       const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
       await expect(settings).toHaveAttribute('data-glass', mode === 'success' ? 'frozen' : 'solid');
       const search = settings.getByRole('searchbox', { name: 'Search settings' });
-      await search.fill('corner');
+      await search.fill('composer');
       await expectStable(page, settings, 'settings');
       await expect(search).toBeFocused();
-      await expect(search).toHaveValue('corner');
+      await expect(search).toHaveValue('composer');
       await page.screenshot({ path: info.outputPath(`settings-${mode}.png`) });
       await settings.locator('.ui-overlay-header button, .settings-window__close').and(page.getByRole('button', { name: 'Close', exact: true })).click();
       await expect(settings).toHaveCount(0);

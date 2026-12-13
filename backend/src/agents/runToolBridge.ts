@@ -24,6 +24,7 @@ import {
   isTerminalRunStatus as isTerminalUnifiedRunStatus,
   type RunSummaryV1,
   validateDelegationPolicyBody,
+  michiNodeLink,
 } from 'michi-shared';
 import { lastDeniedRunPermission, withPermissionDenial } from './runs/agentRunPermissionReview';
 import { compactResultHandoff } from './runs/resultBundle';
@@ -32,6 +33,7 @@ import { DEFAULT_PLATFORM_POLICY } from './runs/effectivePermissionPolicy';
 import { isGitWorkspaceSync } from './gitWorkspace';
 import { spawnAgentRequest } from './spawnAgentRequest';
 import { isTerminalRunStatus } from './runs/agentRunStateMachine';
+import type { AgentRunInputResult } from './runs/agentRunCoordinator';
 import { permissionAnswer } from './runs/agentRunInteractions';
 import type { SpawnCoordinatedRunInput } from './runs/ports';
 import {
@@ -39,9 +41,10 @@ import {
   type ActiveTurnResolver,
   type AgentRunCaller,
 } from './agentRunInvocation';
-import type { AgentRunToolCallMeta, AgentRunToolInvoker, BridgeSpawnBranchesArgs, SpawnedBranch } from 'michi-runtime/internal/contract/tools';
+import type { AgentRunToolCallMeta, AgentRunToolInvoker, BridgeSpawnBranchesArgs, BranchResult, SpawnedBranch } from 'michi-runtime/internal/contract/tools';
 import type { ProposeDelegationPolicyResult } from '../services/delegationPolicies';
 import { callerWorkspaceCwd, resolveCaller } from '../services/runs/callerContext';
+import { scheduledSubagentRefusal, scheduledTurnAgentRuns, type ScheduledTurnAgentRuns } from '../services/scheduledJobs/agentRuns';
 import { chatBranchRunId } from '../services/runs/runSources';
 import { MAX_BRANCHES_PER_CALL } from './toolBridge';
 
@@ -63,7 +66,7 @@ interface CoordinatorPort {
   start(ownerUserId: string, runId: string): Promise<AgentRunDtoV1 | null>;
   check(ownerUserId: string, runId: string): AgentRunDtoV1 | null;
   wait(ownerUserId: string, runId: string, timeoutMs: number, untilTerminal?: boolean): Promise<{ run: AgentRunDtoV1 | null; resultBundle: ResultBundleV1 | null; stillRunning: boolean }>;
-  input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission?: boolean): Promise<boolean>;
+  inputResult(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission?: boolean): Promise<AgentRunInputResult>;
   cancel(ownerUserId: string, runId: string, reason: string | null, expectedAttemptId?: string | null, operationId?: string): Promise<boolean>;
 }
 
@@ -125,6 +128,8 @@ export interface AgentRunToolBridgeDeps {
   maxConcurrentRuns?: number;
   /** Thread Run headers; absent, check_agent and wait_agent take Agent Run ids only. */
   threadRuns?: ThreadRunPort;
+  /** Whether a scheduled job's turn may start this Run (services/scheduledJobs/agentRuns.ts); default that rule. */
+  scheduledTurn?(nodeId: string, turnId: string): ScheduledTurnAgentRuns | null;
 }
 
 interface AgentRunToolState {
@@ -183,6 +188,8 @@ async function spawnAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unk
   if (args.topics !== undefined) throw spawnRefusal('topics are branch chats', 'Add surface "thread", or give one task for an Agent Run');
   const { ownerUserId, workspaceId, anchor } = await resolveCaller(deps.caller, deps.activeTurns, meta.runtimeToolCallId ?? null);
   const chat = anchor.parentNodeId;
+  const scheduled = chat && anchor.parentTurnId ? (deps.scheduledTurn ?? scheduledTurnAgentRuns)(chat, anchor.parentTurnId) : null;
+  if (scheduled?.decision === 'refuse') throw spawnRefusal(scheduledSubagentRefusal(scheduled), 'Do not retry; carry on without a Run');
   const policy = chat ? deps.delegation?.effective(ownerUserId, chat) ?? null : null;
   const needsWorkspace = (policy !== null && (args.taskClass !== undefined || args.profile !== undefined)) || args.baseRef !== undefined;
   const workspaceCwd = deps.workspaceCwd ?? callerWorkspaceCwd;
@@ -287,10 +294,11 @@ const threadSpawns = new Map<string, Promise<SpawnedBranch | null>>();
 const THREAD_SPAWNS_KEPT = 500;
 
 /** Pairs each topic with its branch: the shared implementation keeps the topics' order and leaves out those it did not open. */
-function matchBranches(topics: readonly BranchTopic[], created: readonly SpawnedBranch[]): Array<SpawnedBranch | null> {
+function matchBranches(topics: readonly BranchTopic[], created: readonly BranchResult[]): Array<SpawnedBranch | null> {
   let next = 0;
   return topics.map((topic) => {
     const child = created[next];
+    if (child && 'error' in child) { next++; return null; }
     if (!child || child.title !== topic.title || child.prompt !== topic.prompt) return null;
     next += 1;
     return child;
@@ -327,7 +335,10 @@ async function spawnThreads(deps: AgentRunToolBridgeDeps, args: Record<string, u
   const opened = entries.filter((entry) => entry.topic && entry.index < MAX_BRANCHES_PER_CALL);
   const fresh = opened.filter((entry) => !threadSpawns.has(entry.key));
   if (fresh.length) {
-    const batch = spawnBranches(fresh.map((entry) => entry.topic!));
+    const batch = spawnBranches(fresh.map((entry) => entry.topic!)).then(results => {
+      if (results.length && results.every(branch => 'error' in branch)) throw new Error(results[0].error.message);
+      return results;
+    });
     const matched = batch.then((created) => matchBranches(fresh.map((entry) => entry.topic!), created));
     fresh.forEach((entry, index) => {
       const child = matched.then((children) => children[index] ?? null);
@@ -357,7 +368,7 @@ async function spawnThreads(deps: AgentRunToolBridgeDeps, args: Record<string, u
     const id = chatBranchRunId(child.nodeId);
     const status = deps.threadRuns?.get(ownerUserId, workspaceId, id)?.status;
     return [{ id, operationId: entry.operationId, title: child.title, nodeId: child.nodeId, chatId: child.chatId,
-      link: nodeLink(child.nodeId), ...(status ? { status } : {}) }];
+      link: michiNodeLink(child.nodeId), ...(status ? { status } : {}) }];
   });
   const made = new Set(runs.map((run) => run.operationId));
   const notCreated = entries.filter((entry) => !made.has(entry.operationId)).map((entry) => ({
@@ -368,10 +379,6 @@ async function spawnThreads(deps: AgentRunToolBridgeDeps, args: Record<string, u
         : 'it did not open: the branch limit was reached, or opening it failed',
   }));
   return { version: 1, surface: 'thread', runs, ...(notCreated.length ? { notCreated } : {}), note: THREAD_NOTE };
-}
-
-function nodeLink(nodeId: string): string {
-  return `michi://node/${nodeId}`;
 }
 
 /** Each chat's spawns that took a slot of its concurrency limit and have no Run yet. */
@@ -427,7 +434,7 @@ function threadRunView(run: RunSummaryV1) {
   const ended = isTerminalUnifiedRunStatus(run.status);
   return {
     id: run.id, surface: 'thread', skin: run.skin, title: run.title, status: run.status, waitingReason: run.waitingReason,
-    runtime: run.runtime, nodeId: run.nodeId, ...(run.nodeId ? { link: nodeLink(run.nodeId) } : {}),
+    runtime: run.runtime, nodeId: run.nodeId, ...(run.nodeId ? { link: michiNodeLink(run.nodeId) } : {}),
     createdAt: run.createdAt, startedAt: run.startedAt, endedAt: run.endedAt,
     ...(ended && run.nodeId ? { readResult: { tool: 'read_pane_output', arguments: {
       nodeId: run.nodeId, selection: run.status === 'completed' ? 'last_completed' : 'latest',
@@ -543,23 +550,31 @@ async function waitForWatch(deps: AgentRunToolBridgeDeps, watchId: string, timeo
 }
 
 async function sendAgentInput(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, runtimeToolCallId: string | null) {
-  const runId = requiredString(args.runId, 'runId');
+  const runId = optionalString(args.runId);
+  if (!runId) return { version: 1, accepted: false, reason: 'INVALID_ARGUMENT',
+    message: `Invalid runId ${JSON.stringify(args.runId)}. Fix: supply the Run ID returned by spawn_agent.` };
   const run = headlessRunForTool(deps, runId, 'Use send_to_thread to message this chat.');
-  if ('unsupported' in run) return run;
+  if (!run) return { version: 1, runId, accepted: false, reason: 'NOT_FOUND',
+    message: `Run ${runId} was not found. Fix: use a Run ID returned by spawn_agent.` };
+  if ('unsupported' in run) return { ...run, reason: 'UNSUPPORTED', message: `Run ${runId} is a thread. Fix: use send_to_thread to message this chat.` };
   const { anchor } = await resolveCaller(deps.caller, deps.activeTurns, runtimeToolCallId);
   const mode = args.mode === 'immediate' ? 'immediate' : 'queued';
-  const text = requiredString(args.text, 'text');
+  const text = optionalString(args.text);
+  if (!text) return { version: 1, runId, accepted: false, reason: 'INVALID_ARGUMENT',
+    message: `Invalid text ${JSON.stringify(args.text)} for Run ${runId}. Fix: supply a nonempty message.` };
   const pending = pendingPermission(deps, run);
   // Old addressed approvals must never become steering or answer a later task question.
   if (Object.hasOwn(args, 'interactionId') || (pending && permissionAnswer(text))) {
-    throw new Error('send_agent_input cannot answer tool permission requests');
+    const message = `Run ${runId} cannot answer tool permission requests through send_agent_input (received ${JSON.stringify(text)}). Fix: send task guidance without interactionId.`;
+    return { version: 1, runId, accepted: false, reason: 'NOT_ALLOWED', message };
   }
-  const accepted = await deps.coordinator.input(deps.caller.ownerUserId, runId, {
+  const result = await deps.coordinator.inputResult(deps.caller.ownerUserId, runId, {
     version: 1, text, mode, expectedAttemptId: optionalString(args.expectedAttemptId) ?? run.activeAttemptId,
   }, agentToolOperationId(anchor, { tool: 'send_agent_input', runId, text: args.text, mode }), false);
+  if (!result.accepted) return { version: 1, runId, ...result };
   const delivery = run.status !== AgentRunStatus.Waiting ? 'steering'
     : pending ? 'held_until_permission_answered' : 'answer';
-  return { version: 1, runId, accepted, mode, delivery };
+  return { version: 1, runId, accepted: true, mode, delivery };
 }
 
 /** The permission the Run waits for an answer to, if it waits for one. */
@@ -583,6 +598,7 @@ function pendingPermissionView(deps: AgentRunToolBridgeDeps, run: AgentRunDtoV1)
 async function cancelAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, runtimeToolCallId: string | null) {
   const runId = requiredString(args.runId, 'runId');
   const run = headlessRunForTool(deps, runId, 'cancel_agent stops only headless Agent Runs. A thread Run is a chat: open it to stop its turn there.');
+  if (!run) throw new Error('Run not found');
   if ('unsupported' in run) return run;
   const { anchor } = await resolveCaller(deps.caller, deps.activeTurns, runtimeToolCallId);
   const accepted = await deps.coordinator.cancel(deps.caller.ownerUserId, runId, optionalString(args.reason),
@@ -596,16 +612,17 @@ function headlessRunForTool(deps: AgentRunToolBridgeDeps, runId: string, message
   const run = ownedRunOrNull(deps, runId);
   if (run) return run;
   const thread = threadRunFor(deps, runId);
-  if (!thread) throw new Error('Run not found');
+  if (!thread) return null;
   return { version: 1, runId, accepted: false, unsupported: {
     code: 'unsupported_for_thread_runs', message,
-    nodeId: thread.nodeId, ...(thread.nodeId ? { link: nodeLink(thread.nodeId) } : {}),
+    nodeId: thread.nodeId, ...(thread.nodeId ? { link: michiNodeLink(thread.nodeId) } : {}),
   } } as const;
 }
 
 function validateWatchMembers(deps: AgentRunToolBridgeDeps, runIds: readonly string[]) {
   for (const id of runIds) {
     const run = headlessRunForTool(deps, id, 'Use check_agent or wait_agent to follow this chat.');
+    if (!run) throw new Error('Run not found');
     if ('unsupported' in run) return run;
   }
 }

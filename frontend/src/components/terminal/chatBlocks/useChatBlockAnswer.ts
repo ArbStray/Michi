@@ -130,6 +130,7 @@ export type ChatCardHost = Omit<ChatBlockAnswerInput, 'block'>;
 
 export interface ChatBlockAnswer {
   phase: ChatCardPhase;
+  loading: boolean;
   busy: CardLocal['busy'];
   error: CardLocal['error'];
   /**
@@ -294,6 +295,7 @@ export function useChatBlockAnswer({ block, messageId, nodeId, send, submissions
   const chatMessageId = reply?.firstAfterId;
   return {
     phase,
+    loading: phaseInput.loading,
     showChatAnswer: nodeId && chatMessageId ? () => requestMessageJump(nodeId, chatMessageId) : null,
     busy: local.busy,
     error: stored ? null : local.error,

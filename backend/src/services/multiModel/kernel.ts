@@ -436,10 +436,6 @@ export class RunKernel {
     return live;
   }
 
-  liveSlot(runId: string, slot: string): Readonly<LiveSlot> | undefined {
-    return this.activity.get(runId)?.slots.get(slot);
-  }
-
   /** The waiting line a resolved question leaves (v1 onWaiting). */
   clearStatusLine(runId: string, slot: string): void {
     const live = this.activity.get(runId)?.slots.get(slot);
@@ -604,12 +600,6 @@ export class RunKernel {
     if (stopRequested || record.state.cancelRequested || this.userStopped.has(turnId) || this.orchestratorCancels.has(turnId)
       || this.deps.chat.isShuttingDown()) return null;
     return clamp(`${APPROVAL_TIMED_OUT}${title.trim() || 'a tool'}`, MULTI_MODEL_LIMITS.notice);
-  }
-
-  /** The title of the latest request the turn waits on. */
-  pendingApprovalTitle(turnId: string | undefined): string | undefined {
-    const titles = turnId ? this.approvalTitles.get(turnId) : undefined;
-    return titles ? [...titles.values()].pop() : undefined;
   }
 
   onPermissionAnswered(event: PermissionAnswered): void {

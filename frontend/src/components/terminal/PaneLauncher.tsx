@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { useChatActions } from '../../state/chatStore';
 import { HoverTip } from '../ui/Popover';
 import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
-import { PlusIcon } from './icons';
+import { NewPaneIcon } from './icons';
 
 export default function PaneLauncher() {
   const { openLauncherPane } = useChatActions();
@@ -27,7 +27,7 @@ export default function PaneLauncher() {
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}
       >
-        <PlusIcon />
+        <NewPaneIcon />
       </button>
     </HoverTip>
   );

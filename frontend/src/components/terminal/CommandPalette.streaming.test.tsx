@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CommandPalette from './CommandPalette';
 
+const cancelStream = vi.hoisted(() => vi.fn());
 const nodes = vi.hoisted(() => {
   let snapshot: Record<string, unknown> = {};
   const listeners = new Set<() => void>();
@@ -15,6 +16,7 @@ const nodes = vi.hoisted(() => {
     subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
     /** One streamed chunk: a new snapshot identity, as chatStore publishes. */
     chunk: () => { snapshot = { ...snapshot }; listeners.forEach((fn) => fn()); },
+    set: (next: Record<string, unknown>) => { snapshot = next; listeners.forEach((fn) => fn()); },
   };
 });
 
@@ -37,7 +39,8 @@ vi.mock('../../state/chatStore', async () => {
     unarchiveTree: vi.fn(),
     selectProject: vi.fn(),
     setFocusedNodeId: vi.fn(),
-    setSearchHighlightTerm: vi.fn(),
+    focusedPane: 'chat-1',
+    cancelStream,
   };
   return {
     useChatStore: () => store,
@@ -60,11 +63,31 @@ const scrollIntoView = vi.fn();
 beforeEach(() => {
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
   scrollIntoView.mockClear();
+  cancelStream.mockClear();
+  nodes.set({});
 });
 
 const activeRow = () => document.querySelector('[data-active="true"]')?.textContent ?? null;
 
 describe('CommandPalette while a reply streams', () => {
+  it('shows This chat first and stops only its focused reply, then removes the command at completion', () => {
+    nodes.set({
+      'chat-1': { nodeId: 'chat-1', title: 'Pricing', status: 'streaming' },
+      'chat-2': { nodeId: 'chat-2', title: 'Roadmap', status: 'streaming' },
+    });
+    render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+    const section = screen.getByRole('list', { name: 'This chat' });
+    expect(document.querySelector('.michi-menu-list')).toBe(section);
+    expect(section.textContent).toContain('Pricing');
+    fireEvent.click(screen.getByText('Stop reply'));
+    expect(cancelStream.mock.calls).toEqual([['chat-1']]);
+    act(() => nodes.set({
+      'chat-1': { nodeId: 'chat-1', title: 'Pricing', status: 'idle' },
+      'chat-2': { nodeId: 'chat-2', title: 'Roadmap', status: 'streaming' },
+    }));
+    expect(screen.queryByText('Stop reply')).toBeNull();
+  });
+
   it('keeps the highlighted row and the list scroll across streamed updates', () => {
     render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
     const input = screen.getByPlaceholderText('Search chats, commands, messages…');

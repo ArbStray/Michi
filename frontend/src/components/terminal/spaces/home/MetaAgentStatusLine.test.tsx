@@ -1,3 +1,4 @@
+import { MotionGlobalConfig } from 'motion/react';
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -107,21 +108,46 @@ describe('Pages upkeep status line states', () => {
     expect(screen.queryByRole('button', { name: 'Change runtime' })).toBeNull();
   });
 
-  it('stopped: names the workspace a stop holds, and offers no Retry for a workspace-data stop', () => {
-    const onRetry = vi.fn();
-    const view = render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={onRetry}
-      cursors={[cursor({ state: 'error' }), cursor({ workspaceId: 'ws-2', workspaceName: 'michi' })]}
-      stop={{ reason: 'other', message: 'The model refused', workspaceIds: ['ws-1'] }} />);
-    expect(screen.getByText('Pages upkeep stopped in sample-notes: The model refused')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
-    view.unmount();
-
-    render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={onRetry} onOpenSettings={vi.fn()}
+  it('stopped: offers no Retry or Change runtime for a workspace-data stop', () => {
+    render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={[]} clock={NOW} mode="stopped" onRetry={vi.fn()} onOpenSettings={vi.fn()}
       cursors={[cursor({ state: 'error' })]}
       stop={{ reason: 'workspace-data', message: 'Conversation data in sample-notes is out of step', workspaceIds: ['ws-1'] }} />);
     expect(screen.getByText('Pages upkeep stopped: Conversation data in sample-notes is out of step')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Change runtime' })).toBeNull();
+  });
+
+  it('running: a workspace that stopped shows in its own row only, with what helps it, and Open stays', async () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const onOpenSettings = vi.fn();
+    const ws = (workspaceId: string, workspaceName: string) => ({ ...home(firstRun('done', 3, { workspaceId })), workspaceId, workspaceName });
+    const workspaces = [ws('ws-1', 'sample-notes'), ws('ws-2', 'labor'), ws('ws-3', 'notes'), ws('ws-4', 'michi')];
+    const cursors = [
+      cursor({ state: 'error', problem: stopped('runtime-missing', 'Claude is not installed on this computer') }),
+      cursor({ workspaceId: 'ws-2', workspaceName: 'labor', state: 'error', problem: stopped('other', 'The model refused') }),
+      cursor({ workspaceId: 'ws-3', workspaceName: 'notes', state: 'error', problem: stopped('workspace-data', 'Conversation data in notes is out of step') }),
+      cursor({ workspaceId: 'ws-4', workspaceName: 'michi' }),
+    ];
+    const view = render(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={workspaces} clock={NOW} cursors={cursors}
+      onRetry={onRetry} onOpenSettings={onOpenSettings} onOpenWorkspace={vi.fn()} />);
+    expect(document.querySelector('.spaces-home-status__text')?.textContent).toBe('Pages upkeep checks new conversations every 60 s·Details');
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const item = (name: string) => screen.getByText(name, { selector: '.spaces-home-status__name' }).closest('li')!;
+    const actions = (name: string) => within(item(name)).queryAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    expect(within(item('labor')).getByText('Stopped: The model refused')).toBeTruthy();
+    expect(actions('sample-notes')).toEqual(['Retry sample-notes', 'Change runtime for sample-notes', 'Open sample-notes']);
+    expect(actions('labor')).toEqual(['Retry labor', 'Open labor']);
+    expect(actions('notes')).toEqual(['Open notes']);
+    expect(actions('michi')).toEqual(['Open michi']);
+    fireEvent.click(within(item('sample-notes')).getByRole('button', { name: 'Change runtime for sample-notes' }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(item('labor')).getByRole('button', { name: 'Retry labor' }));
+    await waitFor(() => expect(onRetry).toHaveBeenCalledTimes(1));
+
+    // A stop of everything has its Retry on the line, not again in each row.
+    view.rerender(<MetaAgentStatusLine status={DEFAULT_META_STATUS} workspaces={workspaces} clock={NOW} cursors={cursors} mode="stopped"
+      stop={{ reason: 'other', message: 'The model refused', workspaceIds: [] }} onRetry={onRetry} onOpenSettings={onOpenSettings} onOpenWorkspace={vi.fn()} />);
+    expect(actions('labor')).toEqual(['Open labor']);
   });
 
   it('stopped: a failed retry says so', async () => {
@@ -160,3 +186,17 @@ describe('Pages upkeep status line states', () => {
     expect(line({ firstRunDays: 7, recentRuns: [read({ kind: 'first-run', firstRunDays: 90 })] })).toContain('reading the last 90 days');
   });
 });
+
+it('swaps the workspace mark on completion and leaves a reading count update in place', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const props = { status: DEFAULT_META_STATUS, clock: NOW, mode: 'first-run' as const };
+  const reading = (readCount: number) => home(firstRun('reading', 8, { readCount }));
+  const view = render(<MetaAgentStatusLine {...props} workspaces={[reading(2)]} />);
+  const spin = screen.getByRole('img', { name: 'In progress' });
+  view.rerender(<MetaAgentStatusLine {...props} workspaces={[reading(6)]} />);
+  expect(screen.getByRole('img', { name: 'In progress' })).toBe(spin);
+  view.rerender(<MetaAgentStatusLine {...props} workspaces={[home(firstRun('done', 8))]} />);
+  expect(spin.closest('[aria-hidden="true"]')).toBeTruthy();
+});
+
+afterEach(() => { MotionGlobalConfig.skipAnimations = true; });

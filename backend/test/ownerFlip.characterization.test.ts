@@ -137,8 +137,8 @@ describe('Run-scoped tool bindings', () => {
 
   const chatCallbacks = () => ({
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unsupported in test' as const }),
   });
 

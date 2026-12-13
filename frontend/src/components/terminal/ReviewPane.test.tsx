@@ -8,6 +8,7 @@ import { HttpResponseError } from '../../services/api/httpError';
 import { ReviewApiError } from '../../services/api/review';
 import { ReviewDataContext, type ReviewDataPort } from './review/reviewDataPort';
 import { ReviewSlotsContext, type ReviewPaneSlots } from './review/reviewSlots';
+import { SPINNER_DELAY_MS } from '../../motion/tokens';
 
 const H = vi.hoisted(() => ({
   width: 900,
@@ -129,6 +130,20 @@ describe('ReviewPane', () => {
     expect(alerts[0].textContent).toContain('Couldn’t load the review');
   });
 
+  it('shows a turn whose record lost its diffs as cleared, and never asks for one', async () => {
+    const turn: ReviewSource = {
+      ref: { kind: 'turn', workspaceId: 'p1', nodeId: 'n1', turnId: 'a-n1-t1' },
+      files: [file('backend/src/a.ts')],
+      threads: [],
+      turnRecord: { diffs: 'cleared' },
+    };
+    const port = fakePort(turn);
+    const item: ReviewPaneItem = { ...ITEM, source: turn.ref, view: { order: 'path', widened: false, file: 'backend/src/a.ts' } };
+    render(<Harness initial={item} port={port} />);
+    expect(await screen.findByText('Cleared after 30 days')).toBeTruthy();
+    expect(port.loadFileDiff).not.toHaveBeenCalled();
+  });
+
   it('lists the Overview first, then Michi’s reading order, or by path in groups', async () => {
     const slots: ReviewPaneSlots = { readingOrder: { get: () => ['pkg/src/a.ts', 'pkg/src/b.ts'], subscribe: () => () => {} } };
     render(<Harness initial={ITEM} port={fakePort()} slots={slots} />);
@@ -233,13 +248,11 @@ describe('ReviewPane', () => {
     const source: ReviewSource = { ...SOURCE, threads: [general], cr: { ...SOURCE.cr!, description: '## What\n`sendRequest` now owns **the retry**' } };
     render(<Harness initial={ITEM} port={fakePort(source)} />);
     const card = await screen.findByRole('article', { name: 'Thread' });
-    // Typography's light-theme grays would win over index.css's remap: near-black code and bold on a dark palette.
+    // Both are .prose, which index.css gives the palette's colours (proseColors.css.test.js), and set none of their own.
     const description = document.querySelector<HTMLElement>('.review-overview__desc')!;
     for (const prose of [description, card.querySelector<HTMLElement>('.review-thread__body')!]) {
       expect(prose.classList.contains('prose')).toBe(true);
-      expect(prose.style.getPropertyValue('--tw-prose-code')).toBe('var(--term-fg)');
-      expect(prose.style.getPropertyValue('--tw-prose-bold')).toBe('var(--term-fg)');
-      expect(prose.style.getPropertyValue('--tw-prose-headings')).toBe('var(--term-fg)');
+      expect(prose.getAttribute('style') ?? '').not.toMatch(/--tw-prose-/);
     }
   });
 
@@ -273,6 +286,92 @@ describe('ReviewPane', () => {
     expect(document.querySelector('button[data-line-side]')).toBeNull();
   });
 
+  it('keeps the previous file\'s head and diff together while the next diff loads, says so only after the delay, and lands the new one whole', async () => {
+    const pending = new Map<string, (diff: ReviewFileDiff) => void>();
+    const port: ReviewDataPort = {
+      loadSource: vi.fn(() => Promise.resolve(SOURCE)),
+      loadFileDiff: vi.fn((_ref, path: string) => (path === 'pkg/src/a.ts'
+        ? Promise.resolve({ ...DIFF, path })
+        : new Promise<ReviewFileDiff>((resolve) => { pending.set(path, resolve); }))),
+    };
+    render(<Harness initial={{ ...ITEM, view: { order: 'path', widened: false, file: 'pkg/src/a.ts' } }} port={port} />);
+    await screen.findByRole('article', { name: 'Thread on line 2' });
+    const headPath = () => document.querySelector('.review-file-head__path')?.textContent;
+    expect(headPath()).toBe('pkg/src/a.ts');
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.click(screen.getByText('b.ts', { selector: '.review-tree__base' }));
+      // The click's commit: b.ts is current, yet a.ts's head and diff are what is on screen, with no Loading line.
+      expect(document.querySelector('.review-cap__chip-name')?.textContent).toBe('b.ts');
+      const hold = document.querySelector<HTMLElement>('.review-hold')!;
+      expect(hold).not.toBeNull();
+      expect(hold.getAttribute('data-held-path')).toBe('pkg/src/a.ts');
+      fireEvent.keyDown(hold, { key: 'v' });
+      expect(screen.getByRole('checkbox', { name: 'Viewed b.ts' }).getAttribute('aria-checked')).toBe('false');
+      expect(document.querySelector('.review-cap__chip-name')?.textContent).toBe('b.ts');
+      expect(hold.hasAttribute('aria-busy')).toBe(false);
+      expect(headPath()).toBe('pkg/src/a.ts');
+      expect(hold.textContent).toContain('const b = 2;');
+      expect(screen.queryByText('Loading diff…')).toBeNull();
+      act(() => { vi.advanceTimersByTime(SPINNER_DELAY_MS - 1); });
+      expect(screen.queryByText('Loading diff…')).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      // Past the delay the hold is busy and says so, under the held head, the held diff still there.
+      expect(hold.getAttribute('aria-busy')).toBe('true');
+      expect(screen.getByText('Loading diff…')).toBeTruthy();
+      expect(headPath()).toBe('pkg/src/a.ts');
+      expect(hold.textContent).toContain('const b = 2;');
+      await act(async () => { pending.get('pkg/src/b.ts')!({ path: 'pkg/src/b.ts', fullContext: false, lines: [{ t: '+', n: 1, s: 'b only' }] }); });
+      expect(document.querySelector('.review-hold')).toBeNull();
+      expect(headPath()).toBe('pkg/src/b.ts');
+      expect(screen.getByLabelText('Diff of pkg/src/b.ts').textContent).toContain('b only');
+      expect(screen.queryByText('Loading diff…')).toBeNull();
+
+      // Back to a.ts, answered at once by the fake: no hold, no Loading line, the diff in the same commit.
+      fireEvent.click(screen.getByText('a.ts', { selector: '.review-tree__base' }));
+      await act(async () => {});
+      expect(document.querySelector('.review-hold')).toBeNull();
+      expect(headPath()).toBe('pkg/src/a.ts');
+      expect(screen.queryByText('Loading diff…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the displayed working-tree diff when returning before the next file loads', async () => {
+    const ref = { kind: 'worktree', workspaceId: 'p1', against: 'HEAD' } as const;
+    const port = fakePort({ ...SOURCE, ref });
+    port.loadFileDiff = vi.fn<ReviewDataPort['loadFileDiff']>()
+      .mockResolvedValueOnce(DIFF).mockImplementation(() => new Promise(() => {}));
+    render(<Harness initial={{ ...ITEM, source: ref, view: { order: 'path', widened: false, file: DIFF.path } }} port={port} />);
+    await screen.findByRole('article', { name: 'Thread on line 2' });
+    const main = screen.getByLabelText(`Diff of ${DIFF.path}`);
+    fireEvent.keyDown(main, { key: 'j' });
+    fireEvent.keyDown(main, { key: 'k' });
+    expect(port.loadFileDiff).toHaveBeenCalledTimes(3);
+    expect(main.querySelector('.review-diff')?.textContent).toContain('next();');
+  });
+
+  it('never commits the previous CR’s diff when the next CR source is already cached', async () => {
+    const nextSource: ReviewSource = { ...SOURCE, ref: { kind: 'cr', crId: 'CR-43', pair: { from: 'base', to: 1 } } };
+    const port: ReviewDataPort = {
+      ...fakePort(),
+      peekSource: source => source.kind === 'cr' && source.crId === 'CR-43' ? nextSource : SOURCE,
+      loadFileDiff: ref => ref.kind === 'cr' && ref.crId === 'CR-43' ? new Promise(() => {}) : Promise.resolve(DIFF),
+    };
+    const commits: (string | null | undefined)[] = [];
+    const view = { order: 'path' as const, widened: false, file: DIFF.path };
+    render(<React.Profiler id="review" onRender={() => commits.push(document.querySelector('.review-diff')?.textContent)}>
+      <Harness initial={{ ...ITEM, view }} port={port} />
+    </React.Profiler>);
+    await screen.findByRole('article', { name: 'Thread on line 2' });
+    commits.length = 0;
+    act(() => H.update!(ITEM.id, { source: nextSource.ref, view: { ...view, file: 'pkg/src/b.ts' } }));
+    expect(commits.length).toBeGreaterThan(0);
+    expect(commits.every(text => text == null)).toBe(true);
+  });
+
   it('steps with j and k, marks with v, jumps to the open thread with ], and flips the layout with s', async () => {
     render(<Harness initial={ITEM} port={fakePort()} />);
     await waitFor(() => expect(document.querySelector('.review-tree')).not.toBeNull());
@@ -283,8 +382,11 @@ describe('ReviewPane', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'k' });
     expect(document.querySelector('.review-cap__chip-name')?.textContent).toBe('Overview');
     fireEvent.keyDown(document.activeElement!, { key: 'j' });
+    await waitFor(() => expect(main.querySelector('.review-diff')).toBeTruthy());
     fireEvent.keyDown(document.activeElement!, { key: 'v' });
-    expect(screen.getByRole('checkbox', { name: 'Viewed b.ts' }).getAttribute('aria-checked')).toBe('true');
+    // b.ts's head stays on screen, held, while a.ts loads: it and the tree row both show it viewed.
+    const marks = screen.getAllByRole('checkbox', { name: 'Viewed b.ts' });
+    expect(marks.map((mark) => mark.getAttribute('aria-checked'))).toEqual(marks.map(() => 'true'));
     // Marking moves on to the next file.
     expect(document.querySelector('.review-cap__chip-name')?.textContent).toBe('a.ts');
 

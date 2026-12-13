@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { smoothScrollBehavior } from '../../../hooks/useReducedMotion';
 
 /** Group titles a page's sections carry: Settings sections (h2) and the Pages upkeep groups inside one (h3). */
@@ -31,28 +31,36 @@ function readEntries(root: HTMLElement): Entry[] {
  * beside the window when the screen has room for it there. `contentRef` is
  * the page's scrolling column, which keeps the list current as the page loads.
  */
-export function SettingsToc({ contentRef }: { contentRef: React.RefObject<HTMLElement | null> }) {
-  const [entries, setEntries] = useState<Entry[]>([]);
+export function SettingsToc({ contentRef, pageKey }: { pageKey: string; contentRef: React.RefObject<HTMLElement | null> }) {
+  const [{ entries, late, held }, setDirectory] = useState({ entries: [] as Entry[], late: false, held: false });
   const [current, setCurrent] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = contentRef.current;
     if (!root) return;
     let frame = 0;
+    let changedContent = false;
     const measure = () => {
       frame = 0;
       const next = readEntries(root);
-      setEntries((previous) => sameEntries(previous, next) ? previous : next);
+      const waiting = !next.length && !!root.querySelector('.settings-skeleton-row');
+      const mayFade = changedContent;
+      changedContent = false;
+      setDirectory(previous => {
+        if (waiting && previous.entries.length) return previous.held ? previous : { ...previous, held: true, late: false };
+        if (!previous.held && sameEntries(previous.entries, next)) return previous;
+        return { entries: next, held: false, late: mayFade && !previous.entries.length && !!next.length };
+      });
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
-    schedule();
+    measure();
     // Pages load their parts lazily and grow; the window can be resized.
-    const mutations = new MutationObserver(schedule);
+    const mutations = new MutationObserver(() => { changedContent = true; schedule(); });
     mutations.observe(root, { childList: true, subtree: true });
     const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     sizes?.observe(root);
     return () => { cancelAnimationFrame(frame); mutations.disconnect(); sizes?.disconnect(); };
-  }, [contentRef]);
+  }, [contentRef, pageKey]);
 
   useEffect(() => {
     const root = contentRef.current;
@@ -78,7 +86,7 @@ export function SettingsToc({ contentRef }: { contentRef: React.RefObject<HTMLEl
     root.scrollTo({ top, behavior: smoothScrollBehavior() });
   };
   return (
-    <nav className="settings-toc term-scrollbar" aria-label="On this page">
+    <nav className="settings-toc term-scrollbar" data-late={late || undefined} inert={held || undefined} aria-label="On this page">
       <h2 className="settings-toc__title">On this page</h2>
       {entries.map((entry, i) => (
         <button key={`${i}:${entry.label}`} type="button" className="settings-toc__item" data-sub={entry.sub ? '' : undefined}

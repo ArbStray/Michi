@@ -6,11 +6,18 @@
   flex-direction: column;
   gap: 8px;
 }
-.wf-plan-card .workflow-run-card__title {
+/* A plan waits for Start: the waiting bar every card that needs the person carries. */
+.wf-plan-card[data-phase='proposed']:not([data-start-requested]) {
+  box-shadow: inset 2px 0 0 var(--term-waiting);
+}
+/* The name sits in the header row beside the icon and chip, and still wraps to two lines. */
+.wf-plan-card .workflow-run-card__top .workflow-run-card__title {
+  flex: 1;
+  min-width: 0;
   margin: 0;
 }
+/* Where the plan came from ("not saved", a recipe's name), after View script. */
 .wf-plan-origin {
-  margin-left: auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,48 +167,6 @@ button.wf-plan-chip:disabled {
 @media (hover: hover) {
   .wf-plan-link:hover { color: var(--term-fg); }
 }
-.wf-plan-btn {
-  height: 26px;
-  padding: 0 12px;
-  border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius);
-  background: transparent;
-  color: var(--term-mid);
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--t-quick) var(--t-ease);
-}
-.wf-plan-btn[data-variant='primary'] {
-  border-color: var(--term-fg);
-  background: var(--term-fg);
-  color: var(--term-bg);
-  font-weight: 600;
-}
-.wf-plan-btn:not(:disabled):active {
-  background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
-}
-.wf-plan-btn[data-variant='primary']:not(:disabled):active {
-  background: color-mix(in srgb, var(--term-fg) 80%, var(--term-surface));
-}
-@media (hover: hover) {
-  .wf-plan-btn:not(:disabled):hover { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
-  .wf-plan-btn[data-variant='primary']:not(:disabled):hover { background: color-mix(in srgb, var(--term-fg) 88%, var(--term-surface)); color: var(--term-bg); }
-}
-.wf-plan-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.wf-plan-btn[data-variant='primary']:disabled {
-  opacity: 1;
-  border-color: var(--term-alt2);
-  background: var(--term-alt2);
-  color: var(--term-muted);
-}
-.wf-plan-btn[aria-busy='true'] {
-  cursor: progress;
-}
 .wf-plan-error {
   color: var(--term-danger-text);
   font-size: var(--fs-xs);
@@ -226,15 +191,14 @@ button.wf-plan-chip:disabled {
   font-size: var(--fs-sm);
 }
 
-/* Touch: buttons are 40px; a chip shows 32px and an ::after grows its hit area to 40 without growing the line (ST-21). */
+/* Touch: a chip shows 32px and an ::after grows its hit area to 40 without growing the line (ST-21). */
 @media (pointer: coarse) {
   .wf-plan-chip { position: relative; min-height: 32px; margin-block: 2px; }
   button.wf-plan-chip::after { content: ''; position: absolute; inset: -4px 0; }
-  .wf-plan-btn { height: 40px; padding: 0 16px; }
   .wf-plan-link { min-height: 40px; }
+  .wf-plan-actions .ui-btn { min-width: 40px; min-height: 40px; padding: 8px 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wf-plan-chip, .wf-plan-btn { transition: none; }
+  .wf-plan-chip { transition: none; }
 }
-:root[data-reduce-motion='on'] .wf-plan-chip,
-:root[data-reduce-motion='on'] .wf-plan-btn { transition: none; }
+:root[data-reduce-motion='on'] .wf-plan-chip { transition: none; }

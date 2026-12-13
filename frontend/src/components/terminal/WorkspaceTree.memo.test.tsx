@@ -36,7 +36,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
     fetchWorkspaces: vi.fn().mockResolvedValue([]),
-    fetchWorkspace: vi.fn().mockResolvedValue(null),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
 });

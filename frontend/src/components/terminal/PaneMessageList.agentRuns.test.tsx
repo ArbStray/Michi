@@ -1,6 +1,6 @@
 import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentRunEventType, AgentRunStatus, type AgentRunDtoV1, type AgentRunEventV1 } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, type AgentRunDtoV1, type AgentRunEventV1 } from 'michi-shared';
 import * as agentDomain from '../../state/agentDomain';
 import * as chatStore from '../../state/chatStore';
 import { agentResourceKey, type LocatedAgentResource } from '../../state/agentIdentity';
@@ -63,15 +63,15 @@ const noop = () => {};
 function list(value = node) {
   return <PaneMessageList
     node={value} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={value.status === 'streaming'}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
   />;
 }
 
-function withRun() {
+function withRun(value = run) {
   const domain: agentDomain.AgentDomainContextValue = {
-    state: { ...agentDomain.initialAgentDomainState, runs: { [runKey]: run }, eventsByRun: { [runKey]: events } },
-    loadRuns: vi.fn(), spawn: vi.fn(), reconcileRun: vi.fn(),
-    subscribeWorkspace: vi.fn(), sendInput: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(),
+    state: { ...agentDomain.initialAgentDomainState, runs: { [runKey]: value }, eventsByRun: { [runKey]: events } },
+    loadRuns: vi.fn(), reconcileRun: vi.fn(),
+    subscribeWorkspace: vi.fn(), cancel: vi.fn(), dispatch: vi.fn(),
   };
   vi.spyOn(agentDomain, 'useOptionalAgentDomain').mockReturnValue(domain);
 }
@@ -97,10 +97,22 @@ describe('PaneMessageList Agent Runs', () => {
     expect(screen.queryByTestId('subagent-card')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
     const line = screen.getByTestId('subagent-card');
-    // Its agent's name, then what it does now, as a native subagent line.
+    // Its agent's name, then its task while it works, as a native subagent line.
     expect(line.querySelector('[data-subagent-name]')?.textContent).toBe('Exec');
-    expect(line.querySelector('button[data-subagent-id]')?.getAttribute('title')).toBe('Show in background work');
+    expect(line.textContent).toContain('Steer button redesign');
     expect(screen.queryByTestId('agent-run-card')).toBeNull();
+  });
+
+  it('puts a Run whose runtime sent no call id (Codex) on the spawn_agent call whose result names it', () => {
+    withRun({ ...run, value: { ...run.value, parentToolCallId: null } });
+    // Codex's result envelope: the Run inside a text part, its quotes escaped.
+    const output = JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ version: 1, run: { id: 'run-1', agent: { name: 'exec' } } }) }] });
+    const codex: ChatMessage = { ...answer, toolCalls: answer.toolCalls.map((t) => (t.id === 'call-1' ? { ...t, output } : t)) };
+    render(list({ ...node, messages: [codex] }));
+    // Not under the reply's body as a Run no call claims: on its call, among the turn's steps.
+    expect(screen.queryByTestId('message-agent-runs')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    expect(screen.getByTestId('subagent-card').querySelector('[data-subagent-name]')?.textContent).toBe('Exec');
   });
 
   it('keeps a thought\'s Run among the thought\'s steps, as a native subagent', () => {
@@ -133,6 +145,26 @@ describe('PaneMessageList Agent Runs', () => {
     } finally {
       window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
     }
+  });
+
+  // Owner 2026-12-09: a Run its turn did not wait for is not a running step of that turn.
+  it('records a Run its turn did not wait for as started, and counts it on the Subagents line under the reply', () => {
+    withRun({ ...run, value: { ...run.value, completionMode: AgentRunCompletionMode.Wake } });
+    const woken = render(list());
+    expect(screen.getByTestId('message-subagents').querySelector('.agent-line__txt')?.textContent).toBe('Subagents1 Running');
+    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    const line = screen.getByTestId('subagent-card');
+    expect(line.textContent).toContain('started');
+    expect(line.textContent).not.toContain('Running');
+    woken.unmount();
+    vi.restoreAllMocks();
+
+    // One it waits for stays the turn's own step, with no line under the reply.
+    withRun({ ...run, value: { ...run.value, completionMode: AgentRunCompletionMode.Wait } });
+    render(list());
+    expect(screen.queryByTestId('message-subagents')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Start an exec agent/ }));
+    expect(screen.getByTestId('subagent-card').textContent).toContain('Running');
   });
 
   it('leaves an earlier message\'s Run line alone while a later reply streams', () => {

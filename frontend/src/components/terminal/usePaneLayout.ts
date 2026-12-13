@@ -1,14 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type RefObject } from 'react';
 import { resolvePaneLayout, type PaneWidthMode } from '../../state/paneLayout';
-import { PANE_DOCK_CLAIM_EVENT, PANE_DOCK_RELEASE_EVENT, type PaneDockReleaseDetail, PANE_ENTER_MS, PANE_EXIT_MS, PANE_EASE, SINGLE_PANE_EXIT } from './paneMotion';
-import { prefersReducedMotion } from '../../hooks/useReducedMotion';
-
-const NO_EXITS: ReadonlySet<string> = new Set();
-type Clip = { left: number; right: number };
-const unclipped: Clip = { left: 0, right: 0 };
-const inset = (clip: Clip) => `inset(0px ${clip.right}px 0px ${clip.left}px)`;
-/** A pane's wrapper, or its caption's title or fill cell in the top bar. */
-const trackId = (element: HTMLElement) => element.dataset.nodeId ?? element.dataset.paneCaptionId ?? element.dataset.paneCaptionFill;
+import { dockedPanelRoom, PANE_DOCK_EVENT } from './paneMotion';
 
 interface Options {
   paneIds: readonly string[];
@@ -16,262 +8,79 @@ interface Options {
   mode?: PaneWidthMode;
   defaultPaneWidth: number;
   enabled: boolean;
-  scope: string;
-  exitingIds?: ReadonlySet<string>;
   /** The zoomed pane fills the strip; the others stay mounted, hidden at their own width. */
   zoomedId?: string | null;
-  /** App-level reduce-motion pref (combines with OS media query). */
-  appReduceMotion?: boolean;
-  onExitStart?: (ids: readonly string[]) => void;
-  onExitComplete?: (id: string) => void;
 }
 
-/** Final text widths are committed once; only the pane surfaces move. */
+/**
+ * The tracks of a pane strip (the Dashboard's panes, the top bar's caption
+ * titles and fills). Each layout is final in the commit that asks for it:
+ * nothing here moves or resizes a track over time (paneMotion.ts).
+ */
 export function usePaneLayout(ref: RefObject<HTMLDivElement | null>, options: Options) {
-  const { paneIds, customWidths, mode = 'adaptive', defaultPaneWidth, enabled, scope, exitingIds = NO_EXITS, zoomedId = null, appReduceMotion, onExitStart, onExitComplete } = options;
-  // dock: measured as the Michi panel left the strip its room (PANE_DOCK_RELEASE_EVENT).
-  const [geometry, setGeometry] = useState({ width: 0, gap: 0, padding: 0, dock: false });
-  const [settledVersion, setSettledVersion] = useState(0);
-  const animationRef = useRef<Animation | null>(null);
-  const animations = useRef(new Map<string, { animation: Animation; from: Clip; to: Clip }>());
-  const previous = useRef<{
-    ids: readonly string[]; activeIds: readonly string[]; widths: number[]; positions: number[]; scrollExtent: number; mode: PaneWidthMode;
-    geometry: typeof geometry; defaultPaneWidth: number; scope: string; exits: readonly string[]; waitingForExit: boolean;
-  } | null>(null);
+  const { paneIds, customWidths, mode = 'adaptive', defaultPaneWidth, enabled, zoomedId = null } = options;
+  // room: what the docked Michi panel holds of the strip's width, which two or more panes keep.
+  const [geometry, setGeometry] = useState({ width: 0, gap: 0, padding: 0, room: 0 });
 
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !enabled) return;
-    const measure = (dock = false) => {
+    const measure = () => {
       const style = getComputedStyle(element);
       const next = {
         width: element.clientWidth,
         gap: parseFloat(style.getPropertyValue('--term-dashboard-gap')) || 0,
         padding: parseFloat(style.getPropertyValue('--term-dashboard-padding')) || 0,
-        dock,
+        room: dockedPanelRoom(element.closest('.terminal-shell')),
       };
-      setGeometry(current => current.width === next.width && current.gap === next.gap && current.padding === next.padding ? current : next);
+      setGeometry(current => current.width === next.width && current.gap === next.gap && current.padding === next.padding
+        && current.room === next.room ? current : next);
     };
     measure();
-    const observer = new ResizeObserver(() => measure());
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
-    // In the panel's commit, so the panes start moving in the frame it starts to leave.
-    const onDockRelease = (event: Event) => measure((event as CustomEvent<PaneDockReleaseDetail>).detail?.animate !== false);
-    // In the panel's mount commit, so the first painted frame has the panes at their new widths.
-    const onDockClaim = () => measure();
-    window.addEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
-    window.addEventListener(PANE_DOCK_CLAIM_EVENT, onDockClaim);
+    // In the commit the docked panel mounts or unmounts, so the first painted frame has the panes at their new widths.
+    window.addEventListener(PANE_DOCK_EVENT, measure);
     return () => {
       observer.disconnect();
-      window.removeEventListener(PANE_DOCK_RELEASE_EVENT, onDockRelease);
-      window.removeEventListener(PANE_DOCK_CLAIM_EVENT, onDockClaim);
+      window.removeEventListener(PANE_DOCK_EVENT, measure);
     };
   }, [enabled, ref]);
 
   const layout = useMemo(() => {
-    const activeIds = paneIds.filter(id => !exitingIds.has(id));
-    const prev = previous.current?.scope === scope ? previous.current : null;
-    // Keep both tracks, including the survivor's text width, until exit finishes.
-    const waitingForExit = activeIds.length === 1 && exitingIds.size > 0 && !!prev;
-    const zoomedIndex = waitingForExit || !zoomedId ? -1 : activeIds.indexOf(zoomedId);
+    const zoomedIndex = zoomedId ? paneIds.indexOf(zoomedId) : -1;
     const base = {
-      viewportWidth: geometry.width, gap: geometry.gap, padding: geometry.padding,
-      paneCount: waitingForExit ? paneIds.length : activeIds.length,
-      customWidths: waitingForExit ? paneIds.map(id => prev.widths[prev.ids.indexOf(id)])
-        : customWidths.filter((_, i) => !exitingIds.has(paneIds[i])), mode, defaultPaneWidth,
+      viewportWidth: geometry.width, sizingWidth: geometry.width + geometry.room, gap: geometry.gap, padding: geometry.padding,
+      paneCount: paneIds.length, customWidths, mode, defaultPaneWidth,
     };
     const active = resolvePaneLayout({ ...base, zoomedIndex });
     const zoomed = active.widths.length > 1 && zoomedIndex >= 0;
     // Panes behind a zoom keep the width they had, so their content never reflows.
     const natural = zoomed ? resolvePaneLayout(base).widths : active.widths;
     const zoomHiddenIds = new Set<string>();
-    let index = 0;
     let left = geometry.padding;
     const positions: number[] = [];
     const paneStyles: CSSProperties[] = [];
-    const widths = paneIds.map(id => {
-      if (exitingIds.has(id) && !waitingForExit) {
-        const oldIndex = prev?.ids.indexOf(id) ?? -1;
-        const width = oldIndex >= 0 ? prev!.widths[oldIndex] : 0;
-        const position = oldIndex >= 0 ? prev!.positions[oldIndex] : left;
-        positions.push(position);
-        // Keep the real content mounted at its original width, outside the
-        // grid. Removing this visual later must not cause another layout phase.
-        paneStyles.push({ position: 'absolute', left: position, width, top: geometry.padding, bottom: geometry.padding, zIndex: 0 });
-        return width;
-      }
-      const naturalWidth = natural[index];
-      const width = active.widths[index++];
+    const widths = paneIds.map((id, index) => {
+      const width = active.widths[index];
       if (zoomed && width === 0) {
         // Out of the grid, under the zoomed pane: still mounted and laid out.
         zoomHiddenIds.add(id);
         positions.push(geometry.padding);
-        paneStyles.push({ position: 'absolute', left: geometry.padding, width: naturalWidth, top: geometry.padding, bottom: geometry.padding, zIndex: 0, pointerEvents: 'none' });
+        paneStyles.push({ position: 'absolute', left: geometry.padding, width: natural[index], top: geometry.padding, bottom: geometry.padding, zIndex: 0, pointerEvents: 'none' });
         return 0;
       }
       positions.push(left);
-      paneStyles.push({ gridColumn: zoomed ? 1 : index, gridRow: 1, ...(exitingIds.size || zoomed ? { position: 'relative', zIndex: 1 } : {}) });
+      paneStyles.push({ gridColumn: zoomed ? 1 : index + 1, gridRow: 1, ...(zoomed ? { position: 'relative', zIndex: 1 } : {}) });
       left += width + geometry.gap;
       return width;
     });
     const trackWidths = zoomed ? active.widths.filter(width => width > 0) : active.widths;
     const contentWidth = trackWidths.reduce((sum, width) => sum + width, 0)
       + Math.max(0, trackWidths.length - 1) * geometry.gap;
-    const finalExtent = geometry.padding + contentWidth + active.paddingRight;
-    const scrollExtent = exitingIds.size ? Math.max(finalExtent, prev?.scrollExtent ?? 0) : finalExtent;
-    // While an exit holds both tracks, the layout above counts the exiting pane too.
-    const edgePaneId = (waitingForExit ? paneIds : activeIds)[active.edgeIndex] ?? null;
-    return { ...active, widths, positions, paneStyles, activeIds, contentWidth, scrollExtent, waitingForExit, zoomed, zoomHiddenIds, edgePaneId };
-  }, [geometry, paneIds, customWidths, exitingIds, mode, defaultPaneWidth, scope, zoomedId]);
+    const edgePaneId = paneIds[active.edgeIndex] ?? null;
+    return { ...active, widths, positions, paneStyles, contentWidth, zoomed, zoomHiddenIds, edgePaneId };
+  }, [geometry, paneIds, customWidths, mode, defaultPaneWidth, zoomedId]);
 
-  useLayoutEffect(() => {
-    const element = ref.current;
-    const cancel = () => {
-      for (const { animation } of animations.current.values()) animation.cancel();
-      animations.current.clear();
-      animationRef.current = null;
-    };
-    if (!element || !enabled) {
-      cancel();
-      previous.current = null;
-      return;
-    }
-    const prev = previous.current;
-    if (prev && prev.scope === scope && prev.mode === mode && prev.geometry === geometry
-      && prev.defaultPaneWidth === defaultPaneWidth && prev.ids.length === paneIds.length
-      && prev.ids.every((id, i) => id === paneIds[i] && prev.widths[i] === layout.widths[i])
-      && prev.exits.length === exitingIds.size && prev.exits.every(id => exitingIds.has(id))) return;
-    const next = { ids: [...paneIds], activeIds: layout.activeIds, widths: layout.widths, positions: layout.positions, scrollExtent: layout.scrollExtent, mode, geometry, defaultPaneWidth, scope, exits: [...exitingIds], waitingForExit: layout.waitingForExit };
-    const sameActiveLayout = prev && prev.scope === scope && prev.mode === mode && prev.geometry === geometry
-      && prev.defaultPaneWidth === defaultPaneWidth && prev.activeIds.length === layout.activeIds.length
-      && prev.activeIds.every((id, i) => id === layout.activeIds[i]
-        && prev.widths[prev.ids.indexOf(id)] === layout.widths[paneIds.indexOf(id)]);
-    // Exit cleanup is purely unmounting; don't restart the survivors' motion.
-    if (sameActiveLayout && !prev.waitingForExit && paneIds.every(id => prev.ids.includes(id))
-      && [...exitingIds].every(id => prev.exits.includes(id))) {
-      previous.current = next;
-      for (const [id, { animation }] of animations.current) {
-        if (!paneIds.includes(id)) { animation.cancel(); animations.current.delete(id); }
-      }
-      if (animationRef.current && ![...animations.current.values()].some(({ animation }) => animation === animationRef.current)) {
-        animationRef.current = animations.current.values().next().value?.animation ?? null;
-        if (!animationRef.current) setSettledVersion(version => version + 1);
-      }
-      return;
-    }
-    const children = Array.from(element.children).filter((child): child is HTMLElement =>
-      child instanceof HTMLElement && trackId(child) !== undefined);
-    // React has already committed the new tracks. Reconstruct the old visual
-    // coordinates from the last layout and sample transforms before any writes.
-    const sampled = new Map(children.map(child => {
-      const id = trackId(child)!;
-      const running = animations.current.get(id);
-      const transform = running ? getComputedStyle(child).transform : 'none';
-      const progress = running?.animation.effect?.getComputedTiming().progress ?? 0;
-      const clip = running ? {
-        left: running.from.left + (running.to.left - running.from.left) * progress,
-        right: running.from.right + (running.to.right - running.from.right) * progress,
-      } : unclipped;
-      return [id, { x: transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41, clip,
-        opacity: running ? getComputedStyle(child).opacity || '1' : '1' }];
-    }));
-    const wasAnimating = !!animationRef.current;
-    cancel();
-    previous.current = next;
-    const changedPanes = prev && (prev.ids.length !== paneIds.length || prev.ids.some((id, i) => id !== paneIds[i]));
-    const changedExits = prev && (prev.exits.length !== exitingIds.size || prev.exits.some(id => !exitingIds.has(id)));
-    // The docked Michi panel left its room: the panes move into it as they do when a pane closes,
-    // the one left as after a close down to one (TR-25).
-    const intoDock = !!prev && prev.geometry !== geometry && geometry.dock
-      && prev.geometry.gap === geometry.gap && prev.geometry.padding === geometry.padding;
-    const canAnimate = prev && prev.scope === scope && (prev.geometry === geometry || intoDock) && geometry.width > 0
-      && prev.defaultPaneWidth === defaultPaneWidth && (changedPanes || prev.mode !== mode || changedExits || intoDock)
-      && children.length > 0 && typeof children[0].animate === 'function'
-      && !prefersReducedMotion(appReduceMotion);
-    if (!canAnimate) {
-      if (wasAnimating) setSettledVersion(version => version + 1);
-      for (const id of exitingIds) onExitComplete?.(id);
-      return;
-    }
-    onExitStart?.([...exitingIds]);
-    const oldPositions = new Map(prev.ids.map((id, i) => {
-      return [id, prev.positions[i] + (sampled.get(id)?.x ?? 0)];
-    }));
-    let previousRight = geometry.padding;
-    const expandingSingle = prev.waitingForExit && !layout.waitingForExit && layout.activeIds.length === 1;
-    const closing = prev.activeIds.some(id => !layout.activeIds.includes(id));
-    for (const [i, child] of children.entries()) {
-      const id = trackId(child)!;
-      const finalLeft = layout.positions[i];
-      const width = layout.widths[i];
-      const exiting = exitingIds.has(id);
-      if (layout.waitingForExit && !exiting) continue;
-      if (layout.zoomHiddenIds.has(id)) continue;
-      const start = exiting ? (oldPositions.get(id) ?? finalLeft)
-        : Math.max(previousRight, oldPositions.get(id) ?? finalLeft);
-      const delta = start - finalLeft;
-      let from = sampled.get(id)?.clip ?? unclipped;
-      let to = unclipped;
-      if (exiting && !layout.waitingForExit) {
-        const before = paneIds.slice(0, i).reverse().find(candidate => !exitingIds.has(candidate));
-        const after = paneIds.slice(i + 1).find(candidate => !exitingIds.has(candidate));
-        const beforeIndex = before ? paneIds.indexOf(before) : -1;
-        const afterIndex = after ? paneIds.indexOf(after) : -1;
-        // Clip only the portion being covered by the moving neighbours. Text
-        // keeps its width, with no overlapping glyphs or per-frame reflow.
-        to = {
-          left: beforeIndex < 0 ? 0 : Math.max(0, layout.positions[beforeIndex] + layout.widths[beforeIndex] - finalLeft),
-          right: afterIndex < 0 ? 0 : Math.max(0, finalLeft + width - layout.positions[afterIndex]),
-        };
-        // The trailing centering gutter can still expose a slice of the last
-        // pane. Its whole wrapper (including border/background) must be hidden
-        // at the shared endpoint, not only the portion covered by a neighbour.
-        if (!after) to.right = Math.max(to.right, width - to.left);
-      } else {
-        const oldIndex = prev.ids.indexOf(id);
-        if ((exitingIds.size || expandingSingle || intoDock) && oldIndex >= 0) {
-          from = { left: from.left, right: Math.max(from.right, width - prev.widths[oldIndex]) };
-        }
-        previousRight = start + width - from.right + geometry.gap;
-      }
-      const clipping = from.left !== 0 || from.right !== 0 || to.left !== 0 || to.right !== 0;
-      const opacity = sampled.get(id)?.opacity ?? '1';
-      const fading = layout.waitingForExit || opacity !== '1';
-      if (!clipping && !fading && Math.abs(delta) <= 0.5 && animationRef.current) continue;
-      const animation = child.animate(
-        [{ transform: `translateX(${delta}px)`, ...(clipping ? { clipPath: inset(from) } : {}), ...(fading ? { opacity } : {}) },
-          { transform: layout.waitingForExit ? `translateX(${delta}px)` : 'translateX(0px)',
-            ...(clipping ? { clipPath: inset(to) } : {}), ...(fading ? { opacity: layout.waitingForExit ? '0' : '1' } : {}) }],
-        { duration: layout.waitingForExit ? SINGLE_PANE_EXIT.exit : expandingSingle ? SINGLE_PANE_EXIT.exitLayout
-          : intoDock && layout.activeIds.length === 1 ? SINGLE_PANE_EXIT.exitLayout
-          : closing || intoDock ? PANE_EXIT_MS : PANE_ENTER_MS, easing: PANE_EASE, fill: 'both' },
-      );
-      animations.current.set(id, { animation, from, to });
-      // Even a stationary pane supplies the reveal clock when all tracks grow.
-      animationRef.current ??= animation;
-      animation.onfinish = () => {
-        // Let reveal's finish listener write its endpoint before cancelling.
-        queueMicrotask(() => {
-          if (animations.current.get(id)?.animation !== animation) return;
-          if (animationRef.current === animation) {
-            for (const exitingId of exitingIds) onExitComplete?.(exitingId);
-          }
-          if (exiting) return;
-          animation.cancel();
-          animations.current.delete(id);
-          if (animations.current.size === 0) {
-            animationRef.current = null;
-            setSettledVersion(version => version + 1);
-          }
-        });
-      };
-    }
-  }, [ref, enabled, paneIds, layout, mode, geometry, defaultPaneWidth, scope, exitingIds, onExitStart, onExitComplete]);
-
-  useLayoutEffect(() => {
-    const running = animations.current;
-    return () => { for (const { animation } of running.values()) animation.cancel(); running.clear(); };
-  }, []);
-
-  return { ...layout, ready: geometry.width > 0, padding: geometry.padding, gap: geometry.gap, animationRef, settledVersion };
+  return { ...layout, ready: geometry.width > 0, padding: geometry.padding, gap: geometry.gap, room: geometry.room };
 }

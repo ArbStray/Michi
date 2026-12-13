@@ -264,7 +264,7 @@ function writeUpkeep(tools: Tools, databaseId: string): string {
 
 const rowOf = (change: { target: { kind: string; rowId?: string } }) => change.target.rowId;
 
-test("task activity marks what upkeep added and changed, keeps its suggestions, and names its latest update until it is undone", () => {
+test("task activity marks what upkeep added and changed, keeps its suggestions, and names its latest update for one day", () => {
   let databaseId = '';
   const tools = upkeep(() => { databaseId = seedTasks(); });
   // The maintenance writer stamps its change records with the real clock; the `now` given to the tools does not reach it.
@@ -288,9 +288,7 @@ test("task activity marks what upkeep added and changed, keeps its suggestions, 
   const dayLater = taskActivity(databaseId, OWNER, at + TASK_ACTIVITY_WINDOW_MS + 1);
   assert.deepEqual([dayLater.marks, dayLater.latestUpkeep, dayLater.suggestions.map(rowOf)], [[], null, [docs.id]], 'after a day only the suggestion stays');
 
-  assert.deepEqual(revertBatch(batchId, OWNER, 'ws', finished + 1).conflicts, []);
-  const undone = taskActivity(databaseId, OWNER, finished + 2);
-  assert.deepEqual([undone.marks, undone.latestUpkeep, undone.suggestions.map(rowOf)], [[], null, [docs.id]], 'Undo leaves the suggestion to the card');
+  assert.throws(() => revertBatch(batchId, OWNER, 'ws', finished + 1), { code: 'page_change_undo_unavailable' });
 });
 
 test("a task's origin says who made it and from how many conversations", () => {

@@ -61,6 +61,14 @@ describe('SSH tunnel arguments', () => {
     assert.ok(args.includes('ControlPath=none'));
     assert.ok(args.includes('ControlMaster=no'));
   });
+
+  test('leaves the host key policy to ssh_config', () => {
+    // DevSpaces writes StrictHostKeyChecking no and UserKnownHostsFile /dev/null for its
+    // SSM-proxied hosts; a command-line StrictHostKeyChecking=yes rejects every one of them.
+    const args = buildSshTunnelArgs(sshConnection(), 32123);
+    assert.deepEqual(args.filter(arg => /StrictHostKeyChecking/i.test(arg)), []);
+    assert.ok(args.includes('BatchMode=yes'), 'an unknown host still fails instead of prompting');
+  });
 });
 
 describe('SshTunnelManager', () => {

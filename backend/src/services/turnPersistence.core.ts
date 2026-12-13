@@ -27,6 +27,7 @@ import {
   isBackgroundSubagentPending,
   CONTINUATION_LOOKBACK,
   continuedTurnId,
+  isPersonChatMessage,
   isSilentCollaborationTurn,
   parseBranchOverviewEntries,
   serializeBranchOverviewEntries,
@@ -103,6 +104,19 @@ function saveMessageRow(
 }
 
 /**
+ * A user message just stored: when a person wrote it (isPersonChatMessage, so
+ * a steer they typed counts) and it is not the node's first user message, it
+ * claims a conversation a scheduled run or Michi started (nodes.origin): from
+ * then on it is the person's too. Every runtime's turn and steer reach the
+ * database here, on the main thread and in the worker alike.
+ */
+function claimByPersonMessage(db: DbPrimitives, nodeId: string, message: DurableMessage): void {
+  if (!isPersonChatMessage(message.metadata)) return;
+  // A steer without a time reads 0 (shared steeredUserMessage): it was written now.
+  db.run(NODE_SQL.claimByPersonMessage, message.createdAt > 0 ? message.createdAt : Date.now(), nodeId, message.id);
+}
+
+/**
  * The assistant message to write, with the background-subagent ends its
  * row already holds applied. An end can be stored on the row of a turn
  * still open (endNodeBackgroundSubagents: Stop in the agent's launch turn,
@@ -168,6 +182,7 @@ function writeSteeredMessages(db: DbPrimitives, snapshot: DurableTurnSnapshot): 
       blocks: null, tool_calls: null, metadata: durableMessageMetadata(message),
       seq: assistant.seq, created_at: message.createdAt,
     });
+    claimByPersonMessage(db, snapshot.nodeId, message);
   }
 }
 
@@ -265,6 +280,7 @@ function beginTurnRows(
       seq: seq++,
       created_at: snapshot.userMessage.createdAt,
     });
+    claimByPersonMessage(db, snapshot.nodeId, snapshot.userMessage);
   }
 
   saveMessageRow(db, {

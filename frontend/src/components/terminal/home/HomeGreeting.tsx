@@ -2,6 +2,7 @@ import type { HomeGreeting as Greeting } from 'michi-shared';
 import { CjkWrap } from '../../ui/CjkWrap';
 import { michiHomeEyebrow } from '../content/home/michiHomeFormat';
 import { TemporaryChatGlyph } from '../TemporaryChat';
+import { LineSwap } from '../agentBlockMotion';
 import '../content/home/michiHome.css';
 import './homeCards.css';
 
@@ -18,8 +19,9 @@ export function HomeGreeting({ greeting, now, pending = false }: { greeting: Gre
         <div className="home-greeting__skeleton" aria-hidden="true"><span /><span /><span /></div>
       ) : greeting && (
         <h1 className="home-greeting__text">
-          <span className="michi-home-headline__mark">_ </span>
-          <CjkWrap text={greeting.text} />
+          <LineSwap k={greeting.text} rest className="home-greeting__swap">
+            <span className="michi-home-headline__mark">_ </span><CjkWrap text={greeting.text} />
+          </LineSwap>
           {greeting.detail && <small className="home-greeting__detail"><CjkWrap text={greeting.detail} /></small>}
         </h1>
       )}
@@ -40,7 +42,7 @@ export function TemporaryChatGreeting() {
         Nothing here goes into memory.
       </h1>
       <p className="home-greeting__detail">
-        Michi won’t use your memories, and other chats can’t read this one. It stays in your history. This can’t be changed after you send.
+        Memory is off here, and other chats can’t read it. This can’t be changed after you send.
       </p>
     </div>
   );

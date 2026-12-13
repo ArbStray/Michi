@@ -1,27 +1,13 @@
+import type { BackendConnectionSummary as ConnectionResponse } from 'michi-shared';
 import { API_BASE_URL } from './env';
 import { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID, remoteEntityIdentity } from './backendIdentity';
 
 export { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID };
 
-export type BackendConnectionTransport = 'direct' | 'ssh';
+export type { BackendConnectionTransport } from 'michi-shared';
 
-export interface BackendConnectionSummary {
-  id: string;
-  name: string;
-  transport: BackendConnectionTransport;
-  apiUrl?: string;
-  sshHost?: string;
-  sshUser?: string;
-  sshPort?: number;
-  remotePort?: number;
-  tunnelStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
-  tunnelError?: string;
-  hasToken: boolean;
-  /** Settings › Machines › Sync settings: this machine and that one share their settings. Off when absent. */
-  syncSettings?: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
+// Older and locally built connection summaries may omit the API URL.
+export type BackendConnectionSummary = Omit<ConnectionResponse, 'apiUrl'> & { apiUrl?: string };
 
 export const LOCAL_BACKEND_CONNECTION: BackendConnectionSummary = {
   id: LOCAL_BACKEND_CONNECTION_ID,
@@ -88,7 +74,7 @@ export function indexBackendProjects(
     workspaceConnections.set(project.id, connectionId);
     for (const nodeId of project.chatIds) {
       const nodeIdentity = remoteEntityIdentity(nodeId);
-      if (nodeIdentity && nodeIdentity.connectionId !== connectionId) throw new Error('Node belongs to a different backend connection');
+      if (nodeIdentity && nodeIdentity.connectionId !== connectionId) throw new Error('Chat belongs to a different backend connection');
       nodeConnections.set(nodeId, connectionId);
     }
   }

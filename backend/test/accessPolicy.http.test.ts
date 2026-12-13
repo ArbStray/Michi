@@ -52,7 +52,7 @@ async function startApp(options: { sessionGate?: boolean } = {}): Promise<void> 
   const mcp = express.Router();
   const registry = new McpSlotRegistry();
   const slot = registry.create('local-auth-test', directory, null, {
-    onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+    onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
   });
   mcpSlotId = slot.slotId;
   mcpGroupId = registry.createSessionGroup(slot);

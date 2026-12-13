@@ -17,42 +17,9 @@ describe('status predicates', () => {
 // adjacent-tool grouping moved into `weaveToolCalls` in streamingProjection.ts
 // (covered by streamingProjection.test.ts).
 
-import { summarizeTools, summarizeToolsBase } from './toolCallGrouping';
-
 function t(id: string, title: string, kind: string | undefined, status = 'completed'): ToolCallState {
   return { id, title, status, kind };
 }
-
-describe('summarizeTools', () => {
-  it('mixed: one failed appends · 1 failed', () => {
-    expect(
-      summarizeTools([
-        t('1', 'Read a', 'read', 'completed'),
-        t('2', 'Read b', 'read', 'error'),
-        t('3', 'Bash x', 'bash', 'completed'),
-      ]),
-    ).toBe('read 2 files, ran 1 command · 1 failed');
-  });
-
-  it('no kind, no title falls back to generic', () => {
-    expect(
-      summarizeTools([
-        { id: '1', title: '', status: 'completed' },
-        { id: '2', title: '', status: 'completed' },
-      ]),
-    ).toBe('used 2 tools');
-  });
-
-  it('single SubAgent — failed status renders the failed label', () => {
-    const detail = JSON.stringify({
-      description: 'Explore Michi project structure',
-      subagent_type: 'Explore',
-    });
-    expect(
-      summarizeTools([{ id: '1', title: 'Agent', status: 'error', kind: 'tool', detail }]),
-    ).toBe('SubAgent · Explore · failed');
-  });
-});
 
 import { subagentTitleMatches } from './toolCallGrouping';
 import type { SubagentInfo } from '../../state/chatTypes';
@@ -87,18 +54,9 @@ describe('subagentTitleMatches', () => {
   });
 });
 
-import { findOwningSubagent } from './toolCallGrouping';
-
 function bashTool(id: string, status = 'completed'): ToolCallState {
   return { id, title: `Bash cmd-${id}`, status, kind: 'bash' };
 }
-
-describe('findOwningSubagent', () => {
-  it('returns undefined for a Bash tool-call', () => {
-    const subagents = [sub({})];
-    expect(findOwningSubagent(bashTool('t1'), subagents)).toBeUndefined();
-  });
-});
 
 import { filterSubagentRelayedTools } from './toolCallGrouping';
 
@@ -180,21 +138,6 @@ describe('toolDisplayTitle — Kiro ask_user lifecycle', () => {
       expect(toolDisplayTitle({ id: 'other', title, status: 'completed' })).toBe(title);
     }
     expect(toolDisplayTitle({ id: 'mcp', title: 'mcp__other__custom_tool', status: 'completed' })).toBe('custom_tool');
-  });
-
-  it('uses the same display label in the single-tool summary', () => {
-    expect(summarizeTools([{ id: 'ask-1', title: 'Running: @michi/ask_user', status: 'completed' }])).toBe('Completed: @michi/ask_user');
-  });
-});
-
-describe('summarizeTools — MCP tool (regression)', () => {
-  it('renders a completed MCP tool by its prettified name, not as a SubAgent', () => {
-    const detail = JSON.stringify([{ type: 'text', text: '40 threads.' }]);
-    expect(
-      summarizeTools([
-        { id: '1', title: 'mcp__michi-tools__list_threads', status: 'completed', kind: 'tool', detail },
-      ]),
-    ).toBe('list_threads');
   });
 });
 
@@ -985,7 +928,6 @@ describe('toolKind', () => {
   it('counts calls by the kind their words use', () => {
     expect(summarizeWork([kiroSearch('1', '.json'), kiroSearch('2', 'note.md')]).text).toBe('Searched 2 patterns');
     expect(summarizeWork([pi('1', 'web_search', { query: 'a' }), pi('2', 'web_search', { query: 'b' }), pi('3', 'web_search', { query: 'c' })]).text).toBe('Used 3 tools');
-    expect(summarizeToolsBase([pi('1', 'ls', { path: 'src' }), pi('2', 'find', { path: '.', pattern: '*.ts' })])).toBe('listed 2 paths');
   });
 
   it('sees a later listing of the same path recover a failed one', () => {
@@ -1004,10 +946,27 @@ describe('payloadSubject', () => {
       .toEqual({ kind: 'path', text: '/r/a.ts' });
   });
 
+  it('shows a Code Mode script as written, lines and all', () => {
+    const code = 'const [a, b] = await Promise.all([\n  $`ls`.text(),\n  $`pwd`.text(),\n]);';
+    expect(payloadSubject({ id: '1', title: 'REPL', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ code }) }))
+      .toEqual({ kind: 'script', text: code });
+    expect(payloadSubject({ id: '2', title: 'REPL', kind: 'tool', status: 'in_progress', detail: '' }), 'its code arrives once it has run')
+      .toBeUndefined();
+  });
+
   it('never calls a query or a URL a path', () => {
     expect(payloadSubject({ id: '1', title: 'WebSearch', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ query: 'vitest fake timers' }) }))
       .toEqual({ kind: 'detail', text: 'vitest fake timers' });
     expect(payloadSubject({ id: '2', title: 'web_search', kind: 'execute', status: 'completed', inputJson: JSON.stringify({ query: 'react 19' }) }))
       .toEqual({ kind: 'detail', text: 'react 19' });
+  });
+});
+
+
+describe('a Code Mode script in a run', () => {
+  it('reads as a script, beside the calls it made', () => {
+    const script: ToolCallState = { id: 'msg-1:script', title: 'REPL', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ code: 'await $`ls`' }) };
+    const call: ToolCallState = { id: 'toolu_cc_a', title: 'Bash', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ command: 'git status' }) };
+    expect(toolRecord([script, call])).toBe('ran a script, checked git status');
   });
 });

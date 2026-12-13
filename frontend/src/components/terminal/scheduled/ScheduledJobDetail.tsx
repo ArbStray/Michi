@@ -1,14 +1,15 @@
-import React from 'react';
+import { useId, useState } from 'react';
 import { ChatIcon, ChevronRightIcon, ClockIcon, EditIcon, PlayIcon, StopIcon, TrashIcon } from '../icons';
 import type { ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
+import { FoldLine } from '../FoldLine';
 import { listScheduledJobRuns } from '../../../services/api/scheduledJobs';
 import { PERMISSION_CHOICES } from '../ComposerPermissionControl';
 import { SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION } from 'michi-shared';
 import { TrashIconButton } from '../pages/TrashControls';
-import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
-import { useVisiblePoll } from '../../../state/visiblePoll';
+import { useRuntimeLabel } from '../../../state/skillCatalog';
+import { useScheduledJobRead } from '../../../state/scheduledRunNotice';
 import {
   RUN_STATUS_LABELS,
   describeSchedule,
@@ -20,36 +21,6 @@ import {
 
 export function StatusDot({ status }: { status: ScheduledJobRunDto['status'] | null }) {
   return <span className="sched-status-dot" data-tone={runStatusTone(status)} aria-hidden="true" />;
-}
-
-/** Run history; `refreshKey` changes when the job starts or finishes a run. */
-function useRuns(jobId: string, refreshKey: string) {
-  const [runs, setRuns] = React.useState<ScheduledJobRunDto[] | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  const load = React.useCallback((signal?: AbortSignal) => {
-    listScheduledJobRuns(jobId, signal)
-      .then((next) => { setRuns(next); setError(null); })
-      .catch((reason: unknown) => {
-        if (signal?.aborted) return;
-        setError(reason instanceof Error ? reason.message : 'Could not load runs');
-      });
-  }, [jobId]);
-  React.useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    const onRun = (event: Event) => {
-      const detail = (event as CustomEvent<{ jobId?: string }>).detail;
-      if (detail?.jobId === jobId) load();
-    };
-    window.addEventListener(SCHEDULED_JOB_RUN_WINDOW_EVENT, onRun);
-    return () => {
-      controller.abort();
-      window.removeEventListener(SCHEDULED_JOB_RUN_WINDOW_EVENT, onRun);
-    };
-  }, [jobId, load, refreshKey]);
-  const poll = React.useCallback(() => load(), [load]);
-  useVisiblePoll(poll, { intervalMs: 10_000, focus: false });
-  return { runs, error };
 }
 
 export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = false, now, busy, runBlocked = false, onClose, onEdit, onRunNow, onCancelRun, onDelete, onOpenRun }: {
@@ -67,12 +38,18 @@ export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = fal
   onDelete: () => void;
   onOpenRun: (run: ScheduledJobRunDto) => void;
 }) {
-  const { runs, error } = useRuns(job.id, `${job.activeRunId ?? ''}:${job.lastRunAt ?? ''}`);
+  const { data: runs, error } = useScheduledJobRead(job.id, job.id, listScheduledJobRuns, 'Could not load runs', {
+    refreshKey: `${job.activeRunId ?? ''}:${job.lastRunAt ?? ''}`,
+  });
+  const runtime = useRuntimeLabel(job.workspaceId, job.runtimeId ?? undefined);
   const permission = PERMISSION_CHOICES.find((choice) => choice.mode === job.permissionMode)?.label ?? job.permissionMode;
   const next = workspaceArchived && job.enabled && !job.autoPaused ? 'Workspace archived'
     : job.nextRunAt
     ? `${formatDateTime(job.nextRunAt, now)} (${relativeTime(job.nextRunAt, now)})`
     : job.autoPaused ? 'Paused after repeated failures' : job.enabled ? 'No upcoming run' : 'Paused';
+  // The job's settings and prompt wait under one line, below what it did.
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = useId();
   return (
     <ModalShell open onClose={onClose} title="Scheduled job" width={600} maxHeight="min(86vh, 820px)">
       <div className="sched-detail">
@@ -81,16 +58,8 @@ export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = fal
           <h2>{job.name}</h2>
           <dl>
             <dt>Next run</dt><dd>{next}</dd>
-            <dt>Workspace</dt><dd>{workspaceName}</dd>
-            <dt>Agent</dt><dd>{job.runtimeId ? [job.runtimeId, job.modelId].filter(Boolean).join(' · ') : 'Default from Settings'}</dd>
-            <dt>Permissions</dt><dd>{permission}</dd>
-            <dt>Thread</dt><dd>{job.sessionMode === 'persistent' ? 'One ongoing thread' : 'New thread each run'}</dd>
-            <dt>Runs show</dt><dd>{job.visibility === 'scheduled' ? 'Only in Scheduled' : 'In the workspace'}</dd>
-            <dt>Notify</dt><dd>{job.notify ? 'When a run finishes' : 'Off'}</dd>
           </dl>
           {job.lastError && <p className="sched-detail-error" role="status">{job.lastError}</p>}
-          <h3>Prompt</h3>
-          <p className="sched-detail-prompt">{job.prompt}</p>
           <h3>Runs <span>{runs ? runs.length : ''}</span></h3>
           {error && <p className="sched-detail-error" role="alert">{error}</p>}
           {!runs && !error && <div className="sched-loading" role="status" aria-label="Loading runs"><span /><span /></div>}
@@ -123,6 +92,26 @@ export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = fal
               and always the latest {SCHEDULED_ONLY_RETENTION.minRuns}.
             </p>
           )}
+          <div className="sched-detail-more">
+            <FoldLine className="sched-detail-fold" lead={null} open={detailsOpen} onToggle={() => setDetailsOpen((open) => !open)}
+              controls={detailsOpen ? detailsId : undefined}>
+              Details
+            </FoldLine>
+            {detailsOpen && (
+              <div id={detailsId}>
+                <dl>
+                  <dt>Workspace</dt><dd>{workspaceName}</dd>
+                  <dt>Agent</dt><dd>{runtime ? [runtime, job.modelId].filter(Boolean).join(' · ') : 'Default from Settings'}</dd>
+                  <dt>Permissions</dt><dd>{permission}</dd>
+                  <dt>Thread</dt><dd>{job.sessionMode === 'persistent' ? 'One ongoing thread' : 'New thread each run'}</dd>
+                  <dt>Runs show</dt><dd>{job.visibility === 'scheduled' ? 'Only in Scheduled' : 'In the workspace'}</dd>
+                  <dt>Notify</dt><dd>{job.notify ? 'When a run finishes' : 'Off'}</dd>
+                </dl>
+                <h3>Prompt</h3>
+                <p className="sched-detail-prompt">{job.prompt}</p>
+              </div>
+            )}
+          </div>
         </div>
         <footer>
           <div className="sched-detail-actions">

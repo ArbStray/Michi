@@ -25,7 +25,7 @@ const ENV = [
 ] as const;
 type EnvName = (typeof ENV)[number];
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 const savedEnv = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
 afterEach(() => {

@@ -1,0 +1,15 @@
+# Root test scripts that run a file which starts a local server without scripts/loopbackNoProxy.cjs, as
+# found when scripts/loopback-preload.test.mjs was added. One "script<TAB>file" per line. This list only
+# shrinks: fix an entry (the test prints how) and delete its line; never add one.
+test:contracts	scripts/electron-attention-notifications.test.mjs
+test:contracts	scripts/electron-lifecycle-helpers.test.mjs
+test:contracts	scripts/electron-main-lifecycle.test.mjs
+test:contracts	scripts/electron-tray.test.mjs
+test:dev-port	scripts/find-open-port.test.mjs
+test:electron-service	scripts/electron-background-service.test.mjs
+test:electron-tray	scripts/electron-tray.test.mjs
+test:perf	benchmarks/conversation-loading/benchmark.test.mjs
+test:phone-pairing	scripts/test-phone-pairing.mjs
+test:remote-control	scripts/michi-remote-launcher.test.mjs
+test:remote-control	scripts/remote-control.test.mjs
+test:stream-transport	scripts/test-stream-transport.mjs

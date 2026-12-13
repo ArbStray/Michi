@@ -128,6 +128,30 @@ describe('useMapCamera', () => {
     expect(getByTestId('pill').textContent).toBe('90|auto');
   });
 
+  it('frames a re-entered graph before paint after its measurements arrive', () => {
+    const { getByTestId, rerender } = render(<Harness autoTarget={{ x: 0, y: 0, k: 1 }} />);
+    act(() => { controller!.zoomIn(); });
+    flushFrames();
+    rerender(<Harness autoTarget={null} />);
+    act(() => { controller!.resetToAuto(); });
+    rerender(<Harness autoTarget={{ x: 120, y: 80, k: 0.8 }} />);
+    expect(parseTransform(getByTestId('world'))).toEqual({ x: 120, y: 80, k: 0.8 });
+    flushFrames();
+    expect(parseTransform(getByTestId('world'))).toEqual({ x: 120, y: 80, k: 0.8 });
+  });
+
+  it('does not let input on the preparing canvas cancel its first framing', () => {
+    const { getByTestId, rerender } = render(<Harness autoTarget={null} />);
+    act(() => {
+      controller!.zoomIn();
+      getByTestId('surface').dispatchEvent(new WheelEvent('wheel', { deltaY: 50, bubbles: true, cancelable: true }));
+    });
+    flushFrames();
+    rerender(<Harness autoTarget={{ x: 120, y: 80, k: 0.8 }} />);
+    expect(parseTransform(getByTestId('world'))).toEqual({ x: 120, y: 80, k: 0.8 });
+    expect(getByTestId('pill').textContent).toBe('80|auto');
+  });
+
   it('jumps instead of gliding while the in-app Reduce motion is on', () => {
     const { getByTestId } = render(<Harness autoTarget={{ x: 0, y: 0, k: 1 }} />);
     act(() => { controller!.zoomIn(); });

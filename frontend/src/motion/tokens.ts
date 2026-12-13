@@ -20,7 +20,7 @@ export const DUR = {
   enter: 0.18,
   /** Exits run a little faster than their entrances. */
   exit: 0.11,
-  /** Layout moves and settles, pane tracks opening. */
+  /** Layout moves and settles, the pane strip's scroll to a new pane. */
   move: 0.22,
   /** Disclosures, drawers, sheets and panels closing. */
   collapse: 0.16,
@@ -45,6 +45,14 @@ export const EASE: Record<'out' | 'drawer' | 'inOut' | 'term', Bezier> = {
   /** = --t-ease. */
   term: [0.2, 0, 0.6, 1],
 };
+
+/**
+ * How long a wait may last before a loader says so (states.md ST-14,
+ * transitions.md TR-31): a read that lands sooner paints no "Loading…" or
+ * spinner frame. A dwell in milliseconds, not a motion token (TK-32); the line
+ * chrome's spinner (AgentLineBlocks.tsx) and the delayed LoadingNote share it.
+ */
+export const SPINNER_DELAY_MS = 200;
 
 /** A curve as a CSS easing, for inline transitions and WAAPI: built from EASE, never retyped (TK-30). */
 export const cssBezier = ([a, b, c, d]: readonly number[]): string => `cubic-bezier(${a}, ${b}, ${c}, ${d})`;
@@ -73,16 +81,15 @@ export const KEYBOARD_MOVE: { duration: number; ease: Bezier } = { duration: 0.3
  * same durations run opacity only, and the drawer only fades open.
  */
 export const LINE_MOTION = {
-  /** Lead label swap: the old label rises out, the new one rises in. */
+  /** Lead label swap: the old label rises out (its opacity linear) as the new one rises in at once. */
   labelOut: 0.12,
   labelIn: 0.18,
-  labelDelay: 0.04,
   shift: 3,
-  /** The rest of the record dips: out in place, back once the lead settled. */
+  /** The rest of the record fades out in place and back: at once, or after `restDelay` when the lead changed too (it dips). */
   restOut: 0.09,
   restIn: 0.17,
   restDelay: 0.15,
-  /** Status glyph: opacity + scale .6 → 1. */
+  /** Status glyph: scale .6 → 1 on EASE.out, the old one's opacity leaving linearly. */
   glyphOut: 0.1,
   glyphIn: 0.18,
   glyphFrom: 0.6,

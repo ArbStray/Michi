@@ -35,7 +35,10 @@ function runtimeNamed(id: string, historyReplay: 'preamble' | 'messages'): Agent
       providerModels: false, reasoning: false, supportedReasoningLevels: [], apiKeys: false,
       warmSessions: false, saveContext: false, spawnBranches: true, nativeResume: false },
     async warm() {}, async shutdown() {}, async releaseSession(sessionId) { dropSession(sessionId); },
-    async newSession(opts) { opened.push(opts); return session(opts.sessionId!, id); },
+    async newSession(opts) {
+      opened.push(opts);
+      return { ...session(opts.sessionId!, id), ...(id === 'codex' ? { openedHostMcpOnly: opts.hostMcpOnly === true } : {}) };
+    },
   };
 }
 
@@ -118,6 +121,28 @@ for (const [runtimeId, replay] of [['codex', 'preamble'], ['replayer', 'messages
     }
   });
 }
+
+test('a workflow step reacquires an ordinary Codex branch with only host MCP, and a user reopens it with workspace MCP', async () => {
+  await restore('codex');
+  const step = { ownerUserId: 'local-user', workspaceId: 'ws', nodeId: 'child', hostMcpOnly: true };
+  const restricted = await manager.ensureParentSession(step);
+  assert.equal(restricted?.openedHostMcpOnly, true);
+  assert.equal(await manager.ensureParentSession(step), restricted, 'successive steps reuse the live session');
+  await ensure('codex');
+  assert.deepEqual(opened.map(opts => opts.hostMcpOnly), [undefined, true, undefined]);
+});
+
+test('a preset session cap reaches the client with its runtime id', async () => {
+  const crew = runtimeNamed('crew', 'preamble');
+  crew.newSession = async () => { throw Object.assign(new Error('Crew concurrency cap reached'), { name: 'KiroConcurrencyError', runtimeId: 'crew' }); };
+  registerRuntime(crew);
+  const response = await fetch(`${base}/nodes/child/ensure-session`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ workspaceId: 'ws', runtimeId: 'crew' }),
+  });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { code: 'RUNTIME_SESSIONS_BUSY', runtimeId: 'crew', error: 'Crew concurrency cap reached' });
+});
 
 test('a branch whose parent has a live session takes its history from that session, not the stored transcript', async () => {
   registerSession(session('parent', 'codex'));

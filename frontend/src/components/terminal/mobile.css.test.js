@@ -15,3 +15,7 @@ it('rounds every workflow card, the shell notices and the anchor and interrupted
     '.shell-notice', '.shell-notice-tab', '.t-branch-anchors-list', '.interrupted-notice-list',
   ]));
 });
+
+it('keeps the disabled send plate visible at rest', () => {
+  expect(css).not.toMatch(/\[data-collapsed\][^{]*\.t-action-btn:disabled\s*\{[^}]*display:\s*none/);
+});

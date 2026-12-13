@@ -38,6 +38,8 @@ Other calls that leave the machine run without asking in turns started by Michi:
 
 When you ask your agent for a new conversation in your own message, it starts it without a card, whatever that turn read. One it starts in a turn you did not send (a worker report, a reply from another conversation) asks first. A conversation your agent starts in a git repository opens on its own worktree and `michi/…` branch, so its edits stay off your checkout.
 
+Network: on Linux, a Codex Run an agent delegated reaches the internet when its policy allows Browse and nobody would have to be asked: its parent chat is in Trust or YOLO and the work is not Michi's own or a background turn. Its commands go through Codex's network proxy with every public site allowed; this computer's services (Michi's own on `127.0.0.1` among them) and the private and cloud-metadata addresses Michi tried stay refused. An online Run never reads the locations above, whether it writes or not, and before it starts Michi also names every secret-named file in its working folder (an `.env`, a key) for its sandbox to deny, since the sandbox denies paths, not names; when that scan stops short, past 50,000 entries or at a folder it cannot read, the Run stays offline. A workflow step and a Run you start yourself stay offline, as does every Run on other platforms. An offline Run's shell has no network; one that writes still gets, on Linux, a loopback of its own for its tests. Codex's own web search follows Browse whatever the shell can reach. Claude, Kiro and Pi Runs have no sandbox of their own and are unchanged.
+
 How each runtime enforces it:
 - Pi: every call passes Michi's policy.
 - Claude: Michi's PreToolUse hook sends the calls that must ask to Michi, past your own allow rules and YOLO.
@@ -140,7 +142,7 @@ Any other read outside its working folder asks first, as does a Codex request to
 
 How each runtime enforces it:
 
-- Codex: the Run's thread runs under Codex's own permission profile, based on `:read-only` and offline, which hides the denied locations from every command it runs. Michi does not start or resume the Run when Codex does not report that profile active. Its commands get no environment variable whose name contains `KEY`, `SECRET` or `TOKEN`. Other files outside the working folder are read without asking. Codex's own web search runs without a permission request, so a Run whose policy does not allow Browse starts with it off.
+- Codex: the Run's thread runs under Codex's own permission profile, based on `:read-only` and offline unless the Run reaches the internet (below), which hides the denied locations from every command it runs. Michi does not start or resume the Run when Codex does not report that profile active. Its commands get no environment variable whose name contains `KEY`, `SECRET` or `TOKEN`. Other files outside the working folder are read without asking. Codex's own web search runs without a permission request, so a Run whose policy does not allow Browse starts with it off.
 - Claude: Michi's PreToolUse hook sends every call to the Run's permission broker.
 - Kiro: the Run runs on `michi-guarded-ro--<agent>` (or the stand-in `michi-guarded-ro`, for an agent without a file to copy) in `~/.kiro/agents`, copies that pre-approve no tool that reads files, so each read reaches Michi as a permission request. Kiro's code-intelligence, knowledge and introspect tools are not available to such a Run.
 - Pi: every call reaches the Run's permission broker. Pi's file tools also keep to the working folder and skill folders, so an approved read outside them still fails.
@@ -153,5 +155,6 @@ Not covered:
 - Kiro's v2 engine reads files in the working folder without asking, whatever the agent says, so a `.env` file there, or a link there to a denied file, is not refused. The default v3 engine asks for every read.
 - Secrets in files outside the denied locations whose names do not mark them as secrets.
 - Codex's built-in web search in a read-only workflow lane step under Ask runs without asking.
+- What an online Run sends: the proxy allows by site, not by request, so a Run misled by a page it read could post anything it can read to a public site: the workspace's code, and files outside it that are neither denied above nor secret-named.
 
 Related documents: `runtimes`, `runtime-capabilities`, `crew`, `sessions-and-recovery`, `troubleshooting`.

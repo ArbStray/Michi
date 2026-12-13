@@ -20,7 +20,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatProjects: () => ({
       activeProject: null, activeProjectId: null, projects: [], order: [], edges: [], theme: 'light', availableModes: [],
       agentStatus: null, warmFailedError: null, focusedNodeId: null, selection: new Set<string>(), hydrated: true,
-      treeSelection: new Set<string>(), searchHighlightTerm: null,
+      treeSelection: new Set<string>(),
     }),
     useChatPanes: () => ({ openPanes: [], focusedPane: null, focusNonce: 0, paneItems: {}, viewMode: 'single' as const }),
     useChatActions: () => ({

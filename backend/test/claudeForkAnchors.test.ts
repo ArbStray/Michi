@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { saveClaudeForkAnchor, readClaudeForkAnchor, readClaudeForkBoundary, saveClaudeForkBoundary } from '../src/services/claudeForkAnchors';
+import { readClaudeForkBoundary, saveClaudeForkBoundary } from '../src/services/claudeForkAnchors';
+import { saveForkAnchor, readForkAnchor } from '../src/services/nativeForkAnchors';
 
 let directory: string;
 const originalEnv = { ...process.env };
@@ -29,54 +30,54 @@ const saveInput = { nodeId: 'parent', nativeSessionId: 'native-parent', assistan
 const readInput = { nodeId: 'parent', nativeSessionId: 'native-parent', messageId: 'assistant-1', workspaceId: 'ws' };
 
 test('retains an assistant boundary across database reopening without exposing public metadata', () => {
-  saveClaudeForkAnchor(saveInput);
+  saveForkAnchor(saveInput, 'claude');
   closeDb(); initDb();
-  assert.equal(readClaudeForkAnchor(readInput), 'native-assistant');
+  assert.equal(readForkAnchor(readInput, 'claude'), 'native-assistant');
   assert.equal(getDb().prepare("SELECT metadata FROM messages WHERE id='assistant-1'").get()?.metadata, null);
-  assert.equal(readClaudeForkAnchor({ ...readInput, messageId: 'user-1' }), null,
+  assert.equal(readForkAnchor({ ...readInput, messageId: 'user-1' }, 'claude'), null,
     'a user cut must not inherit the later assistant answer');
 });
 
 test('user UUIDs receive their own position and cannot be forged by swapping roles', () => {
-  saveClaudeForkAnchor({ ...saveInput, nativeUserMessageId: 'native-user' });
-  assert.equal(readClaudeForkAnchor({ ...readInput, messageId: 'user-1' }), 'native-user');
-  saveClaudeForkAnchor({ ...saveInput, assistantMessageId: 'user-1', userMessageId: undefined, nativeMessageId: 'wrong-role' });
-  assert.equal(readClaudeForkAnchor({ ...readInput, messageId: 'user-1' }), 'native-user');
+  saveForkAnchor({ ...saveInput, nativeUserMessageId: 'native-user' }, 'claude');
+  assert.equal(readForkAnchor({ ...readInput, messageId: 'user-1' }, 'claude'), 'native-user');
+  saveForkAnchor({ ...saveInput, assistantMessageId: 'user-1', userMessageId: undefined, nativeMessageId: 'wrong-role' }, 'claude');
+  assert.equal(readForkAnchor({ ...readInput, messageId: 'user-1' }, 'claude'), 'native-user');
 });
 
 test('changed runtime bindings and other workspaces cannot reuse a retained native anchor', () => {
-  saveClaudeForkAnchor(saveInput);
-  assert.equal(readClaudeForkAnchor({ ...readInput, workspaceId: 'different' }), null);
-  assert.equal(readClaudeForkAnchor({ ...readInput, nodeId: 'different' }), null);
-  assert.equal(readClaudeForkAnchor({ ...readInput, nativeSessionId: 'different' }), null);
+  saveForkAnchor(saveInput, 'claude');
+  assert.equal(readForkAnchor({ ...readInput, workspaceId: 'different' }, 'claude'), null);
+  assert.equal(readForkAnchor({ ...readInput, nodeId: 'different' }, 'claude'), null);
+  assert.equal(readForkAnchor({ ...readInput, nativeSessionId: 'different' }, 'claude'), null);
   getDb().prepare("UPDATE nodes SET external_session_id='new-native' WHERE id='parent'").run();
-  assert.equal(readClaudeForkAnchor(readInput), null);
-  saveClaudeForkAnchor({ ...saveInput, nativeMessageId: 'stale-overwrite' });
-  assert.equal(getDb().prepare('SELECT native_message_id FROM claude_fork_anchors').get()?.native_message_id, 'native-assistant');
+  assert.equal(readForkAnchor(readInput, 'claude'), null);
+  saveForkAnchor({ ...saveInput, nativeMessageId: 'stale-overwrite' }, 'claude');
+  assert.equal(getDb().prepare('SELECT native_message_id FROM native_fork_anchors').get()?.native_message_id, 'native-assistant');
 });
 
 test('owner isolation, archived workspaces and removed messages invalidate lookup', () => {
   process.env.MICHI_CLOUD = '1';
   getDb().exec("UPDATE workspaces SET owner_user_id='alice' WHERE id='ws'");
-  saveClaudeForkAnchor(saveInput);
-  assert.equal(readClaudeForkAnchor({ ...readInput, ownerUserId: 'bob' }), null);
-  assert.equal(readClaudeForkAnchor({ ...readInput, ownerUserId: 'alice' }), 'native-assistant');
+  saveForkAnchor(saveInput, 'claude');
+  assert.equal(readForkAnchor({ ...readInput, ownerUserId: 'bob' }, 'claude'), null);
+  assert.equal(readForkAnchor({ ...readInput, ownerUserId: 'alice' }, 'claude'), 'native-assistant');
   getDb().exec("UPDATE workspaces SET archived_at=1 WHERE id='ws'");
-  assert.equal(readClaudeForkAnchor({ ...readInput, ownerUserId: 'alice' }), null);
+  assert.equal(readForkAnchor({ ...readInput, ownerUserId: 'alice' }, 'claude'), null);
   getDb().exec("UPDATE workspaces SET archived_at=NULL WHERE id='ws'; DELETE FROM messages WHERE id='assistant-1'");
-  assert.equal(readClaudeForkAnchor({ ...readInput, ownerUserId: 'alice' }), null);
+  assert.equal(readForkAnchor({ ...readInput, ownerUserId: 'alice' }, 'claude'), null);
 });
 
 test('node deletion cascades retained runtime positions', () => {
-  saveClaudeForkAnchor(saveInput);
+  saveForkAnchor(saveInput, 'claude');
   getDb().exec("DELETE FROM nodes WHERE id='parent'");
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS count FROM claude_fork_anchors').get()?.count, 0);
+  assert.equal(getDb().prepare('SELECT COUNT(*) AS count FROM native_fork_anchors').get()?.count, 0);
 });
 
 test('changing a public message role cannot reinterpret an assistant anchor as a user cut', () => {
-  saveClaudeForkAnchor(saveInput);
+  saveForkAnchor(saveInput, 'claude');
   getDb().exec("UPDATE messages SET role='user' WHERE id='assistant-1'");
-  assert.equal(readClaudeForkAnchor(readInput), null);
+  assert.equal(readForkAnchor(readInput, 'claude'), null);
 });
 
 test('a fork boundary is kept per child session before the chat binds to it, and goes with its chat', () => {

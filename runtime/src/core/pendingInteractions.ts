@@ -20,3 +20,60 @@ export function assertPermissionAnswer(owner: RuntimeSessionOwner, optionId: str
     throw new Error('Invalid permission option');
   }
 }
+
+interface PendingPermission {
+  resolve: (answer: string | null) => void;
+  timer: NodeJS.Timeout;
+  toolName?: string;
+  forced?: boolean;
+}
+
+/** One session's pending approvals. Only expiry withdraws the card from its originating turn. */
+export class PendingPermissions extends Map<number, PendingPermission> {
+  register(requestId: number, options: {
+    timeoutMs: number;
+    onTimeout: () => void;
+    signal?: AbortSignal;
+    toolName?: string;
+    forced?: boolean;
+  }): Promise<string | null> {
+    const { signal, toolName, forced, timeoutMs, onTimeout } = options;
+    if (signal?.aborted) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const onAbort = () => this.cancel(requestId);
+      const timer = setTimeout(() => {
+        this.cancel(requestId);
+        onTimeout();
+      }, timeoutMs);
+      this.set(requestId, {
+        toolName, ...(forced ? { forced } : {}), timer,
+        resolve(answer) {
+          signal?.removeEventListener('abort', onAbort);
+          resolve(answer);
+        },
+      });
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  answer(owner: RuntimeSessionOwner, requestId: number, optionId: string): void {
+    assertPermissionAnswer(owner, optionId);
+    this.settle(requestId, optionId);
+  }
+
+  cancel(requestId: number): void {
+    this.settle(requestId, null);
+  }
+
+  cancelAll(): void {
+    for (const id of this.keys()) this.cancel(id);
+  }
+
+  private settle(requestId: number, answer: string | null): void {
+    const pending = this.get(requestId);
+    if (!pending) return;
+    this.delete(requestId);
+    clearTimeout(pending.timer);
+    pending.resolve(answer);
+  }
+}

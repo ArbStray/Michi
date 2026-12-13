@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentProviderInfo, VerifyProviderKeyResult, BedrockCredentialSource, BedrockConfigSanitized, BedrockConfigInput } from '../../../../services/api';
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { useBackendScope } from '../../../../hooks/useBackendScope';
+import { useCachedRead } from '../../../../state/cachedRead';
+import { SettingsNote, useChoiceEntrance, ChoiceRows } from './SettingsMotion';
+import { useEffect, useRef, useState } from 'react';
+import type { AgentProviderInfo, VerifyProviderKeyResult, BedrockCredentialSource, BedrockConfigInput } from '../../../../services/api';
 import { getBedrockConfig, saveBedrockConfig as saveBedrock, clearBedrockConfig, verifyBedrockConfig } from '../../../../services/api';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button } from '../../../ui/controls';
@@ -24,16 +28,21 @@ const BEDROCK_REGIONS = [
   'ca-central-1',
 ];
 
-export function BedrockConfigPanel({
-  provider,
+function BedrockForm({
+  scope, provider,
   onChanged,
 }: {
+  scope: string;
   provider: AgentProviderInfo;
   onChanged: () => void;
 }) {
-  const [config, setConfig] = useState<BedrockConfigSanitized | null>(null);
-  const [region, setRegion] = useState('us-east-1');
-  const [credentialSource, setCredentialSource] = useState<BedrockCredentialSource>('profile');
+  const choice = useChoiceEntrance();
+  const configKey = useSettingsResourceKey('bedrock-settings', scope);
+  const { data: config, error: loadError, refresh: load } = useCachedRead(configKey, getBedrockConfig);
+  const [regionEdit, setRegion] = useState<string | null>(null);
+  const [sourceEdit, setCredentialSource] = useState<BedrockCredentialSource | null>(null);
+  const region = regionEdit ?? (config?.region || 'us-east-1');
+  const credentialSource = sourceEdit ?? (config?.credentialSource && config.credentialSource !== 'env' ? config.credentialSource : 'profile');
   const [profile, setProfile] = useState('');
   const [bearerToken, setBearerToken] = useState('');
   const [accessKeyId, setAccessKeyId] = useState('');
@@ -44,26 +53,8 @@ export function BedrockConfigPanel({
   const [verifyResult, setVerifyResult] = useState<VerifyProviderKeyResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [loadError, setLoadError] = useState(false);
   const feedback = useRef<HTMLParagraphElement>(null);
   useEffect(() => { feedback.current?.scrollIntoView?.({ block: 'nearest' }); }, [error, verifyResult]);
-
-  const load = useCallback(async () => {
-    setLoadError(false);
-    try {
-      const cfg = await getBedrockConfig();
-      setConfig(cfg);
-      if (cfg.region) setRegion(cfg.region);
-      if (cfg.credentialSource && cfg.credentialSource !== 'env') {
-        setCredentialSource(cfg.credentialSource);
-      }
-      // Don't populate secret fields from backend — they are never returned.
-    } catch {
-      setLoadError(true);
-    }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -87,6 +78,8 @@ export function BedrockConfigPanel({
         return;
       }
       await load();
+      setRegion(edit => edit === regionEdit ? null : edit);
+      setCredentialSource(edit => edit === sourceEdit ? null : edit);
       onChanged();
     } catch (err: any) {
       setError(err?.message ?? 'Failed to save');
@@ -133,28 +126,30 @@ export function BedrockConfigPanel({
     setAuthRefreshCommand('');
     setVerifyResult(null);
     await load();
+    setRegion(null);
+    setCredentialSource(null);
     onChanged();
   };
 
   const envDetected = config?.envDetected ?? false;
 
   return <SettingsSection title={provider.label}>
-    {loadError ? <SettingsErrorRow message="Couldn’t load Bedrock settings." onRetry={() => void load()} /> : !config ? <SettingsSkeleton rows={4} /> : <>
+    {loadError && !config ? <SettingsErrorRow message="Couldn’t load Bedrock settings." onRetry={() => void load()} /> : !config ? <SettingsSkeleton rows={4} /> : <>
       <SettingsRow label="Region" disabled={envDetected} reason={envDetected ? 'Settings are supplied by the environment.' : undefined}
         control={<select aria-label="Region" className="ui-select settings-row__select" disabled={envDetected}
           value={config.envRegion || region} onChange={(e) => setRegion(e.target.value)}>
           {Array.from(new Set([...BEDROCK_REGIONS, config.envRegion || region])).map((r) => <option key={r}>{r}</option>)}
         </select>} />
       <SettingsRow label="Credentials" disabled={envDetected} status={envDetected ? config.envProfile || 'Environment' : undefined}
-        control={!envDetected && <Radio label="Credential source" value={credentialSource} onChange={setCredentialSource}
+        control={!envDetected && <Radio label="Credential source" value={credentialSource} onChange={value => { choice.mark(); setCredentialSource(value); }}
           opts={[{ value: 'profile', label: 'AWS Profile' }, { value: 'bearer-token', label: 'Bearer Token' },
             { value: 'access-keys', label: 'Access Keys' }, { value: 'auto', label: 'Auto (SDK default chain)' }]} />}>
-        {!envDetected && credentialSource === 'profile' && <input className="ui-input" aria-label="Profile name" placeholder="Profile name (e.g. claude)" value={profile} onChange={(e) => setProfile(e.target.value)} />}
-        {!envDetected && credentialSource === 'bearer-token' && <input className="ui-input" type="password" aria-label="Bearer token" placeholder="Bearer token" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />}
-        {!envDetected && credentialSource === 'access-keys' && <div className="settings-key-editor">
+        <ChoiceRows pointer={choice.pointer}>{!envDetected && credentialSource === 'profile' && <input className="ui-input" aria-label="Profile name" placeholder="Profile name (e.g. claude)" value={profile} onChange={(e) => setProfile(e.target.value)} />}</ChoiceRows>
+        <ChoiceRows pointer={choice.pointer}>{!envDetected && credentialSource === 'bearer-token' && <input className="ui-input" type="password" aria-label="Bearer token" placeholder="Bearer token" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />}</ChoiceRows>
+        <ChoiceRows pointer={choice.pointer}>{!envDetected && credentialSource === 'access-keys' && <div className="settings-key-editor">
           <input className="ui-input" aria-label="Access Key ID" placeholder="Access Key ID" value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} />
           <input className="ui-input" type="password" aria-label="Secret Access Key" placeholder="Secret Access Key" value={secretAccessKey} onChange={(e) => setSecretAccessKey(e.target.value)} />
-        </div>}
+        </div>}</ChoiceRows>
       </SettingsRow>
       <SettingsRow label="Auto-refresh command" description="Runs when credentials expire." disabled={envDetected}
         control={<input aria-label="Auto-refresh command" className="ui-input" disabled={envDetected} value={authRefreshCommand}
@@ -163,11 +158,16 @@ export function BedrockConfigPanel({
         control={<><Button variant="primary" busy={saving} disabled={envDetected} onClick={() => void handleSave()}>Save</Button>
           <Button busy={verifying} onClick={() => void handleVerify()}>Verify connection</Button>
           <Button variant="ghost" disabled={envDetected} onClick={() => void handleClear()}>Clear</Button></>}>
-        {verifyResult && <p ref={feedback} className="settings-row__note" role={verifyResult.ok ? 'status' : 'alert'}>
+        <SettingsNote failed={verifyResult?.ok === false}>{verifyResult && <p ref={feedback} className="settings-row__note" role={verifyResult.ok ? 'status' : 'alert'}>
           {verifyResult.ok ? `Verified${verifyResult.model ? ` — ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` in ${verifyResult.latencyMs}ms` : ''}` : verifyResult.error ?? 'Verification failed'}
-        </p>}
-        {error && <p ref={feedback} role="alert" className="settings-row__note">{error}</p>}
+        </p>}</SettingsNote>
+        <SettingsNote failed>{error && <p ref={feedback} role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
       </SettingsRow>
     </>}
   </SettingsSection>;
+}
+
+export function BedrockConfigPanel(props: Omit<Parameters<typeof BedrockForm>[0], 'scope'>) {
+  const scope = useBackendScope().key;
+  return <BedrockForm key={scope} scope={scope} {...props} />;
 }

@@ -1,6 +1,6 @@
 import { filePreviewKind } from '../lib/filePreviewKind';
 import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
-import { approvalAttentionCopy, artifactNameKey, artifactTypeForPath, completionAttentionCopy, deriveConversationTitle, parseSlashInvocation, questionAttentionCopy } from 'michi-shared';
+import { approvalAttentionCopy, artifactNameKey, artifactTypeForPath, completionAttentionCopy, deriveConversationTitle, parseSlashInvocation, questionAttentionCopy, userMessageIdFor } from 'michi-shared';
 import { formatQuotedSelectionContext } from '../lib/quoteFormat';
 import { isFileFeedbackTargetValid, type FileFeedbackTarget } from './fileFeedback';
 import type { QuoteSource } from '../lib/quoteFormat';
@@ -11,8 +11,9 @@ import { invalidateSkillCatalog, readSkillCatalog, rememberRuntimeLabels, settle
 import { chatPermissionChoiceParts, NO_APPLIED_TURN_CURSOR, parseSessionState, randomUuid, type ScheduledJobRunEvent, type SteerMessageOptions } from 'michi-shared';
 import { createBackgroundCatchUp, type BackgroundCatchUpActions } from './backgroundCatchUp';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { allocateNodeIdsLocal, ensureSession, fetchAgentStatus, fetchAgentStatusAfterFirstPaint, fetchBackgroundCursors, fetchNodeWorkspace, fetchReady, fetchTreeMessagePage, fetchWorkspaceStructure, listAgentModels, setChatMode, respondToPermission, cancelPermission, respondToUserInput, skipUserInput, cancelChatAndObserve, reattachTurnReplay, steerChat } from '../services/api';
+import { allocateNodeIdsLocal, ensureSession, fetchAgentStatus, fetchAgentStatusAfterFirstPaint, fetchBackgroundCursors, fetchNodeWorkspace, fetchReady, fetchTreeMessagePage, fetchWorkspaceStructure, listAgentModels, setChatMode, respondToPermission, respondToUserInput, skipUserInput, cancelChatAndObserve, reattachTurnReplay, steerChat } from '../services/api';
 import { bindPendingPrimaryAgent, type AgentStatus, type TreeMessagePage } from '../services/api';
+import { firstBranchProfile } from './nodeBindingResolution';
 import { scopeScheduledJobRunEvent, scopeScheduledJobsChangedEvent } from '../services/api/scheduledJobs';
 import { DeferredToolCalls, DeferredToolCallsContext } from './deferredToolCalls';
 import { activeTreeRootNodeId, findTreeIdForNode, descendants, resolveBranchParent, isBranchEdge, MERGE_ONE_THREAD } from './tree';
@@ -21,7 +22,7 @@ import { PaneShownContext } from '../hooks/paneShown';
 export { activeTreeRootNodeId } from './tree';
 import { usePrefs } from './prefs';
 import { DARK_PALETTES } from '../components/terminal/tokens';
-import { resolveAtMentions, resolveAtNodeMentions, buildNodeTranscriptBlock, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
+import { resolveAtNodeMentions, buildNodeTranscriptBlock, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
 import { artifactManifestForBackend, deletedArtifactId, knownArtifactManifest } from './agentArtifacts';
 import { runChatStream, type TurnEndReason } from './chatStreamRunner';
 import { inspectOriginalTurn, turnErrorAction } from './turnErrorRecovery';
@@ -40,6 +41,7 @@ import { appendAttachmentsSentinel } from '../lib/composerAttachments';
 import { formatCommentsBlock, joinMessageParts } from '../lib/commentFormat';
 import { restoreNodeMentionTokens } from '../lib/nodeMentionTokens';
 import { mentionedPageIds, restorePageMentionTokens, rewritePageMentionsForDisplay } from '../lib/pageMentionTokens';
+import { typedArtifactMentionsToTokens } from '../lib/typedArtifactMentions';
 import { notifyPageChanged } from './pages/pageEvents';
 import { readPageDirectory } from './pages/pageDirectory';
 import { resolvePageReferences, withPageReferences } from './pageMentionContext';
@@ -61,7 +63,7 @@ import { boundReviewPaneId } from './boundReviewPanes';
 import { knownAgentRunParentNodeId, openAgentRun } from './agentRunNotifications';
 import { getElectron } from '../lib/electronBridge';
 import { closeTerminal } from '../services/api/terminals';
-import { TERMINAL_CLIENT_ID, terminalPaneFields, terminalTargetForPane, terminalTargetForWorkspace } from './terminalTarget';
+import { TERMINAL_CLIENT_ID, newTerminalPaneContent, terminalPaneFields, terminalTargetForPane } from './terminalTarget';
 import { isAbsoluteFilePath } from '../lib/workspaceFilePath';
 import { navigateToNode } from './navigateToNode';
 import { useAgentModeCatalog } from '../hooks/useAgentModeCatalog';
@@ -102,10 +104,11 @@ import { requestOpenCompanionTarget, requestOpenScheduledRun } from './attention
 import { heldByWaitQueue } from './askUserSelectors';
 import { noteEndedWaits } from './endedWaits';
 import { companionNameNow } from './companion/companionName';
-import { companionPostRunId, isCheckinNodeId, type SkillMessageMetadata } from 'michi-shared';
+import { companionPostRunId, isCheckinNodeId, type RedoneMessageSource, type SkillMessageMetadata } from 'michi-shared';
 import { captureMetaAgentTurnContext, mergeMetaAgentTurnContexts, withCarriedRefs } from '../services/api/assistant';
 import { usePersonWaitingBeacon } from './personWaitingBeacon';
 import { NodeChangeTracker, touchedNodeIds } from './nodeChanges';
+import { HeldNodeWrites } from './heldNodeWrites';
 import { NodeStatusIndex, NodeStatusIndexContext } from './nodeStatusIndex';
 import { takeSourceJumpInto } from './sourceNav/sourceNav';
 import { refreshMetaAgent } from './metaAgent/useMetaAgent';
@@ -125,8 +128,8 @@ import {
   setActiveBackendConnectionId,
 } from '../config/backendConnections';
 import { toast } from 'sonner';
-import type { ChatAction, ChatActionsValue, ChatContextValue, ChatMessage, ChatNodeState, ChatPaneValue, ChatProjectsValue, ComposerDraft, MessageAttachment, PendingQueuedMessage, Project, ProjectEdge, SendBindingMeta, Theme, UserSendMeta } from './chatTypes';
-import { computeSurvivingMessageIds, cleanupOrphanedAnchors } from './branchAnchors';
+import type { ChatAction, ChatActionsValue, ChatContextValue, ChatMessage, ChatNodeState, ChatPaneValue, ChatProjectsValue, ComposerDraft, PendingQueuedMessage, Project, ProjectEdge, SendBindingMeta, Theme, UserSendMeta } from './chatTypes';
+import { announceRerun, computeSurvivingMessageIds, cleanupOrphanedAnchors, rerunReplacement } from './branchAnchors';
 import { abortableDelay, sleep } from '../utils/sleep';
 import {
   BackgroundGapRetries,
@@ -149,8 +152,6 @@ import { requestMessageJump } from './sourceNav/sourceNav';
 
 /**
  * Construct a branch edge with provenance fields stamped at fork time.
- * All 4 edge-creation sites in this file funnel through here so the shape
- * is a single source of truth.
  */
 export function makeBranchEdge(params: {
   source: string;
@@ -282,6 +283,10 @@ export function isCompanionSelfMessage(message: Pick<ChatMessage, 'id' | 'role' 
   return !!message.companionPost || companionPostRunId(message.id) !== null || message.id.startsWith(NARRATION_ID_PREFIX);
 }
 
+function allocateAssistantId(nodeId: string) {
+  return `a-${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 /**
  * A retry or an edit of a message to the agent (F1a-review #1): it carries
  * what the original carried (its context while this window remembers it,
@@ -289,6 +294,15 @@ export function isCompanionSelfMessage(message: Pick<ChatMessage, 'id' | 'role' 
  * keeps (companionRefs). Nothing is taken that the next send of the user's
  * own is about to carry. Undefined for any other chat.
  */
+/**
+ * The user message a Resume, Continue or Retry carries on with
+ * (DurableMessageMetadata.redoes), with its scheduled job when it was one's:
+ * a Retry replaces that row, so the backend could not read the job from it.
+ */
+function redoneSource(message: ChatMessage): RedoneMessageSource {
+  return { messageId: message.id, ...(message.scheduledJobId ? { scheduledJobId: message.scheduledJobId } : {}) };
+}
+
 function resendTurnContext(nodeId: string, source: ChatMessage | undefined) {
   const base = source?.role === 'user' && source.metaAgentContext !== undefined
     ? source.metaAgentContext
@@ -302,18 +316,35 @@ function companionNoticeTitle(kind: 'approval' | 'question' | 'reply'): string {
   return kind === 'approval' ? `${name}: needs your approval` : kind === 'question' ? `${name}: has a question` : `${name} replied`;
 }
 
-/**
- * High-frequency action types that throttle React renders to one per animation
- * frame and DO NOT advance the structure version. Streamed token / heartbeat /
- * tool-progress actions all fall here. Locked by chatReducers.structural.test.ts —
- * if you add a new type here, that test verifies it does not mutate any
- * structural field.
- */
-export const HIGH_FREQ_ACTIONS: ReadonlySet<ChatAction['type']> = new Set([
+const HIGH_FREQ_TYPES = [
   'chunk', 'thought', 'heartbeat', 'tool-call', 'tool-call-update', 'plan',
   'subagent-list-update', 'subagent-tool-activity', 'apply-seq',
   'apply-background-seq', 'context-usage', 'set-composer-draft',
-]);
+] as const satisfies readonly ChatAction['type'][];
+type HighFreqAction = Extract<ChatAction, { type: (typeof HIGH_FREQ_TYPES)[number] }>;
+
+/**
+ * High-frequency action types: streamed tokens, heartbeats, tool progress.
+ * Each writes its own node alone, held by the nodes ref (HeldNodeWrites) until
+ * something reads the whole map, and none advances the structure version.
+ * A node someone subscribes to (an open pane, a work card) renders once per
+ * animation frame; the others render together every
+ * UNWATCHED_STREAM_RENDER_MS. Locked by chatReducers.structural.test.ts — if
+ * you add a new type here, that test verifies it does not mutate any
+ * structural field, and that it writes its own node alone.
+ */
+export const HIGH_FREQ_ACTIONS: ReadonlySet<ChatAction['type']> = new Set<ChatAction['type']>(HIGH_FREQ_TYPES);
+
+function isHighFreqAction(action: ChatAction): action is HighFreqAction {
+  return HIGH_FREQ_ACTIONS.has(action.type);
+}
+
+/**
+ * How long streamed writes to nodes nobody subscribes to wait before they
+ * render: whole-map readers (the sidebar, Home) need their turn's start and
+ * end, which are not streamed, not each token.
+ */
+export const UNWATCHED_STREAM_RENDER_MS = 250;
 
 interface AgentRunPaneActions {
   openPagePane: (page: { pageId: string; workspaceId: string; backendConnectionId: string; title?: string }) => string;
@@ -680,17 +711,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setUnreadFilterOnState(on);
   }, []);
 
-  // Search highlight: holds the current keyword to highlight in chat messages.
-  const [searchHighlightTerm, setSearchHighlightTerm] = useState<{ term: string; nodeId: string } | null>(null);
-
-  // Auto-clear search highlight after 8 seconds so it doesn't persist indefinitely.
-  // Centralised here to avoid multiple pane instances racing.
-  useEffect(() => {
-    if (!searchHighlightTerm) return;
-    const timer = setTimeout(() => setSearchHighlightTerm(null), 8000);
-    return () => clearTimeout(timer);
-  }, [searchHighlightTerm]);
-
   const [selection, setSelectionState] = useState<ReadonlySet<string>>(() => new Set());
 
   const [hydrated, setHydrated] = useState(false);
@@ -831,6 +851,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // nodes that change (see nodeStatusIndex.ts); read through nodeStatusHooks.
   const statusIndexRef = useRef<NodeStatusIndex | null>(null);
   statusIndexRef.current ??= new NodeStatusIndex(() => nodesRef.current);
+  // Streamed writes wait in it until nodesRef.current is read (heldNodeWrites.ts);
+  // the change trackers above learn of them when they enter the map.
+  const heldWritesRef = useRef<HeldNodeWrites | null>(null);
+  heldWritesRef.current ??= new HeldNodeWrites(nodesRef, (previous, next, ids) => {
+    nodeChangesRef.current!.note(previous, next, ids);
+    statusIndexRef.current!.note(previous, next, ids);
+  });
   const nodeSubscribersRef = useRef<Map<string, Set<() => void>>>(new Map());
   const storeSubscribersRef = useRef<Set<() => void>>(new Set());
   // Bumps on every non-HIGH_FREQ dispatch. Streamed-token commits keep it
@@ -862,7 +889,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   const nodeStore = useMemo<ChatNodeStoreValue>(
     () => ({
-      getNode: (nodeId) => nodesRef.current[nodeId],
+      getNode: (nodeId) => heldWritesRef.current!.node(nodeId),
       getNodes: () => nodesRef.current,
       subscribeNode: (nodeId, listener) => {
         let listeners = nodeSubscribersRef.current.get(nodeId);
@@ -1027,6 +1054,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const {
     runWorkspaceMutation, noteRemoteTreePage, noteBackendInstalled, pendingBackendDeletes, noteArtifactNamed, probeArtifacts,
     noteConnectionRecovered, adoptBackendStructure, structureGuards, workspacesBusy, whenWorkspacesSettled,
+    hydrationError, retryHydration,
   } = useWorkspacePersistence({
     projects,
     activeProjectId,
@@ -1091,8 +1119,49 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   useWorkspacePrewarm(hydrated, activeWarmProject, agentStatus);
 
   const rafPending = React.useRef(false);
+  const unwatchedRenderTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (unwatchedRenderTimer.current !== null) clearTimeout(unwatchedRenderTimer.current);
+  }, []);
+
+  // A streamed write renders in the next animation frame when someone
+  // subscribes to its node, else with the other unwatched ones. Either render
+  // reads nodesRef.current, which puts every held write into one new map.
+  const renderStreamedWrite = useCallback((nodeId: string) => {
+    if (nodeSubscribersRef.current.has(nodeId)) {
+      if (rafPending.current) return;
+      rafPending.current = true;
+      requestAnimationFrame(() => {
+        rafPending.current = false;
+        if (unwatchedRenderTimer.current !== null) {
+          clearTimeout(unwatchedRenderTimer.current);
+          unwatchedRenderTimer.current = null;
+        }
+        setNodes(nodesRef.current);
+      });
+      return;
+    }
+    if (unwatchedRenderTimer.current !== null) return;
+    unwatchedRenderTimer.current = setTimeout(() => {
+      unwatchedRenderTimer.current = null;
+      setNodes(nodesRef.current);
+    }, UNWATCHED_STREAM_RENDER_MS);
+  }, []);
 
   const dispatch = useCallback((a: ChatAction) => {
+    // A streamed action writes its own node alone: reduce that node, hold it,
+    // and leave the map to be built when it is read (heldNodeWrites.ts).
+    if (isHighFreqAction(a)) {
+      const { nodeId } = a;
+      const previousNode = heldWritesRef.current!.node(nodeId);
+      const nextNode = previousNode ? reduceNodes({ [nodeId]: previousNode }, a)[nodeId] : undefined;
+      noteEndedWaits(nodeId, previousNode, nextNode);
+      if (!previousNode || !nextNode || nextNode === previousNode) return;
+      heldWritesRef.current!.hold(nodeId, nextNode);
+      if (previousNode.composerDraft !== nextNode.composerDraft) dirtyDraftNodeIdsRef.current.add(nodeId);
+      renderStreamedWrite(nodeId);
+      return;
+    }
     // Compute next from the ref (single source of truth for "latest"),
     // update the ref synchronously, then push to React. The previous pattern
     // (inside the setNodes functional updater) relied on React running
@@ -1113,24 +1182,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       dirtyDraftNodeIdsRef.current.add(a.nodeId);
     }
 
-    if (!HIGH_FREQ_ACTIONS.has(a.type)) {
-      structureVersionRef.current += 1;
-    }
-
-    // For high-frequency streaming actions, coalesce React renders into one
-    // per animation frame. The ref is already up-to-date for synchronous
-    // reads (e.g. startStream right after create).
-    if (HIGH_FREQ_ACTIONS.has(a.type)) {
-      if (!rafPending.current) {
-        rafPending.current = true;
-        requestAnimationFrame(() => {
-          rafPending.current = false;
-          setNodes(nodesRef.current);
-        });
-      }
-    } else {
-      setNodes(next);
-    }
+    structureVersionRef.current += 1;
+    // The ref is already up to date for synchronous reads (e.g. startStream right after create).
+    setNodes(next);
 
     if (NODE_ACTIVITY_ACTIONS.has(a.type)) {
       const nodeId =
@@ -1140,7 +1194,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const forest = touchNodeTree(projectsRef.current, nodeId, next[nodeId]?.projectId, Date.now());
       if (forest !== projectsRef.current) setProjects(forest);
     }
-  }, []);
+  }, [renderStreamedWrite]);
 
   // Lazy-load: fetch the active tree's message bodies on demand when it's a
   // placeholder (hydration only eager-loads the initially-active tree).
@@ -1318,8 +1372,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         const project = projectsRef.current.find((candidate) => candidate.id === node.projectId);
         return (project ? projectConnectionId(project) : LOCAL_BACKEND_CONNECTION_ID) === connectionId;
       };
+      // Per frame, here and in the bindings below, one node is read, not the
+      // map: reading the map copies it to put in the streamed writes it holds
+      // (heldNodeWrites.ts). Every ChatHub frame names its node.
       const nodeForChat = (chatId: string, envelopeNodeId?: string): ChatNodeState | undefined => {
-        const byEnvelope = envelopeNodeId ? nodesRef.current[envelopeNodeId] : undefined;
+        const byEnvelope = envelopeNodeId ? heldWritesRef.current!.node(envelopeNodeId) : undefined;
         return byEnvelope && (byEnvelope.chatId === chatId || byEnvelope.nodeId === chatId) && belongsToConnection(byEnvelope)
           ? byEnvelope
           : Object.values(nodesRef.current).find(
@@ -1386,15 +1443,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             nodeId,
             dispatch,
             lastTurnRef: {
-              get current() { return nodesRef.current[nodeId]?.lastAppliedBackgroundTurnId ?? ''; },
+              get current() { return heldWritesRef.current!.node(nodeId)?.lastAppliedBackgroundTurnId ?? ''; },
               set current(_value: string) {},
             },
             lastSeqRef: {
-              get current() { return nodesRef.current[nodeId]?.lastAppliedBackgroundSeq ?? -1; },
+              get current() { return heldWritesRef.current!.node(nodeId)?.lastAppliedBackgroundSeq ?? -1; },
               set current(_value: number) {},
             },
             extraHandlers: sharedStreamHandlersRef.current(nodeId),
-            workspaceId: () => nodesRef.current[nodeId]?.projectId,
+            workspaceId: () => heldWritesRef.current!.node(nodeId)?.projectId,
             onTurnEnd: (reason, endedNodeId) => {
               turnEndHandlerRef.current(reason, endedNodeId);
               discoveredTurnEndRef.current(endedNodeId);
@@ -1494,15 +1551,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         dispatch,
         cursor: 'foreground',
         lastTurnRef: {
-          get current() { return nodesRef.current[nodeId]?.lastAppliedTurnId ?? ''; },
+          get current() { return heldWritesRef.current!.node(nodeId)?.lastAppliedTurnId ?? ''; },
           set current(_value: string) {},
         },
         lastSeqRef: {
-          get current() { return nodesRef.current[nodeId]?.lastAppliedSeq ?? -1; },
+          get current() { return heldWritesRef.current!.node(nodeId)?.lastAppliedSeq ?? -1; },
           set current(_value: number) {},
         },
         extraHandlers: sharedStreamHandlersRef.current(nodeId),
-        workspaceId: () => nodesRef.current[nodeId]?.projectId,
+        workspaceId: () => heldWritesRef.current!.node(nodeId)?.projectId,
         onTurnEnd: (reason, endedNodeId) => turnEndHandlerRef.current(reason, endedNodeId),
         onStreamComplete: () => streamCompleteHandlerRef.current(nodeId),
         onTerminal: finish,
@@ -1512,10 +1569,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // message: once another turn owns the node, it ends instead.
       const cancel = reattachTurnReplay(chatId, {
         turnId,
-        nextSeq: () => (nodesRef.current[nodeId]?.lastAppliedSeq ?? -1) + 1,
+        nextSeq: () => (heldWritesRef.current!.node(nodeId)?.lastAppliedSeq ?? -1) + 1,
         handlers: binding,
         isCurrent: () => {
-          const current = nodesRef.current[nodeId];
+          const current = heldWritesRef.current!.node(nodeId);
           return !stopped && recoveredForegroundReplayRef.current.get(nodeId)?.cancel === cancel
             && current?.status === 'streaming' && current.lastAppliedTurnId === turnId
             && current.messages.findLast((message) => message.role === 'assistant')?.id === assistantId;
@@ -1881,8 +1938,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // In the window, the Needs you notice (AskUserNotice) shows the approval: no toast repeats it.
       presentNodeAttention(nodeId, {
         kind: 'needs_input',
-        ...approvalAttentionCopy(data.title),
-        ...(isAssistantConversation(projectsRef.current, nodeId) ? { title: companionNoticeTitle('approval') } : {}),
+        ...approvalAttentionCopy(
+          isAssistantConversation(projectsRef.current, nodeId) ? companionNoticeTitle('approval') : nodesRef.current[nodeId]?.title,
+          data.title,
+        ),
         isStillCurrent: () => nodesRef.current[nodeId]?.pendingPermission?.requestId === data.requestId,
         showToast: () => !heldByWaitQueue(nodesRef.current[nodeId], 'approval'),
       });
@@ -1902,8 +1961,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // V's ask carries the agent's name (DESIGN-v2 §1.5).
       presentNodeAttention(nodeId, {
         kind: 'needs_input',
-        ...questionAttentionCopy(data.questions[0]?.question),
-        ...(isAssistantConversation(projectsRef.current, nodeId) ? { title: companionNoticeTitle('question') } : {}),
+        ...questionAttentionCopy(
+          isAssistantConversation(projectsRef.current, nodeId) ? companionNoticeTitle('question') : nodesRef.current[nodeId]?.title,
+          data.questions[0]?.question,
+        ),
         isStillCurrent: () => {
           const pending = nodesRef.current[nodeId]?.pendingUserInput;
           return !!nodesRef.current[nodeId]
@@ -2007,7 +2068,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     async (
       nodeId: string,
       text: string,
-      opts?: { contextFromNodeId?: string },
+      opts?: { rerun?: { assistantId: string; sent: boolean; controller: AbortController } },
       meta?: UserSendMeta,
     ) => {
       const tSubmit = perf.now();
@@ -2015,13 +2076,21 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       startupMarkOnce('first_message_send', { nodeId, textLen: text.length });
       let n = nodesRef.current[nodeId];
       if (!n) return;
+      // A typed `@name` of an Artifact with a page goes as that page, as its
+      // chip does; the composer has turned most into chips already.
+      const typedText = text;
+      const typedMentions = typedArtifactMentionsToTokens(text, projectsRef.current.find((p) => p.id === n!.projectId)?.artifacts ?? []);
+      if (typedMentions.mentions.length) {
+        text = typedMentions.text;
+        meta = { ...meta, mentions: [...(meta?.mentions ?? []), ...typedMentions.mentions] };
+      }
       // The agent's conversation: what this message carries is read now, as the user sends it, and
       // goes with it however long the waits below and ensureSession take (F1a-review #1). Undefined
       // for other chats.
       const metaAgentContext = meta?.metaAgentContext !== undefined ? meta.metaAgentContext : captureMetaAgentTurnContext(nodeId);
       // Named before the waits below, so the preview of a waiting send and
       // the messages it lands as share their rows (sendPreview.ts).
-      const assistantId = `a-${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const assistantId = opts?.rerun?.assistantId ?? allocateAssistantId(nodeId);
       const userSend = (userText: string, skill?: SkillMessageMetadata): Extract<ChatAction, { type: 'user-send' }> => ({
         type: 'user-send',
         nodeId,
@@ -2056,13 +2125,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           dispatch({ type: 'mark-queue-errored', nodeId, ...(stop ? { stopped: true } : {}) });
         }
         dispatch({ type: 'set-composer-draft', nodeId,
-          draft: meta?.rejectedDraft ?? { value: text, mentions: [] }, preserveExisting: true });
+          draft: meta?.rejectedDraft ?? { value: typedText, mentions: [] }, preserveExisting: true });
         meta?.onRejected?.();
       };
       // Stopped before it left: nothing reached the agent, so it goes back to
       // the composer, and the next send need not wait for this one's wait.
       const stopWait = () => {
         stopped = true;
+        opts?.rerun?.controller.abort();
         waitAborted.abort();
         preparingSends.current.delete(nodeId);
         rejectSend(true);
@@ -2124,7 +2194,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           return;
         }
       }
-      const sendRuntimeId = meta?.runtimeId ?? n.runtimeId ?? agentStatusRef.current?.runtime;
+      const branchProfile = firstBranchProfile(n, n.parentNodeId ? nodesRef.current[n.parentNodeId] : undefined, meta);
+      const binding = branchProfile ?? meta;
+      const sendRuntimeId = binding?.runtimeId ?? n.runtimeId ?? agentStatusRef.current?.runtime;
       const slashRuntimeId = meta?.slashRuntimeId ?? sendRuntimeId;
       // `/name args` runs the / entry picked for it, or the name's first: a
       // skill as a turn whose text is the arguments (the bubble keeps what was
@@ -2188,9 +2260,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // Digest parents have no chatId — create a fresh/compatible session and
       // inject the digest content as a preamble block instead. When the caller
       // re-anchored the branch edge (a branch of a digest hangs under the
-      // originating tree's root), it passes the digest's nodeId via
-      // opts.contextFromNodeId, or a blank branch keeps it until its first
-      // session, so we can still build the preamble.
+      // originating tree's root), registration keeps the digest as first-send context.
       const parentChatId = parentNode && parentNode.kind !== 'digest'
         ? parentNode.chatId ?? undefined
         : undefined;
@@ -2202,7 +2272,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         (id) => !nodesRef.current[id]?.deletedAt,
       );
       if (n.chatId) branchContextFromRef.current.delete(nodeId);
-      const contextFromNodeId = opts?.contextFromNodeId ?? branchContextFromRef.current.get(nodeId);
+      const contextFromNodeId = branchContextFromRef.current.get(nodeId);
       const digestSourceNode = contextFromNodeId
         ? nodesRef.current[contextFromNodeId]
         : parentNode;
@@ -2215,20 +2285,13 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         ...peerBlocks,
       ];
 
-      // Resolve reusable artifacts to inject. `extraContexts` is what actually
-      // gets injected this turn — ONLY explicit @mentions (auto-inject was
-      // removed). `contextManifest` names only the PINNED artifacts, with
+      // A mentioned Artifact goes as its page (@page tokens, read below).
+      // `contextManifest` names only the PINNED artifacts, with
       // `artifactCount` for the rest, which the agent finds with
       // list_artifacts / search_artifacts; a backend without those tools gets
       // the list itself, at most 50 (artifactManifestForBackend) — links
       // carry a url and no filePath, so pass both and let the backend pick
       // per type.
-      const mentionCtxs = resolveAtMentions(text, owningProject?.artifacts ?? []);
-
-      const extraContexts = mentionCtxs.length > 0
-        ? mentionCtxs.map(c => ({ name: c.name, filePath: c.filePath, url: c.url, size: c.size, kind: c.kind }))
-        : undefined;
-
       // Asked now so the capability probe, when one is needed, runs alongside
       // the rest of the send. When none is (no artifacts, a fresh answer),
       // ensure-session starts in this tick, without waiting a microtask.
@@ -2245,15 +2308,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           workspaceId: owningProject?.id,
           parentChatId,
           mergeContexts: mergeContexts.length > 0 ? mergeContexts : undefined,
-          extraContexts,
           enableFollowUps: prefsRef.current.enableFollowUps,
           contextManifest,
           artifactCount,
           priorMessages: priorMessagesForResume,
-          runtimeId: meta?.runtimeId ?? n.runtimeId,
-          providerId: meta?.providerId ?? n.providerId,
-          modelId: meta?.modelId ?? n.modelId,
-          reasoning: meta?.reasoning !== undefined ? meta.reasoning : n.reasoning,
+          runtimeId: binding?.runtimeId ?? n.runtimeId,
+          providerId: binding?.providerId ?? n.providerId,
+          modelId: binding?.modelId ?? n.modelId,
+          reasoning: binding?.reasoning !== undefined ? binding.reasoning : n.reasoning,
           // Desired agent for a brand-new thread (Home composer pre-selection).
           // Applied server-side after the fresh session is created, before this
           // first prompt streams. Ignored on resume (node already has a chatId).
@@ -2348,6 +2410,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         id: skillSend.skill.id, name: skillSend.skill.name, origin: skillSend.skill.origin,
         ...(skillSend.skill.runtimeId ? { runtimeId: skillSend.skill.runtimeId } : {}), args: skillArgs,
       } : undefined));
+      if (opts?.rerun) opts.rerun.sent = true;
       // After the dispatch: a render between the two still has the rows.
       endPreview();
       assistantTextBufs.current[assistantId] = '';
@@ -2432,7 +2495,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           message: branchMessage ?? ((err as Error).name === 'TimeoutError'
             ? 'Session connection timed out. The original session binding is retained; please retry.'
             : (err as Error).message || 'failed to ensure chat session'),
-          // A login problem the backend tagged: the pane offers Test Connection.
+          // A login problem the backend tagged: the failure line offers Test connection.
           ...(branchCode === 'auth' || branchCode === 'login_required' ? { errorKind: branchCode } : {}),
         });
         delete assistantTextBufs.current[assistantId];
@@ -2492,6 +2555,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           ...(metaAgentContext?.refs?.length ? { companionRefs: metaAgentContext.refs } : {}),
           ...(meta?.blockAnswer ? { blockAnswer: meta.blockAnswer } : {}),
           ...(meta?.agentRunWake ? { agentRunWake: meta.agentRunWake } : {}),
+          ...(meta?.redoes ? { redoes: meta.redoes } : {}),
         },
         ...(skillSend ? { skill: { id: skillSend.skill.id, name: skillSend.skill.name, args: skillArgs } } : {}),
         ...(skillSend && slashRuntimeId ? {
@@ -2533,105 +2597,53 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     bumpStructureVersion,
   });
 
+  const branchFrom = useCallback((sourceId: string) => {
+    const source = nodesRef.current[sourceId];
+    if (!source) throw new Error('unknown parent node');
+    const project = projectsRef.current.find((p) => p.id === source.projectId);
+    const branch = resolveBranchParent(sourceId, project, nodesRef.current);
+    if (!branch) throw new Error('No chat to branch from');
+    return { ...branch, projectId: source.projectId };
+  }, []);
+
+  const registerBranches = useCallback((branch: ReturnType<typeof branchFrom>, childIds: string[], opts?: CreateChildChatOptions) => {
+    const { projectId, branchParentNodeId, contextFromNodeId } = branch;
+    for (const nodeId of childIds) {
+      if (opts?.primaryAgent) bindPendingPrimaryAgent(nodeId, { workspaceId: projectId, ...opts.primaryAgent });
+      if (contextFromNodeId) branchContextFromRef.current.set(nodeId, contextFromNodeId);
+      dispatch({ type: 'create', nodeId, projectId, parentNodeId: branchParentNodeId, modeId: opts?.primaryAgent ? undefined : opts?.modeId });
+    }
+    const createdAt = Date.now();
+    const edges = childIds.map((target) => makeBranchEdge({ source: branchParentNodeId, target, kind: 'branch', anchorMessageId: opts?.anchorMessageId, createdAt }));
+    setProjects((prev) => prev.map((p) => p.id === projectId
+      ? { ...p, chatIds: [...p.chatIds, ...childIds], edges: [...p.edges, ...edges] }
+      : p));
+    setOpenPanes((prev) => [...prev, ...childIds.filter((id) => !prev.includes(id))]);
+    if (opts?.focus !== false) {
+      setFocusedPane(childIds[0]);
+      viewPane(childIds[0]);
+    }
+  }, [dispatch, setProjects, setFocusedPane, setOpenPanes, viewPane]);
+
   const createChildChat = useCallback(
-    async (
-      parentNodeId: string,
-      firstMessage: string,
-      meta?: UserSendMeta,
-      opts?: CreateChildChatOptions,
-    ) => {
-      const parent = nodesRef.current[parentNodeId];
-      if (!parent) throw new Error('unknown parent node');
-      const projectId = parent.projectId;
-      const branch = resolveBranchParent(parentNodeId, projectsRef.current.find((p) => p.id === projectId), nodesRef.current);
-      if (!branch) throw new Error('No chat to branch from');
-      const { branchParentNodeId, contextFromNodeId } = branch;
-      const nodeId = newNodeId(projectId);
-      if (opts?.primaryAgent) {
-        bindPendingPrimaryAgent(nodeId, { workspaceId: projectId, ...opts.primaryAgent });
-      }
-      dispatch({
-        type: 'create', nodeId, projectId, parentNodeId: branchParentNodeId,
-        modeId: opts?.primaryAgent ? undefined : opts?.modeId,
-      });
-      const createdAt = Date.now();
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === projectId
-            ? {
-                ...p,
-                chatIds: [...p.chatIds, nodeId],
-                edges: [
-                  ...p.edges,
-                  makeBranchEdge({
-                    source: branchParentNodeId,
-                    target: nodeId,
-                    anchorMessageId: opts?.anchorMessageId,
-                    createdAt,
-                  }),
-                ],
-              }
-            : p,
-        ),
-      );
-      // Always open the pane so it's visible in the dashboard strip. Only move
-      // focus there when the caller didn't opt out (opts.focus === false).
-      // Chat-pane branch gestures pass focus:false so branching a tangent
-      // doesn't yank the user off the pane they're reading.
-      setOpenPanes((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
-      if (opts?.focus !== false) {
-        setFocusedPane(nodeId);
-        viewPane(nodeId);
-      }
-      // A branch runs on its parent's runtime and model unless the caller
-      // names a runtime or an agent definition brings its own; the backend
-      // would otherwise start it on the global default.
-      const childMeta = meta?.runtimeId || opts?.primaryAgent || !parent.runtimeId ? meta : {
-        ...meta, runtimeId: parent.runtimeId, providerId: parent.providerId ?? undefined, modelId: parent.modelId ?? undefined, reasoning: parent.reasoning,
-      };
-      void startStream(nodeId, firstMessage, { contextFromNodeId }, childMeta);
+    async (parentNodeId: string, firstMessage: string, meta?: UserSendMeta, opts?: CreateChildChatOptions) => {
+      const branch = branchFrom(parentNodeId);
+      const nodeId = newNodeId(branch.projectId);
+      registerBranches(branch, [nodeId], opts);
+      void startStream(nodeId, firstMessage, undefined, meta);
       return nodeId;
     },
-    [dispatch, newNodeId, setFocusedPane, setOpenPanes, startStream, viewPane],
+    [branchFrom, newNodeId, registerBranches, startStream],
   );
 
   const createBlankChild = useCallback(
     async (parentNodeId: string, opts?: { anchorMessageId?: string }) => {
-      const parent = nodesRef.current[parentNodeId];
-      if (!parent) throw new Error('unknown parent node');
-      const projectId = parent.projectId;
-      const branch = resolveBranchParent(parentNodeId, projectsRef.current.find((p) => p.id === projectId), nodesRef.current);
-      if (!branch) throw new Error('No chat to branch from');
-      const { branchParentNodeId, contextFromNodeId } = branch;
-      const nodeId = newNodeId(projectId);
-      if (contextFromNodeId) branchContextFromRef.current.set(nodeId, contextFromNodeId);
-      dispatch({ type: 'create', nodeId, projectId, parentNodeId: branchParentNodeId });
-      const createdAt = Date.now();
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === projectId
-            ? {
-                ...p,
-                chatIds: [...p.chatIds, nodeId],
-                edges: [
-                  ...p.edges,
-                  makeBranchEdge({
-                    source: branchParentNodeId,
-                    target: nodeId,
-                    anchorMessageId: opts?.anchorMessageId,
-                    createdAt,
-                  }),
-                ],
-              }
-            : p,
-        ),
-      );
-      setOpenPanes((prev) => (prev.includes(nodeId) ? prev : [...prev, nodeId]));
-      setFocusedPane(nodeId);
-      viewPane(nodeId);
+      const branch = branchFrom(parentNodeId);
+      const nodeId = newNodeId(branch.projectId);
+      registerBranches(branch, [nodeId], opts);
       return nodeId;
     },
-    [dispatch, newNodeId, setFocusedPane, setOpenPanes, viewPane],
+    [branchFrom, newNodeId, registerBranches],
   );
 
   const sameTree = useCallback(
@@ -2764,8 +2776,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   );
 
   // Drops what a rerun replaces, and the branch anchors on those messages.
-  const trimForRerun = useCallback((nodeId: string, node: ChatNodeState, fromIndex: number | undefined) => {
+  // The transcript hears first, while the replaced rows are still on screen:
+  // it keeps the user message's row for the resend and fades the old reply out.
+  const resendFrom = useCallback(async (node: ChatNodeState, fromIndex: number | undefined, wire: string, meta: UserSendMeta) => {
+    const nodeId = node.nodeId;
+    const send = { assistantId: allocateAssistantId(nodeId), sent: false, controller: new AbortController() };
     const survivingIds = computeSurvivingMessageIds(node.messages, fromIndex);
+    const rerun = rerunReplacement(nodeId, node.messages, fromIndex, userMessageIdFor(send.assistantId), send.controller.signal);
+    if (rerun) announceRerun(rerun);
     dispatch({ type: 'retry-trim', nodeId, fromIndex });
     setProjects((prev) =>
       prev.map((p) => {
@@ -2774,7 +2792,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         return edges === p.edges ? p : { ...p, edges };
       }),
     );
-  }, [dispatch, setProjects]);
+    try {
+      await startStream(nodeId, wire, { rerun: send }, meta);
+    } finally {
+      if (!send.sent) send.controller.abort();
+    }
+  }, [dispatch, setProjects, startStream]);
 
   // A restart cut the last turn short. Its request and partial output are
   // already in the transcript, so the agent is asked to carry on from there;
@@ -2798,7 +2821,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       turnInspections.current.get(nodeId)?.();
       turnInspections.current.delete(nodeId);
       cancelFns.current[nodeId]?.();
-      void startStream(nodeId, prompt.text, undefined, { displayText: prompt.displayText, ...binding });
+      const lastUser = n.messages.findLast(message => message.role === 'user');
+      void startStream(nodeId, prompt.text, undefined, {
+        displayText: prompt.displayText,
+        ...binding,
+        ...(lastUser ? { redoes: redoneSource(lastUser) } : {}),
+      });
     },
     [startStream, completeNodeHistory],
   );
@@ -2890,12 +2918,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       }
       if (!sourceMsg) return;
       cancelFns.current[nodeId]?.();
-      if (!(uncertain && explicitRerun)) trimForRerun(nodeId, n, fromIndex);
       const { wire, meta } = resendOf(n, sourceMsg, sourceMsg.text);
       const resent = resendTurnContext(nodeId, sourceMsg);
       // The skill it ran runs again; where it is gone, the backend says so.
-      void startStream(nodeId, wire, undefined, {
+      const resendMeta = {
         ...meta,
+        redoes: redoneSource(sourceMsg),
         ...(sourceMsg.skill ? { skill: sourceMsg.skill } : {}),
         // Michi's wake prompt sent again is still Michi's, not the person's.
         ...(sourceMsg.agentRunWake ? { agentRunWake: sourceMsg.agentRunWake } : {}),
@@ -2903,9 +2931,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         // the same way it would to a fresh send.
         ...binding,
         ...(resent !== undefined ? { metaAgentContext: resent } : {}),
-      });
+      };
+      if (uncertain && explicitRerun) void startStream(nodeId, wire, undefined, resendMeta);
+      else void resendFrom(n, fromIndex, wire, resendMeta);
     },
-    [dispatch, resumeLastTurn, startStream, completeNodeHistory, trimForRerun, resendOf],
+    [dispatch, resumeLastTurn, startStream, completeNodeHistory, resendFrom, resendOf],
   );
 
   // An explicit rerun of an uncertain execution appends a new attempt, keeping
@@ -2915,38 +2945,45 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [retryLastTurn],
   );
 
+  // False when a turn runs on the conversation (this window's or another
+  // device's): the edit would cancel and trim that newer turn, so it is not
+  // sent and the editor keeps its text. Retry and Continue refuse the same
+  // way, and completeNodeHistory again after a history read.
   const editAndResend = useCallback(
-    async (nodeId: string, fromIndex: number, newText: string, binding?: SendBindingMeta) => {
-      let n = nodesRef.current[nodeId];
-      if (!n) return;
-      if (n.messagesLoaded === false) {
-        const completed = await completeNodeHistory(nodeId, fromIndex);
-        if (!completed) return;
-        n = completed.node;
-        fromIndex = completed.fromIndex!;
-      }
-      cancelFns.current[nodeId]?.();
-      // An edit that keeps the /name the message ran a skill with runs that
-      // skill again; any other edit is read like a new message.
-      const edited = n.messages[fromIndex];
-      const slashName = (value: string) => parseSlashInvocation(value.trim())?.name.toLowerCase();
-      const skill = edited?.skill && slashName(newText) !== undefined && slashName(newText) === slashName(edited.text)
-        ? edited.skill : undefined;
-      // The edited message keeps what it referred to (a post it replied to, handed-over rows).
-      const resent = resendTurnContext(nodeId, n.messages[fromIndex]);
-      // The edit replaces the prose; the quote, attachments, review comments
-      // and chats the message carried go with it again.
-      const { wire, meta } = edited ? resendOf(n, edited, newText) : { wire: newText, meta: {} };
-      trimForRerun(nodeId, n, fromIndex);
-      // A model/effort picked since applies, as it does to a retry.
-      void startStream(nodeId, wire, undefined, {
-        ...meta,
-        ...(skill ? { skill } : {}),
-        ...binding,
-        ...(resent !== undefined ? { metaAgentContext: resent } : {}),
-      });
+    (nodeId: string, fromIndex: number, newText: string, binding?: SendBindingMeta): boolean => {
+      const shown = nodesRef.current[nodeId];
+      if (!shown || shown.status === 'streaming') return false;
+      void (async () => {
+        let n = shown;
+        if (n.messagesLoaded === false) {
+          const completed = await completeNodeHistory(nodeId, fromIndex);
+          if (!completed) return;
+          n = completed.node;
+          fromIndex = completed.fromIndex!;
+        }
+        cancelFns.current[nodeId]?.();
+        // An edit that keeps the /name the message ran a skill with runs that
+        // skill again; any other edit is read like a new message.
+        const edited = n.messages[fromIndex];
+        const slashName = (value: string) => parseSlashInvocation(value.trim())?.name.toLowerCase();
+        const skill = edited?.skill && slashName(newText) !== undefined && slashName(newText) === slashName(edited.text)
+          ? edited.skill : undefined;
+        // The edited message keeps what it referred to (a post it replied to, handed-over rows).
+        const resent = resendTurnContext(nodeId, n.messages[fromIndex]);
+        // The edit replaces the prose; the quote, attachments, review comments
+        // and chats the message carried go with it again.
+        const { wire, meta } = edited ? resendOf(n, edited, newText) : { wire: newText, meta: {} };
+        // A model/effort picked since applies, as it does to a retry.
+        void resendFrom(n, fromIndex, wire, {
+          ...meta,
+          ...(skill ? { skill } : {}),
+          ...binding,
+          ...(resent !== undefined ? { metaAgentContext: resent } : {}),
+        });
+      })();
+      return true;
     },
-    [startStream, completeNodeHistory, trimForRerun, resendOf],
+    [completeNodeHistory, resendFrom, resendOf],
   );
 
   const cancelStream = useCallback((nodeId: string) => {
@@ -3070,17 +3107,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       .catch(() => { toast.error('Couldn’t send your answer. Try again.'); return false; });
   }, [dispatch]);
 
-  const denyPermission = useCallback((nodeId: string) => {
-    const node = nodesRef.current[nodeId];
-    if (!node?.chatId || !node.pendingPermission) return;
-    const requestId = node.pendingPermission.requestId;
-    void cancelPermission(node.chatId, requestId)
-      .then(() => {
-        if (nodesRef.current[nodeId]?.pendingPermission?.requestId === requestId) dispatch({ type: 'permission-resolved', nodeId });
-      })
-      .catch(() => toast.error('Failed to send permission denial'));
-  }, [dispatch]);
-
   // Both resolve whether the response landed (false after the failure toast),
   // so the ask card can take input again at once instead of waiting it out.
   const resolveUserInputRequest = useCallback((nodeId: string, answers: Array<{ question: string; answer: string }>): Promise<boolean> => {
@@ -3100,13 +3126,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       .then(() => { dispatch({ type: 'user-input-resolved', nodeId, requestId, interactionId, answers: [], outcome: 'skipped' }); return true; })
       .catch(() => { toast.error('Failed to skip user input'); return false; });
   }, [dispatch]);
-
-  const setMinimized = useCallback(
-    (nodeId: string, minimized: boolean) => {
-      dispatch({ type: 'set-minimized', nodeId, minimized });
-    },
-    [dispatch],
-  );
 
   const setPaneWidth = useCallback(
     (paneId: string, width: number | undefined) => {
@@ -3213,20 +3232,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [dispatch],
   );
 
-  const flushQueue = useCallback(
-    (nodeId: string) => {
-      dispatch({ type: 'flush-queue', nodeId });
-    },
-    [dispatch],
-  );
-
-  const markQueueErrored = useCallback(
-    (nodeId: string) => {
-      dispatch({ type: 'mark-queue-errored', nodeId });
-    },
-    [dispatch],
-  );
-
   const sendQueuedNow = useCallback((nodeId: string) => {
     const node = nodesRef.current[nodeId];
     if (!node || node.status === 'streaming') return;
@@ -3242,125 +3247,17 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     [dispatch],
   );
 
-  const setNodePosition = useCallback(
-    (nodeId: string, position: { x: number; y: number }) => {
-      dispatch({ type: 'set-position', nodeId, position });
-    },
-    [dispatch],
-  );
-
-  const resetLayout = useCallback(
-    (projectId: string) => {
-      const project = projects.find((p) => p.id === projectId);
-      if (!project) return;
-      dispatch({ type: 'clear-positions', nodeIds: project.chatIds });
-    },
-    [dispatch, projects],
-  );
-
-  const linkNodes = useCallback(
-    (a: string, b: string) => {
-      if (a === b) return false;
-      const an = nodesRef.current[a];
-      const bn = nodesRef.current[b];
-      if (!an || !bn) return false;
-      if (an.projectId !== bn.projectId) return false;
-      if (!sameTree(a, b)) return false;
-      const project = projects.find((p) => p.id === an.projectId);
-      if (!project) return false;
-      // Reject if ANY edge already connects these two nodes (in either
-      // direction). Duplicating a branch edge as a link adds no info and
-      // would just clutter the graph model.
-      const alreadyConnected = project.edges.some(
-        (e) =>
-          (e.source === a && e.target === b) || (e.source === b && e.target === a),
-      );
-      if (alreadyConnected) return false;
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === project.id
-            ? { ...p, edges: [...p.edges, { source: a, target: b, kind: 'link' as const }] }
-            : p,
-        ),
-      );
-      // Linking fresh — forget any prior consumption on either side so the
-      // newly-linked peer's current context flows in on the next message.
-      dispatch({ type: 'forget-consumed-link', nodeId: a, peerId: b });
-      dispatch({ type: 'forget-consumed-link', nodeId: b, peerId: a });
-      return true;
-    },
-    [dispatch, projects, sameTree],
-  );
-
-  const unlinkNodes = useCallback(
-    (a: string, b: string) => {
-      setProjects((prev) =>
-        prev.map((p) => ({
-          ...p,
-          edges: p.edges.filter(
-            (e) =>
-              !(
-                e.kind === 'link' &&
-                ((e.source === a && e.target === b) || (e.source === b && e.target === a))
-              ),
-          ),
-        })),
-      );
-    },
-    [],
-  );
-
   const fanoutBranches = useCallback(
-    async (parentNodeId: string, topics: string[], opts?: { anchorMessageId?: string }) => {
+    async (parentNodeId: string, topics: string[], opts?: { anchorMessageId?: string }, binding?: SendBindingMeta) => {
       const cleaned = topics.map((t) => t.trim()).filter(Boolean);
       if (cleaned.length === 0) return [];
-      const parent = nodesRef.current[parentNodeId];
-      if (!parent) throw new Error('unknown parent node');
-      const projectId = parent.projectId;
-      const branch = resolveBranchParent(parentNodeId, projectsRef.current.find((p) => p.id === projectId), nodesRef.current);
-      if (!branch) throw new Error('No chat to branch from');
-      const { branchParentNodeId, contextFromNodeId } = branch;
-
-      // Pre-generate ids locally, add all structural updates in one pass so
-      // views see the new nodes appear together. No network round-trip needed.
-      const newIds = cleaned.map(() => newNodeId(projectId));
-      newIds.forEach((nid) => {
-        dispatch({ type: 'create', nodeId: nid, projectId, parentNodeId: branchParentNodeId });
-      });
-      const createdAt = Date.now();
-      setProjects((prev) =>
-        prev.map((p) =>
-          p.id === projectId
-            ? {
-                ...p,
-                chatIds: [...p.chatIds, ...newIds],
-                edges: [
-                  ...p.edges,
-                  ...newIds.map((nid) =>
-                    makeBranchEdge({
-                      source: branchParentNodeId,
-                      target: nid,
-                      kind: 'branch',
-                      anchorMessageId: opts?.anchorMessageId,
-                      createdAt,
-                    }),
-                  ),
-                ],
-              }
-            : p,
-        ),
-      );
-      // Auto-open in panes so the new siblings are visible in the dashboard.
-      setOpenPanes((prev) => [...prev, ...newIds.filter((id) => !prev.includes(id))]);
-      setFocusedPane(newIds[0]);
-      viewPane(newIds[0]);
-      // Fire streams in parallel — each opens its own ACP session lazily.
-      cleaned.forEach((topic, i) => {
-        void startStream(newIds[i], topic, { contextFromNodeId });
-      });
+      const branch = branchFrom(parentNodeId);
+      const newIds = cleaned.map(() => newNodeId(branch.projectId));
+      registerBranches(branch, newIds, opts);
+      cleaned.forEach((topic, i) => { void startStream(newIds[i], topic, undefined, binding); });
       return newIds;
     },
-    [dispatch, newNodeId, setFocusedPane, setOpenPanes, startStream, viewPane],
+    [branchFrom, newNodeId, registerBranches, startStream],
   );
 
   const { createDigest, refreshDigest, setDigestPrompt, markDigestViewed, deleteDigest } = useDigestOrchestration({
@@ -3479,6 +3376,26 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       url: normalized,
     });
   }, [activeProjectId, revealPane]);
+
+  /** ⌃` and the palette's Open terminal: the Terminal already open beside the
+   *  active thread, else a new one in the active workspace (UX-IA-11). */
+  const openTerminalPane = useCallback((): string => {
+    const project = projectsRef.current.find((candidate) => candidate.id === activeProjectId && !candidate.deletedAt);
+    // The assistant's workspace is hidden: a terminal there would be out of sight once its pane closes.
+    if (!project || isSystemWorkspace(project)) throw new Error('Choose a workspace to open a terminal in');
+    const open = openPanesRef.current.find((id) => paneItemsRef.current[id]?.kind === 'terminal');
+    if (open) {
+      focusPane(open);
+      navPageEvent.dispatch({ page: 'dashboard' });
+      return open;
+    }
+    const id = uniquePaneId('terminal');
+    // In the active thread's slot, where New pane puts it; the item itself names no tree.
+    return revealPane(
+      { id, projectId: project.id, createdAt: Date.now(), ...newTerminalPaneContent(project, id.slice('pane:terminal:'.length)) },
+      { projectId: project.id, treeId: project.activeTreeId ?? null },
+    );
+  }, [activeProjectId, focusPane, revealPane]);
 
   const openLauncherPane = useCallback((): string => {
     if (!activeProjectId) throw new Error('No active project');
@@ -3603,15 +3520,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     }
     if (choice === 'terminal') {
       const runtimeId = uniquePaneId('terminal');
-      replacePaneItem(paneId, {
-        ...base,
-        treeId: null, // Terminal is window-scoped, not tree-scoped
-        kind: 'terminal',
-        title: 'Terminal',
-        surfaceId: runtimeId.slice('pane:terminal:'.length),
-        cwd: project.cwd ?? project.folders?.[0]?.path ?? '',
-        ...terminalPaneFields(terminalTargetForWorkspace(project)),
-      });
+      replacePaneItem(paneId, { ...base, ...newTerminalPaneContent(project, runtimeId.slice('pane:terminal:'.length)) });
       return paneId;
     }
     if (choice === 'browser') {
@@ -4121,10 +4030,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setFocusedPane(root);
   }, [activeProjectId, projects, openPanes, setFocusedPane, setOpenPanes]);
 
-  const toggleTheme = useCallback(() => {
-    setPref('terminalPalette', DARK_PALETTES.has(prefs.terminalPalette) ? 'bone' : 'monokai');
-  }, [prefs.terminalPalette, setPref]);
-
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId && !p.deletedAt) ?? null,
     [projects, activeProjectId],
@@ -4200,8 +4105,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       focusedNodeId,
       selection,
       hydrated,
+      hydrationError,
+      retryHydration,
       treeSelection,
-      searchHighlightTerm,
       unreadFilterOn,
     }),
     [
@@ -4222,8 +4128,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       focusedNodeId,
       selection,
       hydrated,
+      hydrationError,
+      retryHydration,
       treeSelection,
-      searchHighlightTerm,
       unreadFilterOn,
     ],
   );
@@ -4256,7 +4163,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         (e) => !nodesRef.current[e.source]?.deletedAt && !nodesRef.current[e.target]?.deletedAt,
       ),
       theme,
-      toggleTheme,
       createProject,
       enterChatsWorkspace,
       renameProject,
@@ -4304,14 +4210,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       purgeDeletionAsync,
       emptyTrash,
       emptyTrashAsync,
-      setMinimized,
       setPaneWidth,
-      setNodePosition,
-      resetLayout,
       fanoutBranches,
       openPanesSideBySide,
-      linkNodes,
-      unlinkNodes,
       createDigest,
       refreshDigest,
       setDigestPrompt,
@@ -4328,6 +4229,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
+      openTerminalPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4365,10 +4267,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       deleteContext,
       pinContext,
       resolvePermission,
-      denyPermission,
       resolveUserInputRequest,
       skipUserInputRequest,
       hydrated,
+      hydrationError,
+      retryHydration,
       treeSelection,
       toggleTreeSelection,
       clearTreeSelection,
@@ -4377,8 +4280,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       bulkArchiveTrees,
       bulkDeleteTrees,
       bulkUnarchiveTrees,
-      searchHighlightTerm,
-      setSearchHighlightTerm,
       addPendingComment,
       editPendingComment,
       removePendingComment,
@@ -4386,8 +4287,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       steerMessage,
       queueMessage,
       dequeueMessage,
-      flushQueue,
-      markQueueErrored,
       sendQueuedNow,
       unreadFilterOn,
       setUnreadFilterOn,
@@ -4402,7 +4301,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       activeProject,
       activeBackendConnectionId,
       theme,
-      toggleTheme,
       createProject,
       enterChatsWorkspace,
       renameProject,
@@ -4450,14 +4348,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       purgeDeletionAsync,
       emptyTrash,
       emptyTrashAsync,
-      setMinimized,
       setPaneWidth,
-      setNodePosition,
-      resetLayout,
       fanoutBranches,
       openPanesSideBySide,
-      linkNodes,
-      unlinkNodes,
       createDigest,
       refreshDigest,
       setDigestPrompt,
@@ -4474,6 +4367,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
+      openTerminalPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4511,10 +4405,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       deleteContext,
       pinContext,
       resolvePermission,
-      denyPermission,
       resolveUserInputRequest,
       skipUserInputRequest,
       hydrated,
+      hydrationError,
+      retryHydration,
       treeSelection,
       toggleTreeSelection,
       clearTreeSelection,
@@ -4523,8 +4418,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       bulkArchiveTrees,
       bulkDeleteTrees,
       bulkUnarchiveTrees,
-      searchHighlightTerm,
-      setSearchHighlightTerm,
       addPendingComment,
       editPendingComment,
       removePendingComment,
@@ -4532,8 +4425,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       steerMessage,
       queueMessage,
       dequeueMessage,
-      flushQueue,
-      markQueueErrored,
       sendQueuedNow,
       unreadFilterOn,
       setUnreadFilterOn,
@@ -4576,7 +4467,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       trimNode,
       extractNodeTree,
       archiveNode,
-      setMinimized,
       setPaneWidth,
       openPane,
       openPaneInTree,
@@ -4606,7 +4496,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       setFocusedNodeId,
       createDigest,
       resolvePermission,
-      denyPermission,
       resolveUserInputRequest,
       skipUserInputRequest,
       addPendingComment,
@@ -4630,6 +4519,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
+      openTerminalPane,
       openPagePane,
       revealNode,
       revealBackendNode,
@@ -4674,7 +4564,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       trimNode,
       extractNodeTree,
       archiveNode,
-      setMinimized,
       setPaneWidth,
       openPane,
       openPaneInTree,
@@ -4704,7 +4593,6 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       setFocusedNodeId,
       createDigest,
       resolvePermission,
-      denyPermission,
       resolveUserInputRequest,
       skipUserInputRequest,
       addPendingComment,
@@ -4728,6 +4616,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       openNodeInLauncherPane,
       openFilePane,
       openBrowserPane,
+      openTerminalPane,
       openPagePane,
       revealNode,
       revealBackendNode,

@@ -43,7 +43,7 @@ beforeEach(async () => {
   message.run('m2', 'n-a', 'assistant', '  Notarized (Accepted).  ', 2, 200);
   message.run('m-long', 'n-a', 'assistant', 'x'.repeat(SOURCE_TEXT_MAX + 50), 3, 300);
   db.prepare("INSERT INTO turns(turn_id,node_id,user_message_id,assistant_message_id,status,started_at,updated_at) VALUES ('t2','n-a','m1','m2','completed',1,1)").run();
-  db.prepare("INSERT INTO claude_fork_anchors(node_id,native_session_id,message_id,message_role,native_message_id) VALUES ('n-a','native-a','m2','assistant','uuid-m2')").run();
+  db.prepare("INSERT INTO native_fork_anchors(runtime_id,node_id,native_session_id,message_id,message_role,native_message_id) VALUES ('claude','n-a','native-a','m2','assistant','uuid-m2')").run();
   const app = express();
   app.use((req, _res, next) => { (req as any).user = { id: req.header('x-user-id') ?? owner }; next(); });
   app.use('/api', setupSpacesHomeRoutes());

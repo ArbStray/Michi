@@ -53,7 +53,7 @@ test('PiRuntime default SDK send keeps host policy, attachments, display history
     return stream;
   } });
   let extensionScopes = 0, extensionStarts = 0;
-  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }, {
+  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }, {
     extensionFactories(scope) {
       assert.equal(scope.ownerUserId, 'user');
       assert.equal(scope.workspaceId, 'workspace');
@@ -134,7 +134,7 @@ for (const [label, provider, modelId, visionless] of [
       queueMicrotask(() => { stream.push({ type: 'start', partial: message }); stream.push({ type: 'done', reason: 'stop', message }); });
       return stream;
     } });
-    const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+    const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
     t.after(async () => {
       await runtime.shutdown(); clearAllSessions(); __resetRuntimeDeps();
       [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;
@@ -200,7 +200,7 @@ test('Pi free trial: images reach the vision-capable fallback when the text-only
     });
     return stream;
   } });
-  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
   t.after(async () => {
     await runtime.shutdown(); clearAllSessions(); __resetRuntimeDeps();
     [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;

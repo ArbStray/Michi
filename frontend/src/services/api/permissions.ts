@@ -28,18 +28,6 @@ export async function respondToPermission(
   if (!res.ok) throw new Error(`Permission response failed: ${res.status}`);
 }
 
-export async function cancelPermission(
-  chatId: string,
-  requestId: number,
-): Promise<void> {
-  const res = await backendFetch(`${nodeBackendApiBase(chatId)}/chats/${chatId}/permission-response`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requestId, cancel: true }),
-  });
-  if (!res.ok) throw new Error(`Permission response failed: ${res.status}`);
-}
-
 // ── User Input Response API ──
 
 export async function respondToUserInput(

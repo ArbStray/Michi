@@ -1,3 +1,4 @@
+import { useOverlayRead } from '../ui/useOverlayRead';
 import { useEffect, useMemo } from 'react';
 import { ModalShell } from '../ui/ModalShell';
 import { leaveOverlaysEvent } from '../../state/appEvents';
@@ -31,6 +32,7 @@ export function DiffModal({ workspaceId, filePath, onClose }: DiffModalProps) {
     const parsed = diffTextToReviewFileDiff(diffText);
     return { ...parsed, path: parsed.path || filePath };
   }, [diffText, filePath]);
+  const read = useOverlayRead(state.phase === 'loading', JSON.stringify([workspaceId, filePath]));
   const diffPrefs = useDiffViewPrefs();
   // A notification's click opens its target over the pane this sits on.
   useEffect(() => leaveOverlaysEvent.subscribe(() => onClose()), [onClose]);
@@ -67,9 +69,9 @@ export function DiffModal({ workspaceId, filePath, onClose }: DiffModalProps) {
         </>
       }
     >
-        <div className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 0' }}>
+        <div className={`term-scrollbar${diff && read.arrived ? ' overlay-read-arrived' : ''}`} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 0' }}>
           {state.phase === 'loading' && (
-            <LoadingNote style={{ fontSize: 'var(--fs-sm)', padding: '12px' }} label="Loading diff…" />
+            <LoadingNote style={{ fontSize: 'var(--fs-sm)', padding: '12px' }} label={read.showLabel ? 'Loading diff…' : ''} resetKey={filePath} />
           )}
           {state.phase === 'error' && (
             <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-danger-text)', padding: '12px', display: 'flex', alignItems: 'center', gap: 6 }}>

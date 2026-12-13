@@ -27,9 +27,11 @@ import {
   recordDelegation,
   snapshotDto,
 } from '../src/services/companion/repository';
-import { createMichiSource, MICHI_ABANDONED_AFTER_MS, resolveMichiWaitingItem } from '../src/services/companion/sources/michi';
+import { createMichiSource, MICHI_ABANDONED_AFTER_MS, resolveMichiJobItem, resolveMichiWaitingItem } from '../src/services/companion/sources/michi';
 import { CompanionEventBus } from '../src/services/companion/delivery';
 import { watchConversationWaiting } from '../src/services/companion/conversationWaiting';
+import { watchScheduledJobItems } from '../src/services/companion/scheduledJobItems';
+import { ScheduledJobEventBus } from '../src/services/scheduledJobs/events';
 import { recordBlockSubmission } from '../src/services/pages/blockSubmissions';
 import type { ItemDraft, SourcePollResult } from '../src/services/companion/types';
 import { oweWake, settleWake } from '../src/services/wakes/wakeStore';
@@ -327,6 +329,55 @@ describe('Companion Michi source', () => {
     db.prepare(`UPDATE scheduled_job_runs SET status = 'succeeded', finished_at = ? WHERE id = 'run-3'`).run(NOW);
     job = (await poll(NOW + MINUTE)).drafts.find((draft) => draft.itemKey.startsWith('michi:job:'));
     assert.equal(job, undefined);
+  });
+
+  test('a failed job retried says so while its run goes or waits for a slot, and a run that ends well clears its row at once', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO scheduled_jobs (id, owner_user_id, workspace_id, name, prompt, schedule, created_at, updated_at, next_run_at)
+      VALUES ('job-1', NULL, 'ws', 'Nightly report', 'p', '{"kind":"every","minutes":60}', 1, 1, ?)`).run(NOW + HOUR);
+    const run = db.prepare(`INSERT INTO scheduled_job_runs (id, job_id, workspace_id, trigger, status, started_at, finished_at, error, claimed_by)
+      VALUES (?, 'job-1', 'ws', ?, ?, ?, ?, ?, 'test')`);
+    run.run('run-1', 'scheduled', 'failed', NOW - HOUR, NOW - HOUR + 1, 'failed to load AWS credentials');
+    const store = async (now: number) => {
+      const { result, drafts } = await poll(now);
+      applySourcePoll({ source: 'michi', result, drafts, now });
+      return getItemByKey('michi:job:job-1');
+    };
+    assert.equal((await store(NOW))?.facts.retrying, false);
+
+    // Every slot was taken: the retry made it due, so it waits in the due loop.
+    db.prepare('UPDATE scheduled_jobs SET next_run_at = ? WHERE id = ?').run(NOW, 'job-1');
+    assert.equal((await store(NOW + 1))?.facts.retrying, true);
+    db.prepare('UPDATE scheduled_jobs SET next_run_at = ? WHERE id = ?').run(NOW + HOUR, 'job-1');
+    run.run('run-2', 'manual', 'running', NOW + 2, null, null);
+    const item = await store(NOW + 2);
+    assert.deepEqual([item?.facts.retrying, item?.version, item?.status], [true, 'run-1', 'seen'], 'the same failure, now being retried');
+
+    const bus = new ScheduledJobEventBus();
+    const events = new CompanionEventBus();
+    const changes: string[] = [];
+    const unsubscribe = events.subscribe({ changed: (event) => { changes.push(event.reason); } });
+    let polls = 0;
+    const stop = watchScheduledJobItems({ bus, events, pollSoon: () => { polls += 1; }, resolveJobItem: (jobId) => resolveMichiJobItem(jobId, NOW + 3) });
+    const event = (phase: 'started' | 'finished', jobId = 'job-1') => bus.publish({
+      phase, runId: 'run-2', jobId, jobName: 'Nightly report', workspaceId: 'ws', nodeId: null, treeId: null,
+      status: phase === 'started' ? 'running' : 'succeeded', summary: null, error: null, notify: false, at: NOW + 3,
+    });
+    try {
+      event('started');
+      event('started', 'job-without-a-row');
+      assert.equal(polls, 1, 'a run start refreshes only a job Today shows');
+      assert.equal(resolveMichiJobItem('job-1', NOW + 3), false, 'its latest finished run still failed');
+
+      db.prepare("UPDATE scheduled_job_runs SET status = 'succeeded', finished_at = ? WHERE id = 'run-2'").run(NOW + 3);
+      event('finished');
+      assert.equal(getItemByKey('michi:job:job-1')?.status, 'resolved');
+      assert.deepEqual(changes, ['items']);
+      assert.equal(polls, 1, 'cleared without waiting for a poll');
+    } finally {
+      stop();
+      unsubscribe();
+    }
   });
 
   test('a whole poll stores as a baseline first, then as news; an emptied feed resolves after two polls', async () => {

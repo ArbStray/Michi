@@ -72,6 +72,8 @@ test('branching from a message pushes the new pane over its parent', async ({ pa
 
   const incoming = page.locator('.terminal-dashboard > [data-node-id]:not([data-node-id="root"])');
   await expect(incoming).toHaveCount(1);
+  await expect(page.locator('.mobile-pane-title[inert]')).toHaveText('Root note');
+  await expect(page.locator('.mobile-pane-title:not([inert])')).toHaveCSS('opacity', '1');
   await seek(page, '.terminal-dashboard > [data-node-id]', 120);
   // Mid-push both panes are on screen: the parent drifting left, the branch covering it.
   await expect(page.locator(PANE('root'))).toBeVisible();
@@ -83,6 +85,7 @@ test('branching from a message pushes the new pane over its parent', async ({ pa
   await page.screenshot({ path: info.outputPath('branch-push-mid.png') });
 
   await finishAll(page);
+  await expect(page.locator('.mobile-pane-title[inert]')).toHaveCount(0);
   await expect.poll(async () => (await incoming.boundingBox())!.x).toBeLessThan(1);
   await expect(page.locator('.terminal-dashboard > [data-node-id]:visible')).toHaveCount(1);
   await expect(page.locator(PANE('root'))).toBeHidden();
@@ -127,7 +130,8 @@ test('a background branch flies from the tap to the switcher and leaves the pane
   const start = (await chip.boundingBox())!;
   expect(Math.abs(start.x + start.width / 2 - (origin.x + origin.width / 2))).toBeLessThan(origin.width);
   await page.screenshot({ path: info.outputPath('branch-flight-start.png') });
-  const target = (await page.getByRole('button', { name: 'Switch pane' }).boundingBox())!;
+  const landingTarget = page.locator('.mobile-pane-icon, .mobile-pane-trigger:not(:has(.mobile-pane-icon))');
+  const target = (await landingTarget.boundingBox())!;
   await seek(page, '.mobile-branch-flight', 359);
   const end = (await chip.boundingBox())!;
   expect(Math.abs(end.x + end.width / 2 - (target.x + target.width / 2))).toBeLessThan(4);
@@ -139,8 +143,8 @@ test('a background branch flies from the tap to the switcher and leaves the pane
   await expect(chip).toHaveCount(0);
 
   // The landing: the switcher swells in the accent colour and throws a ring.
-  const trigger = page.getByRole('button', { name: 'Switch pane' });
-  await seek(page, '.mobile-pane-trigger', 126);
+  const trigger = landingTarget;
+  await seek(page, '.mobile-pane-icon, .mobile-pane-trigger:not(:has(.mobile-pane-icon))', 126);
   const landing = await trigger.evaluate(el => {
     const button = getComputedStyle(el);
     const ring = getComputedStyle(el, '::after');

@@ -70,8 +70,8 @@ function valueWords(db: MichiDatabase, column: MichiDbColumn, value: MichiDbCell
 /** What a suggestion would change, in a line: "Suggested: Status → Done · Next step → Tag v2". */
 export function suggestionSummary(db: MichiDatabase, change: PageChangeDto): string {
   const forward = change.forward;
-  if (forward.kind === 'row' && forward.op === 'delete') return 'Suggested: remove this task';
-  if (forward.kind !== 'row' || forward.op !== 'patch') return 'Suggested change';
+  if (forward?.kind === 'row' && forward.op === 'delete') return 'Suggested: remove this task';
+  if (forward?.kind !== 'row' || forward.op !== 'patch') return 'Suggested change';
   const parts = Object.entries(forward.values).flatMap(([id, value]) => {
     const column = db.columns.find((c) => c.id === id);
     return column ? [`${columnName(db, column)} → ${valueWords(db, column, value)}`] : [];
@@ -128,19 +128,15 @@ export function TaskOriginLine({ rowId, load }: { rowId: string; load: (rowId: s
 
 /**
  * The note above a task board on Pages upkeep's latest update: what it did,
- * when, the conversation it read, and Undo while any of it was written. With
- * only suggestions left there is nothing to undo: they wait on their cards.
+ * when, and the conversation it read.
  */
-export function TaskUpkeepLine({ upkeep, now, undoing = false, onUndo, onOpenSource }: {
+export function TaskUpkeepLine({ upkeep, now, onOpenSource }: {
   upkeep: TaskUpkeep;
   now: number;
-  undoing?: boolean;
-  onUndo: () => void;
   onOpenSource?: (source: { nodeId: string; turnId: string; assistantId: string }) => void;
 }) {
   const name = useCompanionName();
   const summary = upkeepSummary(upkeep, name);
-  const written = upkeep.added + upkeep.updated + upkeep.removed;
   const source = upkeep.source;
   return (
     <p className="michi-task-upkeep">
@@ -157,9 +153,6 @@ export function TaskUpkeepLine({ upkeep, now, undoing = false, onUndo, onOpenSou
             ? <button type="button" className="michi-db-link-btn" onClick={() => onOpenSource(source)}>“{source.title}”</button>
             : `“${source.title}”`}</span>
         </>
-      )}
-      {written > 0 && (
-        <button type="button" className="michi-db-link-btn michi-task-upkeep__undo" disabled={undoing} onClick={onUndo}>Undo</button>
       )}
     </p>
   );

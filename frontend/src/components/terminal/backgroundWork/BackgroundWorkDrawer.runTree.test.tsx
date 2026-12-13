@@ -1,4 +1,3 @@
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { AgentRunInvocationMode, AgentRunStatus, type AgentRunDtoV1, type RunSummaryV1, type WorkflowRunDtoV1 } from 'michi-shared';
@@ -99,7 +98,7 @@ function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | nu
   const agentApi: AgentDomainApi = {
     subscribe: vi.fn(() => () => {}), listRuns: vi.fn(async () => []),
     getDetail: vi.fn(async () => ({ backendConnectionId: 'local', value: { run: agentRun().value, events: [], interactions: [], attempts: [], delegation: null } })),
-    getEvents: vi.fn(async () => []), spawnRun: vi.fn(), sendInput: vi.fn(), cancelRun: vi.fn(),
+    getEvents: vi.fn(async () => []), cancelRun: vi.fn(),
   };
   const feeds: RunsFeedHandlers[] = [];
   const runsApi: RunsDomainApi = { subscribe: vi.fn((_workspaceId, handlers) => { feeds.push(handlers); return () => {}; }) };
@@ -121,7 +120,7 @@ function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | nu
   return { ...view, feeds, runsApi, snapshot: (runs: RunSummaryV1[]) => act(() => feeds[0].onSnapshot(runs)) };
 }
 
-function chooseScope(name: 'This conversation' | 'Whole thread') {
+function chooseScope(name: 'This chat' | 'Whole thread') {
   fireEvent.click(screen.getByRole('button', { name: /^Show background work for/ }));
   fireEvent.click(screen.getByRole('menuitemradio', { name }));
 }

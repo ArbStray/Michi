@@ -1,5 +1,5 @@
 import { stripSentinelsStreamingSafe } from './assistantParsing';
-import type { AssistantBlock, ChatMessage, SubagentInfo, ToolCallState } from './chatTypes';
+import type { AssistantBlock, ChatMessage } from './chatTypes';
 import {
   applyTurnEvent,
   contentWithBlocksFallback,
@@ -268,24 +268,4 @@ export function migrateAssistantToBlocks(message: ChatMessage): ChatMessage {
   }
 
   return extractLegacySteering({ ...message, blocks, text: '', thought: undefined, streaming: false });
-}
-
-export function messageForPersistence(m: ChatMessage): {
-  content: string;
-  blocks: string | null;
-  toolCalls: ToolCallState[];
-  steeringReports?: SteeringReport[];
-  subagents?: SubagentInfo[];
-} {
-  if (m.role !== 'assistant') {
-    return { content: m.text, blocks: null, toolCalls: m.toolCalls ?? [] };
-  }
-  const migrated = migrateAssistantToBlocks(m);
-  return {
-    content: assistantPersistenceContent(migrated),
-    blocks: migrated.blocks && migrated.blocks.length > 0 ? JSON.stringify(migrated.blocks) : null,
-    toolCalls: migrated.toolCalls ?? [],
-    ...(migrated.steeringReports?.length ? { steeringReports: migrated.steeringReports } : {}),
-    ...(migrated.subagents?.length ? { subagents: migrated.subagents } : {}),
-  };
 }

@@ -171,7 +171,7 @@ describe('the turn', () => {
 });
 
 describe('served to the runtimes', () => {
-  const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null };
+  const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); } };
 
   test('over MCP the slot names the chat and its running turn', async (t) => {
     turn('t-person', null, { status: 'completed' });

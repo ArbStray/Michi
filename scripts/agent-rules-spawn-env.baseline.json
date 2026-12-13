@@ -1,0 +1,20 @@
+[
+  "backend/src/agents/runs/gitWorktreeEnvironment.ts\texecFile('git') passes a copy of process.env",
+  "backend/src/routes/diff.ts\tpexec(\"git\") omits env",
+  "backend/src/routes/michi.ts\tpexec(bin) omits env",
+  "backend/src/routes/version.ts\texecFileAsync('git') omits env",
+  "backend/src/routes/version.ts\tnpmExec('npm') omits env",
+  "backend/src/services/bedrockCredentialManager.ts\texecAsync(command) passes a copy of process.env",
+  "backend/src/services/buildInfo.ts\texecFileSync('git') omits env",
+  "backend/src/services/buildInfo.ts\texecFileSync('git') omits env #2",
+  "backend/src/services/remoteDesktopSetup.ts\tspawn(process.env.MICHI_SSH_BIN?.trim() || 'ssh') omits env",
+  "backend/src/services/scheduledJobs/appLauncher.ts\texecFile(file) omits env",
+  "backend/src/services/sshTunnelManager.ts\tspawn(binary) passes process.env",
+  "backend/src/services/tailscaleMobileAccess.ts\texecFile(binary) omits env",
+  "backend/src/services/tailscaleMobileAccess.ts\tspawn(binary) omits env",
+  "backend/src/services/workConversationWorktree.ts\texecFile('git') omits env",
+  "backend/src/services/workspaceFiles.ts\texecFileAsync('git') passes a copy of process.env",
+  "runtime/src/adapters/claude/claudeBinary.ts\tspawnSync(file) omits env",
+  "runtime/src/adapters/codex/codexBinary.ts\texecSync(`mdfind \"${query}\"`) omits env",
+  "runtime/src/adapters/codex/codexBinary.ts\texecSync(`\"${binary}\" --version`) omits env"
+]

@@ -36,6 +36,8 @@ export interface SlashEntry {
   skill?: SlashSkill;
   /** False: resolvable (a typed `/name` still runs) but not listed in the / menu. */
   menu?: false;
+  /** Another name for an entry above it: listed only while the typed name starts it. */
+  alias?: true;
 }
 
 export interface SlashSkill {
@@ -65,10 +67,10 @@ export interface SlashPick {
 const LOCAL_SLASH_COMMANDS: readonly SlashEntry[] = [
   { name: 'agent', description: 'Switch this chat’s agent.', source: 'local', takesArgs: true },
   { name: 'branch', description: 'Open this message as a new child thread.', source: 'local', takesArgs: true },
-  { name: 'btw', description: 'Alias for /branch.', source: 'local', takesArgs: true },
+  { name: 'btw', description: 'Alias for /branch.', source: 'local', takesArgs: true, alias: true },
   { name: 'fanout', description: 'Spawn N parallel child branches: /fanout A; B; C', source: 'local', takesArgs: true },
-  { name: 'fan-out', description: 'Alias for /fanout.', source: 'local', takesArgs: true },
-  { name: 'explore', description: 'Alias for /fanout.', source: 'local', takesArgs: true },
+  { name: 'fan-out', description: 'Alias for /fanout.', source: 'local', takesArgs: true, alias: true },
+  { name: 'explore', description: 'Alias for /fanout.', source: 'local', takesArgs: true, alias: true },
   { name: 'compact', description: 'Summarize the conversation so far to free up context.', source: 'local', takesArgs: true,
     hint: '[instructions]', runsCommand: true },
 ];

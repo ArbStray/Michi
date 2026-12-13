@@ -1,3 +1,5 @@
+import { LoadingNote } from '../../ui/Loading';
+import { useOverlayRead } from '../../ui/useOverlayRead';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ArtifactEntry } from '../../../state/chatTypes';
 import { ArtifactReadError, fetchArtifactContent } from '../../../services/api/artifacts';
@@ -61,6 +63,7 @@ export function ArtifactPreview({ workspaceId, artifact, label, knownMissing, on
     // updatedAt: an agent's rewrite of the file shows without reopening it.
   }, [workspaceId, filePath, updatedAt, knownMissing, attempt]);
 
+  const read = useOverlayRead(view.kind === 'loading', attempt);
   if (view.kind === 'ready') {
     return (
       <div className="artifact-preview" data-testid="artifact-preview">
@@ -72,7 +75,8 @@ export function ArtifactPreview({ workspaceId, artifact, label, knownMissing, on
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={view.srcdoc}
-          onLoad={() => {
+          onLoad={(event) => {
+            if (read.arrived && loads.current === 0) event.currentTarget.classList.add('overlay-read-arrived');
             loads.current += 1;
             if (loads.current > 1) setView({ kind: 'left' });
           }}
@@ -83,7 +87,7 @@ export function ArtifactPreview({ workspaceId, artifact, label, knownMissing, on
 
   let note: React.ReactNode;
   if (view.kind === 'loading') {
-    note = <p className="artifact-preview__note" role="status">Loading…</p>;
+    note = <LoadingNote className="artifact-preview__note" label={read.showLabel ? 'Loading…' : ''} />;
   } else if (view.kind === 'missing') {
     note = (
       <div className="artifact-preview__note">

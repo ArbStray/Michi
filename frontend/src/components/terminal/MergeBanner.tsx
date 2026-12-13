@@ -5,6 +5,7 @@ import {
   MERGE_PREAMBLE_TOKEN_WARN,
   mergeContextNodeIds,
 } from '../../state/mergePreamble';
+import { useBannerArrival } from './useBannerArrival';
 import { WarningIcon } from './icons';
 
 export default function MergeBanner({ nodeId }: { nodeId: string }) {
@@ -29,9 +30,9 @@ export default function MergeBanner({ nodeId }: { nodeId: string }) {
     ensureCompleteHistory(unloaded.split('\n')).catch(() => setFailedLoad(unloaded));
   }, [unloaded, ensureCompleteHistory]);
 
-  if (sources.length === 0 || !edges) return null;
-  if (unloaded && unloaded !== failedLoad) return null;
-  const tokens = estimateMergePreambleTokens(sources, nodes, edges, isAlive);
+  const tokens = sources.length && edges && (!unloaded || unloaded === failedLoad)
+    ? estimateMergePreambleTokens(sources, nodes, edges, isAlive) : 0;
+  const arrival = useBannerArrival(tokens > MERGE_PREAMBLE_TOKEN_WARN);
   if (tokens <= MERGE_PREAMBLE_TOKEN_WARN) return null;
 
   const sourceTitles = sources
@@ -41,6 +42,7 @@ export default function MergeBanner({ nodeId }: { nodeId: string }) {
   return (
     <div
       role="alert"
+      data-banner-arrival={arrival}
       style={{
         padding: '8px 12px',
         background: 'var(--term-alt)',

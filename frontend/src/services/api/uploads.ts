@@ -4,6 +4,7 @@ import { confirmBackendConnectionUnavailable } from './backendReachability';
 import { backendRequestUrl, connectionIdFromApiUrl, mapBackendPayload } from '../../config/backendIdentity';
 import { backendConnectionGeneration } from '../../config/backendConnectionState';
 import { workspaceBackendApiBase, backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
+import { getElectron } from '../../lib/electronBridge';
 
 export type UploadPhase = 'preparing' | 'uploading' | 'copying';
 
@@ -243,7 +244,7 @@ export async function importWorkspaceFileUpload(
   // In Electron, webUtils.getPathForFile resolves a File (from drag-drop or
   // <input>) to its absolute disk path. We POST just the path; the backend
   // does fs.copyFile — zero base64, zero JSON bloat, no main-thread stall.
-  const electron = typeof window !== 'undefined' ? window.electron : undefined;
+  const electron = getElectron();
   if (electron?.getPathForFile && backendConnectionIdForWorkspace(workspaceId) === LOCAL_BACKEND_CONNECTION_ID) {
     const absPath = electron.getPathForFile(file);
     if (absPath) {

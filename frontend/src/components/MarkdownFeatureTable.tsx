@@ -2,9 +2,10 @@ import React, { createContext, useContext, useEffect, useId, useLayoutEffect, us
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
-import { CopyIcon, ExportIcon, MaximizeIcon, MoreIcon } from './terminal/icons';
-import { ModalShell } from './ui/ModalShell';
-import { copyText } from '../lib/clipboard';
+import { CheckIcon, CopyIcon, ExportIcon, MaximizeIcon, MoreIcon } from './terminal/icons';
+import { ModalShell, type ZoomFrom } from './ui/ModalShell';
+import { useMarkdownCopyFeedback } from './useMarkdownCopyFeedback';
+import { GlyphSwap, LabelSwap } from './terminal/agentBlockMotion';
 import { downloadText } from '../lib/download';
 import { leaveOverlaysEvent } from '../state/appEvents';
 
@@ -40,18 +41,16 @@ function tableAsMarkdown(table: HTMLTableElement): string {
 }
 
 /**
- * After content stops mutating for this long (ms), switch from fixed
- * (stable during streaming) to auto (content-aware column widths).
- * A short delay avoids switching prematurely between rapid streaming batches.
- */
-const SETTLE_DELAY_MS = 400;
-
-/**
- * Whether the message around a table is still streaming. Only a live table
- * starts fixed and waits to settle; one whose message is complete (opened from
- * history, or finished) mounts settled, so its columns never move on open.
+ * Whether the message around a table is still streaming. A live table starts
+ * `table-layout: fixed` and keeps it until the turn ends and its visible text drains, so nothing above the
+ * reader re-fits while the answer streams (TR-34, TR-36); one whose message
+ * is complete (opened from history, or finished) mounts settled, so its
+ * columns never move on open.
  */
 export const MarkdownTableLiveContext = createContext(false);
+
+/** The cells that travel one by one into the fullscreen table, which lays them out wider. */
+const TABLE_CELLS = 'tr:not([data-michi-table-ui]) > :is(th, td)';
 
 /* ------------------------------------------------------------------ */
 /*  TableLightbox — portal-based fullscreen table viewer              */
@@ -61,11 +60,16 @@ interface TableLightboxProps {
   /** The original <table> element to clone into the lightbox. */
   sourceTable: HTMLTableElement;
   onClose: () => void;
-  onCopy: () => void;
+  onCopy: React.MouseEventHandler<HTMLButtonElement>;
+  swapKey: string;
+  copyLabel: string;
+  status: string;
   onDownload: () => void;
+  /** The table as the answer shows it: fullscreen grows out of it. */
+  zoomFrom: ZoomFrom;
 }
 
-function TableLightbox({ sourceTable, onClose, onCopy, onDownload }: TableLightboxProps) {
+function TableLightbox({ sourceTable, onClose, onCopy, swapKey, copyLabel, status, onDownload, zoomFrom }: TableLightboxProps) {
   // A notification's click opens its target over the pane this sits on.
   useEffect(() => leaveOverlaysEvent.subscribe(() => onClose()), [onClose]);
   // Escape is captured so TerminalShell's own Escape (clear selection / leave
@@ -80,16 +84,20 @@ function TableLightbox({ sourceTable, onClose, onCopy, onDownload }: TableLightb
       width={1200}
       maxHeight="84vh"
       captureEscape
+      motion="zoom"
+      zoomFrom={zoomFrom}
       headerTrailing={
         <span className="michi-table-lightbox-controls">
-          <button aria-label="Copy table" onClick={onCopy} type="button">copy</button>
-          <button aria-label="Download table" onClick={onDownload} type="button">download</button>
+          <button aria-label="Copy table" onClick={onCopy} type="button"><LabelSwap key={swapKey} k={copyLabel}>{copyLabel}</LabelSwap></button>
+          <span className="sr-only" role="status">{status}</span>
+          <button aria-label="Download table" onClick={onDownload} type="button">Download</button>
         </span>
       }
     >
       <div className="michi-table-lightbox-scroll term-scrollbar">
         <table
           className="michi-table-settled"
+          data-zoom-content
           dangerouslySetInnerHTML={{ __html: contentTable(sourceTable).innerHTML }}
         />
       </div>
@@ -123,67 +131,18 @@ export default function MarkdownFeatureTable({
 }: React.TableHTMLAttributes<HTMLTableElement>) {
   const tableRef = useRef<HTMLTableElement | null>(null);
   const fallbackRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [slots] = useState(() => typeof document === 'undefined' ? null : createActionSlots(document));
   const [expanded, setExpanded] = useState(false);
   const controlsId = useId();
   const phone = usePhoneLayout();
   const [fullscreen, setFullscreen] = useState(false);
-  const live = useContext(MarkdownTableLiveContext);
+  // The final parse and the layout change share a render. A table opened
+  // from history already has its final columns on its first paint.
+  const settled = !useContext(MarkdownTableLiveContext);
 
-  // false = streaming phase (table-layout: fixed, stable columns)
-  // true  = settled phase  (table-layout: auto, content-aware columns)
-  const [settled, setSettled] = useState(() => !live);
-  const settledRef = useRef(settled);
-
-  /**
-   * Observe the table's subtree for mutations. While content is changing
-   * (streaming), the table stays `table-layout: fixed` so column widths
-   * don't jump. Once content stops changing for SETTLE_DELAY_MS, or the
-   * message stops streaming, flip to `table-layout: auto` so the browser
-   * recalculates column widths based on all content — a one-time auto-fit.
-   */
-  useEffect(() => {
-    const table = tableRef.current;
-    if (!table || settledRef.current) return;
-    if (!live) {
-      settledRef.current = true;
-      setSettled(true);
-      return;
-    }
-
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const settle = () => {
-      settledRef.current = true;
-      setSettled(true);
-      observer.disconnect();
-    };
-
-    const observer = new MutationObserver(() => {
-      // Content changed — reset the settle timer.
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(settle, SETTLE_DELAY_MS);
-    });
-
-    observer.observe(table, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-
-    // A live table may already be complete (its rows arrived before a pause
-    // in the stream), so there may be no further mutations. Schedule a settle.
-    settleTimer = setTimeout(settle, SETTLE_DELAY_MS);
-
-    return () => {
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      observer.disconnect();
-    };
-  }, [live]);
-
-  // Phone cards use column labels. Refresh them if content keeps arriving
-  // after a streaming pause; a header-only table still shows its header.
+  // Phone cards use the settled table's column labels.
   useLayoutEffect(() => {
     const table = tableRef.current;
     if (!table || !settled) return;
@@ -228,9 +187,11 @@ export default function MarkdownFeatureTable({
     }
   }, [children, expanded, phone, settled, slots]);
 
-  const copy = () => {
+  const { copy: copyText, result, status, swapKey } = useMarkdownCopyFeedback();
+  const copyLabel = result === 'copied' ? 'Copied' : result === 'failed' ? 'Couldn’t copy' : 'Copy';
+  const copy = (event: React.MouseEvent<HTMLButtonElement>) => {
     const table = tableRef.current;
-    if (table) void copyText(tableAsMarkdown(table));
+    if (table) void copyText(event, tableAsMarkdown(table));
   };
 
   const download = () => {
@@ -257,7 +218,10 @@ export default function MarkdownFeatureTable({
       {slots && expanded && createPortal(
         <div id={controlsId} role="group" aria-label="Table actions" className="michi-table-controls" data-michi-table-controls>
           <button className="t-text-btn" aria-label="Copy table" onClick={copy} type="button">
-            <CopyIcon /> Copy
+            <GlyphSwap key={swapKey} glyph={result === 'copied' ? 'check' : 'copy'} justify="center">
+              {result === 'copied' ? <CheckIcon /> : <CopyIcon />}
+            </GlyphSwap>
+            <span className="michi-table-copy-label"><LabelSwap key={swapKey} k={result}>{copyLabel}</LabelSwap></span>
           </button>
           <button className="t-text-btn" aria-label="Download table" onClick={download} type="button">
             <ExportIcon /> Download
@@ -266,7 +230,8 @@ export default function MarkdownFeatureTable({
             <MaximizeIcon /> Fullscreen
           </button>
         </div>, slots.panel)}
-      <div className="michi-table-scroll">
+      {!fullscreen && <span className="sr-only" role="status">{status}</span>}
+      <div ref={scrollRef} className="michi-table-scroll">
         <table
           {...props}
           ref={tableRef}
@@ -283,7 +248,11 @@ export default function MarkdownFeatureTable({
             sourceTable={tableRef.current}
             onClose={() => setFullscreen(false)}
             onCopy={copy}
+            swapKey={swapKey}
+            copyLabel={copyLabel}
+            status={status}
             onDownload={download}
+            zoomFrom={{ frame: scrollRef.current, content: tableRef.current, parts: TABLE_CELLS }}
           />
         )}
       </AnimatePresence>

@@ -6,7 +6,7 @@ import { getPage } from '../pages/repository';
 import { listWorkspaceHomes } from '../pages/homePages';
 import { getLayoutPreferences, listLayoutRules } from '../pages/layoutRules';
 import type { HomeState } from './firstRunStore';
-import { HOME_WRITE_ORDER_NOTE } from './firstRunWriter';
+import { HOME_WRITE_ORDER_NOTE, SHORT_SENTENCE } from './firstRunWriter';
 import { firstRunEndPrompt } from './firstRunNarration';
 
 export interface HomeSummaryWorkspace {
@@ -166,13 +166,15 @@ export function homeSummaryPrompt(input: {
       : '1. Read every workspace home with maintenance_read_workspace_home (by workspaceId), continuing with nextOffset until null.',
     '2. Read the Spaces Home with maintenance_read_page.',
     '3. Make one maintenance_write_page call with every operation. Keep these blocks, updating your existing ones instead of adding duplicates:',
-    '   - a callout with one sentence summarising all workspaces;',
+    `   - a callout whose title is the word for "Status" in the homes' language, with one sentence (${SHORT_SENTENCE}): how many things wait on the person (the sum of the tiles' open), the one that blocks most, and the nearest deadline, leaving out what there is none of. Tone warn when something waits on the person, info otherwise. Leave each workspace's detail to its tile;`,
     '   - a checklist titled "This week\'s focus" with the few things that matter most this week. The title is its heading: add no separate heading block, and delete one that only repeats it;',
-    '   - a markdown block that starts with the heading "#### Workspaces" followed by a table: workspace | where it stands | next step;',
+    '   - a topic-map block titled "Workspaces", one tile per workspace, the most pressing first: title = the workspace name, pageId = its homePageId, state in a few words with a tone (warn: waits on the person; danger: blocked, or its home is missing; info: moving; success: done), '
+      + 'line = where it stands and its next step in one line, open = how many of its things wait on the person, activity and at = the activity and lastActive that maintenance_read_workspace_home returned for it (leave them out when empty). '
+      + 'Workspaces whose home is empty share one last tile without pageId, titled with how many they are. The tiles replace the markdown block headed "#### Workspaces": delete that block if the page still has it;',
     '   - a markdown block that starts with the heading "#### Cross-workspace decisions" followed by a list of decisions that affect more than one workspace.',
     '   Each heading goes inside its block: add no separate heading blocks, and delete one that only repeats a block\'s heading.',
     `   ${HOME_WRITE_ORDER_NOTE}`,
-    '   Your changes to these blocks apply directly, also after a person edited them: keep their wording, and treat an item they ticked as done. Leave every block a person added alone; a change to one becomes a proposal. If a workspace failed, say in the table that its home is missing.',
+    '   Your changes to these blocks apply directly, also after a person edited them: keep their wording, and treat an item they ticked as done. Leave every block a person added alone; a change to one becomes a proposal. If a workspace failed, its tile says its home is missing.',
     '   In "This week\'s focus", list the open items first and leave out the items already ticked done: they are finished.',
     '   Write in the language the workspace homes use. Use only facts from the homes; never invent numbers.',
     '   If the current blocks already say all of this, call maintenance_no_change for the Spaces Home with the reason instead.',

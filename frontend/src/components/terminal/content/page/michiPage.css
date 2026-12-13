@@ -68,7 +68,6 @@
   color: var(--term-muted);
   font-size: var(--fs-sm);
 }
-.michi-doc-meta__spacer { flex: 1; }
 .michi-doc-title-row {
   display: flex;
   align-items: center;
@@ -118,60 +117,8 @@
 .michi-doc-link-btn:active:not(:disabled),
 .michi-doc-link-btn[aria-expanded='true'] { color: var(--term-fg); }
 .michi-doc-link-btn:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.michi-doc-headline {
-  margin: 4px 0 0;
-  padding: 14px 16px;
-  background: var(--term-alt);
-  color: var(--term-mid);
-  font-family: var(--message-latin-font), var(--message-cjk-font);
-  font-size: var(--fs-lg);
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-
-/* ── Since you left ──────────────────────────────────────────── */
-.michi-doc-since { display: flex; flex-direction: column; gap: 10px; }
-.michi-doc-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.michi-doc-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  color: var(--term-fg);
-  font-size: var(--fs-md);
-  line-height: 1.4;
-  white-space: nowrap;
-}
-.michi-doc-chip__glyph { display: inline-flex; color: var(--term-muted); }
-.michi-doc-chip__glyph--branch { color: var(--term-mauve); }
-.michi-doc-chip[data-kind='commits'] { color: var(--term-mid); }
 
 /* ── Next ────────────────────────────────────────────────────── */
-.michi-doc-next {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 18px;
-  background: var(--term-accent-f);
-}
-.michi-doc-next__text {
-  margin: 0;
-  color: var(--term-fg);
-  font-family: var(--message-latin-font), var(--message-cjk-font);
-  font-size: var(--fs-xl);
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-}
-.michi-doc-next__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .michi-doc-ghost {
   display: inline-flex;
   align-items: center;
@@ -293,23 +240,6 @@
 }
 .michi-doc-block-head .michi-doc-block-title { margin: 0; }
 
-/* ── A database on the page (database-ref) ───────────────────── */
-/* The title and Open full page stay together on the left: the block's
-   toolbar rides over the top right corner on hover. */
-.michi-doc-dbref__head { justify-content: flex-start; }
-.michi-doc-dbref__open { display: inline-flex; align-items: center; gap: 5px; }
-/* Framed like the page's tables. */
-.michi-doc-dbref .michi-db[data-embedded] {
-  flex: none;
-  border: 1px solid var(--term-line);
-}
-.michi-doc-dbref .michi-db[data-embedded] .michi-db__bar { padding: 8px 12px; }
-/* Sized for a page block: long databases scroll inside it. */
-.michi-doc-dbref .michi-db[data-embedded] .michi-db__body {
-  flex: none;
-  max-height: 420px;
-  overflow: auto;
-}
 .michi-doc-prose {
   color: var(--term-mid);
   font-family: var(--message-latin-font), var(--message-cjk-font);
@@ -365,18 +295,6 @@
 .michi-doc-quote figcaption { margin-top: 6px; color: var(--term-muted); font-size: var(--fs-md); }
 
 .michi-doc-divider { margin: 4px 0; border: 0; border-top: 1px solid var(--term-line); }
-
-.michi-doc-code {
-  margin: 0;
-  padding: 12px 14px;
-  overflow-x: auto;
-  background: var(--term-alt);
-  color: var(--term-fg);
-  font-family: var(--font-mono);
-  font-size: var(--fs-md);
-  line-height: 1.55;
-  white-space: pre;
-}
 
 .michi-doc-kv {
   display: grid;
@@ -560,17 +478,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-thread__title { display: flex; align-items: center; gap: 6px; font-size: var(--fs-lg); }
 .michi-doc-thread__title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .michi-doc-thread__stopped { color: var(--term-muted); font-size: var(--fs-md); }
-.michi-doc-thread__app { display: inline-flex; justify-content: flex-end; }
 .michi-doc-thread__age { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); text-align: right; }
-.michi-doc-agent-tag {
-  flex-shrink: 0;
-  padding: 0 4px;
-  border: 1px dashed var(--term-digest);
-  border-radius: var(--ui-radius);
-  color: var(--term-digest);
-  font-size: var(--fs-2xs);
-  line-height: 14px;
-}
 
 /* checklist */
 .michi-doc-checklist { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-lg); }
@@ -753,13 +661,11 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   .space-doc [data-michi-block='markdown'] .prose th { white-space: normal; line-height: 1.3; }
 }
 
-/* A row that holds an action (the checklist's Ask, a step's Start) is tinted under the pointer.
-   A Markdown list is a single column with nothing to act on, so its items stay bare. */
-.michi-doc-checklist > li,
-.michi-doc-steps__item { transition: background var(--t-quick) var(--t-ease); }
+/* A row that holds an action (the checklist's Ask; a step's Start lights its own, under next steps)
+   is tinted under the pointer. A Markdown list is a single column with nothing to act on, so its items stay bare. */
+.michi-doc-checklist > li { transition: background var(--t-quick) var(--t-ease); }
 @media (hover: hover) {
-  .michi-doc-checklist > li:hover,
-  .michi-doc-steps__item:hover { background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 50%, transparent); }
+  .michi-doc-checklist > li:hover { background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 50%, transparent); }
 }
 
 /* milestones: a track whose top rule marks each one passed, next or later; a narrow pane stacks it with the rule on the left */
@@ -841,6 +747,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-steps__item {
   --steps-line: calc(var(--message-body-size-base) * 1.45);
   position: relative;
+  /* Its fill paints over the page, column or callout under it and under its own words. */
+  isolation: isolate;
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
@@ -853,18 +761,58 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-steps__who[data-who='user'] { color: var(--term-accent-text); }
 .michi-doc-steps__what { min-width: 0; color: var(--term-fg); font-size: var(--message-body-size-base); line-height: var(--steps-line); overflow-wrap: anywhere; }
 .michi-doc-steps__unblocks { display: block; margin-top: 2px; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.5; }
-.michi-doc-steps__start {
+/* Start a conversation sits on a bar of the step's fill over the end of its first line, and the words
+   it covers fade out at its left edge (the Today bar's recipe, companion.css .companion-bar). The step
+   lights and the bar shows in one frame, with no fade (motion.md: a control a hover reveals in lockstep
+   with its row switches instantly); a fade showed the button's words over the step's. */
+.michi-doc-steps__item::before {
+  content: '';
   position: absolute;
-  top: 8px;
-  right: 0;
+  z-index: -1;
+  inset: 0 -8px;
+  border-radius: var(--ui-radius);
+  background: var(--term-hover-bg, var(--term-alt));
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t-quick) var(--t-ease);
+}
+.michi-doc-steps__bar {
+  position: absolute;
+  top: 10px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  height: var(--steps-line);
+  background: var(--term-hover-bg, var(--term-alt));
+  opacity: 0;
+  pointer-events: none;
+}
+.michi-doc-steps__bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 100%;
+  bottom: 0;
+  width: 40px;
+  background: linear-gradient(to right, transparent, var(--term-hover-bg, var(--term-alt)) 60%);
 }
 @media (hover: hover) {
-  .michi-doc-steps__item:hover > .michi-doc-steps__start { opacity: 1; pointer-events: auto; }
+  .michi-doc-steps__item:hover::before,
+  .michi-doc-steps__item:hover > .michi-doc-steps__bar { opacity: 1; }
+  .michi-doc-steps__item:hover > .michi-doc-steps__bar { pointer-events: auto; }
+  /* The lines on either side of the lit step go, so they do not cut its fill. */
+  .michi-doc-steps__item:hover,
+  .michi-doc-steps__item:hover + .michi-doc-steps__item { border-top-color: transparent; }
+  /* On the step's fill, a hover goes one step toward the ink, and a press (below) one more. */
+  .michi-doc-steps__start:hover:not(:disabled, [aria-disabled='true']) {
+    background: color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg));
+  }
 }
-.michi-doc-steps__start:focus-visible { opacity: 1; pointer-events: auto; }
+.michi-doc-steps__start:not(:disabled, [aria-disabled='true']):active {
+  background: color-mix(in srgb, color-mix(in srgb, var(--term-hover-bg, var(--term-alt)) 90%, var(--term-fg)) 90%, var(--term-fg));
+}
+.michi-doc-steps__item:has(> .michi-doc-steps__bar :focus-visible)::before,
+.michi-doc-steps__bar:has(:focus-visible) { opacity: 1; }
+.michi-doc-steps__bar:has(:focus-visible) { pointer-events: auto; }
 
 /* containers */
 .michi-doc-columns { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 16px; }
@@ -1018,6 +966,10 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   100% { background: transparent; }
 }
 .michi-doc-block[data-reveal-flash] { animation: michi-doc-reveal-flash calc(var(--t-slow, 600ms) * 2 + var(--t-enter, 180ms)) ease-out; }
+/* A block someone else rewrote in place while the page was open (NativePageDocument,
+   blockReveal.ts flashRewritten) is marked as a message the user landed on is:
+   the .t-msg-flash recipe (index.css), there at once, decaying over --t-slow (MO-24). */
+.michi-doc-block[data-rewrite-flash] { animation: t-msg-flash-anim var(--t-slow) ease-out; }
 .michi-doc-block[data-editing='true'] { outline-color: transparent; }
 /* Deleted, until the page reads itself again and drops it. */
 .michi-doc-block[data-removing='true'] { opacity: 0.4; outline-color: transparent; }
@@ -1056,9 +1008,11 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 @media (hover: none) {
   .michi-doc-block[data-active='true'] > .michi-doc-toolbar,
   .michi-doc-block[data-active='true'] > .michi-doc-block__margin,
-  .michi-doc-block[data-active='true'] .michi-doc-steps__start,
+  .michi-doc-block[data-active='true'] .michi-doc-steps__bar,
   .michi-doc-block[data-active='true'] .michi-doc-slot__add-btn,
   .michi-doc-block[data-active='true'] .michi-doc-editor__remove { opacity: 1; pointer-events: auto; }
+  /* Every step of the selected block lights, so each Start sits on its own step's fill. */
+  .michi-doc-block[data-active='true'] .michi-doc-steps__item::before { opacity: 1; }
 }
 .michi-doc-block__check,
 .michi-doc-block__add,
@@ -1114,13 +1068,6 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-block:has(.michi-doc-block[data-active='true']) > .michi-doc-toolbar { opacity: 0; pointer-events: none; }
 .michi-doc-block[data-editing='true'] > .michi-doc-toolbar,
 .michi-doc-block[data-editing='true'] > .michi-doc-block__margin { display: none; }
-
-.michi-doc-drop {
-  height: 2px;
-  margin: -8px 0;
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-accent);
-}
 
 /* "You edited": the block is the person's now; the agent keeps it as it is.
    It sits on the block's top edge and gives way to the toolbar. */
@@ -1261,20 +1208,6 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 }
 .michi-doc-editor__rewritten-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
-/* An editor's words, kept after its block left the page. */
-.michi-doc-rescue {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0 0 14px;
-  padding: 12px 14px;
-  border-radius: var(--ui-radius);
-  background: var(--term-alt);
-}
-.michi-doc-rescue__caption { color: var(--term-select); }
-.michi-doc-rescue__why { margin: 0; color: var(--term-mid); font-size: var(--fs-sm); line-height: 1.5; }
-.michi-doc-rescue__copy { display: flex; justify-content: flex-end; }
-
 /* ── Menus and the sources popover ───────────────────────────── */
 .michi-doc-menu__label { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
 .michi-doc-menu__title { display: flex; align-items: baseline; gap: 6px; }
@@ -1316,13 +1249,6 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-sources__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .michi-doc-sources__detail { color: var(--term-muted); font-size: var(--fs-sm); }
 
-/* ── Thread cards: their own hover toolbar ───────────────────── */
-.michi-doc-thread-wrap { position: relative; }
-.michi-doc-thread__toolbar { top: -14px; right: 6px; gap: 1px; }
-.michi-doc-thread-wrap:hover > .michi-doc-thread__toolbar,
-.michi-doc-thread-wrap:focus-within > .michi-doc-thread__toolbar { opacity: 1; pointer-events: auto; }
-.michi-doc-thread__toolbar .michi-doc-toolbar__btn svg { color: var(--term-muted); }
-
 /* compare: picking an option comes later */
 /* Pick this is the page's ordinary button (ui-btn) across the card's foot, at a pointer's height. */
 .michi-doc-option__pick { align-self: stretch; min-height: 32px; margin-top: auto; }
@@ -1336,36 +1262,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-check--live:active { border-color: var(--term-accent); }
 .michi-doc-check--live:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
-/* ── Since you left: git facts from the last read ────────────── */
-.michi-doc-since__stale { margin: 0; color: var(--term-muted); font-size: var(--fs-sm); }
-
-/* ── Next, when an agent has it ──────────────────────────────── */
-.michi-doc-next[data-who='agent'] { background: var(--term-alt); }
-
 /* ── Page states ─────────────────────────────────────────────── */
-.michi-doc-generating { display: flex; flex-direction: column; gap: 14px; }
 .michi-doc-skeleton--short { min-height: 0; }
-.michi-doc-generating__line { margin: 0; color: var(--term-muted); font-size: var(--fs-md); }
-.michi-doc-unarranged {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 28px 16px;
-  border: 1px solid var(--term-line);
-  color: var(--term-fg);
-  text-align: center;
-}
-.michi-doc-unarranged p { margin: 0; font-size: var(--fs-xl); }
-.michi-doc-unarranged__glyph { color: var(--term-muted); }
-.michi-doc-stale {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--term-mid);
-  font-size: var(--fs-md);
-}
-.michi-doc-stale__glyph { display: inline-flex; }
 
 /* ── Sandboxed widget, turned off ────────────────────────────── */
 .michi-doc-widget { border: 1px solid var(--term-line); border-radius: var(--ui-radius); overflow: hidden; }
@@ -1400,37 +1298,17 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 }
 .michi-doc-widget__body p { margin: 0; }
 
-/* ── Add background ──────────────────────────────────────────── */
-.michi-doc-background { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
-.michi-doc-background__field {
-  padding: 10px 12px;
-  border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius);
-  background: var(--term-bg);
-}
-.michi-doc-background__field:focus { border-color: var(--term-accent); }
-.michi-doc-background__field:disabled { color: var(--term-muted); }
-.michi-doc-background__error {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: var(--ui-radius);
-  background: var(--term-danger-f);
-  color: var(--term-fg);
-  font-size: var(--fs-sm);
-}
-
 /* Reduced motion, by the OS setting or the app's own switch (MO-14): the block
-   that was located holds a still tint for as long as the flash would have run,
-   and the loading bars rest. The catch-all in index.css already cuts every
+   that was located, or that someone else rewrote, holds a still tint for as long
+   as the flash would have run, and the loading bars rest. The catch-all in index.css already cuts every
    transition here, under both triggers. */
 @media (prefers-reduced-motion: reduce) {
   .michi-doc-block[data-reveal-flash] { animation: none; background: var(--term-accent-f); }
+  .michi-doc-block[data-rewrite-flash] { animation: none; background: var(--term-select-f); }
   .michi-doc-skeleton span { animation: none; }
 }
 :root[data-reduce-motion='on'] .michi-doc-block[data-reveal-flash] { animation: none; background: var(--term-accent-f); }
+:root[data-reduce-motion='on'] .michi-doc-block[data-rewrite-flash] { animation: none; background: var(--term-select-f); }
 :root[data-reduce-motion='on'] .michi-doc-skeleton span { animation: none; }
 
 /* ── Page components a native page adds: a plan in days, picks, conflicts, criteria, charts, pictures, reminders ── */
@@ -1626,6 +1504,7 @@ button.michi-doc-conflict__from:focus-visible { outline: var(--focus-ring); outl
   .michi-doc-block__check,
   .michi-doc-block__add,
   .michi-doc-block__handle,
+  .michi-doc-steps__start,
   .michi-doc-conflict__actions .ui-btn { position: relative; }
   .michi-doc-link-btn::after,
   .michi-doc-toolbar__btn::after,

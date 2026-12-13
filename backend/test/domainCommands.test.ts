@@ -36,7 +36,7 @@ describe('workspace domain commands', () => {
         { type: 'workspace.upsert', payload: { id: 'ws-1', name: 'Workspace', created_at: 1, updated_at: 1, active_tree_id: 'tree-1' } },
         { type: 'tree.upsert', payload: { id: 'tree-1', workspace_id: 'ws-1', root_node_id: 'root', last_active_at: 1, created_at: 1 } },
         { type: 'node.upsert', payload: { id: 'root', workspace_id: 'ws-1', tree_id: 'tree-1', parent_node_id: null, kind: 'chat', title: null, status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: 1 } },
-        { type: 'context.upsert', payload: { id: 'ctx-1', workspace_id: 'ws-1', name: 'guide', file_path: '/guide.md', auto_inject: 0, source: 'user', created_at: 1, updated_at: 1 } },
+        { type: 'context.upsert', payload: { id: 'ctx-1', workspace_id: 'ws-1', name: 'guide', file_path: '/guide.md', source: 'user', created_at: 1, updated_at: 1 } },
       ],
     } as const;
 
@@ -49,6 +49,19 @@ describe('workspace domain commands', () => {
     assert.equal(getNode('root')?.tree_id, 'tree-1');
     assert.equal(listContexts('ws-1').length, 1);
     assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM command_receipts').get() as { count: number }).count, 1);
+  });
+
+  test('a context.upsert from an older window, carrying the retired auto_inject, is applied without it', () => {
+    applyWorkspaceCommands('ws-1', {
+      operationId: 'older-window',
+      commands: [
+        { type: 'workspace.upsert', payload: { id: 'ws-1', name: 'Workspace' } },
+        { type: 'context.upsert', payload: { id: 'ctx-1', workspace_id: 'ws-1', name: 'guide', file_path: '/guide.md', auto_inject: 1, source: 'user', created_at: 1, updated_at: 1 } },
+      ],
+    });
+    const [row] = listContexts('ws-1');
+    assert.equal(row?.name, 'guide');
+    assert.equal('auto_inject' in row!, false);
   });
 
   test('a trashed branch sent without a tree stays in its parent\'s tree', () => {

@@ -21,11 +21,13 @@ import {
   WORKFLOW_SCRIPT_USES,
   type DelegationPolicyV1,
   type WorkflowRoleExecutor,
+  type WorkflowRoleAccess,
   type WorkflowScriptCard,
   type WorkflowScriptMetaV1,
   type WorkflowScriptPhaseV1,
   type WorkflowScriptProblem,
   type WorkflowScriptUse,
+  type WorkflowTemplateShapeV1,
 } from 'michi-shared';
 import { resolveRole, type ResolvedRole } from './roles';
 
@@ -48,7 +50,7 @@ export const WORKFLOW_META_LIMITS = {
 export const BODY_LINE_OFFSET = 1;
 
 /** Whether a runtime can run a role on this executor here; a sentence why not, or null when it can. */
-export type RuntimeCheck = (runtimeId: string, executor: WorkflowRoleExecutor) => string | null;
+export type RuntimeCheck = (runtimeId: string, executor: WorkflowRoleExecutor, access: WorkflowRoleAccess) => string | null;
 
 export interface CompileScriptOptions {
   /** The chat's effective delegation policy: taskClass and profile roles resolve under it. */
@@ -443,7 +445,7 @@ function readRoles(raw: unknown, options: CompileScriptOptions, problems: Proble
       for (const problem of resolved.problems) problems.add(problem.path, problem.message, problem.fix);
       continue;
     }
-    const why = options.runtimeReplaced?.has(name) ? null : options.runtimeCheck(resolved.role.profile.runtimeId, resolved.role.executor);
+    const why = options.runtimeReplaced?.has(name) ? null : options.runtimeCheck(resolved.role.profile.runtimeId, resolved.role.executor, resolved.role.access);
     if (why) {
       problems.add(record(agents[name])?.runtime !== undefined ? `${path}.runtime` : path, why,
         'Pick a runtime list_ready_models shows, or another executor; a role never falls back to another runtime');
@@ -518,27 +520,70 @@ async function compileProblem(body: string): Promise<WorkflowScriptProblem | nul
 }
 
 /**
- * meta.args as the script's literal has them, read without resolving its
- * roles or compiling its body (a role's taskClass or profile needs the
- * chat's policy); null when meta is not a plain literal or its args are
- * not valid.
+ * The script's `export const meta = {...}` literal, read without compiling
+ * the script or resolving its roles (a role's taskClass or profile needs the
+ * chat's policy); null when meta is not one plain literal.
  */
-export function readMetaArgs(source: string): WorkflowScriptMetaV1['args'] | null {
+function readMetaLiteral(source: string): Record<string, unknown> | null {
   const exports = [...source.matchAll(META_EXPORT)];
   if (exports.length !== 1) return null;
   const at = exports[0];
   const reader = new LiteralReader(source, at.index + at[0].length);
-  let raw: unknown;
   try {
     if (source[reader.i] !== '{') return null;
-    raw = reader.value();
+    return record(reader.value());
   } catch (error) {
     if (error instanceof LiteralError) return null;
     throw error;
   }
+}
+
+/** meta.args as the literal has them; null when meta is not a plain literal or its args are not valid. */
+export function readMetaArgs(source: string): WorkflowScriptMetaV1['args'] | null {
+  const meta = readMetaLiteral(source);
+  if (!meta) return null;
   const problems = new Problems();
-  const args = readArgs(record(raw)?.args, problems);
+  const args = readArgs(meta.args, problems);
   return problems.list.length > 0 ? null : args ?? {};
+}
+
+/**
+ * What Settings › Workflows draws (WorkflowTemplateShapeV1): meta's steps
+ * with the roles each names, each role's written runtime and write access,
+ * meta.uses and limits, and the argument names; null when meta is not a
+ * plain literal. The body is never run.
+ */
+export function readMetaShape(source: string): WorkflowTemplateShapeV1 | null {
+  const meta = readMetaLiteral(source);
+  if (!meta) return null;
+  const shape: WorkflowTemplateShapeV1 = {
+    phases: [], roles: {}, uses: [], args: Object.keys(record(meta.args) ?? {}),
+  };
+  for (const entry of Array.isArray(meta.phases) ? meta.phases : []) {
+    const phase = record(entry);
+    if (typeof phase?.title !== 'string') continue;
+    shape.phases.push({
+      title: phase.title,
+      ...(typeof phase.detail === 'string' ? { detail: phase.detail } : {}),
+      agents: Array.isArray(phase.agents) ? phase.agents.filter((name) => typeof name === 'string') : [],
+    });
+  }
+  shape.roles = Object.fromEntries(Object.entries(record(meta.agents) ?? {}).map(([name, entry]) => {
+    const role = record(entry);
+    return [name, {
+      ...(typeof role?.runtime === 'string' ? { runtime: role.runtime } : {}),
+      ...(role?.access === 'write' ? { writes: true } : {}),
+    }];
+  }));
+  if (Array.isArray(meta.uses)) {
+    shape.uses = meta.uses.filter((use): use is WorkflowScriptUse => WORKFLOW_SCRIPT_USES.includes(use));
+  }
+  const limits = record(meta.limits);
+  for (const key of LIMIT_KEYS) {
+    const value = limits?.[key];
+    if (typeof value === 'number') (shape.limits ??= {})[key] = value;
+  }
+  return shape;
 }
 
 const WORKFLOW_IDENTIFIER = /(?<![\w$])workflow(?![\w$])/g;

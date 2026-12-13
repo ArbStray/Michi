@@ -5,6 +5,7 @@
  */
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,7 +42,41 @@ test("keeps only the Crew adapter's MICHI_* and drops the backend's own, PORT an
     'MICHIGAN', 'MICHI_CREW_AGENT', 'MICHI_CREW_APP', 'MICHI_CREW_MCP_DIR', 'MICHI_CREW_MEMORY_MODE',
     'OPENAI_API_KEY', 'PATH', 'VITE_MICHI_FEATURE',
   ]);
-  assert.equal(agentSpawnEnv(base).PATH, '/usr/bin');
+  assert.equal(agentSpawnEnv(base, { exists: () => false }).PATH, '/usr/bin');
+});
+
+test("a tool in a user install folder the backend's PATH lacks starts by its bare name", { skip: process.platform === 'win32' }, (t) => {
+  // A non-login SSH shell can omit ~/.toolbox/bin from the remote backend's PATH.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-agent-spawn-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const toolbox = path.join(home, '.toolbox', 'bin');
+  fs.mkdirSync(toolbox, { recursive: true });
+  fs.writeFileSync(path.join(toolbox, 'fixture-helper'), '#!/bin/sh\necho started\n', { mode: 0o755 });
+  const run = spawnSync('fixture-helper', [], { env: agentSpawnEnv({ PATH: '/usr/bin:/bin' }, { home }), encoding: 'utf8' });
+  assert.equal(run.error?.message, undefined);
+  assert.equal(run.stdout, 'started\n');
+});
+
+test('PATH gains only the install folders that exist and it lacks, after its own entries', (t) => {
+  const home = path.join(path.sep, 'home', 'u');
+  const local = path.join(home, '.local', 'bin');
+  const toolbox = path.join(home, '.toolbox', 'bin');
+  const having = (...present: string[]) => ({ home, platform: 'linux' as const, exists: (dir: string) => present.includes(dir) });
+  const PATH = [local, '/usr/bin'].join(':');
+  assert.equal(agentSpawnEnv({ PATH }, having(local, toolbox, '/usr/local/bin')).PATH, [local, '/usr/bin', toolbox, '/usr/local/bin'].join(':'));
+  assert.equal(agentSpawnEnv({ PATH }, having(local)).PATH, PATH, 'nothing to add');
+  assert.deepEqual(agentSpawnEnv({ HOME: home }, having(toolbox)), { HOME: home }, 'no PATH to extend');
+  // Windows: `;` between entries, and the variable keeps its own spelling.
+  const windowsToolbox = path.join('C:\\local', 'Toolbox', 'bin');
+  assert.deepEqual(
+    agentSpawnEnv({ Path: 'C:\\Windows', LOCALAPPDATA: 'C:\\local' }, { home, platform: 'win32', exists: (dir) => dir === windowsToolbox }),
+    { Path: `C:\\Windows;${windowsToolbox}`, LOCALAPPDATA: 'C:\\local' },
+  );
+  // Cloud mode: the server's home holds no user's tools.
+  const cloud = process.env.MICHI_CLOUD;
+  t.after(() => { if (cloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = cloud; });
+  process.env.MICHI_CLOUD = '1';
+  assert.equal(agentSpawnEnv({ PATH }, having(local, toolbox)).PATH, PATH);
 });
 
 test('only a production NODE_ENV is dropped', () => {

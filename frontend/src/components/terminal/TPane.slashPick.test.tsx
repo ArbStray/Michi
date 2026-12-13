@@ -35,7 +35,7 @@ vi.mock('../../state/chatStore', async () => {
     sendMessage: sendMessageFn, retryLastTurn: () => {}, cancelStream: () => {},
     createChildChat: () => Promise.resolve(), fanoutBranches: fanoutBranchesFn,
     setFocusedNodeId: () => {}, switchAgent: () => Promise.resolve(),
-    resolvePermission: () => {}, denyPermission: () => {},
+    resolvePermission: () => {},
     addPendingComment: () => {}, removePendingComment: () => {}, clearPendingComments: () => {},
     queueMessage: queueMessageFn, steerMessage: () => Promise.resolve(true), dequeueMessage: () => {},
     setComposerDraft: () => {}, deleteContext: () => {},
@@ -121,7 +121,8 @@ describe('TPane / menu picks', () => {
       expect.objectContaining({ displayText: '/explore the repo', slash: skillPick('explore') }));
 
     await pickAndSubmit('/explore auth; billing', false);
-    expect(fanoutBranchesFn).toHaveBeenCalledWith('n1', ['auth', 'billing'], expect.anything());
+    // The pane's composer binding goes to every child (F-1), here the default runtime.
+    expect(fanoutBranchesFn).toHaveBeenCalledWith('n1', ['auth', 'billing'], expect.anything(), expect.objectContaining({ runtimeId: 'kiro' }));
     expect(sendMessageFn).toHaveBeenCalledTimes(1);
   });
 

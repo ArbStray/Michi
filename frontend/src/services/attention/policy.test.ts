@@ -179,6 +179,7 @@ describe('one notification per target', () => {
   });
 
   it('replaces a shown toast: the same kind refreshes quietly, a new kind alerts again', () => {
+    hasFocus.mockReturnValue(false);
     presentAttention(intent({ body: 'Which database?' }));
     vi.advanceTimersByTime(1000);
     expect(playAttentionSound).toHaveBeenCalledTimes(1);
@@ -372,6 +373,32 @@ describe('OS notifications', () => {
 });
 
 describe('sounds and the toast card', () => {
+  it('keeps a foreground finished toast silent', () => {
+    presentAttention(intent({ kind: 'finished', title: 'Done', isTargetVisible: () => false }));
+    vi.advanceTimersByTime(1000);
+    expect(presentations().map((item) => item.title)).toEqual(['Done']);
+    expect(playAttentionSound).not.toHaveBeenCalled();
+    expect(electron.showNotification).not.toHaveBeenCalled();
+  });
+
+  it.each(['needs_input', 'failed'] as const)('still sounds for foreground %s', (kind) => {
+    presentAttention(intent({ kind, isTargetVisible: () => false }));
+    vi.advanceTimersByTime(1000);
+    expect(presentations()).toHaveLength(1);
+    expect(playAttentionSound).toHaveBeenCalledWith(kind);
+    expect(electron.showNotification).not.toHaveBeenCalled();
+  });
+
+  it.each(['unfocused', 'hidden'] as const)('still sounds and notifies for a finished turn while %s', (away) => {
+    if (away === 'unfocused') hasFocus.mockReturnValue(false);
+    else visibility.mockReturnValue('hidden');
+    presentAttention(intent({ kind: 'finished', title: 'Done' }));
+    vi.advanceTimersByTime(1000);
+    expect(presentations().map((item) => item.title)).toEqual(['Done']);
+    expect(playAttentionSound).toHaveBeenCalledWith('finished');
+    expect(electron.showNotification).toHaveBeenCalledWith('Done', 'Which database?', { key: 'node:n1', silent: true });
+  });
+
   it('chimes per kind only when shown, at most once per burst, and not when turned off', () => {
     presentAttention(intent({ key: 'node:a' }));
     presentAttention(intent({ key: 'node:b', kind: 'finished' }));
@@ -379,6 +406,7 @@ describe('sounds and the toast card', () => {
     vi.advanceTimersByTime(1000);
     expect(vi.mocked(playAttentionSound).mock.calls).toEqual([['needs_input']]);
 
+    hasFocus.mockReturnValue(false);
     vi.advanceTimersByTime(1000);
     presentAttention(intent({ key: 'node:c', kind: 'finished' }));
     vi.advanceTimersByTime(1000);

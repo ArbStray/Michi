@@ -102,6 +102,7 @@ button.remote-machine__count:focus-visible { outline: var(--focus-ring); outline
 }
 
 .remote-machine__dot {
+  transition: background-color var(--t-soft) var(--t-ease);
   width: 6px;
   height: 6px;
   border-radius: var(--ui-radius-pill);
@@ -329,3 +330,10 @@ button.remote-machine__more:focus-visible { outline: var(--focus-ring); outline-
 .remote-connection-panel > .remote-connect > .remote-connect__entry { grid-column: 1; grid-row: 3; }
 .remote-connection-panel > .remote-connect + button { grid-column: 2; grid-row: 3; align-self: center; }
 .remote-connection-form .settings-form-footer { margin-inline: 0; }
+
+html[data-reduce-motion='on'] .remote-machine__dot { transition: none; }
+@media (prefers-reduced-motion: reduce) { .remote-machine__dot { transition: none; } }
+.remote-folder-picker__status { min-height: 1lh; }
+.remote-folder-picker__entries { transition: opacity var(--t-soft) var(--t-ease); }
+.remote-folder-picker__entries[data-pending] { opacity: .55; }
+.remote-folder-picker[aria-busy='true'] .ui-btn:disabled { opacity: 1; }

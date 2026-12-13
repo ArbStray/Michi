@@ -303,16 +303,3 @@ export function applyClaudeWorkflowOutput(run: WorkflowRunDtoV1, output: unknown
     : undefined;
   return { ...(graph && graph.nodes.length > 0 ? withGraph(run, graph) : run), ...(result ? { result } : {}), log };
 }
-
-/**
- * A CLI `control_response` (reply to a control_request Michi wrote):
- * `{ type: 'control_response', response: { subtype: 'success' | 'error', request_id, error? } }`.
- */
-export function claudeControlResponse(env: Envelope): { requestId: string; ok: boolean; error?: string } | null {
-  if (env['type'] !== 'control_response') return null;
-  const response = rec(env['response']);
-  const requestId = str(response?.['request_id']);
-  if (!requestId) return null;
-  const ok = response?.['subtype'] !== 'error';
-  return { requestId, ok, ...(ok ? {} : { error: str(response?.['error']) ?? 'Claude rejected the request' }) };
-}

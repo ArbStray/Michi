@@ -98,9 +98,10 @@ async function ensure(extra: Record<string, unknown> = {}) {
 }
 
 test('native fork skips textual ancestor replay but retains explicitly attached context', async () => {
+  // An older window's `extraContexts` (Artifacts by @name) is ignored: mentions go as @page references.
   await ensure({ mergeContexts: ['explicit context'], extraContexts: [{ name: 'reference', filePath: 'notes.md' }] });
   assert.deepEqual(forks[0].mergeContexts, ['explicit context']);
-  assert.equal(forks[0].extraContexts?.[0].filePath, 'notes.md');
+  assert.equal(forks[0].extraContexts, undefined);
 });
 
 for (const scenario of ['other-runtime', 'active-parent', 'no-native-id', 'existing-child', 'custom-agent', 'other-workspace', 'other-owner']) {
@@ -315,7 +316,7 @@ async function piHost(t: import('node:test').TestContext) {
     });
     return stream;
   } });
-  const pi = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  const pi = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
   registerRuntime(pi);
   updateAgentConfig({ runtime: 'pi', provider: 'openai', modelByRuntime: { pi: 'gpt-4.1-mini' } });
   t.after(async () => {

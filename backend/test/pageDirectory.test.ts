@@ -17,7 +17,6 @@ import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveContext, saveWorkspace, type ContextRow } from '../src/services/dbRepository';
 import { createPage, deletePage } from '../src/services/pages/repository';
-import { unifiedPagesFeature } from '../src/services/pages/savedPages';
 import { setupPagesRoutes } from '../src/routes/pages';
 import { setupPersistenceRoutes } from '../src/routes/persistence';
 
@@ -33,7 +32,6 @@ beforeEach(async () => {
   initDb();
   saveWorkspace({ id: 'ws-a', name: 'A', created_at: 1, updated_at: 1 });
   saveWorkspace({ id: 'ws-b', name: 'B', created_at: 1, updated_at: 1 });
-  unifiedPagesFeature.apply({ enableUnifiedPages: true });
   const app = express();
   app.use(express.json());
   app.use('/api', setupPagesRoutes());
@@ -46,13 +44,12 @@ beforeEach(async () => {
 afterEach(async () => {
   if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
   server = undefined;
-  unifiedPagesFeature.apply(null);
   closeDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 function artifact(id: string, overrides: Partial<ContextRow>): ContextRow {
-  return { id, workspace_id: 'ws-a', name: id, file_path: '', size: 1, auto_inject: 0, source: 'user', created_at: 1, updated_at: 1, ...overrides };
+  return { id, workspace_id: 'ws-a', name: id, file_path: '', size: 1, source: 'user', created_at: 1, updated_at: 1, ...overrides };
 }
 
 async function directory(query = '', workspaceId = 'ws-a'): Promise<{ status: number; body: PageDirectoryResult }> {
@@ -124,9 +121,8 @@ test('another owner\'s workspace is not found; the tree list still leaves saved 
   assert.deepEqual(tree.items, []);
 });
 
-test('the capability says unifiedPages v1 only while the switch is on', async () => {
-  const capabilities = async () => await (await fetch(`${baseUrl}/persistence/capabilities`)).json() as Record<string, unknown>;
-  assert.equal((await capabilities()).unifiedPages, 'v1');
-  unifiedPagesFeature.apply({ enableUnifiedPages: false });
-  assert.equal('unifiedPages' in await capabilities(), false);
+test('the capability says unifiedPages v1 and pageNoteAnchors v1', async () => {
+  const capabilities = await (await fetch(`${baseUrl}/persistence/capabilities`)).json() as Record<string, unknown>;
+  assert.equal(capabilities.unifiedPages, 'v1');
+  assert.equal(capabilities.pageNoteAnchors, 'v1');
 });

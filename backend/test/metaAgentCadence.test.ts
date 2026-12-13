@@ -311,5 +311,9 @@ describe('rereading only changed homes', () => {
     assert.match(failed, /^- Workspace ws-a \(ws-a\) \(changed\): first-time generation failed: Quota exhausted$/m);
     assert.match(homeSummaryPrompt({ runId: 'run-1', spacesHomePageId, ownerUserId: OWNER, workspaces: two.workspaces }),
       /^1\. Read every workspace home with maintenance_read_workspace_home/m);
+    // The status is one short sentence; each workspace's detail is its tile, which opens its home.
+    assert.match(prompt, /a callout .* one sentence \(at most 25 words, or 40 characters in Chinese or Japanese\)/);
+    assert.match(prompt, /a topic-map block titled "Workspaces", one tile per workspace.*pageId = its homePageId/);
+    assert.match(prompt, /replace the markdown block headed "#### Workspaces": delete that block/);
   });
 });

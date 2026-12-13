@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewDraftRecord } from 'michi-shared';
@@ -85,6 +84,23 @@ describe('ContextTray row', () => {
     afterMount.current = true;
     rerender({ comments: [comment('c1', 'old', 'old note', 1), comment('c2', 'new', 'new note', now)], quotedText: 'picked later', afterMount });
     expect(fresh()).toEqual(['c2', 'quote']);
+  });
+
+  it('plays a fresh chip entrance only once across a phone rest and reopen', () => {
+    const animate = vi.fn();
+    const original = Element.prototype.animate;
+    Element.prototype.animate = animate;
+    try {
+      const { rerender } = mount({ afterMount: { current: true } });
+      const update = { comments: [comment('fresh', 'picked', 'note', Date.now())] };
+      rerender(update);
+      const chip = tray().querySelector('.t-ctx-chip')!;
+      const composer = chip.closest('.terminal-composer')!;
+      composer.setAttribute('data-collapsed', '');
+      composer.removeAttribute('data-collapsed');
+      rerender(update);
+      expect(animate.mock.contexts.filter(el => el === chip)).toHaveLength(1);
+    } finally { Element.prototype.animate = original; }
   });
 
   it('marks the ends that have chips scrolled past them', () => {
@@ -181,8 +197,10 @@ describe('ContextTray card', () => {
     const { props } = mount({ quotedText: 'a warm cache' });
     fireEvent.click(screen.getByRole('button', { name: 'Quote: a warm cache' }));
     expect(within(card()).queryByRole('textbox')).toBeNull();
+    fireEvent.pointerDown(within(card()).getByText('the first passage'));
     fireEvent.click(within(card()).getByText('the first passage'));
     const first = within(card()).getByRole('textbox', { name: 'Edit comment' });
+    expect(card().querySelector('.comment-editor-layer[inert] .t-ctx-row-edit')).toBeTruthy();
     fireEvent.change(first, { target: { value: 'first revised' } });
     fireEvent.click(within(card()).getByText('the second passage'));
     expect(props.onEditComment).toHaveBeenCalledExactlyOnceWith('c1', 'first revised');

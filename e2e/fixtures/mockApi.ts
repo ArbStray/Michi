@@ -16,6 +16,7 @@ import {
   type AgentRunDtoV1,
   type AgentRunEventV1,
   type ChatStreamEvent,
+  type DictationEvent,
   type RunningWorkFrameV1,
   type RunSummaryV1,
 } from 'michi-shared';
@@ -35,8 +36,9 @@ import {
 
 export type SseEvent = ChatStreamEvent;
 
-export function sseBody(events: SseEvent[]): string {
-  return events.map(encodeChatStreamEvent).join('');
+export function sseBody(events: Array<SseEvent | { event: 'dictation'; data: DictationEvent }>): string {
+  return events.map(frame => frame.event === 'dictation'
+    ? `event: dictation\ndata: ${JSON.stringify(frame.data)}\n\n` : encodeChatStreamEvent(frame)).join('');
 }
 
 /** One running_work frame of the background feed (shared/src/runningWork.ts), epoch `e2e`. */
@@ -299,7 +301,6 @@ export function createCustomAgentsMockController() {
   // The chat the Runs were spawned from, as the backend names it: the one whose session the page opened.
   let parentNodeId = 'mock-parent-node';
   const continuedRunIds: string[] = [];
-  const savedRunIds: string[] = [];
 
   const effective = () => ({
     version: 1 as const,
@@ -390,7 +391,6 @@ export function createCustomAgentsMockController() {
   return {
     ensureSessionBodies,
     continuedRunIds,
-    savedRunIds,
     denyWrite() { restriction = { tool: 'Write', reason: 'The file is outside this Run’s worktree.' }; },
     complete() { finished = true; },
     async handle(route: Route): Promise<boolean> {
@@ -449,33 +449,12 @@ export function createCustomAgentsMockController() {
           imported: { task: true, result: true, transcript: false } }, 201);
         return true;
       }
-      const save = apiPath.match(/^\/agent-runs\/(run-ephemeral)\/save-as-agent$/);
-      if (method === 'POST' && save) {
-        savedRunIds.push(save[1]);
-        const saved: AgentDefinitionDtoV1 = { ...definition, id: 'agent-from-run', name: 'Saved Ephemeral Agent',
-          status: AgentDefinitionStatus.Draft, revision: 1, createdAt: 9, updatedAt: 9 };
-        await json(route, { version: 1, runId: save[1], definition: saved }, 201); return true;
-      }
       return false;
     },
   };
 }
 
-let chatIdCounter = 0;
-let nodeIdCounter = 0;
-function nextChatId() {
-  chatIdCounter += 1;
-  return `mock-chat-${chatIdCounter}`;
-}
-
-function nextNodeId() {
-  nodeIdCounter += 1;
-  return `n-mock-${nodeIdCounter}`;
-}
-
 export async function installMockApi(page: Page, overrides: MockOverrides = {}) {
-  chatIdCounter = 0;
-  nodeIdCounter = 0;
   const spacesHome = createSpacesHomeMock();
   const memory = createMemoryMock();
   const companion = createCompanionMock();
@@ -620,33 +599,7 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
       }
     }
 
-    // chat create
-    if (method === 'POST' && path === '/chats') {
-      return json({ chatId: nextChatId(), currentModeId: null });
-    }
-    if (method === 'POST' && path === '/node-ids/allocate') {
-      let count = 1;
-      try {
-        const body = route.request().postDataJSON() as { count?: unknown };
-        if (typeof body.count === 'number') count = body.count;
-      } catch {
-        count = 1;
-      }
-      return json({ nodeIds: Array.from({ length: count }, () => nextNodeId()) });
-    }
-    if (method === 'POST' && /^\/chats\/[^/]+\/load$/.test(path)) {
-      return json({ currentModeId: null });
-    }
     if (method === 'POST' && /^\/chats\/[^/]+\/cancel$/.test(path)) {
-      return json({ ok: true });
-    }
-    if (method === 'POST' && /^\/chats\/[^/]+\/claim$/.test(path)) {
-      return json({ owner: true });
-    }
-    if (method === 'POST' && /^\/chats\/[^/]+\/heartbeat$/.test(path)) {
-      return json({ ok: true });
-    }
-    if (method === 'POST' && /^\/chats\/[^/]+\/release$/.test(path)) {
       return json({ ok: true });
     }
     if (method === 'POST' && /^\/chats\/[^/]+\/set-(mode|model)$/.test(path)) {
@@ -708,9 +661,6 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
     if (method === 'GET' && (path === '/workspaces' || path === '/workspaces/all')) {
       return json({ workspaces: overrides.workspaces ?? [] });
     }
-    if (method === 'POST' && /^\/workspaces\/[^/]+\/sync$/.test(path)) {
-      return json({ ok: true });
-    }
     if (method === 'DELETE' && /^\/workspaces\/[^/]+$/.test(path)) {
       return json({ ok: true });
     }
@@ -759,7 +709,6 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
       });
     }
     if (path === '/modes') return json({ availableModes: [] });
-    if (path === '/models') return json({ models: [], default_model: null });
     if (path === '/agent/models') return json({ models: [] });
     if (path === '/version') {
       return json({
@@ -771,7 +720,9 @@ export async function installMockApi(page: Page, overrides: MockOverrides = {}) 
       });
     }
     if (method === 'POST' && path === '/warm') return json({ ok: true });
-    if (method === 'POST' && path === '/migrate') return json({ migrated: false });
+    // Profile › time: beats accepted, nothing counted yet.
+    if (method === 'POST' && path === '/profile/time/beat') return route.fulfill({ status: 204 });
+    if (method === 'GET' && path === '/profile/time') return json({ from: 0, to: 0, totalMs: 0, items: [], spans: [] });
 
     // Spaces Home, Meta agent, Home cards and Scheduled jobs: empty, well-formed answers.
     if (await spacesHome.handle(route)) return;
@@ -811,7 +762,7 @@ export async function openNewWorkspaceDialog(page: Page) {
 
 /** Picks a machine from New workspace's machine menu, e.g. 'Connect SSH…'. */
 export async function chooseMachine(page: Page, dialog: Locator, label: string) {
-  await dialog.getByRole('button', { name: /^machine / }).click();
+  await dialog.getByRole('button', { name: /^Machine / }).click();
   await page.getByRole('menu', { name: 'Machine' }).getByText(label, { exact: true }).click();
 }
 
@@ -823,7 +774,7 @@ export async function bootWithWorkspace(page: Page, name = 'E2E Workspace') {
   await page.goto('/');
   const dialog = await openNewWorkspaceDialog(page);
   await dialog.getByRole('textbox').first().fill(name);
-  await dialog.getByRole('button', { name: /^create$/i }).click();
+  await dialog.getByRole('button', { name: 'Create workspace' }).click();
 
   // Wait for the TipTap-backed MentionEditor used by the Home composer.
   await composerEditor(page).first().waitFor({ state: 'visible', timeout: 10_000 });

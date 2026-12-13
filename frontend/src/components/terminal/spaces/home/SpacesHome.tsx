@@ -24,16 +24,12 @@ import { formatMichiAgo } from '../../content/michiFormat';
 import { useHomeNavigation } from './useHomeNavigation';
 import { LayoutRulesMenuButton } from '../layoutRules/LayoutRulesMenu';
 import './home.css';
+import { usePageArrival } from '../usePageArrival';
+import { useFadeOnShow } from '../../useFadeOnShow';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../../config/backendConnections';
 
 export interface SpacesHomeViewProps {
-  /** The backend connection whose Spaces Home this is. */
-  backendConnectionId?: string;
   now?: Date;
-  /** Overrides what the status line says about the Meta agent's ordinary state. */
-  meta?: Partial<MetaAgentHomeStatus>;
-  /** Replaces Update's own round (one Meta agent run per workspace with new conversations). */
-  onUpdate?: () => void;
 }
 
 /**
@@ -75,7 +71,8 @@ function useWorkspaceRowLinks(ref: React.RefObject<HTMLElement | null>, workspac
  * `home-section` block, where Waiting stood, is one line that opens it.
  */
 
-function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now, meta, onUpdate }: SpacesHomeViewProps) {
+function SpacesHomeView({ now }: SpacesHomeViewProps) {
+  const backendConnectionId = LOCAL_BACKEND_CONNECTION_ID;
   const clock = useMinuteClock(true);
   const home = useSpacesHome(backendConnectionId);
   const workspaces = useSpacesHomeWorkspaces(backendConnectionId);
@@ -94,6 +91,8 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
     workspaceHomes: firstRun.data?.workspaces ?? workspaces.data,
   });
   const page = doc.page;
+  const pending = home.status === 'loading' && !page;
+  const arriving = usePageArrival(pending, backendConnectionId) && !!page;
   const nav = useHomeNavigation(backendConnectionId, page?.id ?? null);
   const rootRef = React.useRef<HTMLElement>(null);
   const homes = firstRun.data?.workspaces ?? workspaces.data ?? [];
@@ -112,11 +111,17 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
     runtimeLabel: runtimeId ? metaAgentRuntimeLabel(runtimeId) : null,
     followsGlobal: info?.resolved.followsGlobal,
     lastWrite: latestAgentWrite(activity.data),
-    ...meta,
   };
   const mode = LINE_MODE[agentState.kind];
   // Only while paused, failing or on its first run (Q8).
   const showAgentStatus = mode !== 'normal' || update.phase === 'failed' || !!overview?.cursors?.some(cursor => cursor.problem);
+
+  const staleFade = useFadeOnShow(home.stale);
+  const errorFade = useFadeOnShow(home.status === 'error' && !page);
+  const statusFade = useFadeOnShow(showAgentStatus && (offline || failures.length === 0));
+  const skeleton = <div className="michi-doc-skeleton michi-doc-skeleton--short" aria-hidden="true">
+    <span style={{ width: '46%', height: 24 }} /><span style={{ width: '62%' }} /><span style={{ height: 64 }} />
+  </div>;
 
   const update_ = () => {
     home.refresh();
@@ -124,8 +129,7 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
     activity.refresh();
     cards.refresh();
     doc.pageState.refresh();
-    if (onUpdate) onUpdate();
-    else void runMetaAgentUpdate(backendConnectionId);
+    void runMetaAgentUpdate(backendConnectionId);
   };
 
   const retryGuard = async () => {
@@ -139,12 +143,12 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
   const homeScope: SpaceConversationScope = { backendConnectionId, pageId: page?.id ?? null, workspaceId: null, workspaceName: null, pageTitle: 'Home' };
 
   return (
-    <main ref={rootRef} className="area-settings michi-doc space-doc spaces-home term-scrollbar" aria-labelledby="spaces-home-title" onClick={onBlocksClick}>
+    <main data-arriving={arriving || undefined} ref={rootRef} className="area-settings michi-doc space-doc spaces-home spaces-landing term-scrollbar" aria-labelledby="spaces-home-title" onClick={onBlocksClick}>
       <div className="area-settings__doc spaces-home__doc">
         <NewChatSheetSlot scope={homeScope} />
         <header className="spaces-home__head">
-          <div className="spaces-home__title-row">
-            <h1 id="spaces-home-title" className="spaces-home__title">Home</h1>
+          <div className="spaces-home__title-row" data-still="">
+            <h1 id="spaces-home-title" className="spaces-home__title">Pages</h1>
             <span className="spaces-home__date">{homeDateLabel(now ?? new Date(clock))}</span>
             <span className="spaces-home-spacer" />
             <Button size="sm" className="spaces-home__update" onClick={update_} disabled={offline || update.phase === 'running'} aria-busy={update.phase === 'running' || undefined}>
@@ -158,7 +162,7 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
         </header>
         {failures.length > 0 && !offline
           ? <MetaAgentGuardAlert failures={failures} onRetry={retryGuard} onChangeRuntime={requestMetaAgentSettings} />
-          : showAgentStatus && <MetaAgentStatusLine
+          : showAgentStatus && <div data-upkeep="" data-fade-in={statusFade}><MetaAgentStatusLine
             status={status}
             showLastWrite={false}
             workspaces={workspaces.data}
@@ -182,17 +186,26 @@ function SpacesHomeView({ backendConnectionId = LOCAL_BACKEND_CONNECTION_ID, now
             onRetry={() => retryStoppedMetaAgent(backendConnectionId)}
             onOpenWorkspace={openWorkspace}
             onRetryWorkspace={(workspaceId) => { void retrySpacesFirstRunNow(backendConnectionId, workspaceId); }}
-          />}
-        {home.status === 'error' && !page && <p className="spaces-home-muted" role="alert">
+          /></div>}
+        {home.status === 'error' && !page && <p data-fade-in={errorFade} className="spaces-home-muted" role="alert">
           {home.error || 'The summary in Pages could not be loaded.'} <button type="button" className="spaces-home-link" onClick={home.refresh}>Retry</button>
         </p>}
-        {home.stale && <p className="spaces-home-muted" role="status">Showing the last saved Home. Reconnect before editing.</p>}
+        {home.stale && <p data-fade-in={staleFade} className="spaces-home-muted" role="status">Showing the last saved Home. Reconnect before editing.</p>}
 
-        {empty ? <HomePlaceholder /> : doc.renderBlocks(segments.lead, 'lead')}
+        <div className="spaces-home-arrival" data-arriving={arriving || undefined}>
+          {(pending || arriving) && <div className={arriving ? 'spaces-arrival-ghost' : undefined} aria-hidden={arriving || undefined} inert={arriving || undefined}>
+            {skeleton}
+            {pending && <p className="sr-only" role="status">Loading Pages…</p>}
+          </div>}
+          {doc.renderBlocks(segments.lead, 'lead')}
+          {empty && <HomePlaceholder />}
+        </div>
         <SpaceProgressCardList scope={homeScope} cards={cards.data ?? []} everyPage onChanged={cards.refresh} />
-        {empty ? <HomePlaceholder title="This week’s focus" /> : doc.renderBlocks(segments.middle, 'middle')}
-        <SpaceActivityList items={activity.data} clock={clock} onOpen={nav.openActivity} />
-        {empty ? <HomePlaceholder title="Workspaces" /> : doc.renderBlocks(segments.beforeThreads, 'before-threads')}
+        {doc.renderBlocks(segments.middle, 'middle')}
+        {empty && <HomePlaceholder title="This week’s focus" />}
+        <SpaceActivityList key={backendConnectionId} items={activity.data} clock={clock} onOpen={nav.openActivity} />
+        {doc.renderBlocks(segments.beforeThreads, 'before-threads')}
+        {empty && <HomePlaceholder title="Workspaces" />}
         {empty && <HomePlaceholder title="Cross-workspace decisions" />}
         {doc.renderBlocks(segments.rest, 'rest')}
       </div>

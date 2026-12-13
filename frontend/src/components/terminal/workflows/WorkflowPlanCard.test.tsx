@@ -96,10 +96,28 @@ describe('WorkflowPlanCard', () => {
     expect(controls.cancel).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the queued Start on a revised plan and still lets the user cancel', () => {
+    const controls = commands();
+    render(<WorkflowPlanCard run={run(plan({ planRevision: 2, startRequested: true, needsStart: 'Needs your Start' }))} identity={IDENTITY} commands={controls} />);
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+    expect(screen.getByText('Starts when Michi finishes')).toBeTruthy();
+    expect(screen.queryByText('Needs your Start')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(controls.cancel).toHaveBeenCalledTimes(1);
+  });
+
   it('shows Starting… while it starts, with both buttons held', () => {
-    render(<WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={commands()} pending="start" />);
+    const controls = commands();
+    const card = (pending?: 'start') => <WorkflowPlanCard run={run(plan())} identity={IDENTITY} commands={controls} pending={pending} />;
+    const { rerender } = render(card());
+    screen.getByRole('button', { name: 'Start' }).focus();
+    rerender(card('start'));
     const start = screen.getByRole('button', { name: 'Starting…' }) as HTMLButtonElement;
-    expect(start.disabled).toBe(true);
+    expect(start.getAttribute('aria-disabled')).toBe('true');
+    expect(start.querySelector('.ui-busy-label [aria-hidden="true"]')?.textContent).toBe('Start');
+    expect(document.activeElement).toBe(start);
+    fireEvent.click(start);
+    expect(controls.start).not.toHaveBeenCalled();
     expect(start.getAttribute('aria-busy')).toBe('true');
     expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
   });

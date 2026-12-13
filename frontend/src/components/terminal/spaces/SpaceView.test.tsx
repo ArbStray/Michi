@@ -1,10 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageBlock } from 'michi-shared';
 import { PAGE_HELPER_DRAFT_EVENT, type PageHelperDraftRequest } from '../../../state/pages/pageHelperDraft';
 
-const mocks = vi.hoisted(() => ({ edit: vi.fn(), readComponent: vi.fn(), layoutRules: vi.fn(), openTasks: vi.fn(), slotInsert: vi.fn(), loading: false }));
+const mocks = vi.hoisted(() => ({ edit: vi.fn(), readComponent: vi.fn(), layoutRules: vi.fn(), openTasks: vi.fn(), slotInsert: vi.fn(), listDatabases: vi.fn(), createDatabase: vi.fn(), loading: false }));
 
 vi.mock('../../../state/chatStore', () => ({
   useChatActions: () => ({ openPagePane: vi.fn(), revealBackendNode: vi.fn() }),
@@ -20,7 +20,7 @@ vi.mock('../../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [
 vi.mock('../../../state/pages/revealSource', () => ({ revealPageSource: vi.fn() }));
 vi.mock('../../../state/pages/pageEvents', () => ({ notifyPageChanged: vi.fn(), subscribePageChanges: vi.fn(() => () => {}) }));
 vi.mock('../../../services/api/pages', () => ({
-  createWorkspaceDatabase: vi.fn(), listWorkspaceDatabases: vi.fn(), createPage: vi.fn(), deletePage: vi.fn(), fetchPage: vi.fn(), patchPage: vi.fn(),
+  createWorkspaceDatabase: mocks.createDatabase, listWorkspaceDatabases: mocks.listDatabases, createPage: vi.fn(), deletePage: vi.fn(), fetchPage: vi.fn(), patchPage: vi.fn(),
 }));
 vi.mock('../../../services/api/pageComponents', () => ({ readPageComponent: mocks.readComponent }));
 vi.mock('../../../services/api/taskDatabase', () => ({ openTaskDatabase: mocks.openTasks, fetchTaskDatabaseId: vi.fn() }));
@@ -33,6 +33,14 @@ vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
 vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
 
 import SpaceView from './SpaceView';
+
+/** Answers the two dialogs a component's insert asks in: its properties, then its height. */
+async function answerComponentDialogs(props = '{"title":"demo"}', height = '320') {
+  fireEvent.change(await screen.findByRole('textbox', { name: /^JSON object/ }), { target: { value: props } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: /^Height in pixels/ }), { target: { value: height } });
+  fireEvent.click(screen.getByRole('button', { name: 'Insert component' }));
+}
 
 describe('SpaceView components', () => {
   let drafts: PageHelperDraftRequest[] = [];
@@ -50,7 +58,10 @@ describe('SpaceView components', () => {
     mocks.slotInsert.mockReset();
     mocks.layoutRules.mockReset().mockResolvedValue([{ id: 'rule-1', text: 'Progress: at most 3 items', createdBy: 'agent', createdAt: 1, sourceMessage: null }]);
     mocks.readComponent.mockReset().mockResolvedValue({ component: { id: 'component-1', enabled: true }, version: { version: 3, propsSchema: { type: 'object', required: ['title'], properties: { title: { type: 'string', minLength: 3, maxLength: 8 } } } } });
-    vi.spyOn(window, 'prompt').mockReturnValueOnce('{"title":"demo"}').mockReturnValueOnce('320');
+    mocks.listDatabases.mockReset().mockResolvedValue([]);
+    mocks.createDatabase.mockReset().mockResolvedValue({ database: { id: 'db-new' } });
+    // The desktop app has no window.prompt: nothing here may ask through it.
+    vi.spyOn(window, 'prompt').mockReset().mockReturnValue(null);
   });
 
   it('opens the workspace component library and inserts the chosen enabled version as a bounded native block', async () => {
@@ -63,6 +74,7 @@ describe('SpaceView components', () => {
     expect(screen.getByTestId('custom-block').textContent).toBe('component-1');
     fireEvent.click(screen.getByRole('button', { name: 'Insert enabled component v3' }));
     await waitFor(() => expect(mocks.readComponent).toHaveBeenCalledWith('component-1', 'workspace-1', 'backend-1', 3));
+    await answerComponentDialogs();
     await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith([{
       op: 'insert', after: 'md-1', block: { type: 'component', componentId: 'component-1', pinnedVersion: 3, props: { title: 'demo' }, height: 320 },
     }]));
@@ -113,14 +125,87 @@ describe('SpaceView components', () => {
     expect(screen.getByRole('dialog', { name: 'Layout preferences' }).textContent).toContain('Progress: at most 3 items');
   });
 
-  it('offers Add component from the native page insertion menu and keeps the top insertion anchor', async () => {
+  it('offers Component from the native page insertion menu and keeps the top insertion anchor', async () => {
     render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add component' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Component' }));
     expect(screen.getByLabelText('Mock component library')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Insert enabled component v3' }));
+    await answerComponentDialogs();
     await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith([{
       op: 'insert', after: null, block: { type: 'component', componentId: 'component-1', pinnedVersion: 3, props: { title: 'demo' }, height: 320 },
     }]));
+  });
+
+  it('asks for a component\'s properties and height in a dialog, and keeps an answer it cannot use there', async () => {
+    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Component' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert enabled component v3' }));
+    const props = await screen.findByRole('textbox', { name: /^JSON object/ }) as HTMLTextAreaElement;
+    // The field starts from values the saved schema accepts.
+    expect(JSON.parse(props.value)).toEqual({ title: 'Example' });
+    fireEvent.change(props, { target: { value: '{"title":' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect((await within(screen.getByRole('dialog', { name: 'Component properties' })).findByRole('alert')).textContent).toBe('Component properties must be valid JSON.');
+    fireEvent.change(props, { target: { value: '{"title":"x"}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect((await within(screen.getByRole('dialog', { name: 'Component properties' })).findByRole('alert')).textContent).toBe('Component properties do not match the saved schema or size limit.');
+    fireEvent.change(props, { target: { value: '{"title":"demo"}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    const height = await screen.findByRole('textbox', { name: /^Height in pixels/ }) as HTMLInputElement;
+    expect(height.value).toBe('280');
+    fireEvent.change(height, { target: { value: 'tall' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert component' }));
+    expect((await within(screen.getByRole('dialog', { name: 'Component height' })).findByRole('alert')).textContent).toMatch(/^Component height must be a whole number from \d+ to \d+\.$/);
+    expect(mocks.edit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Component height' })).toBeNull());
+    expect(mocks.edit).not.toHaveBeenCalled();
+    expect(window.prompt).not.toHaveBeenCalled();
+  });
+
+  it('lists the workspace\'s databases under New database and links the one picked', async () => {
+    mocks.listDatabases.mockResolvedValue([{ id: 'db-1', title: 'Roadmap' }, { id: 'db-2', title: '' }]);
+    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Database' }));
+    const menu = await screen.findByRole('menu', { name: 'Add database' });
+    expect(mocks.listDatabases).toHaveBeenCalledWith('workspace-1', { backendConnectionId: 'backend-1', workspaceId: 'workspace-1' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New database', 'Roadmap', 'Untitled database']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Roadmap' }));
+    await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith([{ op: 'insert', block: { type: 'database-ref', databaseId: 'db-1' }, after: '' }]));
+    expect(mocks.createDatabase).not.toHaveBeenCalled();
+    expect(window.prompt).not.toHaveBeenCalled();
+  });
+
+  it('names a new database in a dialog, shows a failure there, then creates and links it', async () => {
+    mocks.createDatabase.mockRejectedValueOnce(new Error('Workspace is archived'));
+    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Database' }));
+    const menu = await screen.findByRole('menu', { name: 'Add database' });
+    // A workspace with no databases offers only the new one.
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New database']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'New database' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New database' });
+    const name = within(dialog).getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+    expect(name.value).toBe('New database');
+    fireEvent.change(name, { target: { value: '  ' } });
+    expect((within(dialog).getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(name, { target: { value: ' Roadmap ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('Workspace is archived');
+    expect(mocks.edit).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith([{ op: 'insert', block: { type: 'database-ref', databaseId: 'db-new' }, after: '' }]));
+    expect(mocks.createDatabase).toHaveBeenLastCalledWith('workspace-1', { title: 'Roadmap' }, { backendConnectionId: 'backend-1', workspaceId: 'workspace-1' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New database' })).toBeNull());
+    expect(window.prompt).not.toHaveBeenCalled();
+  });
+
+  it('says why the databases could not be listed, and opens no menu', async () => {
+    mocks.listDatabases.mockRejectedValue(new Error('Backend unavailable'));
+    render(<SpaceView route={{ type: 'space', pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'backend-1' }} onBack={vi.fn()} onOpenPage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Database' }));
+    expect(await screen.findByText('Backend unavailable')).toBeTruthy();
+    expect(screen.queryByRole('menu', { name: 'Add database' })).toBeNull();
   });
 
   it('prefills the page helper from component asks without sending immediately', () => {

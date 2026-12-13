@@ -2,12 +2,27 @@ import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
-// The @ menu holds both edges while one query filters it (MentionEditor's
-// held list height), and a picked chip grows out of the typed query
-// (mentionEnter.ts) before settling as a plain chip.
+// The @ menu fits the rows that match while a query filters it: it stays on
+// the composer and shrinks as rows leave (MentionEditor's useFilterMotion), and
+// a picked chip grows out of the typed query (mentionEnter.ts) before settling
+// as a plain chip.
+
+const ARTIFACT_NAMES = ['Notarize the DMG', 'Michi 0.9 release', 'entitlements.mac.plist', 'Release notes', 'scripts/notarize.sh', 'Design notes', 'Build matrix'];
+
+// The backend's copy: an Artifact is mentioned as its page, and only the backend names the page (page_id).
+const WORKSPACE = {
+  workspace: { id: 'ws', name: 'michi', cwd: '/work/michi', active_tree_id: 'tree', created_at: 1 },
+  trees: [{ id: 'tree', workspace_id: 'ws', root_node_id: 'root', name: 'Sign the CI build', created_at: 1, last_active_at: 1 }],
+  nodes: [{ id: 'root', workspace_id: 'ws', tree_id: 'tree', kind: 'chat', title: 'Sign the CI build', status: 'idle', created_at: 1 }],
+  edges: [],
+  messages: [{ id: 'm1', node_id: 'root', role: 'user', seq: 1, content: 'Why does notarization still fail?' }],
+  contexts: ARTIFACT_NAMES.map((name, i) => ({
+    id: `a${i}`, workspace_id: 'ws', name, file_path: `${i}.md`, type: 'doc', kind: 'embedded', source: 'user', created_at: 1, updated_at: 1, page_id: `pg-ctx-a${i}`,
+  })),
+};
 
 async function boot(page: Page) {
-  await installMockApi(page, { custom: async (route) => {
+  await installMockApi(page, { workspaces: [WORKSPACE], custom: async (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     if (path === '/prefs' && route.request().method() === 'GET') {
       await route.fulfill({ json: { prefs: { onboardingCompletedAt: 1, terminalPalette: 'bone' } } });
@@ -37,7 +52,7 @@ async function boot(page: Page) {
   await expect(page.locator(COMPOSER_EDITOR).first()).toBeVisible();
 }
 
-test('the mention menu keeps its edges while filtering; the picked chip grows in, then settles', async ({ page }) => {
+test('the mention menu shrinks to its matches while filtering; the picked chip grows in, then settles', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 760 });
   await boot(page);
   const editor = page.locator(COMPOSER_EDITOR).first();
@@ -51,15 +66,26 @@ test('the mention menu keeps its edges while filtering; the picked chip grows in
     return [Math.round(box.y), Math.round(box.y + box.height)];
   };
   const opened = await edges();
+  // The edge on the composer stays; the far one comes in when rows leave.
+  const below = opened[0] >= (await editor.boundingBox())!.y;
+  const [stays, moves] = below ? [0, 1] : [1, 0];
   const counts = [await options.count()];
+  let last = opened;
   for (const key of 'not') {
     await page.keyboard.type(key);
     await expect.poll(() => options.count()).toBeLessThanOrEqual(counts[counts.length - 1]);
-    counts.push(await options.count());
-    expect(await edges()).toEqual(opened);
+    const count = await options.count();
+    const now = await edges();
+    expect(now[stays]).toBe(opened[stays]);
+    if (count < counts[counts.length - 1]) expect(now[1] - now[0]).toBeLessThan(last[1] - last[0]);
+    else expect(now[moves]).toBe(last[moves]);
+    counts.push(count);
+    last = now;
   }
-  // The query really narrowed the list while the box held still.
   expect(counts[counts.length - 1]).toBeLessThan(counts[0]);
+  // No room is left under the last match.
+  const lastRow = (await options.last().boundingBox())!;
+  expect(last[1] - (lastRow.y + lastRow.height)).toBeLessThan(lastRow.height / 2);
 
   await page.keyboard.press('Enter');
   const chip = editor.locator('.mention-chip');

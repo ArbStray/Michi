@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
+import * as api from '../../services/api';
 import TPane from './TPane';
 import type { ChatNodeState } from '../../state/chatTypes';
 
@@ -16,10 +17,11 @@ if (!(CSS as any).highlights) {
   (CSS as any).highlights = new Map();
 }
 
+// A failed turn keeps its reply's row, empty or partial: every failed turn in the owner's data.db has one.
 const failedNode: ChatNodeState = {
   nodeId: 'n1', chatId: null, projectId: 'p1', kind: 'chat',
   title: 't', followUps: [], status: 'error',
-  messages: [{ id: 'u1', role: 'user', text: 'hello', toolCalls: [] }],
+  messages: [{ id: 'u1', role: 'user', text: 'hello', toolCalls: [] }, { id: 'a1', role: 'assistant', text: '', toolCalls: [] }],
 };
 
 // A Codex conversation while the global runtime is Kiro.
@@ -37,12 +39,13 @@ let node = failedNode;
 const retryLastTurn = vi.fn();
 const sendMessage = vi.fn();
 const createChildChat = vi.fn(() => Promise.resolve('child'));
-const editAndResend = vi.fn();
+// Taken: no turn runs on the pane's conversation.
+const editAndResend = vi.fn(() => true);
 const agentStatus = {
   runtime: 'kiro', label: 'Kiro', model: 'claude-opus-5.5', reasoning: 'high', hasRequiredKey: true,
   capabilities: { modes: true, permissions: true, models: true, providerModels: false, reasoning: true,
     supportedReasoningLevels: ['low', 'medium', 'high'], apiKeys: false, warmSessions: true, saveContext: true, spawnBranches: true },
-  availableRuntimes: [],
+  availableRuntimes: [] as { id: string; label: string; modes: boolean }[],
 };
 
 const mockProject = {
@@ -67,7 +70,6 @@ vi.mock('../../state/chatStore', async () => {
     setFocusedNodeId: () => {},
     switchAgent: () => Promise.resolve(),
     resolvePermission: () => {},
-    denyPermission: () => {},
     addPendingComment: () => {},
     removePendingComment: () => {},
     clearPendingComments: () => {},
@@ -123,8 +125,6 @@ vi.mock('../SelectionActions', () => ({
     <button type="button" onClick={() => onBranch('quoted line', 'why?', 'a1')}>branch selection</button>
   ),
 }));
-vi.mock('../SlashPopup', () => ({ default: () => null }));
-vi.mock('../AtMentionPopup', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   // The editor as TipTap renders it: what focus lands on when the pane gives the composer focus.
   default: React.forwardRef((_props: any, _ref: any) => <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} />),
@@ -140,13 +140,38 @@ beforeEach(() => {
   sendMessage.mockReset();
   createChildChat.mockClear();
   editAndResend.mockReset();
+  editAndResend.mockReturnValue(true);
 });
 
 describe('TPane retry binding', () => {
-  it('passes the resolved runtime, model and effort to retryLastTurn', () => {
+  it.each([undefined, 'failed-model'])('retries on the selected model with the failed turn’s index (session model %s)', (modelId) => {
+    node = {
+      ...failedNode, runtimeId: 'kiro', errorKind: 'provider_overloaded',
+      sessionState: { runtimeId: 'kiro', modelId, availableModels: [
+        { id: 'claude-opus-5.5', label: 'Opus' }, { id: 'sonnet', label: 'Sonnet' },
+        { id: 'failed-model', label: 'Previous model' },
+      ] },
+      messages: [...boundNode.messages, { id: 'u2', role: 'user', text: 'again', toolCalls: [] },
+        { id: 'a2', role: 'assistant', text: '', toolCalls: [] }],
+    };
     render(<TPane nodeId="n1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry last turn' }));
-    expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', undefined, {
+    fireEvent.click(screen.getByRole('button', { name: 'More recovery actions' }));
+    expect(screen.queryByRole('menuitem', { name: modelId ? 'Retry on Previous model' : 'Retry on Opus' })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: modelId ? 'Retry on Opus' : 'Retry on Previous model' })).toBeTruthy();
+    expect(retryLastTurn).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Retry on Sonnet' }));
+    expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', 2, {
+      runtimeId: 'kiro', providerId: undefined, modelId: 'sonnet', reasoning: 'high',
+    });
+  });
+
+  it('passes the resolved runtime, model and effort to retryLastTurn from the failure line, the one place that retries', () => {
+    render(<TPane nodeId="n1" />);
+    // The composer's plate stays Send on a failed turn: it holds no retry.
+    expect(screen.queryByRole('button', { name: 'Retry last turn' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Send (Enter)' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('error-tail-retry'));
+    expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', 0, {
       runtimeId: 'kiro', providerId: undefined, modelId: 'claude-opus-5.5', reasoning: 'high',
     });
   });
@@ -191,4 +216,48 @@ describe('TPane sends beside the composer with its binding', () => {
     // The resend hides Edit while it runs: the composer has the keyboard.
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
   });
+
+  it('keeps the edit open with its text when the store refuses it (a turn started meanwhile)', () => {
+    node = boundNode;
+    editAndResend.mockReturnValue(false);
+    render(<TPane nodeId="n1" />);
+    fireEvent.click(screen.getByRole('button', { name: /^Edit and resend:/ }));
+    fireEvent.change(document.querySelector('.user-edit-area')!, { target: { value: 'hello again' } });
+    fireEvent.click(screen.getByRole('button', { name: /Resend/ }));
+    expect(editAndResend).toHaveBeenCalledOnce();
+    // The field is still the live layer (a closed one lingers only as it fades out, marked leaving).
+    expect((screen.getByRole('textbox', { name: 'Edit message' }) as HTMLTextAreaElement).value).toBe('hello again');
+    expect(document.querySelector('.user-message-layer[data-leaving] .user-edit-area')).toBeNull();
+  });
+});
+
+vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: ({ availableModes, onRetryAgentModes }: { availableModes: api.SessionMode[]; onRetryAgentModes?: () => void }) =>
+  <>{onRetryAgentModes && <button>Retry loading agents</button>}{availableModes.map(mode => <span key={mode.id}>{mode.name}</span>)}</> }));
+
+it('loads agents for a non-default Kiro pane with a transient empty snapshot', async () => {
+  node = { ...boundNode, runtimeId: 'kiro', sessionState: { runtimeId: 'kiro', availableModes: [] } };
+  agentStatus.runtime = 'codex';
+  agentStatus.availableRuntimes = [{ id: 'kiro', label: 'Kiro', modes: true }];
+  const list = vi.spyOn(api, 'listAgentModes').mockResolvedValue({ runtimeId: 'kiro', defaultModeId: null,
+    availableModes: [{ id: 'reviewer', name: 'Workspace Reviewer' }] });
+  try {
+    render(<TPane nodeId="n1" />);
+    await screen.findByText('Workspace Reviewer');
+    expect(list).toHaveBeenCalledWith('p1', expect.any(AbortSignal), 'kiro');
+  } finally {
+    list.mockRestore();
+    agentStatus.runtime = 'kiro';
+    agentStatus.availableRuntimes = [];
+  }
+});
+
+it('offers no catalog retry for an authoritative empty snapshot on another runtime', () => {
+  node = { ...boundNode, sessionState: { runtimeId: 'codex', availableModes: [] } };
+  agentStatus.availableRuntimes = [{ id: 'codex', label: 'Codex', modes: true }];
+  try {
+    render(<TPane nodeId="n1" />);
+    expect(screen.queryByRole('button', { name: 'Retry loading agents' })).toBeNull();
+  } finally {
+    agentStatus.availableRuntimes = [];
+  }
 });

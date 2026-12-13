@@ -57,6 +57,19 @@ describe('Agent domain reducer', () => {
     expect(state.cursors[key]).toBe(3);
   });
 
+  it('clears cached events and ignores a late detail from before pruning at the same sequence', () => {
+    const old = runFixture('local', { status: AgentRunStatus.Completed, latestEventSeq: 0 });
+    const cleared = { ...old, value: { ...old.value, eventsClearedAt: 123 } };
+    const key = agentResourceKey({ backendConnectionId: 'local', id: old.value.id });
+    const events = [statusEvent(0, AgentRunStatus.Running, AgentRunStatus.Completed)];
+    let state = agentDomainReducer(initialAgentDomainState, { type: 'replace-run-feed', resource: old, events });
+    state = agentDomainReducer(state, { type: 'upsert-runs', resources: [cleared] });
+    state = agentDomainReducer(state, { type: 'replace-run-feed', resource: old, events });
+    state = agentDomainReducer(state, { type: 'upsert-runs', resources: [old] });
+    expect(state.runs[key].value.eventsClearedAt).toBe(123);
+    expect(state.eventsByRun[key] ?? []).toEqual([]);
+  });
+
   it('dedupes sequence numbers, rejects out-of-order events, and keeps terminal state idempotent', () => {
     const resource = runFixture('remote-a');
     let state = agentDomainReducer(initialAgentDomainState, { type: 'upsert-runs', resources: [resource] });
@@ -78,7 +91,7 @@ describe('AgentDomainProvider subscriptions', () => {
     let feed!: AgentRunSubscriptionOptions;
     const api: AgentDomainApi = {
       listRuns: vi.fn(async (query) => query.cursor === 'r99' ? [last] : pages),
-      getDetail: vi.fn(), getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      getDetail: vi.fn(), getEvents: vi.fn(), cancelRun: vi.fn(),
       subscribe: (_workspaceId, options) => { feed = options; return () => {}; },
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
@@ -99,10 +112,10 @@ describe('AgentDomainProvider subscriptions', () => {
     const getDetail = vi.fn(async () => detail(authoritative));
     const getEvents = vi.fn(async () => [statusEvent(0, AgentRunStatus.Running, AgentRunStatus.Completed)]);
     const api: AgentDomainApi = {
-      listRuns: async () => [runFixture('local')], spawnRun: async () => runFixture('local'),
+      listRuns: async () => [runFixture('local')],
       getDetail, getEvents,
       subscribe: (_workspaceId, options) => { subscription = options; return () => {}; },
-      sendInput: async () => {}, cancelRun: async () => {},
+      cancelRun: async () => {},
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
     const { result } = renderHook(() => useAgentDomain(), { wrapper });
@@ -123,10 +136,10 @@ describe('AgentDomainProvider subscriptions', () => {
     try {
       const feeds: AgentRunSubscriptionOptions[] = [];
       const api: AgentDomainApi = {
-        listRuns: async () => [runFixture('local')], spawnRun: async () => runFixture('local'),
+        listRuns: async () => [runFixture('local')],
         getDetail: async () => detail(runFixture('local')), getEvents: async () => [],
         subscribe: (_workspaceId, options) => { feeds.push(options); return () => {}; },
-        sendInput: async () => {}, cancelRun: async () => {},
+        cancelRun: async () => {},
       };
       const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
       const { result } = renderHook(() => useAgentDomain(), { wrapper });
@@ -173,10 +186,10 @@ describe('AgentDomainProvider subscriptions', () => {
       const feeds: AgentRunSubscriptionOptions[] = [];
       const getDetail = vi.fn(async () => { throw new HttpResponseError('not_found', 404); });
       const api: AgentDomainApi = {
-        listRuns: async () => [runFixture('local')], spawnRun: async () => runFixture('local'),
+        listRuns: async () => [runFixture('local')],
         getDetail, getEvents: async () => [],
         subscribe: (_workspaceId, options) => { feeds.push(options); return () => {}; },
-        sendInput: async () => {}, cancelRun: async () => {},
+        cancelRun: async () => {},
       };
       const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
       const { result } = renderHook(() => useAgentDomain(), { wrapper });
@@ -216,7 +229,7 @@ describe('AgentDomainProvider feed holds', () => {
       listRuns: vi.fn(async () => listed),
       getDetail: vi.fn(async () => detail(runFixture('local', { status: AgentRunStatus.Completed, completedAt: 100, latestEventSeq: 0 }),
         [statusEvent(0, AgentRunStatus.Running, AgentRunStatus.Completed)])),
-      getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      getEvents: vi.fn(), cancelRun: vi.fn(),
       subscribe,
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
@@ -252,9 +265,9 @@ describe('AgentDomainProvider feed holds', () => {
 describe('knownAgentRunParentNodeId', () => {
   it('names the chat of a Run the mounted provider has loaded, for readers above it, and nothing once it unmounts', async () => {
     const api: AgentDomainApi = {
-      listRuns: async () => [runFixture('remote-a')], spawnRun: async () => runFixture('remote-a'),
+      listRuns: async () => [runFixture('remote-a')],
       getDetail: async () => detail(runFixture('remote-a')), getEvents: async () => [], subscribe: () => () => {},
-      sendInput: async () => {}, cancelRun: async () => {},
+      cancelRun: async () => {},
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
     const { result, unmount } = renderHook(() => useAgentDomain(), { wrapper });

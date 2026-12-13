@@ -15,8 +15,6 @@ export interface ChatBlockStrings {
   /** "Submitted", before the time: "Submitted · 5m ago". */
   submitted: string;
   ago: (at: number, now: number) => string;
-  show: string;
-  hide: string;
   skipped: string;
   answeredInChat: string;
   /** The link a card answered by a message in the chat shows; it scrolls to that message. */
@@ -83,8 +81,6 @@ export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
   skipping: 'Skipping…',
   submitted: 'Submitted',
   ago: agoEn,
-  show: 'Show',
-  hide: 'Hide',
   skipped: 'Skipped',
   answeredInChat: 'Answered in chat',
   answeredInChatLink: 'Answered in chat ↓',

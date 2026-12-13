@@ -80,12 +80,12 @@ describe('time helpers', () => {
   const now = Date.parse('2026-10-16T12:00:00Z');
   it('formats relative times and durations', () => {
     expect(relativeTime(now + 10_000, now)).toBe('in a moment');
-    expect(relativeTime(now + 5 * 60_000, now)).toBe('in 5 min');
-    expect(relativeTime(now - 3 * 3_600_000, now)).toBe('3 h ago');
+    expect(relativeTime(now + 5 * 60_000, now)).toBe('in 5m');
+    expect(relativeTime(now - 3 * 3_600_000, now)).toBe('3h ago');
     expect(relativeTime(now + 3 * 86_400_000, now)).toBe('in 3 days');
     // A run stamped after the last `now` tick still happened in the past.
     expect(relativePastTime(now + 10_000, now)).toBe('just now');
-    expect(relativePastTime(now - 5 * 60_000, now)).toBe('5 min ago');
+    expect(relativePastTime(now - 5 * 60_000, now)).toBe('5m ago');
     expect(formatDuration(now, now + 42_000)).toBe('42s');
     expect(formatDuration(now, now + 125_000)).toBe('2m 05s');
     expect(formatDuration(now, now + 3_725_000)).toBe('1h 02m');

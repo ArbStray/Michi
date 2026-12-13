@@ -168,7 +168,7 @@ export default function TerminalMap({
   // mounted; the FIRST effect run seeds it with every current node so opening
   // the map never animates the existing tree — only nodes that show up
   // afterwards (agent spawn / branch) grow in.
-  const seenIdsRef = useRef<Set<string> | null>(null);
+  const seenIdsRef = useRef<{ graphKey: string; ids: Set<string> } | null>(null);
   const growTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [growIds, setGrowIds] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState<{ x: number; y: number; targetId: string } | null>(null);
@@ -179,6 +179,9 @@ export default function TerminalMap({
   const projectTrees = activeProject?.trees ?? EMPTY_TREES;
   const layoutTrees = useStableLayoutTrees(projectTrees);
   const activeTreeId = activeProject?.activeTreeId ?? null;
+  const graphKey = JSON.stringify([activeProject?.id, activeTreeId]);
+  const [presentedGraph, setPresentedGraph] = useState<string | null>(null);
+  const hasPresentedGraph = presentedGraph === graphKey;
 
   // The public Map is thread-scoped: only live chats reachable from the
   // active tree root participate in layout, selection, and actions.
@@ -325,29 +328,42 @@ export default function TerminalMap({
     // so neighbors slide to make room.
   }, [hasActiveProject, graphIds, graphEdges, cardHeights]);
 
-  // The Map's one layout: ELK layered, orthogonal edge routing. ELK loads and
-  // lays out asynchronously, so the synchronous dagre pass above stands in
-  // until its first result lands (and keeps the Map usable if it never does).
-  const elkResult = useElkLayout({
-    enabled: view === 'graph',
+  // Measure with the hidden synchronous layout first. Showing that estimate
+  // and then replacing it with ELK makes an unchanged tree jump on opening.
+  const cardsMeasured = graphIds.every((id) => headHeights.has(id));
+  const { layout: elkResult, status: layoutStatus } = useElkLayout({
+    enabled: view === 'graph' && (hasPresentedGraph || cardsMeasured),
     ids: graphIds,
     edges: graphEdges,
     cardHeights,
   });
 
   const layout = elkResult ?? dagreLayout;
+  const graphPrepared = cardsMeasured && (layoutStatus === 'ready' || layoutStatus === 'failed')
+    && surfaceSize.width > 0 && surfaceSize.height > 0;
+  const showGraph = view === 'graph' && (hasPresentedGraph || graphPrepared);
+
+  useLayoutEffect(() => {
+    if (view !== 'graph') setPresentedGraph(null);
+    else if (graphPrepared) setPresentedGraph(graphKey);
+  }, [view, graphPrepared, graphKey]);
 
   // Detect freshly-appeared graph nodes → play grow-in once, then drop the flag.
   const layoutIds = layout?.ids;
   useEffect(() => {
-    if (!layoutIds) return;
-    const current = new Set(layoutIds);
-    const seen = seenIdsRef.current;
-    if (seen === null) {
-      // First pass: adopt the existing tree without animating it.
-      seenIdsRef.current = current;
+    if (view !== 'graph') {
+      seenIdsRef.current = null;
       return;
     }
+    if (!layoutIds) return;
+    const current = new Set(layoutIds);
+    const ledger = seenIdsRef.current;
+    if (ledger === null || ledger.graphKey !== graphKey) {
+      // First pass: adopt the existing tree without animating it.
+      seenIdsRef.current = { graphKey, ids: current };
+      return;
+    }
+    const seen = ledger.ids;
     const fresh = layoutIds.filter((id) => !seen.has(id));
     for (const id of current) seen.add(id);
     if (fresh.length === 0) return;
@@ -370,7 +386,7 @@ export default function TerminalMap({
         });
       }, GROW_IN_MS));
     }
-  }, [layoutIds]);
+  }, [layoutIds, graphKey, view]);
 
   useEffect(() => {
     const timers = growTimersRef.current;
@@ -415,6 +431,7 @@ export default function TerminalMap({
   // (the whole graph when it has no more than that). Everything else is
   // reached by panning.
   const autoTarget = useMemo<Camera | null>(() => {
+    if (!showGraph) return null;
     if (!layout || layout.ids.length === 0) return null;
     if (surfaceSize.width <= 0 || surfaceSize.height <= 0) return null;
     const sizeOf = (id: string) => ({ width: CARD_W, height: cardHeights.get(id) ?? CARD_H });
@@ -425,7 +442,7 @@ export default function TerminalMap({
     const anchor = (rootId ? layout.positions.get(rootId) : undefined)
       ?? { x: (focus.minX + focus.maxX) / 2, y: (focus.minY + focus.maxY) / 2 };
     return autoCamera({ focus, anchor, viewport: surfaceSize, padding: FIT_PADDING });
-  }, [layout, surfaceSize, cardHeights, activeTree, graphChildren]);
+  }, [showGraph, layout, surfaceSize, cardHeights, activeTree, graphChildren]);
 
   const camera = useMapCamera({
     viewport: surfaceSize,
@@ -439,9 +456,9 @@ export default function TerminalMap({
   }, [bindCameraSurface]);
   // Switching thread starts from the default framing again.
   const resetCameraToAuto = camera.resetToAuto;
-  useEffect(() => {
+  useLayoutEffect(() => {
     resetCameraToAuto();
-  }, [activeTreeId, resetCameraToAuto]);
+  }, [graphKey, view, resetCameraToAuto]);
   const closeMenuFromMapPointerDown = (event: React.PointerEvent) => {
     if (event.button === 0 && menu) setMenu(null);
   };
@@ -517,7 +534,6 @@ export default function TerminalMap({
   };
 
   const nowTs = Date.now();
-  const rootNodeId = activeTree?.rootNodeId ?? null;
 
   return (
     <MapFrame view={view} setView={setView}>
@@ -572,6 +588,8 @@ export default function TerminalMap({
                 left: 0,
                 width: layout.width,
                 height: layout.height,
+                // Hidden boxes still measure, but cannot be focused or painted.
+                visibility: showGraph ? 'visible' : 'hidden',
               }}
             >
             <svg
@@ -705,7 +723,7 @@ export default function TerminalMap({
                     // Hover/expand raises above neighbors so content reads
                     // cleanly during animated reflows.
                     zIndex: exp ? 'var(--z-sticky)' : hoveredId === id ? 'var(--z-raised)' : undefined,
-                    transition: 'transform var(--t-enter) cubic-bezier(.4,0,.2,1)',
+                    transition: hasPresentedGraph ? 'transform var(--t-enter) cubic-bezier(.4,0,.2,1)' : 'none',
                     outline: sel ? '2px solid var(--term-select)' : undefined,
                     outlineOffset: 2,
                   }}
@@ -721,7 +739,6 @@ export default function TerminalMap({
                     // recedes (UX-RV-02); the hover chain still lights up.
                     dim={selectedMapIds.length === 0 && ancestorSet != null && !ancestorSet.has(id) && !(mergeHighlightSet != null && mergeHighlightSet.has(id))}
                     grow={growIds.has(id)}
-                    isMain={id === rootNodeId}
                     isMerge={!!(n.mergeSources && n.mergeSources.length > 0)}
                     mergeSource={mergeHighlightSet != null && mergeHighlightSet.has(id) && id !== hoveredId}
                     mergeBlockedReason={mergeBlocked.get(id)}

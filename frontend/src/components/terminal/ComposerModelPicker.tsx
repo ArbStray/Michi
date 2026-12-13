@@ -7,7 +7,8 @@ import { measureSurface, PopoverSurface } from '../ui/Popover';
 import { useMenuConfirm } from '../ui/useMenuConfirm';
 import { pickMenuSide, useAnchoredPosition } from '../ui/useAnchoredPosition';
 import { useBackLayer } from '../../lib/backStack';
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, RetryIcon } from './icons';
+import { BoltIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, RetryIcon, type IconComponent } from './icons';
+import { EffortGauge } from './EffortGauge';
 import { REASONING_LABELS, composerMenuBelowEdge, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
 import './ComposerModelPicker.css';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
@@ -15,7 +16,7 @@ import { modelDisplayLabel } from '../../lib/modelLabel';
 import { filterAvailableRuntimes } from '../../lib/runtimeVisibility';
 import { isImeComposing } from '../../lib/ime';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
-import { isTextEntry, keyboardField } from '../../hooks/useKeyboardInset';
+import { isTextEntry, touchTypingField, visibleHeightOf } from '../../hooks/useKeyboardInset';
 
 type PickerPage = 'overview' | 'model' | 'runtime' | 'provider';
 type SelectionHandler<T> = (value: T) => void | Promise<void>;
@@ -68,11 +69,17 @@ function ServiceTierSwitch({ tier, on, disabled, onToggle }: {
       setPending((shown) => !saved || shown === onRef.current ? null : shown);
     });
   };
-  return <PickerSwitchRow name={tier.name} caption={tier.description} checked={pending ?? on} disabled={disabled} onClick={toggle} />;
+  // The bolt the model button shows while a tier is on.
+  return <PickerSwitchRow glyph={BoltIcon} name={tier.name} caption={tier.description} checked={pending ?? on} disabled={disabled} onClick={toggle} />;
 }
 
-/** A picker row that is itself the switch: its name and caption, then the shared Switch track (index.css .ui-switch). */
-function PickerSwitchRow({ name, caption, checked, disabled, unavailable, onClick }: {
+/**
+ * A picker row that is itself the switch: the glyph the model button shows
+ * for it, if any, its name and caption, then the shared Switch track
+ * (index.css .ui-switch).
+ */
+function PickerSwitchRow({ glyph: Glyph, name, caption, checked, disabled, unavailable, onClick }: {
+  glyph?: IconComponent;
   name: string;
   caption?: string;
   checked: boolean;
@@ -83,6 +90,7 @@ function PickerSwitchRow({ name, caption, checked, disabled, unavailable, onClic
   return (
     <button type="button" role="switch" aria-checked={checked} disabled={disabled}
       className="composer-picker-row composer-picker-switch" data-unavailable={unavailable || undefined} onClick={onClick}>
+      {Glyph && <Glyph className="composer-picker-glyph" />}
       <span className="composer-picker-copy">
         <span className="composer-picker-value">{name}</span>
         {caption && <span className="composer-picker-caption">{caption}</span>}
@@ -148,9 +156,9 @@ export function ComposerModelPicker({
   const hasModels = !!(caps?.models || caps?.providerModels || resolvedBinding.model);
   // A phone's keyboard would cover the list it filters, so the list scrolls instead.
   const phone = usePhoneLayout();
-  // Opened while the phone's keyboard is up (its trigger kept the field's
-  // focus): picking leaves focus there, so the keyboard stays up.
-  const [typingField] = useState(() => phone ? keyboardField() : null);
+  // Opened by a finger while a field has the phone's keyboard (its trigger
+  // kept the field's focus): picking leaves focus there, so the keyboard stays up.
+  const [typingField] = useState(() => phone ? touchTypingField() : null);
   const searchable = page === 'provider' ? !typingField && providers.length > 7 : !phone && page === 'model' && providerModels.length > 7;
   const searchLabel = page === 'provider' ? 'Search providers' : 'Search models';
   const effort = resolveComposerReasoning(resolvedBinding, agentStatus, catalogCapabilities, providerModels, providers);
@@ -220,7 +228,7 @@ export function ComposerModelPicker({
     const viewport = window.visualViewport;
     const viewportTop = viewport?.offsetTop ?? 0;
     const viewportLeft = viewport?.offsetLeft ?? 0;
-    const height = viewport?.height ?? window.innerHeight;
+    const height = viewport ? visibleHeightOf(viewport) : window.innerHeight;
     const width = viewport?.width ?? window.innerWidth;
     const aboveSpace = aboveEdge === undefined ? 0 : aboveEdge - viewportTop - 8;
     const belowSpace = viewportTop + height - belowEdge - 8;
@@ -530,11 +538,16 @@ function EffortControl({ levels, value, disabled, onSelect }: {
       setPreview(null);
     });
   };
+  const progress = levels.length > 1 ? index / (levels.length - 1) : 0;
   return (
     <div className="composer-picker-effort">
-      <div className="composer-picker-effort-heading"><span>Thinking effort</span><span aria-live="polite">{label}</span></div>
+      {/* The dial the model button draws for the effort; its needle springs with the slider, as the button's does. */}
+      <div className="composer-picker-effort-heading">
+        <span className="composer-picker-effort-title"><EffortGauge value={progress} />Thinking effort</span>
+        <span aria-live="polite">{label}</span>
+      </div>
       <input type="range" className="composer-picker-range" aria-label="Thinking effort" aria-valuetext={label} min={0} max={levels.length - 1} step={1} value={index}
-        disabled={disabled || levels.length < 2} style={{ '--effort-progress': `${levels.length > 1 ? index / (levels.length - 1) * 100 : 0}%` } as React.CSSProperties}
+        disabled={disabled || levels.length < 2} style={{ '--effort-progress': `${progress * 100}%` } as React.CSSProperties}
         onPointerDown={(event) => { dragging.current = true; event.currentTarget.setPointerCapture?.(event.pointerId); }}
         onChange={(event) => { const next = levels[Number(event.target.value)]; setPreview(next); if (!dragging.current) commit(next); }}
         onPointerUp={(event) => { dragging.current = false; commit(levels[Number(event.currentTarget.value)]); }}

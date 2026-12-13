@@ -4,7 +4,7 @@
  * carries no file from outside it. Bump both together;
  * test/crewAppVersion.test.ts fails while they differ.
  */
-export const CREW_APP_VERSION: string = '0.6.1';
+export const CREW_APP_VERSION: string = '0.6.2';
 
 export function crewAppNeedsSync(installed: unknown, expected = CREW_APP_VERSION): boolean {
     const version = (value: unknown): number[] | null => {

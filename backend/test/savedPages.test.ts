@@ -1,9 +1,8 @@
 /**
  * Unified pages (docs/features/unified-pages.md): every Artifact is a saved
  * page (services/pages/savedPages.ts), kept in step by the contexts
- * repository while Settings › Experimental › Unified pages is on, repaired by
- * reconcile, and kept out of Spaces, trees, the turn manifest, upkeep and the
- * page limit.
+ * repository, repaired by reconcile, and kept out of Spaces, trees, the turn
+ * manifest, upkeep and the page limit.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,7 +21,7 @@ import { applyUserPageEdits } from '../src/services/pages/pageWrites';
 import { listEligibleMaintenanceManifest } from '../src/services/pages/maintenanceRepository';
 import { createPage, deletePage, getPage, listPages, listSpaces, restorePageDeletionGroup, updatePageMetadata } from '../src/services/pages/repository';
 import type { RestoredSavedArtifact } from '../src/services/pages/savedPages';
-import { reconcileSavedPages, unifiedPagesFeature } from '../src/services/pages/savedPages';
+import { reconcileSavedPages } from '../src/services/pages/savedPages';
 import { SAVED_SOURCE_BLOCK_ID } from 'michi-shared';
 
 const OWNER = LOCAL_AGENT_OWNER_ID;
@@ -35,18 +34,16 @@ beforeEach(() => {
   closeDb();
   initDb();
   saveWorkspace({ id: 'ws-a', name: 'Workspace A', created_at: 1, updated_at: 1 });
-  unifiedPagesFeature.apply({ enableUnifiedPages: true });
 });
 
 afterEach(() => {
-  unifiedPagesFeature.apply(null);
   closeDb();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 function artifact(id: string, overrides: Partial<ContextRow> = {}): ContextRow {
   return {
-    id, workspace_id: 'ws-a', name: id.replace(/^ctx-/, ''), file_path: `.contexts/${id}.md`, size: 3, auto_inject: 0,
+    id, workspace_id: 'ws-a', name: id.replace(/^ctx-/, ''), file_path: `.contexts/${id}.md`, size: 3,
     source: 'agent', type: 'doc', url: null, kind: 'embedded', created_at: 100, updated_at: 200, ...overrides,
   };
 }
@@ -74,15 +71,6 @@ function addNote(pageId: string, text: string): void {
 }
 
 describe('saved page sync', () => {
-  test('with the switch off an Artifact write makes no page', () => {
-    unifiedPagesFeature.apply({ enableUnifiedPages: false });
-    saveContext(artifact('ctx-off'));
-    assert.equal(storedPage(savedPageIdFor('ctx-off')), undefined);
-    assert.equal(pageIdOf('ctx-off'), null);
-    assert.equal(deleteContextAtomically('ctx-off'), true);
-    assert.equal((getDb().prepare('SELECT COUNT(*) AS n FROM pages').get() as { n: number }).n, 0);
-  });
-
   test('saving an Artifact makes its page: the file first, the Artifact\'s name and times, the row pointing at it', () => {
     saveContext(artifact('ctx-doc', { name: 'Release notes' }));
     const pageId = savedPageIdFor('ctx-doc');
@@ -126,16 +114,11 @@ describe('saved page sync', () => {
     assert.equal(storedPage(pageId)!.revision, renamed.revision);
   });
 
-  test('an old client\'s upsert, which never sends page_id, keeps it, with the switch on or off', () => {
+  test('an old client\'s upsert, which never sends page_id, keeps it', () => {
     saveContext(artifact('ctx-doc'));
-    const pageId = savedPageIdFor('ctx-doc');
-    const upsert = (operationId: string) => applyWorkspaceCommands('ws-a', { operationId, commands: [{ type: 'context.upsert', payload: {
+    applyWorkspaceCommands('ws-a', { operationId: 'op-old', commands: [{ type: 'context.upsert', payload: {
       id: 'ctx-doc', workspace_id: 'ws-a', name: 'doc', file_path: '.contexts/ctx-doc.md', source: 'user', created_at: 100, updated_at: 400 } }] });
-    upsert('op-on');
-    assert.equal(pageIdOf('ctx-doc'), pageId);
-    unifiedPagesFeature.apply({ enableUnifiedPages: false });
-    upsert('op-off');
-    assert.equal(pageIdOf('ctx-doc'), pageId);
+    assert.equal(pageIdOf('ctx-doc'), savedPageIdFor('ctx-doc'));
   });
 
   test('deleting an Artifact trashes a page without notes and keeps one with notes; its tombstone keeps both gone', () => {
@@ -176,18 +159,17 @@ describe('saved page sync', () => {
     assert.equal(pageIdOf('ctx-doc'), savedPageIdFor('ctx-doc'));
   });
 
-  test('reconcile repairs what changed with the switch off, and run again writes nothing', () => {
+  test('reconcile repairs what an older backend with the switch off wrote, and run again writes nothing', () => {
     saveContext(artifact('ctx-kept'));
     saveContext(artifact('ctx-gone'));
     saveContext(artifact('ctx-noted'));
     addNote(savedPageIdFor('ctx-noted'), 'Mine');
-    unifiedPagesFeature.apply({ enableUnifiedPages: false });
-    saveContext(artifact('ctx-new'));
-    saveContext(artifact('ctx-kept', { name: 'Kept, renamed', updated_at: 500 }));
-    deleteContextAtomically('ctx-gone');
-    deleteContextAtomically('ctx-noted');
+    // That backend's Artifact writes: the rows only, no page sync.
+    getDb().prepare(`INSERT INTO contexts (id,workspace_id,name,file_path,size,source,type,kind,created_at,updated_at)
+      VALUES ('ctx-new','ws-a','new','.contexts/ctx-new.md',3,'agent','doc','embedded',100,200)`).run();
+    getDb().prepare("UPDATE contexts SET name='Kept, renamed', updated_at=500 WHERE id='ctx-kept'").run();
+    getDb().prepare("DELETE FROM contexts WHERE id IN ('ctx-gone','ctx-noted')").run();
     assert.equal(storedPage(savedPageIdFor('ctx-gone'))!.deleted_at, null);
-    assert.equal(unifiedPagesFeature.apply({ enableUnifiedPages: true }), true);
     assert.deepEqual(reconcileSavedPages(), { created: 1, updated: 1, retired: 1, failed: 0 });
     assert.equal(storedPage(savedPageIdFor('ctx-kept'))!.title, 'Kept, renamed');
     assert.equal(storedPage(savedPageIdFor('ctx-new'))!.collection, 'saved');
@@ -345,14 +327,11 @@ describe('a saved page and its Artifact go to the trash and come back together',
     assert.equal(row.type, 'doc');
   });
 
-  test('with the switch off, trashing and restoring pages leaves Artifacts alone', () => {
-    saveContext(artifact('ctx-quiet'));
-    const pageId = savedPageIdFor('ctx-quiet');
-    unifiedPagesFeature.apply(null);
-    const removedArtifactIds: string[] = [];
-    deletePage(pageId, OWNER, { removedArtifactIds });
-    assert.deepEqual(removedArtifactIds, []);
-    assert.ok(contextRow('ctx-quiet'));
-    assert.deepEqual(restore(pageId), []);
+  test('a name made from the file keeps combining marks', () => {
+    saveContext(artifact('ctx-hindi', { name: 'legacy-hindi', file_path: 'docs/हिन्दी नोट्स.md' }));
+    deleteContextAtomically('ctx-hindi');
+    getDb().prepare('UPDATE context_tombstones SET snapshot=NULL WHERE id=?').run('ctx-hindi');
+    restore(savedPageIdFor('ctx-hindi'));
+    assert.equal(contextRow('ctx-hindi')!.name, 'हिन्दी-नोट्स');
   });
 });

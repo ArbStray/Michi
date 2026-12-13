@@ -1,4 +1,4 @@
-import { artifactNameKey } from 'michi-shared';
+import { artifactNameFromText, artifactNameKey } from 'michi-shared';
 
 /** `name`, else the first of `name-2`, `name-3`, … that no `existing` name takes. */
 export function uniqueContextName(name: string, existing: readonly string[]): string {
@@ -10,11 +10,11 @@ export function uniqueContextName(name: string, existing: readonly string[]): st
 }
 
 /**
- * Renderer-side sanitizer for context names. Output rules: keep
- * Unicode letters/numbers (\p{L}\p{N}), underscore, and hyphen; replace
- * any other char (run) with a single "-", trim leading/trailing dashes,
- * fall back to "context" if the result is empty, dedup against existing
- * names (case-insensitive) with "-2", "-3" suffixes.
+ * An artifact name made from a file name, link host or pasted text: its
+ * extension dropped, then the shared rule's artifactNameFromText (NFC, letters
+ * of any language with their marks, digits, _ and -; other runs become one
+ * "-"), "context" when nothing is left, deduplicated against `existing` names
+ * ignoring case with "-2", "-3" suffixes.
  *
  * Note: this intentionally diverges from the server-side sanitizer in
  * importWorkspaceFile, which replaces disallowed chars with "_" and does
@@ -24,10 +24,5 @@ export function uniqueContextName(name: string, existing: readonly string[]): st
  */
 export function sanitizeContextName(rawName: string, existing: string[]): string {
   const stem = rawName.replace(/\.[^./\\]+$/, '');
-  let cleaned = stem
-    .replace(/[^\p{L}\p{N}_-]+/gu, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '');
-  if (cleaned.length === 0) cleaned = 'context';
-  return uniqueContextName(cleaned, existing);
+  return uniqueContextName(artifactNameFromText(stem) || 'context', existing);
 }

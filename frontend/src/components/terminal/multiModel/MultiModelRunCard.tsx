@@ -1,3 +1,5 @@
+import { RunChip } from '../workflows/RunChip';
+import { WORKFLOW_START_REQUESTED_LABEL } from '../workflows/workflowPresentation';
 import React, { useCallback, useId, useRef, useState } from 'react';
 import {
   MULTI_MODEL_LIMITS,
@@ -11,6 +13,7 @@ import {
   type WorkflowApprovalDto,
   type WorkflowRunDtoV1,
 } from 'michi-shared';
+import { ToolApprovalButtons, WorkflowApprovals, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import { StepRunChildren, threadRunId, useCardRuns, workflowStepRunId } from '../workflows/StepRunChildren';
 import { roleNode } from './compareRun';
 import { MenuPresence } from '../../ContextMenu';
@@ -45,6 +48,7 @@ import {
   permissionText,
   runActions,
   RUN_CHIP_COLOR,
+  runApprovals,
   runChip,
   stepCount,
   stepIcon,
@@ -238,6 +242,7 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
   const addDisabled = busy || live.length >= MULTI_MODEL_LIMITS.threads || view.threads.length >= MULTI_MODEL_LIMITS.rows;
   const synthesisRow = compare?.synthesis ?? null;
   const unavailable = compare?.unavailable ?? [];
+  const startRequested = run.scriptPlan?.startRequested;
   // The compare skin's plan always has a branch: compare.js runs one to five.
   const removable = !compare || live.length > 1;
   const switchContext = compare && controls ? compare.commands?.context : undefined;
@@ -257,6 +262,7 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
         anchor={row}
         title={replacing ? `Replace ${threadLabel(replacing)}` : 'Add a model'}
         ready={ready.state}
+        workflowAccess={target === 'add' ? undefined : run.scriptPlan?.roles.find((role) => role.key === target.key)?.access}
         onLoad={ready.load}
         current={replacing ? threadPick(replacing) : undefined}
         // The compare skin's synthesis does not answer beside the branches: any model is free for it.
@@ -270,12 +276,13 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
     );
   };
   return (
-    <article ref={cardRef} className="workflow-run-card mm-card is-plan" data-testid="multi-model-card" data-phase="proposed" aria-label={`Multi-model plan ${view.title}, needs you`}>
+    <article ref={cardRef} className={`workflow-run-card mm-card${startRequested ? '' : ' is-plan'}`} data-testid="multi-model-card" data-phase="proposed" aria-label={`Multi-model plan ${view.title}${startRequested ? '' : ', needs you'}`}>
       <div className="mm-head">
         <KindIcon kind="Multi-model plan" />
         <h3 className="title ellip">{view.title}</h3>
-        <span className="run-chip" style={{ color: RUN_CHIP_COLOR.wait.color, background: RUN_CHIP_COLOR.wait.fill }}><span className="dot" />Needs you</span>
+        {!startRequested && <span className="run-chip" style={{ color: RUN_CHIP_COLOR.wait.color, background: RUN_CHIP_COLOR.wait.fill }}><span className="dot" />Needs you</span>}
       </div>
+      {startRequested && <div className="mm-notice" role="status">{WORKFLOW_START_REQUESTED_LABEL}</div>}
       <div className="mm-plan-list">
         {view.threads.map((thread) => (
           <PlanRow
@@ -322,19 +329,19 @@ function PlanCard({ run, view, identity, pending, error, controls, cardRef, focu
           <span className="mm-pill"><ModelAvatar small runtimeId={view.callerRuntimeId} label={view.callerRuntimeLabel} />Synthesis</span>
         </div>
       )}
-      {unavailable.length > 0 && <div className="mm-notice" role="status">{joinAnd(unavailable)} can&apos;t run now. Pick another model to start.</div>}
+      {!startRequested && unavailable.length > 0 && <div className="mm-notice" role="status">{joinAnd(unavailable)} can&apos;t run now. Pick another model to start.</div>}
       <div className="mm-foot">
         <span className="mm-foot__meta">
           Same permissions as this chat ({chat ? <LivePermissionText nodeId={view.callerNodeId} view={view} /> : permissionText(view)})
         </span>
         {controls && (
           <span className="mm-foot__acts">
-            <Button variant="ghost" size="sm" disabled={busy} onClick={(event) => { swapFocus(event.currentTarget); controls.cancel(); }}>Cancel</Button>
-            <Button variant="primary" size="sm" disabled={live.length === 0 || busy || unavailable.length > 0}
+            <Button variant="ghost" disabled={busy} onClick={(event) => { swapFocus(event.currentTarget); controls.cancel(); }}>Cancel</Button>
+            {!startRequested && <Button busy={pending === 'start'} busyLabel="Starting…" variant="primary" disabled={live.length === 0 || (busy && pending !== 'start') || unavailable.length > 0}
               title={live.length === 0 ? 'Add a model first' : unavailable.length > 0 ? 'Pick another model for the one that can’t run now' : undefined}
               onClick={(event) => { swapFocus(event.currentTarget); controls.start(); }}>
-              {pending === 'start' ? 'Starting…' : `Start ${branches(live.length)}`}
-            </Button>
+              {`Start ${branches(live.length)}`}
+            </Button>}
           </span>
         )}
       </div>
@@ -356,6 +363,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch, stop }: {
   const [open, setOpen] = useState(false);
   const detail = approvalText(approval);
   const long = isLongApproval(approval);
+  const toolChoices = toolApprovalChoices(approval);
   return (
     <div className="apl" role="group" aria-label={`Approval needed: ${approval.title}`} data-card-click="ignore" data-testid="mm-approval">
       <span className="ak">{approvalKindWord(approval)}</span>
@@ -374,7 +382,7 @@ function ApprovalLine({ approval, busy, onAnswer, onOpenBranch, stop }: {
       )}
       {onAnswer && (
         <span className="bb">
-          {approval.options.map((option, index) => (
+          {toolChoices ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={busy} onAnswer={onAnswer} /> : approval.options.map((option, index) => (
             <button
               key={option.optionId}
               type="button"
@@ -684,7 +692,10 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
   // Run Retry sits by what it re-runs: a failed synthesis or addendum under the stepper, the rest under the title.
   const retryInSynthesis = retry?.target === 'synthesis' || retry?.target === 'addendum';
   const retryInStatus = !!retry && !retryInSynthesis;
-  const detail = view.phase !== 'running' ? run.statusDetail : undefined;
+  // What the run itself asks (a spent budget, a replay gone another way): on no row, so under the rows.
+  const asks = runApprovals(run);
+  // A paused run says why, unless its ask already does.
+  const detail = view.phase !== 'running' || (run.status === 'paused' && asks.length === 0) ? run.statusDetail : undefined;
   const runRetryButton = retry && controls && (
     <Button
       size="sm"
@@ -702,6 +713,7 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
       anchor={row}
       title={`Replace ${threadLabel(thread)}`}
       ready={ready.state}
+      workflowAccess={run.scriptPlan?.roles.find((role) => role.key === thread.key)?.access}
       onLoad={ready.load}
       current={threadPick(thread)}
       taken={live.filter((other) => other !== thread).map(threadPick)}
@@ -795,11 +807,7 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
       <div className="mm-head">
         <KindIcon kind="Multi-model" />
         <h3 className="title ellip">{view.title}</h3>
-        <span className="run-chip" data-testid="mm-chip" style={{ color: RUN_CHIP_COLOR[chip.tone].color, background: RUN_CHIP_COLOR[chip.tone].fill }}>
-          {chip.tone === 'run' && <span className="dot term-dot-i--run" />}
-          {chip.label}
-          {chip.time && <span className="run-chip__time">{chip.time}</span>}
-        </span>
+        <RunChip kind={view.phase} label={chip.label} color={RUN_CHIP_COLOR[chip.tone].color} fill={RUN_CHIP_COLOR[chip.tone].fill} time={chip.time} testId="mm-chip" />
       </div>
       {detail || retryInStatus ? (
         <div className="status" data-card-click="ignore">
@@ -885,6 +893,7 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
         </div>
       )}
       {synthesisLine}
+      {asks.length > 0 && <div data-card-click="ignore"><WorkflowApprovals run={{ ...run, approvals: asks }} busy={pending === 'answer'} onAnswer={onAnswer} /></div>}
       {error && <div role="alert" className="alert">{error}</div>}
       <div className="mm-foot">
         <span className="mm-foot__meta">
@@ -903,8 +912,8 @@ function ProgressCard({ run, view, identity, pending, error, controls, onAnswer,
               </Button>
             )}
             {stopBranches && controls && (
-              <Button variant="ghost" size="sm" danger aria-label="Stop all" disabled={stopBranches.disabled} onClick={controls.stop}>
-                {pending === 'stop' ? 'Stopping…' : 'Stop'}
+              <Button busy={pending === 'stop'} busyLabel="Stopping…" variant="ghost" size="sm" danger aria-label="Stop all" disabled={stopBranches.disabled} onClick={controls.stop}>
+                Stop
               </Button>
             )}
           </span>
@@ -933,7 +942,7 @@ export function MultiModelLoadError({ retrying, onRetry }: { retrying: boolean; 
       <KindIcon kind="Multi-model plan" />
       <h3 className="title ellip">Multi-model plan</h3>
       <span className="gone">Couldn&apos;t load it</span>
-      <Button variant="ghost" size="sm" disabled={retrying} onClick={onRetry}>{retrying ? 'Loading…' : 'Retry'}</Button>
+      <Button busy={retrying} busyLabel="Loading…" variant="ghost" size="sm" onClick={onRetry}>Retry</Button>
     </article>
   );
 }

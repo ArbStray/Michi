@@ -50,6 +50,7 @@ export function useFileDropZone({ enabled = true, ignore, stopPropagation = fals
   const endDrag = useCallback(() => {
     depthRef.current = 0;
     setVisible(false);
+    setFileCount(0);
   }, []);
 
   return { visible, fileCount, onDragEnter, onDragOver, onDragLeave, endDrag };

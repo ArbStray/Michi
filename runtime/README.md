@@ -286,7 +286,7 @@ One-time setup, in Kiro Crew:
 2. In **Apps**, use **Install from path** with the absolute path of the Michi
    installation's `crew-app` directory, `~/.michi/crew-app` written out in
    full: the path field does not expand `~` or `$HOME`. This release expects
-   App version 0.6.1; after the Michi installation updates, **Sync** the App.
+   App version 0.6.2; after the Michi installation updates, **Sync** the App.
 3. Consent to **sessionApproval** and confirm the App is **Enabled**.
 4. In **Developer → MCP Management**, enable `michi-crew-runtime:michi`
    **Stub / Routed** and approve its launch. After a Sync, approve it again

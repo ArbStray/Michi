@@ -1,9 +1,9 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMultiModelProposalResult, type ChatStreamEvent, type WorkflowRunDtoV1 } from 'michi-shared';
+import type { ChatStreamEvent, WorkflowRunDtoV1 } from 'michi-shared';
 import type { BackgroundSubscriber, StartRequestedSelfTurnArgs } from '../src/agents/chatHub';
 import { ParentSessionBusyError } from '../src/agents/requestedTurnStart';
-import { MultiModelError, proposeMultiModelPlanTool, type MultiModelToolCaller } from '../src/agents/multiModelTool';
+import { MultiModelError, type MultiModelToolCaller } from '../src/agents/multiModelTool';
 import type { AgentRuntime, AgentSession } from '../src/agents/types';
 import type { PermissionAnswered } from '../src/services/attentionSignals';
 import { readNodePermissionSetting, writeChatPermissionSettings } from '../src/services/chatPermissions';

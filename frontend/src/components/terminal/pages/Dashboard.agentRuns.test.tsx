@@ -23,6 +23,7 @@ const run = {
 vi.mock('../../../state/chatStore', () => {
   const actions = { closePane: vi.fn(), setPaneWidth: vi.fn(), focusPane: vi.fn(), revealNode: mocks.revealNode };
   return {
+    useOptionalChatNodeReader: () => undefined,
     useChatProjects: () => ({
       activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' },
       agentStatus: { customAgentsEnabled: mocks.customAgentsEnabled },
@@ -46,7 +47,6 @@ vi.mock('../../../services/attention/policy', async (importOriginal) => ({
 }));
 vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => null }));
 vi.mock('../TPane', () => ({ default: ({ nodeId }: { nodeId: string }) => <div className="terminal-pane">chat {nodeId}</div> }));
-vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../ResizeHandle', () => ({ default: () => null }));
 
 import TerminalDashboard from './Dashboard';

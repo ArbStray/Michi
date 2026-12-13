@@ -50,21 +50,21 @@ test('narrow toolbar retains view navigation, keyboard escape and focus', async 
   await boot(page);
   // The view toolbar acts on a conversation on screen; Home has none.
   await openThreadFromSidebar(page, 'A quieter way to work');
-  const trigger = page.getByRole('button', { name: 'Workspace views', exact: true });
+  const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
   await trigger.click();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  const map = page.getByRole('button', { name: 'Map', exact: true });
-  await expect(map).toBeVisible();
-  await map.focus();
-  await map.press('Escape');
+  const review = page.getByRole('button', { name: 'Review', exact: true });
+  await expect(review).toBeVisible();
+  await review.focus();
+  await review.press('Escape');
   await expect(trigger).toBeFocused();
-  await expect(map).toBeHidden();
+  await expect(review).toBeHidden();
   await trigger.click();
   await page.screenshot({ animations: 'disabled', path: info.outputPath('mobile-views.png') });
-  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(trigger).toBeFocused();
-  await expect(page.locator('.terminal-topbar')).toHaveAttribute('data-page', 'map');
+  await expect(page.locator('.terminal-dashboard [data-pane-kind="review"]')).toBeVisible();
 });
 
 test('system reduced motion also disables the narrow toolbar entrance', async ({ page }) => {
@@ -72,8 +72,8 @@ test('system reduced motion also disables the narrow toolbar entrance', async ({
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await boot(page);
   await openThreadFromSidebar(page, 'A quieter way to work');
-  await page.getByRole('button', { name: 'Workspace views', exact: true }).click();
-  const durations = await page.getByRole('group', { name: 'Workspace view controls' }).evaluate((el) => (
+  await page.getByRole('button', { name: /^Switch pane or view,/ }).click();
+  const durations = await page.getByRole('dialog', { name: 'Branches and panes' }).evaluate((el) => (
     getComputedStyle(el).transitionDuration.split(',').map((value) => Number.parseFloat(value))
   ));
   expect(Math.max(...durations)).toBeLessThan(0.001);
@@ -171,7 +171,7 @@ test('resizing to desktop restores its original design without losing the draft'
   await expect(page.getByRole('region', { name: 'Jump back in' }).getByTestId('home-recent')).toHaveText(/A quieter way to work/);
   await expect(editor).toHaveText('Keep this draft through resize');
   await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '10px 12px 4px');
-  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 10px 8px');
+  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 8px 8px 3.25px');
   await expect(page.locator('.mention-editor-placeholder')).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();
@@ -196,8 +196,8 @@ for (const palette of ['bone', 'monokai']) {
       }
       // The view toolbar acts on a conversation on screen; Home has none.
       await openThreadFromSidebar(page, 'A quieter way to work');
-      await page.getByRole('button', { name: 'Workspace views', exact: true }).click();
-      await expect(page.getByRole('group', { name: 'Workspace view controls' })).toHaveCSS('animation-name', 'none');
+      await page.getByRole('button', { name: /^Switch pane or view,/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Branches and panes' })).toHaveCSS('animation-name', 'none');
       await page.screenshot({animations: 'disabled', path: info.outputPath(`touch-${palette}.png`)});
     } finally { await context.close(); }
   });
@@ -273,26 +273,32 @@ test('a phone Home keeps one toolbar row and moves workspace and model to a tray
       expect(trayBox.x).toBeGreaterThan(composer.x);
       expect(trayBox.x + trayBox.width).toBeLessThan(composer.x + composer.width);
       await expect(tray.getByTitle('Switch workspace')).toContainText('Cedar Studio');
-      // The model and its effort named on the right, level with the workspace;
-      // the effort is never cut short. One layout snapshot, so nothing loading
-      // in between can shift one of them.
+      // The model named on the right, level with the workspace, its effort the
+      // dial the desktop chip draws (Extra high, fourth of five levels), never
+      // cut short. One layout snapshot, so nothing loading in between can
+      // shift one of them.
       const model = tray.locator('.composer-model-trigger');
       await expect(model.locator('.t-chip-label')).toHaveText('Sample Model');
-      await expect(model.locator('.composer-model-trigger-effort')).toHaveText('Extra high');
-      const { workspace, chip, end, effortCut } = await tray.evaluate((el) => {
+      await expect(model.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '0.75');
+      await expect(model).toHaveAttribute('aria-label', /Extra high effort/);
+      await expect(model.locator('.composer-model-trigger-effort')).toHaveCount(0);
+      const { workspace, chip, end, dial, dialSlot } = await tray.evaluate((el) => {
         const rect = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width }; };
-        const effort = el.querySelector('.composer-model-trigger-effort')!;
+        const gauge = el.querySelector('.composer-model-trigger-gauge')!;
         return {
           workspace: rect(el.querySelector('[title="Switch workspace"]')!),
           chip: rect(el.querySelector('.composer-model-trigger')!),
           end: el.getBoundingClientRect().right,
-          effortCut: effort.scrollWidth > effort.clientWidth,
+          dial: rect(gauge),
+          dialSlot: rect(gauge.parentElement!),
         };
       });
       expect(Math.abs(chip.y - workspace.y)).toBeLessThan(1);
       expect(chip.x).toBeGreaterThan(workspace.x + workspace.width);
       expect(chip.x + chip.width).toBeLessThanOrEqual(end);
-      expect(effortCut).toBe(false);
+      expect(dial.width).toBeGreaterThan(16);
+      expect(dialSlot.width).toBeGreaterThanOrEqual(dial.width - 0.5);
+      expect(dial.x + dial.width).toBeLessThanOrEqual(chip.x + chip.width);
       for (const control of await tray.locator('.t-toolbar-chip').all()) {
         expect((await box(control)).height).toBeGreaterThanOrEqual(40);
       }
@@ -324,6 +330,70 @@ test('a phone Home keeps one toolbar row and moves workspace and model to a tray
         await expect(page.getByRole('menu')).toBeVisible();
         await page.screenshot({ animations: 'disabled', path: info.outputPath(`home-greeting-${width}-permissions.png`) });
       }
+    } finally { await context.close(); }
+  }
+});
+
+test('a short phone tray cuts the workspace name before the model name, and the model name only at the workspace floor', async ({ browser, baseURL }, info) => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const status = {
+    runtime: 'codex', label: 'Codex', hasRequiredKey: true, model: 'sample-model', reasoning: 'xhigh',
+    capabilities: { modes: false, permissions: true, models: true, providerModels: false, reasoning: true, supportedReasoningLevels: levels,
+      apiKeys: false, warmSessions: false, saveContext: true, spawnBranches: true },
+    availableRuntimes: [{ id: 'codex', label: 'Codex', available: true }],
+  };
+  // A name that fits beside the workspace's 96px floor, and one that does not.
+  for (const [label, fits] of [['Opus (1M context)', true], ['Opus (1M context) Extended Preview Build', false]] as const) {
+    const catalog = { models: [{ id: 'sample-model', label, supportsReasoning: true, supportedReasoningLevels: levels, defaultReasoning: 'medium' }],
+      providers: [], capabilities: null };
+    const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    try {
+      await installMockApi(page, {
+        workspaces: [{ workspace: { id: 'ws', name: 'Dashboard-Remote Archive', created_at: 1 }, trees: [], nodes: [], messages: [], edges: [], artifacts: [] }],
+        custom: async (route) => {
+          const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
+          if (path === '/home/cards') { await route.fulfill({ json: { greeting: { text: 'Hello', detail: '' }, sets: [], generatedAt: 1, inputFingerprint: null } }); return true; }
+          if (path === '/agent/status') { await route.fulfill({ json: status }); return true; }
+          if (path === '/agent/runtime-catalog') { await route.fulfill({ json: catalog }); return true; }
+          return false;
+        },
+      });
+      await page.addInitScript(() => {
+        localStorage.setItem('michi:migrated', '1');
+        localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1 }));
+      });
+      await page.goto('/');
+      await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+      const tray = page.locator('.home-compose .composer-tray');
+      await expect(tray.locator('.composer-model-trigger .t-chip-label')).toHaveText(label);
+      await expect(tray.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '0.75');
+      const layout = await tray.evaluate((el) => {
+        // Cut short: the text is wider than the box it is drawn in.
+        const cut = (node: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return range.getBoundingClientRect().width > node.getBoundingClientRect().width + 0.5;
+        };
+        const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect();
+        return {
+          workspaceCut: cut(el.querySelector('.home-workspace-chip__label')!),
+          modelCut: cut(el.querySelector('.composer-model-trigger .t-chip-label')!),
+          start: rect('.composer-tray__start').width,
+          tray: el.getBoundingClientRect().right,
+          chip: rect('.composer-model-trigger').right,
+          dial: rect('.composer-model-trigger-gauge').right,
+        };
+      });
+      // The workspace name gives way first; the model name is cut only once
+      // the workspace is at its floor, and the dial and the chip stay inside.
+      expect(layout.workspaceCut).toBe(true);
+      expect(layout.modelCut).toBe(!fits);
+      if (fits) expect(layout.start).toBeGreaterThanOrEqual(95.5);
+      else expect(Math.abs(layout.start - 96)).toBeLessThan(0.5);
+      expect(layout.dial).toBeLessThanOrEqual(layout.chip);
+      expect(layout.chip).toBeLessThanOrEqual(layout.tray + 0.5);
+      await page.screenshot({ animations: 'disabled', path: info.outputPath(`home-tray-short-${fits ? 'fits' : 'long'}.png`) });
     } finally { await context.close(); }
   }
 });

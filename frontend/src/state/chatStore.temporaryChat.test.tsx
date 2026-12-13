@@ -18,7 +18,6 @@ vi.mock('../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChatAndObserve: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
@@ -28,7 +27,6 @@ vi.mock('../services/api', async (importOriginal) => ({
   streamMessage: vi.fn(() => () => {}),
   getSavedTurn: vi.fn(async () => null),
 }));
-vi.mock('../services/notifications', () => ({ notify: vi.fn() }));
 vi.mock('../services/api/assistant', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../services/api/assistant')>()),
   fetchAssistant: vi.fn(() => new Promise(() => {})),

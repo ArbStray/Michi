@@ -5,13 +5,13 @@ import { ApprovalCoordinator, chatApprovalOptions } from '../../core/approvals';
 import { acpPermissionToolName, acpToolIdentity, kiroBrokerToolName, KiroToolCallNames, type KiroToolNameResolver } from './kiroToolNames';
 import { isHeadlessOwner, isInteractiveOwner } from './kiroOwner';
 import { interactiveOwner } from '../../contract/types';
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
     extractToolUsePurpose,
     KiroSteeringParser,
+    parsePlanEntries,
     parseSubagentActivityPayload,
     parseSubagentRoster,
     type SteeringSegment,
@@ -40,17 +40,18 @@ import type {
     RuntimeSessionOwner,
     RuntimeToolProfile,
 } from "../../contract/types";
-import type { NormalizedEvent, PlanEntry } from "../../contract/events";
+import type { NormalizedEvent } from "../../contract/events";
 import { omitInlineImages, TOOL_PAYLOAD_MAX, truncateToolOutput } from "../../contract/toolPayload";
 import { ACPError, ACPRequestNotSentError, type AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acpClient";
 import type { AcpAgentRuntime } from "./AcpAgentRuntime";
 import { KIRO_FLAVOR, type AcpAgentFlavor } from "./acpAgentFlavor";
 import { injectedHostEvent } from "./kiroHostEvents";
 import { KIRO_APPROVE_FOR_ME_PRESET, KIRO_METADATA_DONE_SENTINEL, restrictedSessionName, type KiroPageTurnAttribution } from "./kiroProtocol";
-import { describeLinkedImages, imageMimeType, prepareAttachments, type ResolvedAttachment } from "../../core/attachments";
+import { describeLinkedImages, imageMimeType, prepareAttachments, readInlineImages, type ResolvedAttachment } from "../../core/attachments";
 import { expandSkillPrompt, skillHistoryText } from "../../core/skills";
 import { turnContextPrefix } from "../../core/turnText";
 import { classifyAcpError, isRetryable, KiroCancelRecoveryBusyError, needsRespawn, retryReason, toErrorKind } from "./acpErrors";
+import { providerBoundaryErrorCode } from "../../core/providerTurnError";
 import { HEARTBEAT_INTERVAL_MS } from "../../core/constants";
 import { kiroRequestDetail } from "../../core/workflows/kiroWorkflowBridge";
 import { bindMaintenanceTurn, pageAttributionFor } from "../../core/maintenanceTurn";
@@ -58,23 +59,8 @@ import { bindMaintenanceTurn, pageAttributionFor } from "../../core/maintenanceT
 /** How often a cancel recovery blocked by a busy peer checks again. */
 const CANCEL_RECOVERY_POLL_MS = 500;
 
-/** Read local image attachments into ACP image prompt blocks. kiro-cli
- *  advertises promptCapabilities.image: true. Paths have already been
- *  stat-checked by partitionAttachments; a file that vanished since then is
- *  skipped rather than failing the turn. */
-function buildKiroImageBlocks(images: ResolvedAttachment[]): AcpPromptBlock[] {
-    const blocks: AcpPromptBlock[] = [];
-    for (const attachment of images) {
-        const mimeType = imageMimeType(attachment.absPath);
-        if (!mimeType) continue;
-        try {
-            const data = fs.readFileSync(attachment.absPath).toString("base64");
-            blocks.push({ type: "image", mimeType, data });
-        } catch {
-            // Unreadable attachment — skip.
-        }
-    }
-    return blocks;
+async function buildKiroImageBlocks(images: ResolvedAttachment[], signal: AbortSignal): Promise<AcpPromptBlock[]> {
+    return (await readInlineImages(images, { signal })).map((image) => ({ type: "image", ...image }));
 }
 
 /** Local image attachments as ACP resource_link blocks to their files
@@ -121,6 +107,32 @@ function standardToolOutput(rawOutput: unknown, contentOutput: string | undefine
         return JSON.stringify(rawOutput);
     }
     return contentOutput || undefined;
+}
+
+type FileChange = Extract<NormalizedEvent, { kind: 'file_change' }>;
+
+function* toolFileChanges(update: AcpUpdate, changesByCall: Map<string, Map<string, FileChange> | null>, declined: boolean): Generator<FileChange> {
+    const { toolCallId, status, content } = update;
+    if (typeof toolCallId !== 'string' || !toolCallId) return;
+    let changes = changesByCall.get(toolCallId);
+    if (changes === null) return;
+    if (declined || status === 'failed') {
+        changesByCall.set(toolCallId, null);
+        return;
+    }
+    for (const block of Array.isArray(content) ? content : []) {
+        if (block?.type !== 'diff' || typeof block.path !== 'string' || typeof block.newText !== 'string'
+            || (block.oldText != null && typeof block.oldText !== 'string')) continue;
+        if (!changes) {
+            changes = new Map();
+            changesByCall.set(toolCallId, changes);
+        }
+        changes.set(block.path, { kind: 'file_change', toolCallId, path: block.path, before: block.oldText ?? null, after: block.newText });
+    }
+    if (status === 'completed') {
+        changesByCall.set(toolCallId, null);
+        if (changes) yield* changes.values();
+    }
 }
 
 export { KIRO_METADATA_DONE_SENTINEL };
@@ -235,7 +247,7 @@ export class AcpAgentSession implements AgentSession {
     }>();
     /** The tool call of each approval shown and not yet answered, by requestId (see settleDeclinedToolCall). */
     private readonly permissionToolCalls = new Map<number, string>();
-    /** Tool calls whose approval was declined; their later non-terminal updates stay failed. */
+    /** Tool calls whose approval was declined; standard ACP also keeps their non-terminal updates failed. */
     private readonly declinedToolCalls = new Set<string>();
     public readonly runtimeProfileHash?: string | null;
     public parentChatId?: string;
@@ -373,8 +385,9 @@ export class AcpAgentSession implements AgentSession {
      * card would stay running: mark it failed.
      */
     private settleDeclinedToolCall(toolCallId: unknown): void {
-        if (!this.standardAcp || typeof toolCallId !== 'string' || !toolCallId) return;
+        if (typeof toolCallId !== 'string' || !toolCallId) return;
         this.declinedToolCalls.add(toolCallId);
+        if (!this.standardAcp) return;
         this.runtime.getClient?.(this.cwd)?.injectUpdate(this.nativeSessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
     }
 
@@ -386,6 +399,7 @@ export class AcpAgentSession implements AgentSession {
     private clearPermissions(): void {
         this.pendingChatPermissions.clear();
         this.permissionToolCalls.clear();
+        this.declinedToolCalls.clear();
     }
 
     /**
@@ -519,7 +533,7 @@ export class AcpAgentSession implements AgentSession {
             ? `${this.firstMessagePreamble}\n${textForModel}`
             : textForModel;
         this.firstMessagePreamble = null;
-        const imageBlocks = linkImages ? buildImageLinkBlocks(imageAttachments) : buildKiroImageBlocks(imageAttachments);
+        const imageBlocks = linkImages ? buildImageLinkBlocks(imageAttachments) : await buildKiroImageBlocks(imageAttachments, turn.signal);
         const buf: string[] = [];
         this.pendingAssistantBuf = buf;
         try {
@@ -543,7 +557,6 @@ export class AcpAgentSession implements AgentSession {
             if (metaAgent) this.runtime.assertMetaAgentReady(this.nativeSessionId);
         } finally {
             this.clearPermissions();
-            this.declinedToolCalls.clear();
             if (buf.length > 0) {
                 this.history.push({ role: "assistant", content: buf.join("") });
             }
@@ -586,8 +599,9 @@ export class AcpAgentSession implements AgentSession {
         let retryActive = false;
         while (true) {
             let firstVisibleYielded = false;
+            let promptAttempted = false;
             try {
-                for await (const ev of this.runPromptOnce(text, imageBlocks, signal)) {
+                for await (const ev of this.runPromptOnce(text, imageBlocks, signal, () => { promptAttempted = true; })) {
                     if (retryActive && ev.kind !== "heartbeat") {
                         yield { kind: "retry_end" };
                         retryActive = false;
@@ -614,18 +628,25 @@ export class AcpAgentSession implements AgentSession {
                     yield { kind: "turn_end", stopReason: "cancelled" };
                     return;
                 }
+                const providerCode = providerBoundaryErrorCode(err)
+                    ?? providerBoundaryErrorCode(err instanceof ACPError ? err.rpcData : undefined);
+                if (providerCode && err instanceof Error) {
+                    Object.assign(err, { acpErrorKind: providerCode });
+                    throw err;
+                }
                 if (isHeadlessOwner(this.owner)) throw err;
                 const cls = classifyAcpError(err);
-                // V3 has no idempotency key: an absent response does not prove
-                // the submitted prompt did no work. Only a transport preflight
-                // rejection is known not to have reached the server.
+                // V3 and ACP presets have no idempotency key: an absent response does not prove
+                // the submitted prompt did no work. Before prompt(), or on a transport
+                // preflight rejection, submission is known not to have happened.
                 // An agent that answered the prompt with an error tagged
                 // `prompt_submitted` took it and ran it: resending would repeat the work.
                 const submitted = err instanceof ACPError && (err.rpcData as { code?: unknown } | undefined)?.code === 'prompt_submitted';
-                const safeToResend = !submitted && (this.nativeEngine !== 'v3' || err instanceof ACPRequestNotSentError);
+                const requiresPreflight = this.nativeEngine === 'v3' || !this.flavor.retryAmbiguousV2Prompt;
+                const safeToResend = !submitted && (!promptAttempted || !requiresPreflight || err instanceof ACPRequestNotSentError);
                 const canRetry = safeToResend && attempt === 0 && !firstVisibleYielded && isRetryable(cls);
                 if (!safeToResend && !submitted && isRetryable(cls) && err instanceof Error) {
-                    err.message = `Kiro stopped responding after the request was submitted. It may have performed actions. Check the session before retrying. ${err.message}`;
+                    err.message = `${this.runtime.label} stopped responding after the request was submitted. It may have performed actions. Check the session before retrying. ${err.message}`;
                 }
                 if (!canRetry) {
                     (err as { acpErrorKind?: string }).acpErrorKind = toErrorKind(cls);
@@ -716,7 +737,7 @@ export class AcpAgentSession implements AgentSession {
      * `chunk` before rethrowing, so a turn that produced ANY visible output is
      * observable to the wrapper (which then declines to retry).
      */
-    private async *runPromptOnce(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal): AsyncIterableIterator<NormalizedEvent> {
+    private async *runPromptOnce(text: string, imageBlocks: AcpPromptBlock[], signal: AbortSignal, onPromptAttempt: () => void): AsyncIterableIterator<NormalizedEvent> {
         this.clearPermissions();
         if (signal.aborted) {
             yield { kind: "turn_end", stopReason: "cancelled" };
@@ -746,6 +767,7 @@ export class AcpAgentSession implements AgentSession {
             // Recovery can replace the MCP group. Activate the rebuilt binding
             // only once the native client is ready to accept this prompt.
             endMcpTurn = this.runtime.beginMcpSessionTurn?.(this.nativeSessionId, () => this.getActivePageTurnAttribution());
+            onPromptAttempt();
             yield* this.translateUpdates(c.prompt(this.nativeSessionId, text, imageBlocks, signal), signal);
         } finally {
             endMcpTurn?.();
@@ -988,6 +1010,8 @@ export class AcpAgentSession implements AgentSession {
         // What kiro-cli named this turn's tool calls; v2 permission requests carry no name.
         const resolveToolName = this.toolNameResolver;
         const toolCallNames = new KiroToolCallNames(undefined, resolveToolName);
+        // A terminal call keeps only its ID, so repeated updates cannot emit its changes twice.
+        const changesByCall = new Map<string, Map<string, FileChange> | null>();
         const flush = (): NormalizedEvent[] => [
             ...narrationEvents(narration.flushAll()),
             ...steeringEvents(steeringParser.push(completionStripper.flush())),
@@ -996,7 +1020,10 @@ export class AcpAgentSession implements AgentSession {
         try {
             for await (const update of updates) {
                 const kind = update.sessionUpdate;
-                if (kind === 'tool_call' || kind === 'tool_call_update') toolCallNames.remember(update);
+                if (kind === 'tool_call' || kind === 'tool_call_update') {
+                    toolCallNames.remember(update);
+                    yield* toolFileChanges(update, changesByCall, this.declinedToolCalls.has(update.toolCallId));
+                }
                 if (kind === 'session_state') {
                     yield { kind: 'session_state', state: this.presentState(update.state) };
                 } else if (kind === "agent_message_chunk") {
@@ -1031,15 +1058,7 @@ export class AcpAgentSession implements AgentSession {
             } else if (kind === 'session_info_update') {
                 yield* this.flavor.sessionInfoEvents(update);
             } else if (kind === "plan") {
-                const entries = Array.isArray(update.entries) ? update.entries : [];
-                yield {
-                    kind: "plan",
-                    entries: entries.map((e: any) => ({
-                        content: String(e?.content ?? ""),
-                        priority: (e?.priority === "high" || e?.priority === "low" ? e.priority : "medium") as PlanEntry["priority"],
-                        status: (e?.status === "in_progress" || e?.status === "completed" ? e.status : "pending") as PlanEntry["status"],
-                    })),
-                };
+                yield { kind: "plan", entries: parsePlanEntries(update.entries) };
             } else if ((kind === "tool_call" || kind === "tool_call_update")
                 && kiroSubtaskId(update) && !isKiroDelegation(update)) {
                 // V3 child tool of a subagent: it is the subagent's activity,
@@ -1064,9 +1083,7 @@ export class AcpAgentSession implements AgentSession {
                 const rawOutputStr = this.standardAcp ? standardToolOutput(rawOutput, contentOutput) : (rawOutput != null
                     ? (typeof rawOutput === "string" ? rawOutput : JSON.stringify(rawOutput))
                     : contentOutput) || undefined;
-                const outputStr = rawOutputStr
-                    ? this.runtime.host.prompt.toolResultForDisplay?.(rawOutputStr) ?? rawOutputStr
-                    : undefined;
+                const outputStr = rawOutputStr || undefined;
                 const delegation = isKiroDelegation(update);
                 // agy keeps reporting a declined call as in_progress after the decline.
                 const declined = this.standardAcp && this.declinedToolCalls.has(update.toolCallId)
@@ -1127,7 +1144,11 @@ export class AcpAgentSession implements AgentSession {
                 const host = this.hostPermissions.get(update.requestId);
                 if (host) yield host.event;
             } else if (kind === "permission_request") {
-                if (signal.aborted || this.runtime.host.profile.isRestricted(this.toolProfile)) { this.runtime.cancelPermission(this.nativeSessionId, update.requestId); continue; }
+                if (signal.aborted || this.runtime.host.profile.isRestricted(this.toolProfile)) {
+                    this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
+                    if (typeof update.toolCall?.toolCallId === 'string') changesByCall.set(update.toolCall.toolCallId, null);
+                    continue;
+                }
                 // Incoming permission request from kiro-cli — headless owners
                 // route through the Run permission broker; interactive owners
                 // forward to SSE for the frontend approval dialog.
@@ -1306,7 +1327,7 @@ export class AcpAgentSession implements AgentSession {
                 const dur = Number(update.turnDurationMs);
                 yield {
                     kind: "usage_summary" as const,
-                    contextUsagePercentage: Number.isFinite(pct) ? pct : 0,
+                    ...(update.contextUsagePercentage != null && Number.isFinite(pct) ? { contextUsagePercentage: pct } : {}),
                     totalCredits: Number.isFinite(credits) ? credits : 0,
                     charge: { amount: Number.isFinite(credits) ? credits : 0, unit: "credits" as const, provenance: "native_metering" as const },
                     source: "native",
@@ -1318,8 +1339,13 @@ export class AcpAgentSession implements AgentSession {
                     serverName: String(update.serverName ?? ""),
                     error: String(update.error ?? ""),
                 };
+            } else if (kind === 'warning' && typeof update.message === 'string') {
+                yield { kind: 'warning' as const, source: String(update.source ?? 'kiro'), category: 'provider' as const,
+                    message: update.message, ...(typeof update.code === 'string' ? { code: update.code } : {}) };
             } else if (kind === 'runtime_error') {
-                yield { kind: 'runtime_error', error: String(update.error ?? 'Kiro reported an error') };
+                const error = String(update.error ?? 'Kiro reported an error');
+                const code = providerBoundaryErrorCode(update) ?? providerBoundaryErrorCode(error);
+                yield { kind: 'runtime_error', error, ...(code ? { code } : {}) };
             } else if (kind === "user_input_request") {
                 yield {
                     kind: "user_input_request" as const,

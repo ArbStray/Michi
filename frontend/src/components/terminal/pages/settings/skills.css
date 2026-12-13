@@ -83,7 +83,6 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.skills-file-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; color: var(--term-danger-text); font-size: var(--fs-lg); }
 .skills-settings .settings-history__error ul { margin: 0; padding-left: 18px; }
 
 /* New skill and Edit. */
@@ -137,7 +136,7 @@
 .skills-settings .settings-history__toolbar { flex-wrap: wrap; }
 .skills-settings .skills-problem { display: flex; gap: 6px; align-items: center; color: var(--term-waiting-text); }
 .skills-error, .skills-status { padding-left: 52px; }
-.skills-status::before { content: ''; width: 12px; height: 12px; border: 1px solid var(--term-line); border-top-color: var(--term-mid); border-radius: 50%; animation: skills-spin 1s linear infinite; }
+.skills-status::before { content: ''; width: 12px; height: 12px; border: 1px solid var(--term-line); border-top-color: var(--term-mid); border-radius: 50%; animation: skills-spin var(--t-loop-fast) linear infinite; }
 @keyframes skills-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .skills-status::before { animation: none; } }
-.terminal-settings .skills-settings :is(.ui-input, .ui-select), .skills-dialog .ui-input { background: var(--term-surface); border: 1px solid var(--term-line); }
+.terminal-settings .skills-settings :is(.ui-input, .ui-select), .skills-dialog .ui-input { background-color: var(--term-surface); border: 1px solid var(--term-line); }

@@ -1,12 +1,6 @@
-import { MICHI_AGENT_RUNTIMES, runtimeShortLabel } from 'michi-shared';
+import { runtimeShortLabel } from 'michi-shared';
 
 // The runtime names of Pages upkeep, shared by Settings › <name> › Pages upkeep and Pages.
-
-export type MetaAgentRuntimeId = typeof MICHI_AGENT_RUNTIMES[number];
-
-const LABELS: Record<MetaAgentRuntimeId, string> = {
-  claude: 'Claude', pi: 'Pi', codex: 'Codex', kiro: 'Kiro',
-};
 
 export interface RuntimeUnavailableText {
   /** One plain sentence, e.g. "Codex isn’t installed on this computer." */
@@ -38,13 +32,9 @@ export function runtimeUnavailableText(id: string, reason: string | null | undef
   return { text: `${label} can’t be used on this computer right now.`, install: [], detail: raw };
 }
 
-export function isMetaAgentRuntime(id: string): id is MetaAgentRuntimeId {
-  return (MICHI_AGENT_RUNTIMES as readonly string[]).includes(id);
-}
-
 /** The Meta agent can follow the global runtime, which may be one it does not list. */
 export function metaAgentRuntimeLabel(id: string): string {
-  return isMetaAgentRuntime(id) ? LABELS[id] : runtimeShortLabel(id) ?? id;
+  return runtimeShortLabel(id) ?? id;
 }
 
 export interface MetaAgentProfile { runtimeId: string; modelId: string | null; reasoning: string | null }

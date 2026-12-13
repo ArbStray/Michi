@@ -93,7 +93,7 @@ export interface CompanionPanelState {
   focusMessage: { id: string; seq: number } | null;
   /** Whether Chat's History view is open. */
   historyOpen: boolean;
-  /** The user has opened the panel on this machine before; until then the button shows a New dot. */
+  /** Whether an implicit open can restore the last tab instead of the first-open Chat default. */
   openedBefore: boolean;
 }
 
@@ -179,10 +179,6 @@ function isInCompanionPanel(element: Element | null | undefined): boolean {
   return !!element?.closest?.(COMPANION_PANEL_SELECTOR);
 }
 
-function focusIsInPanel(): boolean {
-  return typeof document !== 'undefined' && isInCompanionPanel(document.activeElement);
-}
-
 function noteReturnFocus(): void {
   if (typeof document === 'undefined') return;
   const active = document.activeElement;
@@ -202,7 +198,7 @@ export function openCompanionPanel(req: OpenCompanionPanelRequest = {}): void {
     : req.focusItem ? 'today'
     : req.tab ?? (state.openedBefore ? state.tab : 'chat');
   if (!state.openedBefore) {
-    try { window.localStorage.setItem(OPENED_KEY, '1'); } catch { /* the dot shows again next time */ }
+    try { window.localStorage.setItem(OPENED_KEY, '1'); } catch { /* next load keeps the first-open Chat default */ }
   }
   if (!state.open) noteReturnFocus();
   const request: CompanionPanelRequest = {
@@ -256,20 +252,14 @@ export function closeCompanionPanel(): void {
 /**
  * ⌘J (`chat`) and ⇧⌘J (`today`), DESIGN-v2 §1.2. ⌘J: closed → open on Chat
  * with the composer focused, or on Today while something waiting there is
- * unseen (the Topbar button's rule); open on Today, or on Chat with focus in
- * the panel → close; on Chat with focus elsewhere → focus the composer.
- * ⇧⌘J: open on Today; already on Today with focus in the panel → close.
+ * unseen (the Topbar button's rule); open → close, wherever focus is
+ * (owner 2026-12-10). ⇧⌘J: closed or on Chat → open on Today; on Today →
+ * close.
  */
 export function toggleCompanionPanel(tab: CompanionTab): void {
-  const inPanel = state.open && focusIsInPanel();
-  if (tab === 'chat') {
-    // On Today ⌘J closes wherever focus is: a click on Today's content or a link out leaves focus outside the panel.
-    if (inPanel || (state.open && state.tab === 'today')) closeCompanionPanel();
-    else openCompanionPanel({ tab: !state.open && needsReview() ? 'today' : 'chat' });
-    return;
-  }
-  if (inPanel && state.tab === 'today') closeCompanionPanel();
-  else openCompanionPanel({ tab: 'today' });
+  // Open, the chord closes wherever focus is: a click on the page leaves focus outside the panel.
+  if (tab === 'chat' ? state.open : state.open && state.tab === 'today') closeCompanionPanel();
+  else openCompanionPanel({ tab: tab === 'chat' && needsReview() ? 'today' : tab });
 }
 
 function needsReview(): boolean {

@@ -23,7 +23,7 @@ const piTools = require('../src/agents/pi/piTools');
 const mcp = require('../src/services/piMcpConfig');
 
 const HANDOFF = 'Recovery handoff:\nA found the answer is 42.';
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 let dataDir: string;
 let previousDataDir: string | undefined;

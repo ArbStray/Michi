@@ -31,6 +31,53 @@ const baseMsg = {
 
 const noop = () => {};
 
+describe('transcript motion', () => {
+  const props = { index: 0, isDark: false, copyText: () => '', density: 'comfortable' as const, showThoughts: true };
+  const reply = { ...baseMsg, role: 'assistant' as const, text: '', streaming: true };
+
+  it.each(['stopped', 'failed'] as const)('fades pending dots as the %s tail enters', (end) => {
+    const { getByRole, rerender, getByText } = render(<MessageBlock {...props} m={reply} fresh />);
+    const dots = getByRole('status', { name: 'Loading' });
+    rerender(<MessageBlock {...props} fresh m={{ ...reply, streaming: false, turnEnd: end === 'stopped' ? end : undefined }}
+      isErrorTail={end === 'failed'} errorMessage="Lost the connection" />);
+    expect(dots.isConnected).toBe(true);
+    expect(dots.closest('[aria-hidden="true"]')).toBeTruthy();
+    const tail = getByText(end === 'stopped' ? 'Stopped' : 'Lost the connection');
+    expect(tail.closest('[style*="opacity: 0"]')).toBeTruthy();
+  });
+
+  it('keeps the outgoing plan mark until the completed mark fades in', () => {
+    const entry = { content: 'Check the result', priority: 'medium' as const, status: 'in_progress' as const };
+    const { getByText, rerender } = render(<MessageBlock {...props} m={{ ...reply, plan: [entry] }} />);
+    const mark = getByText('›');
+    rerender(<MessageBlock {...props} m={{ ...reply, plan: [{ ...entry, status: 'completed' }] }} />);
+    expect(mark.closest('[aria-hidden="true"]')).toBeTruthy();
+    expect(getByText(entry.content).parentElement?.querySelector('svg')).toBeTruthy();
+  });
+
+  it('reveals the retry footer and gives focus back as soon as Escape closes it', () => {
+    const { getByRole, queryByRole } = render(<MessageBlock {...props} m={baseMsg} hasLaterMessages onRetry={noop} />);
+    fireEvent.click(getByRole('button', { name: /^Retry this turn/ }));
+    const footer = getByRole('group', { name: 'Retry this turn' });
+    expect(footer.parentElement?.style.opacity).toBe('0');
+    fireEvent.keyDown(footer, { key: 'Escape' });
+    expect(queryByRole('group', { name: 'Retry this turn' })).toBeNull();
+    expect(document.activeElement).toBe(getByRole('button', { name: /^Retry this turn/ }));
+  });
+
+  it('reveals the run-again confirmation and removes it immediately when the result is kept', () => {
+    const { getByRole, queryByRole } = render(<MessageBlock {...props} m={{ ...reply, streaming: false }}
+      isErrorTail errorKind="turn_persistence_failed" onRetry={noop} onRunAgain={noop} />);
+    // Run again is one of the other ways to recover, behind the ▾ beside Check original turn.
+    fireEvent.click(getByRole('button', { name: 'More recovery actions' }));
+    fireEvent.click(getByRole('menuitem', { name: 'Run again…' }));
+    const footer = getByRole('group', { name: 'Confirm running again' });
+    expect(footer.parentElement?.style.opacity).toBe('0');
+    fireEvent.click(getByRole('button', { name: 'Keep current result' }));
+    expect(queryByRole('group', { name: 'Confirm running again' })).toBeNull();
+  });
+});
+
 function renderMessage(
   overrides: Partial<ChatMessage>,
   extraProps?: {
@@ -207,10 +254,15 @@ describe('MessageBlock — answer meta line', () => {
     </>);
     for (const action of ['Copy message', 'Retry this turn', 'Branch from here']) {
       for (const excerpt of ['Check the logs', 'Results from the latest…']) {
-        expect(screen.getByRole('button', { name: `${action}: “${excerpt}”` }).title).toBe(action);
+        const button = screen.getByRole('button', { name: `${action}: “${excerpt}”` });
+        expect(button.hasAttribute('title')).toBe(false);
+        fireEvent.keyDown(document, { key: 'Tab' });
+        fireEvent.focus(button);
+        expect(screen.getByRole('tooltip').textContent).toBe(action);
+        fireEvent.blur(button);
       }
     }
-    expect(screen.getByRole('button', { name: 'Edit and resend: “Check the logs”' }).title).toBe('Edit and resend');
+    expect(screen.getByRole('button', { name: 'Edit and resend: “Check the logs”' }).hasAttribute('title')).toBe(false);
   });
 
   it('shows only what the answer has', () => {
@@ -345,8 +397,8 @@ describe('MessageBlock — error-tail row', () => {
     expect(getByText(msg)).not.toBeNull();
   });
 
-  it('tells a Codex user without a login to run codex login, with Retry and Test Connection but no Resume', () => {
-    const { container, getByTestId } = render(
+  it('tells a Codex user without a login to run codex login, with Retry, Test connection behind its ▾, and no Resume', () => {
+    const { container, getByTestId, getByRole, getAllByRole } = render(
       <MessageBlock
         m={{ ...baseMsg, role: 'assistant', text: 'Codex needs a login' }}
         index={0} isDark={false} onEdit={noop} copyText={() => ''} showThoughts={false}
@@ -357,11 +409,12 @@ describe('MessageBlock — error-tail row', () => {
     expect(container.textContent).toContain('run codex login');
     expect(container.textContent).not.toContain('credential refresh');
     expect(container.textContent).not.toMatch(/resume/i);
-    expect(getByTestId('error-tail-test-connection')).not.toBeNull();
-    expect(getByTestId('error-tail-retry')).not.toBeNull();
+    expect(getByTestId('error-tail-retry').textContent).toBe('Retry');
+    fireEvent.click(getByRole('button', { name: 'More recovery actions' }));
+    expect(getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Test connection']);
   });
 
-  it('leaves no hover tint on Test Connection once a test the pointer left finishes', async () => {
+  it('makes Test connection the line\'s own button when nothing else can be done, and leaves no tint on it after a test', async () => {
     let finish!: (result: { ok: boolean }) => void;
     const { getByTestId } = render(
       <MessageBlock
@@ -372,13 +425,18 @@ describe('MessageBlock — error-tail row', () => {
         onTestConnection={() => new Promise((resolve) => { finish = resolve; })}
       />,
     );
-    const button = getByTestId('error-tail-test-connection');
+    const button = getByTestId('error-tail-test-connection') as HTMLButtonElement;
     fireEvent.mouseEnter(button);
     fireEvent.click(button);
     fireEvent.mouseLeave(button);
+    // One test at a time.
+    expect(button.disabled).toBe(true);
     await act(async () => { finish({ ok: false }); });
-    expect(button.textContent).toBe('Test Connection');
-    expect(button.style.background).not.toContain('danger');
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toBe('Test connection');
+    // The shared Button: no danger outline, no inline tint.
+    expect(button.className).toBe('ui-btn ui-btn--sm');
+    expect(button.getAttribute('style')).toBeNull();
   });
 });
 
@@ -427,14 +485,15 @@ describe('MessageBlock — copy', () => {
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     const { view, button } = await press(() => 'run text');
     expect(writeText).toHaveBeenCalledWith('run text');
-    expect(button.querySelector('path')!.getAttribute('d')).toBe('M3 8.5l3.5 3.5L13 5');
+    expect(button.querySelectorAll('svg')).toHaveLength(2);
+    expect(button.querySelector('.copy-feedback-glyph')?.getAttribute('data-copied')).toBe('true');
     expect(view.getByRole('status').textContent).toBe('Copied');
   });
 
   it('says so instead of ticking when the browser has no clipboard here', async () => {
     vi.stubGlobal('navigator', {});
     const { view, button } = await press(() => 'run text');
-    expect(button.querySelector('path')!.getAttribute('d')).not.toBe('M3 8.5l3.5 3.5L13 5');
+    expect(button.querySelector('.copy-feedback-glyph')?.getAttribute('data-copied')).toBe('false');
     expect(view.getByRole('status').textContent).toMatch(/Couldn’t copy/);
   });
 });
@@ -525,6 +584,28 @@ describe('MessageBlock — editing a sent message', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Edit and resend:/ }));
   });
 
+  it('cross-fades the editor into the resent bubble in the same row, and mounts either one settled', async () => {
+    const props = { index: 0, isDark: false, onEdit: noop, copyText: () => '', showThoughts: false, density: 'comfortable' as const, onEditCancel: noop, onEditSave: noop };
+    const { container, rerender } = render(<MessageBlock m={baseMsg} {...props} editing />);
+    // Whatever the row mounts with renders settled: the editor's layer is opaque from its first frame.
+    const editorLayer = container.querySelector('textarea.user-edit-area')!.closest('.user-message-layer') as HTMLElement;
+    expect(editorLayer.style.opacity).toBe('1');
+    // Resend: the row keeps its block, the editor leaves inert while the new bubble fades in over it.
+    rerender(<MessageBlock m={{ ...baseMsg, id: 'm1-resent', text: 'hello, edited' }} {...props} editing={false} />);
+    expect(editorLayer.isConnected).toBe(true);
+    expect(editorLayer.getAttribute('aria-hidden')).toBe('true');
+    expect(editorLayer.hasAttribute('data-leaving')).toBe(true);
+    expect(editorLayer.hasAttribute('inert')).toBe(true);
+    const bubble = container.querySelector('.terminal-message-user') as HTMLElement;
+    expect(bubble.textContent).toContain('hello, edited');
+    expect(bubble.closest('[data-leaving]')).toBeNull();
+    // The bubble enters from the editor: its layer starts transparent and fades in.
+    const layer = bubble.closest('.user-message-layer') as HTMLElement;
+    expect(layer.style.opacity).toBe('0');
+    expect(layer.style.transform).toBe('');
+    await waitFor(() => expect(editorLayer.isConnected).toBe(false));
+  });
+
   it('labels Save with the key that saves', () => {
     const onEditSave = vi.fn();
     const { container } = render(
@@ -601,13 +682,13 @@ describe('MessageBlock — subagents forwarding', () => {
       />,
     );
     expect(getByTestId('subagent-card')).toBeTruthy();
-    expect(container.textContent).toContain('working');
+    expect(container.textContent).toContain('Running');
     expect(container.textContent).not.toContain('Glob');
   });
 });
 
 describe('MessageBlock — collapsed user text', () => {
-  it('fades the clamped content with a mask, not a colour over it, and keeps the expansion control outside it', () => {
+  it('keeps the mask on the growing edge until the expansion finishes', async () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(500);
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
     try {
@@ -627,7 +708,9 @@ describe('MessageBlock — collapsed user text', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       fireEvent.click(toggle);
       expect(getByRole('button', { name: 'Show less' }).getAttribute('aria-expanded')).toBe('true');
-      expect(content.style.maskImage).toBe('');
+      expect(content.style.maskImage).toContain('linear-gradient');
+      expect(toggle.querySelector('[aria-hidden="true"]')?.textContent).toBe('Show more');
+      await waitFor(() => expect(content.style.maskImage).toBe(''));
       expect(content.style.maxHeight).toBe('');
       fireEvent.click(toggle);
       expect(content.style.maskImage).toContain('linear-gradient');

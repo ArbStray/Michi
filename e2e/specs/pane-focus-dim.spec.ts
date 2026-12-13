@@ -7,10 +7,16 @@ import { installMockApi } from '../fixtures/mockApi';
 // The text it holds keeps its own colour, and the layer must never take a
 // click, a text selection or a drag from the pane under it.
 
+// The roots of the cards a transcript shows: workflow, multi-model and
+// delegation cards, a run's permission ask, branch anchors, show_blocks and
+// ask_user cards, the turn's receipt ledger, and a workflow's changes and save
+// rows. The pane also shows a real show_blocks set, poll and stats.
+const CARD_ROOTS = ['workflow-run-card', 'agent-run-ask', 't-branch-anchors-list', 't-cb-card', 't-cb-stats', 'ask-card', 'receipt-ledger__list', 'wf-changes', 'wf-save'];
+
 const pane = (page: Page, id: string) => page.locator(`.terminal-pane[data-node-id="${id}"]`);
 const answer = (page: Page, id: string) => pane(page, id).getByText(`The ${id} layout is ready for review.`);
 
-async function seedTwoPanes(page: Page) {
+async function seedTwoPanes(page: Page, { blocks = false }: { blocks?: boolean } = {}) {
   await installMockApi(page, {
     custom: async route => {
       const pathname = new URL(route.request().url()).pathname;
@@ -25,7 +31,7 @@ async function seedTwoPanes(page: Page) {
       return false;
     },
   });
-  await page.addInitScript(() => {
+  await page.addInitScript((withBlocks) => {
     if (sessionStorage.getItem('dim-seeded')) return;
     sessionStorage.setItem('dim-seeded', '1');
     localStorage.clear();
@@ -36,7 +42,14 @@ async function seedTwoPanes(page: Page) {
       messages: [
         { id: `${id}-question`, role: 'user', text: `Review the ${id} part.`, toolCalls: [], createdAt: 1 },
         { id: `${id}-answer`, role: 'assistant', text: '', toolCalls: [], createdAt: 2,
-          blocks: [{ id: `${id}-block`, kind: 'answer', rawText: `The ${id} layout is ready for review.` }] },
+          blocks: [
+            { id: `${id}-block`, kind: 'answer', rawText: `The ${id} layout is ready for review.` },
+            // A show_blocks set: a poll card and a row of stats.
+            ...(withBlocks ? [{ id: `${id}-cards`, kind: 'blocks', title: 'Pick a day', fallbackText: 'Pick a day', blocks: [
+              { type: 'poll', id: `${id}-poll`, question: 'Which day should we leave?', options: ['Friday', 'Saturday'] },
+              { type: 'stat', id: `${id}-stat`, label: 'Budget left', value: '$420' },
+            ] }] : []),
+          ] },
       ],
     }]));
     localStorage.setItem('michi:migrated', '1');
@@ -51,7 +64,7 @@ async function seedTwoPanes(page: Page) {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ paneWidthMode: 'half', focusDim: 40 }));
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'dim-ws::tree': ids }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'dim-ws::tree': 'root' }));
-  });
+  }, blocks);
   await page.goto('/');
   await page.getByText('root conversation', { exact: true }).first().click();
   await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(2);
@@ -184,6 +197,54 @@ test.describe('pane focus recede', () => {
     };
     expect(await drag('second')).toBe('The second layout is ready for review');
     expect(errors).toEqual([]);
+  });
+
+  // A card in the transcript sits on the pane's surface. One that paints the
+  // surface itself stays a bright island when the pane sinks, so each card
+  // root leaves the fill out or lifts what it sits on translucently; the
+  // controls inside keep their own colours (owner decision 2026-11-17).
+  test('sinks the cards an unfocused pane holds with its surface, leaving controls', async ({ page }) => {
+    await seedTwoPanes(page, { blocks: true });
+    await expect.poll(async () => (await recede(pane(page, 'second'))).opacity).toBeCloseTo(0.8, 2);
+    await expect(pane(page, 'second').locator('.t-cb-stats')).toBeVisible();
+
+    const found = await answer(page, 'second').evaluate((text, cards) => {
+      const root = text.closest('.terminal-pane')!;
+      const host = text.parentElement!;
+      const probes = cards.map((name) => {
+        const card = document.createElement('div');
+        card.className = name;
+        card.textContent = name;
+        host.appendChild(card);
+        return card;
+      });
+      const span = document.createElement('span');
+      span.style.color = 'var(--term-pane-bg, var(--term-surface))';
+      root.appendChild(span);
+      const surface = getComputedStyle(span).color;
+      span.remove();
+      const alpha = (value: string) => {
+        if (value === 'transparent') return 0;
+        const slash = value.match(/\/\s*([\d.]+)/);
+        if (slash) return Number(slash[1]);
+        const parts = value.match(/[\d.]+/g) ?? [];
+        return value.startsWith('rgba') ? Number(parts[3]) : 1;
+      };
+      const control = 'button, input, select, textarea, label, [role="button"], [role="option"], [role="radio"], [role="checkbox"], [role="switch"], [role="slider"], [contenteditable="true"]';
+      const result = {
+        // Each card's own stylesheet reached it: its frame is drawn.
+        unstyled: probes.filter((card) => getComputedStyle(card).borderTopWidth !== '1px').map((card) => card.className),
+        opaqueCards: probes.filter((card) => alpha(getComputedStyle(card).backgroundColor) >= 1).map((card) => card.className),
+        // Anything else the pane holds that paints the unsunk surface, controls aside.
+        islands: [...root.querySelectorAll<HTMLElement>('*')]
+          .filter((el) => !el.closest(control) && !el.matches('.terminal-pane__recede'))
+          .filter((el) => getComputedStyle(el).backgroundColor === surface)
+          .map((el) => el.className || el.tagName),
+      };
+      probes.forEach((card) => card.remove());
+      return result;
+    }, CARD_ROOTS);
+    expect(found).toEqual({ unstyled: [], opaqueCards: [], islands: [] });
   });
 
   test('sinks the unfocused pane\'s caption cell under its title, which a click passes through', async ({ page }) => {

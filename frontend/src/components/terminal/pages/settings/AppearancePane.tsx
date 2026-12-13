@@ -3,8 +3,8 @@ import { useId, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronRightIcon } from '../../icons';
 import {
-  usePrefs, CORNER_RADIUS_MAX, DEFAULT_PREFS, UI_FONT_OPTS,
-  type CodeBlockStyle, type PhoneTextSize, type SidebarDensity, type TerminalPalette,
+  usePrefs, DEFAULT_PREFS, UI_FONT_OPTS,
+  type PhoneTextSize, type SidebarDensity, type TerminalPalette,
 } from '../../../../state/prefs';
 import { Button, Switch } from '../../../ui/controls';
 import { ACCENT_HUES, DARK_PALETTES, PALETTES, resolveAccent } from '../../tokens';
@@ -14,60 +14,22 @@ import { DIM_STRENGTH_MIN, dimStrength, rememberDimStrength, toggleFocusDim } fr
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SETTINGS_PREVIEW_WIDTH, useSettingsAside, useSettingsAsideRoom, useSettingsLayout, useSettingsTarget } from './settingsPhone';
 import { getElectron } from '../../../../lib/electronBridge';
-import { SIDEBAR_ROW_STYLE_OPTIONS } from '../../sidebarRowStyle';
-
-/**
- * Live sample of what the Corner radius slider drives, built from the real
- * shared classes (menu surface + rows, button, tooltip pill) so it reads the
- * same --ui-radius tokens as the app. Menus and modals can't be open while the
- * Settings drawer is, so this is where the change is visible while dragging.
- */
-function CornerRadiusPreview() {
-  return (
-    <div aria-hidden="true" style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginTop: 10 }}>
-      <div className="michi-menu" data-menu="context" style={{ width: 150, pointerEvents: 'none' }}>
-        <ul className="michi-menu-list">
-          <li className="ui-menu-item" data-active="true"><span className="michi-menu-label">Rename</span><span className="michi-menu-keys">R</span></li>
-          <li className="ui-menu-item"><span className="michi-menu-label">Duplicate</span></li>
-          <li className="ui-menu-item" data-danger="true"><span className="michi-menu-label">Delete</span></li>
-        </ul>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
-        <span className="ui-btn" style={{ pointerEvents: 'none' }}>Button</span>
-        <span
-          style={{
-            padding: '3px 7px',
-            fontSize: 'var(--fs-sm)',
-            fontFamily: 'var(--ui-font)',
-            color: 'var(--term-mid)',
-            background: 'var(--ui-tooltip-bg)',
-            border: 'var(--ui-tooltip-border)',
-            borderRadius: 'var(--ui-tooltip-radius)',
-          }}
-        >
-          Tooltip
-        </span>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Settings under Advanced, by the names their rows show. A search result for
  * one of them opens Advanced (settingsSearch.ts lists them under 'Advanced').
  */
 const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
-  'Interface font', 'Composer size', 'Code blocks', 'Code wrap', 'Corner radius',
-  'Sidebar row style', 'Sidebar timestamps', 'Window glass', 'Sidebar glass',
-  'Single-pane reading width', 'Chrome rules',
+  'Interface font', 'Composer size', 'Sidebar timestamps', 'Window glass',
+  'Sidebar glass', 'Single-pane reading width', 'Chrome rules',
 ]);
 
 /**
- * Advanced rows its line does not name ("Fonts, code blocks, glass, corner
- * radius and N more"): those on every screen, and the rows a desktop adds:
- * Composer size (a phone's Text size covers it) and pane layout.
+ * Advanced rows its line does not name ("Font, glass and N more"): those on
+ * every screen, and the rows a desktop adds: Composer size (a phone's Text
+ * size covers it) and pane layout.
  */
-const ADVANCED_UNNAMED = ['Code wrap', 'Sidebar row style', 'Sidebar timestamps'];
+const ADVANCED_UNNAMED = ['Sidebar timestamps'];
 const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width', 'Chrome rules'];
 
 const PALETTE_CHOICES: ReadonlyArray<{ value: TerminalPalette; label: string }> = [
@@ -98,11 +60,6 @@ function paletteThumb(palette: TerminalPalette): CSSProperties {
 
 const sentence = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
-const CODE_BLOCK_STYLES: ReadonlyArray<RadioOption<CodeBlockStyle>> = [
-  { value: 'hairline', label: 'Hairline' },
-  { value: 'header', label: 'Header' },
-];
-
 /** What Sidebar glass's Reset puts back. Window glass is a fix for flicker, so it stays as set. */
 const GLASS_PREFS = ['sidebarTranslucency'] as const;
 
@@ -126,7 +83,7 @@ const DENSITIES: ReadonlyArray<{ value: SidebarDensity; label: string }> = [
 /** What Advanced holds, for the row that opens it. */
 function advancedSummary({ desktop }: { desktop: boolean }): string {
   const more = ADVANCED_UNNAMED.length + (desktop ? ADVANCED_UNNAMED_DESKTOP.length : 0);
-  return `Font, code blocks, glass, corner radius and ${more} more`;
+  return `Font, glass and ${more} more`;
 }
 
 /** Px values as the segments show them: "16", "14.5". */
@@ -160,7 +117,6 @@ function AppearancePreview() {
         </div>
         <div className="appearance-preview__composer"><span>Reply…</span><span className="appearance-preview__send">↑</span></div>
       </div>
-      <p className="appearance-preview__note">Shows the theme, accent, fonts and sizes as you change them.</p>
     </aside>
   );
 }
@@ -328,25 +284,6 @@ export function AppearancePane() {
           {!phone && <SettingsRow label="Composer size" labelFor={`${id}-composer`}
             control={<Range id={`${id}-composer`} value={prefs.composerFontSize} min={12} max={22} step={0.5}
               onChange={(value) => setPref('composerFontSize', value)} />} />}
-          <SettingsRow label="Code blocks" description="Hairline shows the language as a faint label over the code; Header puts it in a bar above."
-            control={<Segmented label="Code blocks" opts={CODE_BLOCK_STYLES} value={prefs.codeBlockStyle}
-              onChange={(value) => setPref('codeBlockStyle', value)} />} />
-          <SettingsRow label="Code wrap"
-            control={<Switch on={prefs.codeWrap} aria-label="Code wrap" onChange={(value) => setPref('codeWrap', value)} />} />
-          <SettingsRow label="Corner radius" labelFor={`${id}-radius`}
-            control={<Range id={`${id}-radius`} value={prefs.cornerRadius} min={0} max={CORNER_RADIUS_MAX} step={1}
-              onChange={(value) => setPref('cornerRadius', value)} />}>
-            <CornerRadiusPreview />
-          </SettingsRow>
-          <SettingsRow label="Sidebar row style">
-            <div className="settings-themes" role="group" aria-label="Sidebar row style">
-              {SIDEBAR_ROW_STYLE_OPTIONS.map(option => <button key={option.value} type="button" className="settings-theme"
-                aria-pressed={prefs.sidebarRowStyle === option.value} title={option.description} onClick={() => setPref('sidebarRowStyle', option.value)}>
-                <span className="appearance-row-thumb" data-style={option.value} aria-hidden="true"><i /><i /></span>
-                <span className="settings-theme__name">{option.label}</span>
-              </button>)}
-            </div>
-          </SettingsRow>
           <SettingsRow label="Sidebar timestamps"
             control={<Switch on={prefs.showSidebarTimestamps} aria-label="Sidebar timestamps" onChange={(value) => setPref('showSidebarTimestamps', value)} />} />
           {glass && <SettingsRow label="Window glass" description="Turn off if drawers or ⌘K flicker."

@@ -29,6 +29,7 @@ import type { ThreadMessagingDeps } from '../src/agents/threadMessageTool';
 import { ensureAssistant } from '../src/assistant/store';
 import { updateAgentConfig } from '../src/services/agentConfig';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
+import { createChildThread } from '../src/services/multiModel/childThreads';
 import { ChatManager } from '../src/services/chatManager';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { getNode, saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
@@ -179,6 +180,36 @@ describe('a work conversation\'s own worktree', () => {
     assert.equal(git(repo, 'status', '--porcelain'), 'M README.md');
   });
 
+  test('writing workflow branches open on distinct persistent worktrees and discard a worktree whose session fails to open', async () => {
+    const repo = makeRepo(path.join(tmpDir, 'repo'));
+    seedWorkspace('ws-compare', repo);
+    seedChat('caller', 'ws-compare');
+    const open = (childNodeId: string, runtimeId = 'codex') => createChildThread({
+      callerNodeId: 'caller', ownerUserId: LOCAL_AGENT_OWNER_ID, runId: 'wfr_compare', childNodeId,
+      title: 'Compare branch', access: 'write', isolation: 'worktree', permissionMode: 'trust', approveForMe: false,
+      choice: { runtimeId, runtimeLabel: runtimeId, modelId: null, modelLabel: 'Default model', providerId: null, reasoning: null },
+      context: 'fresh', askMessageId: null,
+    }, { defaultCwd: tmpDir, store: { markChild() {} } });
+    const branches = await Promise.all(['n-one', 'n-two'].map((id) => open(id)));
+    for (const child of branches) {
+      child.release();
+      const cwd = workConversationCwd(child.childNodeId);
+      assert.equal(cwd, path.join(dataDir, 'worktrees', child.childNodeId));
+      const session = captured.find((opts) => opts.sessionId === child.childNodeId)!;
+      assert.equal(session.cwd, cwd);
+      assert.equal(session.hostMcpOnly, undefined);
+      fs.writeFileSync(path.join(session.cwd, 'mock.html'), child.childNodeId);
+      assert.equal(getNode(child.childNodeId)?.permission_mode, 'trust');
+    }
+    assert.equal(fs.existsSync(path.join(repo, 'mock.html')), false);
+    assert.equal(fs.readFileSync(path.join(workConversationCwd('n-one')!, 'mock.html'), 'utf8'), 'n-one');
+    registerRuntime({ ...fakeRuntime('failed-open'), async newSession() { throw new Error('failed open'); } });
+    await assert.rejects(open('n-failed', 'failed-open'), /failed open/);
+    assert.equal(getNode('n-failed'), null);
+    assert.equal(fs.existsSync(path.join(dataDir, 'worktrees', 'n-failed')), false);
+    assert.equal(git(repo, 'branch', '--list', workConversationBranch('Compare branch', 'n-failed')), '');
+  });
+
   test('every session path of the node opens in the worktree: ChatManager, and ensure-session whatever folder the client sends', async () => {
     const repo = makeRepo(path.join(tmpDir, 'repo'));
     seedWorkspace('ws-git', repo);
@@ -243,6 +274,8 @@ describe('a work conversation\'s own worktree', () => {
     assert.equal(await workConversationWorktrees.prepare({ nodeId: 'n-ws-empty', workspaceCwd: empty, title: 'x' }), null);
     assert.equal(await workConversationWorktrees.prepare({ nodeId: 'n-ws-plain', workspaceCwd: path.join(tmpDir, 'missing'), title: 'x' }), null);
     assert.equal(await workConversationWorktrees.prepare({ nodeId: 'n-ws-plain', workspaceCwd: null, title: 'x' }), null);
+    const unavailable = createWorkConversationWorktrees({ dataDir: () => { throw new Error('data directory unavailable'); } });
+    assert.equal(await unavailable.prepare({ nodeId: 'n-ws-cloud', workspaceCwd: repo, title: 'x' }), null);
     const cloud = createWorkConversationWorktrees({ cloud: () => true });
     assert.equal(await cloud.prepare({ nodeId: 'n-ws-cloud', workspaceCwd: repo, title: 'x' }), null);
     assert.equal((getDb().prepare('SELECT COUNT(*) AS n FROM work_conversation_worktrees').get() as { n: number }).n, 0);

@@ -40,8 +40,19 @@ describe("Pi event mapper provider errors", () => {
     assert.deepEqual(runtimeError, {
       kind: "runtime_error",
       error: "429: stealth/ox-alpha is temporarily rate-limited upstream. Please retry shortly.\nRetry shortly or route to another provider.",
+      code: "provider_overloaded",
     });
     assert.deepEqual(terminalEvents[terminalEvents.length - 1], { kind: "turn_end", stopReason: "error" });
+  });
+
+  test("classifies a forbidden provider response before it reaches the UI", () => {
+    const ctx = context();
+    Array.from(mapAgentEvent({
+      type: "message_end",
+      message: { role: "assistant", stopReason: "error", errorMessage: "403: private provider diagnostic" },
+    }, ctx));
+    const error = Array.from(mapAgentEvent({ type: "agent_end" }, ctx)).find((event) => event.kind === "runtime_error");
+    assert.equal(error?.kind === "runtime_error" ? error.code : undefined, "provider_forbidden");
   });
 
   test("preserves a non-JSON provider error verbatim", () => {
@@ -79,9 +90,25 @@ describe('eventMapper', () => {
       toolCallId: 'tc1',
       toolName: 'bash',
       args: { cmd: 'ls' },
+      partialResult: { content: [{ type: 'text', text: 'file.txt' }] },
     }, context())];
-    assert.equal(events[0]?.kind, 'tool_call_update');
-    assert.equal(events[0] && 'status' in events[0] ? events[0].status : '', 'in_progress');
+    assert.ok(events[0]?.kind === 'tool_call_update');
+    // Progress goes in detail: the durable projection reads an output as the tool having finished.
+    assert.equal(events[0].detail, 'file.txt');
+    assert.equal(events[0].output, undefined);
+    assert.equal(events[0].status, 'in_progress');
+  });
+
+  test('a running tool\'s progress line keeps the tail of long output', () => {
+    const long = 'x'.repeat(500) + 'END';
+    const [event] = [...mapAgentEvent({ type: 'tool_execution_update', toolCallId: 'tc1', toolName: 'bash',
+      partialResult: { content: [{ type: 'text', text: long }] } }, context())];
+    assert.ok(event?.kind === 'tool_call_update');
+    assert.equal(event.detail?.length, 200);
+    assert.ok(event.detail?.endsWith('END'));
+    const [empty] = [...mapAgentEvent({ type: 'tool_execution_update', toolCallId: 'tc1', toolName: 'bash', args: { command: 'ls' } }, context())];
+    assert.ok(empty?.kind === 'tool_call_update');
+    assert.equal(empty.detail, undefined, 'call arguments are not progress');
   });
 
   test('maps compaction and retry when present, ignores when absent', () => {
@@ -122,6 +149,21 @@ test('usage counts cache reads and writes as input, like the Claude adapter', ()
   assert.equal(summary.outputTokens, 40 + 60 + 200);
   assert.equal(summary.totalTokens, 20_900 + 300);
   assert.ok(Math.abs((summary.charge?.amount ?? 0) - 0.0035) < 1e-9);
+});
+
+test('a genuine zero estimate survives, and one unpriced call omits the whole charge', () => {
+  const ctx = context();
+  ctx.pricingKnown = id => id === 'free';
+  const call = (model: string) => [...mapAgentEvent({ type: 'message_end', message: {
+    role: 'assistant', model, usage: { input: 4, output: 1, cost: { total: 0 } },
+  } }, ctx)];
+  const summary = () => [...mapAgentEvent({ type: 'agent_end' }, ctx)].find(e => e.kind === 'usage_summary')!;
+  call('free');
+  assert.equal(summary().charge?.amount, 0);
+  call('unpriced');
+  call('free');
+  assert.equal(summary().charge, undefined);
+  assert.equal(summary().totalTokens, 15);
 });
 
 describe('Pi context fill', () => {

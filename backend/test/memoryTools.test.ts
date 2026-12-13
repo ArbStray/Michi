@@ -599,6 +599,7 @@ describe('memory_search', () => {
     const conversationRef = results({ query: 'heron' })[0].ref;
     const conversation = results({ query: conversationRef })[0];
     assert.equal(conversation.nodeId, 'n-a-past');
+    assert.equal(conversation.link, '[(untitled)](michi://node/n-a-past)', 'the form an answer cites it in');
     assert.match(conversation.text, /final step/, 'the whole stored excerpt');
     assert.match(call('memory_search', { query: 'c:zzzz' }).text, /^NOT_FOUND/);
   });
@@ -1192,7 +1193,7 @@ describe('memory turned off', () => {
 
 // ── Tool surfaces ────────────────────────────────────────────────────────────
 
-const slotCallbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null, onAskUser: async () => null };
+const slotCallbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); }, onAskUser: async () => null };
 
 async function mcpClient(t: any, ownerUserId: string | null, binding: { nodeId: string | null; workspaceId: string | null }, extra: Record<string, unknown> = {}) {
   const slot = new McpSlotRegistry().create('runtime-session', '/tmp', ownerUserId, { ...slotCallbacks, ...extra } as never, binding);
@@ -1529,7 +1530,7 @@ describe('Pi built-in tools', () => {
     }));
     const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
     const chat = new PiSession('pi-memory-chat', {
-      bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+      bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
       preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'ws-a', ownerUserId: null,
       owner: chatOwner('n-a'),
     });

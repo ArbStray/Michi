@@ -1,3 +1,4 @@
+import { SettingsEditor } from './SettingsMotion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_BACKUP_INCLUDE, selectedBackupBytes, type BackupContents, type BackupInclude,
@@ -179,7 +180,7 @@ export function BackupPane() {
     if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
     return { ...previous, chosen };
   });
-  return <><ProfileTransferSection /><SettingsSection title="Backup and restore" className="settings-backup">
+  return <><ProfileTransferSection /><SettingsSection title="Backup & restore" className="settings-backup">
     <SettingsRow label="Export"
       tip="Pages, databases, attachment files, scheduled jobs, credentials, local settings and connected remote machines are excluded.">
       <ExportPicker busy={!!busy} onExport={exportFile} />
@@ -208,7 +209,7 @@ export function BackupPane() {
             setPending({ name: file.name, file: read, chosen: new Set(read.workspaces.map(workspace => workspace.id)) });
           });
         }} />
-    {pending && !restored && <div className="settings-backup__preview">
+    <SettingsEditor>{pending && !restored && <div className="settings-backup__preview">
       <div className="settings-backup__head">
         <strong>{pending.name}</strong>
         {typeof pending.file.exportedAt === 'number' && Number.isFinite(new Date(pending.file.exportedAt).getTime())
@@ -237,7 +238,7 @@ export function BackupPane() {
           })}>Restore backup</Button>
         <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={() => { if (!busy) setPending(null); }}>Cancel</Button>
       </div>
-    </div>}
+    </div>}</SettingsEditor>
       {flow === 'restore' && feedback}
     </SettingsRow>
   </SettingsSection></>;

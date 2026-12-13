@@ -3,7 +3,8 @@
  *
  * The backend pushes one `workspace_structure_changed` frame on every
  * window's background feed when workspaces, trees or threads are created,
- * renamed, moved, archived, deleted or restored. Frames are invalidation
+ * renamed, moved, archived, deleted or restored, and when a workspace's
+ * Instructions change (`updated`). Frames are invalidation
  * signals, not state: a window re-reads the affected workspaces. `epoch`
  * names the backend process and `seq` counts frames within it (per owner in
  * cloud mode), so a window that sees a new epoch or skips a number re-reads
@@ -25,7 +26,9 @@ export type WorkspaceStructureOp =
   | 'unarchived'
   | 'deleted'
   | 'restored'
-  | 'purged';
+  | 'purged'
+  /** A workspace's Instructions changed. */
+  | 'updated';
 
 export interface WorkspaceStructureChange {
   entity: WorkspaceStructureEntity;
@@ -53,7 +56,7 @@ export interface WorkspaceStructureChangedEvent extends WorkspaceStructureCursor
 
 const ENTITIES: ReadonlySet<string> = new Set<WorkspaceStructureEntity>(['workspace', 'tree', 'node']);
 const OPS: ReadonlySet<string> = new Set<WorkspaceStructureOp>([
-  'created', 'renamed', 'moved', 'archived', 'unarchived', 'deleted', 'restored', 'purged',
+  'created', 'renamed', 'moved', 'archived', 'unarchived', 'deleted', 'restored', 'purged', 'updated',
 ]);
 const WINDOW_ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/;
 

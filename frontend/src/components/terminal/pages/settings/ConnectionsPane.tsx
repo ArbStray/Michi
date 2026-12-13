@@ -1,3 +1,6 @@
+import { SPINNER_DELAY_MS } from '../../../../motion/tokens';
+import { useElapsed } from '../../../ui/Loading';
+import { ChoiceRows, SettingsEditor, SettingsStatusLabel, SettingsWait, useChoiceEntrance } from './SettingsMotion';
 import {
   cloneElement,
   useEffect,
@@ -82,6 +85,10 @@ function draftInput(draft: ConnectionDraft) {
   };
 }
 
+/** A connection as saved: when any of this changes, its row and the list it last answered start over. */
+const connectionRevision = (connection: BackendConnectionSummary) => JSON.stringify([connection.id, connection.updatedAt, connection.transport,
+  connection.apiUrl, connection.sshHost, connection.sshUser, connection.sshPort, connection.remotePort, connection.hasToken]);
+
 /** Machines this Michi can create workspaces on, and phone access to one of them. */
 export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Project[]; onOpenWorkspace?: (projectId: string) => void }) {
   // Keep Michi running after you quit belongs to Local: the desktop app's, so a phone leaves it out.
@@ -90,6 +97,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
   const service = useBackgroundService();
   const keepRunning = !phone && keepRunningShown(service);
   const [connections, setConnections] = useState<BackendConnectionSummary[]>([]);
+  const choice = useChoiceEntrance();
   const [draft, setDraft] = useState<ConnectionDraft | null>(null);
   /** The draft's request in flight: its check, or its check and save. */
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
@@ -197,16 +205,16 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
           </Field>
           <Field label="Connection type">
             <select aria-label="Connection transport" value={draft.transport}
-              onChange={e => setDraft({ ...draft, transport: e.target.value as 'direct' | 'ssh' })}>
+              onChange={e => { choice.mark(); setDraft({ ...draft, transport: e.target.value as 'direct' | 'ssh' }); }}>
               <option value="ssh">SSH tunnel</option>
               <option value="direct">Direct URL</option>
             </select>
           </Field>
-          {draft.transport === 'direct' ? (
+          <ChoiceRows pointer={choice.pointer} identity={draft.transport}>{draft.transport === 'direct' ? (
             <Field label="Server URL">
               <input value={draft.apiUrl} onChange={e => setDraft({ ...draft, apiUrl: e.target.value })} placeholder="https://michi.example.com:3000" />
             </Field>
-          ) : <>
+          ) : <div className="remote-connection-form">
             <Field label="SSH host">
               <input aria-label="SSH host" value={draft.sshHost}
                 onChange={e => setDraft({ ...draft, sshHost: e.target.value })} placeholder="SSH alias or hostname" />
@@ -228,7 +236,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
             <p className="remote-connection-form__hint">
               Uses your SSH config. Complete your first SSH sign-in in Terminal before connecting here.
             </p>
-          </>}
+          </div>}</ChoiceRows>
           <Field label="Access token">
             <input type="password" autoComplete="off" value={draft.token}
               onChange={e => setDraft({ ...draft, token: e.target.value })}
@@ -250,15 +258,14 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
 
   return (<>
     <SettingsSection className="remote-connections" title="Connected machines"
-      intro="Work locally or connect a remote machine. Choose a machine when creating a workspace.">
+      intro="Choose a machine when creating a workspace.">
       <ul className="remote-connections__list" aria-label="Machines">
         <ConnectionRow connection={LOCAL_BACKEND_CONNECTION} local>
           {keepRunning && <KeepRunningRow service={service} name={name} />}
         </ConnectionRow>
         {connections.map(connection => (
           <RemoteConnectionRow
-            key={JSON.stringify([connection.id, connection.updatedAt, connection.transport, connection.apiUrl,
-              connection.sshHost, connection.sshUser, connection.sshPort, connection.remotePort, connection.hasToken])}
+            key={connectionRevision(connection)}
             connection={connection}
             // Local hydration determines only whether navigation is safe, never remote membership.
             canOpenWorkspace={id => projects.some(project => project.id === backendEntityId(connection.id, id)
@@ -283,7 +290,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
               // Known connections too: Your instructions leaves a synced machine to the sync.
               void refresh().catch(() => {});
             }}>
-            {draft?.id === connection.id ? form : null}
+            <SettingsEditor>{draft?.id === connection.id ? form : null}</SettingsEditor>
           </RemoteConnectionRow>
         ))}
       </ul>
@@ -300,7 +307,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
         <p className="remote-connections__hint">Connect a DevDesktop or any Linux machine over SSH.</p>
       </>}
 
-      {quickConnect && <section ref={quickRef} className="remote-connection-panel" aria-label="Connect remote">
+      <SettingsEditor>{quickConnect && <section ref={quickRef} className="remote-connection-panel" aria-label="Connect remote">
         <div className="remote-connection-panel__heading">
           <h2>Connect remote</h2>
         </div>
@@ -309,9 +316,9 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
           window.dispatchEvent(new CustomEvent('michi:backend-connections-changed'));
         }} />
         <Button variant="ghost" onClick={() => setQuickConnect(false)}>Cancel</Button>
-      </section>}
+      </section>}</SettingsEditor>
 
-      {!draft?.id && form}
+      <SettingsEditor>{!draft?.id && form}</SettingsEditor>
 
       {!draft && notice}
     </SettingsSection>
@@ -336,7 +343,7 @@ interface ConnectionRowProps {
 function RemoteConnectionRow({ onRemove, ...props }: Omit<ConnectionRowProps, 'local' | 'workspaceState' | 'onRefresh' | 'onRemove'> & {
   onRemove: (workspaceCount: number) => Promise<void>;
 }) {
-  const { state, refresh } = useRemoteWorkspaces(props.connection.id);
+  const { state, refresh } = useRemoteWorkspaces(props.connection.id, connectionRevision(props.connection));
   return <ConnectionRow {...props} workspaceState={state} onRefresh={() => { void refresh(); }} onRemove={() => {
     // Recheck on removal too: membership may have changed since the pane opened.
     void refresh().then(workspaces => { if (workspaces) return onRemove(workspaces.length); });
@@ -370,6 +377,7 @@ function ConnectionRow({
   const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
   const workspaces = workspaceState?.status === 'ready' ? workspaceState.workspaces.filter(workspace => !workspace.deletedAt) : [];
   const loading = workspaceState?.status === 'loading';
+  const reading = loading || (workspaceState?.status === 'ready' && !!workspaceState.refreshing);
   const ssh = !local && connection.transport === 'ssh';
   const address = local ? 'Workspaces on this computer'
     : ssh
@@ -378,7 +386,9 @@ function ConnectionRow({
   const tunnelState = workspaceState?.status === 'ready' ? 'connected'
     : workspaceState?.status === 'loading' ? 'connecting'
       : workspaceState?.status === 'error' ? 'error' : connection.tunnelStatus ?? 'disconnected';
-  const status = local ? 'Built in' : connection.transport === 'direct' ? 'Direct URL' : TUNNEL_STATUS[tunnelState];
+  const refreshing = useElapsed(reading && !loading ? SPINNER_DELAY_MS : null, connection.id);
+  const statusKind = local ? 'local' : refreshing ? 'refreshing' : connection.transport === 'direct' ? 'direct' : tunnelState;
+  const status = refreshing ? 'Reading workspaces…' : local ? 'Built-in' : connection.transport === 'direct' ? 'Direct URL' : TUNNEL_STATUS[tunnelState];
   // An unreachable machine says so, with Retry and Edit beside it; its workspaces wait for the retry.
   const failure = !local && workspaceState?.status === 'error' ? workspaceState.message : null;
   const tunnelLog = connection.tunnelError ? redactRemoteLog(connection.tunnelError) : '';
@@ -386,9 +396,9 @@ function ConnectionRow({
   const count = `${workspaces.length} ${workspaces.length === 1 ? 'workspace' : 'workspaces'}`;
   // Retry and Edit sit with the problem while a machine is unreachable, so its menu does not repeat them.
   const actions: ActionMenuEntry[] = local ? [] : [
-    ...(onRefresh && failure === null ? [{ id: 'refresh', label: 'Refresh workspaces', icon: <RetryIcon aria-hidden="true" />, disabled: loading, onSelect: onRefresh }] : []),
+    ...(onRefresh && failure === null ? [{ id: 'refresh', label: 'Refresh workspaces', icon: <RetryIcon aria-hidden="true" />, disabled: reading, onSelect: onRefresh }] : []),
     ...(onEdit && failure === null ? [{ id: 'edit', label: 'Edit', icon: <EditIcon aria-hidden="true" />, onSelect: onEdit }] : []),
-    ...(onRemove ? [{ id: 'remove', label: 'Remove', icon: <TrashIcon aria-hidden="true" />, danger: true, disabled: loading, dividerBefore: failure === null, onSelect: onRemove }] : []),
+    ...(onRemove ? [{ id: 'remove', label: 'Remove', icon: <TrashIcon aria-hidden="true" />, danger: true, disabled: reading, dividerBefore: failure === null, onSelect: onRemove }] : []),
   ];
   return (
     <li className="remote-machine" aria-label={connection.name}>
@@ -398,13 +408,13 @@ function ConnectionRow({
       <span className="remote-machine__sub">
         <span className="remote-machine__address" title={address}>{address}</span>
         {!local && failure === null && (loading
-          ? <span className="remote-machine__count">Reading workspaces…</span>
+          ? <SettingsWait busy label="Reading workspaces…" />
           : workspaceState?.status === 'ready' && <button type="button" className="remote-machine__count" aria-expanded={listOpen} aria-controls={listId}
             onClick={() => setListOpen(open => !open)}>{count}<ChevronRightIcon size="sm" aria-hidden="true" /></button>)}
       </span>
-      <span className="remote-machine__status" data-state={ssh ? tunnelState : undefined}>
+      <span className="remote-machine__status" aria-busy={reading || undefined} data-state={ssh ? tunnelState : undefined}>
         {ssh && <span className="remote-machine__dot" aria-hidden="true" />}
-        {status}
+        <SettingsStatusLabel kind={statusKind}>{status}</SettingsStatusLabel>
       </span>
       {actions.length > 0
         ? <button type="button" className="remote-machine__more" aria-label={`More actions for ${connection.name}`} aria-haspopup="menu"
@@ -417,8 +427,8 @@ function ConnectionRow({
       {!local && <RemoteUpdateNotice connectionId={connection.id} name={connection.name} onUpdated={onRefresh} unreachable={failure !== null} />}
       {failure !== null && <ConnectionProblemNotice name={connection.name} log={failureLog} onRetry={onRefresh} onEdit={onEdit} />}
       {/* Hidden rather than removed while unreachable, so an open list is open again after a retry. */}
-      {!local && <div id={listId} className="remote-machine__workspaces" aria-busy={loading} hidden={failure !== null || !listOpen}>
-        {loading && <p role="status">Connecting to this machine and reading its current workspaces…</p>}
+      {!local && <div id={listId} className="remote-machine__workspaces" aria-busy={reading} hidden={failure !== null || !listOpen}>
+        {loading && <SettingsWait busy label="Connecting to this machine and reading its current workspaces…" />}
         {workspaceState?.status === 'ready' && (workspaces.length === 0 ? <p>No workspaces on this machine.</p> : <ul aria-label={`Workspaces on ${connection.name}`}>
           {workspaces.map(workspace => <li key={workspace.id} className="remote-machine__workspace">
             <div className="remote-machine__workspace-heading">
@@ -482,14 +492,14 @@ function SyncSettingsControl({ connection, onChanged }: { connection: BackendCon
       <Switch aria-label="Sync settings" on={on} busy={busy !== null}
         onChange={value => { if (!value) void change({ enabled: false }); else { setError(null); setChoosing(true); } }} />
     </div>
-    {choosing && <div className="remote-machine__sync-choice" role="group" aria-label={`Settings to keep for ${connection.name}`}
+    <SettingsEditor>{choosing && <div className="remote-machine__sync-choice" role="group" aria-label={`Settings to keep for ${connection.name}`}
       onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); setChoosing(false); } }}>
       <Button ref={firstChoiceRef} size="sm" busy={busy === 'this'} busyLabel="Syncing…" aria-disabled={busy === 'remote' || undefined}
         onClick={() => { void change({ enabled: true, source: 'this' }); }}>Use this machine’s settings</Button>
       <Button size="sm" busy={busy === 'remote'} busyLabel="Syncing…" aria-disabled={busy === 'this' || undefined}
         onClick={() => { void change({ enabled: true, source: 'remote' }); }}>Use {connection.name}’s settings</Button>
       <Button size="sm" variant="ghost" aria-disabled={!!busy || undefined} onClick={() => { if (!busy) setChoosing(false); }}>Cancel</Button>
-    </div>}
+    </div>}</SettingsEditor>
     {error && <p role="alert" className="remote-machine__sync-error">{error}</p>}
   </div>;
 }

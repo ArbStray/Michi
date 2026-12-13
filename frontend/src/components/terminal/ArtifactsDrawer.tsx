@@ -1,6 +1,12 @@
-import { artifactTypeForPath as typeForPath } from 'michi-shared';
+import { useElapsed } from '../ui/Loading';
+import { RollingCount } from './content/db/views/RowBits';
+import { DUR, EASE, SPINNER_DELAY_MS, cssBezier } from '../../motion/tokens';
+import { useOverlaySwap } from '../ui/useOverlaySwap';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { HoverTip } from '../ui/Popover';
+import { artifactNameProblem, artifactTypeForPath as typeForPath, normalizeArtifactName } from 'michi-shared';
 import { downloadArtifactFile } from '../../services/api/artifacts';
-import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { chatLabel, useChatNodeReader, useChatStore } from '../../state/chatStore';
 import type { ArtifactEntry } from '../../state/chatTypes';
 import { sanitizeContextName } from '../../lib/sanitizeContextName';
@@ -92,9 +98,12 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   } = useChatStore();
   const readNode = useChatNodeReader();
   const phone = usePhoneLayout();
+  const reduced = useReducedMotion();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const uploadShown = useElapsed(uploading ? SPINNER_DELAY_MS : null);
+  const uploadLabel = uploading ? 'Uploading files…' : 'Add file';
   const [filter, setFilter] = useState('');
   const [adding, setAdding] = useState(false);
   const [pasteVal, setPasteVal] = useState('');
@@ -104,6 +113,9 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
 
+  const body = useRef<HTMLDivElement>(null);
+  const listWidth = useRef<number | null>(null);
+  const { animate: animateLevel } = useOverlaySwap(previewId ?? '');
   const artifacts = useMemo(() => activeProject?.artifacts ?? [], [activeProject]);
   // On a backend that keeps Artifacts as pages, one with a page opens as it (artifactOpen.ts).
   const unifiedPages = useUnifiedPages(activeProject ? activeProject.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID : null);
@@ -113,6 +125,18 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   // Derived, so a deleted artifact's preview closes by itself.
   const preview = previewId ? artifacts.find((c) => c.id === previewId) ?? null : null;
   const previewing = !!(preview && workspaceId);
+  const drillIn = open && previewing && animateLevel && listWidth.current !== null && !reduced;
+  useLayoutEffect(() => {
+    if (!previewing) listWidth.current = null;
+    if (!drillIn || phone) return;
+    const panel = body.current?.closest<HTMLElement>('.drawer-shell-panel');
+    if (!panel?.animate || listWidth.current === null) return;
+    const delta = panel.getBoundingClientRect().width - listWidth.current;
+    if (delta <= 0) return;
+    const slide = panel.animate([{ transform: `translateX(${delta}px)` }, { transform: 'none' }],
+      { duration: DUR.move * 1000, easing: cssBezier(EASE.drawer) });
+    return () => slide.cancel();
+  }, [drillIn, phone, previewing]);
   const menuArtifact = menu ? artifacts.find((c) => c.id === menu.id) ?? null : null;
 
   const label = useCallback((c: ArtifactEntry) => heads.get(c.id)?.title || c.name, [heads]);
@@ -145,8 +169,9 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
     catch (err) { setPreviewId(null); setPasteErr((err as Error).message); setAdding(true); }
   }, [workspaceId]);
 
-  const handleRename = useCallback((id: string, name: string) => {
-    if (!/^[\p{L}\p{N}_-]+$/u.test(name)) return false;
+  const handleRename = useCallback((id: string, typed: string) => {
+    const name = normalizeArtifactName(typed);
+    if (artifactNameProblem(name)) return false;
     updateContext(id, { name });
   }, [updateContext]);
 
@@ -175,14 +200,17 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   const groups = useMemo(() => groupArtifactsByTime(filtered, Date.now()), [filtered]);
 
   const openArtifact = useCallback(
-    (c: ArtifactEntry) => openArtifactWith(c, {
+    (c: ArtifactEntry, trigger?: HTMLElement) => openArtifactWith(c, {
       project: activeProject,
       missing: isMissing(c),
       unifiedPages,
       openPagePane,
       openArtifactPane,
       onLightbox: (src) => setLightbox({ src, name: c.name }),
-      onPreview: () => setPreviewId(c.id),
+      onPreview: () => {
+        listWidth.current = trigger?.closest('.drawer-shell-panel')?.getBoundingClientRect().width ?? null;
+        setPreviewId(c.id);
+      },
       onError: (message) => { setPreviewId(null); setPasteErr(message); setAdding(true); },
       onOpened: closeAtOnce,
     }),
@@ -196,10 +224,9 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
     if (requested) void openArtifact(requested);
   }, [openArtifactId, onOpenArtifactHandled, artifacts, openArtifact]);
 
-  // "Cite" — ask the focused pane to append @name to its composer. The pane
-  // owns the live draft (text + mention offsets), so it merges the token and
-  // resolveAtMentions injects the artifact on send. See TPane's
-  // `michi:cite-artifact` listener.
+  // "Cite" — ask the focused pane to put the Artifact in its composer. The
+  // pane owns the live draft (text + mention offsets), so it inserts the
+  // Artifact's page chip there. See TPane's `michi:cite-artifact` listener.
   const cite = useCallback(
     (c: ArtifactEntry) => {
       if (!focusedNodeId) return;
@@ -362,52 +389,56 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
       title={previewing && preview ? <span className="artifacts-preview-title">{label(preview)}</span> : 'Artifacts'}
       aria-label={previewing && preview ? `Artifact: ${label(preview)}` : undefined}
       titleBadge={previewing ? undefined : (
-        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', fontFamily: 'var(--ui-font)' }}>{total}</span>
+        <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', fontFamily: 'var(--ui-font)' }}><ArtifactCount value={total} plain={reduced} /></span>
       )}
       headerActions={previewing && preview ? (
-        <button
-          type="button"
-          className="ws-action-btn"
-          aria-label="More actions"
-          aria-haspopup="menu"
-          aria-expanded={!!menu?.header}
-          title="More actions"
-          onClick={(event) => {
-            const trigger = event.currentTarget;
-            const rect = trigger.getBoundingClientRect();
-            setMenu((open) => (open?.trigger === trigger ? null : { id: preview.id, x: rect.right, y: rect.bottom + 4, row: null, header: { top: rect.top - 4 }, trigger }));
-          }}
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          <MoreIcon size="lg" />
-        </button>
-      ) : (
-        <>
+        <HoverTip label="More actions">
           <button
             type="button"
             className="ws-action-btn"
-            onClick={handlePickFile}
-            disabled={uploading}
-            title="Add file from disk"
-            aria-label="Add file"
+            aria-label="More actions"
+            aria-haspopup="menu"
+            aria-expanded={!!menu?.header}
+            onClick={(event) => {
+              const trigger = event.currentTarget;
+              const rect = trigger.getBoundingClientRect();
+              setMenu((open) => (open?.trigger === trigger ? null : { id: preview.id, x: rect.right, y: rect.bottom + 4, row: null, header: { top: rect.top - 4 }, trigger }));
+            }}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <FilePlusIcon />
+            <MoreIcon size="lg" />
           </button>
-          <button
-            type="button"
-            className="ws-action-btn"
-            onClick={() => setAdding((v) => !v)}
-            title="Add link or paste text"
-            aria-label="Add link or text"
-            style={{ background: adding ? 'var(--term-alt)' : undefined, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          >
-            <PlusIcon />
-          </button>
+        </HoverTip>
+      ) : (
+        <>
+          <HoverTip label={uploadLabel}>
+            <button
+              type="button"
+              className="ws-action-btn"
+              onClick={uploading ? undefined : handlePickFile}
+              aria-disabled={uploading || undefined}
+              aria-busy={uploading || undefined}
+              aria-label={uploadLabel}
+              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              {uploadShown ? <span aria-hidden>…</span> : <FilePlusIcon />}
+            </button>
+          </HoverTip>
+          <HoverTip label="Add link or text">
+            <button
+              type="button"
+              className="ws-action-btn"
+              onClick={() => setAdding((v) => !v)}
+              aria-label="Add link or text"
+              style={{ background: adding ? 'var(--term-alt)' : undefined, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            >
+              <PlusIcon />
+            </button>
+          </HoverTip>
         </>
       )}
     >
-      <div className="artifacts-body" data-phone={phone || undefined}>
+      <div ref={body} className="artifacts-body" data-drill-in={drillIn || undefined} data-phone={phone || undefined}>
         {previewing && preview && workspaceId ? (
           <ArtifactPreview
             key={preview.id}
@@ -422,7 +453,6 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
           <>
             <input ref={fileInputRef} type="file" multiple hidden aria-label="Upload artifact files"
               onChange={(event) => void uploadFiles(Array.from(event.target.files ?? []))} />
-            {uploading && <div role="status">Uploading files…</div>}
             <div className="artifacts-search">
               <input
                 type="search"
@@ -479,7 +509,7 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
                 <section key={g.key} aria-label={g.label}>
                   <h3 className="artifacts-group__label">
                     <span>{g.label}</span>
-                    <span className="artifacts-group__count">{g.rows.length}</span>
+                    <ArtifactCount value={g.rows.length} className="artifacts-group__count" plain={!!filter || reduced} />
                   </h3>
                   <ul className="artifacts-group">
                     {g.rows.map((c) => (
@@ -494,7 +524,7 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
                         menuOpen={menu?.id === c.id}
                         onRename={(name) => handleRename(c.id, name)}
                         onRenameEnd={() => setRenameId(null)}
-                        onOpen={() => void openArtifact(c)}
+                        onOpen={(event) => void openArtifact(c, event.detail ? event.currentTarget : undefined)}
                         onMenu={(row, point, trigger) => setMenu((open) => (trigger && open?.trigger === trigger ? null : { id: c.id, x: point.x, y: point.y, row, trigger }))}
                       />
                     ))}
@@ -529,6 +559,12 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
   );
 }
 
+function ArtifactCount({ value, className, plain }: { value: number; className?: string; plain: boolean }) {
+  const swap = useOverlaySwap(value);
+  return plain ? <span className={className}>{value}</span>
+    : <RollingCount key={swap.generation} className={className} value={value} />;
+}
+
 /** Second line: what it is, then where it came from (or that its file is gone). */
 function rowMeta(c: ArtifactEntry, missing: boolean, origin: string | undefined): React.ReactNode {
   const t = artifactType(c);
@@ -561,7 +597,7 @@ function ArtifactRow({
   /** False: artifacts can't take that name, and the field stays open. */
   onRename: (name: string) => boolean | void;
   onRenameEnd: () => void;
-  onOpen: () => void;
+  onOpen: React.MouseEventHandler<HTMLButtonElement>;
   onMenu: (row: HTMLElement, point: { x: number; y: number }, trigger?: HTMLElement) => void;
 }) {
   const text = (

@@ -19,7 +19,6 @@ import { backendEntityId, serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
 import {
   mapDatabaseIdentity,
-  mapPageBlockIdentity,
   mapPageBlockInputIdentity,
   mapPageChangeIdentity,
   mapPageDatabaseViewIdentity,
@@ -331,11 +330,12 @@ export async function editPage(pageId: string, body: { revision: number; ops: Pa
 
 export async function listPageChanges(
   pageId: string,
-  options: PageApiOptions & { afterSeq?: number; beforeSeq?: number; direction?: 'forward' | 'backward'; limit?: number; proposalState?: string; applicationState?: string },
+  options: PageApiOptions & { includePendingMaintenance?: boolean; afterSeq?: number; beforeSeq?: number; direction?: 'forward' | 'backward'; limit?: number; proposalState?: string; applicationState?: string },
 ): Promise<PageChangesResult> {
   const connectionId = options.backendConnectionId;
   const answer = await json<{ changes?: PageChangeDto[]; nextAfter?: number | null; nextBefore?: number | null; hasMore?: boolean }>(
     `${base(connectionId)}/pages/${pathId(pageId, connectionId)}/changes${query({
+      includePendingMaintenance: options.includePendingMaintenance ? 'true' : undefined,
       afterSeq: options.afterSeq,
       beforeSeq: options.beforeSeq,
       direction: options.direction,
@@ -404,12 +404,13 @@ export async function revertPageBatch(batchId: string, options: PageApiOptions):
 }
 
 /** How many of a batch's changes are applied and how many are reverted now. */
-export async function fetchPageBatchState(batchId: string, options: PageApiOptions): Promise<{ applied: number; reverted: number }> {
-  const answer = await json<{ applied?: unknown; reverted?: unknown }>(
+export async function fetchPageBatchState(batchId: string, options: PageApiOptions): Promise<{ applied: number; reverted: number; undoUntil?: number }> {
+  const answer = await json<{ applied?: unknown; reverted?: unknown; undoUntil?: unknown }>(
     `${base(options.backendConnectionId)}/page-batches/${opaquePathId(batchId)}`,
     { signal: options.signal },
   );
   return {
+    ...(typeof answer.undoUntil === 'number' ? { undoUntil: answer.undoUntil } : {}),
     applied: typeof answer.applied === 'number' ? answer.applied : 0,
     reverted: typeof answer.reverted === 'number' ? answer.reverted : 0,
   };

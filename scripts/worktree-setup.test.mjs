@@ -31,7 +31,11 @@ function repo(t) {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const main = join(base, 'main');
   write(join(main, 'package.json'), JSON.stringify({ workspaces: WORKSPACES }));
-  for (const workspace of WORKSPACES) write(join(main, workspace, 'package.json'), JSON.stringify({ name: `michi-${workspace}` }));
+  for (const workspace of WORKSPACES) {
+    // backend declares two workspace packages, which setupWorktree then looks up from backend/.
+    const dependencies = workspace === 'backend' ? { 'michi-runtime': 'file:../runtime', 'michi-shared': 'file:../shared' } : {};
+    write(join(main, workspace, 'package.json'), JSON.stringify({ name: `michi-${workspace}`, dependencies }));
+  }
   git(base, 'init', '-q', '-b', 'dev', main);
   git(main, 'add', '.');
   git(main, 'commit', '-q', '-m', 'init');

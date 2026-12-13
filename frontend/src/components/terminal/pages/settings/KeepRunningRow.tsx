@@ -53,7 +53,6 @@ export function KeepRunningRow({ service, name }: { service: BackgroundServiceCo
         : !status.supported ? status.reason ?? 'Not available on this install.'
           : enabled && !status.running && !service.busy ? <span role="status">Not running right now</span> : undefined}
       control={status?.supported && <>
-        {service.busy && <span className="settings-row__state" role="status">{enabled ? 'Stopping…' : 'Starting…'}</span>}
         <Switch on={enabled} busy={service.busy} aria-label={KEEP_RUNNING_LABEL}
           onChange={(next) => { if (!service.busy) void toggle(next); }} />
       </>}>

@@ -39,6 +39,8 @@ Restart the owning process after changing startup environment. A helper command 
 
 In an ordinary chat or your conversation with Michi, ask for the current setting or a change. `read_settings` searches live values on the backend serving that chat, including its defaults and the conversation’s saved runtime and model. Device-only settings show where they are managed. `update_settings` can change desktop/web message text size, notification level and the default runtime. An open window connected to that backend takes the new size and notification level. A runtime change affects new chats. On a multi-user hosted backend, the tools read the caller’s runtime settings and can change their default runtime. The installation’s shared UI preferences are unavailable there.
 
+A chat can also replace its workspace’s Instructions (`update_workspace_instructions`) when you ask. Each change waits for you to approve a card that shows the current and the new text; nothing is saved if you cancel, or if the Instructions changed while the card was open. Every open window shows the new text, and the workspace’s chats get it with their next message. Archived workspaces, workspaces in Trash and Michi’s own conversation are not offered.
+
 ## Which settings affect an existing chat?
 
 | Setting | Scope and timing |

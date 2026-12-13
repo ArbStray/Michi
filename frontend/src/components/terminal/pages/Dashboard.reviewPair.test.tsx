@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePaneDragWidth } from '../paneDragWidth';
@@ -9,6 +8,7 @@ const REVIEW = boundReviewPaneId('n1');
 const H = vi.hoisted(() => ({ setPaneWidth: vi.fn(), stripWidth: 1400 }));
 
 vi.mock('../../../state/chatStore', () => ({
+  useOptionalChatNodeReader: () => undefined,
   useChatProjects: () => ({ activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' }, agentStatus: {} }),
   useChatPanes: () => ({
     openPanes: ['n1', 'pane:review:chat:n1', 'n2'],
@@ -36,7 +36,6 @@ vi.mock('../ReviewPane', () => ({
   default: ({ item, presentation }: { item: { id: string }; presentation: string }) => <div data-testid={`review-${presentation}`} data-id={item.id} />,
 }));
 vi.mock('../review/useElementWidth', () => ({ useElementWidth: () => H.stripWidth }));
-vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
 import TerminalDashboard from './Dashboard';
 

@@ -15,7 +15,10 @@ vi.mock('./spaces/SpacesPage', async () => {
     default: ({ target }: { target: { kind: string; workspaceId?: string } }) => <div data-testid="spaces-main">{target.kind === 'workspace' ? `workspace home ${target.workspaceId}` : 'spaces home'}</div>,
   };
 });
-vi.mock('./scheduled/useScheduledJobs', () => ({ useScheduledJobs: () => ({ jobs: [], loading: false, unavailable: false }) }));
+vi.mock('./scheduled/useScheduledJobs', () => {
+  const snapshot = () => ({ jobs: [], loading: false, unavailable: false });
+  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
+});
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/pages/useSpacesHome', async () => {
   const actual = await vi.importActual<typeof import('../../state/pages/useSpacesHome')>('../../state/pages/useSpacesHome');
@@ -31,7 +34,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatProjects: () => ({
       activeProject: null, activeProjectId: null, projects, order: [], edges: [], theme: 'light', availableModes: [],
       agentStatus: null, warmFailedError: null, focusedNodeId: null, selection: new Set<string>(), hydrated: true,
-      treeSelection: new Set<string>(), searchHighlightTerm: null,
+      treeSelection: new Set<string>(),
     }),
     useChatPanes: () => ({ openPanes: [], focusedPane: null, focusNonce: 0, paneItems: {}, viewMode: 'single' as const }),
     useChatActions: () => ({

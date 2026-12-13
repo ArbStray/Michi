@@ -2,6 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import PaneCaption from './PaneCaption';
 import { OPEN_BACKGROUND_WORK_EVENT, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
+import { AgentRunStatus } from 'michi-shared';
+import type { BackgroundWorkIndicator, RunningWorkCounts } from '../../state/backgroundWork';
+
+/** A pane's background work as usePaneWorkIndicators states it. */
+const work = (running: RunningWorkCounts, patch: Partial<BackgroundWorkIndicator> = {}): BackgroundWorkIndicator =>
+  ({ nodeId: 'n1', running, total: running.subagents + running.workflows, waiting: false, ...patch });
+
+/** Text a reader sees: a cross-fading label keeps its leaving layer aria-hidden for a moment. */
+const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
 
 const baseProps = {
   nodeId: 'n1',
@@ -61,31 +70,46 @@ describe('PaneCaption', () => {
   });
 
   describe('background work badge', () => {
-    it('shows the running count with what runs', () => {
-      render(<PaneCaption {...baseProps} backgroundWork={{ subagents: 2, workflows: 1 }} />);
+    it('shows the running count with what runs, and says it in a tooltip', () => {
+      render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 2, workflows: 1 })} />);
       const badge = screen.getByTestId('pane-background-work-badge');
       expect(badge.textContent).toBe('3');
       expect(badge.getAttribute('aria-label')).toBe('2 subagents · 1 workflow running. Show background work');
-      expect(badge.getAttribute('title')).toBe('2 subagents · 1 workflow running');
+      // The top bar's tooltip, not the browser's.
+      expect(badge.getAttribute('title')).toBeNull();
+      fireEvent.mouseEnter(badge);
+      expect(screen.getByRole('tooltip').textContent).toBe('2 subagents · 1 workflow running');
       // Clickable inside the window's drag region (Electron).
       expect((badge.style as unknown as Record<string, string>).WebkitAppRegion).toBe('no-drag');
     });
 
     it('turns amber and says so while a run waits for an approval', () => {
-      const { rerender } = render(<PaneCaption {...baseProps} backgroundWork={{ subagents: 0, workflows: 1, waiting: true }} />);
+      const { rerender } = render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 0, workflows: 1 }, { waiting: true })} />);
       const badge = screen.getByTestId('pane-background-work-badge');
-      expect(badge.textContent).toBe('1 · needs you');
-      expect(badge.getAttribute('aria-label')).toBe('Needs your approval. 1 workflow running. Show background work');
+      expect(badge.textContent).toBe('1 · Needs you');
+      expect(badge.getAttribute('aria-label')).toBe('1 workflow running · waiting for your approval. Show background work');
       expect(badge.dataset.state).toBe('waiting');
-      rerender(<PaneCaption {...baseProps} backgroundWork={{ subagents: 0, workflows: 1 }} />);
-      expect(badge.textContent).toBe('1');
+      rerender(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 0, workflows: 1 })} />);
+      expect(visibleText(badge)).toBe('1');
       expect(badge.dataset.state).toBe('running');
     });
 
+    it('states a durable Run and its refused permission as the top-bar button does, the word in the tooltip', () => {
+      render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 4, workflows: 0 }, {
+        runStatus: AgentRunStatus.Running, needsYouCount: 0, restrictedCount: 1, restriction: 'Write · Outside the worktree.',
+      })} />);
+      const badge = screen.getByTestId('pane-background-work-badge');
+      expect(badge.textContent).toBe('4·1');
+      expect(badge.querySelectorAll('svg')).toHaveLength(2);
+      expect(badge.getAttribute('aria-label')).toBe('Background work · Running 4 · Restricted 1 · Write · Outside the worktree.');
+      fireEvent.mouseEnter(badge);
+      expect(screen.getByRole('tooltip').textContent).toBe('Background work · Running 4 · Restricted 1 · Write · Outside the worktree.');
+    });
+
     it('is hidden while nothing runs and on non-chat panes', () => {
-      const { rerender } = render(<PaneCaption {...baseProps} backgroundWork={{ subagents: 0, workflows: 0 }} />);
+      const { rerender } = render(<PaneCaption {...baseProps} backgroundWork={work({ subagents: 0, workflows: 0 })} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();
-      rerender(<PaneCaption {...baseProps} kind="digest" backgroundWork={{ subagents: 1, workflows: 0 }} />);
+      rerender(<PaneCaption {...baseProps} kind="digest" backgroundWork={work({ subagents: 1, workflows: 0 })} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();
       rerender(<PaneCaption {...baseProps} />);
       expect(screen.queryByTestId('pane-background-work-badge')).toBeNull();
@@ -101,7 +125,7 @@ describe('PaneCaption', () => {
       try {
         render(
           <div onClick={cellClick} onMouseDown={cellMouseDown}>
-            <PaneCaption {...baseProps} onFocus={onFocus} backgroundWork={{ subagents: 1, workflows: 0 }} />
+            <PaneCaption {...baseProps} onFocus={onFocus} backgroundWork={work({ subagents: 1, workflows: 0 })} />
           </div>,
         );
         const badge = screen.getByRole('button', { name: '1 subagent running. Show background work' });

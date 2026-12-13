@@ -5,7 +5,7 @@ import { MotionConfig, MotionGlobalConfig } from 'motion/react';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { buildSlashEntries, type SlashEntry } from '../../state/slashEntries';
 import { API_BASE_URL } from '../../config/env';
-import { PaneComposerPreBlocks, queueSteer } from './PaneComposerPreBlocks';
+import { PaneComposerPreBlocks, PendingAttachmentRow, queueSteer } from './PaneComposerPreBlocks';
 
 // The shell's active workspace; a pane's attachments live in the pane's own one.
 vi.mock('../../state/chatStore', () => ({
@@ -89,6 +89,23 @@ describe('PaneComposerPreBlocks queue', () => {
     expect(queueSteer(queue, undefined, true, true, false)).toBeNull();
     expect(queueSteer(queue, undefined, false, false, false)).toBeNull();
     expect(queueSteer([], undefined, true, false, true)).toBeNull();
+  });
+
+  it("a caption Steer (a phone's) stands in for when the queue goes, and steers it", () => {
+    const onSteer = vi.fn();
+    renderQueue({ node: nodeWith({ pendingQueued: [queuedEntry('q1', 'first'), queuedEntry('q2', 'second')] }), steer: { busy: false, onSteer } });
+    expect(caption()).toBe('2 queued');
+    fireEvent.click(within(document.querySelector<HTMLElement>('.t-queue-cap')!).getByRole('button', { name: 'Steer' }));
+    expect(onSteer).toHaveBeenCalledOnce();
+  });
+
+  it('a caption Steer on its way is busy and ignores another press', () => {
+    const onSteer = vi.fn();
+    renderQueue({ steer: { busy: true, onSteer } });
+    const button = screen.getByRole('button', { name: 'Steering…' });
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(button);
+    expect(onSteer).not.toHaveBeenCalled();
   });
 
   it('a queue a Stop paused says so and offers Send now', () => {
@@ -421,4 +438,19 @@ describe('PaneComposerPreBlocks comments and quote', () => {
     expect(tray.querySelector('.t-ctx-chip.is-quote .t-ctx-chip-label')!.textContent).toBe('Replying to · notes.md');
     expect(tray.compareDocumentPosition(document.querySelector('.t-att-pending-row')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+});
+
+it('fades only newly attached items and leaves row geometry out of the animation', () => {
+  const original = Element.prototype.animate;
+  const animate = vi.fn();
+  Element.prototype.animate = animate;
+  try {
+    const file = { id: 'a', name: 'a.txt', absPath: '/a.txt' };
+    const row = (items: typeof file[]) => <PendingAttachmentRow items={items} onRemove={() => {}} />;
+    const view = render(row([file]));
+    expect(animate).not.toHaveBeenCalled();
+    view.rerender(row([file, { ...file, id: 'b', name: 'b.txt' }]));
+    expect(animate.mock.contexts).toEqual([screen.getByText('b.txt').closest('.t-att-pending-item')]);
+    expect(animate.mock.calls[0][0]).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+  } finally { Element.prototype.animate = original; }
 });

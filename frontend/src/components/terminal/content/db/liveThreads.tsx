@@ -54,7 +54,7 @@ export function threadCardKind(item: Pick<ThreadCardItem, 'state'>): MichiDotKin
 export function threadNowLine(item: Pick<ThreadCardItem, 'state' | 'summary' | 'archived'>, { runningPrefix }: { runningPrefix: boolean }): string {
   const said = michiOneLine(item.summary);
   if (item.archived) return said ? `Archived · ${said}` : 'Archived';
-  if (item.state === 'waiting') return said || 'Waiting on you';
+  if (item.state === 'waiting') return said || 'Needs you';
   if (item.state === 'running') return said ? (runningPrefix ? `Running · ${said}` : said) : 'Running';
   if (item.state === 'idle') return 'Not started yet';
   return said;

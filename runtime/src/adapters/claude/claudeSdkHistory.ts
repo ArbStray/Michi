@@ -5,6 +5,7 @@ import type { SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent
 import { NativeResumeUnavailableError } from '../../contract/errors';
 import { getClaudeJsonlPath, type ClaudeProfileOptions } from './claudeProjectsPath';
 import { loadClaudeSdk } from './claudeSdkTransport';
+import { claudeCodeModeEntries } from './claudeCodeMode';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -93,8 +94,11 @@ export async function forkClaudeHistory(options: ClaudeProfileOptions, input: {
   // leave a file behind when an anchor cannot be resolved.
   const target = path.join(path.dirname(sourceFile), `${fork.sessionId}.jsonl`);
   const temporary = `${target}.${randomUUID()}.tmp`;
+  // The SDK copies the conversation only. A Code Mode source's mode goes
+  // with it: the child resumes in Code Mode as the source would.
+  const written = [...claudeCodeModeEntries(entries, fork.sessionId), ...child];
   try {
-    await fs.writeFile(temporary, child.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
+    await fs.writeFile(temporary, written.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
       { flag: 'wx', mode: 0o600 });
     // link publishes the complete file atomically and refuses an existing ID.
     await fs.link(temporary, target);

@@ -34,7 +34,7 @@ import { BackgroundSubagentRegistry } from '../src/services/backgroundSubagentRe
 import { WorkflowRunHub, workflowRunId, type WorkflowRunContext } from '../src/services/workflowRunHub';
 import type { WorkflowRunStore } from '../src/services/workflowRunsRepository';
 import { createClaudeWorkflowTap, readClaudeWorkflowOutput } from 'michi-runtime/internal/core/workflows/claudeWorkflowTap';
-import { applyClaudeWorkflowEnvelope, claudeControlResponse } from 'michi-runtime/internal/core/workflows/claudeWorkflowFold';
+import { applyClaudeWorkflowEnvelope } from 'michi-runtime/internal/core/workflows/claudeWorkflowFold';
 import { createKiroWorkflowBridge } from 'michi-runtime/internal/core/workflows/kiroWorkflowBridge';
 import { applyKiroWorkflowNotification } from 'michi-runtime/internal/core/workflows/kiroWorkflowFold';
 import { AcpClient } from 'michi-runtime/internal/adapters/kiro/acpClient';
@@ -201,9 +201,6 @@ describe('Claude Code workflows', () => {
     const hub = new WorkflowRunHub(memoryStore());
     const stops: string[] = [];
     const tap = createClaudeWorkflowTap({ hub: workflowSink(hub), context: () => PORT_CONTEXT, stopTask: async (taskId) => { stops.push(taskId); } });
-    const reply = frames.find((frame) => frame.type === 'control_response')!;
-    assert.deepEqual(claudeControlResponse(reply), { requestId: 'michi-probe-1', ok: true });
-    assert.deepEqual(claudeControlResponse({ type: 'control_response', response: { subtype: 'error', request_id: 'x', error: 'no such task' } }), { requestId: 'x', ok: false, error: 'no such task' });
     let stoppedOnce = false;
     for (const frame of frames) {
       if (frame.type === 'control_response') continue;

@@ -5,6 +5,8 @@
  * policies of one module, so they cannot drift apart again.
  */
 
+import * as fs from 'node:fs';
+import { pathDirs, standardInstallDirs } from './executableLookup';
 import { getUserSandboxRoot } from '../services/workspaceSandbox';
 
 /**
@@ -35,14 +37,42 @@ const BACKEND_ENV: readonly string[] = Object.freeze(['PORT', 'BETTER_AUTH_SECRE
 const AGENT_MICHI = new Set(AGENT_MICHI_ENV);
 const BACKEND = new Set(BACKEND_ENV);
 
+/** Where agentSpawnEnv looks for the user install folders; a test gives its own. */
+interface InstallDirsContext {
+  home?: string;
+  platform?: NodeJS.Platform;
+  exists?: (dir: string) => boolean;
+}
+
+/**
+ * Appends to `env`'s PATH the user install folders it lacks (standardInstallDirs:
+ * ~/.toolbox/bin, ~/.local/bin, …), those that exist. The backend's PATH is
+ * that of whatever started it: a remote backend's is the non-login SSH shell's
+ * that installed it, which reads no .zprofile or .zshrc, so a tool an agent
+ * CLI starts by bare name can fail with ENOENT. Appended, so a name PATH already finds stays
+ * the same file. Without a PATH there is none to extend.
+ */
+function addInstallDirs(env: Record<string, string>, ctx: InstallDirsContext): void {
+  const name = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
+  if (name === undefined) return;
+  const platform = ctx.platform ?? process.platform;
+  const exists = ctx.exists ?? fs.existsSync;
+  const delimiter = platform === 'win32' ? ';' : ':';
+  const onPath = new Set(pathDirs(env[name], platform));
+  const missing = standardInstallDirs({ platform, env, home: ctx.home }).filter((dir) => !onPath.has(dir) && exists(dir));
+  if (missing.length) env[name] = [env[name], ...missing].filter(Boolean).join(delimiter);
+}
+
 /**
  * `base` less every MICHI_* outside AGENT_MICHI_ENV, less BACKEND_ENV, and
  * less a production NODE_ENV (the backend's own; inherited, it loads React's
  * production build in an agent's test run). The rest, credentials included,
- * is kept: the CLIs sign in with it. A new object, read when called. Names
- * compare in upper case, as Windows does.
+ * is kept: the CLIs sign in with it. PATH also gets the user install folders
+ * it lacks (addInstallDirs), except in cloud mode, where the server's home
+ * holds no user's tools. A new object, read when called. Names compare in
+ * upper case, as Windows does.
  */
-export function agentSpawnEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function agentSpawnEnv(base: NodeJS.ProcessEnv = process.env, ctx: InstallDirsContext = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue;
@@ -51,6 +81,7 @@ export function agentSpawnEnv(base: NodeJS.ProcessEnv = process.env): Record<str
     if (name === 'NODE_ENV' && value === 'production') continue;
     env[key] = value;
   }
+  if (process.env.MICHI_CLOUD !== '1') addInstallDirs(env, ctx);
   return env;
 }
 

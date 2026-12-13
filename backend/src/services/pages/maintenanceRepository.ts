@@ -8,6 +8,7 @@ import {
 import { getDb, runInTransaction } from '../db';
 import { conversationCompletionCounter, readableCompletedTurns } from '../conversationFeed';
 import { PageWriteError, requirePagesWorkspace } from './core';
+import { sameCanonical } from './canonicalJson';
 import { livePageEditLease } from './editLeases';
 import { workspaceOwnerMatches } from '../agentOwner';
 import { savedChatHomePageId } from '../homeCards/chatHomePage';
@@ -948,23 +949,50 @@ export function freezeMaintenanceResourcePayload(input: AuthorityInput & {planId
     // Apply and receipt commit together, so a pending resource with a frozen payload applied nothing: the payload of a
     // rejected attempt is replaced by the corrected one. Once a receipt settles the resource its payload stays final.
     const payloadJson=json(input.payload),assignedJson=json(input.assignedIds);
-    const result=db().prepare(`UPDATE page_maintenance_resources SET
-      payload_hash=CASE WHEN state='pending' THEN ? ELSE COALESCE(payload_hash,?) END,
-      payload_json=CASE WHEN state='pending' THEN ? ELSE COALESCE(payload_json,?) END,
-      assigned_ids_json=CASE WHEN state='pending' THEN ? ELSE COALESCE(assigned_ids_json,?) END,
-      updated_at=? WHERE plan_id=? AND source_turn_id=? AND resource_kind=? AND resource_id=? AND receipt_key=?`)
-      .run(payloadHash,payloadHash,payloadJson,payloadJson,assignedJson,assignedJson,now,input.planId,input.sourceTurnId,input.kind,input.resourceId,key);
-    if(Number(result.changes)!==1)throw new PageWriteError(404,'not_found','Maintenance resource is not routed');
-    const saved=db().prepare('SELECT payload_hash,payload_json,assigned_ids_json FROM page_maintenance_resources WHERE receipt_key=?').get(key) as {payload_hash:string;payload_json:string;assigned_ids_json:string}|undefined;
-    if(saved?.payload_hash!==payloadHash||saved.payload_json!==json(input.payload)||saved.assigned_ids_json!==json(input.assignedIds))throw new PageMaintenanceConflictError('Resource payload is already final: a receipt settled this resource with a different operation set');
-    return {payloadHash,payload:parse(saved.payload_json),assignedIds:parse(saved.assigned_ids_json)};
+    db().prepare(`UPDATE page_maintenance_resources SET payload_hash=?,payload_json=?,assigned_ids_json=?,updated_at=?
+      WHERE receipt_key=? AND plan_id=? AND state='pending'`).run(payloadHash,payloadJson,assignedJson,now,key,input.planId);
+    const saved=db().prepare('SELECT payload_hash,payload_json,assigned_ids_json FROM page_maintenance_resources WHERE receipt_key=? AND plan_id=?')
+      .get(key,input.planId) as {payload_hash:string|null;payload_json:string|null;assigned_ids_json:string|null}|undefined;
+    if(!saved)throw new PageWriteError(404,'not_found','Maintenance resource is not routed');
+    if(saved.payload_hash!==payloadHash || (saved.payload_json!==null && saved.payload_json!==payloadJson) || saved.assigned_ids_json!==assignedJson)
+      throw new PageMaintenanceConflictError('Resource payload is already final: a receipt settled this resource with a different operation set');
+    return {payloadHash,payload:parse(payloadJson),assignedIds:parse(assignedJson)};
+  });
+}
+
+type ReceiptSummary = Omit<MaintenanceReceipt, 'payload' | 'result' | 'execution' | 'evidence'>;
+export type StoredMaintenanceReceipt = ReceiptSummary | MaintenanceReceipt;
+export type MaintenanceReplayOutcome = Pick<MaintenanceReceipt, 'outcome'>;
+
+export function receiptMatchesOperation(receipt: StoredMaintenanceReceipt, payload: unknown, assignedIds: unknown, evidence: BlockSource): boolean {
+  return receipt.payloadHash === maintenancePayloadHash(payload, assignedIds) && sameCanonical(receipt.assignedIds, assignedIds) &&
+    (!('result' in receipt) || (sameCanonical(receipt.payload, payload) && sameCanonical(receipt.evidence, evidence)));
+}
+
+export function pruneMaintenanceReceipts(now: number, limit = 200): { changed: number; more: boolean } {
+  const cutoff = nowValue(now) - 86_400_000;
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid maintenance prune limit');
+  // Receipt bodies are NOT NULL JSON columns. JSON null preserves that schema on older databases.
+  const receiptDue = "committed_at <= ? AND execution_json <> 'null'";
+  const resourceDue = "updated_at <= ? AND state IN ('written','proposed','no_change','skipped') AND payload_json IS NOT NULL";
+  const rows = db().prepare(`SELECT 'receipt' AS kind,rowid FROM page_maintenance_receipts WHERE ${receiptDue}
+    UNION ALL SELECT 'resource',rowid FROM page_maintenance_resources WHERE ${resourceDue} LIMIT ?`).all(cutoff, cutoff, limit + 1);
+  const batch = rows.slice(0, limit);
+  return runInTransaction(() => {
+    const receipts = db().prepare(`UPDATE page_maintenance_receipts SET result_json='null',payload_json='null',execution_json='null',evidence_json='null'
+      WHERE rowid IN (SELECT value FROM json_each(?)) AND ${receiptDue}`)
+      .run(json(batch.filter(row => row.kind === 'receipt').map(row => row.rowid)), cutoff);
+    const resources = db().prepare(`UPDATE page_maintenance_resources SET payload_json=NULL
+      WHERE rowid IN (SELECT value FROM json_each(?)) AND ${resourceDue}`)
+      .run(json(batch.filter(row => row.kind === 'resource').map(row => row.rowid)), cutoff);
+    return { changed: Number(receipts.changes) + Number(resources.changes), more: rows.length > limit };
   });
 }
 
 export type CommitMaintenanceReceiptInput = AuthorityInput & {planId:string;sourceTurnId:string;resource:MaintenanceResourceRef;outcome:'written'|'proposed'|'no_change';payloadHash:string;payload:unknown;assignedIds:unknown;result:unknown;execution:BlockSource & {runId:string};evidence:BlockSource;now:number};
 
 /** Persists the receipt inside the caller's page/content transaction. */
-export function persistMaintenanceReceiptInTransaction(input: CommitMaintenanceReceiptInput): MaintenanceReceipt {
+export function persistMaintenanceReceiptInTransaction(input: CommitMaintenanceReceiptInput): StoredMaintenanceReceipt {
   const now=nowValue(input.now);
     assertMaintenanceAuthority(input);
     const plan=db().prepare('SELECT generation,config_revision FROM page_maintenance_plans WHERE id=? AND job_id=? AND workspace_id=? AND owner_user_id=?')
@@ -975,7 +1003,7 @@ export function persistMaintenanceReceiptInTransaction(input: CommitMaintenanceR
       ON s.plan_id=r.plan_id AND s.source_turn_id=r.source_turn_id WHERE r.receipt_key=? AND r.plan_id=?`).get(key,input.planId) as any;
     if(!resource||resource.state!=='pending'){
       const existing=getMaintenanceReceipt(key);
-      if(existing&&existing.payloadHash===input.payloadHash)return existing;
+      if(existing&&existing.planId===input.planId&&existing.payloadHash===input.payloadHash&&receiptMatchesOperation(existing,input.payload,input.assignedIds,input.evidence))return existing;
       throw new PageMaintenanceConflictError('Maintenance resource is already terminal or missing');
     }
     if(resource.payload_hash!==input.payloadHash||resource.payload_json!==json(input.payload)||resource.assigned_ids_json!==json(input.assignedIds))throw new PageMaintenanceConflictError('Receipt payload does not match frozen plan');
@@ -1000,12 +1028,14 @@ export function persistMaintenanceReceiptInTransaction(input: CommitMaintenanceR
     return receipt;
 }
 
-export function getMaintenanceReceipt(operationKey:string):MaintenanceReceipt|null {
+export function getMaintenanceReceipt(operationKey:string):StoredMaintenanceReceipt|null {
   const row=db().prepare('SELECT * FROM page_maintenance_receipts WHERE receipt_key=?').get(operationKey) as any;
-  return row?{operationKey:row.receipt_key,planId:row.plan_id,jobId:row.job_id,sourceTurnId:row.source_turn_id,
+  if (!row) return null;
+  const summary: ReceiptSummary = {operationKey:row.receipt_key,planId:row.plan_id,jobId:row.job_id,sourceTurnId:row.source_turn_id,
     resource:{kind:row.resource_kind,id:row.resource_id,revision:resourceRevision(row.plan_id,row.source_turn_id,row.resource_kind,row.resource_id),pageIds:resourcePageIds(row.plan_id,row.source_turn_id,row.resource_kind,row.resource_id)},
-    generation:row.generation,payloadHash:row.payload_hash,payload:parse(row.payload_json),assignedIds:parse(row.assigned_ids_json),result:parse(row.result_json),
-    outcome:row.outcome,execution:parse(row.execution_json),evidence:parse(row.evidence_json),committedAt:row.committed_at}:null;
+    generation:row.generation,payloadHash:row.payload_hash,assignedIds:parse(row.assigned_ids_json),outcome:row.outcome,committedAt:row.committed_at};
+  if (row.execution_json === 'null') return summary;
+  return { ...summary, payload:parse(row.payload_json), result:parse(row.result_json), execution:parse(row.execution_json), evidence:parse(row.evidence_json) };
 }
 function resourcePageIds(planId:string,sourceTurnId:string,kind:string,id:string):string[]{const row=db().prepare('SELECT page_ids_json FROM page_maintenance_resources WHERE plan_id=? AND source_turn_id=? AND resource_kind=? AND resource_id=?').get(planId,sourceTurnId,kind,id) as {page_ids_json:string}|undefined;return row?parse(row.page_ids_json):[];}
 function resourceRevision(planId:string,sourceTurnId:string,kind:string,id:string):number{const row=db().prepare('SELECT observed_revision FROM page_maintenance_resources WHERE plan_id=? AND source_turn_id=? AND resource_kind=? AND resource_id=?').get(planId,sourceTurnId,kind,id) as {observed_revision:number}|undefined;return row?.observed_revision??1;}

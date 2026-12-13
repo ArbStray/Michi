@@ -1,21 +1,7 @@
-import { resolveAtMentions, resolveAtNodeMentions, buildNodeTranscriptBlock, buildPageReferenceBlock, PAGE_NOTES_INLINE_CHARS, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
-import type { ChatNodeState, ArtifactEntry } from './chatTypes';
+import { resolveAtNodeMentions, buildNodeTranscriptBlock, buildPageReferenceBlock, PAGE_NOTES_INLINE_CHARS, stripNodeMentionTokens, rewriteNodeMentionsForDisplay } from './contextBudget';
+import type { ChatNodeState } from './chatTypes';
 import { backendEntityId } from '../config/backendIdentity';
 import { expandMentions, type MentionRecord } from '../lib/mentions';
-
-const mkCtx = (id: string, name: string, filePath: string, size?: number): ArtifactEntry => ({
-    id, name, filePath, size, source: 'user', createdAt: 1000, updatedAt: 1000,
-});
-
-describe('resolveAtMentions', () => {
-    const ctxs = [mkCtx('1', 'api-spec', 'docs/api.md'), mkCtx('2', 'conventions', 'docs/conv.md')];
-
-    it('skips unresolved mentions', () => {
-        const result = resolveAtMentions('@nonexistent @api-spec', ctxs);
-        expect(result).toHaveLength(1);
-        expect(result[0].id).toBe('1');
-    });
-});
 
 const mkNode = (nodeId: string, title: string, msgs: Array<{ role: 'user' | 'assistant'; text: string }>): ChatNodeState => ({
     nodeId,

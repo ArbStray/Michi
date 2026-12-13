@@ -43,7 +43,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { callConsequence, pathsOf } from '../callConsequence';
-import { normalizeWorkspaceCwd, resolveToCwd } from '../tools/pathSandbox';
+import { isWithinRoot, normalizeWorkspaceCwd, resolveToCwd } from '../tools/pathSandbox';
 import { getMichiDataDir } from '../../services/dataDir';
 
 /** Pi's built-in file writers; Michi's tools, MCP tools, bash and the rest keep their own rules. */
@@ -152,19 +152,14 @@ function canonicalPath(target: string): string | null {
     }
 }
 
-const isWithin = (child: string, parent: string) => {
-    const relative = path.relative(parent, child);
-    return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-};
-
 /** The workspace root when it is narrow enough to mean something: not `/`, not the home directory or above it, not around Michi's data. */
 function workspaceRoot(cwd: string): string | null {
     const root = canonicalPath(normalizeWorkspaceCwd(cwd));
     const home = canonicalPath(os.homedir());
     const data = canonicalPath(getMichiDataDir());
     if (!root || !home || !data || path.dirname(root) === root) return null;
-    if (isWithin(home, root)) return null;
-    if (isWithin(data, root) || isWithin(root, data)) return null;
+    if (isWithinRoot(home, root)) return null;
+    if (isWithinRoot(data, root) || isWithinRoot(root, data)) return null;
     return root;
 }
 
@@ -193,7 +188,7 @@ function refusedLocation(relative: string): boolean {
 
 /** Whether a directory between the file and the root is a Python virtual environment (it holds pyvenv.cfg), whatever its name. */
 function insideVirtualEnv(file: string, root: string): boolean {
-    for (let dir = path.dirname(file); isWithin(dir, root) && dir !== root; dir = path.dirname(dir)) {
+    for (let dir = path.dirname(file); isWithinRoot(dir, root) && dir !== root; dir = path.dirname(dir)) {
         if (fs.existsSync(path.join(dir, 'pyvenv.cfg'))) return true;
     }
     return fs.existsSync(path.join(root, 'pyvenv.cfg'));
@@ -203,7 +198,7 @@ function insideVirtualEnv(file: string, root: string): boolean {
 function workspaceFile(raw: string, root: string, cwd: string): string | null {
     if (typeof raw !== 'string' || raw.trim() === '' || raw.includes('\0')) return null;
     const resolved = canonicalPath(resolveToCwd(raw, cwd));
-    if (!resolved || resolved === root || !isWithin(resolved, root)) return null;
+    if (!resolved || resolved === root || !isWithinRoot(resolved, root)) return null;
     const relative = path.relative(root, resolved);
     // The allowlist names what may pass; the refusals then take back what a tool would load from there on its own.
     if (!allowlistedName(path.basename(relative))) return null;

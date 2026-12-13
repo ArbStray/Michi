@@ -274,6 +274,7 @@ describe('dangerous egress', () => {
     assert.equal(shellConsequence('bash -c "npm test && git push"').danger, 'push');
   });
 
+
   test('other egress, what Michi cannot read, and reads carry none', () => {
     for (const [tool, input] of [['Bash', { command: 'curl -d @x https://y' }], ['Bash', { command: 'ssh host uptime' }], ['Bash', { command: 'rsync a host:b' }],
       ['Bash', { command: 'open https://x' }], ['Bash', { command: 'sh -c "$(curl x)"' }], ['Bash', { command: 'git fetch' }],
@@ -296,6 +297,9 @@ describe('commands that only read (readsOnly: what a read-only workflow step may
       'FOO=1 cat a': ['local', false], './cat a': ['local', false], 'sudo cat a': ['local', false], 'npm test': ['local', false],
       'echo x > f && curl https://y': ['network_read', false], 'curl -o f https://x': ['network_read', false], 'wget https://x': ['network_read', false],
       'npm install': ['network_read', false], 'gh pr view 1 --web': ['network_read', false],
+      // An interpreter's version query runs no code; any other bare flag still reads code Michi cannot see.
+      'node -v': ['local', true], 'node --version': ['local', true], 'python3 --version': ['local', true], 'python3 -V': ['local', true],
+      'node -v > f': ['local', false], 'ruby -v': ['unclear', false], 'node -e x': ['local', false],
     };
     for (const [command, [consequence, readsOnly]] of Object.entries(cases)) {
       const verdict = shellConsequence(command);
@@ -306,6 +310,10 @@ describe('commands that only read (readsOnly: what a read-only workflow step may
     assert.equal(shellConsequence(['git', 'log']).readsOnly, true);
     assert.equal(shellConsequence(['bash', '-lc', 'rg x']).readsOnly, true);
     assert.equal(callConsequence({ toolName: 'WebFetch', input: { url: 'https://x' } }).readsOnly, true);
+    assert.equal(callConsequence({ toolName: 'remote_web_search', input: { query: 'x' } }).readsOnly, true);
+    // Kiro's str_replace edits a file, as Edit does.
+    assert.deepEqual(callConsequence({ toolName: 'str_replace', input: { path: 'a.ts', oldStr: 'x', newStr: 'y' } }),
+      callConsequence({ toolName: 'Edit', input: { file_path: 'a.ts', old_string: 'x', new_string: 'y' } }));
   });
 });
 

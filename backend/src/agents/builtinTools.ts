@@ -9,8 +9,8 @@ import { PAGE_TOOL_NAMES } from './pageToolNames';
 import { scriptWorkflowsFeature } from '../services/workflows/featureGate';
 import { SHOW_TO_USER_MAX_CHARS } from './showToUser';
 import {
-    AGENT_WRITABLE_SETTINGS, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
-    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS,
+    AGENT_WRITABLE_SETTINGS, ARTIFACT_NAME_MAX_BYTES, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
+    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS,
 } from 'michi-shared';
 
 /**
@@ -35,6 +35,8 @@ import {
  *     V's through assistant/tools.ts).
  *   - list_artifacts / search_artifacts / delete_artifact: BOTH, chat threads
  *     only (agents/artifactTools.ts).
+ *   - update_workspace_instructions: BOTH, chat threads only, on the user's
+ *     single-use approval (agents/workspaceInstructionsTool.ts).
  *   - list_workflows: BOTH, chat threads only, while Settings › Experimental ›
  *     Workflows is on (services/workflows/listWorkflowsTool.ts).
  *   - propose_workflow / run_workflow: BOTH, chat threads only, appended by
@@ -68,6 +70,7 @@ export interface ParamField {
 
 export type BuiltinToolName = "open_url"
     | "read_settings" | "update_settings"
+    | "update_workspace_instructions"
     | "michi_docs"
     | "michi_skills"
     | "list_workflows"
@@ -411,10 +414,10 @@ const PROPOSE_MULTI_MODEL_PLAN: BuiltinTool = {
     name: "propose_multi_model_plan",
     description:
         "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). " +
-        "Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" " +
+        "Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" " +
         "inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all " +
         "answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers " +
-        "on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, " +
+        "with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, " +
         "without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
     parameters: {
         object: {
@@ -535,8 +538,11 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         description: 'Save a new immutable component version in this workspace library. Make one only when no edit_page block fits. Read the library first and pass its revision. This does not insert or run the component; use edit_page to add a component block after saving. '
             + 'The frame follows the person\'s palette: colour with var(--term-fg), var(--term-mid), var(--term-muted), var(--term-accent), var(--term-line), var(--term-alt) and the other --term-* variables, never fixed colours; text and controls already use them.',
         parameters: { object: { expectedLibraryRevision: f('number'), component: f({ object: {
-            name: f('string'), description: f('string'), code: f('string'), propsSchema: f({ object: {}, additionalProperties: true }, { optional: true }),
-        } }) } },
+            name: f('string', { description: `2–${PAGE_COMPONENT_LIMITS.name} lowercase letters a–z, digits or hyphens, starting with a letter.` }),
+            description: f('string', { description: `Nonblank text, at most ${PAGE_COMPONENT_LIMITS.description} characters.` }),
+            code: f('string', { description: `Nonblank component source, at most ${PAGE_COMPONENT_LIMITS.codeBytes} UTF-8 bytes.` }),
+            propsSchema: f({ object: {}, additionalProperties: true }, { optional: true }),
+        }, additionalProperties: true }) } },
     },
     {
         name: 'configure_database_view',
@@ -576,6 +582,11 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             expected: f("string", { description: "Current value from read_settings, written as text." }),
             value: f("string", { description: "The requested new value, written as text." }),
         } } }, { minItems: 1 }) } },
+    },
+    {
+        name: "update_workspace_instructions",
+        description: "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
+        parameters: { object: { instructions: f("string", { description: "The complete new instructions." }) } },
     },
     {
         name: "michi_docs",
@@ -626,7 +637,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type " +
             "(images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. " +
             "Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. " +
-            "Names must contain only letters, digits, underscores or hyphens. " +
+            `Names may use letters of any language, digits, _ and -, with no spaces or other punctuation, up to ${ARTIFACT_NAME_MAX_BYTES} bytes of UTF-8 (a CJK character takes 3). ` +
             "When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         parameters: {
             object: {
@@ -674,11 +685,12 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. " +
             `A form has at most ${CHAT_BLOCK_LIMITS.formFields} fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. ` +
             "Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. " +
-            "Before the call, write one sentence that introduces the blocks; after it, do not repeat their content. " +
+            "Before the call, write the answer the blocks rest on: what this turn found or made, with every link it produced (a mock or Tunnel URL, a file), " +
+            "since tool output is folded away and a URL only there goes unseen; then one sentence that introduces the blocks. After the call, do not repeat their content. " +
             "When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: " +
             "the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; " +
             "a field left empty comes back as null, empty text or an empty list). " +
-            "After showing an interactive block, end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. " +
+            "After showing an interactive block, add only one short sentence saying what you are waiting for, then end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. " +
             "Not for long documents, plans or reports: those belong in Pages. " +
             `${CHAT_BLOCK_LIMITS.min}-${CHAT_BLOCK_LIMITS.max} blocks, drawn in order. Block content, by type: ${chatBlockFieldsDoc()}.`,
         parameters: {
@@ -974,7 +986,9 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
         name: "list_ready_models",
         description: "List the agent runtimes and models that are ready to run right now (ids, labels, defaults, reasoning levels), for propose_multi_model_plan. Read-only.",
-        parameters: { object: {} },
+        parameters: { object: {
+            purpose: f("string", { optional: true, enum: ["compare"], description: "Use compare for propose_multi_model_plan to list models eligible for its answering branches. Omit for the full ready catalog." }),
+        } },
     },
     PROPOSE_MULTI_MODEL_PLAN,
     ...SCHEDULED_JOB_TOOLS,
@@ -1072,6 +1086,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
 export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<BuiltinToolName>([
     "send_to_thread",
     "read_settings", "update_settings",
+    "update_workspace_instructions",
     "show_to_user",
     "propose_multi_model_plan",
     "list_ready_models",
@@ -1329,7 +1344,7 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
                     worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'For scoped_write and write, checkout includes uncommitted changes (default) and head starts from the last commit.' }),
                     when: f('string', { optional: true, description: 'When work belongs to this class, in the user\'s words.' }),
                 } } }, { minItems: 1 }),
-                nativeSubagents: f('string', { optional: true, enum: ['prompt', 'redirect'], description: 'redirect: your own subagent tool is refused and points you to spawn_agent. Default prompt.' }),
+                nativeSubagents: f('string', { optional: true, enum: ['prompt', 'redirect'], description: 'With redirect, Claude blocks Agent and Task calls and directs you to spawn_agent. Other runtimes receive instructions to use spawn_agent. Default prompt.' }),
                 limits: f({ object: {
                     maxConcurrentPerChat: f('integer', { optional: true, minimum: 1 }),
                     maxWallTimeMs: f('integer', { optional: true, minimum: 60_000 }),

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type AgentRunEventV1 } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type AgentRunEventV1 } from 'michi-shared';
 import { backendEntityId, mapBackendPayload } from '../../../config/backendIdentity';
 import { agentResourceKey, type LocatedAgentResource } from '../../../state/agentIdentity';
 import {
   agentRunConversationId, agentRunIdentityOfSession, agentRunRosterByMessage, agentRunSessionId,
-  projectAgentRunSubagent, selectConversationAgentRuns,
+  linkRunsToSpawnCalls, projectAgentRunSubagent, selectConversationAgentRuns,
 } from './agentRunSubagent';
 
 function located(id: string, overrides: Partial<AgentRunDtoV1> = {}, backendConnectionId = 'local'): LocatedAgentResource<AgentRunDtoV1> {
@@ -61,6 +61,23 @@ describe('Agent Runs as subagents', () => {
     expect(waiting.statusMessage).toBeUndefined();
   });
 
+  it('is a background subagent when its parent did not wait for it, and only then', () => {
+    for (const mode of [AgentRunCompletionMode.Wake, AgentRunCompletionMode.Notify, AgentRunCompletionMode.Detach]) {
+      expect(projectAgentRunSubagent(located('run-1', { completionMode: mode })).background).toBe(true);
+    }
+    expect(projectAgentRunSubagent(located('run-1', { completionMode: AgentRunCompletionMode.Wait })).background).toBeUndefined();
+    // Ended, it still says it outlived its turn, with the outcome that ended it.
+    expect(projectAgentRunSubagent(located('run-1', { completionMode: AgentRunCompletionMode.Wake, status: AgentRunStatus.Completed, completedAt: 20 })))
+      .toMatchObject({ background: true, status: 'terminated', outcome: 'completed' });
+  });
+
+  it('keeps the cleared marker in the conversation roster and skips missing history', () => {
+    const run = located('run-1', { status: AgentRunStatus.Completed, completedAt: 20, eventsClearedAt: 123 });
+    const [entry] = selectConversationAgentRuns({ run }, {}, 'node-1', 'local');
+    expect(entry.subagent.eventsClearedAt).toBe(123);
+    expect(entry.needsHistory).toBe(false);
+  });
+
   it('says why a failed Run stopped, from its last Attempt, before the fallback words', () => {
     const stopReason = { code: 'runtime_auth', message: 'unexpected status 403 Forbidden' };
     expect(projectAgentRunSubagent(located('run-1', { status: AgentRunStatus.Failed, completedAt: 20, stopReason })).error).toBe('unexpected status 403 Forbidden');
@@ -103,5 +120,21 @@ describe('Agent Runs as subagents', () => {
     const runs = Object.fromEntries([root, child].map((run) => [agentResourceKey({ backendConnectionId: 'local', id: run.value.id }), run]));
     expect(agentRunConversationId({ backendConnectionId: 'local', id: 'run-2' }, runs)).toBe('node-1');
     expect(agentRunConversationId({ backendConnectionId: 'local', id: 'missing' }, runs)).toBeNull();
+  });
+
+  it('links a Run to the spawn_agent call its result names, from the head a retention cut keeps', () => {
+    const unlinked = projectAgentRunSubagent(located('run-7', { parentToolCallId: null }));
+    const linked = projectAgentRunSubagent(located('run-8'));
+    const head = '{"content":[{"type":"text","text":"{\\"version\\":1,\\"run\\":{\\"id\\":\\"run-7\\",\\"task\\":\\"Check';
+    const calls = [
+      { id: 'check', title: 'check_agent', status: 'completed', output: '{"version":1,"run":{"id":"run-7"}}' },
+      { id: 'spawn-7', title: 'mcp____michi_internal____spawn_agent', status: 'completed', output: `${head}\n[… 4 KB cleared …]\n"}]}` },
+    ];
+    const [first, second] = linkRunsToSpawnCalls([unlinked, linked], calls);
+    expect(first.parentToolCallId).toBe('spawn-7');
+    expect(second).toBe(linked);
+    // Nothing to link: the same list back.
+    const none = [linked];
+    expect(linkRunsToSpawnCalls(none, calls)).toBe(none);
   });
 });

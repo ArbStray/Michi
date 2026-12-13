@@ -4,7 +4,7 @@ import { getDb, runInTransaction } from '../db';
 import { randomUUID } from 'node:crypto';
 import { getWorkspace } from './workspaces';
 import { isWorkspaceTombstoned, TOMBSTONE_TTL_MS, gcContextTombstones } from './tombstones';
-import { retireSavedPageQuietly, syncSavedPageQuietly, unifiedPagesFeature } from '../pages/savedPages';
+import { retireSavedPageQuietly, syncSavedPageQuietly } from '../pages/savedPages';
 
 export interface ContextRow {
   id: string;
@@ -13,8 +13,6 @@ export interface ContextRow {
   /** Empty string for `link` artifacts (which carry `url`). */
   file_path: string;
   size?: number | null;
-  /** Retired UI flag; column kept for back-compat, always written 0. */
-  auto_inject: number;
   source: string;
   /** Artifact type (migration 0008): 'doc' | 'file' | 'image' | 'link'. */
   type?: string | null;
@@ -25,7 +23,7 @@ export interface ContextRow {
   origin_message_id?: string | null;
   /** 'embedded' | 'reference' — durable so injection resolves after reload. */
   kind?: string | null;
-  /** UI pin (shelf ordering); independent of the removed auto-inject. */
+  /** UI pin (shelf ordering). */
   pinned_at?: number | null;
   created_at: number;
   updated_at: number;
@@ -57,10 +55,10 @@ export function saveContext(ctx: ContextRow, userId?: string): void {
   // page_id is the sync's (unified pages): an upsert, from a client that never
   // heard of it too, leaves the stored one as it is.
   const write = () => getDb().prepare(`
-    INSERT INTO contexts (id, workspace_id, name, file_path, size, auto_inject, source, type, url, origin_node_id, origin_message_id, kind, pinned_at, created_at, updated_at, rev)
-    VALUES (@id, @workspace_id, @name, @file_path, @size, @auto_inject, @source, @type, @url, @origin_node_id, @origin_message_id, @kind, @pinned_at, @created_at, @updated_at, @rev)
+    INSERT INTO contexts (id, workspace_id, name, file_path, size, source, type, url, origin_node_id, origin_message_id, kind, pinned_at, created_at, updated_at, rev)
+    VALUES (@id, @workspace_id, @name, @file_path, @size, @source, @type, @url, @origin_node_id, @origin_message_id, @kind, @pinned_at, @created_at, @updated_at, @rev)
     ON CONFLICT(id) DO UPDATE SET
-      name=excluded.name, file_path=excluded.file_path, size=excluded.size, auto_inject=excluded.auto_inject,
+      name=excluded.name, file_path=excluded.file_path, size=excluded.size,
       source=excluded.source, type=excluded.type, url=excluded.url,
       origin_node_id=excluded.origin_node_id, origin_message_id=excluded.origin_message_id,
       kind=excluded.kind, pinned_at=excluded.pinned_at, updated_at=excluded.updated_at,
@@ -71,7 +69,6 @@ export function saveContext(ctx: ContextRow, userId?: string): void {
     name: ctx.name,
     file_path: ctx.file_path,
     size: ctx.size ?? null,
-    auto_inject: ctx.auto_inject,
     source: ctx.source,
     type: ctx.type ?? null,
     url: ctx.url ?? null,
@@ -83,10 +80,6 @@ export function saveContext(ctx: ContextRow, userId?: string): void {
     updated_at: ctx.updated_at,
     rev: ctx.rev ?? null,
   });
-  if (!unifiedPagesFeature.isEnabled()) {
-    write();
-    return;
-  }
   // The Artifact's page follows it in the same transaction; a failed sync
   // rolls back alone and leaves the row written (reconcile repairs the page).
   runInTransaction(() => {
@@ -123,7 +116,6 @@ export function upsertAgentContextMetadata(input: {
     name: input.name,
     file_path: input.filePath,
     size: input.size,
-    auto_inject: existing?.auto_inject ?? 0,
     source: 'agent',
     type: artifactTypeForPath(input.filePath),
     url: null,
@@ -166,7 +158,7 @@ export function deleteContext(id: string, userId?: string): boolean {
     .run(id, row.workspace_id, now, JSON.stringify(contextSnapshot(row)));
   gcContextTombstones(now - TOMBSTONE_TTL_MS);
   // Its page keeps its notes, or goes to the page trash without any (unified pages).
-  if (row.page_id && unifiedPagesFeature.isEnabled()) retireSavedPageQuietly(row.page_id);
+  if (row.page_id) retireSavedPageQuietly(row.page_id);
   return true;
 }
 

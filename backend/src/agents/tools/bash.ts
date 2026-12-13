@@ -19,7 +19,7 @@ import { findOnPath } from "../executableLookup";
 import { spawnAgentProcess, killProcessTree } from "../processTree";
 import { resolveWithinCwd, PathSandboxError } from "./pathSandbox";
 import { agentSpawnEnv, cloudSubprocessEnv } from "../agentSpawnEnv";
-import { truncateTail, formatSize, type TruncationDetails } from "./truncate";
+import { DEFAULT_MAX_BYTES, truncateTail, formatSize, type TruncationDetails } from "./truncate";
 import { errorResult, type ToolResult } from "./types";
 
 const DEFAULT_TIMEOUT_MS = 30 * 1000;
@@ -49,6 +49,7 @@ export interface BashDetails {
 export interface BashContext {
     ownerUserId?: string | null;
     signal?: AbortSignal;
+    onOutput?: (output: string) => void;
 }
 
 export function resolveBashShell(
@@ -109,17 +110,22 @@ export async function executeBash(
         env: spawnEnv,
     });
     let buf = "";
+    let progressTail = "";
     let bufferTruncated = false;
+    let updateTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
     const append = (text: string) => {
-        if (buf.length >= OUTPUT_BUFFER_CAP) {
-            bufferTruncated = true;
-            return;
-        }
+        if (!text) return;
         const remaining = OUTPUT_BUFFER_CAP - buf.length;
-        if (text.length <= remaining) buf += text;
-        else {
-            buf += text.slice(0, remaining);
-            bufferTruncated = true;
+        buf += text.slice(0, remaining);
+        if (text.length > remaining) bufferTruncated = true;
+        if (!ctx.onOutput || stopped || ctx.signal?.aborted) return;
+        progressTail = (progressTail + text).slice(-DEFAULT_MAX_BYTES);
+        if (!updateTimer) {
+            updateTimer = setTimeout(() => {
+                updateTimer = undefined;
+                if (!ctx.signal?.aborted) ctx.onOutput?.(truncateTail(progressTail).content);
+            }, 100);
         }
     };
     // One decoder per stream: a read can end inside a multi-byte character,
@@ -136,6 +142,8 @@ export async function executeBash(
         let hardKill: ReturnType<typeof setTimeout> | undefined;
         const stop = () => {
             if (resolved) return;
+            stopped = true;
+            clearTimeout(updateTimer);
             if (child.pid) killProcessTree(child.pid, "SIGTERM");
             hardKill ??= setTimeout(() => {
                 if (child.pid) killProcessTree(child.pid, "SIGKILL");
@@ -145,6 +153,8 @@ export async function executeBash(
         const finish = (code: number | null, timedOut: boolean) => {
             if (resolved) return;
             resolved = true;
+            stopped = true;
+            clearTimeout(updateTimer);
             clearTimeout(timer);
             if (hardKill) clearTimeout(hardKill);
             ctx.signal?.removeEventListener('abort', stop);

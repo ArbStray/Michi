@@ -2,6 +2,8 @@ import { usePermissionPreferences } from '../../../hooks/usePermissionPreference
 import { ComposerPermissionControl } from '../ComposerPermissionControl';
 import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime } from '../../../lib/chatPermissionModes';
 import { chatPermissionChoiceParts } from 'michi-shared';
+import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
+import { DUR, EASE, cssBezier } from '../../../motion/tokens';
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useChatStore } from '../../../state/chatStore';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
@@ -20,17 +22,15 @@ import { useMentionCandidates } from '../../mentionCandidates';
 import { getElectron } from '../../../lib/electronBridge';
 import {
   copyWorkspaceFile,
-  saveAgentOptions,
   bindPendingPrimaryAgent,
   fetchAgentStatusAfterFirstPaint,
   listPrimaryAgentDefinitions,
   type PrimaryAgentDefinitionOption,
   type AgentReasoning,
-  type AgentStatus,
 } from '../../../services/api';
-import { useRuntimeCatalog, useWarmRuntimeCatalogs } from '../../../hooks/useRuntimeCatalog';
-import { filterAvailableRuntimes } from '../../../lib/runtimeVisibility';
-import { resolveNodeBinding, type PendingNodeBindingOverride } from '../../../state/nodeBindingResolution';
+import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
+import { useDefaultBindingPicker } from '../../../hooks/useDefaultBindingPicker';
+import { resolveNodeBinding } from '../../../state/nodeBindingResolution';
 import { appendAttachmentsSentinel } from '../../../lib/composerAttachments';
 import { toast } from 'sonner';
 import { ComposerShell } from '../ComposerShell';
@@ -40,10 +40,14 @@ import { ComposerModelTrigger } from '../ComposerModelTrigger';
 import { resolveComposerModel, resolveComposerReasoning } from '../composerReasoning';
 import { PaneAgentMenus } from '../PaneAgentMenus';
 import { PaneComposerActions } from '../PaneComposerActions';
+import { useDictationControls, useFocusWithin } from '../composerDictation';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import { usePrefsContext } from '../../../state/prefs';
 import {
   activeBackendApiBase,
   backendConnectionIdForWorkspace,
   LOCAL_BACKEND_CONNECTION_ID,
+  projectConnectionId,
   workspaceBackendApiBase,
 } from '../../../config/backendConnections';
 import {
@@ -146,7 +150,8 @@ interface Props {
    * off. Ignored for a digest follow-up.
    */
   temporary?: boolean;
-  onSubmitted: () => void;
+  /** After a send; `nodeId` is the thread a top-level send made (none for a follow-up). */
+  onSubmitted: (nodeId?: string) => void;
 }
 
 /** Puts text in the composer for the user to edit and send; nothing here sends. */
@@ -389,97 +394,13 @@ function ScopedManageComposer({
     revalidateKey: !!modelMenu,
   });
 
-  // ManageComposer creates new threads — use global agentStatus as the binding
-  // (no node exists yet). resolveNodeBinding(null, agentStatus) returns source: 'global'.
+  // ManageComposer creates new threads, on the global defaults; a send
+  // waits for a runtime pick's save and sends what the picker shows.
   const manageResolvedBinding = resolveNodeBinding(null, agentStatus);
-  // A runtime pick shows at once and saves behind it. Until agent status
-  // reports that runtime, and its catalog has something to show, only the
-  // picker and its trigger show the pick, from its own catalog read (warmed
-  // while the menu was open); the permission, slash and mode logic keep the
-  // status and catalog they have. A send waits for the save and sends what
-  // the picker shows.
-  const [picked, setPicked] = useState<{
-    pick: number;
-    override: PendingNodeBindingOverride & { runtime: string };
-    /** The status shown when the save landed: the next one is the saved state, whichever runtime it names. */
-    savedWith?: AgentStatus | null;
-  } | null>(null);
-  const runtimePicks = useRef(0);
-  // The newest pick's save: true once it is saved.
-  const runtimeSaves = useRef<Promise<boolean>>(Promise.resolve(true));
-  const statusRef = useRef(agentStatus);
-  statusRef.current = agentStatus;
-  const statusCatalogEmpty = modelsLoading && providerModels.length === 0;
-  // Dropped when status goes (another backend), or reports another runtime after the save.
-  const holdsPick = !!picked && !!agentStatus && (picked.override.runtime === agentStatus.runtime
-    ? statusCatalogEmpty : picked.savedWith === undefined || picked.savedWith === agentStatus);
-  const switching = holdsPick ? picked.override : null;
-  useEffect(() => {
-    if (picked && !holdsPick) setPicked(null);
-  }, [picked, holdsPick]);
-  // What status reports for a runtime once it is the default (backend
-  // resolveProvider, resolveModel, resolveReasoning), so neither the
-  // catalog read nor the chip changes when status lands. An older backend
-  // names only the provider memory, and Pi with none remembered picks one by
-  // its keys, whose catalog then loads.
-  const defaultsAfterSwitch = (runtime: string): PendingNodeBindingOverride & { runtime: string } => {
-    const option = agentStatus?.availableRuntimes.find(({ id }) => id === runtime);
-    return {
-      runtime,
-      provider: option?.defaultProvider ?? agentStatus?.providerByRuntime?.[runtime] ?? agentStatus?.provider,
-      ...(option?.defaultModel !== undefined && { model: option.defaultModel }),
-      ...(option?.defaultReasoning !== undefined && { reasoning: option.defaultReasoning }),
-    };
-  };
-  const switchingCatalog = useRuntimeCatalog({
-    enabled: !!switching,
-    pickerOpen: false,
-    connectionId: backendConnectionIdForWorkspace(workspaceId),
-    runtime: switching?.runtime,
-    provider: switching?.provider,
+  const { picker, switching, switchRuntime, saveDefault: saveHomeDefault, runtimeSaved } = useDefaultBindingPicker({
+    agentStatus, refreshAgentStatus, connectionId: backendConnectionIdForWorkspace(workspaceId), menuOpen: !!modelMenu,
+    catalog: { models: providerModels, loading: modelsLoading, error: modelsError, retry: retryModels },
   });
-  const picker = switching ? {
-    binding: resolveNodeBinding(null, agentStatus, switching,
-      switchingCatalog.providers.length > 0 ? switchingCatalog.providers : undefined),
-    capabilities: switchingCatalog.capabilities,
-    models: switchingCatalog.models,
-    providers: switchingCatalog.providers,
-    loading: switchingCatalog.loading,
-    error: switchingCatalog.error,
-    retry: switchingCatalog.retry,
-  } : {
-    binding: manageResolvedBinding, capabilities: null, models: providerModels, providers: agentStatus?.providers,
-    loading: modelsLoading, error: modelsError, retry: retryModels,
-  };
-  useWarmRuntimeCatalogs({
-    enabled: !!modelMenu,
-    connectionId: backendConnectionIdForWorkspace(workspaceId),
-    targets: modelMenu ? filterAvailableRuntimes(agentStatus?.availableRuntimes ?? [])
-      .filter(({ id }) => id !== picker.binding.runtime)
-      .map(({ id }) => ({ runtime: id, provider: defaultsAfterSwitch(id).provider })) : [],
-  });
-  const switchRuntime = (runtimeId: string) => {
-    const pick = ++runtimePicks.current;
-    setPicked({ pick, override: defaultsAfterSwitch(runtimeId) });
-    // In order, so the backend ends on the newest pick; only that one reloads
-    // status, or takes the pick back and says why.
-    const saved = runtimeSaves.current
-      .then(() => saveAgentOptions({ runtime: runtimeId }))
-      .then((result) => { if (!result.ok) throw new Error(result.error); });
-    runtimeSaves.current = saved.then(() => true, () => false);
-    void saved.then(
-      () => {
-        if (pick !== runtimePicks.current) return;
-        setPicked((current) => current?.pick === pick ? { ...current, savedWith: statusRef.current } : current);
-        refreshAgentStatus();
-      },
-      (error: unknown) => {
-        if (pick !== runtimePicks.current) return;
-        setPicked((current) => current?.pick === pick ? null : current);
-        refreshAgentStatus();
-        toast.error('Could not switch runtime', { description: (error as Error).message });
-      });
-  };
   const slashRuntimeId = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? agentStatus?.runtime;
   const skillWorkspaceId = project && !isSystemWorkspace(project) ? workspaceId : undefined;
   const { catalog, load: loadSlashCatalog } = useSkillCatalog(skillWorkspaceId, slashRuntimeId, draft.value.startsWith('/'));
@@ -487,16 +408,6 @@ function ScopedManageComposer({
   // A new thread can run a skill on its first turn. Pane actions such as /branch need an existing thread.
   const slashEntries = useMemo(() => buildSlashEntries({ catalog, runtimeId: slashRuntimeId, runtimeLabel: slashRuntimeLabel })
     .filter((entry) => entry.source === 'skill'), [catalog, slashRuntimeId, slashRuntimeLabel]);
-  // Provider, model and effort picks are the global defaults of the runtime
-  // this picker shows. The backend refuses them if its active runtime has
-  // changed since; reload status either way so the picker shows what is saved.
-  // A runtime pick still saving lands first.
-  const saveHomeDefault = async (patch: { provider?: string; model?: string; reasoning?: AgentReasoning }) => {
-    await runtimeSaves.current;
-    const result = await saveAgentOptions({ ...patch, expectedRuntime: switching?.runtime ?? agentStatus?.runtime });
-    refreshAgentStatus();
-    if (!result.ok) throw new Error(result.error);
-  };
   const permissionRuntime = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? manageResolvedBinding.runtime;
   const approveRuntimeIds = approveForMeRuntimeIds(agentStatus);
   const effectivePermissionMode = chatPermissionChoiceForRuntime(permissionMode, permissionRuntime, approveRuntimeIds.includes(permissionRuntime));
@@ -532,10 +443,49 @@ function ScopedManageComposer({
 
   const insertMentionTrigger = useCallback(() => inputRef.current?.startMention(), []);
 
+  const insertStart = useRef<{ below: HTMLElement; top: number } | null>(null);
+  const stopInsert = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const start = insertStart.current;
+    if (!start) return;
+    insertStart.current = null;
+    const delta = start.top - start.below.getBoundingClientRect().top;
+    if (Math.abs(delta) < 1 || prefersReducedMotion()) return;
+    const travel = [{ transform: `translateY(${delta}px)` }, { transform: 'none' }];
+    const timing = { duration: DUR.enter * 1000, easing: cssBezier(EASE.out) };
+    const run = start.below.animate(travel, timing);
+    const toolbar = toolbarRef.current;
+    const bar = toolbar?.animate?.(travel, timing);
+    const frame = toolbar?.closest('.terminal-composer')?.animate?.([
+      { clipPath: `inset(0 0 ${Math.max(0, -delta)}px 0)` }, { clipPath: 'inset(0)' },
+    ], timing);
+    const compose = toolbar?.closest('.home-compose');
+    const stop = () => {
+      run.onfinish = null;
+      run.cancel();
+      bar?.cancel();
+      frame?.cancel();
+      compose?.removeEventListener('keydown', stop, true);
+      compose?.removeEventListener('beforeinput', stop, true);
+      stopInsert.current = null;
+    };
+    stopInsert.current = stop;
+    compose?.addEventListener('keydown', stop, true);
+    compose?.addEventListener('beforeinput', stop, true);
+    run.onfinish = stop;
+  }, [draft]);
+  useEffect(() => () => stopInsert.current?.(), []);
+
   const insert = useCallback((text: string) => {
     const editor = inputRef.current?.editor;
     const live = editor && !editor.isDestroyed ? editor : null;
     if (text.trim()) {
+      const below = toolbarRef.current?.closest('.home-page')?.querySelector<HTMLElement>('.home-below');
+      const interrupted = !!stopInsert.current;
+      stopInsert.current?.();
+      if (!interrupted && below && typeof below.animate === 'function' && !prefersReducedMotion()) {
+        insertStart.current = { below, top: below.getBoundingClientRect().top };
+      }
       const next = appendComposerLine(draftRef.current, text);
       // Through the editor, so its change path updates the draft and the
       // caret can be placed after the new text at once.
@@ -619,7 +569,7 @@ function ScopedManageComposer({
     submittingRef.current = true;
     setSubmitting(true);
     // A new thread runs on the saved default; a failed save has taken the pick back and said why.
-    if (switching && !await runtimeSaves.current) {
+    if (switching && !await runtimeSaved()) {
       submittingRef.current = false;
       setSubmitting(false);
       return;
@@ -683,12 +633,14 @@ function ScopedManageComposer({
         backendConnectionId: pendingPrimaryAgent.backendConnectionId,
         definitionId: pendingPrimaryAgent.definition.id,
       } : undefined;
+      let madeNodeId: string | undefined;
       if (parentNodeId) {
         await createChildChat(parentNodeId, finalText, permissionMeta, { modeId, primaryAgent });
       } else {
         // A temporary chat is marked at once, so the pane opens with its marks.
         const nodeId = await (temporary ? createThread(modeId, { temporary: true }) : createThread(modeId));
         if (!nodeId) return;
+        madeNodeId = nodeId;
         if (primaryAgent) {
           bindPendingPrimaryAgent(nodeId, { workspaceId, ...primaryAgent });
         }
@@ -726,7 +678,7 @@ function ScopedManageComposer({
       setUltracodeDraft(false);
       if (serviceTier !== undefined && serviceTierDraft !== undefined) setServiceTierDraft(undefined);
       setPendingAttachments([]);
-      onSubmitted();
+      onSubmitted(madeNodeId);
     } catch (error) {
       toast.error(parentNodeId ? 'Could not start digest follow-up' : 'Could not start thread', {
         description: (error as Error).message,
@@ -765,9 +717,22 @@ function ScopedManageComposer({
   const sendDisabled =
     (!draft.value.trim() && pendingAttachments.length === 0) || !workspaceId || submitting || !!uploadProgress;
 
+  // Dictation as in a pane's composer; shortcuts reach it while it holds focus.
+  const phone = usePhoneLayout();
+  const focusWithin = useFocusWithin();
+  const dictationPrefs = usePrefsContext()?.prefs;
+  const dictationShortcut = dictationPrefs?.dictationShortcut;
+  const dictation = useDictationControls({ base: workspaceId && !submitting ? workspaceBackendApiBase(workspaceId) : undefined,
+    focused: focusWithin.focused, editorRef: inputRef, send: () => void submit(), phone, shortcut: dictationShortcut, language: dictationPrefs?.dictationLanguage });
+
   // Same-tree mentions don't apply on the manage page (no active thread).
   // Pass the project's artifacts so @<contextName> still works.
   const artifacts = useMemo(() => project?.artifacts ?? [], [project?.artifacts]);
+  // The @ menu lists the target workspace's pages too, as TPane's does.
+  const projectId = project?.id;
+  const projectBackend = project ? projectConnectionId(project) : undefined;
+  const mentionPageScope = useMemo(() => (projectId && projectBackend
+    ? { backendConnectionId: projectBackend, workspaceId: projectId } : null), [projectBackend, projectId]);
 
   // Every conversation in the target workspace is @-mentionable from here.
   // There is no "current thread" on Home or for a digest follow-up root, so
@@ -803,7 +768,7 @@ function ScopedManageComposer({
 
   return (
     <div style={{ marginBottom: parentNodeId ? 0 : 18, flexShrink: 0, minWidth: 0 }} data-composer-tray={tray || undefined}
-      data-temporary-chat={temporary || undefined}>
+      data-temporary-chat={temporary || undefined} onFocus={focusWithin.onFocus} onBlur={focusWithin.onBlur}>
       <ComposerShell
         position="static"
         toolbarRef={toolbarRef}
@@ -816,6 +781,7 @@ function ScopedManageComposer({
         onDrop={(e) => { void handleDrop(e); }}
         preBlocks={
           <>
+            {dictation.notice}
             <UploadProgressBar progress={uploadProgress} />
             <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={removePendingAttachment} />
           </>
@@ -827,15 +793,16 @@ function ScopedManageComposer({
             mentions={draft.mentions}
             onChange={setDraft}
             disabled={submitting}
-            placeholder={temporary ? 'Ask in a temporary chat' : 'What would you like to explore?'}
+            placeholder={dictation.listening ? 'Listening…' : temporary ? 'Ask in a temporary chat' : 'What would you like to explore?'}
             className="hide-sb"
             artifacts={artifacts}
+            pageScope={mentionPageScope}
             getMentionCandidates={getMentionCandidates}
             currentNodeId={parentNodeId ?? '__manage__'}
             slashEntries={slashEntries}
             onSlashOpen={loadSlashCatalog}
             onSlashPick={(entry) => storeDraft({ ...draftRef.current, slash: entry ? { entry, runtimeId: slashRuntimeId, workspaceId } : undefined })}
-            onSubmit={() => submit()}
+            onSubmit={dictation.submitOr(() => void submit())}
             onPaste={(e) => { void handlePaste(e as unknown as React.ClipboardEvent<HTMLTextAreaElement>); }}
           />
         }
@@ -863,11 +830,11 @@ function ScopedManageComposer({
             draftHasText={false}
             sendMode="send"
             streaming={false}
-            sendDisabled={sendDisabled}
+            sendDisabled={sendDisabled && !dictation.active}
+            dictation={dictation.button}
             onBranch={() => { /* manage page has no thread to branch from */ }}
-            onSend={submit}
+            onSend={dictation.submitOr(() => void submit())}
             onStop={() => { /* never reached: streaming=false */ }}
-            onRetry={() => { /* never reached: sendMode='send' */ }}
           />
           </>
         }

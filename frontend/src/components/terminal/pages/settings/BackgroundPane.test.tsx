@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundServiceStatus } from 'michi-shared';
@@ -24,7 +23,7 @@ const lifetime = vi.hoisted(() => ({
   setOpenAtLogin: vi.fn(),
 }));
 vi.mock('../../../../services/api/scheduledJobs', () => ({
-  getScheduledJobSettings: async () => ({ sessionMode: 'persistent', requireCreateApproval: false }),
+  getScheduledJobSettings: async () => ({ sessionMode: 'persistent', requireCreateApproval: false, agentRuns: 'off' }),
   updateScheduledJobSettings: (...args: unknown[]) => api.save(...args),
 }));
 
@@ -44,7 +43,7 @@ describe('scheduled job defaults', () => {
     render(<BackgroundPane />);
     const ongoing = await screen.findByRole('radio', { name: 'One ongoing thread' });
     expect((ongoing as HTMLInputElement).checked).toBe(true);
-    api.save.mockResolvedValueOnce({ sessionMode: 'fresh', requireCreateApproval: false });
+    api.save.mockResolvedValueOnce({ sessionMode: 'fresh', requireCreateApproval: false, agentRuns: 'off' });
     fireEvent.click(screen.getByRole('radio', { name: 'New thread each run' }));
     await waitFor(() => expect((screen.getByRole('radio', { name: 'New thread each run' }) as HTMLInputElement).checked).toBe(true));
     expect(api.save).toHaveBeenCalledWith({ sessionMode: 'fresh' });
@@ -54,13 +53,35 @@ describe('scheduled job defaults', () => {
     expect((screen.getByRole('radio', { name: 'New thread each run' }) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('saves the Agent Runs choice and keeps a failed save under its own row', async () => {
+    render(<BackgroundPane />);
+    const off = await screen.findByRole('radio', { name: 'Off' });
+    expect(off).toHaveProperty('checked', true);
+    const ask = screen.getByRole('radio', { name: 'Ask each time' });
+    api.save.mockResolvedValueOnce({ sessionMode: 'persistent', requireCreateApproval: false, agentRuns: 'ask' });
+    fireEvent.click(ask);
+    expect(api.save).toHaveBeenLastCalledWith({ agentRuns: 'ask' });
+    expect(ask.closest('[role="radiogroup"]')?.getAttribute('aria-disabled')).toBe('true');
+    await waitFor(() => expect(ask).toHaveProperty('checked', true));
+
+    api.save.mockRejectedValueOnce(new Error('Could not save Agent Runs'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Allowed' }));
+    const row = off.closest<HTMLElement>('.settings-row')!;
+    const alert = await within(row).findByRole('alert');
+    expect(alert.textContent).toContain('Could not save Agent Runs');
+    expect(screen.getAllByRole('alert')).toEqual([alert]);
+    expect(ask).toHaveProperty('checked', true);
+  });
+
   it('asks before agents create jobs only once turned on', async () => {
     render(<BackgroundPane />);
     const toggle = await screen.findByRole('switch', { name: 'Ask before agents create scheduled jobs' });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false));
-    api.save.mockResolvedValueOnce({ sessionMode: 'persistent', requireCreateApproval: true });
+    api.save.mockResolvedValueOnce({ sessionMode: 'persistent', requireCreateApproval: true, agentRuns: 'off' });
     fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-disabled')).toBe('true');
+    expect((screen.getByRole('radio', { name: 'One ongoing thread' }) as HTMLInputElement).matches(':disabled')).toBe(false);
     expect(api.save).toHaveBeenLastCalledWith({ requireCreateApproval: true });
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
     // The name says what it does; the tip holds what off allows.
@@ -109,4 +130,25 @@ describe('the background service, moved to Settings › Notifications', () => {
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();
   });
+});
+
+it('saves an independent switch after a pending radio choice, in click order', async () => {
+  let finish!: () => void;
+  api.save.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finish = resolve; });
+    return { sessionMode: 'fresh', requireCreateApproval: false, agentRuns: 'off' };
+  }).mockResolvedValueOnce({ sessionMode: 'fresh', requireCreateApproval: true, agentRuns: 'off' });
+  render(<BackgroundPane />);
+  const radio = await screen.findByRole('radio', { name: 'New thread each run' });
+  fireEvent.click(radio);
+  expect(radio.closest('[role="radiogroup"]')?.getAttribute('aria-disabled')).toBe('true');
+  const toggle = screen.getByRole('switch', { name: 'Ask before agents create scheduled jobs' });
+  expect(toggle.hasAttribute('aria-disabled')).toBe(false);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-disabled')).toBe('true');
+  expect(api.save).toHaveBeenLastCalledWith({ sessionMode: 'fresh' });
+  await act(async () => { finish(); });
+  expect(api.save).toHaveBeenLastCalledWith({ requireCreateApproval: true });
+  expect(radio).toHaveProperty('checked', true);
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
 });

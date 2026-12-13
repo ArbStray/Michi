@@ -1,3 +1,4 @@
+import { agentSpawnEnv } from "../agentSpawnEnv";
 import { spawnAgentProcess } from "../processTree";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,6 +46,7 @@ export async function warmAntigravityCustomization(
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawnAgentProcess(binaryPath, ["--add-dir", customization.rootDir, "agents"], {
+      env: agentSpawnEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       detached: false,
     });

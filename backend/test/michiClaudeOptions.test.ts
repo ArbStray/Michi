@@ -314,7 +314,7 @@ describe("a guarded Claude turn, through the session's real PreToolUse hook (E-r
       options: claudeTestOptions({ configDir: () => configDir }), nodeId, owner: chatOwner(nodeId), cwd: tmpDir, workspaceId: 'ws-v',
       // `worker`: an ordinary chat (no tool profile), such as one the agent started.
       ownerUserId: null, toolProfile: worker ? undefined : assistantPolicy.assistantToolProfile('main'), persistNativeIdentity: false,
-      bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+      bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
       mcpRegistry: {
         create: () => ({ slotId: `slot-${nodeId}` }), get: () => undefined, dispose: async () => {},
         endpoint: (slotId: string) => ({ type: 'http' as const, url: `http://127.0.0.1:9/api/mcp/${slotId}`, headers: [] }),

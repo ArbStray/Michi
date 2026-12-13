@@ -68,7 +68,6 @@ vi.mock('../services/api', () => ({
   fetchPrefs: () => Promise.resolve(null),
   savePrefs: () => Promise.resolve(),
   subscribeChat: () => () => {},
-  subscribeChats: () => () => {},
   subscribeBackground: () => () => {},
   cancelChat: () => Promise.resolve(),
   artifactWatchStreamUrl: () => '/api/watch',
@@ -155,6 +154,29 @@ describe('pane state', () => {
     harness.unmount();
   });
 
+  it('⌃` opens a terminal where New pane puts one, and next time focuses it instead of opening a second', async () => {
+    window.electron = undefined;
+    const harness = renderHook(() => useChatStore());
+    await act(async () => { await harness.result.current.createProject('WS'); });
+    await act(async () => { await harness.result.current.createThread(); });
+    let first = '';
+    act(() => { first = harness.result.current.openTerminalPane(); });
+    expect(harness.result.current.paneItems[first]).toMatchObject({
+      kind: 'terminal', title: 'Terminal', treeId: null, projectId: harness.result.current.activeProject?.id,
+      transport: 'backend', backendConnectionId: 'local',
+    });
+    expect(harness.result.current.openPanes).toContain(first);
+    expect(harness.result.current.focusedPane).toBe(first);
+    act(() => { harness.result.current.openLauncherPane(); });
+    expect(harness.result.current.focusedPane).not.toBe(first);
+    let again = '';
+    act(() => { again = harness.result.current.openTerminalPane(); });
+    expect(again).toBe(first);
+    expect(harness.result.current.openPanes.filter((id) => harness.result.current.paneItems[id]?.kind === 'terminal')).toEqual([first]);
+    expect(harness.result.current.focusedPane).toBe(first);
+    harness.unmount();
+  });
+
   it('closing a backend terminal pane tells the backend, which ends the shell unless another window shows it', async () => {
     window.electron = undefined;
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ closed: true }), { status: 200 }));
@@ -190,6 +212,42 @@ describe('pane state', () => {
 
     expect(harness.result.current.openPanes).toEqual(['parent', 'child']);
     expect(harness.result.current.focusedPane).toBe('parent');
+    harness.unmount();
+  });
+
+  it('keeps separate open and focused panes for two threads of one workspace', () => {
+    const harness = renderHook(() => {
+      const [activeTreeId, setActiveTreeId] = React.useState('t1');
+      const projects = React.useMemo(() => [{
+        id: 'p1', name: 'WS', chatIds: ['a', 'b', 'c'], edges: [], artifacts: [],
+        trees: [
+          { id: 't1', rootNodeId: 'a', createdAt: 1, lastActiveAt: 1 },
+          { id: 't2', rootNodeId: 'c', createdAt: 2, lastActiveAt: 2 },
+        ],
+        activeTreeId, createdAt: 1,
+      }], [activeTreeId]);
+      return { panes: usePaneState({ projects, activeProjectId: 'p1' }), setActiveTreeId };
+    });
+    const panes = () => harness.result.current.panes;
+    act(() => { panes().openPane('a'); panes().openPane('b'); });
+    act(() => panes().focusPane('a'));
+
+    // The second thread starts with no panes of its own.
+    act(() => harness.result.current.setActiveTreeId('t2'));
+    expect(panes().openPanes).toEqual([]);
+    expect(panes().focusedPane).toBeNull();
+    act(() => panes().openPane('c'));
+    expect(panes().openPanes).toEqual(['c']);
+    expect(panes().focusedPane).toBe('c');
+
+    // Going back finds the first thread as it was left.
+    act(() => harness.result.current.setActiveTreeId('t1'));
+    expect(panes().openPanes).toEqual(['a', 'b']);
+    expect(panes().focusedPane).toBe('a');
+
+    // The slots a reload restores are per workspace and thread.
+    expect(JSON.parse(window.sessionStorage.getItem('michi:panes:open') ?? '{}')).toEqual({ 'p1::t1': ['a', 'b'], 'p1::t2': ['c'] });
+    expect(JSON.parse(window.sessionStorage.getItem('michi:panes:focus') ?? '{}')).toEqual({ 'p1::t1': 'a', 'p1::t2': 'c' });
     harness.unmount();
   });
 

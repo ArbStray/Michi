@@ -43,10 +43,10 @@ import { assertAgentOwnerWritable } from './agentOwnerDeletionGate';
 import { assertAgentRunTransition, assertWaitingProjection, isTerminalRunStatus } from '../agents/runs/agentRunStateMachine';
 import { backendPermissionDenial } from '../agents/runs/agentRunInteractions';
 import { decodeInheritedPermissions, snapshotChatPermissions, type InheritedPermissionSnapshot } from '../agents/runs/inheritedPermissions';
-import { resolveChatPermissionMode } from './chatPermissions';
+import { resolveChatApproveForMe, resolveChatPermissionMode } from './chatPermissions';
 import { turnGuard } from './turnGuard';
 import { planWaitingRunRestart } from '../agents/runs/agentRunRecovery';
-import { oweWake, runHeldByPendingWake, settleOrphanedWakeWatches } from './wakes/wakeStore';
+import { oweWake, pendingRunWakeSql, runHeldByPendingWake, settleOrphanedWakeWatches } from './wakes/wakeStore';
 
 export interface AgentRunsRepositoryDeps {
   now?: () => number;
@@ -152,6 +152,30 @@ interface CancellableRunRow {
   latest_event_seq: number;
 }
 
+const EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
+
+export function pruneAgentRunEvents(now: number, limit = 50): { changed: number; more: boolean } {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('limit must be a non-negative integer');
+  const cutoff = now - EVENT_RETENTION_MS;
+  const db = getDb();
+  const eligible = `events_cleared_at IS NULL AND completed_at <= ? AND status IN ('completed','failed','cancelled')
+    AND EXISTS (SELECT 1 FROM agent_run_events e WHERE e.run_id = agent_runs.id)
+    AND NOT ${pendingRunWakeSql('agent_runs.id')}`;
+  const candidates = db.prepare(`SELECT id FROM agent_runs WHERE ${eligible} ORDER BY completed_at, id LIMIT ?`)
+    .all(cutoff, limit + 1) as Array<{ id: string }>;
+  const mark = db.prepare(`UPDATE agent_runs SET events_cleared_at = ? WHERE id = ? AND ${eligible}`);
+  const remove = db.prepare('DELETE FROM agent_run_events WHERE run_id = ?');
+  let changed = 0;
+  for (const { id } of candidates.slice(0, limit)) {
+    changed += runInTransaction(() => {
+      if (!mark.run(now, id, cutoff).changes) return 0;
+      remove.run(id);
+      return 1;
+    });
+  }
+  return { changed, more: candidates.length > limit };
+}
+
 export class AgentRunsRepository {
   private readonly now: () => number;
   private readonly createId: (kind: 'run' | 'attempt' | 'interaction' | 'watch') => string;
@@ -189,6 +213,7 @@ export class AgentRunsRepository {
       waitingReason: row.waiting_reason, activeAttemptId: row.active_attempt_id,
       resultBundle: row.result_bundle ? JSON.parse(row.result_bundle) : null,
       latestEventSeq: row.latest_event_seq, createdAt: row.created_at, startedAt: row.started_at,
+      eventsClearedAt: row.events_cleared_at ?? undefined,
       completedAt: row.completed_at, archivedAt: row.archived_at, expiresAt: row.expires_at,
       ...(row.service_tier ? { serviceTier: JSON.parse(row.service_tier) } : {}),
       // A script workflow's step (U11): the workflow's cards show it, not a card of its own.
@@ -277,23 +302,25 @@ export class AgentRunsRepository {
 
   /** Capture once in the creation transaction, after checking parent identity and before publishing the Run. */
   private permissionsAtSpawn(input: CreateAgentRunInput): InheritedPermissionSnapshot | null {
-    if (input.invocationMode !== 'delegated' || input.workflow) return null;
+    if (input.invocationMode !== 'delegated' || (input.workflow && !input.parentNodeId)) return null;
     if (input.parentRunId) {
       const parent = this.getRun(input.ownerUserId, input.parentRunId);
       if (!parent || parent.activeAttemptId !== input.parentAttemptId || isTerminalRunStatus(parent.status)) return null;
       return this.getInheritedPermissions(input.ownerUserId, input.parentRunId);
     }
     if (!input.parentNodeId) return null;
-    const turn = getDb().prepare(`SELECT 1 FROM turns t
+    // A workflow can start its next step after the proposing turn ends. Its node and reply still have to match.
+    const turn = getDb().prepare(`SELECT t.status FROM turns t
       JOIN nodes n ON n.id = t.node_id JOIN messages m ON m.id = t.assistant_message_id AND m.node_id = n.id
-      WHERE t.turn_id = ? AND t.assistant_message_id = ? AND t.status = 'active'
+      WHERE t.turn_id = ? AND t.assistant_message_id = ?
         AND n.id = ? AND n.workspace_id = ? AND n.kind = 'chat' AND n.deleted_at IS NULL`)
       .get(input.parentTurnId, input.parentMessageId, input.parentNodeId, input.workspaceId);
-    if (!turn) return null;
+    if (!turn || (!input.workflow && turn.status !== 'active')) return null;
     const mode = resolveChatPermissionMode(input.parentNodeId, input.ownerUserId);
+    const approveForMe = mode === 'ask' && resolveChatApproveForMe(input.parentNodeId, input.ownerUserId);
     const grants = getDb().prepare('SELECT tool_key FROM chat_permission_grants WHERE node_id = ? ORDER BY tool_key')
       .all(input.parentNodeId) as { tool_key: string }[];
-    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), turnGuard(input.parentNodeId));
+    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), turnGuard(input.parentNodeId), approveForMe);
   }
 
   /** Internal routing of an already committed event. Its Run supplies the owner and direct parent. */
@@ -530,12 +557,21 @@ export class AgentRunsRepository {
     this.assertWorkspaceOwner(ownerUserId, workspaceId);
     // A Run a pending wake will still render (its Watch's run_end wake) is kept until the wake begins or settles.
     const rows = getDb().prepare(`SELECT * FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ?
-      AND expires_at IS NOT NULL AND expires_at <= ? AND status IN ('completed','failed','cancelled')
-      AND NOT EXISTS (SELECT 1 FROM agent_run_watch_members m JOIN agent_run_watches w ON w.id = m.watch_id
-        JOIN wakes k ON k.id = w.requested_turn_id AND k.state = 'pending'
-          AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.turn_id = k.id)
-        WHERE m.run_id = agent_runs.id)
+      AND archived_at IS NULL AND expires_at <= ? AND status IN ('completed','failed','cancelled')
+      AND NOT ${pendingRunWakeSql('agent_runs.id')}
       ORDER BY expires_at, id LIMIT ?`).all(ownerUserId, workspaceId, now, Math.max(1, Math.min(limit, 100))) as RunRow[];
+    return rows.map((row) => this.rowToRun(row));
+  }
+
+  /** Finished worktree Runs that ended by `endedBefore`, by id after `afterId`, whose checkout may still be on disk. */
+  listCheckoutCandidates(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit = 100): AgentRunDtoV1[] {
+    requireOwner(ownerUserId);
+    this.assertWorkspaceOwner(ownerUserId, workspaceId);
+    const rows = getDb().prepare(`SELECT * FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ?
+      AND archived_at IS NULL AND status IN ('completed','failed','cancelled') AND completed_at <= ?
+      AND workflow_run_id IS NULL AND json_extract(execution_environment, '$.kind') = 'git_worktree'
+      AND id > ? AND NOT ${pendingRunWakeSql('agent_runs.id')}
+      ORDER BY id LIMIT ?`).all(ownerUserId, workspaceId, endedBefore, afterId ?? '', Math.max(1, Math.min(limit, 100))) as RunRow[];
     return rows.map((row) => this.rowToRun(row));
   }
 

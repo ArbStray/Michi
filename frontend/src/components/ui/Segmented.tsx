@@ -5,6 +5,8 @@ import './Segmented.css';
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  /** A glyph before the label, as the choice is drawn elsewhere (a list row's lead). */
+  icon?: React.ReactNode;
 }
 
 const option = <T extends string>(item: T | SegmentedOption<T>): SegmentedOption<T> => typeof item === 'string' ? { value: item, label: item } : item;
@@ -50,7 +52,7 @@ export function Segmented<T extends string>({
           <label key={o.value} className="ui-segmented__option">
             <input type="radio" name={name} value={o.value} checked={o.value === value} disabled={disabled} onChange={() => onChange(o.value)}
               className="ui-segmented__input" />
-            <span>{o.label}</span>
+            {o.icon}<span>{o.label}</span>
           </label>
         );
       })}

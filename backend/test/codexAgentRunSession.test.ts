@@ -118,8 +118,8 @@ function makeStubMcpRegistry(): FakeMcpRegistry {
 function makeStubBridge(): AgentToolBridge {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 
@@ -145,7 +145,6 @@ function makeRunToolProfile(toolNames: string[] = ['submit_agent_result']): Runt
   } as any;
 }
 
-const RUN_OWNER: RuntimeSessionOwner = runOwner('run-001', 'attempt-001');
 
 test('loadSession with agent_run and no nativeResumeToken throws CodexSessionNotResumableError', async () => {
   const client = makeStubClient();

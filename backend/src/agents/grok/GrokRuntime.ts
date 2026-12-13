@@ -106,7 +106,6 @@ export class GrokRuntime extends AcpAgentRuntime {
                 enableFollowUps: opts.enableFollowUps !== false,
                 cwd: opts.cwd,
                 contextManifest: opts.contextManifest,
-                extraContexts: opts.extraContexts,
                 ancestors: [],
                 mergeContexts: opts.mergeContexts,
                 workspaceInstructions: opts.workspaceId ? getWorkspaceInstructions(opts.workspaceId) : null,

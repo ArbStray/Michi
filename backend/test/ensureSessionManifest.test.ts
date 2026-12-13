@@ -134,7 +134,7 @@ test('the legacy POST /chats also clamps instead of refusing', async (t: TestCon
 
 function storeArtifact(id: string, name: string, updatedAt: number, extra: Record<string, unknown> = {}): void {
   saveContext({
-    id, workspace_id: 'ws', name, file_path: `.contexts/${name}.md`, size: 1, auto_inject: 0, source: 'agent',
+    id, workspace_id: 'ws', name, file_path: `.contexts/${name}.md`, size: 1, source: 'agent',
     type: 'doc', url: null, origin_node_id: null, origin_message_id: null, kind: 'embedded', pinned_at: null,
     created_at: 1, updated_at: updatedAt, rev: null, ...extra,
   } as Parameters<typeof saveContext>[0]);

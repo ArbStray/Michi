@@ -103,7 +103,7 @@ describe('AcpAgentSession Approve for me', () => {
 });
 
 describe('AcpAgentRuntime Approve for me eligibility', () => {
-  const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+  const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
   function runtime(options: Record<string, unknown>, choice: { mode: ChatPermissionMode; approveForMe: boolean }) {
     const host = michiTestHost();
     host.permissions.mode = () => choice.mode;

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useIsPresent } from 'motion/react';
-import { pageBlockName, pageBlockText, parsePageBlockInput, splitPageMarkdown } from 'michi-shared';
+import { useIsPresent } from 'motion/react';
+import { pageChangeUndoAvailable, pageBlockName, pageBlockText, parsePageBlockInput, splitPageMarkdown } from 'michi-shared';
 import type { PageBlockInput, PageChangeDto, PageDatabaseColumn, PageDatabaseRow, PageDatabaseView } from 'michi-shared';
 import MarkdownContent from '../../MarkdownContent';
 import { InlineMarkdownParagraphs } from '../content/page/blocks/text';
@@ -8,7 +8,8 @@ import { INHERIT_PROSE_STYLE, UNTRUSTED_MARKDOWN } from '../../markdownProse';
 import { timelineWhen } from '../content/page/michiPageModel';
 import { SourceTrace, type ExactPageSource } from './SourceTrace';
 import { changeOrigin, readLabel, type ChangeOrigin } from '../../../state/pages/changeOrigin';
-import { DUR, EASE } from '../../../motion/tokens';
+import { useWidthSettle } from '../../../motion/useWidthSettle';
+import { LabelSwap } from '../agentBlockMotion';
 import { AgentIcon, ICON_PX } from '../icons';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { useCompanionName } from '../../../state/companion/companionName';
@@ -100,39 +101,36 @@ function useChoice(change: PageChangeDto, error: string | null | undefined, onCh
   return { chosen: change.proposalState === 'pending' ? chosen : null, choose };
 }
 
-/** Drawn settled the first time; a later state (Undo, Restore) fades its words in. */
-function useSettledFirst() {
-  const mounted = useRef(false);
-  useEffect(() => { mounted.current = true; }, []);
-  return mounted;
+function ReceiptLead({ state, children }: { state: string; children: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useWidthSettle(ref, state);
+  return <span ref={ref} className="page-change-line__lead"><LabelSwap k={state}>{children}</LabelSwap></span>;
 }
 
-const LEAD_FADE = { duration: DUR.brief, ease: EASE.out };
-
 export function isPageChangeRevertible(change: PageChangeDto): boolean {
-  return change.applicationState === 'applied' && (change.proposalState === null || change.proposalState === 'accepted') && change.source.kind !== 'user';
+  return pageChangeUndoAvailable(change, Date.now()) && change.applicationState === 'applied' && (change.proposalState === null || change.proposalState === 'accepted') && change.source.kind !== 'user';
 }
 
 export function isPageChangeRedoable(change: PageChangeDto): boolean {
-  return change.applicationState === 'reverted' && (change.proposalState === null || change.proposalState === 'accepted') && change.source.kind !== 'user';
+  return pageChangeUndoAvailable(change, Date.now()) && change.applicationState === 'reverted' && (change.proposalState === null || change.proposalState === 'accepted') && change.source.kind !== 'user';
 }
 
 function proposedBlock(change: PageChangeDto): PageBlockInput | null {
-  if (change.target.kind !== 'block' || change.forward.kind !== 'block' || change.forward.op !== 'upsert') return null;
+  if (change.target.kind !== 'block' || change.forward?.kind !== 'block' || change.forward.op !== 'upsert') return null;
   const { block } = change.forward;
   const { id: _id, rev: _rev, sources: _sources, edit: _edit, ...content } = block;
   return parsePageBlockInput(content);
 }
 
 function proposedRow(change: PageChangeDto) {
-  if (change.target.kind !== 'row' || change.forward.kind !== 'row' || change.forward.op !== 'patch') return null;
+  if (change.target.kind !== 'row' || change.forward?.kind !== 'row' || change.forward.op !== 'patch') return null;
   const allowed = new Set(change.target.columnIds);
   const values = Object.fromEntries(Object.entries(change.forward.values).filter(([key]) => allowed.has(key)));
   return { values, ...(change.target.body && change.forward.body !== undefined ? { body: change.forward.body } : {}) };
 }
 
 /** What the change does, not how it was recorded: every row change is op 'row', a removal included. */
-const removes = (change: PageChangeDto) => change.forward.op === 'delete';
+const removes = (change: PageChangeDto) => change.forward?.op === 'delete';
 
 function canEditProposal(change: PageChangeDto): boolean {
   if (removes(change) || change.op === 'move') return false;
@@ -308,7 +306,7 @@ function OriginLine({ origin, sourceLabel, onOpenSource, separator = true }: {
 
 export function ChangeCard({ change, onAccept, onDismiss, onReopen, onRevert, onRedo, onOpenSource, loading = false, error, variant = 'card', sourceLabel, showTarget = false, shownSource, quiet = false, onChoose }: ChangeCardProps) {
   const { chosen, choose } = useChoice(change, error, onChoose);
-  const mounted = useSettledFirst();
+  const instantAction = useRef(false);
   const [editing, setEditing] = useState(false);
   const [blockDraft, setBlockDraft] = useState(() => {
     const value = proposedBlock(change);
@@ -425,19 +423,25 @@ export function ChangeCard({ change, onAccept, onDismiss, onReopen, onRevert, on
     const state = change.proposalState === 'dismissed' ? 'dismissed' : change.applicationState === 'reverted' ? 'reverted' : change.proposalState === 'accepted' ? 'accepted' : 'applied';
     const what = showTarget ? ` ${change.target.kind === 'row' ? (change.op === 'insert' ? 'a new row' : 'a row') : change.op === 'insert' ? `a new block ${targetName(change)}` : targetName(change)}` : '';
     const lead = state === 'dismissed' ? `Suggestion dismissed${what}` : state === 'reverted' ? `Undone${what}` : state === 'accepted' ? `You accepted this rewrite${what}` : `${change.op === 'insert' ? 'Agent added' : removes(change) ? 'Agent removed' : 'Agent updated'}${what.replace(' a new block', '').replace(' a new row', ' a row')}`;
+    const action = state === 'dismissed' && pageChangeUndoAvailable(change, Date.now()) ? { label: 'Show again', run: onReopen }
+      : isPageChangeRevertible(change) ? { label: 'Undo', run: onRevert }
+      : isPageChangeRedoable(change) ? { label: 'Restore', run: onRedo } : null;
     return (
       <div className="page-change-line" data-state={state} data-quiet={quiet || undefined}>
         {!quiet && <ChangeAuthorMark change={change} size="sm" />}
         {(!quiet || state === 'dismissed' || state === 'reverted') && (
-          <motion.span key={state} className="page-change-line__lead" initial={mounted.current ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={LEAD_FADE}>{lead}</motion.span>
+          <ReceiptLead key={instantAction.current ? state : undefined} state={state}>{lead}</ReceiptLead>
         )}
         {!quiet && <><span aria-hidden="true">·</span><time dateTime={new Date(change.createdAt).toISOString()}>{relativeTime(change.createdAt)}</time></>}
         {state !== 'dismissed' && from}
         {(draftError || stale || error) && <span role="alert" className="page-change-card__error">{draftError ?? stale ?? error}</span>}
         {(!quiet || state === 'dismissed' || state === 'reverted' || (origin && (origin.cited.length > 0 || origin.read || origin.run))) && <span aria-hidden="true">·</span>}
-        {state === 'dismissed' && <button type="button" className="page-change-link" disabled={loading} onClick={() => void onReopen(change)}>Show again</button>}
-        {isPageChangeRevertible(change) && <button type="button" className="page-change-link" disabled={loading} onClick={() => void onRevert(change)}>Undo</button>}
-        {isPageChangeRedoable(change) && <button type="button" className="page-change-link" disabled={loading} onClick={() => void onRedo(change)}>Restore</button>}
+        {action && <button type="button" className="page-change-link" disabled={loading} onClick={event => {
+          instantAction.current = event.detail === 0;
+          void action.run(change);
+        }}>
+          <LabelSwap key={instantAction.current ? action.label : undefined} k={action.label}>{action.label}</LabelSwap>
+        </button>}
       </div>
     );
   }
@@ -472,7 +476,7 @@ export function ChangeCard({ change, onAccept, onDismiss, onReopen, onRevert, on
             <Button size="sm" disabled={loading} onClick={() => void onDismiss(change)}>Dismiss</Button>
           </>
         )}
-        {change.proposalState === 'dismissed' && <Button size="sm" disabled={loading} onClick={() => void onReopen(change)}>Show again</Button>}
+        {change.proposalState === 'dismissed' && pageChangeUndoAvailable(change, Date.now()) && <Button size="sm" disabled={loading} onClick={() => void onReopen(change)}>Show again</Button>}
         {isPageChangeRevertible(change) && <Button size="sm" disabled={loading} onClick={() => void onRevert(change)}>Undo</Button>}
         {isPageChangeRedoable(change) && <Button size="sm" disabled={loading} onClick={() => void onRedo(change)}>Restore</Button>}
       </footer>

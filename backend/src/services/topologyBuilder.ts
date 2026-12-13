@@ -2,7 +2,7 @@
 // Refactor to add tests when introducing backend test infra.
 
 import type { DatabaseSync } from 'node:sqlite';
-import { parseBranchOverviewEntries } from 'michi-shared';
+import { MICHI_NODE_LINK_PREFIX, parseBranchOverviewEntries } from 'michi-shared';
 import { isTemporaryMemoryMode } from './memory/temporaryChat';
 
 export interface TopologyResult {
@@ -71,6 +71,8 @@ interface ThreadJson {
 
 interface TopologyJson {
   workspace: string;
+  /** How an answer cites a node: listed once, not per node, so the size cap keeps room for nodes. */
+  link_nodes_as?: string;
   current?: { thread: string; node: string };
   threads: ThreadJson[];
   truncated_threads?: number;
@@ -100,6 +102,7 @@ function buildNodeJson(
  * Output shape (JSON, pretty-printed):
  *   {
  *     "workspace": "...",
+ *     "link_nodes_as": "[title](michi://node/<node id>)",
  *     "current": { "thread": "t-...", "node": "n-..." },
  *     "threads": [
  *       {
@@ -243,6 +246,7 @@ export function buildTopology(
 
   const payload: TopologyJson = {
     workspace: wsRow.name,
+    link_nodes_as: `[title](${MICHI_NODE_LINK_PREFIX}<node id>)`,
     threads,
   };
   if (currentTreeId && currentNodeId) {

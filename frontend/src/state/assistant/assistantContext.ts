@@ -1,4 +1,4 @@
-import type { MichiContextItem } from 'michi-shared';
+import { michiNodeLink, michiPageLink, type MichiContextItem } from 'michi-shared';
 import { namesRemoteEntity } from '../../config/backendIdentity';
 import type { MichiAssistantPage } from '../content/assistantBridge';
 import { ATTACHED_QUOTE_SOURCE, type AnyQuoteSource } from '../../lib/quoteFormat';
@@ -63,12 +63,12 @@ function pageLine(page: AssistantPageView): string | null {
     case 'page': {
       const name = title ? `Workspace document “${title}”` : 'Workspace document';
       if (page.projectId && namesRemoteEntity(page.projectId)) return `On screen: ${name}, ${ON_REMOTE}`;
-      return `On screen: ${name}${page.projectId ? ` (michi://page/${page.projectId})` : ''}`;
+      return `On screen: ${name}${page.projectId ? ` (${michiPageLink(page.projectId)})` : ''}`;
     }
     case 'pane': {
       const name = title ? `Michi thread “${title}”` : 'Michi thread';
       if (page.nodeId && namesRemoteEntity(page.nodeId)) return `On screen: ${name}, ${ON_REMOTE}`;
-      return `On screen: ${name}${page.nodeId ? ` (michi://node/${page.nodeId})` : ''}`;
+      return `On screen: ${name}${page.nodeId ? ` (${michiNodeLink(page.nodeId)})` : ''}`;
     }
     default: return null;
   }
@@ -78,11 +78,11 @@ function pageLine(page: AssistantPageView): string | null {
 function itemRef(item: MichiContextItem): string {
   if (namesRemoteEntity(item.id) || (item.projectId && namesRemoteEntity(item.projectId))) return ON_REMOTE;
   switch (item.kind) {
-    case 'thread': return `michi://node/${item.id}`;
-    case 'node': return `michi://node/${item.id}`;
+    case 'thread': return michiNodeLink(item.id);
+    case 'node': return michiNodeLink(item.id);
     // A block opens where it sits in its document (the copy-link form).
-    case 'block': return item.projectId ? `michi://page/${encodeURIComponent(item.projectId)}?block=${encodeURIComponent(item.id)}` : item.id;
-    default: return item.projectId ? `${item.id} in michi://page/${item.projectId}` : item.id;
+    case 'block': return item.projectId ? michiPageLink(item.projectId, item.id) : item.id;
+    default: return item.projectId ? `${item.id} in ${michiPageLink(item.projectId)}` : item.id;
   }
 }
 

@@ -18,12 +18,13 @@
   padding: 0;
   border: 1px solid var(--term-line);
   border-radius: 0;
-  background: var(--term-surface);
+  background: transparent;
   font-family: var(--ui-font);
   font-size: var(--fs-md);
   color: var(--term-fg);
 }
 .receipt-row {
+  position: relative;
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: subgrid;
@@ -61,6 +62,8 @@
   gap: 2px;
 }
 .receipt-row__link {
+  position: relative;
+  z-index: 1;
   padding: 0 4px;
   border: 0;
   background: transparent;
@@ -101,9 +104,14 @@
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
+/* A row with details opens from anywhere on it (UX-PD-02): the chevron's
+   ::after covers the row, so hovering the row lights the chevron. View and
+   the open details sit above it, so a click there and a selection of their
+   text stay theirs (ST-20). */
+.receipt-row__toggle::after { content: ''; position: absolute; inset: 0; }
 .receipt-row__toggle svg { transition: transform var(--t-soft) var(--t-ease); }
 .receipt-row__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.receipt-row__details { grid-column: 3 / -2; min-width: 0; }
+.receipt-row__details { position: relative; z-index: 1; grid-column: 3 / -2; min-width: 0; }
 
 /* A row's details: label and value columns. */
 .receipt-row__facts {
@@ -135,9 +143,8 @@
   padding: 4px 12px;
   border-top: 1px solid var(--term-line);
 }
-/* A finger's rows and targets (ST-21): rows 44px, the link and the chevron 40px around their glyphs. */
+/* A finger's rows and targets (ST-21): rows 44px, the link 40px around its word; the chevron is the whole row. */
 @media (hover: none) and (pointer: coarse) {
   .receipt-row { min-height: 44px; }
-  .receipt-row__link, .receipt-row__toggle { position: relative; }
-  .receipt-row__link::after, .receipt-row__toggle::after { content: ''; position: absolute; inset: -10px -8px; }
+  .receipt-row__link::after { content: ''; position: absolute; inset: -10px -8px; }
 }

@@ -14,6 +14,6 @@ describe('ActivityView time bucketing', () => {
     const nodes = {
       root: { nodeId: 'root', chatId: null, projectId: 'p1', kind: 'chat', messages: [], followUps: [], status: 'idle' } as ChatNodeState,
     };
-    expect(deriveActivityData([project], nodes).map((item) => item.bucket)).toEqual(['yesterday']);
+    expect(deriveActivityData([project], nodes).trees.map((item) => item.bucket)).toEqual(['yesterday']);
   });
 });

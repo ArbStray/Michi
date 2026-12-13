@@ -226,7 +226,6 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
     }
     if (method === 'POST' && path === '/companion/presence') { await noContent(route); return true; }
     if (method === 'POST' && path === '/companion/view') { await noContent(route); return true; }
-    if (method === 'POST' && path === '/companion/welcome') { await json(route, { started: false }); return true; }
     if (method === 'POST' && (path === '/companion/get-started' || path === '/companion/get-started/later') && state.getStarted) {
       const input = body();
       if (path === '/companion/get-started') {
@@ -351,7 +350,6 @@ export function createCompanionMock(options: CompanionMockOptions = {}): Compani
       return true;
     }
     if (method === 'DELETE' && /^\/companion\/demotions\/[^/]+$/.test(path)) { changed(); await noContent(route); return true; }
-    if (method === 'POST' && path === '/companion/reset') { changed(); await json(route, snapshot()); return true; }
     if (method === 'POST' && /^\/companion\/notifications\/[^/]+\/ack$/.test(path)) { await noContent(route); return true; }
     await json(route, { error: `No mock for ${method} ${path}`, code: 'not_found' }, 404);
     return true;

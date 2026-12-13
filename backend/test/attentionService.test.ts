@@ -159,12 +159,6 @@ function records() {
     .all() as Array<Record<string, unknown>>).map((row) => ({ ...row }));
 }
 
-/** Who holds each record's claim, oldest first. */
-function claimants() {
-  return (getDb().prepare('SELECT fact, claimed_by_window_id AS claimant FROM attention_notifications ORDER BY created_at, rowid')
-    .all() as Array<{ fact: string; claimant: string | null }>).map((row) => [row.fact, row.claimant]);
-}
-
 beforeEach(() => {
   previousData = process.env.MICHI_DATA_DIR;
   previousCloud = process.env.MICHI_CLOUD;
@@ -190,6 +184,19 @@ afterEach(() => {
 });
 
 describe('deciding', () => {
+  test('approval and question notifications name the thread and action', () => {
+    const { clock, feed, service } = setup();
+    const window = collect(feed, LOCAL);
+    service.observeChatEvent(permission('n-1', 't1', 1));
+    clock.advance(1_000);
+    service.observeChatEvent(question('n-1', 't1', 2));
+    clock.advance(1_000);
+    assert.deepEqual(window.of('attention_notification').map((item) => [item.title, item.body]), [
+      ['Fix the build', 'Approve: Run npm test'],
+      ['Fix the build', 'Question: Which branch?'],
+    ]);
+  });
+
   test('a completion becomes a record only after the delay, and every window hears it', () => {
     const { clock, feed, service } = setup();
     const window = collect(feed, LOCAL);
@@ -412,7 +419,7 @@ describe('one active record per key', () => {
       ['attention_notification', 'attention_resolved', 'attention_notification']);
     assert.equal(window.of('attention_resolved')[0].id, first.id);
     assert.equal(window.of('attention_resolved')[0].reason, 'superseded');
-    assert.equal(second.body, 'Which branch?');
+    assert.equal(second.body, 'Question: Which branch?');
   });
 
   test('within the delay only the latest fact for a key is decided', () => {
@@ -737,11 +744,11 @@ describe("the agent's own conversation and Michi's posts into it", () => {
     service.observeChatEvent(permission('n-1', 't3', 1));
     clock.advance(1_000);
     assert.deepEqual(window.of('attention_notification').map((item) => [item.target.nodeId, item.title, item.body]), [
-      ['n-v', 'Robin: needs your approval', 'Run npm test'],
-      ['n-v', 'Robin: has a question', 'Which branch?'],
+      ['n-v', 'Robin: needs your approval', 'Approve: Run npm test'],
+      ['n-v', 'Robin: has a question', 'Question: Which branch?'],
       ['n-v', 'Robin', 'Failed: boom'],
       ['n-v', 'Michi replied', 'All done.'],
-      ['n-1', 'Tool approval needed', 'Run npm test'],
+      ['n-1', 'Fix the build', 'Approve: Run npm test'],
     ]);
   });
 });
@@ -1123,7 +1130,7 @@ describe('workflow approvals', () => {
     assert.deepEqual(records().map((row) => [row.kind, row.reason, row.status]), [['needs_input', 'approval', 'active']]);
     const [notification] = window.of('attention_notification');
     assert.deepEqual(notification.target, { type: 'node', nodeId: 'n-1', workspaceId: 'ws-a' });
-    assert.deepEqual([notification.title, notification.body], ['Workflow approval needed', 'Approve Bash?']);
+    assert.deepEqual([notification.title, notification.body], ['wf-A', 'Approve: Approve Bash?']);
     const [run] = hub.list('owner-a', 'ws-a');
     await hub.answerApproval('owner-a', run.id, run.approvals![0].id, 'allow_once');
     assert.deepEqual(await answer, { kind: 'answered', optionId: 'allow_once' });
@@ -1187,7 +1194,7 @@ describe('workflow approvals', () => {
     const window = collect(feed, LOCAL);
     const hub = workflowHub(service, clock.now);
     const caller = { ownerUserId: 'owner-a', workspaceId: 'ws-a', nodeId: 'n-1' };
-    hub.update(caller, 'michi', 'wfs_1', (run) => run);
+    hub.update(caller, 'michi', 'wfs_1', (run) => ({ ...run, name: 'Release checks' }));
     hub.requestApproval('owner-a', 'michi', 'wfs_1', {
       id: 'wfa_gate', kind: 'question', nodeId: 'q:-:1', title: 'Ship the change now?',
       options: [{ optionId: 'o1', name: 'Ship it' }, { optionId: 'o2', name: 'Hold it' }],
@@ -1199,7 +1206,7 @@ describe('workflow approvals', () => {
     assert.deepEqual(records().map((row) => [row.reason, row.status, (row.key as string).startsWith('workflow:n-1:')]),
       [['question', 'active', true], ['approval', 'active', true]]);
     assert.deepEqual(window.of('attention_notification').map((notification) => [notification.title, notification.body]),
-      [['Workflow needs your answer', 'Ship the change now?'], ['Workflow needs you', 'This run used its 40K tokens']]);
+      [['Release checks', 'Question: Ship the change now?'], ['Release checks', 'Approve: This run used its 40K tokens']]);
     const [run] = hub.list('owner-a', 'ws-a');
     await hub.answerApproval('owner-a', run.id, 'wfa_gate', 'o1');
     assert.deepEqual(records().map((row) => row.status), ['resolved', 'active'], 'answered on the card');

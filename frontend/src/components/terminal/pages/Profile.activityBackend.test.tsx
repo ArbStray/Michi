@@ -70,7 +70,7 @@ describe('Profile activity backend scope', () => {
       .mockResolvedValueOnce(snapshot(9))
       .mockReturnValueOnce(remoteSnapshot);
     const view = render(<ProfilePage />);
-    expect(await screen.findByText(/1 nodes · 1 threads · 9 messages/)).not.toBeNull();
+    expect(await screen.findByText(/1 chats · 1 threads · 9 messages/)).not.toBeNull();
 
     state.projects = [project('remote-workspace', 'remote-a')];
     indexBackendProjects(state.projects as never);
@@ -82,6 +82,6 @@ describe('Profile activity backend scope', () => {
     expect(screen.queryByText(/9 messages/)).toBeNull();
 
     await act(async () => resolveRemote(snapshot(2)));
-    expect(await screen.findByText(/1 nodes · 1 threads · 2 messages/)).not.toBeNull();
+    expect(await screen.findByText(/1 chats · 1 threads · 2 messages/)).not.toBeNull();
   });
 });

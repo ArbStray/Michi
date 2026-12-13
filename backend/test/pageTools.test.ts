@@ -107,6 +107,37 @@ test('component library tools derive creator identity from the active chat turn'
   assert.equal(runDenied.isError, true);
 });
 
+for (const [field, patch, message] of [
+  ['name', { name: 'Team progress board' }, 'INVALID_ARGUMENT: component.name "Team progress board" must be 2–40 characters of lowercase a–z, digits and -, starting with a letter. Fix: e.g. team-progress-board'],
+  ['extra field', { color: true }, 'INVALID_ARGUMENT: component.color is an unexpected key. Fix: use only name, description, code, propsSchema'],
+  ['schema', { propsSchema: { properties: { title: { pattern: '.*' } } } }, 'INVALID_ARGUMENT: component.propsSchema.properties.title.pattern is an unexpected key. Fix: use only type, properties, required, additionalProperties, items, enum, const, minLength, maxLength, minimum, maximum, minItems, maxItems'],
+] as const) {
+  test(`save_page_component explains invalid ${field}`, () => {
+    const result = runPageTool('save_page_component', caller(), { expectedLibraryRevision: 0,
+      component: Object.assign({ name: 'valid-name', description: 'Example', code: '<p/>' }, patch) });
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, message);
+  });
+}
+
+for (const tool of ['edit_page', 'configure_database_view', 'read_page_component'] as const) {
+  test(`${tool} explains invalid component props or version`, () => {
+    const saved = runPageTool('save_page_component', caller(), { expectedLibraryRevision: 0,
+      component: { name: 'title-card', description: 'Title', code: '<p/>', propsSchema: { properties: { title: { type: 'string' } } } } });
+    const { component } = saved.details as { component: { id: string } };
+    const config = { componentId: component.id, props: { title: 3 } };
+    const db = createDatabase({ workspaceId, ownerUserId, title: 'Views' });
+    const page = createPage({ workspaceId, ownerUserId, title: 'Cards' });
+    const args = tool === 'edit_page' ? { pageId: page.id, ops: [{ op: 'insert', after: null, block: { type: 'component', ...config } }] }
+      : tool === 'configure_database_view' ? { databaseId: db.id, revision: db.revision, config } : { componentId: component.id, version: 2 };
+    const result = runPageTool(tool, caller(), args);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, tool === 'read_page_component'
+      ? 'INVALID_ARGUMENT: version 2 must be an integer from 1 to 1. Fix: omit the version to use the active one'
+      : 'INVALID_ARGUMENT: props.title must be a string (got number). Fix: pass a string');
+  });
+}
+
 test('custom database view tool uses database revision checks and respects protected view ownership', () => {
   const component = runPageTool('save_page_component', caller(), {
     expectedLibraryRevision: 0,
@@ -525,8 +556,10 @@ test('invalid creation rolls back; configuration rejects stale revisions, spoofe
   const task = runPageTool('open_task_database', caller(), {}).details as { databaseId: string; revision: number };
   assert.equal(runPageTool('configure_database', caller(), { databaseId: task.databaseId, revision: task.revision,
     ops: [{ op: 'column.add', column: { name: 'Extra', type: 'text' } }] }).isError, true);
-  const denied = runPageTool('edit_database', caller(), { databaseId: db.id, ops: [{ op: 'column.add', column: { name: 'Bypass', type: 'text' } }] }).details as { result: PageWriteResult };
-  assert.equal(denied.result.rejected.length, 1, 'row-only parser stays closed');
+  const denied = runPageTool('edit_database', caller(), { databaseId: db.id, ops: [{ op: 'column.add', column: { name: 'Bypass', type: 'text' } }] });
+  assert.equal(denied.isError, true);
+  assert.equal(denied.content[0]?.text, 'INVALID_ARGUMENT: Operation 0: agents may only edit rows. Fix: supply a valid row operation with the fields required by edit_database.');
+  assert.equal((denied.details as { result: PageWriteResult }).result.rejected.length, 1, 'row-only parser stays closed');
 });
 
 test('new tools require an owning active turn and isolate workspace and owner scope', () => {

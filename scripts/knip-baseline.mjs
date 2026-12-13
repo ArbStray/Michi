@@ -53,6 +53,9 @@ export function issueKeys(report) {
 function runKnip(pass) {
   const output = execFileSync(process.execPath, [knipBin, ...PASSES[pass], ...common], {
     cwd: root,
+    // knip loads e2e/playwright.config.ts only to read it; in a linked worktree that config refuses to
+    // load without a port of its own (scripts/requireE2ePort.cjs), and no server is started here.
+    env: { ...process.env, E2E_PORT: process.env.E2E_PORT ?? '3001' },
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'inherit'],

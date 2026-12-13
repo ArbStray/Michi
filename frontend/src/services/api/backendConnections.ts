@@ -1,10 +1,6 @@
-import type { RemoteConnectionDiagnostic } from 'michi-shared';
+import type { BackendConnectionSummary, BackendConnectionTransport, RemoteConnectionDiagnostic } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
 import { streamRemoteOperation } from './remoteOperation';
-import type {
-  BackendConnectionSummary,
-  BackendConnectionTransport,
-} from '../../config/backendConnections';
 
 export interface BackendConnectionInput {
   id?: string;

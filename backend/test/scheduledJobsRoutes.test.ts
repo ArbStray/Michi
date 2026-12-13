@@ -138,12 +138,29 @@ describe('scheduled job routes', () => {
       await request('PATCH', '/api/scheduled-jobs/settings', { body: { sessionMode: 'fresh' } });
       const on = await request('PATCH', '/api/scheduled-jobs/settings', { body: { requireCreateApproval: true } });
       assert.equal(on.status, 200);
-      assert.deepEqual(on.body, { sessionMode: 'fresh', requireCreateApproval: true });
-      assert.deepEqual((await request('GET', '/api/scheduled-jobs/settings')).body, { sessionMode: 'fresh', requireCreateApproval: true });
+      assert.deepEqual(on.body, { sessionMode: 'fresh', requireCreateApproval: true, agentRuns: 'off' });
+      assert.deepEqual((await request('GET', '/api/scheduled-jobs/settings')).body, { sessionMode: 'fresh', requireCreateApproval: true, agentRuns: 'off' });
       const mode = await request('PATCH', '/api/scheduled-jobs/settings', { body: { sessionMode: 'persistent' } });
-      assert.deepEqual(mode.body, { sessionMode: 'persistent', requireCreateApproval: true });
+      assert.deepEqual(mode.body, { sessionMode: 'persistent', requireCreateApproval: true, agentRuns: 'off' });
       assert.equal((await request('PATCH', '/api/scheduled-jobs/settings', { body: { requireCreateApproval: 'yes' } })).status, 400);
       assert.equal((await request('PATCH', '/api/scheduled-jobs/settings', { body: {} })).status, 400);
+    } finally {
+      await request('PATCH', '/api/scheduled-jobs/settings', { body: original.body });
+    }
+  });
+
+  test('subagents in scheduled jobs are off by default and saved apart from the other defaults', async () => {
+    await startServer(true);
+    const original = await request('GET', '/api/scheduled-jobs/settings');
+    assert.equal(original.body.agentRuns, 'off');
+    try {
+      const ask = await request('PATCH', '/api/scheduled-jobs/settings', { body: { agentRuns: 'ask' } });
+      assert.equal(ask.status, 200);
+      assert.deepEqual(ask.body, { ...original.body, agentRuns: 'ask' });
+      assert.equal((await request('PATCH', '/api/scheduled-jobs/settings', { body: { requireCreateApproval: !original.body.requireCreateApproval } })).body.agentRuns, 'ask');
+      assert.equal((await request('PATCH', '/api/scheduled-jobs/settings', { body: { agentRuns: 'allow' } })).body.agentRuns, 'allow');
+      assert.equal((await request('PATCH', '/api/scheduled-jobs/settings', { body: { agentRuns: 'yes' } })).status, 400);
+      assert.equal((await request('GET', '/api/scheduled-jobs/settings')).body.agentRuns, 'allow');
     } finally {
       await request('PATCH', '/api/scheduled-jobs/settings', { body: original.body });
     }

@@ -1,27 +1,32 @@
-import React, { useCallback, useId } from 'react';
+import { RAPID_INPUT_MS, SidebarRowMotion } from './sidebarRowMotion';
+import { RollingCount } from '../RollingCount';
+import React, { useCallback, useId, useMemo } from 'react';
 import { useChatProjects } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { usePrefs } from '../../../state/prefs';
 import { countUnread } from '../../../state/sidebarSelectors';
+import { jobRowsShownBy } from '../../../state/conversationOrigin';
+import { useScheduledJobsSnapshot } from '../scheduled/useScheduledJobs';
 import { useUnreadSelector } from '../../../state/nodeStatusHooks';
 import { useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../../../state/remoteRecovery';
 import { kbd } from '../../../lib/platform';
 import { HoverTip } from '../../ui/Popover';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
-import { SearchIcon } from '../icons';
+import { NewThreadIcon, SearchIcon } from '../icons';
 import { tabStripKeyTarget } from '../tabKeys';
 
 const VIEWS = [
-  { view: 'structure', label: 'By project' },
+  { view: 'structure', label: 'By workspace' },
   { view: 'activity', label: 'Recent' },
 ] as const;
 
 /** The panel the view tabs control; its id comes from SidebarViewTabs. */
 export function SidebarViewPanel({ tabsId, children }: { tabsId: string; children: React.ReactNode }) {
   const { prefs } = usePrefs();
+  const { projects } = useChatProjects();
   return (
     <div className="sidebar-view-panel" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${prefs.sidebarView}`}>
-      {children}
+      <SidebarRowMotion projects={projects}>{children}</SidebarRowMotion>
     </div>
   );
 }
@@ -29,30 +34,35 @@ export function SidebarViewPanel({ tabsId, children }: { tabsId: string; childre
 /**
  * By project / Recent: the sidebar's two views (the `sidebarView` pref, also
  * ⌥⌘U). Recent carries the unread count, so a finished reply is findable
- * from either view. It counts only what Recent lists (selectUnreadTotal).
- * In the narrow drawer, Search sits at the row's right end so the drawer
- * doesn't repeat the Topbar's New chat (+) button on a separate row.
+ * from either view. It counts only what Recent lists (selectUnreadTotal):
+ * a job row by its job lists as Recent last read them.
  */
-export function SidebarViewTabs({ id, onOpenPalette, searchDisabled = false }: {
+export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady = true }: {
   id: string;
   onOpenPalette?: () => void;
-  searchDisabled?: boolean;
+  onNewThread?: () => void;
+  workspaceReady?: boolean;
 }) {
   const { prefs, setPref } = usePrefs();
   const { projects, focusedNodeId } = useChatProjects();
+  const { machines } = useScheduledJobsSnapshot();
+  const jobRowShown = useMemo(() => jobRowsShownBy(machines), [machines]);
   // Walks only the workspaces holding an unread candidate (selectUnreadTotal).
   const unreadSelector = useCallback(
-    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) => countUnread(projects, nodes, focusedNodeId, candidates),
-    [projects, focusedNodeId],
+    (nodes: Record<string, ChatNodeState>, candidates: ReadonlySet<string> | null) => countUnread(projects, nodes, focusedNodeId, candidates, jobRowShown),
+    [projects, focusedNodeId, jobRowShown],
   );
   const unread = useUnreadSelector(unreadSelector);
+  const lastClick = React.useRef(-Infinity);
+  const pointerFade = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => { pointerFade.current = null; }, [prefs.sidebarView]);
   const select = (view: (typeof VIEWS)[number]['view'], focus = false) => {
     if (prefs.sidebarView !== view) setPref('sidebarView', view);
     if (focus) document.getElementById(`${id}-${view}`)?.focus();
   };
   return (
     <div className="sidebar-view-bar">
-      <div className="sidebar-view-tabs" role="tablist" aria-label="Sidebar view">
+      {workspaceReady && <div className="sidebar-view-tabs" data-fade={pointerFade.current === prefs.sidebarView || undefined} role="tablist" aria-label="Sidebar view">
         {VIEWS.map(({ view, label }, index) => {
           const selected = prefs.sidebarView === view;
           const count = view === 'activity' && unread > 0 ? unread : 0;
@@ -67,30 +77,49 @@ export function SidebarViewTabs({ id, onOpenPalette, searchDisabled = false }: {
               aria-selected={selected}
               aria-controls={`${id}-panel`}
               tabIndex={selected ? 0 : -1}
-              onClick={() => select(view)}
+              onClick={event => {
+                const now = performance.now();
+                pointerFade.current = event.detail > 0 && now - lastClick.current >= RAPID_INPUT_MS ? view : null;
+                lastClick.current = now;
+                select(view);
+              }}
               onKeyDown={(event) => {
                 const next = tabStripKeyTarget(event, index, VIEWS.length);
                 if (next === null) return;
                 event.preventDefault();
+                pointerFade.current = null;
                 select(VIEWS[next].view, true);
               }}
             >
               {label}
-              {count > 0 && <span className="sidebar-view-tabs__count" aria-hidden="true">{count > 9 ? '9+' : count}</span>}
+              {count > 0 && <span className="sidebar-view-tabs__count" aria-hidden="true">{count > 9 ? '9+' : <RollingCount value={count} />}</span>}
             </button>
           );
         })}
-      </div>
+      </div>}
       {onOpenPalette && (
-        <HoverTip label="Search" kbd={kbd('mod', 'K')} disabled={searchDisabled}>
+        <HoverTip label="Search" kbd={kbd('mod', 'K')} disabled={!workspaceReady}>
           <button
             type="button"
             className="t-icon-btn sidebar-view-search"
             aria-label="Search"
-            disabled={searchDisabled}
+            disabled={!workspaceReady}
             onClick={onOpenPalette}
           >
             <SearchIcon />
+          </button>
+        </HoverTip>
+      )}
+      {onNewThread && (
+        <HoverTip label="New thread" disabled={!workspaceReady}>
+          <button
+            type="button"
+            className="t-icon-btn sidebar-view-search"
+            aria-label="New thread"
+            disabled={!workspaceReady}
+            onClick={onNewThread}
+          >
+            <NewThreadIcon />
           </button>
         </HoverTip>
       )}

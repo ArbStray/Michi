@@ -14,7 +14,7 @@ import { skillLibraryRoot } from '../src/services/skills/paths';
 import { chatOwner } from './helpers/owners';
 import { restrictedChatProfile } from './helpers/restrictedChatProfile';
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const restores: Array<() => void> = [];
 
 function patch(modulePath: string, key: string, value: unknown): void {

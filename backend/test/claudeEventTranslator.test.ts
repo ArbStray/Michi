@@ -18,6 +18,7 @@ import {
   type SubagentActivityPayload,
   type SubagentInfo,
 } from 'michi-shared';
+import { CLAUDE_HARNESS } from 'michi-runtime/internal/adapters/claude/claudeDescriptor';
 import { CLAUDE_FALLBACK_MODEL, createTranslator } from 'michi-runtime/internal/adapters/claude/claudeEventTranslator';
 import { DEFAULT_MODELS } from '../src/agents/agentConfig';
 import { NormalizedEvent } from '../src/services/chatEvents';
@@ -25,6 +26,19 @@ import { applyTurnEvent, createDurableTurn, parseChatStreamEvent } from 'michi-s
 import { toChatStreamEvent } from '../src/routes/chatStreamEvents';
 
 // ── helpers ────────────────────────────────────────────────────────────────
+
+test('classifies text-only CLI provider failures at the adapter boundary', () => {
+  for (const [text, code] of [
+    ['API Error: 529 {"error":{"type":"overloaded_error"}}', 'provider_overloaded'],
+    ['unexpected status 403 Forbidden: User: private-user', 'provider_forbidden'],
+    ['API Error: 429 {"error":{"type":"rate_limit_error"}}', 'provider_overloaded'],
+  ]) {
+    const { emitted, feed } = makeTranslator();
+    feed({ type: 'result', subtype: 'error_during_execution', errors: [text] });
+    const error = emitted.find((event) => event.kind === 'runtime_error');
+    assert.equal(error?.kind === 'runtime_error' ? error.code : undefined, code);
+  }
+});
 
 function makeTranslator(): {
   emitted: NormalizedEvent[];
@@ -39,6 +53,58 @@ function makeTranslator(): {
 }
 
 describe('claudeEventTranslator', () => {
+  describe('structured file changes', () => {
+    const path = '/work/file.txt';
+    const toolCallId = 'file-1';
+    const write = { type: 'update', content: 'new', originalFile: 'old' };
+    const edit = { oldString: 'x', newString: '$&', originalFile: 'x x' };
+    const result = { type: 'tool_result', tool_use_id: toolCallId, content: 'done' };
+
+    function translate(name: string, output: object, blocks: object[] = [result], parent?: string) {
+      const { feed, emitted } = makeTranslator();
+      feed({ type: 'assistant', parent_tool_use_id: parent, message: { content: [
+        { type: 'tool_use', id: toolCallId, name, input: {} },
+      ] } });
+      const start = emitted.length;
+      feed({ type: 'user', parent_tool_use_id: parent, tool_use_result: { filePath: path, ...output },
+        message: { content: blocks } });
+      return emitted.slice(start);
+    }
+
+    for (const [label, name, output, sides] of [
+      ['Write creates a file', 'Write', { ...write, type: 'create', originalFile: null }, { before: null, after: 'new' }],
+      ['Write updates a file', 'Write', write, { before: 'old', after: 'new' }],
+      ['Write omits unavailable previous content', 'Write', { ...write, originalFile: null }, { after: 'new' }],
+      ['Edit replaces the first match literally', 'Edit', edit, { before: 'x x', after: '$& x' }],
+      ['Edit replaces all matches literally', 'Edit', { ...edit, replaceAll: true }, { before: 'x x', after: '$& $&' }],
+      ['Edit keeps the known original on a mismatch', 'Edit', { ...edit, oldString: 'y' }, { before: 'x x' }],
+      ['Edit reports only the path without the original', 'Edit', { ...edit, originalFile: null }, {}],
+    ] as const) {
+      test(label, () => {
+        const events = translate(name, output);
+        assert.equal(events[0]?.kind, 'tool_call_update');
+        assert.deepEqual(events.slice(1), [{ kind: 'file_change', path, toolCallId, ...sides }]);
+      });
+    }
+
+    test('reports a child Write after its activity update', () => {
+      const events = translate('Write', write, [result], 'agent-1');
+      assert.equal(events.at(-2)?.kind, 'subagent_tool_activity');
+      assert.deepEqual(events.at(-1), { kind: 'file_change', path, toolCallId, before: 'old', after: 'new' });
+    });
+
+    test('emits no change for failed, staged, unrelated or ambiguous results', () => {
+      for (const events of [
+        translate('Edit', edit, [{ ...result, is_error: true }]),
+        translate('Write', { ...write, staged: true }),
+        translate('NotebookEdit', edit),
+        translate('Write', write, [result, { ...result, tool_use_id: 'file-2' }]),
+      ]) {
+        assert.ok(events.every(event => event.kind === 'tool_call_update'));
+      }
+    });
+  });
+
   test("falls back to the app's default Claude model before the CLI names one", () => {
     assert.equal(CLAUDE_FALLBACK_MODEL, DEFAULT_MODELS.claude);
   });
@@ -318,20 +384,73 @@ describe('claudeEventTranslator', () => {
       ['Total cost: $0.0000', 'model answer']);
   });
 
-  // ── Case 10: system.api_retry → provider warning ─────────────────────────
+  // ── Case 10: system.api_retry → retry activity ───────────────────────────
 
-  test('system.api_retry envelope emits a provider warning', () => {
+  test('a retry the CLI recovers from is activity until the model answers, never a warning', () => {
     const { emitted, feed } = makeTranslator();
+    assert.equal(CLAUDE_HARNESS.retry.availability, 'native');
+    const retry = (fields: Record<string, unknown>) => feed({ type: 'system', subtype: 'api_retry', max_retries: 10, retry_delay_ms: 500, ...fields });
 
-    feed({ type: 'system', subtype: 'api_retry', error: 'rate limit exceeded' });
+    retry({ attempt: 1, error_status: null, error: 'unknown' });
+    retry({ attempt: 2, error_status: null, error: 'unknown', no_response: { waited_ms: 60_000, retry_wait_ms: 60_000 } });
+    retry({ attempt: 3, error_status: 503, error: 'server_error' });
+    retry({ attempt: 4, error_status: 429, error: 'rate_limit' });
+    feed({ type: 'stream_event', event: { type: 'message_start', message: { model: 'claude-opus-5', usage: {} } } });
+    feed({ type: 'stream_event', event: { type: 'message_stop' } });
 
-    assert.equal(emitted.length, 1);
-    type RuntimeWarningEv = { kind: string; source: string; category: string; message: string };
-    const ev = emitted[0] as unknown as RuntimeWarningEv;
-    assert.equal(ev.kind, 'warning');
-    assert.equal(ev.source, 'anthropic-api');
-    assert.equal(ev.category, 'provider');
-    assert.equal(ev.message, 'rate limit exceeded');
+    assert.deepEqual(emitted.filter(ev => ev.kind === 'retry_start' || ev.kind === 'retry_end'), [
+      { kind: 'retry_start', detail: 'Connection lost · retrying 1/10' },
+      { kind: 'retry_start', detail: 'No response · retrying 2/10' },
+      { kind: 'retry_start', detail: 'API error 503 · retrying 3/10' },
+      { kind: 'retry_start', detail: 'Rate limited · retrying 4/10' },
+      { kind: 'retry_end' },
+    ]);
+    assert.ok(!emitted.some(ev => ev.kind === 'warning'));
+  });
+
+  test('a subagent\'s answer or the turn\'s result also ends a retry', () => {
+    const subagent = makeTranslator();
+    subagent.feed({ type: 'system', subtype: 'api_retry', error: 'unknown' });
+    subagent.feed({ type: 'assistant', parent_tool_use_id: 'toolu_task', message: { content: [{ type: 'text', text: 'found it' }] } });
+    assert.deepEqual(subagent.emitted.filter(ev => ev.kind.startsWith('retry_')),
+      [{ kind: 'retry_start', detail: 'Connection lost · retrying' }, { kind: 'retry_end' }]);
+
+    const exhausted = makeTranslator();
+    exhausted.feed({ type: 'system', subtype: 'api_retry', attempt: 10, max_retries: 10, error_status: 503, error: 'server_error' });
+    exhausted.feed({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['API Error: 503'] });
+    const kinds = exhausted.emitted.map(ev => ev.kind);
+    assert.ok(kinds.indexOf('retry_end') > kinds.indexOf('retry_start'));
+    assert.ok(kinds.indexOf('retry_end') < kinds.indexOf('turn_end'));
+  });
+
+  describe('model_fallback', () => {
+    const envelope = { type: 'system', subtype: 'model_fallback', trigger: 'permission_denied' };
+    const models = { original_model: 'claude-opus-4-6', fallback_model: 'claude-opus-5-5' };
+    const warning = { kind: 'warning', source: 'claude-cli', category: 'provider', code: 'model_fallback' };
+
+    test('preserves the main-thread CLI message', () => {
+      const { feed, emitted } = makeTranslator();
+      const content = 'Switched to Opus 5.5 because Opus 4.6 is not available';
+      feed({ ...envelope, ...models, content });
+      assert.deepEqual(emitted, [{ ...warning, message: content }]);
+    });
+
+    test('uses both model names when content is missing', () => {
+      const { feed, emitted } = makeTranslator();
+      feed({ ...envelope, ...models });
+      assert.deepEqual(emitted, [{ ...warning, message: 'Switched to claude-opus-5-5 because claude-opus-4-6 is not available' }]);
+    });
+
+    test('ignores subagents and incomplete fallback notices', () => {
+      const { feed, emitted } = makeTranslator();
+      for (const child of [{ isSidechain: true }, { parent_agent_id: 'parent' }, { agent_id: 'child' }]) {
+        feed({ ...envelope, ...child, content: 'Subagent switched models' });
+      }
+      feed(envelope);
+      feed({ ...envelope, fallback_model: models.fallback_model });
+      feed({ ...envelope, original_model: models.original_model });
+      assert.deepEqual(emitted, []);
+    });
   });
 
   test('visible informational warnings preserve the official banner text without ending the turn', () => {

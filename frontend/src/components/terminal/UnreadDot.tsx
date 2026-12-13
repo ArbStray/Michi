@@ -20,11 +20,10 @@
  */
 export type UnreadMark = 'none' | 'self' | 'within';
 
-/** Title weight for a row that is itself unread. Replaces the old 900, which
- *  CJK titles could not show: PingFang tops out at Semibold, so 900 rendered
- *  barely heavier than the 450 used for read rows. Colour does most of the
- *  work now (mid → fg) and the dot carries the signal on its own. */
-export const UNREAD_TITLE_WEIGHT = 520;
+/** Title weight for a row that is itself unread: Medium against the Regular
+ *  (400) of read rows, one face up in both Geist and PingFang. Colour does
+ *  most of the work (mid → fg) and the dot carries the signal on its own. */
+export const UNREAD_TITLE_WEIGHT = 500;
 
 export function UnreadDot({ mark, left, inline = false }: {
   mark: UnreadMark;

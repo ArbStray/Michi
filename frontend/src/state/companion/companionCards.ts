@@ -26,6 +26,7 @@ export type CompanionCardPart =
   | { kind: 'fields'; rows: ReadonlyArray<{ label: string; value: string }> }
   /** The user's rules now against the rules after Apply, line by line. */
   | { kind: 'diff'; lines: readonly CompanionDiffLine[] }
+  | { kind: 'script'; name: string; relation: string; text: string }
   | { kind: 'note'; text: string };
 
 export interface CompanionDiffLine {
@@ -244,14 +245,22 @@ export function companionCardPreview(card: Pick<CompanionCardDto, 'kind' | 'payl
       if ((add !== undefined && !Array.isArray(add)) || (remove !== undefined && !isStringList(remove))) return raw(payload);
       const watched = new Set((context.settings.watches ?? []).map((watch) => watch.id));
       const rows: Array<{ label: string; value: string }> = [];
+      const scripts: CompanionCardPart[] = [];
       for (const entry of add ?? []) {
+        if (isRecord(entry) && entry.kind === 'cr.script') {
+          if (!isString(entry.name) || !isString(entry.script) || (entry.relation !== undefined && entry.relation !== 'asks' && entry.relation !== 'watching')) return raw(payload);
+          scripts.push({ kind: 'script', name: entry.name, relation: entry.relation === 'asks' ? 'Asks you' : 'Watching', text: entry.script });
+          continue;
+        }
         if (!isRecord(entry) || !isString(entry.kind) || !isString(entry.subject) || (entry.packages !== undefined && !isStringList(entry.packages))) return raw(payload);
         const watch = { kind: entry.kind as NonNullable<CompanionSettings['watches']>[number]['kind'], subject: entry.subject, packages: (entry.packages as string[] | undefined) ?? [] };
         rows.push({ label: watched.has(`${entry.kind}:${entry.subject}`) ? 'Changes' : 'Starts watching', value: companionWatchLabel(watch) });
       }
       for (const id of remove ?? []) rows.push({ label: 'Stops watching', value: companionWatchLabel(id) });
-      if (rows.length === 0) return raw(payload);
-      return preview([{ kind: 'lead', text: `Changes what ${agentName(context)} watches:` }, { kind: 'fields', rows }]);
+      if (!rows.length && !scripts.length) return raw(payload);
+      const parts: CompanionCardPart[] = [{ kind: 'lead', text: `Changes what ${agentName(context)} watches:` }];
+      if (rows.length) parts.push({ kind: 'fields', rows });
+      return preview([...parts, ...scripts]);
     }
     case 'session.send': {
       // DESIGN-v2 §4: the target as it was when proposed (title, workspace, how its tools run) and the
@@ -324,6 +333,7 @@ export function companionHiddenCharacterCount(card: CompanionCardPreview): numbe
   let count = 0;
   for (const part of card.parts) {
     if (part.kind === 'lead' || part.kind === 'note' || part.kind === 'text') count += companionHiddenCharacters(part.text);
+    else if (part.kind === 'script') count += companionHiddenCharacters(part.name) + companionHiddenCharacters(part.text);
     else if (part.kind === 'fields') for (const row of part.rows) count += companionHiddenCharacters(row.value);
     else for (const line of part.lines) count += companionHiddenCharacters(line.text);
   }

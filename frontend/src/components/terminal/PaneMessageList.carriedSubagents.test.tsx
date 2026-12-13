@@ -35,7 +35,6 @@ function inlineRoster(state: ChatNodeState, messageId: string) {
       contentStyle={{}}
       streaming
       onRetryTurn={() => {}}
-      onEditUserMessage={() => {}}
       onContinueFollowUp={() => {}}
       onBranchFollowUp={() => {}}
     />,
@@ -47,15 +46,15 @@ describe('PaneMessageList inline subagents', () => {
   it('the latest turn does not list agents that ended in an earlier turn', () => {
     const state = node({ id: 'a2', role: 'assistant', text: 'Rebasing.', toolCalls: [], streaming: true, subagents: [stage('codex'), stage('kiro')] });
     expect(inlineRoster(state, 'a2')).toBeNull();
-    expect(within(frame('a1')).getByTestId('message-subagents').textContent).toContain('2 stopped');
+    expect(within(frame('a1')).getByTestId('message-subagents').textContent).toContain('2 Stopped');
   });
 
   it('moves the one roster down to the turn that set an agent working again', () => {
     const state = node({ id: 'a2', role: 'assistant', text: 'Asking again.', toolCalls: [], streaming: true, subagents: [stage('codex'), stage('kiro', { status: 'working' })] });
     const roster = inlineRoster(state, 'a2');
-    expect(roster?.textContent).toContain('1 working');
+    expect(roster?.textContent).toContain('1 Running');
     // codex keeps the outcome its earlier turn recorded.
-    expect(roster?.textContent).toContain('1 stopped');
+    expect(roster?.textContent).toContain('1 Stopped');
     expect(within(frame('a1')).queryByTestId('message-subagents')).toBeNull();
   });
 
@@ -84,8 +83,8 @@ describe('PaneMessageList inline subagents', () => {
     const roster = inlineRoster(state, 'a4');
     expect(document.querySelectorAll('[data-testid="message-subagents"]')).toHaveLength(1);
     // Each agent counted once, from its newest copy: three reported, one still runs.
-    expect(roster?.textContent).toContain('1 working');
-    expect(roster?.textContent).toContain('3 done');
+    expect(roster?.textContent).toContain('1 Running');
+    expect(roster?.textContent).toContain('3 Done');
   });
 
   it("counts every background agent when a later turn's roster carries only the ones that reported in it", () => {
@@ -96,8 +95,8 @@ describe('PaneMessageList inline subagents', () => {
       { id: 'a2', role: 'assistant', text: 'Bucket 3 is done.', toolCalls: [], subagents: [done('3'), agent('8'), agent('5'), agent('2')] },
     ]);
     const roster = inlineRoster(state, 'a2');
-    expect(roster?.textContent).toContain('7 working');
-    expect(roster?.textContent).toContain('1 done');
+    expect(roster?.textContent).toContain('7 Running');
+    expect(roster?.textContent).toContain('1 Done');
     expect(within(frame('a1')).queryByTestId('message-subagents')).toBeNull();
   });
 

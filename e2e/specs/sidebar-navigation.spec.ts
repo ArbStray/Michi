@@ -108,3 +108,85 @@ test('Artifacts opens from the dashboard, closes, and reopens', async ({ page },
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
 });
+
+test('a workspace header folds without leaving the conversation on screen', async ({ page }) => {
+  await installMockApi(page);
+  await page.addInitScript(() => {
+    const now = Date.now();
+    const ids = ['a', 'b'];
+    const nodes = Object.fromEntries(ids.map(id => [`root-${id}`, {
+      nodeId: `root-${id}`, kind: 'chat', chatId: null, projectId: `ws-${id}`,
+      title: `Thread ${id}`, status: 'idle', followUps: [],
+      messages: [{ id: `m-${id}`, role: 'user', text: `content ${id}`, toolCalls: [], createdAt: now }],
+    }]));
+    localStorage.setItem('michi:migrated', '1');
+    localStorage.setItem('michi:v1:state', JSON.stringify({
+      version: 6, activeProjectId: 'ws-a', nodes,
+      projects: ids.map(id => ({
+        id: `ws-${id}`, name: `Workspace ${id}`, chatIds: [`root-${id}`], edges: [],
+        trees: [{ id: `tree-${id}`, rootNodeId: `root-${id}`, name: `Thread ${id}`, createdAt: now, lastActiveAt: now }],
+        activeTreeId: `tree-${id}`, artifacts: [], createdAt: now,
+      })),
+    }));
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({
+      sidebarView: 'structure', sidebarCollapsed: false, onboardingCompletedAt: 1,
+      sidebarExpanded: { workspaces: { 'ws-a': true, 'ws-b': false }, threads: {}, branches: {} },
+    }));
+    // Workspace b was last left with its thread open: the old switch showed it.
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'ws-a::tree-a': ['root-a'], 'ws-b::tree-b': ['root-b'] }));
+  });
+  await page.goto('/');
+  const sidebar = page.getByTestId('workspace-row-ws-a').locator('..');
+  await page.getByTestId('workspace-row-ws-a').getByText('Thread a', { exact: true }).click();
+  await expect(page.getByText('content a', { exact: true })).toBeVisible();
+
+  const header = page.getByTestId('workspace-row-ws-b').getByRole('button', { name: 'Workspace b', exact: true });
+  await header.click();
+  await expect(header).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar.getByText('Thread b', { exact: true })).toBeVisible();
+  await expect(page.getByText('content a', { exact: true })).toBeVisible();
+  await expect(page.getByText('content b', { exact: true })).toHaveCount(0);
+
+  await header.press('Enter');
+  await expect(header).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('content a', { exact: true })).toBeVisible();
+});
+
+test('Recent releases the history revealed for an old chat when focus returns', async ({ page }) => {
+  await installMockApi(page);
+  await page.addInitScript(() => {
+    const now = Date.now();
+    const ids = Array.from({ length: 2001 }, (_, index) => `recent-${index}`);
+    localStorage.setItem('michi:migrated', '1');
+    localStorage.setItem('michi:v1:state', JSON.stringify({
+      version: 6, activeProjectId: 'recent-ws',
+      nodes: Object.fromEntries(ids.map((nodeId, index) => [nodeId, {
+        nodeId, kind: 'chat', chatId: null, projectId: 'recent-ws',
+        title: index === 2000 ? 'Oldest conversation' : `Recent conversation ${index}`,
+        status: 'idle', followUps: [], messages: [],
+      }])),
+      projects: [{
+        id: 'recent-ws', name: 'Recent workspace', chatIds: [ids[2000], ...ids.slice(0, 2000)], edges: [],
+        trees: ids.map((rootNodeId, index) => ({
+          id: `recent-tree-${index}`, rootNodeId, createdAt: now - index * 1000, lastActiveAt: now - index * 1000,
+        })),
+        activeTreeId: 'recent-tree-0', artifacts: [], createdAt: now,
+      }],
+    }));
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({
+      sidebarView: 'activity', sidebarCollapsed: false, onboardingCompletedAt: 1,
+    }));
+  });
+  await page.goto('/');
+  const sidebar = page.locator('.terminal-sidebar');
+  await sidebar.getByText('Recent conversation 0', { exact: true }).click();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByPlaceholder('Search chats, commands, messages…').fill('Oldest conversation');
+  await page.getByRole('list', { name: 'Chats', exact: true }).getByText('Oldest conversation', { exact: true }).click();
+  const oldRow = sidebar.locator('[data-sidebar-row="recent-2000"]');
+  await expect(oldRow).toBeInViewport();
+  await sidebar.getByText('Recent conversation 0', { exact: true }).click();
+  await expect(sidebar.locator('[data-sidebar-row="recent-0"]')).toBeInViewport();
+  await expect(sidebar.locator('[data-sidebar-row="recent-2000"]')).toHaveCount(0);
+  expect(await sidebar.locator('[data-sidebar-row]').count(), 'the old focus must not permanently enlarge the preview').toBeLessThan(100);
+});

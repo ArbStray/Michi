@@ -274,7 +274,7 @@
           "sandbox": {
             "availability": "michi_simulated",
             "confidence": "projected",
-            "notes": "cwd path sandbox only"
+            "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
           },
           "subagents": {
             "availability": "invisible",
@@ -315,8 +315,9 @@
             "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
           },
           "retry": {
-            "availability": "invisible",
-            "confidence": "unverifiable"
+            "availability": "native",
+            "confidence": "native",
+            "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
           },
           "sessionFork": {
             "availability": "native",
@@ -690,7 +691,7 @@
           "sandbox": {
             "availability": "michi_simulated",
             "confidence": "projected",
-            "notes": "cwd path sandbox only"
+            "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
           },
           "subagents": {
             "availability": "invisible",
@@ -731,8 +732,9 @@
             "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
           },
           "retry": {
-            "availability": "invisible",
-            "confidence": "unverifiable"
+            "availability": "native",
+            "confidence": "native",
+            "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
           },
           "sessionFork": {
             "availability": "native",
@@ -922,7 +924,7 @@
       "sandbox": {
         "availability": "michi_simulated",
         "confidence": "projected",
-        "notes": "cwd path sandbox only"
+        "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
       },
       "subagents": {
         "availability": "invisible",
@@ -1107,7 +1109,7 @@
           "sandbox": {
             "availability": "michi_simulated",
             "confidence": "projected",
-            "notes": "cwd path sandbox only"
+            "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
           },
           "subagents": {
             "availability": "invisible",
@@ -1148,8 +1150,9 @@
             "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
           },
           "retry": {
-            "availability": "invisible",
-            "confidence": "unverifiable"
+            "availability": "native",
+            "confidence": "native",
+            "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
           },
           "sessionFork": {
             "availability": "native",
@@ -1320,8 +1323,9 @@
         "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
       },
       "retry": {
-        "availability": "invisible",
-        "confidence": "unverifiable"
+        "availability": "native",
+        "confidence": "native",
+        "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
       },
       "sessionFork": {
         "availability": "native",
@@ -1527,7 +1531,7 @@
           "sandbox": {
             "availability": "michi_simulated",
             "confidence": "projected",
-            "notes": "cwd path sandbox only"
+            "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
           },
           "subagents": {
             "availability": "invisible",
@@ -1568,8 +1572,9 @@
             "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
           },
           "retry": {
-            "availability": "invisible",
-            "confidence": "unverifiable"
+            "availability": "native",
+            "confidence": "native",
+            "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
           },
           "sessionFork": {
             "availability": "native",
@@ -1945,7 +1950,7 @@
           "sandbox": {
             "availability": "michi_simulated",
             "confidence": "projected",
-            "notes": "cwd path sandbox only"
+            "notes": "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."
           },
           "subagents": {
             "availability": "invisible",
@@ -1986,8 +1991,9 @@
             "notes": "/compact through SDK input; compact_boundary reports the context before and after. Auto-compaction is reported too"
           },
           "retry": {
-            "availability": "invisible",
-            "confidence": "unverifiable"
+            "availability": "native",
+            "confidence": "native",
+            "notes": "Automatic API retries appear as activity from api_retry until model output resumes or the turn ends"
           },
           "sessionFork": {
             "availability": "native",

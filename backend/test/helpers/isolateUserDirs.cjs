@@ -18,6 +18,9 @@ const os = require('node:os');
 const path = require('node:path');
 // Behind Codex's network proxy (an Agent Run on Linux), a test's requests to its own loopback servers go direct.
 require('../../../scripts/loopbackNoProxy.cjs');
+// Stops the run with the fix when this checkout's dependencies are another checkout's (a worktree without
+// scripts/worktree-setup.mjs), or when shared/dist, which these tests load, is older than shared/src.
+require('../../../scripts/testGuards.cjs').guardTests({ sharedBuild: true });
 
 const DIRS = [['MICHI_DATA_DIR', 'data'], ['MICHI_CONFIG_DIR', 'config'], ['MICHI_LOG_DIR', 'logs']];
 // Deployment settings a developer shell may export for a running backend; tests that need them set them in code.

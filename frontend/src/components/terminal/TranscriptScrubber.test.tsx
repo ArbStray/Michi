@@ -100,6 +100,8 @@ describe('TranscriptScrubber', () => {
     pointer('pointerup');
     expect(bubble.hasAttribute('data-shown')).toBe(false);
     act(() => { vi.advanceTimersByTime(1000); });
+    expect(target?.getAttribute('data-scrub-target')).toBe('decaying');
+    act(() => { vi.advanceTimersByTime(600); });
     expect(scroller.querySelector('[data-scrub-target]')).toBeNull();
   });
 

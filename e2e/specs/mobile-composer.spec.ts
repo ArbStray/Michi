@@ -94,9 +94,12 @@ test('opening keeps + and send where they were and rests again after a send', as
     expect(open.attach.bottom).toBeCloseTo(rest.attach.bottom, 0);
     expect(open.attach.width).toBe(rest.attach.width);
     expect(open.attach.height).toBe(rest.attach.height);
-    // Send (hidden at rest with nothing to send) sits level with + at the right edge.
+    // Send stays visible at rest and sits level with +, as far
+    // from the right edge as from the bottom; + lines its glyph up with the
+    // text instead (composer-alignment.spec.ts).
+    expect(rest.send.width).toBe(open.send.width);
     expect(open.send.bottom).toBeCloseTo(open.attach.bottom, 0);
-    expect(open.send.right).toBeCloseTo(open.attach.left, 0);
+    expect(open.send.right).toBeCloseTo(open.send.bottom, 0);
     expect(open.send.height).toBe(open.attach.height);
     // The first line starts at the same depth below the top edge.
     expect(open.field.top).toBeCloseTo(rest.field.top, 0);
@@ -122,8 +125,13 @@ test('opening keeps + and send where they were and rests again after a send', as
     await expect(ring).toBeVisible();
     const ringBox = (await ring.boundingBox())!;
     const sendBox = (await page.getByRole('button', { name: 'Send (Enter)', exact: true }).boundingBox())!;
-    expect(sendBox.x - (ringBox.x + ringBox.width)).toBeLessThanOrEqual(6);
+    const micBox = (await page.locator(`${COMPOSER} .composer-dictate`).boundingBox())!;
+    // Dictation sits between the ring and the plate; the drawn rhythm between
+    // them is composer-alignment.spec.ts's.
+    expect(micBox.x).toBeGreaterThan(ringBox.x + ringBox.width - 3);
+    expect(sendBox.x).toBeGreaterThan(micBox.x + micBox.width);
     expect(Math.abs((ringBox.y + ringBox.height / 2) - (sendBox.y + sendBox.height / 2))).toBeLessThan(1);
+    expect(Math.abs((micBox.y + micBox.height / 2) - (sendBox.y + sendBox.height / 2))).toBeLessThan(1);
   } finally { await context.close(); }
 });
 

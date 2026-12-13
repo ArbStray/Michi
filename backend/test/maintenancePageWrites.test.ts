@@ -109,6 +109,7 @@ test('maintenance page set uses frozen block IDs and receipt retries return the 
   ];
   const input = frozenInput(args, ops, ['stable-block-id']);
   const first = applyMaintenancePageSet(input);
+  assert.ok('applied' in first);
   assert.equal(first.applied.length, 2);
   assert.equal(first.applied.some((change) => change.target.kind === 'block' && change.target.blockId === 'stable-block-id'), true);
   assert.equal(getPage(args.page.id, 'alice').blocks.some((block) => block.id === 'stable-block-id'), true);
@@ -122,7 +123,9 @@ test('maintenance page set uses frozen block IDs and receipt retries return the 
   const currentTarget = getPage(args.page.id, 'alice').blocks.find((block) => block.id === target.id);
   assert.ok(currentTarget && currentTarget.type === 'markdown');
   assert.equal(currentTarget.text, 'later human edit');
-  assert.deepEqual(getMaintenanceReceipt(input.operationKey)?.result, first);
+  const receipt = getMaintenanceReceipt(input.operationKey);
+  assert.ok(receipt && 'result' in receipt);
+  assert.deepEqual(receipt.result, first);
 });
 
 test('maintenance page set rejects once another scheduler holds the lease', () => {
@@ -140,7 +143,9 @@ test('a maintenance change belongs to the conversation it read, also in rows wri
   const args = setup();
   const block = args.page.blocks[0]!;
   const input = frozenInput(args, [{ op: 'update', id: block.id, expectRev: block.rev, block: { type: 'markdown', text: 'Release is ready' } }], []);
-  const [change] = applyMaintenancePageSet(input).applied;
+  const result = applyMaintenancePageSet(input);
+  assert.ok('applied' in result);
+  const [change] = result.applied;
   assert.ok(change && change.source.kind === 'maintenance');
   assert.deepEqual(change.source.evidence, [{ nodeId: 'source-node', turnId: 'turn-source', assistantId: 'a-source' }]);
   assert.equal(change.source.nodeId, 'maintenance-node', 'the run that wrote it stays on the record');

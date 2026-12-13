@@ -121,12 +121,12 @@ describe('ManageComposer insert', () => {
     expect(caretAtEnd()).toBe(true);
   });
 
-  it('spaces the toolbar\'s @ from the word before it, Chinese text included', async () => {
+  it('types the toolbar\'s @ straight after Chinese text, where the picker opens without a space', async () => {
     await mount();
     type('帮我看看');
     act(() => { editorOf().commands.focus('end'); });
     fireEvent.click(screen.getByRole('button', { name: 'Mention a chat or artifact' }));
-    expect(draft().value).toBe('帮我看看 @');
+    expect(draft().value).toBe('帮我看看@');
   });
 
   it('works the same in a digest follow-up composer', async () => {

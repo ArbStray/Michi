@@ -96,7 +96,7 @@ test('real Crew Gateway: subagent roster, credits, confirmed cancel and compacti
         agentConfig: { getAgentConfig: config.getAgentConfig, resolveModel: config.resolveModel, resolveReasoning: config.resolveReasoning } });
     const factory = RUNTIME_FACTORIES.find((entry) => entry.id === 'crew');
     assert.ok(factory);
-    const runtime = factory.create({ bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    const runtime = factory.create({ bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
         mcpPort: 0, defaultCwd: directory, host: michiTestHost() }) as AcpAgentRuntime;
     assert.deepEqual(await runtime.checkAvailability?.(), { available: true });
     const gateway = new CrewGatewayClient({ ...parseCrewAcpConfig([], process.env).gateway, requestTimeoutMs: 10_000 });

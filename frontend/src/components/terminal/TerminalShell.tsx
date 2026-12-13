@@ -1,3 +1,4 @@
+import { markPaneEntrance } from './paneMotion';
 import TerminalSettingsArea, { prefetchSettings } from './rail/SettingsMain';
 import { deferredComponent } from '../deferredComponent';
 import { useShellNavigation, type ShellLocation } from './useShellNavigation';
@@ -7,7 +8,6 @@ import { useScheduledRunOpening } from './scheduled/useScheduledRunOpening';
 import React, { useEffect, useState } from 'react';
 import { useChatActions, useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { useDeletedNodeIds } from '../../state/nodeStatusHooks';
-import { paneScopeKey } from '../../state/paneState';
 import { useTerminalColors } from './useTerminalColors';
 import { AnimatePresence, animate, useMotionValue } from 'motion/react';
 import { useSwipeTrack, type SwipeTrack } from '../../hooks/useEdgeSwipe';
@@ -31,6 +31,7 @@ import TerminalDashboard from './pages/Dashboard';
 import TerminalHome from './pages/Home';
 import { useHomePreload } from './home/useHomePreload';
 import NewWorkspaceDialog from '../NewWorkspaceDialog';
+import { useDictationShortcut } from '../../hooks/useDictationShortcut';
 import { usePrefs, useDigestEnabled } from '../../state/prefs';
 import { DrawerShell } from '../ui/DrawerShell';
 import { ModalShell } from '../ui/ModalShell';
@@ -43,7 +44,6 @@ import { setManageWorkspaceId, useManageWorkspaceId } from '../../state/manageRo
 import { isLocalProject, projectConnectionId } from '../../config/backendConnections';
 import { useUnifiedPages } from '../../state/unifiedPages';
 import type { ChatNodeState } from '../../state/chatTypes';
-import { PanePresentationProvider } from './PanePresentation';
 import { PaneViewStateProvider } from './PaneViewState';
 import { setDashboardUncovered, setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { onOpenBackgroundWork, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
@@ -60,6 +60,8 @@ import { MemoryNotifications } from './settings/memory/MemoryNotifications';
 import { CompanionPanelHost } from './companion/CompanionPanel';
 import { CompanionNotifications } from './companion/CompanionNotifications';
 import { BrowserTabStatus } from './BrowserTabStatus';
+import { openTerminal } from './openTerminal';
+import { getElectron, replayShellChord } from '../../lib/electronBridge';
 import { closeCompanionPanel, openCompanionPanel, registerCompanionOpenSource, takeCompanionReturnFocus, toggleCompanionPanel } from '../../state/companion/companionPanel';
 import { companionIsOff } from '../../state/companion/companionStore';
 import { AreaRail, AreaTabs } from './rail/AreaRail';
@@ -77,10 +79,14 @@ import { SourcePopoverHost } from './source';
 import { dismissSourceBack, openExactSourcePopover, openSourcePopover, registerSourceNavigator, requestComposerFocus, type SourceOrigin, type SourcePage } from '../../state/sourceNav/sourceNav';
 import { onChatDraftRequest, onMichiSendRequest } from '../../state/chatDraftRequests';
 import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
+import { useTimeSpentTracking } from '../../state/timeSpent/useTimeSpentTracking';
 import { OPEN_WORKSPACE_HOME_EVENT, isWorkspaceHomeTarget, type WorkspaceHomeTarget } from '../../state/pages/workspaceHomeNav';
 import { OPEN_ALL_TASKS_EVENT } from '../../state/pages/allTasksNav';
 import { isImeComposing } from '../../lib/ime';
-import { LoadingNote } from '../ui/Loading';
+import { LoadingNote, useElapsed } from '../ui/Loading';
+import { SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
+import { ErrorDetails } from '../ui/ErrorDetails';
+import { Button } from '../ui/controls';
 
 function readSavedSpaceRoute(): NativePageRoute {
   try {
@@ -312,15 +318,17 @@ export default function TerminalShell() {
   const {
     activeProject, selection,
     treeSelection,
-    projects, hydrated,
+    projects, hydrated, hydrationError, retryHydration,
   } = useChatProjects();
+  // A failed first read can be a backend still starting: say it can't be reached only once loading is slow.
+  const startupSlow = useElapsed(hydrated ? null : SKELETON_STILL_LOADING_MS);
   const unifiedPages = useUnifiedPages(activeProject ? projectConnectionId(activeProject) : null);
   const unifiedPagesRef = React.useRef(unifiedPages);
   unifiedPagesRef.current = unifiedPages;
   useEffect(() => { if (hydrated) return prefetchSettings(); }, [hydrated]);
   // Home's greeting and cards are ready before its first visit (Home reads its own while open).
   useHomePreload(hydrated && page !== 'home');
-  const { openPanes, tabPanes, pagePane, focusedPane, zoomedPane, paneItems } = useChatPanes();
+  const { openPanes, tabPanes, focusedPane, zoomedPane, paneItems } = useChatPanes();
   // A phone shows one pane at a time: nothing to zoom. It also lays the
   // <name> panel over the page (narrowMode below is the same predicate).
   const phoneLayout = usePhoneLayout();
@@ -356,6 +364,7 @@ export default function TerminalShell() {
     selectProject,
     revealBackendNode,
     dispatch: chatDispatch,
+    openTerminalPane,
   } = useChatActions();
   const location = React.useMemo<ShellLocation>(() => ({
     page, spaceRoute, spacesHome, scheduledRoute,
@@ -392,6 +401,11 @@ export default function TerminalShell() {
   // Source links jump from Spaces to a conversation; the shell knows what Spaces
   // shows (for "Back to <page>") and how to return to it.
   const spaceTopbar = useSpaceTopbar();
+  // Profile › time: what is in front of the user.
+  const timePage = React.useMemo(() => (page === 'space' && spaceRoute.type === 'space'
+    ? { backendConnectionId: spaceRoute.backendConnectionId, workspaceId: spaceRoute.workspaceId, pageId: spaceRoute.pageId, title: spaceTopbar?.title ?? '' }
+    : null), [page, spaceRoute, spaceTopbar?.title]);
+  useTimeSpentTracking({ hydrated, dashboardInFront: nativeSurfacesVisible, activeProject: activeProject ?? null, focusedPane, paneItems, page: timePage });
   const sourceOriginRef = React.useRef<SourceOrigin | null>(null);
   sourceOriginRef.current = page === 'space' && spaceRoute.type === 'space'
     ? { kind: 'page', backendConnectionId: spaceRoute.backendConnectionId, workspaceId: spaceRoute.workspaceId, pageId: spaceRoute.pageId, title: spaceTopbar?.title ?? 'page' }
@@ -484,6 +498,7 @@ export default function TerminalShell() {
   }), []);
   useScheduledRunOpening({ hydrated, onNav: handleNav });
   const { prefs, setPref } = usePrefs();
+  useDictationShortcut(prefs.dictationShortcut);
   const drawerMotion = prefs.reduceMotion ? 'instant' as const : 'standard' as const;
 
   const focusedLastMessageId = useStructuralSelector(
@@ -532,6 +547,43 @@ export default function TerminalShell() {
   // ⌘Z undoes the user's newest action (state/undoStack.ts); a text field keeps it for its own newer typing.
   useUndoShortcut(hydrated && !settingsOpen && !remoteAuthenticationOpen && !remoteRecoveryOpen);
 
+  // ⌘, ⌘K and ⌘J work from any focus: listened for in the capture phase, so
+  // a field or widget that keeps its keys from the page (stopPropagation) can't
+  // swallow them. Keys pressed in an iframe never reach this document; the
+  // desktop app passes these chords on from there (electron/paneShortcuts.ts).
+  useEffect(() => {
+    const onChord = (e: KeyboardEvent) => {
+      if (remoteAuthenticationOpen || remoteRecoveryOpen) return;
+      // ⌘ or Ctrl, not both, as for the chords a Browser pane passes on
+      // (electron/paneShortcuts.ts); ⌃⌘ chords such as ⌃⌘F stay the system's.
+      if (e.metaKey === e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      // Settings is an overlay: toggling it never navigates the page below it.
+      if (!e.shiftKey && key === ',') {
+        e.preventDefault();
+        setSettingsOpen(open => !open);
+        return;
+      }
+      if (settingsOpen || !hydrated) return;
+      // A second ⌘K dismisses the open palette (whose own search input has focus).
+      if (!e.shiftKey && key === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      // ⌘J opens or closes the <name> panel on Chat (Today while something
+      // waiting there is unseen), ⇧⌘J on Today (DESIGN-v2 §1.2), in every
+      // area. While the agent is off (Q29) it does nothing.
+      if (key === 'j') {
+        e.preventDefault();
+        if (!companionIsOff()) toggleCompanionPanel(e.shiftKey ? 'today' : 'chat');
+      }
+    };
+    window.addEventListener('keydown', onChord, true);
+    return () => window.removeEventListener('keydown', onChord, true);
+  }, [hydrated, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen]);
+  useEffect(() => getElectron()?.onShellShortcut?.(replayShellChord), []);
+
   // Keyboard shortcuts. Input-focus gated (except Ctrl+Tab for browser-style cycling).
   useEffect(() => {
     const isEditable = (el: EventTarget | null): boolean => {
@@ -543,15 +595,7 @@ export default function TerminalShell() {
       if (remoteAuthenticationOpen) return;
       // The recovery drawer owns keyboard interaction, including Escape.
       if (remoteRecoveryOpen) return;
-      // ⌘ or Ctrl, not both, as for the chords a Browser pane passes on
-      // (electron/paneShortcuts.ts); ⌃⌘ chords such as ⌃⌘F stay the system's.
       const meta = e.metaKey !== e.ctrlKey;
-      // Settings is an overlay: toggling it never navigates the page below it.
-      if (meta && !e.shiftKey && !e.altKey && e.key === ',') {
-        e.preventDefault();
-        setSettingsOpen(open => !open);
-        return;
-      }
       if (settingsOpen) return;
       // Shell preferences are safe before hydration; workspace commands are not.
       if (!hydrated) {
@@ -583,23 +627,6 @@ export default function TerminalShell() {
       if (meta && e.shiftKey && (e.key === 'a' || e.key === 'A')) {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent('michi:toggle-artifacts'));
-        return;
-      }
-      // ⌘K toggles the palette. Works inside inputs so a second ⌘K dismisses
-      // the open palette (whose own search input has focus).
-      if (meta && !e.shiftKey && (e.key === 'k' || e.key === 'K')) {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      // ⌘J opens, focuses or closes the <name> panel on Chat (Today while
-      // something waiting there is unseen), ⇧⌘J on Today
-      // (DESIGN-v2 §1.2): in every area, Pages included, and inside inputs
-      // too, like ⌘K. The panel decides which of the three it is. While the
-      // agent is off (Q29) it does nothing.
-      if (meta && !e.altKey && (e.key === 'j' || e.key === 'J')) {
-        e.preventDefault();
-        if (!companionIsOff()) toggleCompanionPanel(e.shiftKey ? 'today' : 'chat');
         return;
       }
       // ⌘F → dispatch per-pane find for the focused pane (works inside inputs).
@@ -670,7 +697,7 @@ export default function TerminalShell() {
         return;
       }
       const typing = isEditable(document.activeElement);
-      // ⌘T / ⌘⌥T also run before the isEditable gate, like ⌘W: TPane
+      // ⌘T / ⇧⌘T also run before the isEditable gate, like ⌘W: TPane
       // refocuses its composer when a reply finishes, which is exactly when
       // users reach for them. While typing on macOS only ⌘ counts, because
       // Ctrl+T is the system "transpose characters" binding in text fields.
@@ -681,8 +708,8 @@ export default function TerminalShell() {
         setPage('home');
         return;
       }
-      // ⌘⌥T new blank branch (legacy ⌘T)
-      if (tMod && e.altKey && !e.shiftKey && (e.key === 't' || e.key === 'T' || e.key === '†')) {
+      // ⇧⌘T new blank branch
+      if (tMod && e.shiftKey && !e.altKey && (e.key === 't' || e.key === 'T')) {
         // Never a branch of the assistant: it would land in its hidden workspace.
         const assistantPane = !!focusedPane && projects.some((p) => isSystemWorkspace(p) && p.chatIds.includes(focusedPane));
         if (focusedPane && !assistantPane) {
@@ -694,6 +721,14 @@ export default function TerminalShell() {
             .then(() => setPage('dashboard'))
             .catch(() => {});
         }
+        return;
+      }
+      // ⌃` the workspace's Terminal, from a text field too: Ctrl on every
+      // platform, the key VS Code and Zed use. In a terminal the key is the shell's.
+      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'Backquote') {
+        if (document.activeElement?.closest('.xterm')) return;
+        e.preventDefault();
+        openTerminal(openTerminalPane);
         return;
       }
       if (typing) return;
@@ -798,7 +833,7 @@ export default function TerminalShell() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hydrated, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, focusPane, closePane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, setPref, handleNav, digestEnabled, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects]);
+  }, [hydrated, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, focusPane, closePane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, setPref, handleNav, digestEnabled, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects, openTerminalPane]);
 
   useEffect(() => {
     const onEvt = () => { if (hydrated) setNewWsOpen(true); };
@@ -1060,7 +1095,6 @@ export default function TerminalShell() {
   return (
     <>
     <PaneViewStateProvider items={paneItems}>
-    <PanePresentationProvider ids={openPanes} items={paneItems} focusedPane={focusedPane} scope={paneScopeKey(activeProject, pagePane)} enabled={hydrated && page === 'dashboard'}>
     <div
       ref={shellRef}
       className="terminal-shell"
@@ -1135,6 +1169,7 @@ export default function TerminalShell() {
             activePage={page}
             onNav={narrowMode ? handleNavWithClose : handleNav}
             onOpenPalette={openPaletteFromDrawer}
+            onNewThread={newThread}
             narrowMode={narrowMode}
             narrowOverlayOpen={narrowOverlayOpen}
             onCloseOverlay={() => setNarrowOverlayOpen(false)}
@@ -1156,11 +1191,17 @@ export default function TerminalShell() {
         <div ref={contentColRef} className="terminal-content-col" inert={pageUnderPanel || pageUnderDrawer || undefined} style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, pointerEvents: pageUnderDrawer ? 'none' : undefined }}>
           {/* Keep the data barrier, not a root-level rendering barrier. */}
           {!hydrated ? (
-            <div role="status" aria-label="Loading workspaces" style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--term-muted)', fontSize: 'var(--fs-md)' }}>
-              <span>Loading workspaces…</span>
+            <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 24 }}>
+              {hydrationError && startupSlow ? (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, maxWidth: '100%', minWidth: 0 }}>
+                  <span role="alert" style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-3xl)', fontWeight: 600 }}>Can’t reach Michi</span>
+                  <Button onClick={retryHydration}>Retry</Button>
+                  <ErrorDetails text={hydrationError} />
+                </div>
+              ) : <LoadingNote label="Loading workspaces…" onRetry={retryHydration} />}
             </div>
           ) : <>
-          {page === 'home' && <TerminalHome onSubmitted={() => setPage('dashboard')} />}
+          {page === 'home' && <TerminalHome onSubmitted={(nodeId) => { if (nodeId) markPaneEntrance(nodeId); setPage('dashboard'); }} />}
           {/* Pages has no window of its own: this tells the panel what Pages shows. */}
           <SpacesMetaChat active={area === 'spaces'} view={spacesChatView}>
             {area === 'spaces' && (spacesSettingsOpen ? <SpacesSettings onBack={() => { setSpacesSettingsOpen(false); setPage(spacesSettingsReturnPage.current); }} /> : <>
@@ -1263,7 +1304,6 @@ export default function TerminalShell() {
         </React.Suspense>
       )}
     </div>
-    </PanePresentationProvider>
     </PaneViewStateProvider>
     </>
   );
@@ -1281,6 +1321,6 @@ function ShellAreaTabs({ area, onSelect, settingsOpen }: { area: ShellArea; onSe
   return <AreaTabs area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} />;
 }
 
-function SpacesAreaSidebar(props: Omit<React.ComponentProps<typeof SpacesSidebar>, 'waitingCount'> & { current: SpacesSidebarCurrent }) {
+function SpacesAreaSidebar(props: React.ComponentProps<typeof SpacesSidebar> & { current: SpacesSidebarCurrent }) {
   return <SpacesSidebar {...props} />;
 }

@@ -1,51 +1,12 @@
 import type { ToolCallState } from '../../../state/chatTypes';
 import type { BucketKey, PhraseKind } from './toolKind';
 import { KINDS, toolKind } from './toolKind';
-import { subagentHeading, subagentStatusLabel, subagentToolInfo } from './subagentTools';
-import { failedToolCount, isRunningStatus } from './toolStatus';
+import { failedToolCount } from './toolStatus';
 import { toolDisplayTitle } from './toolTitle';
 
 function pluralize(noun: string, count: number): string {
   if (count === 1) return noun;
   return `${noun}s`;
-}
-
-/**
- * Base summary without the failed-count suffix, so renderers can color the
- * failure fragment independently (color marks state, never whole rows).
- */
-export function summarizeToolsBase(tools: ToolCallState[]): string {
-  if (tools.length === 0) return '';
-
-  const subagentInfos = tools.map(subagentToolInfo);
-  if (tools.length === 1 && subagentInfos[0]) {
-    return `${subagentHeading(subagentInfos[0])} · ${subagentStatusLabel(tools[0].status)}`;
-  }
-  if (tools.length > 1 && subagentInfos.every(Boolean)) {
-    const running = tools.filter((t) => isRunningStatus(t.status)).length;
-    const failed = failedToolCount(tools);
-    if (running > 0) return `${tools.length} SubAgents · ${running} working`;
-    if (failed > 0) return `${tools.length} SubAgents`;
-    return `${tools.length} SubAgents · completed`;
-  }
-
-  if (tools.length === 1) {
-    return toolDisplayTitle(tools[0]) || KINDS[toolKind(tools[0])].verb;
-  }
-
-  const counts = new Map<PhraseKind, number>();
-  for (const tool of tools) {
-    const key = toolKind(tool);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-
-  // "read 3 files"; "read 2 files, ran 1 command"
-  const phrases: string[] = [];
-  for (const [key, count] of counts.entries()) {
-    const def = KINDS[key];
-    phrases.push(`${def.verb} ${count} ${pluralize(def.noun, count)}`);
-  }
-  return phrases.join(', ');
 }
 
 /** Phrase order for the agent block header: changes first, then commands

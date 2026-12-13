@@ -60,7 +60,7 @@ test('user writes compare the database revision and record typed row history in 
   assert.equal(result.applied.length, 1);
   assert.equal(result.applied[0]?.target.kind, 'row');
   assert.equal(result.applied[0]?.before?.kind, 'row');
-  assert.equal(result.applied[0]?.forward.kind, 'row');
+  assert.equal(result.applied[0]?.forward?.kind, 'row');
   assert.equal(getDatabase(db.id, 'alice').rows[0]?.edited.task, 20);
   assert.equal((getDb().prepare("SELECT view_version FROM pages WHERE id='page'").get() as { view_version: number }).view_version, 2);
   assert.throws(() => applyUserDatabaseEdits({ databaseId: db.id, ownerUserId: 'alice', revision: 1,
@@ -92,7 +92,7 @@ test('agent row IDs are server assigned, stale and duplicate row writes return p
     ], now: 40 });
   assert.equal(result.applied.length, 1);
   assert.equal(result.rejected.length, 2);
-  assert.equal(result.rejected[0]?.reason, 'stale');
+  assert.deepEqual(result.rejected[0], { index: 1, reason: 'stale', message: 'CONFLICT: Row r1 expected revision 2, current revision 1. Fix: read_database and retry with the current row revision.' });
   assert.equal(result.rejected[1]?.reason, 'invalid');
   assert.ok(getDatabase(db.id, 'alice').rows.some((row) => row.id !== 'r1' && row.id !== 'client-picked'));
 });
@@ -147,7 +147,7 @@ test('deleting a row with human-owned content creates a delete proposal', () => 
   assert.equal(result.proposed.length, 1);
   assert.equal(result.applied.length, 0);
   assert.equal(getDatabase(db.id, 'alice').rows.length, 1);
-  assert.equal(result.proposed[0]?.forward.op, 'delete');
+  assert.equal(result.proposed[0]?.forward?.op, 'delete');
 });
 
 test('proposal-only agent writes keep content revision and invalidate the referencing view once', () => {

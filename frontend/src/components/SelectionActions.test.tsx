@@ -71,7 +71,7 @@ describe('SelectionActions', () => {
     });
   }
 
-  it('shows the captured passage only while composing', () => {
+  it('lets the lit passage stand for the quote while composing', () => {
     const onComment = vi.fn();
     render(<ContextHarness onQuote={vi.fn()} onBranch={vi.fn()} onComment={onComment}
       captureSelectionContext={() => ({ source: 'original.md' })}
@@ -80,15 +80,33 @@ describe('SelectionActions', () => {
     selectContextSource();
     expect(screen.queryByLabelText('Selected passage')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
-    expect(screen.getByLabelText('Selected passage').textContent).toContain('immutable source text');
-    expect(screen.getByLabelText('Selected passage').textContent).toContain('original.md');
-    const textarea = screen.getByRole('textbox');
+    expect(document.querySelector('.sel-actions-term-highlight-layer[data-tone="comment"]')).toBeTruthy();
+    expect(screen.queryByLabelText('Selected passage')).toBeNull();
+    const textarea = screen.getByRole('textbox', { name: 'Comment' });
     fireEvent.change(textarea, { target: { value: 'Comment on the original passage' } });
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: true });
     fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
     expect(onComment).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
     expect(onComment).toHaveBeenCalledWith('immutable source text', 'Comment on the original passage', expect.any(Range), { source: 'original.md' });
+  });
+
+  it('shows the passage and its source when nothing on the page is lit for it', () => {
+    const props = { onQuote: vi.fn(), onBranch: vi.fn(), onComment: vi.fn(),
+      captureSelectionContext: () => ({ source: 'original.md' }),
+      getSelectionSourceLabel: (context: unknown) => (context as { source: string }).source,
+      selectionDraftKey: 'unlit/file' };
+    const first = render(<ContextHarness {...props} />);
+    selectContextSource();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'kept' } });
+    first.unmount();
+    // Restored without its range: nothing to light, so the composer quotes it.
+    render(<ContextHarness {...props} />);
+    expect(document.querySelector('.sel-actions-term-highlight-layer')).toBeNull();
+    expect(screen.getByLabelText('Selected passage').textContent).toContain('immutable source text');
+    expect(screen.getByLabelText('Selected passage').textContent).toContain('original.md');
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
   });
 
   it('words Branch as asking in a new chat where the conversation cannot branch', () => {
@@ -98,8 +116,10 @@ describe('SelectionActions', () => {
     expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ask in new chat' }));
     expect(screen.queryByText('Branch from selection')).toBeNull();
-    expect(screen.getByText('Ask in new chat')).toBeTruthy();
-    const textarea = screen.getByRole('textbox');
+    // A pointer pick cross-fades: the bar stays as an inert, aria-hidden ghost while it fades out.
+    const ghost = screen.getByText('Ask in new chat', { selector: 'button' }).closest('[aria-hidden="true"]');
+    expect(ghost?.hasAttribute('inert')).toBe(true);
+    const textarea = screen.getByRole('textbox', { name: 'Ask in new chat' });
     fireEvent.change(textarea, { target: { value: 'why this?' } });
     fireEvent.click(screen.getByRole('button', { name: /^Start chat/ }));
     expect(onBranch).toHaveBeenCalledWith('immutable source text', 'why this?', undefined, expect.any(Range));
@@ -235,7 +255,7 @@ describe('SelectionActions', () => {
     other.unmount();
     const restored = render(<ContextHarness {...props} selectionDraftKey="backend-A/file-one" />);
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('private draft A');
-    fireEvent.click(screen.getByRole('button', { name: /^Cancel/ }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
     restored.unmount();
     render(<ContextHarness {...props} selectionDraftKey="backend-A/file-one" />);
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -264,7 +284,7 @@ describe('SelectionActions', () => {
     render(<ContextHarness {...props} />);
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('kept');
     expect(popup().style.opacity).toBe('1');
-    fireEvent.click(screen.getByRole('button', { name: /^Cancel/ }));
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
   });
 
   it('keeps the morphing surface round with the current Corner radius', async () => {
@@ -276,7 +296,9 @@ describe('SelectionActions', () => {
       const popup = document.body.querySelector('.sel-actions-popup') as HTMLElement;
       expect(popup.style.borderRadius).toBe('6px');
       root.setProperty('--ui-radius', '10px');
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Comment' }), { pointerType: 'mouse' });
       fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+      expect(popup.querySelector(".sel-actions-term-content[inert][aria-hidden=true]")).toBeTruthy();
       // motion writes a changed style value on its next frame.
       vi.useRealTimers();
       await waitFor(() => expect(popup.style.borderRadius).toBe('10px'));
@@ -331,7 +353,7 @@ describe('SelectionActions', () => {
     fireEvent.mouseDown(commentButton);
     fireEvent.click(commentButton);
 
-    expect(screen.getByText('Comment')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toBeTruthy();
     // The composer reshapes the bar's own surface instead of mounting a new
     // one, which would replay the entrance.
     const composer = document.body.querySelector('.sel-actions-popup');
@@ -398,10 +420,11 @@ describe('SelectionActions', () => {
     act(() => { vi.advanceTimersByTime(80); });
 
     act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ';', metaKey: true }));
+      // As a real key press: through document (which records keyboard input) to window.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: ';', metaKey: true, bubbles: true }));
     });
 
-    expect(screen.getByText('Comment')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toBeTruthy();
   });
 
   it('fires onBranch when the footer Branch button is clicked in branch mode', async () => {
@@ -600,6 +623,45 @@ describe('SelectionActions', () => {
     lineRects = [rect(300, 200, 300, 18), rect(300, 222, 340, 18)];
     select(18);
     expect(bar.style.left).toBe('330px');
+  });
+
+  it('centres the bar on the selected paragraphs, not on a tool row the selection skips between them', () => {
+    // A tool row between two paragraphs is user-select: none, and its
+    // screen-reader sentence overflows its clipped box far to the right.
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: vi.fn(function (this: Range) {
+        const text = this.startContainer.textContent ?? '';
+        if (text.startsWith('Ran')) return [rect(320, 230, 600, 18)] as unknown as DOMRectList;
+        return [rect(300, text.startsWith('first') ? 200 : 260, 160, 18)] as unknown as DOMRectList;
+      }),
+    });
+    function Harness() {
+      const ref = React.useRef<HTMLDivElement>(null);
+      React.useEffect(() => {
+        if (ref.current) ref.current.getBoundingClientRect = () => rect(0, 0, 1000, 600);
+      }, []);
+      return (
+        <div ref={ref}>
+          <p>first paragraph</p>
+          <div><span style={{ userSelect: 'none' }}>Ran 16 commands, read 3 files</span></div>
+          <p>second paragraph</p>
+          <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+        </div>
+      );
+    }
+    render(<Harness />);
+    act(() => {
+      const range = document.createRange();
+      range.setStart(screen.getByText('first paragraph').firstChild!, 0);
+      range.setEnd(screen.getByText('second paragraph').firstChild!, 'second paragraph'.length);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      vi.advanceTimersByTime(80);
+    });
+    // Paragraphs span 300..460 → centre 380 → a 280px bar starts at 240.
+    expect((document.body.querySelector('.sel-actions-popup') as HTMLElement).style.left).toBe('240px');
   });
 
   describe('after a double click', () => {
@@ -929,7 +991,7 @@ describe('SelectionActions on a phone', () => {
       vi.advanceTimersByTime(80);
     });
   };
-  const bar = () => document.body.querySelector('.sel-actions-popup') as HTMLElement | null;
+  const bar = () => document.body.querySelector('.sel-actions-popup:not([inert])') as HTMLElement | null;
 
   it('docks the bar of a touch selection over the composer', async () => {
     render(<Harness />);
@@ -953,6 +1015,7 @@ describe('SelectionActions on a phone', () => {
       render(<Harness onBranch={onBranch} />);
       select('touch');
       fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+      expect(document.querySelector('.sel-actions-popup.is-dock[inert]')).toBeTruthy();
       expect(bar()!.classList.contains('is-sheet')).toBe(true);
       expect(bar()!.classList.contains('is-dock')).toBe(false);
       // The sheet swaps in place; its corners come from CSS.

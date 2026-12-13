@@ -1,6 +1,12 @@
 import type { AgentSessionState } from 'michi-shared';
 import type { SessionMode } from '../services/api';
 
+export function sessionSnapshotModes(state: AgentSessionState | undefined, paneRuntimeId?: string, catalogRuntimeId = paneRuntimeId): SessionMode[] | undefined {
+  if (paneRuntimeId !== undefined && state?.runtimeId !== paneRuntimeId) return undefined;
+  if (state?.runtimeId === 'kiro' && catalogRuntimeId === state.runtimeId && state.availableModes?.length === 0) return undefined;
+  return state?.availableModes;
+}
+
 /**
  * The agents a pane lists. `paneRuntimeId` is the runtime the chat runs on:
  * a session snapshot of another runtime says nothing about it, and the loaded
@@ -12,10 +18,6 @@ export function sessionModeCatalog(
   catalogRuntimeId?: string,
   paneRuntimeId?: string,
 ): SessionMode[] {
-  const own = state && (paneRuntimeId === undefined || state.runtimeId === paneRuntimeId) ? state : undefined;
-  // Kiro's catalog is global. A transient empty session snapshot must not
-  // hide the loaded workspace catalog; other runtimes can be session-scoped.
-  if (own?.runtimeId === 'kiro' && catalogRuntimeId === 'kiro' && own.availableModes?.length === 0) return fallback;
-  if (own?.availableModes) return own.availableModes;
-  return paneRuntimeId === undefined || paneRuntimeId === catalogRuntimeId ? fallback : [];
+  return sessionSnapshotModes(state, paneRuntimeId, catalogRuntimeId)
+    ?? (paneRuntimeId === undefined || paneRuntimeId === catalogRuntimeId ? fallback : []);
 }

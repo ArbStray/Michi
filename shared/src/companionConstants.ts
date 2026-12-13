@@ -45,6 +45,13 @@ export const COMPANION_LIMITS = Object.freeze({
   maxCrAuthorWatches: 10,
   /** CR rules (`cr.rule` watches), and the authors or reviewers one of them names. */
   maxCrRuleWatches: 10,
+  /** Slack channels whose CRs the agent watches (`cr.channel` watches): one search each per poll. */
+  maxCrChannelWatches: 5,
+  /** Scripts whose CRs the agent watches (`cr.script` watches): one run each per poll. */
+  maxCrScriptWatches: 5,
+  /** A `cr.script` watch's script, in characters, and its name. */
+  maxCrScriptChars: 4000,
+  maxCrScriptNameChars: 60,
   maxRuleEntries: 10,
   /**
    * People and package lists the CR rules may read in one poll, all rules

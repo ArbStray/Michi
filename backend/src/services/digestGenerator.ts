@@ -112,7 +112,7 @@ export async function* streamDigestGeneration(
     req: GenerationRequest,
 ): AsyncGenerator<DigestGenerationEvent> {
     yield { kind: "status", text: "Preparing digest..." };
-    const chatId = await chatManager.newChat(undefined, req.cwd, undefined, undefined, undefined, false);
+    const chatId = await chatManager.newChat(undefined, req.cwd, undefined, undefined, false);
     const firstMessage = composePrompt(req, DIGEST_PREAMBLE);
     const chunks: string[] = [];
     yield { kind: "status", text: "Generating digest..." };

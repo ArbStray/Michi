@@ -140,6 +140,8 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   Skill: { verb: 'load', object: 'a skill', many: 'skills', from: (i) => (text(i, 'skill') ? `skill ${text(i, 'skill')!.split(':').pop()}` : undefined) },
   ToolSearch: { verb: 'load', object: 'tools', many: 'tools # times', from: (i) => { const q = text(i, 'query'); const n = q?.startsWith('select:') ? q.slice(7).split(',').length : 0; return n > 1 ? `${n} tools` : n === 1 ? 'a tool' : undefined; } },
   TodoWrite: { verb: 'update', object: 'the plan', many: 'the plan # times' },
+  // Code Mode's script: the calls it made follow as rows of their own.
+  REPL: { verb: 'run', object: 'a script', many: 'scripts' },
   // Kiro's own: a docs lookup ("Introspecting")
   KiroIntrospect: { verb: 'search', object: 'Kiro docs', many: 'Kiro docs # times', from: (i) => quoted(i, 'query', 'Kiro docs for') },
   // Agent runs

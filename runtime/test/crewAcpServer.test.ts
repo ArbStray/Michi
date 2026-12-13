@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { runCrewAcpServer, type CrewAcpServerOptions } from '../src/adapters/crew/acp/acpServer';
+import { compactionResult } from '../src/adapters/crew/acp/crewFrames';
 import { MICHI_CREW_FOLDER } from '../src/adapters/crew/acp/crewFolders';
 
 import { CrewMcpBindings } from '../src/adapters/crew/crewMcpBinding';
@@ -217,6 +218,44 @@ function startServer(gateway: CrewGateway, opts: Partial<CrewAcpServerOptions> =
 }
 
 describe('Crew ACP server: core turn', () => {
+    test('reasoning streams once from the first valid source in each turn', async (t) => {
+        const gw = new FakeGateway();
+        let receive: ((event: CrewEvent) => void) | undefined;
+        gw.watchSlot = async (_slot, callback) => {
+            receive = callback;
+            return () => { receive = undefined; };
+        };
+        const thinking = (slot: string, content: unknown) => receive?.({ type: 'chat_thinking', data: { slot, content } });
+        const s = startServer(gw);
+        t.after(() => s.close());
+        const sessionId = await s.newSession();
+        const thoughts = () => s.updates(sessionId).filter((u) => u.sessionUpdate === 'agent_thought_chunk').map((u) => u.content);
+        const text = (value: string) => ({ type: 'text', text: value });
+        gw.streams.push(async function* (slot) {
+            yield frame('chunk', {}, { cls: 'thinking' });
+            thinking('another-slot', 'unrelated');
+            thinking(slot, 'first ');
+            thinking(slot, 'second');
+            assert.deepEqual(thoughts(), [text('first '), text('second')], 'WS reasoning arrives before the reply');
+            yield frame('chunk', 'first second', { cls: 'thinking' });
+            yield frame('notice', 'Context trimmed');
+            yield frame('chunk', 'answer');
+        });
+        const first = await s.prompt(sessionId, 'ws first');
+        assert.deepEqual(first.result, { stopReason: 'end_turn' }, first.error?.message);
+        assert.equal(receive, undefined, 'turn end removes its socket listener');
+        thinking(sessionId, 'late');
+        gw.streams.push(async function* (slot) {
+            thinking(slot, '');
+            thinking(slot, {});
+            yield frame('chunk', 'next', { cls: ['thinking'] });
+            thinking(slot, 'next turn');
+            yield frame('chunk', ' turn', { cls: ['thinking'] });
+        });
+        assert.deepEqual((await s.prompt(sessionId, 'sse first')).result, { stopReason: 'end_turn' });
+        assert.deepEqual(thoughts(), [text('first '), text('second'), text('Context trimmed'), text('next'), text(' turn')]);
+    });
+
     test('initialize, new, prompt streams chunks, thinking and tools, and creates the slot lazily', async () => {
         const gw = new FakeGateway();
         gw.streams.push(
@@ -370,6 +409,13 @@ describe('Crew ACP server: file attachments', () => {
 describe('Crew ACP server: cancel', () => {
     test('cancel answers cancelled within the grace even when stop never resolves', async () => {
         const gw = new FakeGateway();
+        let receive!: (event: CrewEvent) => void;
+        let subscribed = false;
+        gw.watchSlot = async (_slot, callback) => {
+            receive = callback;
+            subscribed = true;
+            return () => { subscribed = false; };
+        };
         const firstChunkSent = deferred();
         gw.streams.push(async function* () {
             yield frame('chunk', 'working');
@@ -386,6 +432,9 @@ describe('Crew ACP server: cancel', () => {
         const started = Date.now();
         s.notify('session/cancel', { sessionId });
         const reply = await pending;
+        assert.equal(subscribed, false);
+        receive({ type: 'chat_thinking', data: { slot: sessionId, content: 'late' } });
+        assert.ok(!s.updates(sessionId).some((u) => u.sessionUpdate === 'agent_thought_chunk'));
         const elapsed = Date.now() - started;
         assert.deepEqual(reply.result, { stopReason: 'cancelled' });
         assert.ok(elapsed < 1000, `cancel took ${elapsed} ms`);
@@ -1081,6 +1130,20 @@ describe('Crew ACP server: Gateway compaction and stop record', () => {
         s.request('_kiro.dev/commands/execute', { sessionId, command: { command, args } });
     const statuses = (s: ReturnType<typeof startServer>) => s.messages.filter((m) => m.method === '_kiro.dev/compaction/status').map((m) => m.params);
 
+    for (const [notice, summary] of [
+        ['Conversation compacted.', ''],
+        ['✅ Conversation compacted: old summary', 'old summary'],
+        ['✅ Conversation compacted', ''],
+        ['✅ Compacted: old summary', 'old summary'],
+        ['Compacted: summary', 'summary'],
+        ['Compacted:', ''],
+    ]) {
+        test(`compact extracts the summary from "${notice}"`, () => {
+            const row = { role: 'assistant', content: notice, meta: { kind: 'compaction' } };
+            assert.deepEqual(compactionResult([row], 0, 0), { compacted: true, summary });
+        });
+    }
+
     test('compact sends /compact to the idle slot and reports Kiro compaction completion with the summary', async () => {
         const gw = new FakeGateway();
         const { rows } = history(gw);
@@ -1088,9 +1151,9 @@ describe('Crew ACP server: Gateway compaction and stop record', () => {
         const sessionId = await promptedSession(gw, s, rows);
         gw.streams.push(async function* () {
             rows.push({ role: 'user', content: '/compact' },
-                { role: 'assistant', content: '✅ Conversation compacted: ## Overview\nA warm-up exchange.', meta: { kind: 'compaction', mid: 'm-2' } });
+                { role: 'assistant', content: 'Conversation compacted: ## Overview\nA warm-up exchange.', meta: { kind: 'compaction', mid: 'm-2' } });
             yield { kind: 'frame', frame: { type: 'context_usage', content: '{"pct": 0.0, "reset": true}' } } as CrewChatEvent;
-            yield frame('assistant', '✅ Conversation compacted: ## Overview\nA warm-up exchange.');
+            yield frame('assistant', 'Conversation compacted: ## Overview\nA warm-up exchange.');
         });
         assert.deepEqual((await exec(s, sessionId, 'compact')).result, { success: true, message: 'Conversation compacted' });
         assert.deepEqual(gw.callsTo('streamChat').at(-1), [sessionId, '/compact']);
@@ -1107,6 +1170,8 @@ describe('Crew ACP server: Gateway compaction and stop record', () => {
     test('a failure, a refusal or an untagged reply leaves the session usable and never claims completion', async () => {
         for (const [reply, meta] of [
             ['❌ Compaction failed: context too large', { kind: 'compaction' }],
+            ['Error: Compaction failed: context too large', { kind: 'compaction' }],
+            ['✅ Compaction request received.', { kind: 'compaction' }],
             ['Nothing to compact yet: the restored history is delivered with your next message.', { kind: 'compaction' }],
             ['This backend manages compaction itself.', {}],
         ] as const) {

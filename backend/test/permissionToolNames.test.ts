@@ -211,6 +211,13 @@ const KIRO_REQUESTS: Array<[string, { toolCall: unknown; meta?: unknown }, strin
     meta: { kiro: { toolId: 'run_command', consent: { capability: 'shell', resource: 'echo hi' } } } }, 'bash', 'shell_exec', 'external_action', null],
   ['v3 fs_write request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Write File' },
     meta: { kiro: { toolId: 'fs_write', consent: { capability: 'fs_write', resource: 'probe.txt' } } } }, 'write', 'filesystem_write', 'external_action', null],
+  // kiro-cli 3.10 v3, from Runs in data.db (2026-12-09): its file edit and web tools.
+  ['v3 str_replace request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Replace in File' }, meta: { kiro: { toolId: 'str_replace' } } },
+    'edit', 'filesystem_write', 'external_action', null],
+  ['v3 web_fetch request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Fetch URL' }, meta: { kiro: { toolId: 'web_fetch' } } },
+    'web_fetch', 'browse', 'external_action', null],
+  ['v3 remote_web_search request', { toolCall: { toolCallId: 't', status: 'pending', title: 'remote/web_search' }, meta: { kiro: { toolId: 'remote_web_search' } } },
+    'web_search', 'browse', 'external_action', null],
   ['v3 unknown toolId', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'frobnicate' } } }, 'frobnicate', 'external_action', 'external_action', null],
   // A v3 shell request is titled with its command; the tool id outranks a built-in title.
   ['v3 run_command titled write', v3Shell('write'), 'bash', 'shell_exec', 'filesystem_write', 'write'],

@@ -1,4 +1,5 @@
-import React, { useId, useState } from 'react';
+import { BusyLabel } from '../../ui/controls';
+import { useId, useState } from 'react';
 import type { WorkflowSaveDto } from 'michi-shared';
 import './workflowScript.css';
 
@@ -51,7 +52,7 @@ export function WorkflowSaveRow({ save, repoAvailable = true, pending, error, on
       </span>
       <span className="wf-save-spacer" />
       <button type="button" className="workflow-card-btn" data-variant="go" disabled={pending} aria-busy={pending || undefined} onClick={() => onSave(choice)}>
-        {pending ? 'Saving…' : 'Save'}
+        <BusyLabel busy={!!pending} label="Saving…">Save</BusyLabel>
       </button>
       {error && <span role="alert" className="wf-save-error">{error}</span>}
     </div>

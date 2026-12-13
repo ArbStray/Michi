@@ -12,7 +12,7 @@ import { escapeIsForPage, isInAssistantPanel } from '../../escapeLayers';
 import { CellEditor } from './CellEditor';
 import { CellView } from './CellView';
 import { cellEditable, cellOf, isBlank, titleColumn, type CellValue } from './dbModel';
-import { handlesOwnKeys, isEmbeddedDbKey } from './embeddedKeys';
+import { handlesOwnKeys } from './embeddedKeys';
 import { columnName, databaseTitle } from './dbLabels';
 import { bodyEditOps, cellEditLabel, cellEditOps, deleteRowsOps, rowContextItem } from './dbOps';
 import { useLiveThreads } from './liveThreads';
@@ -40,7 +40,6 @@ export function RowDrawer({
   notice,
   onOpen,
   onClose,
-  keysFirst = null,
   assistantPage = THREADS_PAGE,
   handToAgent,
   onAsk,
@@ -52,11 +51,6 @@ export function RowDrawer({
   notice: (text: string) => void;
   onOpen: (rowId: string) => void;
   onClose: () => void;
-  /**
-   * The drawer of a database on a page: Esc and ↑/↓ pressed in that database
-   * (this element) are the drawer's before the page's.
-   */
-  keysFirst?: React.RefObject<HTMLElement | null> | null;
   /** Where Hand to agent says the row was. */
   assistantPage?: MichiAssistantPage;
   /** Injects the owning surface's assistant route; null hides this action. */
@@ -81,9 +75,6 @@ export function RowDrawer({
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       // Keys pressed in the ⌘J panel are the panel's (and its menus').
       if (isEditableTarget(event.target) || (event.target instanceof Element && isInAssistantPanel(event.target))) return;
-      // Ahead of the page, the arrows are the drawer's only when pressed in the
-      // database; Esc closes it from anywhere on the page.
-      if (keysFirst && event.key !== 'Escape' && !isEmbeddedDbKey(event, keysFirst.current)) return;
       const dialog = dialogOf(event.target);
       if (dialog && dialog !== dialogOf(bodyRef.current)) return;
       if (event.key === 'Escape') {
@@ -103,10 +94,9 @@ export function RowDrawer({
       event.preventDefault();
       onOpen(next);
     };
-    const capture = !!keysFirst;
-    document.addEventListener('keydown', onKey, capture);
-    return () => document.removeEventListener('keydown', onKey, capture);
-  }, [rowId, onOpen, onClose, keysFirst]);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [rowId, onOpen, onClose]);
 
   const inOrder = !!rowId && order.includes(rowId);
   const resize = usePanelWidth('row');

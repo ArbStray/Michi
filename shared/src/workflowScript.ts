@@ -54,6 +54,43 @@ export interface WorkflowTemplateSummaryV1 {
   trust?: { id: string; trustedAt: number };
   /** The higher source whose template of the same name `/name` runs instead. */
   shadowedBy?: WorkflowScriptSource;
+  /** What Settings › Workflows draws, read from meta without running the script; absent when meta is not a plain literal. */
+  shape?: WorkflowTemplateShapeV1;
+  /** The latest run of this template (scriptPlan.template) that ended, in the listed workspace; runs still going are left out. */
+  lastRun?: WorkflowTemplateLastRunV1;
+}
+
+/**
+ * A template's steps as meta writes them: `meta.phases` titles with the
+ * roles each names, the runtime meta gives each role, and `meta.uses`. How
+ * many times a step fans out and where a loop goes back to live in the
+ * body, so they are not here.
+ */
+export interface WorkflowTemplateShapeV1 {
+  phases: Array<{ title: string; detail?: string; agents: string[] }>;
+  /**
+   * Role name → its runtime when meta writes one (absent: chosen when it
+   * runs, by the delegation policy or the run's models), and `writes` when
+   * meta gives it access 'write'.
+   */
+  roles: Record<string, { runtime?: string; writes?: true }>;
+  uses: WorkflowScriptUse[];
+  limits?: WorkflowScriptLimitsV1;
+  /** meta.args names, in order. */
+  args: string[];
+}
+
+/** One ended run of a template: how it ended and how each of its steps did. */
+export interface WorkflowTemplateLastRunV1 {
+  runId: string;
+  workspaceId: string | null;
+  /** The chat it ran in. */
+  nodeId: string | null;
+  status: 'completed' | 'failed' | 'cancelled';
+  startedAt: number;
+  endedAt: number;
+  /** The run's own steps, in order: their title, status and how many agents ran under them. */
+  phases: Array<{ title: string; status: 'completed' | 'failed' | 'cancelled' | 'skipped' | 'pending'; agents: number }>;
 }
 
 /** GET /workflows/:source/:name: a template with its script. */
@@ -73,7 +110,7 @@ export type WorkflowRoleExecutor = typeof WORKFLOW_ROLE_EXECUTORS[number];
 export const WORKFLOW_ROLE_CONTEXTS = ['fresh', 'fork'] as const;
 export type WorkflowRoleContext = typeof WORKFLOW_ROLE_CONTEXTS[number];
 
-/** Where a writing role's changes go: a git worktree the user applies (a writing run's default), or this checkout. */
+/** A writing run defaults to a worktree. A thread can request a persistent conversation worktree, falling back to the shared checkout. */
 export const WORKFLOW_ROLE_ISOLATION = ['worktree', 'none'] as const;
 export type WorkflowRoleIsolation = typeof WORKFLOW_ROLE_ISOLATION[number];
 
@@ -225,8 +262,9 @@ export interface WorkflowScriptRoleViewV1 {
 }
 
 /**
- * The permission setting a run's branch threads start with: the setting of
- * the chat that started the run (its mode, and Approve for me on top of Ask).
+ * The permission a run's branch threads ask by: that of the chat that started
+ * the run as it runs now, the global setting first (its mode, and Approve for
+ * me on top of Ask).
  */
 export interface WorkflowScriptPermissionV1 {
   mode: ChatPermissionMode;
@@ -246,11 +284,14 @@ export interface WorkflowScriptTemplateRefV1 {
  * `proposedScript` is the script as the agent proposed it, present once
  * Michi edited `meta` for this run (U15), so View script can mark the lines
  * that changed. `needsStart` says why a saved recipe still waits for Start
- * (one of design §9's cases). `phase`: proposed until Start, started after,
- * cancelled when cancelled or replaced before Start.
+ * (one of design §9's cases). The plan stays proposed while a requested
+ * Start waits for its turn. It becomes started when execution begins, or
+ * cancelled when cancelled or replaced before execution.
  */
 export interface WorkflowScriptPlanViewV1 {
   phase: 'proposed' | 'started' | 'cancelled';
+  /** The user pressed Start while the proposing turn was still writing the plan. */
+  startRequested?: true;
   planRevision: number;
   phases: WorkflowScriptPhaseV1[];
   roles: WorkflowScriptRoleViewV1[];
@@ -365,6 +406,7 @@ export function parseWorkflowScriptPlanView(value: unknown): WorkflowScriptPlanV
     roles.push(role);
   }
   const plan: WorkflowScriptPlanViewV1 = { phase: raw.phase as WorkflowScriptPlanViewV1['phase'], planRevision: planRevision as number, phases, roles };
+  if (plan.phase === 'proposed' && raw.startRequested === true) plan.startRequested = true;
   const script = scriptText(raw.script);
   if (script) plan.script = script;
   const proposedScript = scriptText(raw.proposedScript);

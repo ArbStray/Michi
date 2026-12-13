@@ -216,12 +216,9 @@ test('legacy create rejects missing durable nodes and mismatched workspace owner
 
 test('legacy create and ensure-session refuse a malformed body the same way, before writing anything', async () => {
   const malformed: Array<[string, Record<string, unknown>, string]> = [
-    ['extraContexts not an array', { extraContexts: 'x' }, 'extraContexts must be an array of at most 20 items'],
-    ['21 extraContexts', { extraContexts: Array.from({ length: 21 }, (_, i) => ({ name: `f${i}`, filePath: `/f${i}` })) },
-      'extraContexts must be an array of at most 20 items'],
-    ['a parent path', { extraContexts: [{ name: 'f', filePath: '/a/../b' }] }, 'extraContexts filePath must not contain ..'],
-    ['an unknown kind', { extraContexts: [{ name: 'f', filePath: '/f', kind: 'x' }] },
-      "extraContexts.kind must be 'embedded', 'reference', or 'symlink' if present"],
+    ['a parent path', { contextManifest: [{ name: 'f', filePath: '/a/../b' }] }, 'contextManifest filePath must not contain ..'],
+    ['an unknown kind', { contextManifest: [{ name: 'f', filePath: '/f', kind: 'x' }] },
+      "contextManifest.kind must be 'embedded', 'reference', or 'symlink' if present"],
     ['contextManifest not an array', { contextManifest: 'x' }, 'contextManifest must be an array'],
     ['enableFollowUps not a boolean', { enableFollowUps: 'yes' }, 'enableFollowUps must be a boolean'],
     ['a numeric model', { model: 5 }, 'model must be a string'],

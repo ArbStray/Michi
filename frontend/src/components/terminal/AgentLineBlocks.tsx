@@ -1,4 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { LABEL_DWELL_MS, useDwell } from './useDwell';
+import { TOOL_OUTPUT_MARKER_LINE } from 'michi-shared';
 import { motion } from 'motion/react';
 import type { SubagentInfo, ToolCallState } from '../../state/chatTypes';
 import { useDeferredToolBodies, type DeferredToolCallsStatus } from '../../state/deferredToolCalls';
@@ -41,18 +43,20 @@ import {
   type SubagentToolInfo,
 } from './toolCallGrouping';
 import { LineDrawerBody, LineFlash, LineGlyphSwap, LineSwap, useLineDrawer } from './agentBlockMotion';
+import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { FindHiddenContext, type FindProbe } from './findFolds';
 import { SubagentSummaryLine } from './subagents/SubagentRoster';
+import { useBackgroundWorkNodeId } from './backgroundWork/backgroundWorkEvents';
+import { useSubagentTones } from './backgroundWork/useConversationSubagent';
 import { isAgentRunSessionId } from './agentRuns/agentRunSubagent';
-import { delegationName, delegationStatus, ownGroupTools, subagentDisplayName, subagentToolStatus, subagentsForTool } from './subagents/subagentPresentation';
-import { DUR } from '../../motion/tokens';
+import { delegationName, delegationStatus, ownGroupTools, subagentDisplayName, subagentToolStatus, subagentsForTool, type SubagentTone } from './subagents/subagentPresentation';
+// A spinner appears only once a run has lasted SPINNER_DELAY_MS, then spins until the run ends.
+import { DUR, SPINNER_DELAY_MS } from '../../motion/tokens';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import {
   ChatIcon,
-  CheckIcon,
   CloseIcon,
-  CopyIcon,
   EditIcon,
   FileIcon,
   GitCommitIcon,
@@ -82,10 +86,6 @@ import './AgentLineBlocks.css';
  * clustering are theirs.
  */
 
-/** A spinner appears only once a run has lasted this long, then spins until the run ends. */
-const SPINNER_DELAY_MS = 200;
-/** Each live label stays at least this long. */
-const LABEL_DWELL_MS = 400;
 /** The thought preview changes at most this often. */
 const THOUGHT_DWELL_MS = 600;
 /** A gap between steps longer than this reads "Working…". */
@@ -102,12 +102,12 @@ export interface AgentTurnInfo {
 
 export const AgentTurnContext = createContext<AgentTurnInfo | null>(null);
 
-/** A permission request names no tool call: it waits on the run's current step. */
+/** A question or unnamed permission request waits on the run's current step. */
 export const AWAITING_CURRENT_STEP = '*';
 
 /**
- * The tool call a permission request in this pane waits on (TPane's
- * pendingPermission; AWAITING_CURRENT_STEP when it names none), else null.
+ * The tool call a permission request in this pane waits on, else null.
+ * AWAITING_CURRENT_STEP holds the live run for a question or unnamed permission.
  * That step reads as waiting for you, not as running: one turn signal at a
  * time (UX-AG-03).
  */
@@ -172,20 +172,6 @@ function useGapSince(key: string | null, endedAt: number | undefined, clockKey?:
   return endedAt ?? (mark.key === key ? mark.at : backendNow(clockKey));
 }
 
-/** Holds a value whose key changed until the previous one has shown for `ms`. */
-function useDwell<T>(value: T, key: string, ms: number, enabled: boolean): T {
-  const [shown, setShown] = useState(() => ({ key, value, at: Date.now() }));
-  const now = Date.now();
-  const switchNow = shown.key !== key && (!enabled || now - shown.at >= ms);
-  if (switchNow) setShown({ key, value, at: now });
-  useEffect(() => {
-    if (shown.key === key || !enabled) return undefined;
-    const id = window.setTimeout(() => setShown({ key, value, at: Date.now() }), Math.max(0, shown.at + ms - Date.now()));
-    return () => window.clearTimeout(id);
-  }, [key, value, enabled, ms, shown.key, shown.at]);
-  return shown.key === key || switchNow ? value : shown.value;
-}
-
 /* ── Glyphs (lg; decorative) ── */
 
 export type LineGlyph = OutcomeIcon | 'spin' | 'steps' | 'thread' | 'wait';
@@ -210,7 +196,7 @@ const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
 
 function Glyph({ name }: { name: LineGlyph }) {
   if (name === 'spin') {
-    return <SpinnerIcon size="lg" variant="line" className="agent-line-spin" groupClassName="agent-line-spin__g" data-spinner="spinning" />;
+    return <SpinnerIcon size="lg" variant="line" className="agent-line-spin" data-spinner="spinning" />;
   }
   const tone = name === 'fail' ? ' is-fail' : name === 'wait' ? ' is-wait' : '';
   const Icon = ICONS[name];
@@ -375,6 +361,7 @@ function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }
             (out in place, back at its new place) instead of sliding. */}
         <LineSwap
           rest
+          lead={view.lead}
           k={view.rest ? `${restKind}|${view.lead}|${view.rest}` : null}
           id={restId}
           ariaHidden={step}
@@ -426,7 +413,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   return (
     <>
       <button type="button" className="agent-line-icon-btn" aria-label={label} onClick={() => { void copy(text); }}>
-        {result === 'copied' ? <CheckIcon /> : <CopyIcon />}
+        <CopyFeedbackGlyph copied={result === 'copied'} />
       </button>
       {/* An honest result, said once. */}
       <span className="sr-only" role="status">{status}</span>
@@ -451,7 +438,7 @@ function useScrollable(ref: React.RefObject<HTMLElement | null>, content: unknow
 }
 
 const COPY_LABEL: Record<PayloadSubject['kind'], string> = {
-  command: 'Copy command', pattern: 'Copy pattern', path: 'Copy path', detail: 'Copy',
+  command: 'Copy command', script: 'Copy script', pattern: 'Copy pattern', path: 'Copy path', detail: 'Copy',
 };
 
 /** Where a deferred call's output is while it is read (useDeferredToolBodies). */
@@ -466,6 +453,14 @@ function DeferredOutputNote({ status, hasOutput, onRetry }: {
       {status === 'failed' && onRetry && <>{' '}<button type="button" className="agent-line-link" onClick={onRetry}>Retry</button></>}
     </div>
   );
+}
+
+function renderToolOutput(raw: string) {
+  const parts = raw.split(TOOL_OUTPUT_MARKER_LINE);
+  if (parts.length === 1) return formatToolPayload(raw);
+  // Only a marker for output that is gone for good takes the accent; the transport's omitted marker reads as before.
+  return parts.map((part, index) => index % 2 === 0 ? part
+    : <span key={index} className="agent-line-payload__marker" data-cleared={part.includes('cleared') || undefined}>{part}</span>);
 }
 
 /**
@@ -496,10 +491,10 @@ function LinePayload({ tool, recovered }: { tool: ToolCallState; recovered: bool
   const redirected = !denied && isRedirected(tool);
   const status = running
     ? null
-    : denied ? 'denied'
-      : redirected ? 'redirected'
-        : isStoppedStatus(tool.status) ? 'stopped'
-          : code !== undefined ? `exit ${code}` : failed ? 'failed' : kind === 'edit' || kind === 'write' ? 'applied' : 'done';
+    : denied ? 'Denied'
+      : redirected ? 'Redirected'
+        : isStoppedStatus(tool.status) ? 'Stopped'
+          : code !== undefined ? `exit ${code}` : failed ? 'Failed' : kind === 'edit' || kind === 'write' ? 'Applied' : 'Done';
   const durMs = toolDurationMs(tool);
   const name = stepName(tool).text;
   return (
@@ -507,6 +502,8 @@ function LinePayload({ tool, recovered }: { tool: ToolCallState; recovered: bool
       <div className="agent-line-payload__cmd">
         {subject?.kind === 'command' ? (
           <><span className="agent-line-payload__prompt" aria-hidden>$</span><code className="agent-verbatim" translate="no">{subject.text}</code></>
+        ) : subject?.kind === 'script' ? (
+          <><span className="sr-only">Script </span><code className="agent-verbatim" translate="no">{subject.text}</code></>
         ) : subject?.kind === 'pattern' ? (
           <><span className="sr-only">Pattern </span><code className="agent-verbatim" translate="no">“{subject.text}”{subject.within ? `  in ${subject.within}` : ''}</code></>
         ) : subject?.kind === 'path' ? (
@@ -529,7 +526,7 @@ function LinePayload({ tool, recovered }: { tool: ToolCallState; recovered: bool
           role={scrollable ? 'region' : undefined}
           aria-label={scrollable ? 'Output' : undefined}
         >
-          {formatToolPayload(tool.output)}
+          {renderToolOutput(tool.output)}
         </pre>
       ) : null}
       {tool.inputJson && (
@@ -613,7 +610,14 @@ const LineStep = React.memo(function LineStep({ tool, recovered, clockKey }: { t
 /**
  * A delegation keeps today's behaviour in the line look: a button that opens
  * the Background work drawer (aria-haspopup=dialog), the status words, and
- * once it stopped its result or error. A crew shows one line per agent.
+ * once it stopped its result or error. Two agents or more, from one call (a
+ * crew) or from calls side by side, stack into one line (AgentStack).
+ *
+ * An agent its turn did not wait for (SubagentInfo.background: an Agent Run
+ * spawned to wake, notify or detach, Claude's `run_in_background`) settles at
+ * launch: the line says it started and stays so, never a running step of a
+ * turn that has moved on (UX-AG-03, owner 2026-12-09). Its state is the
+ * conversation's Subagents line's and the drawer's to show.
  */
 /** SubagentSummaryLine resets margins and width inline; the line's hang is put back here. */
 const SUB_LINE_STYLE: React.CSSProperties = {
@@ -623,32 +627,152 @@ const SUB_LINE_STYLE: React.CSSProperties = {
   borderRadius: 'var(--ui-radius)',
 };
 
-function LineSubagent({ tool, info, linked }: { tool: ToolCallState; info: SubagentToolInfo; linked: readonly SubagentInfo[] }) {
-  const glyph = <span className="agent-line__ico"><Glyph name="agent" /></span>;
+/** One agent's line: what SubagentSummaryLine shows for it. */
+interface AgentLineProps {
+  key: string;
+  subagent?: SubagentInfo;
+  name: string;
+  /** Tool-status vocabulary. */
+  status: string | undefined;
+  turnedAway?: string;
+  fallback?: string;
+}
+
+/** A delegation call's agent lines: one per agent it spawned, or the call's own when the roster has none or one. */
+function delegationLines(tool: ToolCallState, info: SubagentToolInfo, linked: readonly SubagentInfo[]): AgentLineProps[] {
+  if (linked.length > 1) return linked.map(rosterLine);
+  return [{
+    key: linked[0]?.sessionId ?? tool.id,
+    subagent: linked[0],
+    name: delegationName(info, linked) ?? 'SubAgent',
+    status: delegationStatus(tool, linked),
+    turnedAway: isRedirected(tool) ? 'redirected' : undefined,
+    fallback: info.description ?? info.prompt,
+  }];
+}
+
+function rosterLine(entry: SubagentInfo): AgentLineProps {
+  return { key: entry.sessionId, subagent: entry, name: subagentDisplayName(entry), status: subagentToolStatus(entry) };
+}
+
+/** Its turn did not wait for it: the line records the launch. */
+function isLaunched(line: AgentLineProps): boolean {
+  return line.subagent?.background === true;
+}
+
+function AgentLine({ line }: { line: AgentLineProps }) {
   return (
     <div data-testid="subagent-card" className="agent-line-run agent-line-sub">
-      {linked.length > 1 ? linked.map((entry) => (
-        <SubagentSummaryLine
-          key={entry.sessionId}
-          subagent={entry}
-          name={subagentDisplayName(entry)}
-          status={subagentToolStatus(entry)}
-          glyph={glyph}
-          className="agent-line agent-line--sub"
-          style={SUB_LINE_STYLE}
-        />
-      )) : (
-        <SubagentSummaryLine
-          subagent={linked[0]}
-          name={delegationName(info, linked) ?? 'SubAgent'}
-          status={delegationStatus(tool, linked)}
-          turnedAway={isRedirected(tool) ? 'redirected' : undefined}
-          fallback={info.description ?? info.prompt}
-          glyph={glyph}
-          className="agent-line agent-line--sub"
-          style={SUB_LINE_STYLE}
-        />
+      <SubagentSummaryLine
+        subagent={line.subagent}
+        name={line.name}
+        status={line.status}
+        turnedAway={line.turnedAway}
+        fallback={line.fallback}
+        launched={isLaunched(line)}
+        glyph={<span className="agent-line__ico"><Glyph name="agent" /></span>}
+        className="agent-line agent-line--sub"
+        style={SUB_LINE_STYLE}
+      />
+    </div>
+  );
+}
+
+/** Agents side by side stack from this many. */
+const STACK_FROM = 2;
+/** An opened stack lists this many before "N more"; one more than this shows whole. */
+const STACK_SHOWN = 5;
+
+/** One agent alone keeps its line; from STACK_FROM on, one stack. */
+function AgentLines({ lines }: { lines: readonly AgentLineProps[] }) {
+  if (lines.length >= STACK_FROM) return <AgentStack lines={lines} />;
+  return <>{lines.map((line) => <AgentLine key={line.key} line={line} />)}</>;
+}
+
+type StackTone = 'running' | 'failed' | 'done' | 'started';
+
+/** The line's tone as the stack counts it: started when launched, else the agent's own (useSubagentTones), else its status word's. */
+function stackTone(line: AgentLineProps, tone: SubagentTone | undefined): StackTone {
+  if (isLaunched(line)) return 'started';
+  if (tone) return tone === 'running' || tone === 'background' ? 'running' : tone === 'failed' ? 'failed' : 'done';
+  if (line.turnedAway) return 'done';
+  return isRunningStatus(line.status) ? 'running' : isFailedStatus(line.status) ? 'failed' : 'done';
+}
+
+const STACK_ORDER: Record<StackTone, number> = { failed: 0, running: 1, done: 2, started: 3 };
+
+/**
+ * Agents started side by side, as one line: "Running 6 agents… 4 done", then
+ * "6 agents finished × 2 failed 2m 26s", Claude Code's "N agents
+ * finished". Opening it lists them, failed first, then running, then done,
+ * five at most before "N more". Failures show under the line until it is
+ * opened or closed once; running and done agents never open it. A request an
+ * agent waits on stays in the pane's permission banner (UX-AG-03). Agents
+ * the turn did not wait for count as started: "Started 4 agents", which no
+ * later state changes.
+ */
+function AgentStack({ lines }: { lines: readonly AgentLineProps[] }) {
+  const nodeId = useBackgroundWorkNodeId();
+  const entries = useMemo(() => lines.flatMap((line) => (line.subagent ? [line.subagent] : [])), [lines]);
+  const tones = useSubagentTones(nodeId, entries);
+  const sorted = useMemo(() => {
+    let at = 0;
+    const toned = lines.map((line, index) => ({ line, index, tone: stackTone(line, line.subagent ? tones[at++] : undefined) }));
+    return toned.sort((a, b) => STACK_ORDER[a.tone] - STACK_ORDER[b.tone] || a.index - b.index);
+  }, [lines, tones]);
+  const running = sorted.filter((item) => item.tone === 'running').length;
+  const failed = sorted.filter((item) => item.tone === 'failed');
+  const started = sorted.filter((item) => item.tone === 'started').length;
+  const done = lines.length - running - failed.length - started;
+  const drawer = useLineDrawer();
+  const bodyId = useId();
+  // Opened or closed once, the line stops showing failures on its own.
+  const [touched, setTouched] = useState(false);
+  const [all, setAll] = useState(false);
+  const toggle = () => { setTouched(true); drawer.toggle(); };
+
+  // From the first start to the last end once all have ended. No clock while any runs, as its lines show none.
+  const spanned = running === 0 && started === 0 && entries.length === lines.length && entries.every((entry) => entry.startedAt != null && entry.endedAt != null);
+  const meta = spanned
+    ? settledDuration(Math.max(...entries.map((entry) => entry.endedAt!)) - Math.min(...entries.map((entry) => entry.startedAt!)))
+    : null;
+  const NB = '\u00A0';
+  const view: LineView = {
+    icon: running > 0 ? 'spin' : failed.length === lines.length ? 'fail' : 'agent',
+    lead: started === lines.length ? `Started ${lines.length} agents` : running > 0 || started > 0 ? `${lines.length} agents` : `${lines.length} agents finished`,
+    rest: (running > 0 || started > 0) && started < lines.length
+      ? [
+        ...(running > 0 ? [`${running}${NB}running`] : []),
+        ...(done > 0 ? [`${done}${NB}done`] : []),
+        ...(started > 0 ? [`${started}${NB}started`] : []),
+      ].join(' · ')
+      : undefined,
+    restKind: 'record',
+    frag: failed.length ? { tone: 'danger', text: `${failed.length}${NB}failed` } : null,
+    meta,
+  };
+  const exposed = !touched && !drawer.open && failed.length > 0;
+  const cap = all || sorted.length <= STACK_SHOWN + 1 ? sorted.length : STACK_SHOWN;
+  const more = (count: number, onClick: () => void) => (
+    <button type="button" className="agent-line agent-line--step agent-line-stack__more" onClick={onClick}>
+      <span className="agent-line__ico" />
+      <span className="agent-line__txt"><span className="agent-line__lead">{`${count}${NB}more`}</span></span>
+      <span /><span /><span />
+    </button>
+  );
+  return (
+    <div className="agent-line-run agent-line-run--stack" data-testid="agent-stack" data-live={running > 0 ? '' : undefined}>
+      <LineRow view={view} live={running > 0} expanded={drawer.open} controls={bodyId} onToggle={toggle} />
+      {exposed && (
+        <div className="agent-line-stepbox agent-line-stack__lines" data-testid="agent-stack-failed">
+          {failed.slice(0, STACK_SHOWN).map((item) => <AgentLine key={item.line.key} line={item.line} />)}
+          {more(lines.length - Math.min(failed.length, STACK_SHOWN), toggle)}
+        </div>
       )}
+      <LineDrawerBody drawer={drawer} id={bodyId} className="agent-line-body" innerClassName="agent-line-stepbox agent-line-stack__lines">
+        {sorted.slice(0, cap).map((item) => <AgentLine key={item.line.key} line={item.line} />)}
+        {cap < sorted.length && more(sorted.length - cap, () => setAll(true))}
+      </LineDrawerBody>
     </div>
   );
 }
@@ -664,22 +788,11 @@ export function MessageAgentRuns({ subagents, toolCalls }: { subagents?: readonl
     const ids = new Set(toolCalls.map((tool) => tool.id));
     return (subagents ?? []).filter((entry) => isAgentRunSessionId(entry.sessionId) && !(entry.parentToolCallId && ids.has(entry.parentToolCallId)));
   }, [subagents, toolCalls]);
-  if (unplaced.length === 0) return null;
-  const glyph = <span className="agent-line__ico"><Glyph name="agent" /></span>;
+  const lines = useMemo(() => unplaced.map(rosterLine), [unplaced]);
+  if (lines.length === 0) return null;
   return (
     <div className="agent-line-group" data-testid="message-agent-runs">
-      {unplaced.map((entry) => (
-        <div key={entry.sessionId} data-testid="subagent-card" className="agent-line-run agent-line-sub">
-          <SubagentSummaryLine
-            subagent={entry}
-            name={subagentDisplayName(entry)}
-            status={subagentToolStatus(entry)}
-            glyph={glyph}
-            className="agent-line agent-line--sub"
-            style={SUB_LINE_STYLE}
-          />
-        </div>
-      ))}
+      <AgentLines lines={lines} />
     </div>
   );
 }
@@ -743,9 +856,8 @@ export function LineRun({
 
   const running = tools.filter((t) => isRunningStatus(t.status));
   const current = running[running.length - 1];
-  // The step a permission request holds: the run waits for you instead of running (UX-AG-03).
-  const held = awaiting == null ? undefined
-    : running.find((t) => t.id === awaiting) ?? (awaiting === AWAITING_CURRENT_STEP ? current : undefined);
+  // A question can hold the run after its tool call has already completed.
+  const held = awaiting === AWAITING_CURRENT_STEP || running.some((t) => t.id === awaiting);
   const last = items[items.length - 1];
   const lastTool = tools[tools.length - 1];
   const thinkingNow = live && phase === 'thinking' && (!lastTool || last?.kind === 'text');
@@ -803,7 +915,8 @@ export function LineRun({
       icon: 'steps',
       lead: dur ? `Thought for ${dur.text}` : 'Thoughts',
       leadNode: dur ? <>Thought for <Duration {...dur} /></> : undefined,
-      rest: thoughtConclusion(thoughtText),
+      // Open, the body ends on that sentence: the header does not repeat it.
+      rest: drawer.open ? undefined : thoughtConclusion(thoughtText),
       restKind: 'thought',
     };
   } else {
@@ -939,6 +1052,29 @@ function useStepScroll(ref: React.RefObject<HTMLDivElement | null>, live: boolea
   return { more, onScroll };
 }
 
+type StepEntry =
+  | { kind: 'item'; item: LineRunItem }
+  | { kind: 'agents'; key: string; lines: AgentLineProps[] };
+
+/** A run's steps, delegations side by side joined into one entry of their agents' lines. */
+function stepEntries(items: readonly LineRunItem[], subagents: readonly SubagentInfo[] | undefined): StepEntry[] {
+  const out: StepEntry[] = [];
+  for (const item of items) {
+    const info = item.kind === 'tool' ? delegationToolInfo(item.tool, subagents) : null;
+    if (item.kind === 'tool' && info) {
+      const lines = delegationLines(item.tool, info, subagentsForTool(item.tool, subagents));
+      const last = out[out.length - 1];
+      if (last?.kind === 'agents') last.lines.push(...lines);
+      else out.push({ kind: 'agents', key: item.key, lines });
+      continue;
+    }
+    // A part boundary alone ("\n" before a call) does not part them.
+    if (item.kind === 'text' && !item.text.trim() && out[out.length - 1]?.kind === 'agents') continue;
+    out.push({ kind: 'item', item });
+  }
+  return out;
+}
+
 function StepList({ items, live, recovered, subagents, clockKey, renderProse, thoughtStyle, streamingText }: {
   items: readonly LineRunItem[];
   live: boolean;
@@ -966,7 +1102,12 @@ function StepList({ items, live, recovered, subagents, clockKey, renderProse, th
         onScroll={onScroll}
       >
         <ul className="agent-line-steps" role="list">
-          {items.map((item) => {
+          {stepEntries(items, subagents).map((entry) => {
+            if (entry.kind === 'agents') {
+              const cls = atMount.has(entry.key) ? undefined : 'is-new';
+              return <li key={entry.key} className={cls}><AgentLines lines={entry.lines} /></li>;
+            }
+            const { item } = entry;
             const cls = atMount.has(item.key) ? undefined : 'is-new';
             if (item.kind === 'text') {
               // A part boundary alone ("\n" before a call) says nothing.
@@ -982,12 +1123,9 @@ function StepList({ items, live, recovered, subagents, clockKey, renderProse, th
                 </li>
               );
             }
-            const info = delegationToolInfo(item.tool, subagents);
             return (
               <li key={item.key} className={cls}>
-                {info
-                  ? <LineSubagent tool={item.tool} info={info} linked={subagentsForTool(item.tool, subagents)} />
-                  : <LineStep tool={item.tool} recovered={recovered.has(item.tool.id)} clockKey={clockKey} />}
+                <LineStep tool={item.tool} recovered={recovered.has(item.tool.id)} clockKey={clockKey} />
               </li>
             );
           })}
@@ -1013,7 +1151,7 @@ export function LineToolGroup({ tools, subagents, live = false }: {
   if (delegations.every(Boolean)) {
     return (
       <div className="agent-line-group">
-        {tools.map((t, i) => <LineSubagent key={t.id} tool={t} info={delegations[i]!} linked={subagentsForTool(t, subagents)} />)}
+        <AgentLines lines={tools.flatMap((t, i) => delegationLines(t, delegations[i]!, subagentsForTool(t, subagents)))} />
       </div>
     );
   }
@@ -1131,7 +1269,7 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, childr
  * shows those turns as they rendered, hung under the row's icon like a work
  * fold. Live, the line spins and says whom it is replying to.
  */
-export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, children }: {
+export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, children }: {
   lead: string;
   rest?: string;
   /** Clock time of the fold's last turn, e.g. "09:18". */
@@ -1141,6 +1279,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, childre
   find?: FindProbe;
   /** The first unread message, when it is one of the folded turns: a pane opening on it lands on this row. */
   unreadFrom?: string;
+  /** Shown while a rerun's resend waits, as its turns are: nothing in it takes focus. */
+  inert?: boolean;
   children: React.ReactNode;
 }) {
   const drawer = useLineDrawer();
@@ -1153,7 +1293,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, childre
     meta: at ? { text: at, spoken: at } : null,
   };
   return (
-    <div className="agent-line-workfold agent-line-collabfold" data-live={live ? '' : undefined} data-unread-from={unreadFrom}>
+    <div className="agent-line-workfold agent-line-collabfold" data-live={live ? '' : undefined} data-unread-from={unreadFrom}
+      inert={inert || undefined} aria-hidden={inert || undefined}>
       <div className="agent-line-run agent-line-run--workfold">
         <LineRow view={view} live={live} expanded={drawer.open} controls={bodyId} onToggle={drawer.toggle} />
         <LineDrawerBody drawer={drawer} id={bodyId} className="agent-line-body" innerClassName="agent-line-workfold__work" find={find}>

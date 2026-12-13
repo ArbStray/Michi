@@ -1,3 +1,5 @@
+import { LoadingNote } from '../../ui/Loading';
+import { useOverlayRead } from '../../ui/useOverlayRead';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { BackgroundTaskInfo, BackgroundTaskOutput } from 'michi-shared';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
@@ -105,6 +107,7 @@ function useCommandOutput(workspaceId: string, nodeId: string, task: BackgroundT
 }
 
 function OutputView({ state, active }: { state: OutputState | null; active: boolean }) {
+  const read = useOverlayRead(state?.phase === 'loading');
   const ref = useRef<HTMLPreElement>(null);
   const output = state?.phase === 'ready' ? state.output : state?.phase === 'failed' ? state.output : undefined;
   const text = output ? plainOutput(output.output) : '';
@@ -117,11 +120,11 @@ function OutputView({ state, active }: { state: OutputState | null; active: bool
   if (!state) {
     return <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>The agent process that ran it has ended; its output is gone.</div>;
   }
-  if (state.phase === 'loading') return <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>Reading output…</div>;
+  if (state.phase === 'loading') return <LoadingNote style={{ fontSize: 'var(--fs-sm)' }} label={read.showLabel ? 'Reading output…' : ''} />;
   return (
     <>
       {output && (
-        <div style={{ position: 'relative' }}>
+        <div className={read.arrived ? 'overlay-read-arrived' : undefined} style={{ position: 'relative' }}>
           <pre
             ref={ref}
             data-testid="background-command-output"

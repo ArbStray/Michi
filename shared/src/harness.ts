@@ -10,8 +10,6 @@ export type EventConfidence = 'native' | 'projected' | 'unknown' | 'unverifiable
 
 export type EventSource = 'native' | 'michi_simulated' | 'inferred' | 'unknown';
 
-export type CancelPhase = 'requested' | 'acknowledged' | 'settled';
-
 export type PermissionSource =
   | 'michi_policy'
   | 'codex_approval'

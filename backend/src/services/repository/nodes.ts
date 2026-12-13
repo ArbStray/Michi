@@ -1,7 +1,5 @@
 import { getDb } from '../db';
 import { recordNodeRowChange } from '../structureEvents';
-import { mainThreadDb } from '../turnPersistence.mainAdapter';
-import { appendBranchOverviewJournal as coreAppendBranchOverviewJournal } from '../turnPersistence.core';
 import { isNodeTombstoned, isWorkspaceTombstoned } from './tombstones';
 import { inheritedMemoryMode } from '../memory/temporaryChat';
 import { readDefaultChatServiceTier } from '../chatServiceTierPreferences';
@@ -13,6 +11,12 @@ export interface NodeRow {
   maintenance_job_id?: string | null;
   /** Server-owned: the Scheduled-only job whose run made this thread (shown only in Scheduled). */
   scheduled_only_job_id?: string | null;
+  /** Server-owned (migration 0131): who started this root when the person did not ('scheduled', 'michi'),
+   *  the job whose run made it, and when the person first wrote in it after its first message.
+   *  Written only by ensureDurableGraphNode, turn persistence and Move to workspace; saveNode never writes them. */
+  origin?: string | null;
+  origin_job_id?: string | null;
+  claimed_at?: number | null;
   id: string;
   workspace_id: string;
   tree_id?: string | null;
@@ -136,7 +140,8 @@ export function saveNode(node: NodeRow, userId?: string): void {
   const { permission_mode: _permissionMode, permission_approve_for_me: _approveForMe, crew_memory_mode: _crewMemoryMode, maintenance_job_id: _maintenanceJobId,
     scheduled_only_job_id: _scheduledOnlyJobId, viewed_at: _viewedAt, ultracode: _ultracode, service_tier: _serviceTier, completion_seq: _completionSeq, last_completed_at: _lastCompletedAt,
     last_completed_turn_id: _lastCompletedTurnId, seen_completion_seq: _seenCompletionSeq, multi_model_run_id: _multiModelRunId,
-    fresh_context: _freshContext, memory_mode: _memoryMode, ...graphNode } = node;
+    fresh_context: _freshContext, memory_mode: _memoryMode, origin: _origin, origin_job_id: _originJobId, claimed_at: _claimedAt,
+    ...graphNode } = node;
   if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
     const owned = getDb().prepare('SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?').get(node.workspace_id, userId);
     if (!owned) return;
@@ -229,6 +234,8 @@ export function saveNode(node: NodeRow, userId?: string): void {
       maintenance_job_id=COALESCE(nodes.maintenance_job_id, excluded.maintenance_job_id),
       -- scheduled_only_job_id is set on insertion only: moving a run to its
       -- workspace clears it, and a snapshot must not bring it back.
+      -- origin, origin_job_id and claimed_at are not written here at all: an
+      -- insert leaves them NULL (a branch is the person's), an update keeps them.
       rev=COALESCE(excluded.rev, nodes.rev)
   `).run({
     tree_id: null,
@@ -330,16 +337,6 @@ export function updateNodeTitle(id: string, title: string, userId?: string): voi
     return;
   }
   getDb().prepare('UPDATE nodes SET title = ? WHERE id = ?').run(title, id);
-}
-
-export function updateNodeBranchOverview(id: string, overview: string, userId?: string): void {
-  if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
-    const owned = getDb().prepare(
-      'SELECT 1 FROM nodes WHERE id = ? AND EXISTS (SELECT 1 FROM workspaces WHERE id = (SELECT workspace_id FROM nodes WHERE id = ?) AND owner_user_id = ?)'
-    ).get(id, id, userId);
-    if (!owned) return;
-  }
-  coreAppendBranchOverviewJournal(mainThreadDb, id, overview);
 }
 
 /**

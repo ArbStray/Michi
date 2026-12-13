@@ -8,6 +8,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { HostTurnGuard } from '../src/contract/host';
 import type { AgentSession, NewAgentSessionOptions } from '../src/contract/types';
 import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract/mcp';
@@ -194,6 +196,33 @@ describe('a read-only Agent Run under Codex\'s permission profile (A2)', () => {
     }
   });
 
+  it('bounds instruction discovery on start and resume inside a denied outer checkout', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'michi-outer-repo-')));
+    const project = path.join(root, 'workspaces', 'project');
+    const cwd = path.join(project, 'src');
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(path.join(root, '.git'));
+    const denied = ['.git', 'AGENTS.md', 'data.db'].map((name) => path.join(root, name));
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    const options = { cwd, workspaceAccess: 'read_only' as const, readOnlyDeniedPaths: denied,
+      toolProfile: { allowedToolNames: ['submit_agent_result'] }, permissionBroker: { requestPermission: async () => 'deny' as const } };
+    try {
+      await runtime.newSession({ ...options, sessionId: 'start', owner: headless('start') });
+      await runtime.loadSession({ ...options, sessionId: 'resume', owner: headless('resume'), nativeResumeToken: 'thread-9' });
+      for (const { config } of [server.threadStarts[0], server.threadResumes[0]]) {
+        assert.deepEqual(config.project_root_markers, []);
+        assert.deepEqual(config.permissions[CODEX_RUN_PERMISSION_PROFILE].filesystem, Object.fromEntries(denied.map((file) => [file, 'deny'])));
+      }
+      fs.mkdirSync(path.join(project, '.git'));
+      await runtime.newSession({ ...options, sessionId: 'nested', owner: headless('nested') });
+      assert.equal('project_root_markers' in server.threadStarts[1].config, false);
+    } finally {
+      await runtime.shutdown();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('does not start or resume when Codex does not report the profile active', async () => {
     for (const reported of [null, { id: ':read-only', extends: null }, { id: CODEX_RUN_PERMISSION_PROFILE, extends: ':workspace' }]) {
       const server = fakeAppServer({}, { activeProfile: () => reported });
@@ -332,11 +361,39 @@ describe('a read-only Agent Run under Codex\'s permission profile (A2)', () => {
       /did not apply the write permission profile/);
     assertCodexRunPermissionProfile({ activePermissionProfile: { id: 'michi-run-write', extends: ':workspace' } }, { privateLoopback: true });
   });
+
+  it('a Run given the internet allows every domain behind the proxy, read-only or writing, and keeps its denied paths', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    try {
+      await runSession(runtime, 'ro-internet', { workspaceAccess: 'read_only', workspaceInternet: true, readOnlyDeniedPaths: DENIED });
+      const ro = server.threadStarts.at(-1)!;
+      assert.equal(ro.config.features.network_proxy, true);
+      const roProfile = ro.config.permissions[ro.config.default_permissions];
+      assert.equal(ro.config.default_permissions, 'michi-run-read-only');
+      assert.equal(roProfile.extends, ':read-only', 'reading the web gives no writes');
+      assert.deepEqual(roProfile.network, { enabled: true, domains: { '*': 'allow' } });
+      assert.deepEqual(roProfile.filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])));
+
+      await runSession(runtime, 'rw-internet', { workspaceAccess: 'read_write', workspacePrivateLoopback: true, workspaceInternet: true, readOnlyDeniedPaths: DENIED });
+      const rw = server.threadStarts.at(-1)!;
+      const rwProfile = rw.config.permissions[rw.config.default_permissions];
+      assert.equal(rwProfile.extends, ':workspace');
+      assert.deepEqual(rwProfile.network, { enabled: true, domains: { '*': 'allow' } });
+      assert.deepEqual(rwProfile.filesystem, Object.fromEntries(DENIED.map((denied) => [denied, 'deny'])), 'a writing Run online hides the credential stores too');
+      assert.equal('sandbox' in rw, false);
+
+      // An interactive chat never takes a Run's option.
+      await runSession(runtime, 'ro-offline', { workspaceAccess: 'read_only', readOnlyDeniedPaths: DENIED });
+      const offline = server.threadStarts.at(-1)!;
+      assert.equal(offline.config.permissions[offline.config.default_permissions].network, undefined);
+    } finally { await runtime.shutdown(); }
+  });
 });
 
 /** An Agent Run Attempt's session on `runtime`. */
 function runSession(runtime: CodexRuntime, key: string,
-  options: Pick<NewAgentSessionOptions, 'workspaceAccess' | 'workspaceWritableRoots' | 'workspacePrivateLoopback' | 'nativeShell' | 'nativeWebSearch' | 'readOnlyDeniedPaths'>): Promise<AgentSession> {
+  options: Pick<NewAgentSessionOptions, 'workspaceAccess' | 'workspaceWritableRoots' | 'workspacePrivateLoopback' | 'workspaceInternet' | 'nativeShell' | 'nativeWebSearch' | 'readOnlyDeniedPaths'>): Promise<AgentSession> {
   return runtime.newSession({
     sessionId: key, owner: headless(key), cwd: os.tmpdir(), model: 'test-model', toolProfile: { allowedToolNames: ['submit_agent_result'] },
     permissionBroker: { requestPermission: async () => 'deny' }, ...options,

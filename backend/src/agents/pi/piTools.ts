@@ -8,7 +8,7 @@ import { michiDocsTool } from '../../services/michiDocs';
 import { michiSkillsTool } from '../../services/skills/michiSkillsTool';
 import { listWorkflowsTool } from '../../services/workflows/listWorkflowsTool';
 import { spawnBranchesOffered } from '../../services/spawnLimits';
-import type { AgentToolBridge, SpawnedBranch } from "../toolBridge";
+import { isSpawnedBranch, spawnBranchesToolResult, type AgentToolBridge, type SpawnedBranch } from "../toolBridge";
 import {
     AGENT_RUN_TOOL_NAMES,
     type AgentRunToolInvoker,
@@ -40,6 +40,7 @@ import { executeGrep } from "../tools/grep";
 import { executeFind } from "../tools/find";
 import { executeWrite } from "../tools/write";
 import { executeEdit } from "../tools/edit";
+import type { ToolResult } from "../tools/types";
 import { executeBash } from "../tools/bash";
 import { imageEventPayload, resolveShowImage, shownImage, type ShownImage } from "michi-runtime/internal/core/showImage";
 import { prepareShowBlocks } from "../showBlocks";
@@ -50,8 +51,9 @@ import { memoryTool } from "../memoryTools";
 import { MEMORY_TOOL_LABELS } from "../memoryToolNames";
 import { TEMPORARY_CHAT_MESSAGE, paneArgumentNodeIds, temporaryChatRefuses } from "../../services/globalContext";
 import { type ArtifactToolName } from "../artifactToolNames";
-import { artifactResultText, artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
+import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
 import { askUserApprover } from "../hostApproval";
+import { workspaceInstructionsTool } from "../workspaceInstructionsTool";
 import { formatWebSearchForAgent, isWebSearchEnabled, searchWeb } from "../../services/webSearch";
 import { fetchContent, formatFetchContentForAgent } from "../../services/webFetch";
 
@@ -346,6 +348,19 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     ...(name === 'update_settings' ? { executionMode: 'sequential' as const } : {}),
                     execute: async (_id: string, args: unknown) => chatSettingsTool(name, { nodeId: callerNodeId, ownerUserId }, args) };
             }
+            case "update_workspace_instructions": {
+                // Chat-only: the workspace comes from the calling thread, and the
+                // change waits for its own single-use card on the question channel.
+                if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                return { name: t.name, label: "Update workspace instructions", description: t.description, parameters,
+                    executionMode: "sequential" as const,
+                    execute: async (_id: string, args: any, signal?: AbortSignal) => {
+                        const { __tool_use_purpose: _purpose, ...input } = (args ?? {}) as Record<string, unknown>;
+                        const result = await workspaceInstructionsTool({ ownerUserId, workspaceId }, input,
+                            askUserApprover(piAskUserChannel(opts.requestUserInput, signal), "Instructions"));
+                        return { ...result, details: result };
+                    } };
+            }
             case "michi_docs":
                 return { name: t.name, label: "Michi docs", description: t.description, parameters,
                     execute: async (_id: string, args: any) => michiDocsTool(args) };
@@ -418,79 +433,23 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             ownerUserId,
                             topics,
                         });
-                        const summary = created.map((r) => `- ${r.title} (chatId: ${r.chatId})`).join("\n");
-                        return {
-                            content: [{
-                                type: "text",
-                                text: `Spawned ${created.length} branch${created.length === 1 ? "" : "es"}:\n${summary}`,
-                            }],
-                            details: { created },
-                        };
+                        return spawnBranchesToolResult(created);
                     },
                 };
 
             case "save_artifact":
-                if (!bridge.saveContext) return null;
+            case "update_artifact": {
+                const tool = t.name;
+                if (tool === "save_artifact" ? !bridge.saveContext : !bridge.updateContext) return null;
+                const binding = { cwd, chatId: parentChatId, ownerUserId: opts.ownerUserId };
                 return {
-                    name: t.name,
-                    label: "Save artifact",
-                    description: t.description,
-                    parameters,
-                    execute: async (_id: string, args: any) => {
-                        const name = typeof args?.name === "string" ? args.name.trim() : "";
-                        if (!name || (typeof args?.body === "string") === (typeof args?.path === "string")) {
-                            throw new Error("save_artifact requires name and exactly one of body or path");
-                        }
-                        const result = bridge.saveContext!({
-                            cwd,
-                            chatId: parentChatId,
-                            ownerUserId: opts.ownerUserId,
-                            name,
-                            body: args.body,
-                            path: args.path,
-                        });
-                        if (!result) {
-                            throw new Error(`Could not save artifact: @${name}`);
-                        }
-                        return {
-                            content: [
-                                { type: "text", text: artifactResultText("Saved", result) },
-                            ],
-                            details: result,
-                        };
-                    },
+                    name: tool, label: tool === "save_artifact" ? "Save artifact" : "Update artifact", description: t.description, parameters,
+                    execute: async (_id: string, args: any) => writeArtifactTool(tool, args, {
+                        onSaveArtifact: (name, body, path) => bridge.saveContext!({ ...binding, name, body, path }),
+                        onUpdateArtifact: (name, body) => bridge.updateContext!({ ...binding, name, body }),
+                    }),
                 };
-
-            case "update_artifact":
-                if (!bridge.updateContext) return null;
-                return {
-                    name: t.name,
-                    label: "Update artifact",
-                    description: t.description,
-                    parameters,
-                    execute: async (_id: string, args: any) => {
-                        const name = typeof args?.name === "string" ? args.name.trim() : "";
-                        if (!name || typeof args?.body !== "string") {
-                            throw new Error("update_artifact requires name and body");
-                        }
-                        const result = bridge.updateContext!({
-                            cwd,
-                            chatId: parentChatId,
-                            ownerUserId: opts.ownerUserId,
-                            name,
-                            body: args.body,
-                        });
-                        if (!result) {
-                            throw new Error(`Artifact does not exist or could not be updated: @${name}`);
-                        }
-                        return {
-                            content: [
-                                { type: "text", text: artifactResultText("Updated", result) },
-                            ],
-                            details: result,
-                        };
-                    },
-                };
+            }
 
             case "show_image":
                 return {
@@ -850,7 +809,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         };
                         const { __tool_use_purpose: _purpose, ...rest } = (args ?? {}) as Record<string, unknown>;
                         const result = t.name === "list_ready_models"
-                            ? await listReadyModelsTool(caller)
+                            ? await listReadyModelsTool(caller, undefined, rest.purpose === 'compare')
                             : await proposeMultiModelPlanTool(caller, rest, { signal });
                         return { ...result, details: result };
                     },
@@ -1066,7 +1025,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     description: t.description,
                     parameters,
                     executionMode: "sequential" as const,
-                    execute: async (_id: string, args: any, signal?: AbortSignal) =>
+                    execute: async (_id: string, args: any, signal?: AbortSignal, onUpdate?: (result: ToolResult) => void) =>
                         executeBash(
                             {
                                 command: String(args?.command ?? ""),
@@ -1074,7 +1033,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                                 timeoutMs: typeof args?.timeoutMs === "number" ? args.timeoutMs : undefined,
                             },
                             cwd,
-                            { ownerUserId, signal },
+                            { ownerUserId, signal, onOutput: onUpdate && (text => onUpdate({ content: [{ type: "text", text }] })) },
                         ),
                 };
         }
@@ -1219,7 +1178,7 @@ export function buildPiAgentRunTools(invoker: AgentRunToolInvoker, Type: any, ru
             execute: async (id: string, args: Record<string, unknown>) => {
                 const created: SpawnedBranch[] = [];
                 const threads: AgentRunToolCallMeta['spawnBranches'] = name === 'spawn_agent' && args?.surface === 'thread' && !run && spawnBranches
-                    ? async (topics) => { const made = await spawnBranches(topics); created.push(...made); return made; }
+                    ? async (topics) => { const made = await spawnBranches(topics); created.push(...made.filter(isSpawnedBranch)); return made; }
                     : undefined;
                 const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: id || null, ...(threads ? { spawnBranches: threads } : {}) });
                 return { content: [{ type: 'text', text: JSON.stringify(result) }], details: created.length ? { ...result, created } : result };

@@ -1,3 +1,4 @@
+import { HoverTip } from './Popover';
 import React from 'react';
 import { motion, type Transition } from 'motion/react';
 import { DUR, EASE } from '../../motion/tokens';
@@ -201,15 +202,16 @@ export function DrawerShell({
             // Back stretches over the title beside it (ST-20): the whole
             // top-left corner goes back, and the title stays a title.
             <span className="drawer-shell-back-target">
-              <button
-                type="button"
-                className="ui-overlay-close drawer-shell-back"
-                onClick={onClose}
-                title="Back (esc)"
-                aria-label="Back"
-              >
-                <ChevronLeftIcon size="lg" aria-hidden="true" />
-              </button>
+              <HoverTip label="Back" kbd="Esc">
+                <button
+                  type="button"
+                  className="ui-overlay-close drawer-shell-back"
+                  onClick={onClose}
+                  aria-label="Back"
+                >
+                  <ChevronLeftIcon size="lg" aria-hidden="true" />
+                </button>
+              </HoverTip>
               <span className="ui-overlay-title">{title}</span>
             </span>
           ) : (
@@ -219,15 +221,16 @@ export function DrawerShell({
           <span style={{ flex: 1 }} />
           {headerActions}
           {closeControl === 'close' && (
-            <button
-              type="button"
-              className="ui-overlay-close"
-              onClick={onClose}
-              title="Close (esc)"
-              aria-label="Close"
-            >
-              <CloseIcon aria-hidden="true" />
-            </button>
+            <HoverTip label="Close" kbd="Esc">
+              <button
+                type="button"
+                className="ui-overlay-close"
+                onClick={onClose}
+                aria-label="Close"
+              >
+                <CloseIcon aria-hidden="true" />
+              </button>
+            </HoverTip>
           )}
         </div>
         {children}

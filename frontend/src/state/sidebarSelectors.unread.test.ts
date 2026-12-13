@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { reduceNodes } from './chatReducers';
-import { branchSubtreeHasUnread, isNodeUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
+import { branchSubtreeHasUnread, countUnread, isNodeUnread, selectUnreadTotal, treeHasUnread, workspaceHasUnread } from './sidebarSelectors';
+import { NodeStatusIndex } from './nodeStatusIndex';
 import type { ChatNodeState, Project, Tree, ProjectEdge } from './chatTypes';
 
 function n(over: Partial<ChatNodeState>): ChatNodeState {
@@ -180,5 +181,52 @@ describe('collaboration turns (shared collaborationTurn.ts)', () => {
     const projects = [p('p1', Object.keys(nodes).map((id) => t(`t-${id}`, id)))];
     expect(Object.keys(nodes).filter((id) => isNodeUnread(nodes[id as keyof typeof nodes], null))).toEqual(['shown', 'legacyShown']);
     expect(selectUnreadTotal(projects, nodes, null)).toBe(2);
+  });
+});
+
+describe('Recent’s count: what Recent lists', () => {
+  const scheduled = (nodeId: string, jobId: string, over: Partial<ChatNodeState> = {}) => unread(nodeId, { origin: 'scheduled', originJobId: jobId, ...over });
+  function world() {
+    const nodes: Record<string, ChatNodeState> = {
+      mine: unread('mine'),
+      // Michi's own work, unclaimed: Recent does not list it.
+      prework: unread('prework', { origin: 'michi' }),
+      answered: unread('answered', { origin: 'michi', claimedAt: 9 }),
+      // job-a: an unread older run, superseded, and an unread newest run with an unread branch.
+      'a-old': scheduled('a-old', 'job-a'),
+      'a-new': scheduled('a-new', 'job-a'),
+      'a-branch': unread('a-branch'),
+      // job-b: its newest run is read; the older unread one is history.
+      'b-old': scheduled('b-old', 'job-b'),
+      'b-new': scheduled('b-new', 'job-b', { viewedAt: 9 }),
+      // job-c: the newest run is the person's too, listed in both places.
+      'c-new': scheduled('c-new', 'job-c', { claimedAt: 9 }),
+    };
+    const projects = [p('p1', [
+      t('t-mine', 'mine'), t('t-prework', 'prework'), t('t-answered', 'answered'),
+      t('t-a-old', 'a-old', { createdAt: 1 }), t('t-a-new', 'a-new', { createdAt: 2 }),
+      t('t-b-old', 'b-old', { createdAt: 1 }), t('t-b-new', 'b-new', { createdAt: 2 }),
+      t('t-c-new', 'c-new', { createdAt: 2 }),
+    ], [{ source: 'a-new', target: 'a-branch', kind: 'branch' }])];
+    return { nodes, projects };
+  }
+
+  it('counts the person’s unread nodes and one per job row whose newest run is unread', () => {
+    const { nodes, projects } = world();
+    // mine + answered + job-a's row + c-new (once, as the person's).
+    expect(selectUnreadTotal(projects, nodes, null)).toBe(4);
+    const candidates = NodeStatusIndex.of(nodes).unreadCandidates().candidates;
+    expect(countUnread(projects, nodes, null, candidates)).toBe(4);
+    // Read the newest run: job-a's row is read, its older run still not counted.
+    expect(selectUnreadTotal(projects, nodes, 'a-new')).toBe(4);
+    const read = { ...nodes, 'a-new': { ...nodes['a-new'], viewedAt: 9 }, 'a-branch': { ...nodes['a-branch'], viewedAt: 9 } };
+    expect(selectUnreadTotal(projects, read, null)).toBe(3);
+  });
+
+  it('counts no row for a job the loaded lists lack', () => {
+    const { nodes, projects } = world();
+    expect(selectUnreadTotal(projects, nodes, null, (jobId) => jobId !== 'job-a')).toBe(3);
+    const candidates = NodeStatusIndex.of(nodes).unreadCandidates().candidates;
+    expect(countUnread(projects, nodes, null, candidates, (jobId) => jobId !== 'job-a')).toBe(3);
   });
 });

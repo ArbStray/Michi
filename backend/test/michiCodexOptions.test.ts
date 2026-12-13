@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { michiCodexHostText } from '../src/agents/michiCodexOptions';
 import { codexAdapterOptions } from '../src/agents/runtimeFactories';
@@ -50,4 +51,18 @@ test("app-server starts without the backend's own environment; the binary cache 
   assert.equal(options.binaryCacheFile, path.join('/fixture/data', 'cache', 'codex-binary.json'));
   assert.deepEqual(Object.keys(options.spawnEnv!()).sort(), ['CODEX_HOME', 'OPENAI_API_KEY']);
   assert.equal(env.MICHI_REMOTE_TOKEN, 'fixture-token', "the caller's environment is left alone");
+});
+
+test("a workspace without a Codex MCP selection keeps every server; a listed one keeps its list; cloud mode keeps none", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-codex-mcp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { MICHI_CONFIG_DIR: dir };
+  const select = codexAdapterOptions({ host: michiTestHost() }, env).workspaceMcpServers!;
+  assert.equal(select('ws'), undefined, 'no config file');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ codexWorkspaceMcpServers: { listed: ['mail', 7], none: [], odd: 'mail' } }));
+  assert.equal(select('ws'), undefined, 'no entry for the workspace');
+  assert.deepEqual(select('listed'), ['mail']);
+  assert.deepEqual(select('none'), []);
+  assert.deepEqual(select('odd'), [], 'a malformed entry keeps none');
+  assert.deepEqual(codexAdapterOptions({ host: michiTestHost() }, { ...env, MICHI_CLOUD: '1' }).workspaceMcpServers!('ws'), []);
 });

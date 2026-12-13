@@ -323,7 +323,7 @@ contract('terminal lifecycle', async (t) => {
 
 contract('collaboration modes', async (t) => {
   const wire = await wireClient(t, false);
-  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpSlots: fakeMcpRegistry({ create: () => ({ slotId: 'contract-slot' }) as McpSlot, get: () => undefined }, { mcpPort: 0 }) },
   { client: wire.client, authFileMissing: 'no auth.json' });
   t.after(() => runtime.shutdown());
@@ -362,7 +362,7 @@ contract('skills', async (t) => {
   assertSchema('SkillsListResponse', listing);
   const wire = await wireClient(t, false, { start: false, results: { [CODEX_SKILLS_LIST]: listing } });
   const root = path.join(cwd, 'skill-mount');
-  const runtime = new CodexRuntime({ ...codexTestOptions({ skillRoots: () => [root] }), bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+  const runtime = new CodexRuntime({ ...codexTestOptions({ skillRoots: () => [root] }), bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpSlots: fakeMcpRegistry({ create: () => ({ slotId: 'contract-slot' }) as McpSlot, get: () => undefined }, { mcpPort: 0 }) },
   { client: wire.client });
   t.after(() => runtime.shutdown());
@@ -418,7 +418,7 @@ contract('translator notifications', () => {
     assertSchema('ServerNotification', message);
     translator.feed(message.method, message.params);
   }
-  assert.deepEqual(events.map((event) => event.kind), ['chunk', 'thought', 'thought', 'tool_call_update', 'tool_call_update', 'tool_call_update', 'context_usage', 'mcp_server_error', 'plan', 'tool_call_update', 'tool_call_update']);
+  assert.deepEqual(events.map((event) => event.kind), ['chunk', 'thought', 'thought', 'tool_call_update', 'tool_call_update', 'tool_call_update', 'context_usage', 'mcp_server_error', 'retry_start', 'plan', 'retry_end', 'tool_call_update', 'tool_call_update']);
   const plan = events.find((event) => event.kind === 'plan')!;
   assert.deepEqual(plan.kind === 'plan' && plan.entries, [
     { content: 'A', status: 'in_progress', priority: 'medium' },

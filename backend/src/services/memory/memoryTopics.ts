@@ -1,5 +1,5 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
-import { MEMORY_TOPIC_MAX_CHARS, type MemoryImportSource, type MemoryKind } from 'michi-shared';
+import { MEMORY_IMPORT_SOURCE_LABELS, MEMORY_TOPIC_MAX_CHARS, type MemoryImportSource, type MemoryKind } from 'michi-shared';
 import { getDb } from '../db';
 import { memoryDay, memoryRef, parseRef } from './memoryRefs';
 import { labelMemoryTopic } from './memoryService';
@@ -81,8 +81,6 @@ function workspaceName(workspaceId: string): string {
   return row?.name?.trim() || 'a workspace';
 }
 
-const IMPORT_NAMES: Record<MemoryImportSource, string> = { claude: 'Claude Code', codex: 'Codex', kiro: 'Kiro' };
-
 function clip(text: string, chars: number): string {
   const line = text.replace(/\s+/gu, ' ').trim();
   const all = Array.from(line);
@@ -140,7 +138,7 @@ export function buildTopicPassPrompt(input: { ownerUserId: string; now: number; 
     '',
     'Notes:',
     ...picked.map((row, index) => {
-      const marks = [row.kind, scope(row), ...(row.import_source ? [`from ${IMPORT_NAMES[row.import_source]}`] : []),
+      const marks = [row.kind, scope(row), ...(row.import_source ? [`from ${MEMORY_IMPORT_SOURCE_LABELS[row.import_source]}`] : []),
         `said ${memoryDay(row.observed_at ?? row.created_at)}`];
       return `- ${listed[index].ref} · ${marks.join(' · ')}: ${clip(row.body, TOPIC_PASS_LIMITS.bodyChars)}`;
     }),

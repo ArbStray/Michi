@@ -134,7 +134,7 @@ test('Home opens slash and mention suggestions below the composer and flips when
   await expectComposerGap(mentions, frame, 'below');
   await page.setViewportSize({ width: 1280, height: 360 });
   await expectComposerGap(mentions, frame, 'above');
-  await expect(mentions.locator('.michi-menu-footer')).toBeInViewport();
+  await expect(mentions).toBeInViewport();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expectComposerGap(mentions, frame, 'below');
 });
@@ -212,8 +212,12 @@ test('glass menus keep the overlay frost whatever the sidebar glass, honour redu
   await workspace.screenshot({ path: info.outputPath('reduced-transparency.png') });
 });
 
-test('the corner radius preference reshapes menus, modals, rows and controls together', async ({ page }, info) => {
-  await bootMenus(page, 'bone', { cornerRadius: 10 });
+test('menus, modals, rows and controls all take their corners from the radius tokens', async ({ page }, info) => {
+  await bootMenus(page, 'bone');
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--ui-radius', '10px');
+    document.documentElement.style.setProperty('--ui-radius-sm', '5px');
+  });
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const paletteDialog = page.getByRole('dialog', { name: /Command palette/i });
   await expect(paletteDialog).toHaveCSS('border-radius', '10px');
@@ -233,7 +237,7 @@ test('the corner radius preference reshapes menus, modals, rows and controls tog
   await expect(context).toHaveCSS('border-radius', '10px');
   await page.keyboard.press('Escape');
 
-  // Square is a valid choice too: 0 flattens every surface and row.
+  // 0 flattens every surface and row.
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--ui-radius', '0px');
     document.documentElement.style.setProperty('--ui-radius-sm', '0px');

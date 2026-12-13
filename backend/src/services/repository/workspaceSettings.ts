@@ -1,7 +1,8 @@
 // Per-workspace settings: the aiGlobalContext and Instructions keys of workspaces.settings,
 // and the always-allow tool grants.
 import { isAssistantWorkspaceSettings, parseWorkspaceSettings } from 'michi-shared';
-import { getDb } from '../db';
+import { getDb, runInTransaction } from '../db';
+import { recordStructureChange } from '../structureEvents';
 
 // --- aiGlobalContext toggle (stored inside workspaces.settings JSON) ---
 
@@ -53,6 +54,60 @@ export function getWorkspaceInstructions(workspaceId: string): string | null {
     .get(workspaceId) as { settings: string | null } | undefined;
   const value = parseWorkspaceSettings(row?.settings)?.instructions;
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
+}
+
+interface InstructionsTarget { name: string; settings: Record<string, unknown>; instructions: string | null }
+
+/**
+ * A workspace whose Instructions an agent may change, as stored: not in
+ * Trash, not archived, not the assistant's own, and in cloud mode the user's.
+ */
+function instructionsTarget(workspaceId: string, userId?: string): InstructionsTarget | null {
+  const owned = process.env.MICHI_CLOUD === '1' && userId !== undefined;
+  const params: [string, ...string[]] = owned ? [workspaceId, userId] : [workspaceId];
+  const row = getDb()
+    .prepare(`SELECT name, settings, deleted_at, archived_at FROM workspaces WHERE id = ? AND purged_at IS NULL${owned ? ' AND owner_user_id = ?' : ''}`)
+    .get(...params) as { name: string; settings: string | null; deleted_at: number | null; archived_at: number | null } | undefined;
+  if (!row || row.deleted_at !== null || row.archived_at !== null || isAssistantWorkspaceSettings(row.settings)) return null;
+  const settings = parseWorkspaceSettings(row.settings) ?? {};
+  const value = settings.instructions;
+  return { name: row.name, settings, instructions: typeof value === 'string' && value.trim().length > 0 ? value : null };
+}
+
+/** The workspace's name and Instructions, or null when an agent may not change them (instructionsTarget). */
+export function readWritableWorkspaceInstructions(workspaceId: string, userId?: string): { name: string; instructions: string | null } | null {
+  const target = instructionsTarget(workspaceId, userId);
+  return target && { name: target.name, instructions: target.instructions };
+}
+
+export type WorkspaceInstructionsWrite =
+  | { status: 'saved'; previous: string | null; instructions: string | null }
+  | { status: 'conflict'; current: string | null }
+  | { status: 'unavailable' };
+
+/**
+ * Replace the workspace's Instructions (null or blank: remove them) when they
+ * still read `expected` (null: none), keeping the other settings keys. Every
+ * window re-reads the workspace after a change.
+ */
+export function setWorkspaceInstructions(
+  workspaceId: string, expected: string | null, next: string | null, userId?: string,
+): WorkspaceInstructionsWrite {
+  return runInTransaction((): WorkspaceInstructionsWrite => {
+    const target = instructionsTarget(workspaceId, userId);
+    if (!target) return { status: 'unavailable' };
+    if (target.instructions !== expected) return { status: 'conflict', current: target.instructions };
+    const value = next !== null && next.trim().length > 0 ? next : null;
+    if (value !== target.instructions) {
+      const { settings } = target;
+      if (value === null) delete settings.instructions;
+      else settings.instructions = value;
+      getDb().prepare('UPDATE workspaces SET settings = ?, updated_at = ? WHERE id = ?')
+        .run(Object.keys(settings).length > 0 ? JSON.stringify(settings) : null, Date.now(), workspaceId);
+      recordStructureChange({ entity: 'workspace', op: 'updated', workspaceId });
+    }
+    return { status: 'saved', previous: target.instructions, instructions: value };
+  });
 }
 
 // --- per-workspace, per-tool always-allow grants ---

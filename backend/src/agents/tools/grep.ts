@@ -22,7 +22,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { minimatch } from "minimatch";
-import ignoreLib from "ignore";
+import { loadGitignore, walkSearchFiles } from "./searchFiles";
 import { resolveWithinCwd, PathSandboxError } from "./pathSandbox";
 import {
     truncateHead,
@@ -34,7 +34,6 @@ import { errorResult, type ToolResult } from "./types";
 
 const DEFAULT_LIMIT = 100;
 const FILE_SIZE_SKIP = 1024 * 1024;
-const ALWAYS_SKIP = new Set([".git", "node_modules", ".next", ".turbo", "dist", "build"]);
 
 export interface GrepArgs {
     pattern: string;
@@ -89,13 +88,15 @@ export async function executeGrep(args: GrepArgs, cwd: string): Promise<ToolResu
     let limitReached = false;
     let linesTruncated = 0;
 
+    const skipped = { unreadable: 0, defaults: 0, ignoredFiles: 0, ignoredDirectories: 0, large: 0 };
     const isFileTarget = stat.isFile();
     const targets: Array<{ abs: string; relFromRoot: string }> = [];
     if (isFileTarget) {
         targets.push({ abs: searchRoot, relFromRoot: path.basename(searchRoot) });
     } else {
-        await walkFiles(searchRoot, searchRoot, cwd, ig, args.glob, (rel, abs) => {
-            targets.push({ abs, relFromRoot: rel });
+        await walkSearchFiles(searchRoot, searchRoot, cwd, ig, skipped, (rel, abs) => {
+            if (!args.glob || minimatch(rel, args.glob, { dot: true, matchBase: true })) targets.push({ abs, relFromRoot: rel });
+            return true;
         });
     }
 
@@ -108,14 +109,19 @@ export async function executeGrep(args: GrepArgs, cwd: string): Promise<ToolResu
         try {
             st = await fs.stat(abs);
         } catch {
+            skipped.unreadable++;
             continue;
         }
-        if (st.size > FILE_SIZE_SKIP) continue;
+        if (st.size > FILE_SIZE_SKIP) {
+            skipped.large++;
+            continue;
+        }
 
         let content: string;
         try {
             content = (await fs.readFile(abs)).toString("utf-8");
         } catch {
+            skipped.unreadable++;
             continue;
         }
         const fileLines = content.split("\n");
@@ -161,60 +167,17 @@ export async function executeGrep(args: GrepArgs, cwd: string): Promise<ToolResu
         trailing.push(`[output truncated at ${formatSize(details.outputBytes)}]`);
     }
     if (linesTruncated > 0) trailing.push(`[${linesTruncated} long line(s) cut at 500 chars]`);
+    // Only the skips that could hide a match; .git and node_modules are named only when nothing matched.
+    const skips = ([
+        ["files >1 MB", skipped.large], ["unreadable entries", skipped.unreadable], [".gitignore files", skipped.ignoredFiles],
+        [".gitignore directories", skipped.ignoredDirectories], ["default entries", content ? 0 : skipped.defaults],
+    ] as const).filter(([, count]) => count > 0);
+    if (skips.length) trailing.push(`[skipped: ${skips.map(([label, count]) => `${label}: ${count}`).join(", ")}]`);
     if (trailing.length > 0) text = `${text}\n\n${trailing.join("\n")}`;
 
     return { content: [{ type: "text", text }], details: out };
 }
 
-async function walkFiles(
-    dir: string,
-    root: string,
-    cwd: string,
-    ig: ReturnType<typeof ignoreLib> | null,
-    glob: string | undefined,
-    visit: (relFromRoot: string, abs: string) => void,
-): Promise<void> {
-    let entries: string[];
-    try {
-        entries = await fs.readdir(dir);
-    } catch {
-        return;
-    }
-    entries.sort();
-    for (const name of entries) {
-        if (ALWAYS_SKIP.has(name)) continue;
-        const abs = path.join(dir, name);
-        const relFromCwd = toPosix(path.relative(cwd, abs));
-        if (ig && relFromCwd && ig.ignores(relFromCwd)) continue;
-        let st;
-        try {
-            st = await fs.stat(abs);
-        } catch {
-            continue;
-        }
-        const relFromRoot = toPosix(path.relative(root, abs));
-        if (st.isDirectory()) {
-            await walkFiles(abs, root, cwd, ig, glob, visit);
-        } else if (st.isFile()) {
-            if (glob && !minimatch(relFromRoot, glob, { dot: true, matchBase: true })) continue;
-            visit(relFromRoot, abs);
-        }
-    }
-}
-
-async function loadGitignore(cwd: string): Promise<ReturnType<typeof ignoreLib> | null> {
-    try {
-        const raw = await fs.readFile(path.join(cwd, ".gitignore"), "utf-8");
-        return ignoreLib().add(raw);
-    } catch {
-        return null;
-    }
-}
-
 function escapeRegex(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function toPosix(p: string): string {
-    return p.split(path.sep).join("/");
 }

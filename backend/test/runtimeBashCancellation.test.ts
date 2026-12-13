@@ -11,6 +11,20 @@ test('bash abort before dispatch never creates a child', async (t) => {
   await assert.rejects(executeBash({ command: 'echo should-not-run' }, '/tmp', { signal: controller.signal }), { name: 'AbortError' });
 });
 
+test('bash publishes output while running and stops publishing on abort', { skip: process.platform === 'win32' }, async () => {
+  const controller = new AbortController();
+  const updates: string[] = [];
+  const running = executeBash({ command: `trap 'echo stopped >&2; exit' TERM; echo ready >&2; sleep 2` }, '/tmp', {
+    signal: controller.signal,
+    onOutput: (output) => {
+      updates.push(output);
+      controller.abort();
+    },
+  });
+  await assert.rejects(running, { name: 'AbortError' });
+  assert.deepEqual(updates, ['ready\n']);
+});
+
 for (const ignoreTerm of [false, true]) {
   test(`bash cancellation retires its real process group${ignoreTerm ? ' with forced escalation' : ''}`, { skip: process.platform === 'win32' }, async (t) => {
     const spawn = processes.spawnAgentProcess;
@@ -37,3 +51,15 @@ for (const ignoreTerm of [false, true]) {
     assert.ok(child?.exitCode !== null || child?.signalCode !== null);
   });
 }
+
+test('bash progress includes new output beyond the final capture cap', { skip: process.platform === 'win32' }, async () => {
+  const updates: string[] = [];
+  const result = await executeBash({ command: `node -e 'process.stdout.write("x".repeat(1024*1024)+"\\n")'; echo progress-after-cap; sleep 0.3` }, '/tmp', {
+    onOutput: output => updates.push(output),
+  });
+  assert.equal(result.details?.exitCode, 0);
+  assert.ok(updates.some(output => output.includes('progress-after-cap')));
+  const output = result.content[0];
+  assert.ok(output?.type === 'text');
+  assert.match(output.text, /output buffer hit/);
+});

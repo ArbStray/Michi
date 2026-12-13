@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  PAGE_COMPONENT_LIMITS, parsePageComponentInput, parsePageComponentSource, parsePageComponentVersionSource, validatePageComponentProps,
+  PAGE_COMPONENT_LIMITS, parsePageComponentInput, parsePageComponentSource, parsePageComponentVersionSource, checkPageComponentProps,
   type PageComponent, type PageComponentReference, type PageComponentSource, type PageComponentVersionSource,
   type PageComponentVersion,
 } from 'michi-shared';
@@ -30,8 +30,7 @@ const toComponent = (r:ComponentRow, versions:number):PageComponent => ({
 const getRow = (workspaceId:string, ownerUserId:string, componentId:string, includeDeleted=false):ComponentRow => {
   requirePagesWorkspace(workspaceId,ownerUserId);
   const row=db().prepare('SELECT * FROM page_components WHERE id=? AND workspace_id=? AND owner_user_id=?').get(componentId,workspaceId,ownerUserId) as ComponentRow|undefined;
-  if(!row)return fail('Component not found',404,'not_found');
-  if(!includeDeleted&&row.deleted_at!==null)return fail('Component not found',404,'not_found');
+  if (!row || (!includeDeleted && row.deleted_at !== null)) throw new PageWriteError(404, 'not_found', `componentId ${JSON.stringify(componentId)} was not found. Fix: use an ID from list_page_components`, 'NOT_FOUND');
   return row;
 };
 const getVersion = (id:string, version:number):VersionRow => {
@@ -54,7 +53,7 @@ function libraryRevision(workspaceId:string,ownerUserId:string):number {
 }
 function bumpLibrary(workspaceId:string,ownerUserId:string,expected:number,now:number):number {
   const current=libraryRevision(workspaceId,ownerUserId);
-  if(!Number.isSafeInteger(expected)||expected!==current)fail('Component library changed; reread and retry',409,'stale_revision');
+  if(!Number.isSafeInteger(expected)||expected!==current)throw new PageWriteError(409, 'stale_revision', `expectedLibraryRevision ${expected} differs from the current revision ${current}. Fix: reread list_page_components and pass its revision`, 'CONFLICT');
   const next=current+1;
   db().prepare(`INSERT INTO page_component_libraries(workspace_id,owner_user_id,revision,updated_at) VALUES(?,?,?,?)
     ON CONFLICT(workspace_id) DO UPDATE SET owner_user_id=excluded.owner_user_id,revision=excluded.revision,updated_at=excluded.updated_at`).run(workspaceId,ownerUserId,next,now);
@@ -90,9 +89,9 @@ export class PageComponents {
   }
   read(workspaceId:string,ownerUserId:string,componentId:string,version?:number,options:{includeDisabled?:boolean}={}):PageComponentVersion {
     const row=getRow(workspaceId,ownerUserId,componentId);
-    if(!row.enabled&&!options.includeDisabled)fail('Component is disabled',404,'not_found');
+    if (!row.enabled && !options.includeDisabled) throw new PageWriteError(404, 'not_found', `componentId ${JSON.stringify(componentId)} is disabled. Fix: choose an enabled component from list_page_components`, 'NOT_FOUND');
     const selected=version??row.active_version;
-    if(!Number.isSafeInteger(selected)||selected<1||selected>row.latest_version)fail('Invalid component version');
+    if(!Number.isSafeInteger(selected)||selected<1||selected>row.latest_version)throw new PageWriteError(400, 'invalid', `version ${selected} must be an integer from 1 to ${row.latest_version}. Fix: omit the version to use the active one`, 'INVALID_ARGUMENT');
     return dtoVersion(getVersion(componentId,selected));
   }
   references(workspaceId:string,ownerUserId:string,componentId:string):PageComponentReference[] {
@@ -110,8 +109,9 @@ export class PageComponents {
     });
   }
   private saveAttributed(workspaceId:string,ownerUserId:string,args:{expectedLibraryRevision:number;input:unknown;now?:number},attribution:()=>PageComponentVersionSource):{component:PageComponent;version:PageComponentVersion;revision:number} {
-    const now=pageTimestamp(args.now),input=parsePageComponentInput(args.input);
-    if(!input)return fail('Invalid component definition');
+    const now=pageTimestamp(args.now),parsed=parsePageComponentInput(args.input);
+    if (!parsed.ok) throw new PageWriteError(400, 'invalid', parsed.message, 'INVALID_ARGUMENT');
+    const input = parsed.value;
     return pagesTransaction(()=>{
       const source=attribution();
       const revision=bumpLibrary(workspaceId,ownerUserId,args.expectedLibraryRevision,now);
@@ -216,8 +216,11 @@ export class PageComponents {
       for(const r of parsed)insert.run(ownerUserId,workspaceId,r.componentId,hostKind,r.pageId??null,r.blockId??null,r.databaseId??null,r.viewId??null,r.pinnedVersion,r.protected?1:0,r.hostRevision,at);
     });
   }
-  validateProps(workspaceId:string,ownerUserId:string,componentId:string,version:number,props:unknown):Record<string,unknown>|null {
-    const record=this.read(workspaceId,ownerUserId,componentId,version); return validatePageComponentProps(record.propsSchema,props);
+  validateProps(workspaceId:string,ownerUserId:string,componentId:string,version:number,props:unknown):Record<string,unknown> {
+    const record = this.read(workspaceId, ownerUserId, componentId, version);
+    const parsed = checkPageComponentProps(record.propsSchema, props);
+    if (!parsed.ok) throw new PageWriteError(400, 'invalid', parsed.message, 'INVALID_ARGUMENT');
+    return parsed.value;
   }
 }
 

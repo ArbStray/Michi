@@ -127,13 +127,17 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
       const list = messagesRef.current;
       const nextWin = next(current, list);
       if (windowStart(nextWin, list) >= windowStart(current, list)) return current;
-      const at = contentTop(current.id);
-      anchorRef.current = at === null ? null : { id: current.id, at };
+      // The first frame drawn, not the window's first message: the list
+      // leaves some out (an Agent Run wake's prompt, a steer shown inside its
+      // reply), and the window often opens on one.
+      const id = scrollRef.current?.querySelector<HTMLElement>('[data-msg-id]')?.dataset.msgId;
+      const at = id ? contentTop(id) : null;
+      anchorRef.current = id && at !== null ? { id, at } : null;
       return nextWin;
     });
     if (urgent) apply();
     else startTransition(apply);
-  }, [contentTop]);
+  }, [scrollRef, contentTop]);
 
   const mountMore = useCallback(() => {
     grow((current, list) => windowFrom(current.nodeId, list, windowStart(current, list) - PROGRESSIVE_BATCH), true);
@@ -166,6 +170,12 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
     let stable = 0;
     let done = false;
     let at = anchor.at;
+    // Where the hold has put the view. Near the end of the scroll range the
+    // view can sit short of it: a batch that measured taller for a frame
+    // shrinks as it settles, and the range clamps the view before the hold
+    // makes up the shrink. The hold puts back what the clamp took; any other
+    // move is the reader's own.
+    let meant = el.scrollTop;
     const started = performance.now();
     const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
     const finish = () => {
@@ -180,13 +190,13 @@ export function useProgressiveMount({ nodeId, messages, scrollRef, initialTarget
       if (done) return;
       const now = contentTop(anchor.id);
       if (now === null) { finish(); return; }
-      if (Math.abs(now - at) > 0.5) {
-        latest.current.adjustScroll(now - at);
-        at = now;
-        stable = 0;
-      } else {
-        stable += 1;
-      }
+      const atEnd = el.scrollTop >= el.scrollHeight - el.clientHeight - 0.5;
+      const clamped = atEnd ? Math.max(0, meant - el.scrollTop) : 0;
+      const moved = now - at;
+      at = now;
+      stable = Math.abs(moved) > 0.5 ? 0 : stable + 1;
+      meant = el.scrollTop + clamped + moved;
+      if (Math.abs(clamped + moved) > 0.5) latest.current.adjustScroll(clamped + moved);
       // Following the tail, the follow pins move the view on from here.
       if (latest.current.following() || stable >= HOLD_STABLE_FRAMES || performance.now() - started >= HOLD_MAX_MS) finish();
       else frame = requestAnimationFrame(hold);

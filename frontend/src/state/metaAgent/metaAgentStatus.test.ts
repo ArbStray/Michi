@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MetaAgentOverview, SpacesFirstRunStatus } from 'michi-shared';
 import type { MetaAgentInfo } from '../../services/api/metaAgent';
-import { metaAgentStatus, upkeepRetryHelps, upkeepStoppedHeadline, upkeepStopScope, type MetaAgentStatusInput } from './metaAgentStatus';
+import { metaAgentStatus, upkeepRetryHelps, type MetaAgentStatusInput } from './metaAgentStatus';
 
 const INFO: MetaAgentInfo = {
   settings: { runtimeId: null, providerId: null, modelId: null, reasoning: null },
@@ -93,19 +93,17 @@ describe('where a Pages upkeep stop holds', () => {
   const cursors = [row('a', 'alpha', 'error'), row('b', 'beta', 'error'), row('c', 'gamma', 'error'), row('d', 'delta')];
   const stop = (workspaceIds: string[], message = 'The model refused', reason: 'other' | 'workspace-data' = 'other') => ({ reason, message, workspaceIds });
 
-  it('names the stopped workspaces, two at most, and says whether others keep going', () => {
-    expect(upkeepStoppedHeadline(stop(['a']), cursors)).toBe('Pages upkeep stopped in alpha');
-    expect(upkeepStoppedHeadline(stop(['a', 'b', 'c']), cursors)).toBe('Pages upkeep stopped in alpha, beta +1');
-    expect(upkeepStopScope(stop(['a']), cursors).othersRun).toBe(true);
-    expect(upkeepStopScope(stop(['a']), [row('a', 'alpha', 'error'), row('d', 'delta', 'paused')]).othersRun).toBe(false);
+  it('a stop that holds some workspaces while another keeps updating stays in their rows: no stopped state, no Settings dot', () => {
+    const partial = overview({ state: 'error', error: 'The model refused', stopped: stop(['a']), cursors });
+    expect(metaAgentStatus({ info: INFO, overview: partial })).toMatchObject({ kind: 'normal', reason: null, stop: null, settingsAlert: false });
+    expect(kind({ info: INFO, overview: partial, firstRun: firstRun({ data: reading }) })).toBe('first-run');
   });
 
-  it('says only "stopped" when it holds every running workspace, the message names them, or nothing is known', () => {
-    expect(upkeepStoppedHeadline(stop([]), cursors)).toBe('Pages upkeep stopped');
-    expect(upkeepStoppedHeadline(stop(['a']), [row('a', 'alpha', 'error'), row('d', 'delta', 'paused')])).toBe('Pages upkeep stopped');
-    expect(upkeepStoppedHeadline(stop(['a'], 'Conversation data in alpha is out of step'), cursors)).toBe('Pages upkeep stopped');
-    expect(upkeepStoppedHeadline(stop(['a']))).toBe('Pages upkeep stopped');
-    expect(upkeepStoppedHeadline(null, cursors)).toBe('Pages upkeep stopped');
+  it('a stop holds everything when it holds every running workspace, names none, or the workspaces are not known', () => {
+    expect(metaAgentStatus({ info: INFO, overview: overview({ stopped: stop(['a']), cursors: [row('a', 'alpha', 'error'), row('d', 'delta', 'paused')] }) }))
+      .toMatchObject({ kind: 'stopped', reason: 'The model refused', settingsAlert: true });
+    expect(kind({ info: INFO, overview: overview({ stopped: stop([]), cursors }) })).toBe('stopped');
+    expect(kind({ info: INFO, overview: overview({ stopped: stop(['a']) }) })).toBe('stopped');
   });
 
   it('a retry helps anything but a workspace-data stop', () => {

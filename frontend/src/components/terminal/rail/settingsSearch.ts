@@ -37,8 +37,8 @@ const UPKEEP_WORDS = ['meta agent', 'pages upkeep', 'maintenance'] as const;
 export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
   return [
     ...entries('runtime', 'Model', [
-      { label: 'Runtime', description: 'Applies to new chats.', keywords: ['claude', 'kiro', 'codex', 'pi', 'crew', 'agent'] },
-      { label: 'Reasoning effort', description: 'Some providers ignore it.', keywords: ['thinking', 'effort', 'low', 'high', 'max'] },
+      { label: 'New chats', description: 'Runtime, model and thinking effort.',
+        keywords: ['runtime', 'model', 'provider', 'claude', 'kiro', 'codex', 'pi', 'crew', 'agent', 'thinking', 'reasoning', 'effort', 'low', 'high', 'max'] },
       { label: 'Native Resume', description: 'Reopen chats in the runtime’s own session.', keywords: ['resume', 'session'] },
       { label: 'Native Fork', description: 'Branch chats in the runtime’s own session.', keywords: ['fork', 'branch', 'session'] },
       { label: 'Prompt cache', runtime: 'claude', description: 'One-hour cache writes cost more.',
@@ -47,8 +47,9 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ...entries('runtime', 'Chats', [
       { label: 'Your instructions', description: 'How agents work with you, in every new chat on every runtime.',
         keywords: ['instructions', 'system prompt', 'custom instructions', 'preferences', 'style', 'tone', 'rules'] },
-      { label: 'Follow-up questions', keywords: ['suggestions', 'follow up', 'explore further', 'count'] },
+      { label: 'Explore further', keywords: ['suggestions', 'follow up', 'follow-up questions', 'count'] },
       { label: 'Expand on phone', keywords: ['follow up', 'explore further', 'mobile', 'collapsed'] },
+      { label: 'Dictation language', description: 'Automatic, or one language to go faster.', keywords: ['dictation', 'voice', 'speech', 'mic', 'microphone', 'language', '听写', '语音'] },
       { label: 'Use global permissions', description: 'One permission mode for all chats, or one per chat.', keywords: ['permissions', 'ask', 'trust', 'yolo', 'approve', 'approval'] },
     ]),
     ...entries('runtime', 'Claude subagent defaults', [
@@ -66,7 +67,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ]),
     ...entries('companion', 'Model', [
       { label: 'Conversations', description: 'Same as Settings › Runtime & model.', keywords: [...AGENT_WORDS, 'runtime', 'model'] },
-      { label: 'Background work', description: 'What check-ins and Pages upkeep run on: the same as conversations, or a runtime, model and reasoning of their own.', keywords: [...AGENT_WORDS, ...UPKEEP_WORDS, 'runtime', 'model', 'custom', 'reasoning', 'effort'] },
+      { label: 'Check-ins and Pages upkeep', description: 'What check-ins and Pages upkeep run on: the same as conversations, or a runtime, model and reasoning of their own.', keywords: [...AGENT_WORDS, ...UPKEEP_WORDS, 'background work', 'runtime', 'model', 'custom', 'reasoning', 'effort'] },
     ]),
     ...entries('companion', 'Instructions', [
       { label: 'Your rules', description: 'What it must always follow.', keywords: [...AGENT_WORDS, 'instructions', 'rules'] },
@@ -96,7 +97,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs, phone access and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled', 'quit', 'local'] },
     ]),
     ...entries('machines', 'Phone access', [
-      { label: 'Phone access', keywords: ['open on your phone', 'mobile', 'qr', 'tunnel', 'sign-in link', 'connect phone'] },
+      { label: 'Phone access', keywords: ['phone access', 'web access', 'open in a browser', 'open on your phone', 'mobile', 'qr', 'tunnel', 'tailscale', 'sign-in link', 'connect phone'] },
     ]),
     ...entries('appearance', 'Theme', [
       { label: 'Palette', description: 'Bone, Slate, White, Monokai, Gruvbox or Black.', keywords: ['theme', 'dark', 'light', 'bone', 'slate', 'white', 'monokai', 'gruvbox', 'black', 'color', 'theme.palette'] },
@@ -118,10 +119,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
     ...entries('appearance', 'Advanced', [
       { label: 'Interface font', description: 'Menus, labels and message text.', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'message font', 'theme.uiFont', 'theme.messageFont'] },
       { label: 'Composer size', keywords: ['font size', 'text size', 'theme.composerFontSize'] },
-      { label: 'Code blocks', description: 'Hairline or Header.', keywords: ['code block style', 'language label', 'hairline', 'header', 'theme.codeBlockStyle'] },
-      { label: 'Code wrap', keywords: ['code', 'wrap', 'scroll', 'theme.codeWrap'] },
-      { label: 'Corner radius', keywords: ['rounded', 'radius', 'theme.cornerRadius'] },
-      { label: 'Sidebar row style', keywords: ['sidebar', 'cards', 'theme.sidebarRowStyle'] },
       { label: 'Sidebar timestamps', keywords: ['sidebar', 'time', 'last active', 'theme.sidebarTimestamps'] },
       { label: 'Window glass', description: 'Turn off if drawers or ⌘K flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
       { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
@@ -149,18 +146,23 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Deleted items', description: 'Restore deleted threads, pages and workspaces.', keywords: ['trash', 'restore', 'undelete', 'recover', 'bin'] },
     ]),
     ...entries('archived', undefined, [
-      { label: 'Archived threads', description: 'Unarchive threads and nodes, or move them to Trash.', keywords: ['archive', 'unarchive', 'hidden'] },
+      { label: 'Archived threads', description: 'Unarchive threads and chats, or move them to Trash.', keywords: ['archive', 'unarchive', 'hidden'] },
     ]),
     ...entries('backup', undefined, [
-      { label: 'Backup and restore', description: 'Export chosen workspaces, conversations and Agent data, or restore them.', keywords: ['export', 'import', 'restore', 'json', 'tool output'] },
+      { label: 'Backup & restore', description: 'Export chosen workspaces, conversations and Agent data, or restore them.', keywords: ['export', 'import', 'restore', 'json', 'tool output'] },
     ]),
     ...entries('scheduled', 'Background', [
       { label: 'Default scheduled job thread', description: 'One ongoing thread, or a new thread each run.', keywords: ['scheduled', 'jobs', 'cron'] },
+      { label: 'Agent Runs in scheduled runs', keywords: ['jobs', 'subagents'] },
+    ]),
+    ...entries('time', undefined, [
+      { label: 'Time spent', description: 'How long each thread, Page or mock was in front of you.', keywords: ['time', 'hours', 'tracking', 'focus'] },
     ]),
     ...entries('update', undefined, [
       { label: 'Michi on this machine', keywords: ['check for updates', 'update now', 'version', 'revision'] },
     ]),
     // Digest's shortcut is found through the Digest switch above, on or off.
+    ...entries('shortcuts', 'Composer', [{ label: 'Dictate', keywords: ['dictation', 'microphone', 'hold', 'toggle'] }]),
     ...shortcutGroups(name).flatMap((group) => group.bindings.filter((binding) => !binding.digest).map((binding) => ({
       page: 'shortcuts' as const, group: group.title, label: binding.label, description: binding.keys, keywords: ['shortcut', 'keyboard'],
     }))),
@@ -177,7 +179,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Trust', description: 'Which workflows run without a plan card.', keywords: ['trust', 'revoke', 'plan card', 'recipe'] },
     ]),
     ...entries('experimental', undefined, [
-      { label: 'Unified pages', description: 'Saved Artifacts become pages, found with the page picker and @.', keywords: ['pages', 'artifacts', 'page picker', 'experimental'] },
       { label: 'Digest', description: 'Synthesize selected chats into a source-tracked document. Off by default.', keywords: ['digest', 'summary', 'synthesis', 'features.digest'] },
     ]),
   ];

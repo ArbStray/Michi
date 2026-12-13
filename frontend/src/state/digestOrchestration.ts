@@ -108,7 +108,7 @@ export function useDigestOrchestration({
     async (projectId: string, sources: string[], customPrompt?: string) => {
       for (let i = 1; i < sources.length; i++) {
         if (!sameTree(sources[0], sources[i])) {
-          toast.error('Cannot digest nodes from different threads.');
+          toast.error('Cannot digest chats from different threads.');
           throw new Error('cross-tree digest');
         }
       }

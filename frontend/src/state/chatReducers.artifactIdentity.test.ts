@@ -49,6 +49,8 @@ describe('an artifact the backend reports is matched by its id, never another on
   it("an older backend's report, without an id, still finds its artifact by name", () => {
     const p = project(artifact('ctx-c', 'Foo'));
     expect(rows(updated(p, undefined, 'foo', 5))).toEqual([['ctx-c', 'foo', 5]]);
+    const kana = project(artifact('ctx-k', 'ガイド'));
+    expect(rows(updated(kana, undefined, 'ガイド'.normalize('NFD'), 5)).map(([id, , size]) => [id, size])).toEqual([['ctx-k', 5]]);
   });
 
   it("a window's own new artifact takes the id it was given (newId) and still a free name", () => {

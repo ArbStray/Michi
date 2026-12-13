@@ -67,11 +67,16 @@ for (const accepted of [true, false]) {
     await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('kiro-steer-desktop.png'), animations: 'disabled' });
     await page.setViewportSize({ width: 390, height: 844 });
-    const button = page.getByRole('button', { name: 'Steer', exact: true });
-    await expect(button).toHaveText('1');
+    // A phone steers from the queue's caption, away from Stop.
+    const button = page.locator('.t-queue-cap').getByRole('button', { name: 'Steer', exact: true });
+    await expect(button.getByText('Steer', { exact: true })).toBeVisible();
+    await expect(page.locator('.terminal-composer__toolbar').getByRole('button', { name: 'Steer', exact: true })).toHaveCount(0);
+    await expect(page.locator('.t-queue-cap > span').first()).toHaveText('Queued');
     const bounds = await button.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(391);
+    const stop = await page.getByRole('button', { name: 'Stop stream', exact: true }).boundingBox();
+    expect(stop!.y - (bounds!.y + bounds!.height)).toBeGreaterThan(40);
     await page.screenshot({ path: info.outputPath('kiro-steer-mobile.png'), animations: 'disabled' });
     await button.click();
     await expect.poll(() => steers.length).toBe(1);

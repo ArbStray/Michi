@@ -20,7 +20,7 @@ export interface TerminalAccess {
 }
 
 const MESSAGES: Record<TerminalUnavailableReason, string> = {
-  'phone-off': 'Terminals are off for phones on this machine. Turn them on in Settings › Phone access on your computer.',
+  'phone-off': 'Terminals are off for phone access on this machine. Turn them on in Settings › Phone access › Terminal on your computer.',
   hosted: 'Terminals are not available on hosted Michi backends.',
   unsupported: '',
 };

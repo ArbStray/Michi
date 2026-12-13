@@ -92,3 +92,38 @@ export class KiroAuthGate {
 }
 
 export const kiroAuth = new KiroAuthGate();
+
+/** Only the synchronous request opener receives the bearer. Status checks need no opener. */
+export function readDictationCredential(
+  open?: (token: string, arn: string, region: string) => void,
+  paths = kiroCredentialPaths(),
+): 'sign_in' | 'unavailable' | 'connection_lost' | undefined {
+  let failure: 'sign_in' | 'unavailable' = 'sign_in';
+  for (const path of paths) {
+    if (!existsSync(path)) continue;
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(path, { readOnly: true });
+      db.exec('PRAGMA busy_timeout=100');
+      // Project fields in SQLite so the refresh token never enters JS memory.
+      const row = db.prepare(`SELECT
+        json_extract(a.value, '$.access_token') AS token,
+        json_extract(a.value, '$.expires_at') AS expiry,
+        json_extract(s.value, '$.arn') AS arn
+        FROM auth_kv a, state s
+        WHERE a.key = 'kirocli:odic:token' AND s.key = 'api.codewhisperer.profile'
+          AND json_valid(a.value) AND json_valid(s.value)`).get();
+      if (!row || typeof row.token !== 'string' || !row.token || typeof row.expiry !== 'string'
+        || !(Date.parse(row.expiry) > Date.now() + 60_000) || typeof row.arn !== 'string') continue;
+      const region = /^arn:aws:codewhisperer:([a-z0-9-]+):\d{12}:profile\/[a-zA-Z0-9]{12}$/.exec(row.arn)?.[1];
+      if (!region) continue;
+      if (region !== 'us-east-1' && region !== 'eu-central-1') return 'unavailable';
+      try { open?.(row.token, row.arn, region); }
+      catch { return 'connection_lost'; }
+      return;
+    } catch {
+      failure = 'unavailable';
+    } finally { db?.close(); }
+  }
+  return failure;
+}

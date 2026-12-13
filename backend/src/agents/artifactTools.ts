@@ -35,12 +35,15 @@
  * windows drop the artifact.
  */
 
+import type { McpSlotCallbacks } from "michi-runtime/internal/contract/mcp";
+import type { BridgeContextResult } from "michi-runtime/internal/contract/tools";
+import { artifactArgumentError } from "./toolBridge";
+import { codedErrorResult } from "./tools/types";
 import fs from "fs";
 import path from "path";
-import { artifactTypeForPath } from "michi-shared";
+import { artifactNameKey, artifactTypeForPath, normalizeArtifactName } from "michi-shared";
 import { deleteContextAtomically, getWorkspace, listContexts, type ContextRow } from "../services/dbRepository";
 import { resolveWorkspaceRegularFile } from "../services/workspaceFiles";
-import { unifiedPagesFeature } from "../services/pages/savedPages";
 import { NotFoundError, verifySandbox } from "../services/workspaceSandbox";
 import { normalizeWorkspaceCwd } from "./tools/pathSandbox";
 import type { ArtifactToolName } from "./artifactToolNames";
@@ -269,12 +272,25 @@ function artifactView(row: ContextRow): Record<string, unknown> {
     pinned: isPinned(row),
     updatedAt: new Date(row.updated_at).toISOString(),
     ...(typeof row.size === "number" ? { size: row.size } : {}),
-    // Its page, while unified pages are on: read_page reads it, edit_page adds notes.
-    ...(row.page_id && unifiedPagesFeature.isEnabled() ? { pageId: row.page_id } : {}),
+    // Its page (unified pages): read_page reads it, edit_page adds notes.
+    ...(row.page_id ? { pageId: row.page_id } : {}),
   };
 }
 
 /** What save_artifact and update_artifact answer: the artifact, and its page when it has one (unified pages). */
+export function writeArtifactTool(tool: "save_artifact" | "update_artifact", args: { name: string; body?: string; path?: string },
+  callbacks: Pick<McpSlotCallbacks, "onSaveArtifact" | "onUpdateArtifact">, report?: (result: BridgeContextResult) => void) {
+  const name = typeof args.name === "string" ? normalizeArtifactName(args.name) : args.name;
+  const invalid = artifactArgumentError(tool, { ...args, name });
+  if (invalid) return codedErrorResult(invalid.error.code, invalid.error.message);
+  const save = tool === "save_artifact";
+  const result = save ? callbacks.onSaveArtifact?.(name, args.body, args.path) : callbacks.onUpdateArtifact?.(name, args.body!);
+  if (!result) return codedErrorResult("UNAVAILABLE", `${tool} for @${name} is unavailable. Fix: use a session with ${tool} enabled`);
+  if ("error" in result) return codedErrorResult(result.error.code, result.error.message);
+  report?.(result);
+  return { content: [{ type: "text" as const, text: artifactResultText(save ? "Saved" : "Updated", result) }], details: result };
+}
+
 export function artifactResultText(verb: "Saved" | "Updated", result: { name: string; pageId?: string }): string {
   return `${verb} artifact: @${result.name}${result.pageId ? `\npageId: ${result.pageId}` : ""}`;
 }
@@ -609,7 +625,7 @@ function searchTool(s: ArtifactSession, args: Record<string, unknown>): Artifact
 function namedArtifact(s: ArtifactSession, name: string): ContextRow {
   const rows = workspaceArtifacts(s);
   const exact = rows.filter((row) => row.name === name);
-  const candidates = exact.length > 0 ? exact : rows.filter((row) => row.name.toLowerCase() === name.toLowerCase());
+  const candidates = exact.length > 0 ? exact : rows.filter((row) => artifactNameKey(row.name) === artifactNameKey(name));
   if (candidates.length === 0) {
     throw new ToolError("NOT_FOUND", `this workspace has no artifact named @${name}. Find its exact name with list_artifacts or search_artifacts.`);
   }

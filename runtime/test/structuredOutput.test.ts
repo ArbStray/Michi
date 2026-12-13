@@ -34,7 +34,7 @@ const SCHEMA = {
 };
 
 const runOwner: RuntimeSessionOwner = { mode: 'headless', key: 'attempt-1', hostRef: { runId: 'run-1' } } as RuntimeSessionOwner;
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const mcpRegistry = {
   create: () => ({ slotId: 'slot-1' }),
   dispose: async () => {},
@@ -133,6 +133,19 @@ describe('Codex: a headless outputSchema is every turn\'s outputSchema, the fina
     const base = { policy: {}, threadId: 't-1', input: [], effort: null, modeId: null, modelId: 'm' };
     assert.deepEqual(codexTurnStartParams({ ...base, outputSchema: SCHEMA }).outputSchema, strictOutputSchema(SCHEMA));
     assert.equal('outputSchema' in codexTurnStartParams(base), false);
+  });
+
+  it('shows and parses the completed final item once with or without deltas', () => {
+    for (const streamed of [false, true]) {
+      const events: NormalizedEvent[] = [];
+      const { feed } = createCodexTranslator(e => events.push(e), { structuredOutput: true });
+      feed('item/agentMessage/delta', { itemId: 'comment', delta: '{"wrong":1}' });
+      if (streamed) feed('item/agentMessage/delta', { itemId: 'answer', delta: '{"result":1}' });
+      feed('item/completed', { item: { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '{"result":1}' } });
+      feed('turn/completed', { turn: { status: 'completed' } });
+      assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'completed', structuredOutput: { result: 1 } });
+      assert.equal(events.flatMap(e => e.kind === 'chunk' ? [e.text] : []).join(''), '{"wrong":1}\n\n{"result":1}');
+    }
   });
 
   it('turn_end reports the last agent message as JSON (null when it is none), only when the session asks', () => {

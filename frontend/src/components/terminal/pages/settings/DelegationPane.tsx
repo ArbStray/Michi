@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { folderWithin, normalizeWritableFolder, shortRuntimeLabel, WRITABLE_FOLDER_LIMITS } from 'michi-shared';
+import { ChoiceRows, useChoiceEntrance } from './SettingsMotion';
+import { RuntimeTargetButton, TargetParts, targetBinding, targetEffort, targetSummary } from './RuntimeTarget';
+import { lastInputWasKeyboard } from '../../../../lib/inputModality';
+import { DUR, EASE } from '../../../../motion/tokens';
+import { motion, AnimatePresence } from 'motion/react';
+import { folderWithin, normalizeWritableFolder, WRITABLE_FOLDER_LIMITS } from 'michi-shared';
 import type { ChatNodeState } from '../../../../state/chatTypes';
 import { useChatProjects, useChatStore, useStructuralSelector } from '../../../../state/chatStore';
 import { requestChatDraft } from '../../../../state/chatDraftRequests';
 import { isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId } from '../../../../config/backendConnections';
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
-import { filterAvailableRuntimes } from '../../../../lib/runtimeVisibility';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import { isImeComposing } from '../../../../lib/ime';
 import type { AgentStatus } from '../../../../services/api';
@@ -15,19 +19,20 @@ import {
 } from '../../../../services/api/delegationPolicies';
 import { delegationViewKey, forgetDelegationViews, peekDelegationView, rememberDelegationView } from './delegationViewCache';
 import { ACCESS_LABEL, NATIVE_MODES, SCOPE_LABEL, tierLabel } from '../../delegation/delegationPresentation';
-import { resolveComposerModel, resolveComposerReasoning } from '../../composerReasoning';
-import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
-import { RuntimeDot, runtimeName } from '../../workflows/RuntimeDot';
-import { BranchIcon, ChevronLeftIcon, CloseIcon, EyeIcon, FolderIcon, GaugeIcon, PlusIcon, SubagentIcon } from '../../icons';
+import { resolveComposerModel } from '../../composerReasoning';
+import { ComposerModelPicker } from '../../ComposerModelPicker';
+import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
+import { runtimeName } from '../../workflows/RuntimeDot';
+import { BranchIcon, ChevronLeftIcon, CloseIcon, CpuIcon, EditIcon, EyeIcon, FolderIcon, PlusIcon, QuoteIcon, ShieldIcon, SubagentIcon } from '../../icons';
+import { InlineRenameInput } from '../../../ui/InlineRenameInput';
 import { HoverTip } from '../../../ui/Popover';
-import { Button, Switch } from '../../../ui/controls';
+import { BusyLabel, Button, Switch } from '../../../ui/controls';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
-import { SEGMENTED_MAX, Segmented } from '../../../ui/Segmented';
-import { Radio } from './controls';
+import { Segmented } from '../../../ui/Segmented';
 import { findRowButton, HistoryEmpty, HistoryGroup } from './HistoryList';
 import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import { SettingsFormFooter, SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
-import { useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
+import { useSettingsEntrance, useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 import {
   draftProblems, EMPTY_DRAFT, LIMITS, limitsLine, newRoute, routeProblems, routeTaskClass, sameBody, toBody, toDraft,
@@ -63,13 +68,8 @@ const AGENT_TARGET: Record<DelegationScope, string> = { user: 'every workspace',
 const NATIVE_OPTIONS = NATIVE_MODES.map(({ value, label }) => ({ value, label }));
 const nativeDescription = (mode: Draft['nativeSubagents']) => NATIVE_MODES.find((option) => option.value === mode)?.description;
 
-/** Bars of a reasoning level, out of four. */
-const REASONING_BARS: Record<string, number> = { minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 4 };
-
-function ReasoningMeter({ level }: { level: string }) {
-  const on = REASONING_BARS[level] ?? 2;
-  return <span className="delegation-meter" aria-hidden="true">{[1, 2, 3, 4].map((bar) => <i key={bar} data-on={bar <= on || undefined} />)}</span>;
-}
+/** The glyph of each access, in a route's row and its level. */
+const ACCESS_ICON = { read: EyeIcon, scoped_write: FolderIcon, write: BranchIcon } as const;
 
 /** The last 7 days of a route's Runs, one bar a day, and their number. */
 function Usage({ counts }: { counts: readonly number[] }) {
@@ -80,6 +80,13 @@ function Usage({ counts }: { counts: readonly number[] }) {
     <span className="delegation-usage__bars" aria-hidden="true">{counts.map((count, day) => <i key={day} style={{ '--h': count ? Math.max(3, Math.round(count / most * 14)) : 1 } as React.CSSProperties} />)}</span>
     <b aria-hidden="true">{total || '—'}</b>
   </span>;
+}
+
+function SaveFooter({ show, children }: { show: boolean; children: React.ReactNode }) {
+  return <AnimatePresence initial={false}>{show && <motion.div className="settings-form-footer"
+    initial={lastInputWasKeyboard() ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: DUR.brief, ease: EASE.out }}>
+    {children}
+  </motion.div>}</AnimatePresence>;
 }
 
 /** A route in the list: its kind of task, where it goes, and how often it went there. */
@@ -96,9 +103,8 @@ function RouteRow({ route, connectionId, counts, onOpen }: {
   const label = route.label.trim() || 'Untitled route';
   const runtime = profile.runtimeId ? runtimeName(profile.runtimeId) : 'No runtime';
   const model = profile.modelId ? modelDisplayLabel(profile.runtimeId, profile.modelId, catalog.models) : 'Default model';
-  const summary = [`${runtime} ${model}`, profile.reasoning && (REASONING_LABELS[profile.reasoning] ?? profile.reasoning), profile.serviceTier && tierLabel(profile.serviceTier), ACCESS_LABEL[route.access]]
-    .filter(Boolean).join(' · ');
-  const Access = { read: EyeIcon, scoped_write: FolderIcon, write: BranchIcon }[route.access];
+  const summary = `${targetSummary(profile, runtime, model)} · ${ACCESS_LABEL[route.access]}`;
+  const Access = ACCESS_ICON[route.access];
   const text = <>
     <span className="settings-history__title">{label}</span>
     {route.when.trim() && <span className="settings-history__meta"><span>{route.when.trim()}</span></span>}
@@ -110,40 +116,75 @@ function RouteRow({ route, connectionId, counts, onOpen }: {
       : <div className="settings-history__open">{text}</div>}
     <span className="delegation-route__target">
       <span className="delegation-route__arrow" aria-hidden="true">→</span>
-      <span className="delegation-chip" title={summary} aria-hidden="true">
-        {profile.runtimeId && <RuntimeDot runtimeId={profile.runtimeId} />}
-        <span className="delegation-chip__runtime">{runtime}</span>
-        <span className="delegation-chip__model">{model}</span>
-        {profile.reasoning && <ReasoningMeter level={profile.reasoning} />}
-        {profile.serviceTier && <GaugeIcon size="sm" />}
-      </span>
+      <span className="delegation-chip" title={summary} aria-hidden="true"><TargetParts profile={profile} runtime={runtime} model={model} effort={targetEffort(profile, catalog)} /></span>
       <span id={summaryId} className="sr-only">{summary}</span>
     </span>
     {counts ? <Usage counts={counts} /> : <span />}
   </li>;
 }
 
-/** A level of the page: Back above its title, Escape and the phone's header Back return to the list. */
-function Level({ backLabel, title, kind, onBack, footer, children }: {
+/**
+ * A level of the page: Back above its title, Escape and the phone's header
+ * Back return to the list. A route's level draws its own head (RouteHead),
+ * which takes the title's place and its focus.
+ */
+function Level({ entrance, backLabel, title, kind, head, onBack, footer, children }: {
+  entrance: boolean;
   backLabel: string;
-  title: string;
-  kind: React.ReactNode;
+  title?: string;
+  kind?: React.ReactNode;
+  head?: React.ReactNode;
   onBack: () => void;
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const enter = useSettingsEntrance(entrance);
   const phone = useSettingsPhone();
   const heading = useRef<HTMLHeadingElement>(null);
   useSettingsBack(onBack);
   useSettingsPageTitle(true);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
-  return <div className="settings-history__detail delegation-level"
+  return <div className="settings-history__detail delegation-level" data-entrance={enter || undefined}
     onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
     {!phone && <button type="button" className="settings-history__back" onClick={onBack}><ChevronLeftIcon aria-hidden="true" />{backLabel}</button>}
-    <h1 ref={heading} tabIndex={-1} className="terminal-settings-heading">{title}</h1>
-    <p className="settings-history__detail-kind">{kind}</p>
+    {head ?? <>
+      <h1 ref={heading} tabIndex={-1} className="terminal-settings-heading">{title}</h1>
+      <p className="settings-history__detail-kind">{kind}</p>
+    </>}
     {children}
     {footer}
+  </div>;
+}
+
+/**
+ * A route's head: its name, renamed in place, the task class the agent asks
+ * for, and its last 7 days of Runs. A new route opens with its name to type.
+ */
+function RouteHead({ route, counts, invalid, onRename }: {
+  route: RouteEntry;
+  counts?: readonly number[];
+  invalid: boolean;
+  onRename: (label: string) => void;
+}) {
+  const label = route.label.trim();
+  const [renaming, setRenaming] = useState(!label);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const task = routeTaskClass(route);
+  // The level opens on its heading, as Level's own does.
+  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
+  return <div className="delegation-head">
+    <div className="delegation-head__name">
+      {renaming
+        ? <InlineRenameInput className="ui-input delegation-head__input" aria-label="Name" aria-invalid={invalid || undefined} value={route.label}
+          placeholder="Quick research" spellCheck={false} autoComplete="off" maxLength={L.taskClass} autoFocus
+          onCommit={onRename} onEnd={() => { setRenaming(false); requestAnimationFrame(() => heading.current?.focus({ preventScroll: true })); }} />
+        : <>
+          <h1 ref={heading} tabIndex={-1} className="terminal-settings-heading" data-placeholder={label ? undefined : ''} onClick={() => setRenaming(true)}>{label || 'New route'}</h1>
+          <HoverTip label="Rename"><button type="button" className="t-icon-btn delegation-head__rename" aria-label="Rename" onClick={() => setRenaming(true)}><EditIcon size="sm" /></button></HoverTip>
+        </>}
+      {task && <code className="delegation-head__task" title="The name the agent asks for">{task}</code>}
+    </div>
+    {counts && <Usage counts={counts} />}
   </div>;
 }
 
@@ -208,94 +249,71 @@ function FoldersField({ folders, onChange }: { folders: string[]; onChange: (fol
   </>}</Field>;
 }
 
-/** One route's level: what it is called, when the agent picks it, what it runs on and what it may touch. */
-function RouteEditor({ route, agentStatus, connectionId, problems, onChange }: {
+/** One step of a route's line: its glyph on the line and its name, then its control. */
+function Step({ icon, label, labelId, htmlFor, children }: { icon: React.ReactNode; label: string; labelId?: string; htmlFor?: string; children: React.ReactNode }) {
+  const name = <><span className="delegation-step__node" aria-hidden="true">{icon}</span>{label}</>;
+  return <div className="delegation-step">
+    {htmlFor ? <label className="delegation-step__label" htmlFor={htmlFor}>{name}</label> : <span className="delegation-step__label" id={labelId}>{name}</span>}
+    <div className="delegation-step__body">{children}</div>
+  </div>;
+}
+
+/**
+ * One route's level under its head: when the agent picks it, what it runs on
+ * and what it may touch, as three steps on one line. What it runs on is the
+ * chip of its row, which opens the composer's model picker; a pick there
+ * changes the page's draft, which Save keeps.
+ */
+function RouteEditor({ route, agentStatus, connectionId, onChange }: {
   route: RouteEntry;
   agentStatus: AgentStatus | null;
   connectionId: string;
-  problems: readonly string[];
   onChange: (next: RouteEntry) => void;
 }) {
+  const choice = useChoiceEntrance();
   const { profile } = route;
-  const catalog = useRuntimeCatalog({ enabled: !!profile.runtimeId, connectionId, runtime: profile.runtimeId, provider: profile.providerId });
-  const binding = { runtime: profile.runtimeId, provider: profile.providerId, model: profile.modelId, reasoning: profile.reasoning, source: 'global' as const };
-  const reasoning = resolveComposerReasoning(binding, agentStatus, catalog.capabilities, catalog.models, catalog.providers);
+  const [menu, setMenu] = useState<PaneMenuAnchor | null>(null);
+  const catalog = useRuntimeCatalog({ enabled: !!profile.runtimeId, pickerOpen: !!menu, connectionId, runtime: profile.runtimeId, provider: profile.providerId });
+  const binding = targetBinding(profile);
   const tiers = resolveComposerModel(binding, agentStatus, catalog.models, catalog.providers)?.serviceTiers ?? [];
-  const runtimes = filterAvailableRuntimes(agentStatus?.availableRuntimes ?? []);
-  const ids = { runtime: useId(), provider: useId(), model: useId(), reasoning: useId(), speed: useId() };
+  const ids = { when: useId(), runsOn: useId(), access: useId(), accessHelp: useId() };
   const setProfile = (patch: Partial<DelegationProfileV1>) => onChange({ ...route, profile: { ...profile, ...patch } });
   const tierMissing = !!profile.serviceTier && !catalog.loading && !catalog.error && !tiers.some((tier) => tier.id === profile.serviceTier);
-  const task = routeTaskClass(route);
-  const nameProblem = problems.find((line) => line.startsWith('Name') || line.startsWith('Give each route'));
-  // A level the catalog doesn't list stays choosable, so the control shows what is saved.
-  const levels = profile.reasoning && !reasoning.levels.includes(profile.reasoning) ? [...reasoning.levels, profile.reasoning] : reasoning.levels;
-  const levelOptions = [{ value: '', label: 'Default' }, ...levels.map((level) => ({ value: level, label: REASONING_LABELS[level] ?? level }))];
-  const tierOptions = [...tiers.map((tier) => ({ value: tier.id, label: tier.name })), ...(tierMissing ? [{ value: profile.serviceTier!, label: tierLabel(profile.serviceTier!) }] : [])];
-  return <>
-    <div className="settings-section"><div className="settings-section__body">
-      <Field label="Name" help={task ? <>Saved as <code>{task}</code></> : 'What kind of task this is, in a few words.'}>{(id, help) => (
-        <input id={id} className="ui-input" aria-describedby={help} aria-invalid={!!nameProblem} value={route.label} placeholder="Quick research"
-          spellCheck={false} autoComplete="off" maxLength={L.taskClass} onChange={(event) => onChange({ ...route, label: event.target.value })} />
-      )}</Field>
-      <Field label="When" help="The agent reads this to pick the route.">{(id, help) => (
-        <textarea id={id} className="ui-input" aria-describedby={help} rows={2} value={route.when} placeholder="Optional" maxLength={L.when}
-          onChange={(event) => onChange({ ...route, when: event.target.value })} />
-      )}</Field>
-    </div></div>
-    <SettingsSection title="Runs on">
-      {/* A model belongs to one runtime: switching starts from the new runtime's defaults, keeping the speed. */}
-      <SettingsRow label="Runtime" labelFor={ids.runtime} control={(
-        <select id={ids.runtime} className="ui-select settings-row__select" value={profile.runtimeId}
-          onChange={(event) => onChange({ ...route, profile: { runtimeId: event.target.value, ...(profile.serviceTier ? { serviceTier: profile.serviceTier } : {}) } })}>
-          <option value="" disabled>Pick one</option>
-          {profile.runtimeId && !runtimes.some((runtime) => runtime.id === profile.runtimeId) && <option value={profile.runtimeId}>{profile.runtimeId}</option>}
-          {runtimes.map((runtime) => <option key={runtime.id} value={runtime.id}>{shortRuntimeLabel(runtime.label)}</option>)}
-        </select>
-      )} />
-      {(catalog.providers.length > 1 || !!profile.providerId) && <SettingsRow label="Provider" labelFor={ids.provider} control={(
-        <select id={ids.provider} className="ui-select settings-row__select" value={profile.providerId ?? ''}
-          onChange={(event) => setProfile({ providerId: event.target.value || undefined, modelId: undefined, reasoning: undefined })}>
-          <option value="">Default</option>
-          {profile.providerId && !catalog.providers.some((provider) => provider.id === profile.providerId) && <option value={profile.providerId}>{profile.providerId}</option>}
-          {catalog.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
-        </select>
-      )} />}
-      {(catalog.models.length > 0 || !!profile.modelId) && <SettingsRow label="Model" labelFor={ids.model} control={(
-        <select id={ids.model} className="ui-select settings-row__select" value={profile.modelId ?? ''}
-          onChange={(event) => setProfile({ modelId: event.target.value || undefined, reasoning: undefined })}>
-          <option value="">Default</option>
-          {profile.modelId && !catalog.models.some((model) => model.id === profile.modelId)
-            && <option value={profile.modelId}>{modelDisplayLabel(profile.runtimeId, profile.modelId, catalog.models)}</option>}
-          {catalog.models.map((model) => <option key={model.id} value={model.id}>{model.label || model.id}</option>)}
-        </select>
-      )} />}
-      {levels.length > 0 && <SettingsRow label="Reasoning effort" labelFor={levelOptions.length > SEGMENTED_MAX ? ids.reasoning : undefined} control={levelOptions.length > SEGMENTED_MAX
-        ? <select id={ids.reasoning} className="ui-select settings-row__select" value={profile.reasoning ?? ''}
-          onChange={(event) => setProfile({ reasoning: (event.target.value || undefined) as DelegationProfileV1['reasoning'] })}>
-          {levelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        : <Segmented label="Reasoning effort" opts={levelOptions} value={profile.reasoning ?? ''}
-          onChange={(value) => setProfile({ reasoning: (value || undefined) as DelegationProfileV1['reasoning'] })} />} />}
-      {tierOptions.length === 1
-        ? <SettingsRow label={tierOptions[0].label} reason={tierMissing ? `${tierOptions[0].label} is not listed for this model.` : undefined}
-          control={<Switch aria-label={tierOptions[0].label} on={profile.serviceTier === tierOptions[0].value}
-            onChange={(on) => setProfile({ serviceTier: on ? tierOptions[0].value : undefined })} />} />
-        : tierOptions.length > 1 && <SettingsRow label="Speed" labelFor={ids.speed} reason={tierMissing ? `${tierLabel(profile.serviceTier!)} is not listed for this model.` : undefined} control={(
-          <select id={ids.speed} className="ui-select settings-row__select" value={profile.serviceTier ?? ''} onChange={(event) => setProfile({ serviceTier: event.target.value || undefined })}>
-            <option value="">Standard</option>
-            {tierOptions.map((tier) => <option key={tier.value} value={tier.value}>{tier.label}</option>)}
-          </select>
-        )} />}
-    </SettingsSection>
-    <SettingsSection title="Access">
-      <div className="settings-section__block">
-        <Radio label="Access" value={route.access} onChange={(access) => onChange({ ...route, access })}
-          opts={DELEGATION_ACCESS.map((access) => ({ value: access, label: ACCESS_LABEL[access], description: ACCESS_HELP[access] }))} />
-      </div>
-      {route.access === 'scoped_write' && <FoldersField folders={route.writable} onChange={(writable) => onChange({ ...route, writable })} />}
-    </SettingsSection>
-  </>;
+  const model = profile.modelId ? modelDisplayLabel(profile.runtimeId, profile.modelId, catalog.models) : 'Default model';
+  return <div className="delegation-flow">
+    <Step icon={<QuoteIcon size="sm" />} label="When" htmlFor={ids.when}>
+      <textarea id={ids.when} className="ui-input delegation-when" aria-describedby={`${ids.when}-count`} value={route.when} maxLength={L.when}
+        placeholder="One clear question, answered from the code. Nothing to change." onChange={(event) => onChange({ ...route, when: event.target.value })} />
+      <span id={`${ids.when}-count`} className="delegation-when__count">{route.when.length}/{L.when}</span>
+    </Step>
+    <Step icon={<CpuIcon size="sm" />} label="Runs on" labelId={ids.runsOn}>
+      <RuntimeTargetButton target={profile} model={model} effort={targetEffort(profile, catalog)} open={!!menu} labelledBy={ids.runsOn}
+        emptyLabel="Pick a runtime" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />
+      {tierMissing && <p className="settings-row__note">{tierLabel(profile.serviceTier!)} is not listed for this model.{' '}
+        <button type="button" className="settings-row__link" onClick={() => setProfile({ serviceTier: undefined })}>Turn it off</button></p>}
+      <AnimatePresence>{menu && (
+        <ComposerModelPicker anchor={menu} agentStatus={agentStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
+          providerModels={catalog.models} providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
+          onRetryModels={() => catalog.retry?.()} onClose={() => setMenu(null)}
+          // A model belongs to one runtime: switching starts from the new runtime's defaults, keeping the speed.
+          onSwitchRuntime={(runtimeId) => onChange({ ...route, profile: { runtimeId, ...(profile.serviceTier ? { serviceTier: profile.serviceTier } : {}) } })}
+          onSaveProvider={(providerId) => setProfile({ providerId: providerId || undefined, modelId: undefined, reasoning: undefined })}
+          onSaveModel={(modelId) => setProfile({ modelId: modelId || undefined, reasoning: undefined })}
+          onSaveReasoning={(reasoning) => setProfile({ reasoning: reasoning as DelegationProfileV1['reasoning'] })}
+          serviceTier={profile.serviceTier ?? null} onSaveServiceTier={(serviceTier) => setProfile({ serviceTier: serviceTier ?? undefined })} />
+      )}</AnimatePresence>
+    </Step>
+    <Step icon={<ShieldIcon size="sm" />} label="Access" labelId={ids.access}>
+      <Segmented label="Access" labelledBy={ids.access} describedBy={ids.accessHelp} value={route.access} onChange={(access) => { choice.mark(); onChange({ ...route, access }); }}
+        opts={DELEGATION_ACCESS.map((access) => ({ value: access, label: ACCESS_LABEL[access], icon: React.createElement(ACCESS_ICON[access], { 'aria-hidden': true }) }))} />
+      <p id={ids.accessHelp} className="delegation-step__help">{ACCESS_HELP[route.access]}</p>
+      <ChoiceRows pointer={choice.pointer}>{route.access === 'scoped_write' && <FoldersField folders={route.writable} onChange={(writable) => onChange({ ...route, writable })} />}</ChoiceRows>
+    </Step>
+  </div>;
 }
+
+/** A problem of the route's name, which its field shows as invalid. */
+const hasNameProblem = (problems: readonly string[]) => problems.some((line) => line.startsWith('Name') || line.startsWith('Give each route'));
 
 const ACCESS_HELP: Record<RouteEntry['access'], string> = {
   read: 'Reads the workspace and answers. Changes no files.',
@@ -404,7 +422,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   };
   const atMost = !!draft && draft.routes.length >= L.rules;
   const openNew = useCallback(() => setLevel({ kind: 'new', route: newRoute() }), []);
-  useSettingsHeaderAction(ready && !level && !inherited && !atMost ? 'Add route' : null, openNew, { short: 'Add', icon: PlusIcon });
+  useSettingsHeaderAction(ready && !level && !inherited && draft && !atMost ? 'Add route' : null, openNew, { short: 'Add', icon: PlusIcon });
   // An opened level, and the list it returns to, start at their top.
   const levelKey = level ? `${level.kind}:${level.kind === 'route' ? level.key : ''}` : null;
   useLayoutEffect(() => { root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 }); }, [levelKey]);
@@ -502,12 +520,12 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   const errorNote = error && <p className="settings-row__note" role="alert">
     {error.message}{error.changed && <> <button type="button" className="settings-row__link" onClick={reload}>Reload</button></>}
   </p>;
-  const footer = (dirty || problems.length > 0 || !!error) && <SettingsFormFooter>
+  const footer = <SaveFooter show={dirty || problems.length > 0 || !!error}>
     <Button variant="primary" disabled={!dirty} busy={busy === 'save'} busyLabel="Saving…" aria-disabled={!!busy || undefined}
       onClick={idle(() => { if (draft) void save(draft); })}>Save</Button>
     <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={idle(discard)}>{saved ? 'Discard' : 'Cancel'}</Button>
     {problemList}{errorNote}
-  </SettingsFormFooter>;
+  </SaveFooter>;
   // The routes on the page are off: the draft's, or those this scope follows.
   const off = draft ? !draft.enabled : inherited?.policy.enabled === false;
   const content = (body: React.ReactNode) => <div className="delegation-settings" data-off={off || undefined} ref={root}>{body}</div>;
@@ -515,8 +533,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   if (level?.kind === 'route' && draft) {
     const route = draft.routes.find((entry) => entry.key === level.key);
     if (route) {
-      const counts = usage?.byTaskClass[route.taskClass];
-      const runs = counts ? counts.reduce((sum, count) => sum + count, 0) : null;
+      const counts = usage ? usage.byTaskClass[route.taskClass] ?? [0, 0, 0, 0, 0, 0, 0] : undefined;
       const setRoute = (next: RouteEntry) => update({ ...draft, routes: draft.routes.map((entry) => entry.key === route.key ? next : entry) });
       const cancel = () => {
         update({ ...draft, routes: draft.routes.map((entry) => entry.key === route.key ? level.before : entry) });
@@ -533,18 +550,21 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
         if (last) { if (saved) await removePolicy(true); else { discard(); toList(); } return; }
         if (await save({ ...draft, routes: draft.routes.filter((entry) => entry.key !== route.key) })) toList();
       };
-      return content(<Level backLabel="Delegation" title={route.label.trim() || 'Untitled route'} onBack={() => toList(routeTaskClass(route))}
-        kind={<>{SCOPE_LABEL[scope]}{runs !== null && <> · {runs ? `${runs} ${runs === 1 ? 'run' : 'runs'} in the last 7 days` : 'No runs in the last 7 days'}</>}</>}
-        footer={<SettingsFormFooter>
+      // As on the list, Save and Cancel show once there is something to keep.
+      return content(<Level entrance backLabel="Delegation" onBack={() => toList(routeTaskClass(route))}
+        head={<RouteHead route={route} counts={counts} invalid={hasNameProblem(problems)} onRename={(label) => setRoute({ ...route, label })} />}
+        footer={<SaveFooter show={dirty || problems.length > 0 || !!error}>
           <Button variant="primary" disabled={!dirty} busy={busy === 'save'} busyLabel="Saving…" aria-disabled={!!busy || undefined}
             onClick={idle(() => { void save(draft).then((ok) => { if (ok) toList(routeTaskClass(route)); }); })}>Save</Button>
           <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={idle(cancel)}>Cancel</Button>
           {problemList}{errorNote}
-          <span className="delegation-footer__end">
-            <Button danger busy={busy === 'delete'} busyLabel="Deleting…" aria-disabled={!!busy || undefined} onClick={idle(() => { void removeRoute(); })}>Delete…</Button>
-          </span>
-        </SettingsFormFooter>}>
-        <RouteEditor route={route} agentStatus={agentStatus} connectionId={connectionId} problems={problems} onChange={setRoute} />
+        </SaveFooter>}>
+        <RouteEditor route={route} agentStatus={agentStatus} connectionId={connectionId} onChange={setRoute} />
+        <div className="settings-section__block delegation-route-delete">
+          <button type="button" className="settings-row__link delegation-delete" aria-disabled={!!busy || undefined} onClick={idle(() => { void removeRoute(); })}>
+            <BusyLabel busy={busy === 'delete'} label="Deleting…">Delete route…</BusyLabel>
+          </button>
+        </div>
       </Level>);
     }
   }
@@ -552,24 +572,25 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
     const base = draft ?? EMPTY_DRAFT();
     const next = { ...base, routes: [...base.routes, level.route] };
     const own = routeProblems(next, level.route);
-    return content(<Level backLabel="Delegation" title="New route" kind={SCOPE_LABEL[scope]} onBack={() => { setProblems([]); toList(); }}
+    const setNew = (route: RouteEntry) => setLevel({ kind: 'new', route });
+    return content(<Level entrance backLabel="Delegation" onBack={() => { setProblems([]); toList(); }}
+      head={<RouteHead route={level.route} invalid={hasNameProblem(problems.length ? own : [])} onRename={(label) => setNew({ ...level.route, label })} />}
       footer={<SettingsFormFooter>
         <Button variant="primary" busy={busy === 'save'} busyLabel="Adding…" aria-disabled={!!busy || undefined}
           onClick={idle(() => { void save(next).then((ok) => { if (ok) toList(routeTaskClass(level.route)); }); })}>Add route</Button>
         <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={idle(() => { setProblems([]); toList(); })}>Cancel</Button>
         {problemList}{errorNote}
       </SettingsFormFooter>}>
-      <RouteEditor route={level.route} agentStatus={agentStatus} connectionId={connectionId} problems={problems.length ? own : []}
-        onChange={(route) => setLevel({ kind: 'new', route })} />
+      <RouteEditor route={level.route} agentStatus={agentStatus} connectionId={connectionId} onChange={setNew} />
     </Level>);
   }
   if (level?.kind === 'limits' && draft) {
-    return content(<Level backLabel="Delegation" title="Limits" kind={`Each Run these routes start · ${SCOPE_LABEL[scope]}`} onBack={() => toList()} footer={footer}>
+    return content(<Level entrance backLabel="Delegation" title="Limits" kind={`Each Run these routes start · ${SCOPE_LABEL[scope]}`} onBack={() => toList()} footer={footer}>
       <LimitsEditor draft={draft} onChange={(key, value) => update({ ...draft, limits: { ...draft.limits, [key]: value } })} />
     </Level>);
   }
   if (level?.kind === 'notes' && draft) {
-    return content(<Level backLabel="Delegation" title="Notes for the agent" kind="Sent with the routes: how to tell one kind of task from another." onBack={() => toList()} footer={footer}>
+    return content(<Level entrance backLabel="Delegation" title="Notes for the agent" kind="Sent with the routes: how to tell one kind of task from another." onBack={() => toList()} footer={footer}>
       <label className="sr-only" htmlFor={notesId}>Notes for the agent</label>
       <textarea id={notesId} className="ui-input delegation-notes" rows={8} maxLength={L.guidance} value={draft.guidance} autoFocus
         placeholder="Simple research is one question answered from the code; a small change is a few lines with a test."
@@ -637,7 +658,7 @@ export function DelegationPane() {
     nodeId: scope === 'chat' ? focusedNodeId : null,
   };
   const connectionId = activeProject ? projectConnectionId(activeProject) : LOCAL_BACKEND_CONNECTION_ID;
-  const where = scope === 'workspace' ? activeProject?.name : scope === 'chat' ? chatTitle : 'Every chat, unless its workspace or the chat has its own.';
+  const where = scope === 'workspace' ? activeProject?.name : scope === 'chat' ? chatTitle : 'Every chat without its own routes';
   // This chat's agent, or a new chat's in this workspace, proposes it; the card it shows saves it.
   const askAgent = activeProject ? (change: boolean) => requestChatDraft({
     text: `${change ? 'Change' : 'Set up'} delegation for ${AGENT_TARGET[scope]}: `,

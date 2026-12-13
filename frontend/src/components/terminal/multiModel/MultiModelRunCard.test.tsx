@@ -14,6 +14,9 @@ import { WorkflowDomainProvider, type WorkflowDomainApi } from '../../../state/w
 import { backendApiBase } from '../../../config/backendConnections';
 import { MultiModelRunCard } from './MultiModelRunCard';
 
+/** Text a reader sees: BusyLabel keeps its other label in the same cell, aria-hidden. */
+const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
+
 const chat = vi.hoisted(() => ({
   actions: null as null | { openPanesSideBySide: ReturnType<typeof vi.fn> },
   nodes: {} as Record<string, { projectId: string; permissionMode?: 'ask' | 'trust' | 'yolo'; permissionApproveForMe?: boolean }>,
@@ -296,11 +299,11 @@ describe('MultiModelRunCard: progress', () => {
     expect(screen.queryByTestId('mm-started')).toBeNull();
     expect(card.textContent).not.toContain('Started the plan');
     expect(screen.getByTestId('mm-start-time').textContent).toBe('· 11:40');
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Running1m 12s');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Running1m 12s');
     act(() => { vi.advanceTimersByTime(1_000); });
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Running1m 13s');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Running1m 13s');
     // Running breathes like every running dot, and stops with it under reduced motion.
-    expect(screen.getByTestId('mm-chip').querySelector('.dot')?.classList.contains('term-dot-i--run')).toBe(true);
+    expect(screen.getByTestId('mm-chip').querySelector('.term-dot-i')?.classList.contains('term-dot-i--run')).toBe(true);
     const segments = [...card.querySelectorAll('.mm-stepper > .mm-seg')];
     expect(segments.map((seg) => [seg.querySelector('.name')?.textContent, seg.getAttribute('data-state'), seg.hasAttribute('data-open')])).toEqual([
       ['Answer', 'run', true], ['Review', 'idle', false], ['Synthesis', 'idle', false],
@@ -330,7 +333,7 @@ describe('MultiModelRunCard: progress', () => {
     expect([...meta.querySelectorAll(':scope > span:not(.mm-avatars)')].map((part) => part.textContent)).toEqual(['· Ask', '· 11:40']);
     expect(within(card).getByRole('button', { name: /Side by side/ })).toBeTruthy();
     const stop = within(card).getByRole('button', { name: 'Stop all' });
-    expect(stop.textContent).toBe('Stop');
+    expect(visibleText(stop)).toBe('Stop');
   });
 
   it('opens the drawer on a row, or on the run from the card\'s background', () => {
@@ -475,7 +478,11 @@ describe('MultiModelRunCard: progress', () => {
     expect(within(rows[1]).queryByTestId('mm-approval')).toBeNull();
     const line = within(rows[0]).getByRole('group', { name: 'Approval needed: Approve Bash?' });
     expect(line.querySelector('.ak')?.textContent).toBe('Run');
-    expect(within(line).getByRole('button', { name: 'Allow once' }).className).toBe('qbtn warn');
+    // The permission slot's own buttons: Deny first, both neutral.
+    expect([...line.querySelectorAll('.bb button')].map((button) => [button.textContent, button.className])).toEqual([
+      ['Deny', 'ui-btn ui-btn--sm t-permission-choice t-permission-choice--deny'],
+      ['Allow once', 'ui-btn ui-btn--sm t-permission-choice'],
+    ]);
     fireEvent.click(within(line).getByRole('button', { name: 'Allow once' }));
     await waitFor(() => expect(domainApi.answer).toHaveBeenCalledWith('local', 'wfr_1', 't1:turn:7', 'allow'));
   });
@@ -500,7 +507,7 @@ describe('MultiModelRunCard: progress', () => {
       ['Run', 'wc -l README.md'],
       ['Run', 'wc -l README.md'],
     ]);
-    expect(within(lines[2]).getByRole('button', { name: 'Allow once' }).className).toBe('qbtn warn');
+    expect(within(lines[2]).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--sm t-permission-choice');
     expect(lines[2].getAttribute('aria-label')).toBe('Approval needed: Run: wc -l README.md');
   });
 
@@ -524,7 +531,7 @@ describe('MultiModelRunCard: progress', () => {
     const { card } = renderCard(run(running(), { approvals: [approval({ title: 'Approve Write?', detail })] }));
     const line = within(card).getByRole('group', { name: 'Approval needed: Approve Write?' });
     expect(line.querySelector('.ak')?.textContent).toBe('Edit');
-    expect(within(line).getByRole('button', { name: 'Allow once' }).className).toBe('qbtn');
+    expect(within(line).getByRole('button', { name: 'Allow once' }).className).toBe('ui-btn ui-btn--sm t-permission-choice');
     expect(line.textContent).toContain('Long request: check it in the branch');
     const code = within(line).getByRole('button', { name: detail });
     fireEvent.click(code);
@@ -653,7 +660,7 @@ describe('MultiModelRunCard: ended runs', () => {
         ],
         synthesis: { status: 'completed', messageId: 'self-caller-syn' },
       }), { status: 'completed', endedAt: NOW }), { onOpenDrawer });
-      expect(screen.getByTestId('mm-chip').textContent).toBe('Done6m 41s');
+      expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Done6m 41s');
       expect([...card.querySelectorAll('.mm-stepper > .mm-seg')].map((seg) => seg.getAttribute('data-state'))).toEqual(['done', 'done', 'done']);
       // No step is open; a column per model in plan order, each with the same parts: who, then its
       // latest step's words as plain text, its error, or how it ended. No time: the step's rows have it.
@@ -725,7 +732,7 @@ describe('MultiModelRunCard: ended runs', () => {
       ...started, phase: 'running', synthesis: written,
       threads: [sol({ steps: steps(['completed'], [{ summary: 'A' }]) }), late('running')],
     })));
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Adding 1 late answer12s');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Adding 1 late answer12s');
     const synthesis = () => screen.getByTestId('multi-model-card').querySelector('.mm-synth') as HTMLElement;
     expect(synthesis().textContent).toContain('Synthesis below ↓');
     expect(card.querySelector('.status')).toBeNull();
@@ -742,7 +749,7 @@ describe('MultiModelRunCard: ended runs', () => {
     expect(screen.getAllByTestId('mm-row').map((row) => row.dataset.key)).toEqual(['t1', 't2']);
     after('completed');
     expect(screen.getAllByTestId('mm-col').map((column) => column.dataset.key)).toEqual(['t1', 't2']);
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Done5m 20s');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Done5m 20s');
     expect(screen.getByTestId('mm-addendum').textContent).toBe('Added 1 late answer to the synthesis');
     const scrolls: unknown[] = [];
     const record = (event: Event) => scrolls.push((event as CustomEvent).detail);
@@ -778,7 +785,7 @@ describe('MultiModelRunCard: ended runs', () => {
     const detail = 'Interrupted: Michi restarted while this ran. Retry continues it.';
     const interrupted = view({ phase: 'interrupted', startedAt: NOW - 60_000, threads: [sol({ steps: steps(['interrupted', 'pending']) })] });
     const { card, rerender } = renderCard(run(interrupted, { status: 'cancelled', statusDetail: detail }));
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Interrupted');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Interrupted');
     expect(card.querySelector('.status')?.textContent).toBe(`${detail}Retry`);
     fireEvent.click(within(card.querySelector('.status') as HTMLElement).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(calls().at(-1)?.slice(0, 2)).toEqual([`${base}/retry`, 'POST']));
@@ -843,7 +850,7 @@ describe('MultiModelRunCard: ended runs', () => {
     expect(card.querySelector('[data-open]')).toBeNull();
     expect(within(card).getAllByTestId('mm-col').map((column) => column.dataset.key)).toEqual(['t1']);
     expect([...card.querySelectorAll('.mm-stepper > .mm-seg')].map((seg) => seg.getAttribute('data-state'))).toEqual(['done', 'fail']);
-    expect(screen.getByTestId('mm-chip').textContent).toBe('Failed');
+    expect(visibleText(screen.getByTestId('mm-chip'))).toBe('Failed');
   });
 
   it('a cancelled proposal is one line', () => {

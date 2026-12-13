@@ -20,8 +20,6 @@ const read = (file) => readFileSync(join(root, file), 'utf8');
 // a reason, and an entry that matches nothing any more fails.
 const ABSENT_PATHS = [
   { path: 'backend/dist', reason: 'npm run backend:build writes the bundled backend there' },
-  { path: 'frontend/build', reason: 'npm run frontend:build writes the Vite build there' },
-  { path: 'shared/dist', reason: 'npm run shared:build writes it' },
   { path: 'backend/.env', reason: 'the user creates it from backend/.env.example' },
   { path: 'frontend/.env.local', reason: 'the user creates it from frontend/.env.example' },
 ];
@@ -225,6 +223,18 @@ const results = livingDocs.map((doc) => ({ doc, ...checkDoc(doc, read(doc)) }));
 const findings = (kind) => results.flatMap(({ doc, [kind]: found }) => found.map((finding) => ({ doc, ...finding })));
 const report = (list) => list.map(({ doc, line, ref }) => `${doc}:${line} ${ref}`);
 const absentEntry = ({ doc, ref }) => ABSENT_PATHS.find((entry) => (!entry.doc || entry.doc === doc) && (ref === entry.path || ref.startsWith(`${entry.path}/`)));
+
+// AGENTS.md is loaded into every agent session, so each line costs context in all of them. It holds only what
+// no check can carry (the 2026-12-07 ablation: with 101 lines of it and nothing else, agents scored the same
+// as with all 407 lines and every design doc). The ceiling only goes down.
+const AGENTS_MAX_LINES = 105;
+
+test('AGENTS.md stays within its line ceiling', () => {
+  const lines = read('AGENTS.md').trimEnd().split('\n').length;
+  assert.ok(lines <= AGENTS_MAX_LINES, `AGENTS.md has ${lines} lines; the ceiling is ${AGENTS_MAX_LINES}. `
+    + 'Turn the new rule into a test or lint rule (scripts/agent-rules-*.test.mjs, frontend/eslint.config.mjs, '
+    + 'frontend/src/designScans.*.test.js), or merge lines. Do not raise the ceiling.');
+});
 
 test('the living docs are found and the dated records are not', () => {
   for (const doc of ['AGENTS.md', 'README.md', 'docs/user-guide.md', 'docs/features/README.md', 'backend/src/docs/help.md']) {

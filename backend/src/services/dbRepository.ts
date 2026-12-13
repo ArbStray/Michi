@@ -10,12 +10,7 @@
  * here with t.mock.method or by assignment. TOMBSTONE_TTL_MS and runTombstoneGc are the
  * exception: only tests import them from here, so knip (ignoreExportsUsedInFile) would
  * report their const forms, and no test replaces them.
- *
- * updateNodeResumeBinding stays here: backend/test/fixtures/runtimeBoundary/runtime-ids.txt
- * keys its 'claude', 'codex' and 'kiro' comparisons to this file. It moves to
- * ./repository/runtimeBindings.ts when those entries can move with it.
  */
-import { getDb } from './db';
 import * as workspaces from './repository/workspaces';
 import * as workspaceSettings from './repository/workspaceSettings';
 import * as trees from './repository/trees';
@@ -41,7 +36,6 @@ export const validateNoNesting = workspaces.validateNoNesting;
 export const saveWorkspace = workspaces.saveWorkspace;
 export const deleteWorkspace = workspaces.deleteWorkspace;
 export const purgeWorkspaceInTransaction = workspaces.purgeWorkspaceInTransaction;
-export const setWorkspaceBackend = workspaces.setWorkspaceBackend;
 
 export type { PermissionGrant } from './repository/workspaceSettings';
 export const getAiGlobalContext = workspaceSettings.getAiGlobalContext;
@@ -66,14 +60,14 @@ export const saveNode = nodes.saveNode;
 export const markNodeViewed = nodes.markNodeViewed;
 export const markNodeCompletionSeen = nodes.markNodeCompletionSeen;
 export const markNodeMaintenanceJob = nodes.markNodeMaintenanceJob;
+/** @testonly */
 export const updateNodeTitle = nodes.updateNodeTitle;
-export const updateNodeBranchOverview = nodes.updateNodeBranchOverview;
 export const setNodeForkProvenance = nodes.setNodeForkProvenance;
 export const restoreNodeMemoryMode = nodes.restoreNodeMemoryMode;
 
 export type { TrimSnapshot } from './repository/nodeTrash';
+/** @testonly */
 export const softDeleteNode = nodeTrash.softDeleteNode;
-export const restoreNode = nodeTrash.restoreNode;
 export const emptyWorkspaceTrash = nodeTrash.emptyWorkspaceTrash;
 export const purgeWorkspaceNodes = nodeTrash.purgeWorkspaceNodes;
 export const trimNode = nodeTrash.trimNode;
@@ -87,6 +81,7 @@ export const deleteEdge = edges.deleteEdge;
 
 export type { MessageRow, TurnHistoryCoverage } from './repository/messages';
 export const listMessages = messages.listMessages;
+export const getAssistantMessage = messages.getAssistantMessage;
 export const saveMessage = messages.saveMessage;
 export const getMessageCount = messages.getMessageCount;
 export const getMessageCountsByNode = messages.getMessageCountsByNode;
@@ -126,6 +121,7 @@ export const MAX_PAGE_MESSAGES = loaders.MAX_PAGE_MESSAGES;
 export const loadMessageToolCalls = loaders.loadMessageToolCalls;
 export const MAX_TOOL_CALL_MESSAGES = loaders.MAX_TOOL_CALL_MESSAGES;
 
+export const updateNodeResumeBinding = runtimeBindings.updateNodeResumeBinding;
 export const setNodeExternalSessionId = runtimeBindings.setNodeExternalSessionId;
 /** @testonly */
 export const getNodeExternalSessionId = runtimeBindings.getNodeExternalSessionId;
@@ -137,53 +133,5 @@ export const upsertUserAgentConfig = userAgentConfigs.upsertUserAgentConfig;
 export type { NodeSessionBinding } from './repository/ownership';
 export const getNodeWorkspaceId = ownership.getNodeWorkspaceId;
 export const getNodeSessionBinding = ownership.getNodeSessionBinding;
-
-export function updateNodeResumeBinding(
-  nodeId: string,
-  fields: {
-    acp_session_id: string;
-    runtime_id: string;
-    runtime_engine?: string | null;
-    provider_id?: string | null;
-    model_id?: string | null;
-    reasoning?: string | null;
-    resume_fingerprint?: string | null;
-    current_mode_id?: string | null;
-  },
-): void {
-  // current_mode_id uses COALESCE(?, current_mode_id): a freshly (re)bound
-  // kiro session doesn't report its agent (session.currentModeId is null on
-  // resume), so a plain assignment would wipe the user's persisted agent on
-  // every ensure-session. Passing null here means "unknown — keep the stored
-  // mode"; only a non-null mode (e.g. after an explicit switch) overwrites it.
-  // The other columns are authoritative from the resume signature and assign
-  // unconditionally.
-  const result = getDb().prepare(`
-    UPDATE nodes
-       SET acp_session_id = ?,
-           external_session_id = ?,
-           runtime_id = ?,
-           runtime_engine = ?,
-           provider_id = ?,
-           model_id = ?,
-           reasoning = ?,
-           resume_fingerprint = ?,
-           current_mode_id = COALESCE(?, current_mode_id)
-     WHERE id = ?
-  `).run(
-    fields.acp_session_id,
-    (fields.runtime_id === 'codex' || fields.runtime_id === 'claude') && fields.acp_session_id !== nodeId
-      ? fields.acp_session_id : null,
-    fields.runtime_id,
-    fields.runtime_id === 'kiro' ? fields.runtime_engine ?? 'v2' : null,
-    fields.provider_id ?? null,
-    fields.model_id ?? null,
-    fields.reasoning ?? null,
-    fields.resume_fingerprint ?? null,
-    fields.current_mode_id ?? null,
-    nodeId,
-  );
-  if (!result.changes) throw new Error(`Cannot persist resume binding: node ${nodeId} does not exist`);
-}
 
 export { deleteContextAtomically, isContextTombstoned, contextTombstoneWorkspace, contextPageId } from "./repository/contexts";

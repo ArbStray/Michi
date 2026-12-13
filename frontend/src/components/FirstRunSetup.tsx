@@ -1,3 +1,4 @@
+import { useChoiceEntrance, ChoiceRows, SettingsNote } from './terminal/pages/settings/SettingsMotion';
 import { requestSettings } from './terminal/rail/settingsRequests';
 import React, { useEffect, useId, useState } from 'react';
 import { ModalShell } from './ui/ModalShell';
@@ -51,6 +52,7 @@ export default function FirstRunSetup() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [requestedRuntime, setRequestedRuntime] = useState<string | null>(null);
+  const choice = useChoiceEntrance();
   const runtimeName = useId();
 
   const status = agentStatus;
@@ -82,7 +84,7 @@ export default function FirstRunSetup() {
   const open = hydrated && !completed && projects.length === 0 && !!status;
   // Closed, the shell stays mounted: it fades out what it last showed and
   // hands the scrim to the next first-run window (key, then New workspace).
-  if (!open || !status) return <ModalShell open={false} onClose={() => {}}>{null}</ModalShell>;
+  if (!open || !status) return <ModalShell anchor="top" open={false} onClose={() => {}}>{null}</ModalShell>;
 
   const activeLabel = activeRuntime?.label ?? 'runtime';
   const waitingForStatus = requestedRuntime !== null && requestedRuntime !== status.runtime;
@@ -99,6 +101,7 @@ export default function FirstRunSetup() {
 
   const selectRuntime = async (id: string) => {
     if (id === status.runtime || saving) return;
+    choice.mark();
     setSaving(true);
     setError(null);
     try {
@@ -117,7 +120,7 @@ export default function FirstRunSetup() {
     : needsKey ? `Set up ${activeLabel} key →` : `Start with ${activeLabel} →`;
 
   return (
-    <ModalShell open dismissible={canContinue} onClose={complete} title="Setup" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={480}>
+    <ModalShell anchor="top" open dismissible={canContinue} onClose={complete} title="Setup" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={480}>
       <div
         className="term-scrollbar"
         style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
@@ -193,9 +196,9 @@ export default function FirstRunSetup() {
           </div>
         )}
         {waitingForStatus && <Button onClick={refreshAgentStatus}>Refresh selection</Button>}
-        {error && <div role="alert" style={{ color: 'var(--term-danger-text)' }}>{error}</div>}
+        <SettingsNote failed>{error && <div role="alert" style={{ color: 'var(--term-danger-text)' }}>{error}</div>}</SettingsNote>
 
-        {activeRuntime && needsKey && (
+        <ChoiceRows pointer={choice.pointer}>{activeRuntime && needsKey && (
           <div
             style={{
               display: 'flex',
@@ -216,10 +219,10 @@ export default function FirstRunSetup() {
               </>}
             </span>
           </div>
-        )}
+        )}</ChoiceRows>
 
         {/* Model — directly pickable dropdown (hidden while a key is still needed). */}
-        {activeRuntime && hasModelPicker && !needsKey && (
+        <ChoiceRows pointer={choice.pointer}>{activeRuntime && hasModelPicker && !needsKey && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label style={FIELD_LABEL}>Model</label>
             <select
@@ -256,7 +259,7 @@ export default function FirstRunSetup() {
               <span style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-danger-text)' }}>{modelCatalog.error}</span>
             )}
           </div>
-        )}
+        )}</ChoiceRows>
       </div>
 
       <div

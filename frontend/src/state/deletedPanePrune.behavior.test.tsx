@@ -23,17 +23,14 @@ vi.mock('../services/api', () => ({
   deleteWorkspace: () => Promise.resolve({ ok: true }),
   setChatMode: () => Promise.resolve('fake-chat'),
   respondToPermission: () => Promise.resolve({ ok: true }),
-  cancelPermission: () => Promise.resolve({ ok: true }),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChat: () => Promise.resolve(),
   ensureSession: vi.fn(() =>
     Promise.resolve({ chatId: 'fake-chat', currentModeId: null, resumeStrategy: 'fresh' }),
   ),
   streamMessage: vi.fn(() => () => {}),
-  syncWorkspace: () => Promise.resolve({ ok: true }),
 }));
 
 

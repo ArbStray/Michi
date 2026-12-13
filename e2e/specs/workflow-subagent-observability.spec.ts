@@ -136,7 +136,7 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   const line = delegation.getByTestId('subagent-summary');
   await expect(line).toContainText('Explore');
   await expect(line).toContainText('Three readers in src/auth.ts.');
-  await expect(line).toContainText('completed');
+  await expect(line).toContainText('Done');
   await expect(message.getByTestId('subagent-detail')).toHaveCount(0);
 
   // Clicking it opens the drawer on that agent, expanded to task and result.
@@ -151,8 +151,9 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
 
   // Workflow card under the launching message, live from the stream.
   const card = message.getByTestId('workflow-run-card');
-  await expect(card).toContainText('read-probe');
-  await expect(card).toContainText('1/2 agents');
+  await expect(card).toContainText('Read probe');
+  // The card counts stages (K15); agent counts live in the drawer.
+  await expect(card).toContainText('read · 1/1');
   await expect(card.getByTestId('workflow-now-step')).toHaveText('beta');
   await expect(card.getByTestId('workflow-now')).toContainText('Checking the beta marker');
   await expect(card.getByTestId('workflow-now')).not.toContainText('Read beta.txt');
@@ -185,7 +186,12 @@ test('subagent and workflow cards open the Background work drawer; the pane badg
   await expect(runRow.getByRole('button', { name: 'Stop workflow read-probe' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(drawer).toBeHidden();
-  await expect(card).toContainText('Stopped');
+  // Stopped, the run is one line where its card was.
+  await expect(card).toHaveCount(0);
+  const ended = message.getByTestId('workflow-run-line');
+  await expect(ended).toHaveAttribute('data-status', 'cancelled');
+  await expect(ended).toContainText('Read probe');
+  await expect(ended).toContainText('Stopped');
   // Nothing runs any more: the badge goes away.
   await expect(badge).toHaveCount(0);
   expect(errors).toEqual([]);

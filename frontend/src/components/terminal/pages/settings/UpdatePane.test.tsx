@@ -1,3 +1,4 @@
+import { resetResourcesForTests } from '../../../../state/pages/resourceCache';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -26,7 +27,7 @@ const running: SelfUpdateJob = {
   startedAt: '2026-11-01T00:00:00Z', logFile: '/home/owner/.michi/self-update/job-1.log',
 };
 
-beforeEach(() => {
+beforeEach(() => { resetResourcesForTests();
   mocks.status.mockReset().mockResolvedValue(status);
   mocks.check.mockReset().mockResolvedValue(available);
   mocks.start.mockReset().mockResolvedValue(running);

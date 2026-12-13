@@ -3,13 +3,13 @@ import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
   AtSign, Bell, BellOff, BellRing, Brain, Calendar, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
-  CircleAlert, Code, Columns2, CornerDownRight, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FilePlus, Flag, FolderInput, Gauge, Ghost,
+  CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
-  Minus, Monitor, MoveRight, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, Rows3, Ruler, Scissors, Server, ServerOff,
-  Settings, SlidersHorizontal, Space, Split, SquareCheck, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
+  Mic, Minus, Monitor, MoveRight, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
+  Settings, SlidersHorizontal, Space, Split, SquareCheck, SquarePen, SquarePlus, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
   TriangleAlert, Type, Undo2, Workflow, WrapText,
-  CalendarClock, FileSearch, ListChecks, MessageSquarePlus, MessageSquareText, NotebookPen, PanelRight, PenLine,
+  CalendarClock, FileSearch, ListChecks, MessageSquarePlus, MessageSquareText, NotebookPen, PanelRight, PanelRightOpen, PenLine,
   SearchCode, ThumbsDown, ThumbsUp, ZoomIn, ZoomOut,
   Users,
 } from 'lucide-react';
@@ -149,6 +149,16 @@ export function ClockIcon({ size, ...rest }: IconProps) {
   );
 }
 
+export function HourglassIcon({ size, ...rest }: IconProps) {
+  // Settings › Time.
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M4.5 2.5h7M4.5 13.5h7" />
+      <path d="M5.5 2.5v1.6c0 1.4 1 2.5 2.5 3.9 1.5-1.4 2.5-2.5 2.5-3.9V2.5M5.5 13.5v-1.6c0-1.4 1-2.5 2.5-3.9 1.5 1.4 2.5 2.5 2.5 3.9v1.6" />
+    </svg>
+  );
+}
+
 export function WorkspacesIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
@@ -239,6 +249,25 @@ export function CopyIcon({ size, ...rest }: IconProps) {
 // stroke is STROKE_PX like every house drawing.
 const LINK_GRID = 14;
 
+/** A code review: a branch leaving one line for another. */
+export function CodeReviewIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, LINK_GRID)}>
+      <circle cx="3.5" cy="3" r="1.5" /><circle cx="3.5" cy="11" r="1.5" /><circle cx="10.5" cy="11" r="1.5" />
+      <path d="M3.5 4.5v5M10.5 9.5V6.5a2 2 0 0 0-2-2H6.5" /><path d="M7.8 3 6.3 4.5 7.8 6" />
+    </svg>
+  );
+}
+
+/** A task: a ticked box. */
+export function TaskItemIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, LINK_GRID)}>
+      <rect x="2" y="2" width="10" height="10" rx="2" /><path d="m4.8 7.2 1.6 1.6 3-3.2" />
+    </svg>
+  );
+}
+
 export function RetryIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>
@@ -286,6 +315,9 @@ export function EditIcon({ size, ...rest }: IconProps) {
     </svg>
   );
 }
+
+export const NewThreadIcon = fromLucide(SquarePen, 'NewThreadIcon');
+export const NewPaneIcon = fromLucide(SquarePlus, 'NewPaneIcon');
 
 export function BranchIcon({ size, className, ...rest }: IconProps) {
   return (
@@ -598,8 +630,56 @@ export function ShieldAskIcon({ size, ...rest }: IconProps) {
   );
 }
 
+export function FastForwardIcon({ size, ...rest }: IconProps) {
+  // YOLO: full access, nothing asks. Two outline triangles (⏵⏵), Claude Code's mark for bypassing permissions.
+  return (
+    <svg {...base(size, rest)}>
+      <path d="M2.2 3.8v8.4L7.6 8z" />
+      <path d="M8.4 3.8v8.4L13.8 8z" />
+    </svg>
+  );
+}
+
+const GAUGE = { cx: 8, cy: 9.5, r: 5.9, from: 150, sweep: 240 };
+const gaugeAt = (deg: number, r = GAUGE.r) => {
+  const t = (deg * Math.PI) / 180;
+  return `${(GAUGE.cx + r * Math.cos(t)).toFixed(3)} ${(GAUGE.cy + r * Math.sin(t)).toFixed(3)}`;
+};
+const gaugeArc = (to: number) => `M${gaugeAt(GAUGE.from)}A${GAUGE.r} ${GAUGE.r} 0 ${to - GAUGE.from > 180 ? 1 : 0} 1 ${gaugeAt(to)}`;
+
+/**
+ * The dial's moving parts at `value` (0 to 1): the filled arc, none at 0,
+ * and the needle. EffortGauge redraws them as its needle springs.
+ */
+export function effortGaugeParts(value: number): { fill: string | null; needle: string } {
+  const at = GAUGE.from + GAUGE.sweep * Math.min(1, Math.max(0, value));
+  return { fill: at > GAUGE.from ? gaugeArc(at) : null, needle: `M${GAUGE.cx} ${GAUGE.cy}L${gaugeAt(at, GAUGE.r * 0.62)}` };
+}
+
+/**
+ * Thinking effort: a dial whose needle and filled arc sit at `value`, 0 for
+ * the model's lowest level and 1 for its highest, as the picker's slider
+ * fills. A 240° arc, its track faint. `drawn` (default `value`) is where the
+ * parts are drawn, and `fillRef`/`needleRef` hand them to EffortGauge, which
+ * moves them towards `value`.
+ */
+export function EffortGaugeIcon({ value, drawn = value, size, fillRef, needleRef, ...rest }: IconProps & {
+  value: number; drawn?: number; fillRef?: React.Ref<SVGPathElement>; needleRef?: React.Ref<SVGPathElement>;
+}) {
+  const parts = effortGaugeParts(drawn);
+  return (
+    <svg {...base(size, rest)} data-effort={value}>
+      <path d={gaugeArc(GAUGE.from + GAUGE.sweep)} strokeOpacity={0.3} />
+      {/* Kept at the lowest level too, hidden, so the dial can move out of it. */}
+      <path ref={fillRef} d={parts.fill ?? undefined} visibility={parts.fill ? undefined : 'hidden'} />
+      <path ref={needleRef} d={parts.needle} />
+      <circle cx={GAUGE.cx} cy={GAUGE.cy} r={0.9} fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function BoltIcon({ size, ...rest }: IconProps) {
-  // YOLO: full access, nothing asks.
+  // A speed tier instead of the standard one (Codex Ultrafast), as the Codex app marks its speed menu.
   return (
     <svg {...base(size, rest)}>
       <path d="M9 1.6 3.6 9h4.1l-.9 5.4L12.4 7H8.3l.7-5.4z" />
@@ -626,12 +706,12 @@ const SPINNER_RADIUS = 5.25;
 const SPINNER_ARC = 'M8 2.75a5.25 5.25 0 0 1 5.25 5.25';
 
 /** The caller animates the spinner with its own spin class. */
-export function SpinnerIcon({ size, style, variant, groupClassName, ...rest }: IconProps & { variant?: 'line'; groupClassName?: string }) {
+export function SpinnerIcon({ size, style, variant, ...rest }: IconProps & { variant?: 'line' }) {
   if (variant === 'line') {
     const strokeWidth = strokeFor(iconPx(size));
     return (
       <svg {...box(size, '0 0 16 16', rest)} style={style}>
-        <g className={groupClassName}>
+        <g>
           <circle cx="8" cy="8" r={SPINNER_RADIUS} fill="none" stroke="var(--term-line-s)" strokeWidth={strokeWidth} opacity={0.6} />
           <path d={SPINNER_ARC} fill="none" stroke="var(--term-run)" strokeWidth={strokeWidth} strokeLinecap="round" />
         </g>
@@ -812,7 +892,10 @@ export function PagesIcon({ size, ...rest }: IconProps) {
 // ---- Lucide shapes the house set has no drawing for. Names say what they
 // mean in Michi; one concept, one export. Add here, never import lucide-react
 // elsewhere.
+export const MicIcon = fromLucide(Mic, 'MicIcon');
 export const AlarmIcon = fromLucide(AlarmClock, 'AlarmIcon');
+/** Check now: Today's refresh. */
+export const RefreshIcon = fromLucide(RefreshCw, 'RefreshIcon');
 export const AppWindowIcon = fromLucide(AppWindow, 'AppWindowIcon');
 export const ArchiveRestoreIcon = fromLucide(ArchiveRestore, 'ArchiveRestoreIcon');
 export const ArrowDownIcon = fromLucide(ArrowDown, 'ArrowDownIcon');
@@ -838,6 +921,8 @@ export const CodeIcon = fromLucide(Code, 'CodeIcon');
 export const ColumnsIcon = fromLucide(Columns2, 'ColumnsIcon');
 export const CornerDownRightIcon = fromLucide(CornerDownRight, 'CornerDownRightIcon');
 export const CornerUpLeftIcon = fromLucide(CornerUpLeft, 'CornerUpLeftIcon');
+/** Goes back to the passage a sent quote was taken from (QuoteChip). */
+export const QuoteSourceIcon = fromLucide(CornerLeftUp, 'QuoteSourceIcon');
 export const CpuIcon = fromLucide(Cpu, 'CpuIcon');
 
 /*
@@ -886,11 +971,13 @@ export const MessageSquarePlusIcon = fromLucide(MessageSquarePlus, 'MessageSquar
 export const MessageSquareTextIcon = fromLucide(MessageSquareText, 'MessageSquareTextIcon');
 export const NotebookPenIcon = fromLucide(NotebookPen, 'NotebookPenIcon');
 export const PanelRightIcon = fromLucide(PanelRight, 'PanelRightIcon');
+export const PanelRightOpenIcon = fromLucide(PanelRightOpen, 'PanelRightOpenIcon');
 export const PenLineIcon = fromLucide(PenLine, 'PenLineIcon');
 export const SearchCodeIcon = fromLucide(SearchCode, 'SearchCodeIcon');
 export const ThumbsDownIcon = fromLucide(ThumbsDown, 'ThumbsDownIcon');
 export const ThumbsUpIcon = fromLucide(ThumbsUp, 'ThumbsUpIcon');
 export const BackupIcon = fromLucide(HardDriveDownload, 'BackupIcon');
+export const FileCodeIcon = fromLucide(FileCode, 'FileCodeIcon');
 export const HashIcon = fromLucide(Hash, 'HashIcon');
 export const HelpIcon = fromLucide(CircleHelp, 'HelpIcon');
 export const HistoryIcon = fromLucide(History, 'HistoryIcon');
@@ -937,8 +1024,10 @@ export const TagsIcon = fromLucide(Tags, 'TagsIcon');
 export const TypeIcon = fromLucide(Type, 'TypeIcon');
 export const UndoIcon = fromLucide(Undo2, 'UndoIcon');
 export const WarningIcon = fromLucide(TriangleAlert, 'WarningIcon');
+export const AlertCircleIcon = fromLucide(CircleAlert, 'AlertCircleIcon');
 export const WhitespaceIcon = fromLucide(Space, 'WhitespaceIcon');
 export const WorkflowIcon = fromLucide(Workflow, 'WorkflowIcon');
+export const RepeatIcon = fromLucide(Repeat, 'RepeatIcon');
 export const WrapTextIcon = fromLucide(WrapText, 'WrapTextIcon');
 export const ZoomInIcon = fromLucide(ZoomIn, 'ZoomInIcon');
 export const ZoomOutIcon = fromLucide(ZoomOut, 'ZoomOutIcon');

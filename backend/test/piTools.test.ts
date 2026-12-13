@@ -56,8 +56,8 @@ describe("buildPiTools bridge gating", () => {
     const effects = ["spawn_branches", "save_artifact", "update_artifact"];
     const offered = (bridge: Record<string, unknown>) =>
       buildPiTools({ ...opts(), bridge } as any).map((t: any) => t.name).filter((name: string) => effects.includes(name));
-    assert.deepEqual(offered({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }), effects);
-    assert.deepEqual(offered({ saveContext: () => null }), ["save_artifact"]);
+    assert.deepEqual(offered({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }), effects);
+    assert.deepEqual(offered({ saveContext: () => { throw new Error('unexpected artifact write'); } }), ["save_artifact"]);
     assert.deepEqual(offered({}), []);
   });
 });

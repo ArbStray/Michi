@@ -1,4 +1,4 @@
-import type { CompanionCheckinKind, CompanionRunDto, CompanionSnapshotDto } from './companion';
+import type { CompanionCheckinKind, CompanionConfigurableSource, CompanionItemDto, CompanionRunDto, CompanionSnapshotDto } from './companion';
 
 /**
  * The agent's one-line status and its badge count, shared so the panel
@@ -13,7 +13,7 @@ import type { CompanionCheckinKind, CompanionRunDto, CompanionSnapshotDto } from
  */
 
 /** How the status reads at a glance; the avatar dot and the tray icon follow it. */
-export type CompanionStatusTone = 'ok' | 'working' | 'quiet' | 'off' | 'warn';
+export type CompanionStatusTone = 'ok' | 'working' | 'off' | 'warn';
 
 export interface CompanionStatusLine {
   text: string;
@@ -25,14 +25,47 @@ export interface CompanionStatusLine {
    * first look; the tray shows the line without it.
    */
   stoppable?: true;
+  /**
+   * The line names a source Michi can't check ("Can’t check mail"): the
+   * panel's words open Today, whose health line says why and offers Try
+   * again (companionToday.ts). The tray shows the words alone.
+   */
+  opensToday?: true;
+}
+
+/** How Michi's sentences name a source: "can’t check your mail". */
+export const COMPANION_SOURCE_WORDS: Readonly<Record<CompanionConfigurableSource, string>> = Object.freeze({
+  michi: 'Michi conversations', cr: 'CRs', pipeline: 'pipelines', email: 'mail', calendar: 'calendar',
+});
+
+/** A source Michi failed to check three polls in a row (system_source_error, coordinator.ts), with its word. */
+export interface CompanionSourceTrouble {
+  item: CompanionItemDto;
+  kind: CompanionConfigurableSource | null;
+  word: string;
+}
+
+/**
+ * The sources Michi can't check, from their items: one rule for Today's
+ * health line and the status line, so the words never point at a Today that
+ * says nothing (a single failed poll marks the status degraded but raises no
+ * item, coordinator.ts sourceTrouble).
+ */
+export function companionSourceTroubles(items: readonly CompanionItemDto[]): CompanionSourceTrouble[] {
+  return items.filter((item) => item.subtype === 'system_source_error').map((item) => {
+    const raw = typeof item.facts.source === 'string' ? item.facts.source.trim() : '';
+    const kind = Object.prototype.hasOwnProperty.call(COMPANION_SOURCE_WORDS, raw) ? raw as CompanionConfigurableSource : null;
+    return { item, kind, word: kind ? COMPANION_SOURCE_WORDS[kind] : item.title.replace(/^Couldn’t check your /, '') };
+  });
 }
 
 /**
  * What companionStatusLine reads; a CompanionSnapshotDto is one. `activity`
  * (snapshot.activity) and `status.firstLook` give the DESIGN-v2 §3.8 states;
- * without them the line reads as before v2 ("Working…").
+ * without them the line reads as before v2 ("Working…"). `items` (the open
+ * ones) give the sources Michi can't check.
  */
-export interface CompanionStatusLineInput extends Pick<CompanionSnapshotDto, 'settings' | 'status'> {
+export interface CompanionStatusLineInput extends Pick<CompanionSnapshotDto, 'settings' | 'status' | 'items'> {
   activity?: readonly Pick<CompanionRunDto, 'kind' | 'outcome'>[];
 }
 
@@ -70,10 +103,13 @@ export function companionAgo(at: number, now: number): string {
  * "Saying hello…" for the welcome (no Stop, F4), "Checking in…" for any
  * other check-in (stoppable), "Taking a first look…" before the welcome
  * (status.firstLook), or "Working…" when nothing tells which (DESIGN-v2
- * §3.8); then Quiet hours until 08:00, Auth expired — refresh your credentials, or
- * Watching · checked 2m ago (warn while a source
- * is degraded). A running check-in counts only while status.working agrees
- * (as the MVP Chat tab required), so a stale `running` row alone shows nothing.
+ * §3.8); then Auth expired — refresh your credentials; then Can’t check mail (or Can’t
+ * check 2 sources) for the sources Today's health line names; or Watching ·
+ * checked 2m ago. A source that failed fewer polls than Today waits for
+ * (status `degraded` alone) changes nothing here: it retries by itself and
+ * there is nothing on Today to open. A running check-in counts only while
+ * status.working agrees (as the MVP Chat tab required), so a stale `running`
+ * row alone shows nothing.
  */
 /**
  * "Off": paused until resumed, which is what Settings' switch and the
@@ -96,10 +132,14 @@ export function companionStatusLine(snapshot: CompanionStatusLineInput, now: num
   if (checkin) return { text: 'Checking in…', tone: 'working', stoppable: true };
   if (status.firstLook === true) return { text: 'Taking a first look…', tone: 'working' };
   if (status.working) return { text: 'Working…', tone: 'working' };
-  if (status.state === 'quiet_hours') return { text: `Quiet hours until ${settings.quietHours.end}`, tone: 'quiet' };
   if (status.auth.valid === false) return { text: 'Auth expired — refresh your credentials', tone: 'warn' };
+  const troubles = companionSourceTroubles(snapshot.items);
+  if (troubles.length > 0) {
+    const what = troubles.length === 1 ? troubles[0].word : `${troubles.length} sources`;
+    return { text: `Can’t check ${what}`, tone: 'warn', opensToday: true };
+  }
   const checked = status.lastCheckAt === null ? 'not checked yet' : `checked ${companionAgo(status.lastCheckAt, now)}`;
-  return { text: `Watching · ${checked}`, tone: status.state === 'degraded' ? 'warn' : 'ok' };
+  return { text: `Watching · ${checked}`, tone: 'ok' };
 }
 
 /** The badge: needs_you items the user has not seen yet, plus the agent's messages since they last looked. */

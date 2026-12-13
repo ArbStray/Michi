@@ -9,7 +9,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canonicalPath, expandBraces, readOnlyCallReach, readOnlyRunReach, type ReadOnlyRunReach } from '../src/agents/runs/readOnlyRunReach';
+import { canonicalPath, expandBraces, readOnlyCallReach, readOnlyRunReach, relocatedCredentialPaths, secretFilesUnder, type ReadOnlyRunReach } from '../src/agents/runs/readOnlyRunReach';
 import { reachFixture, type ReachFixture } from './helpers/readOnlyReachFixture';
 
 describe('a read-only Run\'s reach', () => {
@@ -34,6 +34,26 @@ describe('a read-only Run\'s reach', () => {
     assert.equal(reach.cwd, fx.worktree);
     assert.equal(readOnlyRunReach(fx.worktree, { ...fx.sources, skillRoots: [] }).deniedPaths.includes(path.join(fx.realHome, '.michi')), true,
       'without a skill folder in it, the whole folder');
+  });
+
+  it('denies credential stores a variable moved, and, for a Run going online, the secret-named files of its cwd', () => {
+    assert.deepEqual(relocatedCredentialPaths({ CODEX_HOME: '/opt/codex', CLAUDE_CONFIG_DIR: '/opt/claude', AWS_SHARED_CREDENTIALS_FILE: '/opt/aws/creds',
+      AWS_CONFIG_FILE: 'relative/config', KUBECONFIG: `/k/one${path.delimiter}/k/two` }), ['/opt/codex/auth.json', '/opt/claude/.credentials.json', '/opt/aws/creds', '/k/one', '/k/two']);
+    const moved = path.join(fx.realHome, 'elsewhere', 'auth.json');
+    assert.ok(readOnlyRunReach(fx.worktree, { ...fx.sources, relocatedCredentials: [moved] }).deniedPaths.includes(moved));
+
+    const env = path.join(fx.worktree, 'service', '.env');
+    const key = path.join(fx.worktree, 'deploy', 'id_rsa');
+    const vendored = path.join(fx.worktree, 'node_modules', 'pkg', '.env');
+    for (const file of [env, key, vendored]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'placeholder'); }
+    try {
+      const online = readOnlyRunReach(fx.worktree, fx.sources, { secretFiles: true });
+      assert.equal(online.secretFilesComplete, true);
+      assert.ok(online.deniedPaths.includes(canonicalPath(env)) && online.deniedPaths.includes(canonicalPath(key)));
+      assert.ok(!online.deniedPaths.includes(canonicalPath(vendored)), 'dependencies are not scanned');
+      assert.ok(!readOnlyRunReach(fx.worktree, fx.sources).deniedPaths.includes(canonicalPath(env)), 'an offline Run is not scanned');
+      assert.equal(secretFilesUnder(fx.worktree, 1).complete, false, 'a scan past its limit says it stopped short');
+    } finally { for (const file of [env, key, vendored]) fs.rmSync(file, { force: true }); }
   });
 
   it('splits Michi\'s data folder around a Run whose worktree is inside it, still denying its secrets', () => {

@@ -31,11 +31,18 @@ function list(overrides: Partial<ChatNodeState> = {}) {
   return <PaneMessageList
     node={node(overrides)} prefs={DEFAULT_PREFS} contentStyle={{}}
     streaming={false}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
   />;
 }
 
 describe('PaneMessageList inherited history', () => {
+  it('puts the divider after the last copied message when the thread has no turns of its own', () => {
+    const { getByRole } = render(list({ messages: node().messages.slice(0, 2) }));
+    const divider = getByRole('separator', { name: 'Inherited history: 2 messages' });
+    expect(divider.previousElementSibling?.getAttribute('data-msg-id')).toBe('copied-a');
+    expect(divider.title).toBe('Copied from parent when this thread was extracted.');
+  });
+
   it('separates copied parent history from the extracted thread\'s own turns', () => {
     const { container } = render(list());
     const divider = container.querySelector('.t-inherited-divider');

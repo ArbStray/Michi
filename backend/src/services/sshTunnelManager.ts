@@ -80,7 +80,8 @@ export function buildSshTunnelArgs(connection: BackendConnectionRecord, localPor
     '-o', 'ServerAliveInterval=30',
     '-o', 'ServerAliveCountMax=3',
     '-o', `ConnectTimeout=${SSH_CONNECT_TIMEOUT_SECONDS}`,
-    '-o', 'StrictHostKeyChecking=yes',
+    // Host key checks follow ssh_config: DevSpaces hosts turn them off and keep no
+    // known_hosts file. With BatchMode, an unknown host elsewhere still fails.
     // The supervised child must own its forward, even when ssh_config enables
     // multiplexing. Continue inheriting routing, ProxyCommand and identities.
     '-o', 'ControlPath=none',

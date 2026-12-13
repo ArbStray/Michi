@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { API_BASE_URL } from '../../config/env';
 import { putChatNotificationLevel } from './prefs';
 
 // The chat notification level PUT (DESIGN-v2 §5.2, W3-F3-review #2 and #3): what each answer means
 // for the provider's retries.
 
-const LEVEL_URL = 'http://localhost:3000/api/companion/chat-notification-level';
+const LEVEL_URL = `${API_BASE_URL}/companion/chat-notification-level`;
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

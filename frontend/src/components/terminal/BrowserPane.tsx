@@ -1,11 +1,13 @@
+import { useFirstAppearance } from './paneStatusMotion';
+import { GlyphSwap } from './agentBlockMotion';
 import { openExternalUrl } from '../../services/openUrl';
 import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BrowserPaneItem } from '../../state/paneItems';
 import { normalizeBrowserUrl } from '../../state/paneItems';
 import { useChatActions } from '../../state/chatStore';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
-import { getElectron, type BrowserSurfaceState } from '../../lib/electronBridge';
-import { ChevronLeftIcon, ChevronRightIcon, RetryIcon, CloseIcon, ExternalLinkIcon } from './icons';
+import { getElectron, replayShellChord, type BrowserSurfaceState } from '../../lib/electronBridge';
+import { ChevronLeftIcon, ChevronRightIcon, RetryIcon, CloseIcon, ExternalLinkIcon, WarningIcon } from './icons';
 
 const EMPTY_STATE: BrowserSurfaceState = {
   surfaceId: '', url: '', title: '', loading: false, canGoBack: false, canGoForward: false,
@@ -30,6 +32,7 @@ export default function BrowserPane({ item, active = true }: { item: BrowserPane
   const nativeVisibleRef = useRef(false);      // start hidden; set true after creation
   const [address, setAddress] = useState(item.url);
   const [state, setState] = useState<BrowserSurfaceState>({ ...EMPTY_STATE, surfaceId: item.surfaceId, url: item.url });
+  const errorFade = useFirstAppearance(!!state.error);
   const electron = getElectron();
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -80,10 +83,7 @@ export default function BrowserPane({ item, active = true }: { item: BrowserPane
     // The page's keys never reach this document, so TerminalShell's own
     // keydown handler takes the chords Electron passes on from the view.
     const offShortcut = electron.onBrowserShortcut?.((surfaceId, chord) => {
-      if (surfaceId !== item.surfaceId) return;
-      window.dispatchEvent(new KeyboardEvent('keydown', {
-        key: chord.key, metaKey: chord.meta, ctrlKey: chord.control, shiftKey: chord.shift, altKey: chord.alt, bubbles: true, cancelable: true,
-      }));
+      if (surfaceId === item.surfaceId) replayShellChord(chord);
     });
     electron.browserCreate(item.surfaceId, item.projectId, item.url)
       .then((next) => {
@@ -210,7 +210,9 @@ export default function BrowserPane({ item, active = true }: { item: BrowserPane
       <div style={{ height: 36, padding: '0 8px', display: 'flex', alignItems: 'center', gap: 4, borderBottom: '1px solid var(--term-line)', flexShrink: 0 }}>
         <button type="button" className="t-icon-btn" disabled={!state.canGoBack} onClick={() => electron?.browserBack?.(item.surfaceId)} aria-label="Back"><ChevronLeftIcon /></button>
         <button type="button" className="t-icon-btn" disabled={!state.canGoForward} onClick={() => electron?.browserForward?.(item.surfaceId)} aria-label="Forward"><ChevronRightIcon /></button>
-        <button type="button" className="t-icon-btn" onClick={() => state.loading ? electron?.browserStop?.(item.surfaceId) : electron?.browserReload?.(item.surfaceId)} aria-label={state.loading ? 'Stop' : 'Reload'}>{state.loading ? <CloseIcon /> : <RetryIcon />}</button>
+        <button type="button" className="t-icon-btn" onClick={() => state.loading ? electron?.browserStop?.(item.surfaceId) : electron?.browserReload?.(item.surfaceId)} aria-label={state.loading ? 'Stop' : 'Reload'}>
+          <GlyphSwap key={creationDoneRef.current ? 'attached' : 'opening'} glyph={state.loading ? 'stop' : 'reload'} justify="center">{state.loading ? <CloseIcon /> : <RetryIcon />}</GlyphSwap>
+        </button>
         <form onSubmit={navigate} style={{ flex: 1, minWidth: 0 }}>
           <input
             value={address}
@@ -225,7 +227,7 @@ export default function BrowserPane({ item, active = true }: { item: BrowserPane
         <button type="button" className="t-icon-btn" onClick={() => { if (state.url) openExternalUrl(state.url); }} aria-label="Open in system browser"><ExternalLinkIcon /></button>
       </div>
       <div ref={viewportRef} style={{ marginLeft: desktopAvailable ? 8 : 0, flex: 1, minHeight: 0, position: 'relative', background: 'var(--term-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {state.error ? <div style={{ position: 'absolute', inset: 0, padding: 20, background: 'var(--term-bg)', color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)', zIndex: 1 }}>⚠ {state.error}</div> : null}
+        {state.error ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ position: 'absolute', inset: 0, padding: 20, background: 'var(--term-bg)', color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)', zIndex: 1 }}><WarningIcon size="sm" className="t-notice-icon" aria-hidden />{state.error}</div> : null}
       </div>
     </div>
   );

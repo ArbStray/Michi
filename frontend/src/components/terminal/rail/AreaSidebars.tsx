@@ -1,3 +1,5 @@
+import { SPINNER_DELAY_MS } from '../../../motion/tokens';
+import { GlyphSwap } from '../agentBlockMotion';
 import React, { useMemo } from 'react';
 import { useChatProjects } from '../../../state/chatStore';
 import { useScheduledJobs } from '../scheduled/useScheduledJobs';
@@ -6,13 +8,21 @@ import { entityConnectionId } from '../../../config/backendIdentity';
 import { useVisibleRemoteRecoveryIssues } from '../../../state/remoteRecovery';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { remoteMachineName } from '../../WorkspaceLocation';
-import { describeSchedule } from '../scheduled/scheduleModel';
-import { requestNewScheduledJob } from '../scheduled/scheduledNav';
+import { describeSchedule, RUN_STATUS_LABELS, runStatusTone } from '../scheduled/scheduleModel';
 import { Button } from '../../ui/controls';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
 import { SidebarScroller } from '../SidebarScroller';
 import { ClockIcon, SpinnerIcon } from '../icons';
-import { SkeletonList } from '../../ui/Loading';
+import { SkeletonList, useElapsed } from '../../ui/Loading';
+
+export function ScheduledJobGlyph({ runId }: { runId?: string | null }) {
+  const [initialRun] = React.useState(runId);
+  const elapsed = useElapsed(runId && initialRun !== runId ? SPINNER_DELAY_MS : null, runId);
+  const running = !!runId && (initialRun === runId || elapsed);
+  return <GlyphSwap glyph={running ? 'running' : 'idle'} justify="center">
+    {running ? <SpinnerIcon className="area-side__spin" /> : <ClockIcon />}
+  </GlyphSwap>;
+}
 
 function rowKeys(action: () => void) {
   return (event: React.KeyboardEvent) => {
@@ -63,26 +73,23 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
             <Button size="sm" variant="ghost" onClick={() => { void refresh(); }}>Retry</Button>
           </div>
         )}
-        {empty && (
-          <div className="area-side__note" data-state="empty">
-            <span>No scheduled jobs yet.</span>
-            <Button size="sm" variant="ghost" onClick={() => { requestNewScheduledJob(); onNavigate?.(); }}>New job</Button>
-          </div>
-        )}
+        {empty && <div className="area-side__note" data-state="empty">No scheduled jobs yet.</div>}
         {sorted.map((job) => {
           const current = job.id === selectedJobId;
           const select = () => { onSelectJob(job.id); onNavigate?.(); };
+          const paused = !job.enabled || job.autoPaused;
+          // The glyph already spins for a run in progress; the word is for the last finished one (a word, not a dot alone: UX-ST-07).
+          const lastFailed = !job.activeRunId && runStatusTone(job.lastStatus) === 'error';
           return (
             <div className="area-side__item" key={job.id}>
               <div className="area-side__row is-strong" role="button" tabIndex={0} aria-current={current ? 'true' : undefined} onClick={select} onKeyDown={rowKeys(select)}
-                aria-label={job.name} aria-describedby={`${descriptionId}-${job.id}`}>
-                {job.activeRunId
-                  ? <SpinnerIcon className="area-side__spin" />
-                  : <ClockIcon />}
+                data-paused={paused ? '' : undefined} aria-label={job.name} aria-describedby={`${descriptionId}-${job.id}`}>
+                <ScheduledJobGlyph runId={job.activeRunId} />
                 <span className="area-side__text">
                   <span className="area-side__label">{job.name}</span>
                   <span className="area-side__sub" id={`${descriptionId}-${job.id}`}>
-                    {[describeSchedule(job.schedule), names.get(job.workspaceId), remoteMachineName(entityConnectionId(job.id), connections)].filter(Boolean).join(' · ')}
+                    {lastFailed && job.lastStatus && <><span className="scheduled-side__failed">{RUN_STATUS_LABELS[job.lastStatus]}</span>{' · '}</>}
+                    {[paused ? 'Paused' : describeSchedule(job.schedule), names.get(job.workspaceId), remoteMachineName(entityConnectionId(job.id), connections)].filter(Boolean).join(' · ')}
                   </span>
                 </span>
               </div>

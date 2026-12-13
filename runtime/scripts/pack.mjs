@@ -163,7 +163,7 @@ function checkManifest() {
     }
   }
   const dependencies = Object.keys(manifest.dependencies ?? {}).sort();
-  if (JSON.stringify(dependencies) !== JSON.stringify(['@modelcontextprotocol/sdk', 'ws'])) fail(`dependencies are ${dependencies.join(', ')}`);
+  if (JSON.stringify(dependencies) !== JSON.stringify(['@modelcontextprotocol/sdk', '@silvia-odwyer/photon-node', 'ws'])) fail(`dependencies are ${dependencies.join(', ')}`);
   if (manifest.peerDependenciesMeta?.[CLAUDE_SDK]?.optional !== true || !manifest.peerDependencies?.[CLAUDE_SDK]) {
     fail(`${CLAUDE_SDK} is not an optional peer`);
   }
@@ -267,7 +267,7 @@ function checkContents(manifest) {
  * the bundle's code holds (by the path esbuild notes above each module) has
  * a notice, and the bundles together list each dependency of the package.
  */
-function checkLicenseNotices(manifest) {
+function checkLicenseNotices() {
   const listed = new Map(); // package name -> its versions
   const counts = [];
   for (const rel of crewBundleFiles) {
@@ -295,9 +295,11 @@ function checkLicenseNotices(manifest) {
     for (const entry of entries) listed.set(entry.name, [...new Set([...(listed.get(entry.name) ?? []), entry.version])]);
     counts.push(`${rel.split('/').pop()} ${noticed.size}`);
   }
-  const missing = Object.keys(manifest.dependencies).filter((name) => !listed.has(name));
+  // Photon runs in the image worker as an external dependency. The Crew bundles inline the SDK and ws.
+  const crewDependencies = ['@modelcontextprotocol/sdk', 'ws'];
+  const missing = crewDependencies.filter((name) => !listed.has(name));
   if (missing.length > 0) fail(`no Crew bundle's license notices list ${missing.join(', ')}, which they inline`);
-  report(`license notices: ${counts.join(', ')} inlined packages, ${Object.keys(manifest.dependencies).sort().join(' and ')} among them: `
+  report(`license notices: ${counts.join(', ')} inlined packages, ${crewDependencies.join(' and ')} among them: `
     + [...listed].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, versions]) => `${name}@${versions.join('|')}`).join(', '));
 }
 
@@ -513,7 +515,7 @@ try {
   unpack(packed.tarball);
   const manifest = checkManifest();
   checkContents(manifest);
-  checkLicenseNotices(manifest);
+  checkLicenseNotices();
   checkDeclarations(manifest);
   checkPublicTypes(manifest);
   checkExample(manifest);

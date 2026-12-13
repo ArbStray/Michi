@@ -22,7 +22,7 @@ test('shared MCP endpoint routes explicit SessionIDs, keeps warm catalog stable,
             calls.push({ session, name, body });
             return { name, filePath: `${session}/${name}`, size: body.length };
         },
-        onUpdateArtifact: () => null,
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported' }),
         onSetBranchOverview: overview => { overviews.push({ session, overview }); },
         agentRuns: { invoke: async (_name, args) => {

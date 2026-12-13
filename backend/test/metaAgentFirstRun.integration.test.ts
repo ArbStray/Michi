@@ -185,12 +185,13 @@ const CARDS = (workspaceId: string, since: number) => `Summary written.\n\`\`\`j
 })}\n\`\`\``;
 
 /** A model that reads only the workspace homes and writes the Spaces Home. */
-function writesSummary(run: ModelRun, since: number) {
+function writesSummary(run: ModelRun, since: number, below: unknown[] = []) {
   const listed = run.call('maintenance_read_workspace_home', {});
   for (const home of listed.workspaces) if (home.homePageId && home.firstRun === 'done') run.call('maintenance_read_workspace_home', { workspaceId: home.workspaceId });
   const pageId = ensureSpacesHomePageId(OWNER);
   run.call('maintenance_read_page', { sourceTurnId: run.runId, pageId });
   run.call('maintenance_write_page', { sourceTurnId: run.runId, pageId, ops: [
+    ...below,
     { op: 'insert', block: { type: 'callout', text: `Summary of ${listed.workspaces.length} workspaces` }, after: null },
   ] });
   return { reply: CARDS('ws-a', since) };
@@ -294,7 +295,11 @@ test('first run writes each workspace home newest first, then the Spaces Home, a
       assert.match(run.job.prompt, /Compare decisions across workspaces/);
       assert.match(run.job.prompt, /They come before the block list in step 3/);
       assert.doesNotMatch(run.job.prompt, /Lead with the release risks/);
-      const result = writesSummary(current, now - 3 * DAY);
+      // A workspace's tile opens its home, which lives in another workspace than the Spaces Home: the read names it.
+      const tile = current.call('maintenance_read_workspace_home', { workspaceId: 'ws-a' });
+      assert.equal(tile.homePageId, homeOf('ws-a'));
+      const result = writesSummary(current, now - 3 * DAY, [{ op: 'insert', after: null,
+        block: { type: 'topic-map', title: 'Workspaces', topics: [{ title: 'Workspace A', state: 'Moving', pageId: tile.homePageId }] } }]);
       // Written but not settled: another job's tick must neither rerun nor settle it.
       const other = getMaintenanceConfig('ws-b', OWNER)!.jobId;
       assert.equal(planHomeRun({ workspaceId: 'ws-b', ownerUserId: OWNER, jobId: other, runId: 'run-other', now }), null);
@@ -332,7 +337,7 @@ test('first run writes each workspace home newest first, then the Spaces Home, a
     // One heading for the focus block: the checklist's own title.
     assert.match(model.started[2]!.job.prompt, /a checklist titled "This week's focus".*add no separate heading block/);
     const spacesHome = getPage(ensureSpacesHomePageId(OWNER), OWNER);
-    assert.equal(spacesHome.blocks[0]?.type, 'callout');
+    assert.deepEqual(spacesHome.blocks.slice(0, 2).map((block) => block.type), ['callout', 'topic-map']);
     assert.equal(spacesFirstRunStatus(OWNER, now).summary.state, 'done');
 
     // Nothing new: the minute ticks open no model turn, the next day neither.
@@ -402,8 +407,16 @@ test('each first-run block cites the messages it came from, only ones the run re
     }
     assert.fail(`unexpected run: ${run.job.prompt.slice(0, 60)}`);
   };
-  const sources = (pageId: string): Record<string, any> => Object.fromEntries((getDb().prepare('SELECT source,after_json FROM page_changes WHERE page_id=? ORDER BY seq')
-    .all(pageId) as Array<{ source: string; after_json: string }>).map((row) => [JSON.parse(row.after_json).block.text, JSON.parse(row.source)]));
+  // Maintenance keeps the change's source and target after it drops its undo body.
+  const changeRows = (pageId: string) => getDb().prepare(`
+    SELECT json_extract(block.value, '$.text') AS text, change.source, change.source_node_id AS nodeId
+    FROM page_changes AS change JOIN pages ON pages.id = change.page_id, json_each(pages.blocks) AS block
+    WHERE change.page_id = ? AND json_extract(change.target, '$.blockId') = json_extract(block.value, '$.id')
+    ORDER BY change.seq
+  `).all(pageId) as Array<{ text: string; source: string; nodeId: string | null }>;
+  const sources = (pageId: string): Record<string, any> => Object.fromEntries(
+    changeRows(pageId).map((row) => [row.text, JSON.parse(row.source)]),
+  );
   try {
     startSpacesFirstRun(sched, OWNER, now);
     // Completion wakes the owner summary immediately; the model may already
@@ -416,8 +429,7 @@ test('each first-run block cites the messages it came from, only ones the run re
     for (const text of ['no sources', 'fake', 'listed only']) assert.deepEqual([cited[text].evidence, cited[text].read], [[], read], text);
     assert.deepEqual(cited.shipped.read, read);
     // The conversation column names a cited conversation, never the run that only wrote the block.
-    const nodeOf = (text: string) => (getDb().prepare("SELECT source_node_id FROM page_changes WHERE page_id=? AND json_extract(after_json,'$.block.text')=?")
-      .get(homeOf('ws-a'), text) as { source_node_id: string | null }).source_node_id;
+    const nodeOf = (text: string) => changeRows(homeOf('ws-a')).find((row) => row.text === text)!.nodeId;
     assert.deepEqual([nodeOf('shipped'), nodeOf('no sources')], [release, null]);
     assert.equal(firstRun!.sourceNotes?.length, 3);
     assert.match(firstRun!.sourceNotes!.join('\n'), /Operation 1: message assistant-404 was not cited \(not a message read_node showed/);

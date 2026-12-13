@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import { isWorkflowContainerNode, isWorkflowRunTerminal, isWorkflowScriptRun, workflowProgress, type WorkflowAction, type WorkflowNodeDto, type WorkflowRunDtoV1, type WorkflowRuntime } from 'michi-shared';
 import MarkdownContent from '../../MarkdownContent';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
-import { resultProseVars } from '../resultProseVars';
 import { formatDurationMs } from '../toolCallGrouping';
 import { WorkflowActions } from './WorkflowRunCard';
 import { useNow } from '../../../hooks/useNow';
@@ -212,7 +211,7 @@ function NodeRow({ node, runtime, depth, now, script, actions }: { node: Workflo
             {node.result && (
               <div>
                 <div style={{ ...capsLabel, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>result</div>
-                <MarkdownContent text={node.result} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />
+                <MarkdownContent text={node.result} size="sm" style={{ fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />
               </div>
             )}
           </div>
@@ -353,7 +352,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
       {run.result && (
         <Section label="result">
           <div data-testid="workflow-result" style={{ border: '1px solid var(--term-line)', background: 'var(--term-surface)', padding: '8px 10px' }}>
-            <MarkdownContent text={run.result} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
+            <MarkdownContent text={run.result} size="sm" style={{ fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
           </div>
         </Section>
       )}
@@ -376,7 +375,8 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
   );
 }
 
-export function WorkflowRunPane({ run, identity, pending, error, onClose, onAction, onAnswer, onOpenParent }: {
+export function WorkflowRunPane({ contentRef, run, identity, pending, error, onClose, onAction, onAnswer, onOpenParent }: {
+  contentRef?: React.RefObject<HTMLElement | null>;
   run: WorkflowRunDtoV1;
   identity?: AgentResourceIdentity;
   pending?: WorkflowPendingKind;
@@ -393,7 +393,7 @@ export function WorkflowRunPane({ run, identity, pending, error, onClose, onActi
   const closeRef = useRef<HTMLButtonElement>(null);
   const runtimes = run.runtime === 'michi' ? workflowRuntimes(run) : [];
   return (
-    <section data-testid="workflow-run-pane" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', background: 'var(--term-bg)', color: 'var(--term-fg)', fontFamily: 'var(--ui-font)' }}>
+    <section ref={contentRef} data-testid="workflow-run-pane" style={{ display: 'flex', flexDirection: 'column', minWidth: 0, height: '100%', background: 'var(--term-bg)', color: 'var(--term-fg)', fontFamily: 'var(--ui-font)' }}>
       <header style={{ height: 36, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--term-line)', padding: '0 12px', background: 'var(--term-surface)', flexShrink: 0, minWidth: 0 }}>
         <WorkflowIcon size="sm" style={{ color: 'var(--term-mauve)', flexShrink: 0 }} />
         <span style={{ color: 'var(--term-fg)', fontSize: 'var(--fs-lg)', fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.name}</span>

@@ -1,15 +1,7 @@
 import type { ModelReasoningCapabilities } from 'michi-shared';
 
-export interface ClaudeModelRates {
-  input: number;          // USD per million tokens
-  output: number;
-  cacheCreation: number;
-  cacheRead: number;
-}
-
 export interface ClaudeModelEntry extends ModelReasoningCapabilities {
   contextWindow: number;
-  rates: ClaudeModelRates;
 }
 
 const CONTEXT_1M = 1_000_000;
@@ -18,15 +10,13 @@ const CONTEXT_200K = 200_000;
 // Keyed by our model picker aliases. Claude CLI may emit concrete model ids
 // (for example `claude-opus-4-7`) in assistant envelopes; getClaudeModelEntry
 // maps those ids back onto these entries.
-// Cost tracking is disabled for the Claude runtime — rates are all zero.
-// contextWindow is still needed for the context usage percentage indicator.
-const ZERO_RATES: ClaudeModelRates = { input: 0, output: 0, cacheCreation: 0, cacheRead: 0 };
+// contextWindow is needed for the context usage percentage indicator.
 
 export const CLAUDE_MODEL_CATALOG: Record<string, ClaudeModelEntry> = {
-  fable:  { contextWindow: CONTEXT_1M, rates: ZERO_RATES, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
-  opus:   { contextWindow: CONTEXT_1M, rates: ZERO_RATES, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
-  sonnet: { contextWindow: CONTEXT_1M, rates: ZERO_RATES, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
-  haiku:  { contextWindow: CONTEXT_200K, rates: ZERO_RATES, supportedReasoningLevels: [] },
+  fable:  { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
+  opus:   { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
+  sonnet: { contextWindow: CONTEXT_1M, supportsReasoning: true, supportedReasoningLevels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultReasoning: 'high' },
+  haiku:  { contextWindow: CONTEXT_200K, supportedReasoningLevels: [] },
 };
 
 // Reasoning capabilities reported by the CLI's own model list (see
@@ -59,11 +49,9 @@ export function getClaudeReasoningCapabilities(model: string): ModelReasoningCap
   return { supportedReasoningLevels: [] };
 }
 
-// Fallback for unknown models — contextWindow matters for the percentage bar;
-// rates are zero (cost tracking disabled).
+// Fallback for unknown models — contextWindow matters for the percentage bar.
 export const UNKNOWN_CLAUDE_MODEL_FALLBACK: ClaudeModelEntry = {
   contextWindow: CONTEXT_200K,
-  rates: ZERO_RATES,
 };
 
 export function getClaudeModelEntry(modelName: string): { entry: ClaudeModelEntry; isFallback: boolean } {

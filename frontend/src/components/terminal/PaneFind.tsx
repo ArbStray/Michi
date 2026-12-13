@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { usePaneVisibilityTransition } from './paneStatusMotion';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
 import { isImeComposing } from '../../lib/ime';
 import { flashMatchOverlay, usePaneFindMatches } from './paneFindMatches';
@@ -45,6 +46,7 @@ export interface PaneFindProps {
 const HIGHLIGHT_NAME = 'pane-find';
 
 export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder, onSearch, searched }: PaneFindProps) {
+  const animateOpen = usePaneVisibilityTransition(open);
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -138,7 +140,7 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
   return (
     // Closes on any Esc while up: a layer the ⌘J panel's Esc yields to when
     // it is in the panel, or the page has focus ("pane": under the panel).
-    <div className="t-pane-find" data-escape-layer="pane" data-notice-avoid onMouseDown={(e) => e.stopPropagation()}>
+    <div className="t-pane-find" data-enter={animateOpen || undefined} data-escape-layer="pane" data-notice-avoid onMouseDown={(e) => e.stopPropagation()}>
       <input
         ref={inputRef}
         value={query}
@@ -195,6 +197,7 @@ const FIND_CSS = `
   font-size: var(--fs-sm);
   z-index: var(--z-pane-overlay);
 }
+.t-pane-find[data-enter] { animation: fadeIn var(--t-soft) ease-out; }
 .t-pane-find-input {
   width: 160px;
   background: transparent; border: 0; outline: 2px solid transparent;

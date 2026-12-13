@@ -32,11 +32,11 @@ afterEach(() => { cleanup(); for (const node of [...document.body.children]) nod
 
 describe('SourcePopover', () => {
   it('shows the conversation, its runtime, workspace and age, the message and the two ways in', async () => {
-    api.fetchSourcePreview.mockResolvedValue(preview());
+    api.fetchSourcePreview.mockResolvedValue(preview({ runtimeId: 'crew' }));
     setup();
     expect(api.fetchSourcePreview).toHaveBeenCalledWith('local', { nodeId: 'n1', messageId: 'm4' }, expect.any(AbortSignal));
     const dialog = await screen.findByRole('dialog', { name: 'Source: 排查公证失败' });
-    expect(dialog.textContent).toContain('Claude');
+    expect(dialog.textContent).toContain('Kiro Crew');
     expect(dialog.textContent).toContain('rabbitholes · 50m ago');
     expect(dialog.querySelector('blockquote')?.textContent).toContain('补上 entitlement 并重新签名，公证通过（Accepted）。');
     expect(dialog.textContent).toContain('Both open the conversation page, which has “Back to page”.');

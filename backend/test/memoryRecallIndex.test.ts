@@ -28,7 +28,6 @@ import {
   hideConversationTurns,
   indexTurn,
   keepConversationTurnOutOfMemory,
-  recallDocument,
   recallSearch,
   recallTurn,
   setTurnKeys,
@@ -354,13 +353,12 @@ describe('recallSearch: the relevance gate', () => {
 });
 
 describe('recallSearch: what earns the gate in a small store (weak, everyday and content words)', () => {
-  let years: string;
   let cafe: string;
   let water: string;
   beforeEach(() => {
     // Round-1 intrusion probe int-009: three turns, where every word is rare by count.
     node('n-catch-up', 'ws-a', 'Catching up');
-    years = turn('n-catch-up', "Just realized I've been working as a nurse educator for 14 years now. Crazy how fast it went.",
+    turn('n-catch-up', "Just realized I've been working as a nurse educator for 14 years now. Crazy how fast it went.",
       'Fourteen years is a long stretch, congrats on the milestone.');
     cafe = turn('n-catch-up', "Thanks! Celebrating this weekend at my friend Elena's café, it's called Marmalade Owl. Their cardamom buns are unreal.",
       'Sounds like a lovely way to mark it. Pick one highlight to share, and enjoy the buns!');

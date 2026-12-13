@@ -1,5 +1,5 @@
-import React, { useId, useRef, useState, useSyncExternalStore } from 'react';
-import { motion } from 'motion/react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AnimatePresence, motion, useIsPresent, type TargetAndTransition } from 'motion/react';
 import { toast } from 'sonner';
 import {
   companionIntentsFor,
@@ -17,23 +17,27 @@ import { BottomSheet } from '../../ui/BottomSheet';
 import { CjkWrap } from '../../ui/CjkWrap';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import ContextMenu, { MenuPresence, menuOpenKey, type MenuSection } from '../../ContextMenu';
-import { useFresh } from '../../../motion/useFresh';
+import { isFresh } from '../../../motion/useFresh';
 import { TRANSITION } from '../../../motion/tokens';
+import { COLLAPSE } from '../agentBlockMotion';
 import { useRowSwipe } from '../../../hooks/useRowSwipe';
-import { actOnCompanionItem } from '../../../state/companion/companionStore';
+import { actOnCompanionItem, getCompanionState, scheduleCompanionRefresh, useCompanion } from '../../../state/companion/companionStore';
+import { companionItemRetrying, companionRetryTargets, retryCompanionJobs, useCompanionRetries } from '../../../state/companion/companionJobRetry';
+import { deleteCompanionEmailRule, draftCompanionEmailRule } from '../../../services/api/companion';
 import { recordUndo, type UndoToast } from '../../../state/undoStack';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { companionSnoozeTimes } from '../../../state/companion/companionView';
 import type { CompanionTodayEntry, CompanionTodayTag } from '../../../state/companion/companionToday';
 import { initialOf, workspaceAccent } from '../workspaceAccent';
+import { CheckMeta, useCompanionCheckMark } from './CompanionCheck';
 import { CompanionGlyph } from './CompanionGlyph';
 import { CompanionVisibleText } from './CompanionVisibleText';
-import { HoverBar, IntentComposer, IntentPopover, WorkLine, companionWorkWords, useComposerOpen, useCompanionWork, workRuns } from './CompanionItemWork';
+import { HoverBar, IntentComposer, IntentPopover, WorkLineSlot, WorkMark, companionWorkWords, useComposerOpen, useCompanionWork, workRuns } from './CompanionItemWork';
 import {
-  AlarmIcon, ArrowUpRightIcon, BellOffIcon, BellRingIcon, CalendarClockIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon,
+  AlarmIcon, ArrowUpRightIcon, BellOffIcon, BellRingIcon, CalendarClockIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronRightIcon,
   DocIcon, FileSearchIcon, HandIcon, HelpIcon, ListChecksIcon, MailIcon, MessageSquarePlusIcon, MessageSquareTextIcon, MoreIcon, NotebookPenIcon,
-  PanelRightIcon, PenLineIcon, PullRequestIcon, ReplyIcon, SearchCodeIcon, ThumbsDownIcon, ThumbsUpIcon, WarningIcon, WorkflowIcon,
-  type IconComponent,
+  PanelRightIcon, PenLineIcon, PullRequestIcon, ReplyIcon, RetryIcon, SearchCodeIcon, SpinnerIcon, ThumbsDownIcon, ThumbsUpIcon, WarningIcon,
+  WorkflowIcon, type IconComponent,
 } from '../icons';
 
 const SOURCE_ICON: Record<CompanionSourceKind, IconComponent> = {
@@ -82,6 +86,53 @@ const TRAY_WIDTH = 144;
 
 const ENTRANCE = { opacity: 0, y: 4 } as const;
 const SETTLED = { opacity: 1, y: 0 } as const;
+
+/*
+ * How a row leaves and comes back (design-ba/g3 #sec-today, owner
+ * 2026-11-30, TR-28). The row the user acted on (Done, Tomorrow, Don't show
+ * again, a swipe; the keys do the same as the pointer, TR-05) goes at once
+ * from the list and stays as an inert ghost that collapses (COLLAPSE: height
+ * over DUR.collapse on EASE.drawer, opacity over DUR.soft linear), so the
+ * rows under it glide up; under reduced motion only its opacity fades. A row
+ * a poll, another window or a check-in took away leaves in one frame. An
+ * item the user's Undo put back re-enters as a fresh one does
+ * (TRANSITION.enter). The rows sit in an `AnimatePresence initial={false}`
+ * (CompanionToday, a group's members here), which keeps the ghost until
+ * its collapse ends.
+ */
+/** The items this window's user is acting on, until the backend answers. */
+const acted = new Set<string>();
+// An optimistic row can mount before restore resolves. If React commits later, mark the
+// published item itself so a subsequent snapshot cannot replay this Undo.
+const restoring = new Map<string, symbol>();
+const restoredItems = new WeakMap<CompanionItemDto, number>();
+export async function restoreCompanionRow(id: string): Promise<CompanionItemDto> {
+  const request = Symbol();
+  restoring.set(id, request);
+  try {
+    const answer = await actOnCompanionItem(id, { action: 'restore' });
+    if (restoring.get(id) === request) {
+      const visible = getCompanionState().snapshot?.items.find(item => item.id === id);
+      if (visible) restoredItems.set(visible, Date.now());
+    }
+    return answer;
+  } finally {
+    if (restoring.get(id) === request) restoring.delete(id);
+  }
+}
+const LEAVE_AT_ONCE: TargetAndTransition = { transition: { duration: 0 } };
+/** A row's exit, decided when it starts: the collapse for a row the user acted on, one frame for any other. */
+const leaving = (entry: CompanionTodayEntry) => ({ leave: () => (entry.items.some((item) => acted.has(item.id)) ? COLLAPSE : LEAVE_AT_ONCE) });
+/** Resolves once the row has left the document (for a swipe, whose slide must not come back on the ghost). */
+function useGone(): () => Promise<void> {
+  const completion = useRef<Promise<void> | undefined>(undefined);
+  useEffect(() => {
+    let finish!: () => void;
+    completion.current = new Promise<void>((resolve) => { finish = resolve; });
+    return finish;
+  }, []);
+  return () => completion.current ?? Promise.resolve();
+}
 
 type ToastMarkKind = 'done' | 'later' | 'muted';
 const TOAST_MARKS: Record<ToastMarkKind, IconComponent> = { done: CheckIcon, later: AlarmIcon, muted: BellOffIcon };
@@ -140,6 +191,8 @@ interface EntryHandlers {
   snoozeTomorrow(): Promise<unknown>;
   snoozeHour(): Promise<unknown>;
   mute(): Promise<unknown>;
+  /** A single mail hides its kind (owner, 2026-12-02); anything else only itself. */
+  muteLabel: string;
   feedbackUp(): Promise<unknown>;
   /** The row's menu, or (for a phone's sheet) the reasons it was not helpful. */
   menuItems(kind: 'menu' | 'reasons'): Entry[];
@@ -155,6 +208,51 @@ interface EntryExtras {
   /** Opens the conversation its work started. */
   onSeeWork?: () => void;
   onOpen?: () => void;
+  /** A failed scheduled job's Retry (a group's: Retry all). */
+  retry?: JobRetry | null;
+}
+
+/** Retry on a failed scheduled job's row, or Retry all on a group of them. */
+interface JobRetry {
+  label: string;
+  /** Every job of the row runs again, or waits for a run slot to. */
+  retrying: boolean;
+  /** Why it can't now (Auth is out: the run would fail its sign-in again). */
+  blocked: string | null;
+  busy: boolean;
+  run(): void;
+}
+
+/**
+ * A failed job's way to run again (owner, 2026-12-02): its row's ↻, a
+ * group's Retry all, R. While Auth is out it waits, since most of these
+ * failed on that sign-in and would fail on it again.
+ */
+function useJobRetry(entry: CompanionTodayEntry): JobRetry | null {
+  useCompanionRetries();
+  const signedOut = useCompanion().snapshot?.items.some((item) => item.subtype === 'system_auth') ?? false;
+  const [busy, setBusy] = useState(false);
+  const targets = companionRetryTargets(entry.items);
+  if (!targets) return null;
+  const many = targets.length > 1;
+  const retrying = entry.items.every(companionItemRetrying);
+  const run = () => {
+    if (busy || retrying || signedOut) return;
+    setBusy(true);
+    const pending = targets.filter((_, index) => !companionItemRetrying(entry.items[index]));
+    void retryCompanionJobs(pending)
+      .then(({ failed }) => {
+        if (failed.length > 0) toast.error(`Couldn’t retry ${many ? `${failed.length} of ${pending.length} jobs` : `“${entry.title}”`}: ${errorText(failed[0])}`);
+      })
+      .finally(() => setBusy(false));
+  };
+  return {
+    label: many ? `Retry all (${targets.length})` : 'Retry',
+    retrying,
+    blocked: signedOut ? 'Auth expired: refresh your credentials first' : null,
+    busy,
+    run,
+  };
 }
 
 /**
@@ -176,14 +274,18 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
 
   const act = async (action: CompanionItemAction, done?: { text: string; undo: boolean; toast?: UndoToast }) => {
     setBusy(true);
+    const ids = items.map((item) => item.id);
+    // Noted before the store drops the row, which is when its exit is decided.
+    for (const id of ids) acted.add(id);
     try {
-      await Promise.all(items.map((item) => actOnCompanionItem(item.id, action)));
+      await Promise.all(ids.map((id) => actOnCompanionItem(id, action)));
       if (done?.undo) {
-        recordUndo({ label: done.text, toast: done.toast ?? true, undo: () => Promise.all(items.map((item) => actOnCompanionItem(item.id, { action: 'restore' }))) });
+        recordUndo({ label: done.text, toast: done.toast ?? true, undo: () => Promise.all(ids.map(restoreCompanionRow)) });
       } else if (done) toast(done.text);
     } catch (error) {
       toast.error(`Couldn’t update ${subject}: ${errorText(error)}`);
     } finally {
+      for (const id of ids) acted.delete(id);
       setBusy(false);
     }
   };
@@ -205,7 +307,50 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     });
   const snoozeTomorrow = () => snooze(companionSnoozeTimes(Date.now()).tomorrow, 'until tomorrow');
   const snoozeHour = () => snooze(companionSnoozeTimes(Date.now()).hour, 'for an hour');
-  const mute = () => act({ action: 'mute' }, { text: many ? 'They won’t show again' : 'It won’t show again', undo: true, toast: said('Won’t show again', 'won’t show again', 'muted') });
+  const muteOnly = () => act({ action: 'mute' }, { text: many ? 'They won’t show again' : 'It won’t show again', undo: true, toast: said('Won’t show again', 'won’t show again', 'muted') });
+  const mail = !many && items[0]?.source === 'email' ? items[0] : null;
+  /**
+   * "Don't show emails like this": the mail is muted at once, then Michi
+   * writes a rule from its sender and subject that hides the open mail of its
+   * kind too, and what comes later. Undo deletes the rule (its mail comes
+   * back) and brings the muted one back. Without a rule only this mail goes.
+   */
+  const muteKind = async () => {
+    if (!mail) return;
+    setBusy(true);
+    acted.add(mail.id);
+    try {
+      await actOnCompanionItem(mail.id, { action: 'mute' });
+    } catch (error) {
+      toast.error(`Couldn’t update ${subject}: ${errorText(error)}`);
+      return;
+    } finally {
+      acted.delete(mail.id);
+      setBusy(false);
+    }
+    const writing = toast.loading('Writing a rule for emails like this…', { description: entry.title });
+    const draft = await draftCompanionEmailRule(mail.id).catch(() => null);
+    toast.dismiss(writing);
+    const rule = draft?.rule;
+    if (!draft || !rule) {
+      recordUndo({ label: 'It won’t show again', toast: said('Won’t show again', 'won’t show again', 'muted'), undo: () => restoreCompanionRow(mail.id) });
+      return;
+    }
+    scheduleCompanionRefresh();
+    const count = draft.hidden + 1;
+    const title = `Hid ${count} ${count === 1 ? 'email' : 'emails'} like this`;
+    recordUndo({
+      label: `${title} (${rule.name})`,
+      toast: { title, description: `Rule: ${rule.name}`, icon: <ToastMark kind="muted" /> },
+      undo: async () => {
+        await deleteCompanionEmailRule(rule.id);
+        scheduleCompanionRefresh();
+        return restoreCompanionRow(mail.id);
+      },
+    });
+  };
+  const mute = mail ? muteKind : muteOnly;
+  const muteLabel = mail ? 'Don’t show emails like this' : 'Don’t show this again';
   const feedbackUp = () => act({ action: 'feedback', feedback: items[0]?.feedback === 'up' ? null : 'up' });
 
   const reasons = (): Entry[] => COMPANION_FEEDBACK_REASONS.map((reason) => ({
@@ -216,8 +361,13 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
   const menuItems = (kind: 'menu' | 'reasons'): Entry[] => {
     if (kind === 'reasons') return reasons();
     const times = companionSnoozeTimes(Date.now());
+    const retry = extra.retry;
+    const retryEntry = (keys?: string): Entry[] => (retry ? [{
+      id: 'retry', label: retry.label, keys, icon: <RetryIcon size="sm" />, disabled: retry.busy || retry.retrying || retry.blocked !== null, onSelect: retry.run,
+    }] : []);
     if (many) {
       return [
+        ...retryEntry(),
         { id: 'tomorrow', label: 'Snooze all until tomorrow 9:00', onSelect: () => { void snooze(times.tomorrow, 'until tomorrow'); } },
         { id: 'done', label: `Mark all done (${items.length})`, onSelect: () => { void done(); } },
         { id: 'mute', label: 'Don’t show any of these again', dividerBefore: true, onSelect: () => { void mute(); } },
@@ -237,12 +387,13 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     ];
     const daily: Entry[] = [
       ...(extra.onOpen ? [{ id: 'open', label: 'Open', keys: '↵', icon: <ArrowUpRightIcon size="sm" />, onSelect: extra.onOpen }] : []),
+      ...retryEntry('R'),
       { id: 'done', label: 'Done', keys: 'D', icon: <CheckIcon size="sm" />, onSelect: () => { void done(); } },
       { id: 'tomorrow', label: 'Tomorrow 9:00', keys: 'T', icon: <AlarmIcon size="sm" />, onSelect: () => { void snooze(times.tomorrow, 'until tomorrow'); } },
     ];
     const rest: Entry[] = [
       { id: 'hour', label: 'Snooze for 1 hour', icon: <AlarmIcon size="sm" />, onSelect: () => { void snoozeHour(); } },
-      { id: 'mute', label: 'Don’t show this again', icon: <BellOffIcon size="sm" />, onSelect: () => { void mute(); } },
+      { id: 'mute', label: muteLabel, icon: <BellOffIcon size="sm" />, onSelect: () => { void mute(); } },
       ...(extra.why ? [{ id: 'why', label: extra.why.shown ? 'Hide why' : `Why ${name} put it here`, icon: <HelpIcon size="sm" />, onSelect: extra.why.toggle }] : []),
       ...(item.triage && item.triageNotice !== 'sent' ? [{ id: 'missed', label: 'Should have told me', icon: <BellRingIcon size="sm" />, onSelect: () => { void act({ action: 'feedback', feedback: 'down', reason: 'should_have_told_me' }, { text: 'Feedback recorded', undo: false }); } }] : []),
       { id: 'up', label: item.feedback === 'up' ? 'Helpful ✓' : 'Helpful', icon: <ThumbsUpIcon size="sm" />, onSelect: () => { void feedbackUp(); } },
@@ -259,7 +410,7 @@ function useEntryActions(entry: CompanionTodayEntry, extra: EntryExtras): EntryH
     return [...group(michi, true, name), ...group(daily, michi.length === 0), ...group(more, false)];
   };
 
-  return { busy, done, snoozeTomorrow, snoozeHour, mute, feedbackUp, menuItems };
+  return { busy, done, snoozeTomorrow, snoozeHour, mute, muteLabel, feedbackUp, menuItems };
 }
 
 /** The entries as a context menu's sections: a divider starts a new one, under the heading its first entry names; icons lead. */
@@ -317,12 +468,17 @@ function People({ people }: { people: readonly string[] }) {
   );
 }
 
+/** A press on a tag that stands above the row's click target (one with a sentence behind it, companion.css) is still the row's. */
+const pressRow = (event: React.MouseEvent<HTMLElement>) => {
+  event.currentTarget.closest('.companion-row__head, .companion-line__head')?.querySelector<HTMLElement>(':scope > .companion-hit')?.click();
+};
+
 function Tags({ tags }: { tags: readonly CompanionTodayTag[] | undefined }) {
   return (
     <>
       {(tags ?? []).map((tag) => (
-        <span key={`${tag.tone}:${tag.text}`} className="companion-tag" data-tone={tag.tone}>
-          {tag.tone === 'due' && <AlarmIcon size={11} aria-hidden="true" />}{tag.text}
+        <span key={`${tag.tone}:${tag.text}`} className="companion-tag" data-tone={tag.tone} title={tag.title} onClick={tag.title ? pressRow : undefined}>
+          {tag.tone === 'due' && <AlarmIcon size={11} aria-hidden="true" />}{tag.icon === 'reply' && <ReplyIcon size={11} aria-hidden="true" />}{tag.text}
         </span>
       ))}
     </>
@@ -417,7 +573,8 @@ function useFinePointer(): boolean {
  * then the three steps (Open, the item's ✦, Ask), then Done and Tomorrow,
  * and the rest folded under More. The ✦ opens its message in place.
  */
-function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAsk, why }: {
+function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAsk, why, retry }: {
+  retry: JobRetry | null;
   entry: CompanionTodayEntry;
   item: CompanionItemDto;
   handlers: EntryHandlers;
@@ -444,10 +601,11 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
       <div className="ui-sheet__section companion-sheet__head">
         <h2 id={titleId} className="ui-sheet__title"><CjkWrap text={entry.title} /></h2>
         {entry.summary && <p className="ui-sheet__body"><CompanionVisibleText text={entry.summary} wrap /></p>}
+        {retry?.blocked && !retry.retrying && <p className="ui-sheet__body companion-sheet__blocked">{retry.blocked}</p>}
       </div>
       {item.work && work && (
         <button type="button" className="companion-sheet__work" data-state={item.work.state} onClick={run(() => work.openWork(item))}>
-          <span className="companion-sheet__work-head"><CompanionGlyph size="sm" />{name} · {item.work.label}{item.work.stale && <span className="companion-work__stale">Older</span>}</span>
+          <span className="companion-sheet__work-head"><CompanionGlyph size="sm" />{name} · {item.work.label}<WorkMark item={item} /></span>
           <span className="companion-sheet__work-text"><CompanionVisibleText text={companionWorkWords(item, item.work)} wrap /></span>
         </button>
       )}
@@ -455,12 +613,18 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
         ? <div className="ui-sheet__section"><IntentComposer item={item} intent={composing} autoFocus={false} inSheet onDone={close} onCancel={() => setComposing(null)} /></div>
         : (
           <div className="companion-sheet__steps">
+            {retry && (
+              <button type="button" className="companion-sheet__step" data-primary="" disabled={retry.busy || retry.retrying || retry.blocked !== null}
+                onClick={run(retry.run)}>
+                {retry.retrying ? <SpinnerIcon aria-hidden="true" /> : <RetryIcon aria-hidden="true" />}{retry.retrying ? 'Retrying…' : retry.label}
+              </button>
+            )}
             <button type="button" className="companion-sheet__step" disabled={!onOpen} onClick={onOpen ? run(onOpen) : undefined}>
               <ArrowUpRightIcon aria-hidden="true" />Open
             </button>
             {primary && work && <button type="button" className="companion-sheet__step" data-michi="" onClick={() => setComposing(primary)}><CompanionGlyph />{primary.label}</button>}
             {second && work && <button type="button" className="companion-sheet__step" data-michi="soft" onClick={() => setComposing(second)}><CompanionGlyph />{second.label}</button>}
-            {onAsk && <button type="button" className="companion-sheet__step" data-michi="soft" onClick={run(onAsk)}><ChatIcon aria-hidden="true" />Ask…</button>}
+            {onAsk && <button type="button" className="companion-sheet__step" data-michi="soft" onClick={run(onAsk)}><MessageSquarePlusIcon aria-hidden="true" />Ask {name}…</button>}
           </div>
         )}
       {!composing && (
@@ -468,12 +632,12 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
           <button type="button" className="ui-sheet__action" disabled={handlers.busy} onClick={run(() => { void handlers.done(); })}><CheckIcon />Done</button>
           <button type="button" className="ui-sheet__action" disabled={handlers.busy} onClick={run(() => { void handlers.snoozeTomorrow(); })}><AlarmIcon />Tomorrow 9:00</button>
           <button type="button" className="ui-sheet__action" aria-expanded={more} onClick={() => setMore((shown) => !shown)}>
-            <MoreIcon />More<ChevronDownIcon size="sm" className="companion-sheet__chev" aria-hidden="true" />
+            <MoreIcon />More<ChevronRightIcon size="sm" className="companion-sheet__chev" aria-hidden="true" />
           </button>
           {more && (
             <>
               <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.snoozeHour(); })}><AlarmIcon />In 1 hour</button>
-              <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.mute(); })}><BellOffIcon />Don’t show this again</button>
+              <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.mute(); })}><BellOffIcon />{handlers.muteLabel}</button>
               {why && <p className="ui-sheet__body companion-sheet__why"><HelpIcon size="sm" aria-hidden="true" /> <CompanionVisibleText text={why} wrap /></p>}
               <button type="button" className="ui-sheet__action" onClick={run(() => { void handlers.feedbackUp(); })}><CheckIcon />{item.feedback === 'up' ? 'Helpful ✓' : 'Helpful'}</button>
               <button type="button" className="ui-sheet__action" aria-expanded={reasons} onClick={() => setReasons((shown) => !shown)}><WarningIcon />Not helpful…</button>
@@ -496,12 +660,16 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
  * swipes. There are no buttons under the words (owner, 2026-11-22): the row
  * is the button. Under a mouse its bar comes up on hover in the row's
  * trailing slot, over its time (B, 2026-11-26): the item's ✦, Done and ⋯. On a phone a tap brings up its sheet
- * (Q2). Its keys: M the ✦, D Done, T Tomorrow, A Ask, ⇧F10 the menu.
+ * (Q2). Its keys: M the ✦, D Done, T Tomorrow, A Ask, R Retry (a failed job), ⇧F10 the menu.
  */
-function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAsk }: Pick<CompanionRowProps, 'open' | 'onToggle' | 'onOpen' | 'onAsk'>) {
+function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAsk, arrivedAt }: Pick<CompanionRowProps, 'open' | 'onToggle' | 'onOpen' | 'onAsk'> & { arrivedAt?: number }) {
+  const accessibleTitle = entry.now ? `${entry.title}, urgent` : entry.title;
   const single = entry.items.length === 1 ? entry.items[0] : null;
   const group = (entry.members?.length ?? 0) > 1;
   const expanded = group && open.has(entry.key);
+  // An open group's member being read carries the spinner; its head only waits (one moving mark, MO-13).
+  const checked = useCompanionCheckMark(entry.items);
+  const mark = expanded && checked === 'reading' ? 'queued' : checked;
   const [whyShown, setWhyShown] = useState(false);
   const work = useCompanionWork();
   const phone = usePhoneLayout();
@@ -515,7 +683,9 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
   const [composing, setComposingState] = useState<{ intent: CompanionIntent; anchor: HTMLElement } | null>(null);
   const [sheet, setSheet] = useState(false);
   const openItem = single && entry.action?.kind === 'open' ? () => onOpen((entry.action as { item: CompanionItemDto }).item) : undefined;
+  const retry = useJobRetry(entry);
   const handlers = useEntryActions(entry, {
+    retry,
     onAsk: ask,
     why: single && entry.reason ? { shown: whyShown, toggle: () => setWhyShown((shown) => !shown) } : undefined,
     intents,
@@ -530,7 +700,17 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
   }
   const primary = quick[0];
   const startPrimary = primary ? () => (phone ? setSheet(true) : setComposing(primary)) : undefined;
-  const closeTray = useRowSwipe(hostRef, !handlers.busy && single !== null, { left: () => handlers.snoozeTomorrow(), right: () => handlers.done() }, { trayLeft: TRAY_WIDTH });
+  // A swipe slides the host off, then acts; the hook slides a row still there back. The ghost of a row the
+  // action took away is still there while it collapses, so the action's promise waits until the row is gone.
+  const present = useIsPresent();
+  const presentRef = useRef(present);
+  presentRef.current = present;
+  const gone = useGone();
+  const swiped = (run: () => Promise<unknown>) => async () => {
+    await run();
+    if (!presentRef.current) await gone();
+  };
+  const closeTray = useRowSwipe(hostRef, !handlers.busy && single !== null, { left: swiped(() => handlers.snoozeTomorrow()), right: swiped(() => handlers.done()) }, { trayLeft: TRAY_WIDTH });
 
 
   // A phone's tap brings up the sheet of a single item (Q2); a group's still opens its members.
@@ -538,22 +718,22 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
   const hit = (() => {
     if (group) {
       return (
-        <button type="button" className="companion-hit" aria-expanded={expanded} aria-label={entry.title} onClick={() => onToggle(entry.key)} />
+        <button type="button" className="companion-hit" aria-expanded={expanded} aria-label={accessibleTitle} onClick={() => onToggle(entry.key)} />
       );
     }
     if (sheetable && (openItem || intents.length > 0 || single?.work)) {
-      return <button type="button" className="companion-hit" disabled={handlers.busy} aria-haspopup="dialog" aria-label={entry.title} onClick={() => setSheet(true)} />;
+      return <button type="button" className="companion-hit" disabled={handlers.busy} aria-haspopup="dialog" aria-label={accessibleTitle} onClick={() => setSheet(true)} />;
     }
     const { action } = entry;
     if (!opensWhole(entry) || action?.kind !== 'open') return null;
-    return <button type="button" className="companion-hit" disabled={handlers.busy} aria-label={`${action.label}: ${entry.title}`} onClick={() => onOpen(action.item)} />;
+    return <button type="button" className="companion-hit" disabled={handlers.busy} aria-label={`${action.label}: ${accessibleTitle}`} onClick={() => onOpen(action.item)} />;
   })();
 
   // Under keyboard focus ⋯ shows in the row (the bar is the pointer's); the keys do the rest.
   const tools = (
     <span className="companion-tools">
       <Button size="sm" variant="ghost" className="companion-tool companion-more t-reveal" disabled={handlers.busy} aria-haspopup="menu"
-        aria-expanded={menu !== null && menu.anchor !== null && !menu.anchor.closest('.companion-bar')} aria-label={`More actions for ${entry.title}`}
+        aria-expanded={menu !== null && menu.anchor !== null && !menu.anchor.closest('.companion-bar')} aria-label={`More actions for ${accessibleTitle}`}
         onClick={(event) => { const anchor = event.currentTarget; setMenu((current) => (current?.anchor === anchor ? null : underButton(anchor))); }}>
         <MoreIcon />
       </Button>
@@ -562,12 +742,27 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
 
   const finish = single && entry.action?.kind === 'done'
     ? (
-      <Button size="sm" variant="ghost" className="companion-tool companion-finish" disabled={handlers.busy} aria-label={`${entry.action.label}: ${entry.title}`} title={entry.action.label}
+      <Button size="sm" variant="ghost" className="companion-tool companion-finish" disabled={handlers.busy} aria-label={`${entry.action.label}: ${accessibleTitle}`} title={entry.action.label}
         onClick={() => { void handlers.done(); }}>
         <CheckIcon />
       </Button>
     )
     : null;
+
+  // The row's trailing Retry: ↻ on a job's row, its words on a group's.
+  const retryButton = retry
+    ? (
+      <Button size="sm" variant="ghost" className={`companion-tool companion-retry${group ? ' companion-retry--all' : ''}`} busy={retry.busy || retry.retrying}
+        disabled={retry.blocked !== null && !retry.retrying} aria-label={`${retry.retrying ? 'Retrying' : retry.label}: ${accessibleTitle}`}
+        title={retry.blocked ?? `${retry.label} (R)`} onClick={retry.run}>
+        {retry.retrying || retry.busy ? <SpinnerIcon size="sm" /> : <RetryIcon size="sm" />}{group && <span className="companion-retry__label">{retry.retrying ? 'Retrying…' : 'Retry all'}</span>}
+      </Button>
+    )
+    : null;
+  // A job's own row says it is running again, in place of the error it showed and its Failed tag.
+  const retryingNow = single !== null && retry?.retrying === true;
+  const summary = retryingNow ? 'Retrying…' : entry.summary;
+  const tags = retryingNow ? undefined : entry.tags;
 
   const onContextMenu = (event: React.MouseEvent) => {
     event.preventDefault();
@@ -585,8 +780,14 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
       setMenu({ anchor: null, at: { x: box.left + 48, y: box.bottom - 6 } });
       return;
     }
-    if (event.shiftKey || !single) return;
     const key = event.key.toLowerCase();
+    // R retries a group's jobs too, as its menu's Retry all does.
+    if (key === 'r' && retry && !event.shiftKey) {
+      event.preventDefault();
+      retry.run();
+      return;
+    }
+    if (event.shiftKey || !single) return;
     const run = key === 'm' ? startPrimary : key === 'd' ? () => { void handlers.done(); } : key === 't' ? () => { void handlers.snoozeTomorrow(); } : key === 'a' ? ask : undefined;
     if (!run || handlers.busy) return;
     event.preventDefault();
@@ -612,6 +813,13 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
             <CompanionGlyph size="sm" />{primary.label}
           </button>
         )}
+        {/* It covers a failed job's Retry too, so it carries it. */}
+        {retry && (
+          <button type="button" className="companion-bar__btn" disabled={handlers.busy || retry.busy || retry.retrying || retry.blocked !== null}
+            aria-label={`${retry.label}: ${entry.title}`} title={retry.blocked ?? `${retry.label} (R)`} onClick={retry.run}>
+            {retry.retrying || retry.busy ? <SpinnerIcon size="sm" /> : <RetryIcon size="sm" />}{group && 'Retry all'}
+          </button>
+        )}
         {/* The bar covers the row's trailing slot, a reminder's Done with it, so it carries Done for every item. */}
         {single && (
           <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-label={`${doneLabel}: ${entry.title}`} title={`${doneLabel} (D)`}
@@ -619,7 +827,7 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
             <CheckIcon size="sm" />
           </button>
         )}
-        <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-haspopup="menu" aria-label={`More actions for ${entry.title}`} title="More"
+        <button type="button" className="companion-bar__btn" disabled={handlers.busy} aria-haspopup="menu" aria-label={`More actions for ${accessibleTitle}`} title="More"
           aria-expanded={menu !== null && menu.anchor !== null && !!menu.anchor.closest('.companion-bar')}
           onClick={(event) => {
             const anchor = event.currentTarget;
@@ -630,16 +838,48 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
       </HoverBar>
     )
     : null;
-  const composer = composing && single
+  const composer = present && composing && single
     ? <IntentPopover anchor={composing.anchor} item={single} intent={composing.intent} onClose={() => setComposing(null)} />
     : null;
   const itemSheet = sheetable && single
     ? <ItemSheet entry={entry} item={single} handlers={handlers} intents={quick} open={sheet} onClose={() => setSheet(false)}
-      onOpen={openItem} onAsk={ask} why={entry.reason ?? null} />
+      onOpen={openItem} onAsk={ask} why={entry.reason ?? null} retry={retry} />
     : null;
   const hostProps = { onContextMenu, onKeyDown, 'data-bar': bar ? '' : undefined, 'data-bar-menu': barMenu ? '' : undefined };
+  // The row's motion: it enters when fresh (an arrival, or the user's Undo), and leaves as `leaving` decides.
+  // Leaving, it is inert at once (MO-09): a stale Done must not act twice.
+  const [fresh] = useState(() => isFresh(arrivedAt) || entry.items.some(item => restoring.has(item.id) || isFresh(restoredItems.get(item))));
+  useLayoutEffect(() => {
+    if (!present) return;
+    for (const item of entry.items) {
+      restoring.delete(item.id);
+      restoredItems.delete(item);
+    }
+  }, [entry.items, present]);
+  const rowMotion = {
+    initial: fresh ? ENTRANCE : false,
+    animate: SETTLED,
+    exit: 'leave',
+    variants: leaving(entry),
+    transition: TRANSITION.enter,
+    inert: !present,
+    'aria-hidden': present ? undefined : true,
+    'data-leaving': present ? undefined : '',
+  } as const;
 
-  return { single, group, expanded, hostRef, hit, tools, finish, why, swipe, menus, bar, composer, itemSheet, hostProps, onContextMenu };
+  return { single, group, expanded, mark, hostRef, hit, tools, finish, retryButton, summary, tags, why, swipe, menus, bar, composer, itemSheet, hostProps, onContextMenu, rowMotion };
+}
+
+function CompanionMembers({ entry, ...props }: Omit<CompanionRowProps, 'focused'>) {
+  const members = entry.members ?? [];
+  const withIcon = companionLinesMix(members);
+  return (
+    <div className="companion-members">
+      <AnimatePresence initial={false}>
+        {members.map((member) => <CompanionItemLine key={member.key} entry={member} {...props} withIcon={withIcon} />)}
+      </AnimatePresence>
+    </div>
+  );
 }
 
 /**
@@ -661,9 +901,8 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
   showNew?: boolean;
   onAsk(item: CompanionItemDto): void;
 }) {
-  const fresh = useFresh(arrivedAt);
   const name = useCompanionName();
-  const view = useEntryView(entry, { open, onToggle, onOpen, onAsk });
+  const view = useEntryView(entry, { open, onToggle, onOpen, onAsk, arrivedAt });
   const head = entry.items[0];
   const Icon = iconOf(head);
 
@@ -673,11 +912,10 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
       data-item-id={view.single?.id}
       data-item-ids={entry.items.map((item) => item.id).join(' ')}
       data-status={view.single?.status}
+      data-check={view.mark ?? undefined}
       data-focused={focused ? '' : undefined}
       data-now={entry.now ? '' : undefined}
-      initial={fresh ? ENTRANCE : false}
-      animate={SETTLED}
-      transition={TRANSITION.enter}
+      {...view.rowMotion}
     >
       <div ref={view.hostRef} className="companion-row__host" {...view.hostProps}>
         <div className="companion-row__head t-reveal-host" data-context-target="" data-opens={view.hit ? '' : undefined}>
@@ -691,16 +929,17 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
             </div>
             <div className="companion-row__sub">
               <People people={entry.people ?? []} />
-              <Tags tags={entry.tags} />
-              {entry.summary && <span className="companion-row__summary"><CompanionVisibleText text={entry.summary} /></span>}
+              <Tags tags={view.tags} />
+              {view.summary && <span className="companion-row__summary"><CompanionVisibleText text={view.summary} /></span>}
               <NoticeMark item={view.single} />
             </div>
-            {view.single?.work && <WorkLine item={view.single} />}
+            <WorkLineSlot item={view.single} />
             {view.why}
             {view.single && <BroughtBack change={restored?.get(view.single.id)} name={name} />}
           </div>
           <div className="companion-row__side">
-            <span className="companion-row__age">{entry.meta}</span>
+            <CheckMeta className="companion-row__age" meta={entry.meta} mark={view.mark} />
+            {view.retryButton}
             {view.tools}
             {view.finish}
             {view.group && <ChevronRightIcon size="sm" className="companion-row__chev" aria-hidden="true" />}
@@ -710,16 +949,9 @@ export function CompanionItemRow({ entry, clock, open, onToggle, onOpen, arrived
         </div>
         {view.swipe}
       </div>
-      {view.group && view.expanded && (
-        <div className="companion-members">
-          {entry.members?.map((member) => (
-            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored}
-              withIcon={companionLinesMix(entry.members ?? [])} />
-          ))}
-        </div>
-      )}
+      {view.expanded && <CompanionMembers entry={entry} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored} />}
       {view.menus}
-      {view.composer}
+      <AnimatePresence>{view.composer}</AnimatePresence>
       {view.itemSheet}
     </motion.div>
   );
@@ -737,11 +969,14 @@ export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk,
 }) {
   const name = useCompanionName();
   const view = useEntryView(entry, { open, onToggle, onOpen, onAsk });
+  // A phone's line is too narrow for a title and its tags side by side: the tags go to the sub line, as on a single row.
+  const phone = usePhoneLayout();
+  const tagsBelow = phone && (view.tags?.length ?? 0) > 0;
   const head = entry.items[0];
   const Icon = iconOf(head);
   return (
-    <div className="companion-line" data-item-id={view.single?.id}
-      data-item-ids={entry.items.map((item) => item.id).join(' ')} data-focused={focused ? '' : undefined}>
+    <motion.div className="companion-line" data-item-id={view.single?.id} data-check={view.mark ?? undefined}
+      data-item-ids={entry.items.map((item) => item.id).join(' ')} data-focused={focused ? '' : undefined} {...view.rowMotion}>
       <div ref={view.hostRef} className="companion-row__host" {...view.hostProps}>
         <div className="companion-line__head t-reveal-host" data-context-target="" data-opens={view.hit ? '' : undefined} data-icon={withIcon ? '' : undefined}>
           {withIcon && (
@@ -753,20 +988,22 @@ export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk,
             <div className="companion-row__line">
               <People people={entry.people ?? []} />
               <span className="companion-line__title" title={entry.title}>{entry.title}</span>
-              <Tags tags={entry.tags} />
+              {!tagsBelow && <Tags tags={view.tags} />}
             </div>
-            {(entry.summary || view.single?.triageNotice) && (
+            {(view.summary || view.single?.triageNotice || tagsBelow) && (
               <div className="companion-row__sub companion-line__sub">
-                {entry.summary && <span className="companion-row__summary"><CompanionVisibleText text={entry.summary} /></span>}
+                {view.summary && <span className="companion-row__summary"><CompanionVisibleText text={view.summary} /></span>}
+                {tagsBelow && <Tags tags={view.tags} />}
                 <NoticeMark item={view.single} />
               </div>
             )}
-            {view.single?.work && <WorkLine item={view.single} />}
+            <WorkLineSlot item={view.single} />
             {view.why}
             {view.single && <BroughtBack change={restored?.get(view.single.id)} name={name} />}
           </div>
           <div className="companion-row__side">
-            <span className="companion-line__meta">{entry.meta}</span>
+            <CheckMeta className="companion-line__meta" meta={entry.meta} mark={view.mark} />
+            {view.retryButton}
             {view.tools}
             {view.finish}
             {view.group && <ChevronRightIcon size="sm" className="companion-row__chev" aria-hidden="true" />}
@@ -776,17 +1013,10 @@ export function CompanionItemLine({ entry, clock, open, onToggle, onOpen, onAsk,
         </div>
         {view.swipe}
       </div>
-      {view.group && view.expanded && (
-        <div className="companion-members">
-          {entry.members?.map((member) => (
-            <CompanionItemLine key={member.key} entry={member} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored}
-              withIcon={companionLinesMix(entry.members ?? [])} />
-          ))}
-        </div>
-      )}
+      {view.expanded && <CompanionMembers entry={entry} clock={clock} open={open} onToggle={onToggle} onOpen={onOpen} onAsk={onAsk} restored={restored} />}
       {view.menus}
-      {view.composer}
+      <AnimatePresence>{view.composer}</AnimatePresence>
       {view.itemSheet}
-    </div>
+    </motion.div>
   );
 }

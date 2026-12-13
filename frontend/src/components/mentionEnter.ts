@@ -1,4 +1,7 @@
 import { Extension, type Editor } from '@tiptap/react';
+import { DUR } from '../motion/tokens';
+import { prefersReducedMotion } from '../hooks/useReducedMotion';
+import { lastInputWasKeyboard } from '../lib/inputModality';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
@@ -21,10 +24,26 @@ type EnterMeta = { pos: number; from: string; width: number } | 'clear';
 
 export const mentionEnterKey = new PluginKey<DecorationSet>('mentionEnter');
 
+const citationKey = new PluginKey<DecorationSet>('citationLanding');
+
 export const MentionEnter = Extension.create({
   name: 'mentionEnter',
   addProseMirrorPlugins() {
     return [
+      new Plugin<DecorationSet>({
+        key: citationKey,
+        state: {
+          init: () => DecorationSet.empty,
+          apply(tr, set) {
+            const mapped = set.map(tr.mapping, tr.doc);
+            const meta = tr.getMeta(citationKey);
+            if (!meta) return mapped;
+            if (meta.clear) return mapped.remove(mapped.find(undefined, undefined, spec => spec.id === meta.clear));
+            return mapped.add(tr.doc, [Decoration.inline(meta.from, meta.to, { class: 'composer-citation-landing' }, { id: meta.id })]);
+          },
+        },
+        props: { decorations: state => citationKey.getState(state) },
+      }),
       new Plugin<DecorationSet>({
         key: mentionEnterKey,
         state: {
@@ -65,4 +84,30 @@ export function markMentionEnter(editor: Editor, pos: number, from: string, widt
     if (editor.isDestroyed) return;
     editor.view.dispatch(editor.state.tr.setMeta(mentionEnterKey, 'clear' satisfies EnterMeta));
   }, MENTION_ENTER_MS);
+}
+
+/**
+ * Cite an Artifact at the caret: its page as a chip when it has one, the way
+ * the @ menu inserts it; otherwise `@name` as plain text, where only the
+ * transient decoration carries the landing tint.
+ */
+export function insertCitation(editor: Editor, name: string, prefix: string, pageId?: string) {
+  if (pageId) {
+    editor.chain().insertContent([
+      ...(prefix ? [{ type: 'text', text: prefix }] : []),
+      { type: 'mention', attrs: { refId: pageId, label: name, kind: 'page' } },
+      { type: 'text', text: ' ' },
+    ]).run();
+    return;
+  }
+  const from = editor.state.selection.from + prefix.length;
+  const text = `${prefix}@${name} `;
+  const tr = editor.state.tr.insertText(text);
+  const animate = !prefersReducedMotion() && !lastInputWasKeyboard();
+  const id = Symbol();
+  if (animate) tr.setMeta(citationKey, { from, to: from + text.length - prefix.length, id });
+  editor.view.dispatch(tr);
+  if (animate) window.setTimeout(() => {
+    if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(citationKey, { clear: id }));
+  }, (DUR.slow * 2 + DUR.enter) * 1000);
 }

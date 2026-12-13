@@ -5,6 +5,7 @@ import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useKeyboardInset } from '../hooks/useKeyboardInset';
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
 import { DUR, EASE } from '../motion/tokens';
+import { useOverlaySwap } from './ui/useOverlaySwap';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
 import { isImeComposing } from '../lib/ime';
 import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, PlusIcon, QuoteIcon } from './terminal/icons';
@@ -200,7 +201,7 @@ const POPUP_GAP = 16;
 const BAR_APPROX_WIDTH = 280;
 const FILE_BAR_WIDTH = 320;
 const COMPOSER_WIDTH = 340;
-const COMPOSER_MIN_HEIGHT = 110;
+const COMPOSER_MIN_HEIGHT = 44;
 const VIEWPORT_MARGIN = 8;
 /**
  * Room the platform edit menu takes beside a touch selection, handle included.
@@ -667,22 +668,25 @@ export default function SelectionActions({
     return () => observer.disconnect();
   }, [anchor?.text, anchor?.context, composerMode, prompt, renderSelectionContext]);
 
-  // The phone sheet's input starts as one line and grows with the draft up to
-  // its CSS max-height, then scrolls.
+  // The composer's input, on a phone sheet or the desktop line, starts as one
+  // line and grows with the draft up to its CSS max-height, then scrolls.
+  const swap = useOverlaySwap(composerMode);
+  const phoneGeneration = useRef(0);
+  if (phone && anchor) phoneGeneration.current = swap.generation;
   const sheetOpen = phone && composerMode !== 'closed';
   useLayoutEffect(() => {
     const el = composerInputRef.current;
-    if (!sheetOpen || !el) return;
+    if (composerMode === 'closed' || !el) return;
     el.style.height = 'auto';
     if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
-  }, [sheetOpen, prompt, anchor?.text]);
+  }, [composerMode, sheetOpen, prompt, anchor?.text]);
 
   // One shape for every state, so the popup's presence (and its exit) lives
   // across the render that clears the selection.
   const layer = (notice: React.ReactNode, highlight: React.ReactNode, popup: React.ReactNode) => (
     <>
       {notice}
-      {createPortal(<>{highlight}<AnimatePresence>{popup}</AnimatePresence></>, document.body)}
+      {createPortal(<>{highlight}<AnimatePresence initial={phone && sheetOpen && !swap.animate ? false : undefined} key={phone ? phoneGeneration.current : 0}>{popup}</AnimatePresence></>, document.body)}
     </>
   );
 
@@ -752,10 +756,15 @@ export default function SelectionActions({
   // Grows from the edge that faces the selection (a dock or sheet: the bottom).
   const originY = dock || sheet || placement.above ? 1 : 0;
 
-  const highlight = composerOpen && anchor.range && anchor.highlightRects.length > 0
-    && containerRef.current?.contains(anchor.range.commonAncestorContainer)
-    && anchor.range.toString().trim() === anchor.text && (
-    <div className={styles.highlightLayer} aria-hidden="true">
+  // The passage stays lit on the page while its composer is open, and the
+  // desktop composer shows no quote then: the light is the quote. A draft
+  // restored without its range, a passage whose text has changed, or one
+  // scrolled out of view lights nothing, so the composer shows it instead.
+  const passageLit = composerOpen && !!anchor.range && anchor.highlightRects.length > 0
+    && !!containerRef.current?.contains(anchor.range.commonAncestorContainer)
+    && anchor.range.toString().trim() === anchor.text;
+  const highlight = passageLit && (
+    <div className={styles.highlightLayer} data-tone={composerMode} aria-hidden="true">
       {anchor.highlightRects.map((rect, i) => (
         <span
           key={`${i}-${rect.left}-${rect.top}`}
@@ -794,8 +803,9 @@ export default function SelectionActions({
       value={prompt}
       onChange={(e) => setPrompt(e.target.value)}
       placeholder={composerPlaceholder}
+      aria-label={composerHeaderLabel}
       className={styles.textarea}
-      rows={sheet ? 1 : 3}
+      rows={1}
       enterKeyHint="send"
       onKeyDown={(e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !isImeComposing(e)) {
@@ -808,14 +818,18 @@ export default function SelectionActions({
 
   return layer(null, <>{highlight}{bridge}</>, (
       <SelectionPopup
-        key="selection-popup"
-        ref={popupRef}
+        key={sheet ? 'selection-sheet' : 'selection-popup'}
+        ref={(node) => {
+          if (!node) return;
+          popupRef.current = node;
+          return () => { if (popupRef.current === node) popupRef.current = null; };
+        }}
         contentKey={composerOpen ? `composer-${composerMode}` : 'bar'}
-        // A phone's docked bar and keyboard sheet swap in place.
+        sheetEntrance={sheet && swap.animate}
         morph={!phone}
         originY={originY}
-        settled={settleNextRef.current}
-        className={`${composerOpen ? styles.composerWrap : styles.barWrap}${sheet ? ' is-sheet' : ''}${dock ? ' is-dock' : ''}${renderSelectionContext ? ' sel-actions-with-context' : ''} sel-actions-popup`}
+        settled={settleNextRef.current || (sheet && !swap.animate)}
+        className={`${composerOpen ? `${styles.composerWrap} is-${composerMode}` : styles.barWrap}${sheet ? ' is-sheet' : ''}${dock ? ' is-dock' : ''}${renderSelectionContext ? ' sel-actions-with-context' : ''} sel-actions-popup`}
         style={{
           position: 'fixed',
           left: sheet ? 0 : dock ? dock.left : placement.left,
@@ -863,43 +877,27 @@ export default function SelectionActions({
             )}
           </>
         ) : (
+          // Desktop: one line under the lit passage, sent like a message.
+          // Esc or a click outside closes it; Enter saves.
           <>
-            <div className={styles.composerHeader}>
-              <span>{composerHeaderLabel}</span>
-              <button
-                type="button"
-                onClick={closeFromPopup}
-                className={styles.closeBtn}
-                aria-label="Close selection composer"
-              >
-                <CloseIcon size="lg" />
-              </button>
-            </div>
-            {preview}
-            {input}
-            <div className={styles.composerFooter}>
-              {renderSelectionContext ? (
-                <div className="sel-actions-context">{renderSelectionContext(anchor.context, replaceContext)}</div>
-              ) : <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={closeFromPopup}
-                className={styles.footerBtn}
-              >
-                Cancel
-                <span className={styles.footerKbd}>Esc</span>
-              </button>}
+            {!passageLit && preview}
+            <div className="sel-actions-term-row">
+              {composerMode === 'branch' ? <BranchActionIcon /> : <ChatIcon />}
+              {input}
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={submitComposer}
                 disabled={submitDisabled}
-                className={`${styles.footerBtn} sel-actions-term-submit`}
+                className="sel-actions-term-send"
+                aria-label={composerMode === 'branch' ? branchWords.submit : 'Save comment'}
               >
-                {composerMode === 'branch' ? branchWords.submit : 'Save comment'}
-                <span className={styles.footerKbd}>↵</span>
+                <ArrowUpIcon />
               </button>
             </div>
+            {renderSelectionContext && (
+              <div className="sel-actions-context">{renderSelectionContext(anchor.context, replaceContext)}</div>
+            )}
           </>
         ) : (
           <>
@@ -956,7 +954,10 @@ export default function SelectionActions({
 }
 
 /** New content fades in once the surface has begun to reshape around it. */
-const CONTENT_FADE_IN = { duration: DUR.brief, delay: 0.04, ease: 'linear' } as const;
+const CONTENT_MORPH_DWELL_MS = 40;
+const CONTENT_FADE_IN = { duration: DUR.brief, delay: CONTENT_MORPH_DWELL_MS / 1000, ease: 'linear' } as const;
+const CONTENT_FADE_OUT = { duration: DUR.dismiss, ease: 'linear' } as const;
+const MORPH_TRANSITION = { duration: DUR.enter, ease: EASE.drawer };
 
 /**
  * The surface the bar and the composer share. Appearing, it grows from the
@@ -965,7 +966,7 @@ const CONTENT_FADE_IN = { duration: DUR.brief, delay: 0.04, ease: 'linear' } as 
  * entrance; leaving, it fades out as a ghost that is no longer a layer: no Esc
  * routing, no focus, no hits.
  */
-export function SelectionPopup({ ref, contentKey, morph, originY, settled, className, style, children }: {
+export function SelectionPopup({ ref, contentKey, morph, originY, settled, sheetEntrance = false, className, style, children }: {
   ref: React.Ref<HTMLDivElement>;
   /** What the surface shows; a change morphs it to the new content's box. */
   contentKey: string;
@@ -973,12 +974,13 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, class
   originY: 0 | 1;
   /** Mount as already there (a restored draft). Read on mount only. */
   settled: boolean;
+  sheetEntrance?: boolean;
   className: string;
   style: React.CSSProperties;
   children: React.ReactNode;
 }) {
   const present = useIsPresent();
-  const [firstContent] = useState(contentKey);
+  const swap = useOverlaySwap(contentKey);
   // Transforms grow the scrollable overflow; nothing may scroll mid-morph.
   const [morphing, setMorphing] = useState(false);
   // The morph scales the surface; a corner radius it knows in pixels it keeps
@@ -986,7 +988,7 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, class
   // <html> (no style recalc), so a pref change is followed; a phone's dock and
   // sheet keep their own radii from CSS.
   const radius = morph ? uiRadiusPx() : undefined;
-  const layoutTransition = { duration: DUR.enter, ease: EASE.drawer };
+  const resize = morph && swap.animate;
   return (
     <motion.div
       ref={ref}
@@ -998,10 +1000,10 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, class
       data-morphing={morphing ? '' : undefined}
       className={className}
       style={{ ...style, borderRadius: radius, originX: 0.5, originY, pointerEvents: present ? undefined : 'none' } as MotionStyle}
-      initial={settled ? false : { opacity: 0, scale: 0.96, y: originY === 1 ? 4 : -4 }}
+      initial={settled ? false : sheetEntrance ? { opacity: 0, y: 4 } : { opacity: 0, scale: 0.96, y: originY === 1 ? 4 : -4 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, transition: { duration: DUR.dismiss, ease: EASE.out } }}
-      transition={{ duration: DUR.brief, ease: EASE.out, layout: layoutTransition }}
+      transition={{ duration: DUR.brief, ease: EASE.out, layout: resize ? MORPH_TRANSITION : { duration: 0 } }}
       // Measured only when the content changes: scroll-follow and selection
       // edits move it 1:1, and typing never animates it.
       layout={morph}
@@ -1010,20 +1012,32 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, class
       onLayoutAnimationComplete={() => setMorphing(false)}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <motion.div
-        key={contentKey}
-        className="sel-actions-term-content"
-        // Undoes the surface's scale while it morphs, so text never stretches.
-        layout={morph}
-        layoutDependency={contentKey}
-        initial={contentKey === firstContent ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ opacity: CONTENT_FADE_IN, layout: layoutTransition }}
-      >
-        {children}
-      </motion.div>
+      <AnimatePresence initial={false} mode="popLayout" key={swap.generation}>
+        <SelectionContent key={contentKey} morph={morph} contentKey={contentKey}>
+          {children}
+        </SelectionContent>
+      </AnimatePresence>
     </motion.div>
   );
+}
+
+function SelectionContent({ ref, morph, contentKey, children }: {
+  ref?: React.Ref<HTMLDivElement>; morph: boolean; contentKey: string; children: React.ReactNode;
+}) {
+  const present = useIsPresent();
+  return <motion.div
+    ref={ref}
+    className="sel-actions-term-content"
+    layout={morph}
+    layoutDependency={contentKey}
+    inert={!present}
+    aria-hidden={!present || undefined}
+    style={{ pointerEvents: present ? undefined : 'none' }}
+    initial={{ opacity: 0 }}
+    animate={{ opacity: 1 }}
+    exit={{ opacity: 0, transition: CONTENT_FADE_OUT }}
+    transition={{ opacity: CONTENT_FADE_IN, layout: MORPH_TRANSITION }}
+  >{children}</motion.div>;
 }
 
 /** --ui-radius as prefs wrote it on <html>, in px; undefined leaves it to CSS. */
@@ -1074,10 +1088,15 @@ export function findMessageIdForRange(range: Range): string | undefined {
   return undefined;
 }
 
+/** Whether a selection over `element`'s text selects and paints it. */
+function selectsText(element: Element): boolean {
+  const style = getComputedStyle(element);
+  return (style.userSelect || style.getPropertyValue('-webkit-user-select')) !== 'none';
+}
+
 function isSelectableText(node: Node): node is Text {
   if (node.nodeType !== Node.TEXT_NODE || !(node as Text).data.trim() || !node.parentElement) return false;
-  const style = getComputedStyle(node.parentElement);
-  return (style.userSelect || style.getPropertyValue('-webkit-user-select')) !== 'none';
+  return selectsText(node.parentElement);
 }
 
 /** The first (or last) text node in `range` that a selection can include. */
@@ -1137,16 +1156,26 @@ function measureRange(
 
   // Walk text nodes inside the range and collect per-text-node client rects.
   // This avoids the full-width block rects that range.getClientRects() returns
-  // for block-level elements like <h2>, <li>, <p>.
+  // for block-level elements like <h2>, <li>, <p>. Text the selection skips
+  // (`user-select: none`, such as a tool row and its screen-reader sentence,
+  // whose glyphs overflow its clipped box) is not part of what the user sees
+  // selected, so it neither widens the bar's centre nor gets highlighted.
   const rects: ViewRect[] = [];
   const root =
     range.commonAncestorContainer.nodeType === Node.TEXT_NODE
       ? range.commonAncestorContainer.parentElement!
       : range.commonAncestorContainer;
+  const selects = new Map<Element, boolean>();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node: Text | null;
   while ((node = walker.nextNode() as Text | null)) {
     if (!range.intersectsNode(node)) continue;
+    const parent = node.parentElement;
+    if (parent) {
+      let painted = selects.get(parent);
+      if (painted === undefined) selects.set(parent, painted = selectsText(parent));
+      if (!painted) continue;
+    }
     const sub = document.createRange();
     sub.selectNodeContents(node);
     // Clamp to the selection boundaries.
@@ -1460,9 +1489,6 @@ interface Styles {
   composerHeader: string;
   closeBtn: string;
   textarea: string;
-  composerFooter: string;
-  footerBtn: string;
-  footerKbd: string;
 }
 
 function getStyles(): Styles {
@@ -1475,9 +1501,6 @@ function getStyles(): Styles {
     composerHeader: 'sel-actions-term-composer-hdr',
     closeBtn: 'sel-actions-term-close',
     textarea: 'sel-actions-term-textarea',
-    composerFooter: 'sel-actions-term-footer',
-    footerBtn: 'sel-actions-term-footer-btn',
-    footerKbd: 'sel-actions-term-footer-kbd',
   };
 }
 
@@ -1504,6 +1527,13 @@ const TERMINAL_CSS = `
   position: absolute;
   border-radius: var(--ui-radius-sm);
   background: color-mix(in srgb, var(--term-accent) 30%, transparent);
+}
+/* While composing, the passage is lit in the tone its reply will leave. */
+.sel-actions-term-highlight-layer[data-tone="comment"] .sel-actions-term-highlight-mark {
+  background: color-mix(in srgb, var(--term-select) 26%, transparent);
+}
+.sel-actions-term-highlight-layer[data-tone="branch"] .sel-actions-term-highlight-mark {
+  background: color-mix(in srgb, var(--term-mauve) 28%, transparent);
 }
 /* Every selection surface uses the same raised palette, including chat,
    files and the expanded composer. No per-caller color overrides. The phone
@@ -1594,31 +1624,49 @@ const TERMINAL_CSS = `
   color: var(--sel-bar-fg); line-height: 1.5;
 }
 .sel-actions-term-textarea::placeholder { color: var(--sel-bar-muted); }
-.sel-actions-term-footer {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 6px 10px; border-top: 1px solid var(--sel-bar-line);
-}
-.sel-actions-term-footer-btn {
-  display: inline-flex; align-items: baseline; gap: 5px; flex-shrink: 0;
-  padding: 4px 7px; background: transparent; border: 0;
-  border-radius: var(--ui-radius-sm); white-space: nowrap;
-  color: var(--sel-bar-mid); cursor: pointer;
-  font-family: var(--ui-font); font-size: var(--fs-sm); font-weight: 450;
-  transition: background var(--t-quick) ease, color var(--t-quick) ease;
-}
-.sel-actions-term-footer-btn:hover:not(:disabled) { background: var(--sel-bar-hover); color: var(--sel-bar-fg); }
-.sel-actions-term-submit { background: var(--sel-bar-action-bg); color: var(--sel-bar-action-fg); font-weight: 550; }
-.sel-actions-term-submit:hover:not(:disabled) { background: color-mix(in srgb, var(--sel-bar-action-bg) 88%, var(--sel-bar-fg)); color: var(--sel-bar-action-fg); }
-.sel-actions-term-footer-btn:disabled { cursor: not-allowed; opacity: 0.5; }
-.sel-actions-term-footer-kbd { font-family: var(--ui-font); font-size: var(--fs-2xs); color: inherit; opacity: .7; }
 .sel-actions-term-bar button:focus-visible, .sel-actions-term-composer button:focus-visible, .file-selection-picker select:focus-visible {
   outline: 2px solid var(--sel-bar-fg); outline-offset: -2px;
 }
-/* The textarea takes focus as the composer opens, so a ring round the frame
-   would always show; the rule under the field lights instead, 2px, with the
-   extra pixel taken from the field's margin so the footer stays put. */
-.sel-actions-term-composer:not(.is-sheet):has(.sel-actions-term-textarea:focus-visible) .sel-actions-term-footer {
-  border-top: 2px solid var(--sel-bar-focus); margin-top: -1px;
+/* Desktop composer: one line under the lit passage, which stands for the
+   quote. Its tone is the mode's (a comment's amber, a branch's mauve), and its
+   edge lights in that tone while the field has focus: the field takes focus
+   as the composer opens, so the lit edge is the focus mark and nothing is
+   added inside. Buttons keep their own ring. */
+.sel-actions-term-composer { --sel-tone: var(--sel-bar-comment); }
+.sel-actions-term-composer.is-branch { --sel-tone: var(--sel-bar-branch); }
+.sel-actions-term-composer:not(.is-sheet):has(.sel-actions-term-textarea:focus-visible) { border-color: var(--sel-tone); }
+.sel-actions-term-row { display: flex; align-items: flex-end; gap: 8px; padding: 5px 5px 5px 11px; }
+.sel-actions-term-row > svg { width: 14px; height: 14px; flex-shrink: 0; margin-bottom: 7px; color: var(--sel-tone); }
+.sel-actions-term-composer:not(.is-sheet) .sel-actions-term-textarea {
+  flex: 1; min-width: 0; width: auto; min-height: 0; max-height: 144px;
+  margin: 0; padding: 3px 0 4px; overflow-y: auto;
+}
+.sel-actions-term-send {
+  display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px;
+  padding: 0; border: 0; border-radius: var(--ui-radius); cursor: pointer;
+  background: var(--sel-bar-action-bg); color: var(--sel-bar-action-fg);
+  transition: background var(--t-quick) ease, color var(--t-quick) ease, opacity var(--t-quick) ease;
+}
+@media (hover: hover) {
+  .sel-actions-term-send:hover:not(:disabled) { background: color-mix(in srgb, var(--sel-bar-action-bg) 88%, var(--sel-bar-fg)); }
+}
+.sel-actions-term-send:disabled { background: transparent; color: var(--sel-bar-muted); opacity: 0.5; cursor: not-allowed; }
+/* Nothing lit to point at (a draft restored without its range, a passage
+   whose text changed or that has scrolled away): one line of it above the
+   field, under the dotted line its reply will leave. 33px = the row's 11px
+   inset + the 14px glyph + its 8px gap, so it starts where the field does. */
+.sel-actions-term-composer:not(.is-sheet) .sel-actions-term-preview {
+  display: flex; align-items: baseline; gap: 6px; min-width: 0;
+  margin: 0; padding: 7px 11px 0 33px; border: 0; background: none;
+  font-size: var(--fs-sm); line-height: 1.6;
+}
+.sel-actions-term-composer:not(.is-sheet) .sel-actions-term-preview-text {
+  flex: 1; min-width: 0; max-height: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  text-decoration: underline dotted var(--sel-tone) 1.5px; text-underline-offset: 4px;
+}
+.sel-actions-term-composer:not(.is-sheet) .sel-actions-term-preview cite { flex: 0 1 auto; max-width: 40%; margin: 0; }
+.sel-actions-term-composer:not(.is-sheet) .sel-actions-context {
+  padding: 6px 11px 8px 33px; border-top: 1px solid var(--sel-bar-line);
 }
 /* Phone composer: a keyboard-aware sheet. It stands in for the pane composer,
    so it wears the page palette rather than the raised selection one: the

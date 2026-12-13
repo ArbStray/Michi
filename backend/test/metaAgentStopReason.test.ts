@@ -61,6 +61,12 @@ describe('Meta agent stop reasons', () => {
     assert.equal(classify('Kiro CLI setup or sign-in is required', 'crew').reason, 'signed-out');
   });
 
+  test('names the configured runtime in stop messages, including an unknown id', () => {
+    for (const [id, label] of [['crew', 'Kiro Crew'], ['antigravity', 'Antigravity'], ['custom', 'custom']]) {
+      assert.equal(classify('429 Too Many Requests', id).message, `${label} reached its usage or rate limit`);
+    }
+  });
+
   test('usage and rate limits', () => {
     assert.deepEqual(classify('Claude AI usage limit reached|1761234567'), { reason: 'quota', message: 'Claude reached its usage or rate limit' });
     assert.equal(classify('You\'ve hit your usage limit. Upgrade to Pro or try again later.', 'codex').message, 'Codex reached its usage or rate limit');

@@ -182,8 +182,8 @@ export interface PageChangeDto {
   op: 'insert' | 'update' | 'delete' | 'move' | 'row' | 'schema' | 'view';
   before: TargetSnapshot | null;
   after: TargetSnapshot | null;
-  forward: TargetMutation;
-  inverse: TargetMutation;
+  forward: TargetMutation | null;
+  inverse: TargetMutation | null;
   baseRev: number;
   appliedRev: number | null;
   previousHeadId: string | null;
@@ -343,15 +343,27 @@ export function parsePageChangeDto(value: unknown): PageChangeDto | null {
   if (!isRecord(value) || !exact(value, ['id', 'seq', 'batchId', 'target', 'op', 'before', 'after', 'forward', 'inverse', 'baseRev', 'appliedRev', 'previousHeadId', 'source', 'proposalState', 'applicationState', 'createdAt', 'resolvedAt'])) return null;
   const target = parseChangeTarget(value.target);
   const source = parseChangeSource(value.source);
+  const cleared = value.before === null && value.after === null && value.forward === null && value.inverse === null && value.proposalState !== 'pending';
   if (!id(value.id) || !safeInt(value.seq, 1) || !id(value.batchId) || !target || !source ||
     !['insert', 'update', 'delete', 'move', 'row', 'schema', 'view'].includes(String(value.op)) ||
     (value.before !== null && !isTargetSnapshot(value.before)) || (value.after !== null && !isTargetSnapshot(value.after)) ||
-    !isTargetMutation(value.forward) || !isTargetMutation(value.inverse) || !safeInt(value.baseRev, 1) ||
+    (!cleared && (!isTargetMutation(value.forward) || !isTargetMutation(value.inverse))) || !safeInt(value.baseRev, 1) ||
     (value.appliedRev !== null && !safeInt(value.appliedRev, 1)) || (value.previousHeadId !== null && !id(value.previousHeadId)) ||
     !isValidChangeState(value.proposalState, value.applicationState) || !safeInt(value.createdAt) ||
     (value.resolvedAt !== null && !safeInt(value.resolvedAt))) return null;
   return value as unknown as PageChangeDto;
 }
+export const PAGE_CHANGE_UNDO_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function pageChangeUndoUntil(change: PageChangeDto): number {
+  return change.source.kind !== 'maintenance' && change.forward !== null && change.inverse !== null
+    ? change.createdAt + PAGE_CHANGE_UNDO_MS : 0;
+}
+
+export function pageChangeUndoAvailable(change: PageChangeDto, now: number): change is PageChangeDto & { forward: TargetMutation; inverse: TargetMutation } {
+  return now < pageChangeUndoUntil(change);
+}
+
 export function isPageChangeDto(value: unknown): value is PageChangeDto { return parsePageChangeDto(value) !== null; }
 
 function validBlockLocation(value: unknown): value is BlockLocation {

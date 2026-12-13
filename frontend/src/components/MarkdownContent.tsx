@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
@@ -25,6 +25,9 @@ import { MarkdownQuoteMarksContext } from './markdownQuoteMarks';
 import { quoteMarkKeys, rehypeQuoteMarks } from './rehypeQuoteMarks';
 import { domMathKind, hastText, mathKind, type HastNode } from './rehypeHast';
 import type { MarkdownBlockKind } from '../lib/streamingMarkdownBlocks';
+
+type KatexPlugin = typeof import('rehype-katex')['default'];
+let loadedKatex: KatexPlugin | null = null;
 
 const isLoadableImage = (src: string) => loadableImageUrl(src) !== null;
 
@@ -74,8 +77,6 @@ export interface MarkdownContentProps {
   className?: string;
   /** Inline styles applied to the prose wrapper (useful for overriding --tw-prose-* vars). */
   style?: React.CSSProperties;
-  /** When set, matching substrings are wrapped in <mark> for search highlighting. */
-  highlightTerm?: string | null;
   /** When set, wraps newly rendered text in spans that fade from faint to normal. */
   revealTailChars?: number;
   /** Render the prose wrapper without its own layout box. */
@@ -315,35 +316,6 @@ function hasStreamingTailMarker(node: HastNode | undefined): boolean {
   return Array.isArray(node.children) && node.children.some(hasStreamingTailMarker);
 }
 
-/** Split text on the search term and wrap matches in <mark> (case-insensitive). */
-function HighlightText({ children, term }: { children: string; term: string }) {
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const parts = children.split(new RegExp(`(${escaped})`, 'gi'));
-  if (parts.length === 1) return <>{children}</>;
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.toLowerCase() === term.toLowerCase() ? (
-          <mark key={i} className="bg-(--term-select-f) text-(--term-fg) rounded-(--ui-radius-sm) px-0.5">{part}</mark>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
-
-/** Recursively walk React children, wrapping string leaves with HighlightText. */
-function highlightChildren(children: React.ReactNode, term: string): React.ReactNode {
-  return React.Children.map(children, (child) => {
-    if (typeof child === 'string') return <HighlightText term={term}>{child}</HighlightText>;
-    if (React.isValidElement<{ children?: React.ReactNode }>(child) && child.props.children) {
-      return React.cloneElement(child, {}, highlightChildren(child.props.children, term));
-    }
-    return child;
-  });
-}
-
 function reactNodeText(children: React.ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);
   if (Array.isArray(children)) return children.map(reactNodeText).join('');
@@ -358,7 +330,6 @@ function MarkdownContentInner({
   leading,
   className,
   style,
-  highlightTerm,
   revealTailChars,
   displayContents = false,
   trimEdges = true,
@@ -384,17 +355,27 @@ function MarkdownContentInner({
     () => features?.normalizeHtmlIndentation ? normalizeHtmlIndentation(text) : text,
     [features?.normalizeHtmlIndentation, text],
   );
-  const [rehypeKatex, setRehypeKatex] = useState<null | ((...args: unknown[]) => unknown)>(null);
+  const [katexPlugin, setRehypeKatex] = useState(() => loadedKatex);
+  const rehypeKatex = katexPlugin ?? loadedKatex;
+  const needsKatex = hasMath(renderText);
+  const coldMath = useRef(false);
   useEffect(() => {
-    if (rehypeKatex === null && hasMath(renderText)) {
-      void Promise.all([
-        import('rehype-katex'),
-        import('katex/dist/katex.min.css'),
-      ]).then(([mod]) => {
+    if (rehypeKatex || !needsKatex) return;
+    let live = true;
+    void Promise.all([import('rehype-katex'), import('katex/dist/katex.min.css')]).then(([mod]) => {
+      loadedKatex = mod.default;
+      if (live) {
+        coldMath.current = true;
         setRehypeKatex(() => mod.default);
-      });
-    }
-  }, [renderText, rehypeKatex]);
+      }
+    }, () => { /* Keep the readable math source if the chunk is unavailable. */ });
+    return () => { live = false; };
+  }, [needsKatex, rehypeKatex]);
+  useLayoutEffect(() => {
+    if (!coldMath.current) return;
+    coldMath.current = false;
+    rootRef.current?.querySelectorAll('.katex').forEach(formula => formula.classList.add('math-arriving'));
+  }, [rehypeKatex]);
   const proseSize =
     size === 'xs' ? 'prose-xs' :
     size === 'sm' ? 'prose-sm' :
@@ -412,7 +393,6 @@ function MarkdownContentInner({
     displayContents ? 'contents' : '',
     className || '',
   ].filter(Boolean).join(' ');
-  const ht = highlightTerm?.trim() || null;
   const revealEnabled = !!(revealTailChars && revealTailChars > 0);
   const revealPlugin = useMemo(
     () => revealEnabled ? createStreamingRevealPlugin(revealStateRef.current) : null,
@@ -477,7 +457,7 @@ function MarkdownContentInner({
       const url = typeof href === 'string' ? href : '';
       const external = /^https?:\/\//i.test(url);
       const mailto = /^mailto:/i.test(url);
-      const content = ht ? highlightChildren(children, ht) : children;
+      const content = children;
       const filePath = fileLinkPath(url, true);
       if (linkRenderer && url && linkRenderer.matches(url)) return <>{linkRenderer.render(url, content)}</>;
 
@@ -486,9 +466,25 @@ function MarkdownContentInner({
       // route, causing a white screen. Intercept and delegate to the host.
       const handleClick = !external && !mailto
         ? (e: React.MouseEvent<HTMLAnchorElement>) => {
-          // Hash-only links (#section) are harmless scroll targets.
-          if (url.startsWith('#')) return;
           e.preventDefault();
+          if (url.startsWith('#')) {
+            let id: string;
+            try { id = decodeURIComponent(url.slice(1)); } catch { return; }
+            const root = rootRef.current?.closest('[data-msg-id]') ?? rootRef.current;
+            const anchors = Array.from(root?.querySelectorAll<HTMLElement>('[id], a[name]') ?? []);
+            // rehype-sanitize prefixes raw HTML ids to protect the document namespace.
+            const named = (name: string) => anchors.find(el => el.id === name || el.getAttribute('name') === name);
+            const target = named(id) ?? named(`user-content-${id}`);
+            if (target) {
+              target.dispatchEvent(new Event('michi:markdown-jump', { bubbles: true }));
+              target.scrollIntoView({ behavior: 'instant', block: 'center' });
+              target.classList.add('t-msg-flash');
+              target.getAnimations?.().forEach(animation => {
+                if ('animationName' in animation && animation.animationName === 't-msg-flash-anim') animation.currentTime = 0;
+              });
+            }
+            return;
+          }
           if (onLinkClick) {
             onLinkClick(filePath ?? url, e);
           } else {
@@ -514,24 +510,59 @@ function MarkdownContentInner({
         </a>
       );
     };
-  }, [ht, linkRenderer, onLinkClick]);
-  const hlComponents = useMemo(() => {
-    if (!ht) return {};
-    const wrap = (Tag: string) =>
-      ({ children, ...props }: any) => React.createElement(Tag, props, highlightChildren(children, ht));
-    // `a` is handled by anchorComponent (which also applies highlighting).
-    return { p: wrap('p'), li: wrap('li'), td: wrap('td'), th: wrap('th'), h1: wrap('h1'), h2: wrap('h2'), h3: wrap('h3'), h4: wrap('h4'), h5: wrap('h5'), h6: wrap('h6'), strong: wrap('strong'), em: wrap('em'), blockquote: wrap('blockquote') };
-  }, [ht]);
+  }, [linkRenderer, onLinkClick]);
   // Phone card layout makes each <td> a two-column grid: the column label
   // (::before) and the value. A cell's text, code and line breaks must form a
   // single grid item, or the later pieces wrap into the label column.
   const tableCellComponent = useMemo(() => (
     ({ children, node: _node, ...props }: any) => (
       <td {...props}>
-        <span className="michi-table-cell">{ht ? highlightChildren(children, ht) : children}</span>
+        <span className="michi-table-cell">{children}</span>
       </td>
     )
-  ), [ht]);
+  ), []);
+
+  // Keep the fence mounted across tail re-parses so unchanged lines retain their tokens.
+  const codeComponents = useMemo<Components>(() => ({
+    pre({ children, node: _node, ...props }: any) {
+      if (React.Children.count(children) === 1) return <>{children}</>;
+      return <pre {...props}>{children}</pre>;
+    },
+    code({ className: codeClass, children, node: _node, ...props }) {
+      const codeText = reactNodeText(children);
+      const language = languageFromClassName(codeClass);
+      if (language === 'math') return <span className="math-pending">{codeText}</span>;
+      const isBlock = !!language || codeText.includes('\n');
+      if (isBlock) {
+        const codeBlock = (
+          <LegacyCodeBlock
+            className={codeClass}
+            deferHighlight={revealEnabled}
+            httpsLinksOnly={features?.httpsLinksOnly}
+            language={language}
+            lineNumbers={features?.codeLineNumbers}
+            showDownload={features?.codeDownload}
+            text={codeText}
+            tail={appendStreamingTail && hasStreamingTailMarker(_node)
+              ? <MarkdownStreamingTail />
+              : undefined}
+            data-michi-code-block
+          />
+        );
+        // The live tail and the reveal window are still being written:
+        // they stay code, so a half-written diagram never draws.
+        if (features?.mermaid && language === 'mermaid' && !appendStreamingTail && !revealEnabled) {
+          return <MarkdownMermaidBlock source={codeText.replace(/\n$/, '')} fallback={codeBlock} />;
+        }
+        return codeBlock;
+      }
+      return (
+        <code className={codeClass} {...props}>
+          {children}
+        </code>
+      );
+    },
+  }), [appendStreamingTail, features?.codeDownload, features?.codeLineNumbers, features?.httpsLinksOnly, features?.mermaid, revealEnabled]);
 
   useLayoutEffect(() => {
     if (probeEnabled) {
@@ -576,7 +607,6 @@ function MarkdownContentInner({
         rehypePlugins={rehypePlugins}
         urlTransform={urlTransform}
         components={{
-          ...hlComponents,
           a: anchorComponent,
           span({ children, node, ...props }: any) {
             if (isStreamingTailMarker(node)) return <MarkdownStreamingTail />;
@@ -587,43 +617,7 @@ function MarkdownContentInner({
             }
             return <span {...props}>{children}</span>;
           },
-          pre({ children, node: _node, ...props }: any) {
-            if (React.Children.count(children) === 1) return <>{children}</>;
-            return <pre {...props}>{children}</pre>;
-          },
-          code({ className: codeClass, children, node: _node, ...props }) {
-            const codeText = reactNodeText(children);
-            const language = languageFromClassName(codeClass);
-            const isBlock = !!language || codeText.includes('\n');
-            if (isBlock) {
-              const codeBlock = (
-                <LegacyCodeBlock
-                  className={codeClass}
-                  deferHighlight={revealEnabled}
-                  httpsLinksOnly={features?.httpsLinksOnly}
-                  language={language}
-                  lineNumbers={features?.codeLineNumbers}
-                  showDownload={features?.codeDownload}
-                  text={codeText}
-                  tail={appendStreamingTail && hasStreamingTailMarker(_node)
-                    ? <MarkdownStreamingTail />
-                    : undefined}
-                  data-michi-code-block
-                />
-              );
-              // The live tail and the reveal window are still being written:
-              // they stay code, so a half-written diagram never draws.
-              if (features?.mermaid && language === 'mermaid' && !appendStreamingTail && !revealEnabled) {
-                return <MarkdownMermaidBlock source={codeText.replace(/\n$/, '')} fallback={codeBlock} />;
-              }
-              return codeBlock;
-            }
-            return (
-              <code className={codeClass} {...props}>
-                {children}
-              </code>
-            );
-          },
+          ...codeComponents,
           ...(features?.tableControls ? { table: MarkdownFeatureTable, td: tableCellComponent } : {}),
           ...(features?.httpsImages && features.remoteMedia === false && linkRenderer?.remoteMedia !== false ? { img: MarkdownPicture } : {}),
           del({ children, ...props }: any) {
@@ -646,7 +640,6 @@ const MarkdownContent = React.memo(MarkdownContentInner, (prev, next) =>
   prev.leading === next.leading &&
   prev.className === next.className &&
   prev.style === next.style &&
-  prev.highlightTerm === next.highlightTerm &&
   prev.revealTailChars === next.revealTailChars &&
   prev.displayContents === next.displayContents &&
   prev.trimEdges === next.trimEdges &&

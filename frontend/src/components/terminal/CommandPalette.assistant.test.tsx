@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_COMPANION_SETTINGS } from 'michi-shared';
@@ -31,7 +30,7 @@ vi.mock('../../state/chatStore', async () => {
       selection: new Set<string>(),
       clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(),
       createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(),
-      unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(), setSearchHighlightTerm: vi.fn(),
+      unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(),
     }),
   };
 });
@@ -124,7 +123,7 @@ describe('CommandPalette and the assistant', () => {
       render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
       search('thread');
       expect(screen.queryByText(paletteRow('Archive current thread'))).toBeNull();
-      expect(screen.queryByText(paletteRow(/Switch to archived thread/))).toBeNull();
+      expect(screen.queryByText(paletteRow(/Archived thread/))).toBeNull();
       expect(screen.getByText(paletteRow('New thread'))).toBeTruthy();
     } finally {
       palette.active = null;
@@ -183,20 +182,13 @@ describe('CommandPalette and the assistant', () => {
   it('starts a new conversation on the one on screen and shows it in the panel', async () => {
     named('Michi');
     api.reset.mockResolvedValue(ready('n-new').info);
-    const reset = vi.fn();
-    window.addEventListener('michi:assistant-reset', reset);
-    try {
-      render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
-      search('New conversation');
-      fireEvent.click(screen.getByText(paletteRow('Michi: New conversation')));
-      expect(api.reset).toHaveBeenCalledWith('n-sys');
-      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-      expect(getCompanionAssistant().info?.nodeId).toBe('n-new');
-      expect(reset).toHaveBeenCalledOnce();
-      expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
-    } finally {
-      window.removeEventListener('michi:assistant-reset', reset);
-    }
+    render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+    search('New conversation');
+    fireEvent.click(screen.getByText(paletteRow('Michi: New conversation')));
+    expect(api.reset).toHaveBeenCalledWith('n-sys');
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(getCompanionAssistant().info?.nodeId).toBe('n-new');
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
   });
 
   it('opens Settings › <name> for Settings', () => {

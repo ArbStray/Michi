@@ -60,7 +60,7 @@ describe('highlighted message in the conversation', () => {
     ],
   } as unknown as ChatNodeState;
   const list = () => <PaneMessageList node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
-    onRetryTurn={() => {}} onEditUserMessage={() => {}} onContinueFollowUp={() => {}} onBranchFollowUp={() => {}} />;
+    onRetryTurn={() => {}} onContinueFollowUp={() => {}} onBranchFollowUp={() => {}} />;
 
   it('frames the cited reply with the page that references it; its page receipt counts changes', async () => {
     const { container } = render(list());

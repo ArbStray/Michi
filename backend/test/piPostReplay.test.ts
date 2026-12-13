@@ -75,7 +75,7 @@ test('Pi restores V with a posted check-in as a fact, never its text, and settle
     });
     return stream;
   } });
-  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+  const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
   t.after(async () => {
     await runtime.shutdown(); clearAllSessions(); __resetRuntimeDeps();
     [piAi.loadPiAi, piTools.buildPiTools, mcp.readPiMcpServers] = originals;

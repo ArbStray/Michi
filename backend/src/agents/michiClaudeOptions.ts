@@ -49,6 +49,8 @@ export function michiClaudeAdapterOptions(host: RuntimeHost, modelCatalog?: Clau
     // In a guarded turn, what leaves the machine asks Michi, whatever the user's Claude settings allow (D19, D4).
     requireHostApproval: (request) => claudeCallNeedsMichiApproval(request),
     chatPromptCacheTtl: () => claudeChatPromptCacheTtl(),
+    // Settings › Experimental › Claude Code Mode, for new chats; a resumed one keeps its own.
+    chatCodeMode: () => claudeChatCodeMode(),
     // The library as the additional folder `michi`, at one path for every process; none in cloud mode.
     skillLibraryDir: () => skillMounts.skillMountRoot('claude', 'claude-add-dir', { leaveOut: claudePersonalCommandNames }),
     subscribeSkillLibraryChanges: (listener) => skillEvents.onSkillLibraryChanged(listener),
@@ -148,6 +150,27 @@ function claudeSessionIdleTtlMs(fallback: number): number {
  * matches, so a reply after a break of up to an hour reads the cache
  * instead of writing the whole prefix again.
  */
+/** Settings › Experimental › Claude Code Mode: whether a new chat's process starts in Code Mode. */
+function claudeChatCodeMode(prefs: Record<string, unknown> | null = readPrefs()): boolean {
+  return prefs?.claudeCodeMode === true;
+}
+
+/**
+ * Follows Claude Code Mode across prefs writes: changed() is true once per
+ * new value, so the host replaces the warm processes started with the old one.
+ */
+export function claudeCodeModeTracker(prefs: Record<string, unknown> | null = readPrefs()): { changed(prefs: Record<string, unknown> | null): boolean } {
+  let last = claudeChatCodeMode(prefs);
+  return {
+    changed(next) {
+      const value = claudeChatCodeMode(next);
+      if (value === last) return false;
+      last = value;
+      return true;
+    },
+  };
+}
+
 function claudeChatPromptCacheTtl(): ClaudePromptCacheTtl {
   return readPrefs()?.claudePromptCacheTtl === '5m' ? '5m' : '1h';
 }

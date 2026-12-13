@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackgroundServiceStatus, DesktopResidency, DesktopResidencyPatch } from 'michi-shared';
@@ -99,7 +98,7 @@ describe('Settings › Notifications', () => {
     fireEvent.click(tray);
     await waitFor(() => expect(bridge.setResidency).toHaveBeenCalledWith({ tray: false }));
     await waitFor(() => expect(within(closed).getByRole('switch', { name: HIDE_DOCK_LABEL })).toHaveProperty('disabled', true));
-    expect(closed.textContent).toContain(`Needs “${TRAY_LABEL}”.`);
+    expect(closed.textContent).toContain(`Needs ${TRAY_LABEL}`);
     expect(screen.queryByText(KEEP_RUNNING_LABEL)).toBeNull();
     expect(bridge.getBackgroundServiceStatus).not.toHaveBeenCalled();
   });

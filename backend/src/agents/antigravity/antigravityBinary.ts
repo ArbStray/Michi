@@ -1,3 +1,4 @@
+import { agentSpawnEnv } from "../agentSpawnEnv";
 import { execFileSync } from "node:child_process";
 import { resolveNamedBinary } from "../executableLookup";
 
@@ -37,6 +38,7 @@ export function findAntigravityBinary(): string {
 export function warnIfAntigravityVersionBelowMinimum(): void {
   try {
     const output = execFileSync(findAntigravityBinary(), ["--version"], {
+      env: agentSpawnEnv(),
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
       timeout: 15_000,

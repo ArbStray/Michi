@@ -46,11 +46,11 @@ const workspace = {
   ],
 };
 
-async function openChat(page: Page, { phone = false } = {}) {
+async function openChat(page: Page, { phone = false, reduceMotion = true } = {}) {
   await installMockApi(page, { workspaces: [workspace] });
-  await page.addInitScript((phone) => localStorage.setItem('michi:v1:prefs', JSON.stringify({
-    onboardingCompletedAt: 1, sidebarCollapsed: phone, reduceMotion: true,
-  })), phone);
+  await page.addInitScript(({ phone, reduceMotion }) => localStorage.setItem('michi:v1:prefs', JSON.stringify({
+    onboardingCompletedAt: 1, sidebarCollapsed: phone, reduceMotion,
+  })), { phone, reduceMotion });
   await page.goto('/');
   if (phone) await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
   await page.locator(`.terminal-sidebar [data-sidebar-row="${NODE}"]`).click();
@@ -174,6 +174,38 @@ test('on a phone, rows are 36px and steps 32px, and the step area shows six', as
     expect(m.runs).toEqual([{ above: 12, below: 12 }, { above: 12, below: null }]);
     const area = await openSteps(page);
     expect(area).toMatchObject({ stepHeight: 32, height: 6 * 32 + 4, overflows: true });
+  } finally {
+    await context.close();
+  }
+});
+
+test('on a phone, the step list returns to six rows while the payload is closing', async ({ browser, baseURL }) => {
+  const { context, page } = await phone(browser, baseURL);
+  try {
+    const message = await openChat(page, { phone: true, reduceMotion: false });
+    await openWork(page);
+    await openSteps(page);
+    const area = message.locator('.agent-line-steps-scroll').first();
+    const step = area.locator('button.agent-line--step').first();
+    await step.tap();
+    const expanded = await area.evaluate(el => el.clientHeight);
+    const heights = await step.evaluate(async (button: HTMLButtonElement) => {
+      const list = button.closest('.agent-line-steps-scroll')!;
+      const body = document.getElementById(button.getAttribute('aria-controls')!)!;
+      await Promise.all(body.getAnimations({ subtree: true }).map(animation => animation.finished));
+      button.click();
+      return new Promise<number[]>(resolve => {
+        const heights: number[] = [];
+        const sample = () => {
+          heights.push(list.clientHeight);
+          if (body.hidden) resolve(heights);
+          else requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      });
+    });
+    expect(heights.at(-1)).toBe(6 * 32 + 4);
+    expect(heights.some(height => height < expanded && height > 6 * 32 + 4)).toBe(true);
   } finally {
     await context.close();
   }

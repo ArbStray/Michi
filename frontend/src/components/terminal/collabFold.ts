@@ -7,9 +7,13 @@ import type { ChatMessage } from '../../state/chatTypes';
  *
  * Which turns are collaboration turns is shared with the backend (shared
  * collaborationTurn: a thread message or reply; never a plan step, a
- * Companion send or a scheduled job's run, which the user reads as it is). A turn runs to the next user message the person wrote; Michi's
- * automatic continuations and Agent Run wakes stay in it, as a wake turn
- * did before it kept its prompt. Consecutive collaboration turns share
+ * Companion send or a scheduled job's run, which the user reads as it is).
+ * A turn runs to the next user message that starts a turn of its own: Michi's
+ * automatic continuations and the messages steered into it stay in it. An
+ * Agent Run wake starts its own turn, shown as it is, as the backend reads it
+ * (services/collaborationTurn.ts turnViewOf): the Runs may belong to the
+ * person's task, and that turn's agent answers the user directly because
+ * show_to_user refuses it. Consecutive collaboration turns share
  * one fold; a turn that told the user something ends its fold and the told
  * text follows it, so the transcript keeps its order. A turn with a card
  * (an approval, a question, a form) is never folded: it waits on the user.
@@ -57,10 +61,9 @@ export function planCollabFolds(messages: readonly ChatMessage[], streaming: boo
   while (i < messages.length) {
     const m = messages[i];
     if (m.role !== 'user' || !isCollaborationInput(m)) { close(); i += 1; continue; }
-    // A turn runs past Michi's continuations and Agent Run wakes and the messages steered into it.
+    // A turn runs past Michi's continuations and the messages steered into it; an Agent Run wake starts its own.
     let end = i + 1;
-    while (end < messages.length && (messages[end].role !== 'user' || messages[end].autoContinue || messages[end].agentRunWake
-      || messages[end].steered)) end += 1;
+    while (end < messages.length && (messages[end].role !== 'user' || messages[end].autoContinue || messages[end].steered)) end += 1;
     // A person who steered into it reads its answer; a card waits on them.
     const turn = messages.slice(i + 1, end);
     if (turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }

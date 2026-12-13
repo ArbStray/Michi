@@ -35,6 +35,19 @@ it('carries file version provenance into the durable message request', () => {
   expect(mockStream.mock.calls[0][3].userMetadata).toEqual({quotedText:'selected',quoteSource});
 });
 
+it('attributes the usage charge to the assistant id resolved at turn start', () => {
+  const dispatch = vi.fn();
+  runChatStream({ prompt: 'hi', nodeId: 'n1', assistantId: 'optimistic', dispatch,
+    assistantTextBufs: { current: {} }, cancelFns: { current: {} } });
+  const handlers = mockStream.mock.calls.at(-1)![2];
+  handlers.onTurnStart({ assistantId: 'a1', turnId: 'turn-1' });
+  const charge = { amount: 0.0123, unit: 'USD', provenance: 'sdk_estimate' };
+  handlers.onUsageSummary({ assistantId: 'other', turnId: 'turn-1', charge, totalTokens: 42 });
+  const action = dispatch.mock.lastCall?.[0];
+  expect(action).toMatchObject({ type: 'usage-summary', nodeId: 'n1', assistantId: 'a1', charge, totalTokens: 42 });
+  expect(action).not.toHaveProperty('turnId');
+});
+
 it('clears an old remote sign-in incident only after a successful turn without credential errors', () => {
   setKnownBackendConnections([{ id: 'sso-remote', name: 'Remote', transport: 'ssh', sshHost: 'box', hasToken: true, createdAt: 1, updatedAt: 1 }]);
   indexBackendProjects([{ id: 'p1', backendConnectionId: 'sso-remote', chatIds: ['n1'] }]);

@@ -1,7 +1,7 @@
 import { hostSkillsPrefix } from '../../core/skills';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertToolCatalog, catalogUnavailable, guardError } from '../../core/restrictedCatalog';
+import { assertToolCatalog, guardError } from '../../core/restrictedCatalog';
 import { CODEX_META_AGENT_UNREMOVABLE_TOOLS, codexMetaAgentCatalog } from './codexToolCatalog';
 import type { RuntimeToolProfile } from '../../contract/types';
 import { RuntimeModelCatalog } from '../../core/modelCatalog';
@@ -45,13 +45,13 @@ import {
   buildCodexMcpConfig, CODEX_COLLABORATION_MODE_LIST, CODEX_MEMORIES_OFF, CODEX_SERVER_REQUESTS, CODEX_SKILLS_CHANGED,
   CODEX_SKILLS_EXTRA_ROOTS_SET, CODEX_SKILLS_LIST, CODEX_STRUCTURED_BASE_INSTRUCTIONS, CODEX_STRUCTURED_CONFIG_OFF,
   CODEX_STRUCTURED_FEATURES_OFF, CODEX_THREAD_FEATURES_OFF, codexAccountLoginMissing, codexConfiguredMcpServers,
-  codexDisableMcpServers, codexOpenUserMcpServers, codexSkillsListing, isCodexModeKind,
+  codexDisableMcpServers, codexOpenUserMcpServers, threadMcpServers, codexSkillsListing, isCodexModeKind,
 } from './codexProtocol';
 import { codexRuntimeSkills, codexSkillInput, hostSkillFolders, type CodexSkillInput } from './codexSkills';
 import { CodexSession } from './CodexSession';
 import { completeCodexStructured } from './codexStructured';
 import {
-  CODEX_RESTRICTED_TURN_POLICY, CODEX_RUN_FEATURES_OFF, CODEX_WEB_SEARCH_OFF, CODEX_SHELL_FEATURES_OFF, codexRestrictedMcpCheck, codexRestrictedThreadConfig,
+  CODEX_RUN_FEATURES_OFF, CODEX_WEB_SEARCH_OFF, CODEX_SHELL_FEATURES_OFF, codexRestrictedMcpCheck, codexRestrictedThreadConfig,
   codexThreadSandbox,
 } from './codexRestrictedProfile';
 import { CodexAuthMissingError, configureCodexBinaryCache, findCodexBinary, preflightCodexAuth } from './codexBinary';
@@ -162,7 +162,7 @@ function codexThreadSandboxParam(session: CodexSession): { sandbox?: 'read-only'
 }
 
 function runProfileOptions(session: CodexSession): CodexRunProfileOptions {
-  return { writableRoots: session.workspaceWritableRoots, privateLoopback: session.privateLoopback, workspaceWrite: session.readWriteRun };
+  return { writableRoots: session.workspaceWritableRoots, privateLoopback: session.privateLoopback, internet: session.internet, workspaceWrite: session.readWriteRun };
 }
 
 // ---- CodexRuntime ------------------------------------------------------------
@@ -185,6 +185,11 @@ export interface CodexHostText {
 export interface CodexAdapterOptions {
   /** The host ports; CodexRuntime asserts the ones it uses at construction. */
   host: RuntimeHost;
+  /**
+   * Named servers from the effective Codex config permitted in ordinary chats of this workspace;
+   * undefined when the workspace has no selection, and its chats keep every configured server.
+   */
+  workspaceMcpServers?: (workspaceId: string) => readonly string[] | undefined;
   /** Persistent model catalog shared with the other dynamic runtimes. */
   modelCache?: RuntimeModelCache;
   /** The Codex CLI to run when that file exists, before PATH and the standard locations. */
@@ -314,6 +319,7 @@ export class CodexRuntime implements AgentRuntime {
   /** Ephemeral sessions' app-servers by public id, from open until release. */
   private readonly ephemeralServers = new Map<string, CodexEphemeralServer>();
 
+  private readonly workspaceMcpServers: CodexAdapterOptions['workspaceMcpServers'];
   private readonly skillRoots: (() => readonly string[]) | undefined;
   private readonly unsubscribeSkillRoots: (() => void) | undefined;
   /** The roots last given to an app-server; kept after it exits, since cached listings still hold their skills. */
@@ -420,7 +426,7 @@ export class CodexRuntime implements AgentRuntime {
     });
 
     this.idleSweep = setInterval(() => {
-      void this.releaseIdleSessions().catch((err: unknown) => {
+      void this.releaseIdleSessions().then(() => this.restartReplacedClient()).catch((err: unknown) => {
         console.warn('[CodexRuntime] idle session cleanup failed:', err);
       });
     }, 60_000);
@@ -429,16 +435,17 @@ export class CodexRuntime implements AgentRuntime {
     this.wireServerRequests(this.client);
 
     // When daemon exits unexpectedly, crash all live sessions.
-    this.client.onExit(() => {
+    this.client.onExit(error => {
       this.daemonDisconnected = true;
       this.nativeAuthChecked = false;
       this.skillsDaemonStopped();
       for (const session of this.sessions.values()) {
         if (this.ephemeralServers.has(session.id)) continue;
-        session.markCrashed('codex app-server exited unexpectedly');
+        session.markCrashed(error);
       }
     });
 
+    this.workspaceMcpServers = options.workspaceMcpServers;
     this.skillRoots = options.skillRoots;
     if (this.skillRoots) {
       this.client.onStarted(() => this.applySkillRoots(true));
@@ -707,15 +714,45 @@ export class CodexRuntime implements AgentRuntime {
   }
 
   async forkSession(opts: ForkAgentSessionOptions): Promise<AgentSession> {
-    // Codex thread/fork always copies the parent's latest rollout; an anchor
-    // older than the tail must use the exact text prefix instead.
-    if (opts.anchorMessageId) {
-      throw new NativeResumeUnavailableError('Codex native fork cannot stop at a historical branch anchor');
+    const lastTurnId = opts.anchorMessageId !== undefined && opts.parentChatId
+      ? this.host.bindings.forkAnchors.readForkAnchor({
+          nodeId: opts.parentChatId, nativeSessionId: opts.sourceNativeSessionId,
+          messageId: opts.anchorMessageId, workspaceId: opts.workspaceId, ownerUserId: opts.ownerUserId,
+        }, this.id) : null;
+    if (opts.anchorMessageId !== undefined && !lastTurnId) {
+      throw new NativeResumeUnavailableError('No completed Codex turn for the selected message');
     }
-    return this.acquireSession(opts, () => this.createSession({ ...opts, branchContext: undefined }, opts.sourceNativeSessionId));
+    return this.acquireSession(opts, () => this.createSession({ ...opts, branchContext: undefined }, opts.sourceNativeSessionId, lastTurnId));
   }
 
-  private async createSession(opts: NewAgentSessionOptions, forkFrom?: string): Promise<AgentSession> {
+  private sessionOptions(opts: NewAgentSessionOptions | LoadAgentSessionOptions, owner: RuntimeSessionOwner) {
+    return {
+      cwd: opts.cwd,
+      host: this.host,
+      mcpRegistry: this.mcpRegistry,
+      bridge: this.bridge,
+      ownerUserId: opts.ownerUserId ?? null,
+      approveTimeoutMs: this.approveTimeoutMs,
+      titleTimeoutMs: this.titleDeadlineMs,
+      hostText: this.hostText,
+      owner,
+      profileHash: opts.profileHash,
+      toolProfile: opts.toolProfile,
+      permissionBroker: opts.permissionBroker,
+      workspaceAccess: opts.workspaceAccess,
+      workspaceWritableRoots: opts.workspaceWritableRoots,
+      workspacePrivateLoopback: opts.workspacePrivateLoopback,
+      workspaceInternet: opts.workspaceInternet,
+      readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
+      nativeShell: opts.nativeShell,
+      nativeWebSearch: opts.nativeWebSearch,
+      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
+      ...(opts.hostMcpOnly ? { hostMcpOnly: true } : {}),
+      serviceTiers: (model: string | null) => this.serviceTierIds(model),
+    };
+  }
+
+  private async createSession(opts: NewAgentSessionOptions, forkFrom?: string, lastTurnId?: string | null): Promise<AgentSession> {
     const nodeId = opts.sessionId ?? (() => { throw new Error('sessionId is required for CodexRuntime'); })();
 
     // Resolve the owner. A headless owner's session id is its key; a chat's
@@ -791,16 +828,12 @@ export class CodexRuntime implements AgentRuntime {
       // Create MCP slot (session pre-wires the callbacks but MCP slot created here)
       // We construct the session first so it can own the slot.
       session = new CodexSession({
+        ...this.sessionOptions(opts, owner),
         nodeId: publicId,
         threadId: '', // will be set below after thread/start
-        cwd: opts.cwd,
         workspaceId: opts.workspaceId ?? null,
         parentChatId: interactive ? opts.parentChatId : undefined,
         client,
-        host: this.host,
-        mcpRegistry: this.mcpRegistry,
-        bridge: this.bridge,
-        ownerUserId: opts.ownerUserId ?? null,
         firstTurnPrefix,
         effort: effort ? String(effort) : null,
         model: modelId || null,
@@ -810,20 +843,6 @@ export class CodexRuntime implements AgentRuntime {
           && this.host.title.enabled(this.id),
         titleModel,
         enableFollowUps,
-        approveTimeoutMs: this.approveTimeoutMs,
-        titleTimeoutMs: this.titleDeadlineMs,
-        hostText: this.hostText,
-        owner,
-        profileHash: opts.profileHash,
-        toolProfile: opts.toolProfile,
-        permissionBroker: opts.permissionBroker,
-        workspaceAccess: opts.workspaceAccess,
-        workspaceWritableRoots: opts.workspaceWritableRoots,
-        workspacePrivateLoopback: opts.workspacePrivateLoopback,
-        readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
-        nativeShell: opts.nativeShell,
-        nativeWebSearch: opts.nativeWebSearch,
-        ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
         // An ephemeral thread has no rollout to resume: its turn fails instead.
         recover: opts.ephemeral
           ? async () => { throw new Error('This Codex session keeps no native record and is not restored after its app-server stopped.'); }
@@ -832,7 +851,6 @@ export class CodexRuntime implements AgentRuntime {
         // session's own app-server (another home, no host roots): its skill
         // turns send the skill as text.
         ...(opts.ephemeral ? {} : { skillInput: (skill: SkillTurnInvocation, cwd: string) => this.skillInputFor(skill, cwd) }),
-        serviceTiers: (model) => this.serviceTierIds(model),
       });
 
       // A native fork copies the parent's history, and with it the mode Codex
@@ -852,6 +870,7 @@ export class CodexRuntime implements AgentRuntime {
     try {
       await this.openThread(session, slotId, opts.cwd, (config) => client.request(forkFrom ? 'thread/fork' : 'thread/start', {
         ...(forkFrom ? { threadId: forkFrom } : {}),
+        ...(lastTurnId ? { lastTurnId } : {}),
         model: modelId || undefined,
         cwd: opts.cwd,
         developerInstructions: this.buildDeveloperInstructions(enableFollowUps, owner, opts.toolProfile),
@@ -874,6 +893,9 @@ export class CodexRuntime implements AgentRuntime {
         (session as any).threadId = started;
         // Update nativeSessionId after threadId is known
         (session as any).nativeSessionId = started;
+        if (lastTurnId && (!Array.isArray(thread?.turns) || thread.turns.at(-1)?.id !== lastTurnId)) {
+          throw new NativeResumeUnavailableError('Codex did not fork through the selected turn');
+        }
         // An app-server that ignored `ephemeral` (said false, or nothing)
         // would keep a rollout: only an explicit `true` is accepted.
         if (opts.ephemeral && thread?.['ephemeral'] !== true) {
@@ -883,6 +905,10 @@ export class CodexRuntime implements AgentRuntime {
     } catch (error) {
       await session.dispose();
       if (opts.ephemeral) await this.closeEphemeralServer(publicId);
+      if (lastTurnId && error instanceof CodexRpcError && error.method === 'thread/fork'
+        && (error.code === -32602 || /lastTurnId|last_turn_id/i.test(error.rpcMessage))) {
+        throw new NativeResumeUnavailableError('Codex rejected the anchored fork');
+      }
       if (forkFrom && /no rollout found for thread id|method not found/i.test(error instanceof Error ? error.message : '')) {
         throw new NativeResumeUnavailableError('Codex native fork is unavailable');
       }
@@ -959,35 +985,16 @@ export class CodexRuntime implements AgentRuntime {
     const effort = opts.reasoning !== undefined ? opts.reasoning : this.host.config.defaultReasoning(this.id, opts.ownerUserId) ?? null;
 
     const session = new CodexSession({
+      ...this.sessionOptions(opts, owner),
       nodeId: publicId,
       threadId,
-      cwd: opts.cwd,
       workspaceId: opts.workspaceId ?? nodeWorkspaceId ?? null,
       client: this.client,
-      host: this.host,
-      mcpRegistry: this.mcpRegistry,
-      bridge: this.bridge,
-      ownerUserId: opts.ownerUserId ?? null,
       effort: effort ? String(effort) : null,
       model: modelId || null,
       enableFollowUps: opts.enableFollowUps !== false && !this.host.profile.isRestricted(opts.toolProfile),
-      approveTimeoutMs: this.approveTimeoutMs,
-      titleTimeoutMs: this.titleDeadlineMs,
-      hostText: this.hostText,
-      owner,
-      profileHash: opts.profileHash,
-      toolProfile: opts.toolProfile,
-      permissionBroker: opts.permissionBroker,
-      workspaceAccess: opts.workspaceAccess,
-      workspaceWritableRoots: opts.workspaceWritableRoots,
-      workspacePrivateLoopback: opts.workspacePrivateLoopback,
-      readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
-      nativeShell: opts.nativeShell,
-      nativeWebSearch: opts.nativeWebSearch,
-      ...(opts.outputSchema ? { outputSchema: opts.outputSchema } : {}),
       recover: (s) => this.recoverSession(s),
       skillInput: (skill, cwd) => this.skillInputFor(skill, cwd),
-      serviceTiers: (model) => this.serviceTierIds(model),
     });
 
     const slotId = session.createMcpSlot();
@@ -1060,15 +1067,7 @@ export class CodexRuntime implements AgentRuntime {
         if (this.pendingSessions.size || [...this.sessions.values()].some((s) => s !== session && s.isBusy()) || this.client.hasPendingRequests(unhealthy)) {
           throw new Error('Codex recovery is waiting for other tasks to finish. Their work was not interrupted; retry this message afterward.');
         }
-        // Ephemeral sessions run on app-servers of their own, which keep running.
-        for (const peer of this.sessions.values()) {
-          if (!this.ephemeralServers.has(peer.id)) peer.markCrashed('Codex connection is restarting; native threads retained.');
-        }
-        this.skillsDaemonStopped();
-        await this.client.shutdown();
-        // shutdown only succeeds after exit is confirmed. Every old native turn
-        // is now stopped, even though each peer still needs its own thread resume.
-        for (const peer of this.sessions.values()) peer.requiresRestart = false;
+        await this.stopMainClient('Codex connection is restarting; native threads retained.');
         replacedDaemon = true;
       }
       await this.startClient(remaining());
@@ -1120,11 +1119,11 @@ export class CodexRuntime implements AgentRuntime {
         ...CODEX_THREAD_FEATURES_OFF,
         ...(session.shellOff ? CODEX_SHELL_FEATURES_OFF : {}),
         ...(session.agentRun ? CODEX_RUN_FEATURES_OFF : {}),
-        ...(session.privateLoopback ? CODEX_PRIVATE_LOOPBACK_FEATURES : {}),
+        ...(session.privateLoopback || session.internet ? CODEX_PRIVATE_LOOPBACK_FEATURES : {}),
       },
       ...(session.webSearchOff ? CODEX_WEB_SEARCH_OFF : {}),
       ...(session.keepsNativeMemory() ? {} : { memories: { ...CODEX_MEMORIES_OFF } }),
-      ...(session.runPermissionProfile ? codexRunPermissionsConfig(session.readOnlyDeniedPaths ?? [], runProfileOptions(session)) : {}),
+      ...(session.runPermissionProfile ? codexRunPermissionsConfig(session.cwd, session.readOnlyDeniedPaths ?? [], runProfileOptions(session)) : {}),
     };
   }
 
@@ -1147,7 +1146,7 @@ export class CodexRuntime implements AgentRuntime {
   /**
    * Starts or resumes a thread through `open`, with this session's thread
    * config, and has `bind` check the answer and bind the thread id. Every
-   * thread disables the MCP servers of the user's effective config
+   * thread disables unselected MCP servers of the user's effective config
    * (config/read for the cwd) by name, keeping only the host's; spec §2
    * meant `-c mcp_servers={}` to do this, but codex 0.165 merges that empty
    * table instead. For an ordinary session this is best effort: a server
@@ -1204,7 +1203,7 @@ export class CodexRuntime implements AgentRuntime {
         throw refused(retried, `Codex would not turn off ${retried.join(', ')}: ${error instanceof Error ? error.message : String(error)}`);
       }
       bind(opened);
-      const statuses = await this.threadMcpServers(session.threadId, client);
+      const statuses = await threadMcpServers(client, session.threadId);
       const check = codexRestrictedMcpCheck(statuses);
       if (check.ok) {
         assertToolCatalog(this.host, {
@@ -1228,7 +1227,9 @@ export class CodexRuntime implements AgentRuntime {
    * definite JSON-RPC configuration error, never a timeout) opens the thread
    * without it. An Agent Run's open fails instead, and so does one whose
    * thread still lists a server of the user's open (codexRestrictedMcpCheck):
-   * no Michi gate sees that server's calls.
+   * no Michi gate sees that server's calls. A read-only workflow branch
+   * (CodexSession.hostMcpOnly) keeps no server of the user's and is held
+   * to the same check.
    */
   private async openIsolatedThread<T>(
     session: CodexSession,
@@ -1248,12 +1249,20 @@ export class CodexRuntime implements AgentRuntime {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+    // A workspace without a selection keeps every configured server; a host without the option keeps none.
+    // A read-only workflow branch keeps none: no Michi gate sees those servers' calls.
+    const hostOnly = session.hostMcpOnly;
+    const selection = !hostOnly && session.workspaceId && ownerMode(session.owner) === 'interactive'
+      && !session.isMaintenance && !session.metaAgentToolProfile && this.workspaceMcpServers
+      ? this.workspaceMcpServers(session.workspaceId) : [];
+    const allowed = new Set(selection ?? disable);
+    const threadConfig = codexDisableMcpServers(base, disable.filter(name => !allowed.has(name)));
     let opened: T;
     try {
-      opened = await open(codexDisableMcpServers(base, disable));
+      opened = await open(threadConfig);
     } catch (error) {
-      if (session.agentRun || !(error instanceof CodexRpcError) || !/configuration|mcp_servers/i.test(error.rpcMessage)
-        || codexDisableMcpServers(base, disable) === base) throw error;
+      if (session.agentRun || hostOnly || !(error instanceof CodexRpcError) || !/configuration|mcp_servers/i.test(error.rpcMessage)
+        || threadConfig === base) throw error;
       warn('codex refused the thread config that disables the user\'s MCP servers; opening the thread with them', {
         servers: disable, error: error.rpcMessage,
       });
@@ -1262,14 +1271,17 @@ export class CodexRuntime implements AgentRuntime {
     }
     bind(opened);
     session.userMcpServers = disable;
-    if (session.agentRun) {
-      const check = codexRestrictedMcpCheck(await this.threadMcpServers(session.threadId, client));
-      if (!check.ok) throw new Error(`Codex cannot run this Agent Run: ${check.reason}`);
+    session.selectedMcpServers = allowed;
+    if (ownerMode(session.owner) === 'interactive') session.openedHostMcpOnly = hostOnly;
+    if (session.agentRun || hostOnly) {
+      const check = codexRestrictedMcpCheck(await threadMcpServers(client, session.threadId));
+      if (!check.ok) throw new Error(`Codex cannot run this ${session.agentRun ? 'Agent Run' : 'read-only workflow step'}: ${check.reason}`);
       return;
     }
     try {
-      const statuses = await this.threadMcpServers(session.threadId, client);
-      const stillOpen = statuses ? codexOpenUserMcpServers(statuses) : [];
+      const statuses = await threadMcpServers(client, session.threadId);
+      if (statuses) session.updateMcpErrors(statuses);
+      const stillOpen = statuses ? codexOpenUserMcpServers(statuses).filter(name => !allowed.has(name)) : [];
       if (stillOpen.length > 0) {
         warn('codex thread still runs MCP servers outside Michi', { threadId: session.threadId, servers: stillOpen });
       }
@@ -1278,24 +1290,6 @@ export class CodexRuntime implements AgentRuntime {
         threadId: session.threadId, error: error instanceof Error ? error.message : String(error),
       });
     }
-  }
-
-  /** The thread's MCP servers as mcpServerStatus/list reports them; null when it answers without a list. */
-  private async threadMcpServers(
-    threadId: string, client: CodexAppServerClient = this.client,
-  ): Promise<Array<{ name?: unknown; runtimeStatus?: unknown; tools?: unknown }> | null> {
-    const statuses: Array<{ name?: unknown; runtimeStatus?: unknown; tools?: unknown }> = [];
-    let cursor: string | null = null;
-    for (let page = 0; page < 20; page += 1) {
-      const result = await client.request('mcpServerStatus/list', {
-        threadId, detail: 'toolsAndAuthOnly', ...(cursor ? { cursor } : {}),
-      }) as { data?: unknown; nextCursor?: unknown } | undefined;
-      if (!Array.isArray(result?.data)) return null;
-      statuses.push(...result.data as Array<{ name?: unknown; runtimeStatus?: unknown; tools?: unknown }>);
-      cursor = typeof result?.nextCursor === 'string' && result.nextCursor ? result.nextCursor : null;
-      if (!cursor) return statuses;
-    }
-    return null;
   }
 
   private async releaseIdleSessions(): Promise<void> {
@@ -1321,6 +1315,30 @@ export class CodexRuntime implements AgentRuntime {
       }
     }
     await Promise.all(releases);
+  }
+
+  /**
+   * Restarts the main app-server once the Codex CLI it was started from has
+   * been replaced (an update), at a sweep when nothing on it is working: no
+   * turn, background child, session being opened or request in flight. Unlike
+   * Kiro's processes it never exits while idle, so it would otherwise run an
+   * old install for as long as the host does, and once that install is
+   * deleted, opening a sandboxed thread fails (codex 0.174: "failed to load
+   * AGENTS.md instructions ... No such file or directory"). Each session on it
+   * resumes its native thread on the new app-server at its next use, as after
+   * a daemon exit.
+   */
+  private async restartReplacedClient(): Promise<void> {
+    if (this.recovery || !this.client.binaryReplaced()) return;
+    const onMain = [...this.sessions.values()].filter((session) => !this.ephemeralServers.has(session.id));
+    if (this.pendingSessions.size || this.client.hasPendingRequests()
+      || onMain.some((session) => session.isBusy() || session.hasBackgroundWork())) return;
+    // As the client's exit handler records after any exit: the next recovery starts a new app-server.
+    const work = this.stopMainClient('Codex was updated; its connection restarts and native threads are retained.')
+      .then(() => { this.daemonDisconnected = true; });
+    this.recovery = work;
+    void work.finally(() => { if (this.recovery === work) this.recovery = null; }).catch(() => {});
+    await work;
   }
 
   // ---- releaseSession ------------------------------------------------------
@@ -1357,6 +1375,22 @@ export class CodexRuntime implements AgentRuntime {
     try { await releasing; } finally { this.releasingSessions.delete(sessionId); }
   }
 
+  /**
+   * Stops the main app-server: each session on it is marked crashed with
+   * `reason`, so its next use resumes its native thread on a new app-server.
+   * Ephemeral sessions run on app-servers of their own, which keep running.
+   */
+  private async stopMainClient(reason: string): Promise<void> {
+    for (const peer of this.sessions.values()) {
+      if (!this.ephemeralServers.has(peer.id)) peer.markCrashed(reason);
+    }
+    this.skillsDaemonStopped();
+    await this.client.shutdown();
+    // shutdown only succeeds after exit is confirmed. Every old native turn
+    // is now stopped, even though each peer still needs its own thread resume.
+    for (const peer of this.sessions.values()) peer.requiresRestart = false;
+  }
+
   // ---- ephemeral sessions ---------------------------------------------------
 
   /**
@@ -1380,9 +1414,9 @@ export class CodexRuntime implements AgentRuntime {
       extraArgs: CODEX_EPHEMERAL_APP_SERVER_ARGS,
     });
     this.wireServerRequests(client);
-    client.onExit(() => {
+    client.onExit(error => {
       if (this.ephemeralServers.get(publicId)?.client !== client) return;
-      this.sessions.get(publicId)?.markCrashed('This Codex session\'s app-server exited; it keeps no native record and is not restored.');
+      this.sessions.get(publicId)?.markCrashed(`${error.message}. This Codex session keeps no native record and is not restored.`);
     });
     this.ephemeralServers.set(publicId, { client, home });
     try {
@@ -1478,14 +1512,11 @@ export class CodexRuntime implements AgentRuntime {
     const cwd = path.join(this.host.config.dataDir(), 'structured-cwd');
     fs.mkdirSync(cwd, { recursive: true });
     const model = opts.model?.trim() || await this.resolveTitleModel() || this.host.config.defaultModel(this.id, opts.ownerUserId) || null;
-    let disable: string[] = [];
-    try {
-      disable = codexConfiguredMcpServers(await this.client.request('config/read', { cwd }));
-    } catch (error) {
-      this.host.observability.log('warn', 'chat', 'codex config/read failed; a structured answer keeps the user\'s MCP servers configured', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+    const read = await this.client.request('config/read', { cwd }) as { config?: Record<string, unknown> } | null;
+    if (!read?.config || typeof read.config !== 'object' || Array.isArray(read.config)) {
+      throw new Error('Codex did not return the effective config for the structured answer');
     }
+    const disable = codexConfiguredMcpServers(read);
     const effort = opts.reasoning && (CODEX_CAPABILITIES.supportedReasoningLevels as readonly string[] | undefined)?.includes(opts.reasoning)
       ? opts.reasoning : 'low';
     return completeCodexStructured({

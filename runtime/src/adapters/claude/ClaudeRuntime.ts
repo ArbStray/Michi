@@ -104,7 +104,9 @@ const CLAUDE_HOST_PORTS = [
 export class ClaudeRuntime implements AgentRuntime {
   public readonly id: RuntimeId = 'claude';
   public readonly label = 'Claude';
-  public readonly capabilities = CLAUDE_CAPABILITIES;
+  public get capabilities(): AgentCapabilities {
+    return this.options.cli().bare ? { ...CLAUDE_CAPABILITIES, workflowLane: false } : CLAUDE_CAPABILITIES;
+  }
   public readonly descriptor: RuntimeDescriptor = CLAUDE_RUNTIME_DESCRIPTOR;
 
   private readonly manager: ClaudeSessionManager;
@@ -271,10 +273,10 @@ export class ClaudeRuntime implements AgentRuntime {
       throw new NativeResumeUnavailableError('Claude parent history is not available to this child');
     }
     if (opts.anchorMessageId) {
-      const nativeMessageId = this.host.bindings.forkAnchors.readClaudeForkAnchor({
+      const nativeMessageId = this.host.bindings.forkAnchors.readForkAnchor({
         nodeId: opts.parentChatId, nativeSessionId: opts.sourceNativeSessionId,
         messageId: opts.anchorMessageId, workspaceId: opts.workspaceId, ownerUserId: opts.ownerUserId,
-      });
+      }, this.id);
       if (!nativeMessageId) {
         throw new NativeResumeUnavailableError('No native Claude anchor for the selected historical message');
       }

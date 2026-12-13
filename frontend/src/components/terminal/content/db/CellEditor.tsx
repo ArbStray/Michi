@@ -48,27 +48,54 @@ export function CellEditor(props: CellEditorProps) {
   }
 }
 
+function useCellInputHandlers(unchanged: boolean, readValue: () => CellValue | undefined,
+  onSave: CellEditorProps['onSave'], onCancel: CellEditorProps['onCancel']) {
+  const done = useRef(false);
+  const cancel = () => {
+    if (done.current) return;
+    done.current = true;
+    onCancel();
+  };
+  const save = (): boolean => {
+    if (done.current) return true;
+    if (unchanged) {
+      cancel();
+      return true;
+    }
+    const value = readValue();
+    if (value === undefined) return false;
+    done.current = true;
+    onSave(value);
+    return true;
+  };
+  return {
+    onBlur() {
+      if (!save()) cancel();
+    },
+    onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+      own(event);
+      if (isImeComposing(event)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancel();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        save();
+      }
+    },
+  };
+}
+
 function TextEditor({ db, column, value, onSave, onCancel }: CellEditorProps) {
   const start = typeof value === 'string' ? value : value == null ? '' : String(value);
   const [text, setText] = useState(start);
   const [bad, setBad] = useState<string | null>(null);
-  const done = useRef(false);
-  const finish = (save: boolean): boolean => {
-    if (done.current) return true;
-    if (!save || text === start) {
-      done.current = true;
-      onCancel();
-      return true;
-    }
+  const handlers = useCellInputHandlers(text === start, () => {
     const r = convertValue(text, column.type, column.options);
-    if (!r.ok) {
-      setBad(column.type === 'url' ? "That isn't a link" : column.type === 'image' ? 'Only https image links' : "That doesn't fit here");
-      return false;
-    }
-    done.current = true;
-    onSave(r.value);
-    return true;
-  };
+    if (r.ok) return r.value;
+    setBad(column.type === 'url' ? "That isn't a link" : column.type === 'image' ? 'Only https image links' : "That doesn't fit here");
+    return undefined;
+  }, onSave, onCancel);
   return (
     <span className="michi-db-editor">
       <input
@@ -78,24 +105,7 @@ function TextEditor({ db, column, value, onSave, onCancel }: CellEditorProps) {
         aria-invalid={bad ? true : undefined}
         value={text}
         onChange={(event) => { setText(event.currentTarget.value); setBad(null); }}
-        onBlur={() => {
-          // Leaving with a value that does not fit gives it up instead of saving nothing.
-          if (!finish(true)) {
-            done.current = true;
-            onCancel();
-          }
-        }}
-        onKeyDown={(event) => {
-          own(event);
-          if (isImeComposing(event)) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            finish(false);
-          } else if (event.key === 'Enter') {
-            event.preventDefault();
-            finish(true);
-          }
-        }}
+        {...handlers}
       />
       {bad && <span className="michi-db-editor__error" role="alert">{bad}</span>}
     </span>
@@ -108,23 +118,12 @@ function NumberEditor({ db, column, value, onSave, onCancel }: CellEditorProps) 
   const start = typeof value === 'number' ? String(pct ? Math.round(value * 1000) / 10 : value) : '';
   const [text, setText] = useState(start);
   const [bad, setBad] = useState(false);
-  const done = useRef(false);
-  const finish = (save: boolean): boolean => {
-    if (done.current) return true;
-    if (!save || text.trim() === start) {
-      done.current = true;
-      onCancel();
-      return true;
-    }
+  const handlers = useCellInputHandlers(text.trim() === start, () => {
     const r = parseNumberText(text, pct);
-    if (!r.ok) {
-      setBad(true);
-      return false;
-    }
-    done.current = true;
-    onSave(r.value);
-    return true;
-  };
+    if (r.ok) return r.value;
+    setBad(true);
+    return undefined;
+  }, onSave, onCancel);
   return (
     <span className="michi-db-editor">
       <input
@@ -135,23 +134,7 @@ function NumberEditor({ db, column, value, onSave, onCancel }: CellEditorProps) 
         aria-invalid={bad || undefined}
         value={text}
         onChange={(event) => { setText(event.currentTarget.value); setBad(false); }}
-        onBlur={() => {
-          if (!finish(true)) {
-            done.current = true;
-            onCancel();
-          }
-        }}
-        onKeyDown={(event) => {
-          own(event);
-          if (isImeComposing(event)) return;
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            finish(false);
-          } else if (event.key === 'Enter') {
-            event.preventDefault();
-            finish(true);
-          }
-        }}
+        {...handlers}
       />
       {pct && <span className="michi-db-editor__suffix" aria-hidden="true">%</span>}
       {bad && <span className="michi-db-editor__error" role="alert">{pct ? 'Type a percent, like 40' : 'Type a number'}</span>}

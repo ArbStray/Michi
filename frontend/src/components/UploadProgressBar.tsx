@@ -1,3 +1,4 @@
+import { usePreBlockArrival } from './terminal/preBlockArrival';
 import type { UploadPhase } from '../services/api';
 
 export interface UploadProgressViewState {
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function UploadProgressBar({ progress, compact = false }: Props) {
+  const arrival = usePreBlockArrival();
   if (!progress) return null;
   const isCopying = progress.phase === 'copying' && progress.percent == null;
   const percent = isCopying
@@ -31,7 +33,7 @@ export default function UploadProgressBar({ progress, compact = false }: Props) 
     : '';
 
   return (
-    <div className={`t-upload-progress${compact ? ' is-compact' : ''}`}>
+    <div ref={arrival} className={`t-upload-progress${compact ? ' is-compact' : ''}`}>
       <div className="t-upload-progress__head">
         <span className="t-upload-progress__label">
           {phase}{countLabel}

@@ -67,7 +67,7 @@ function resolveEventTime(entry: BranchOverviewEntry, node: ChatNodeState, now: 
   return now;
 }
 
-export function MapTimeline({ nodes, now, onOpenPane, onFocus, parentOf }: MapTimelineProps) {
+export function MapTimeline({ nodes, now, onFocus, parentOf }: MapTimelineProps) {
   // Collect all event times across all lanes (with legacy fallback resolution)
   const allTimes: number[] = [];
   const laneData = nodes.map((n) => {
@@ -162,7 +162,7 @@ interface LaneRowProps {
   onFocus: (nodeId: string) => void;
 }
 
-function LaneRow({ node, events, streaming, isRoot, scale, now, onFocus }: LaneRowProps) {
+function LaneRow({ node, events, streaming, isRoot, scale, onFocus }: LaneRowProps) {
   // Measure the available track width via ref
   const trackRef = React.useRef<HTMLDivElement>(null);
   const [trackWidth, setTrackWidth] = React.useState(600); // sensible default
@@ -211,22 +211,20 @@ function LaneRow({ node, events, streaming, isRoot, scale, now, onFocus }: LaneR
         boxShadow: '0 2px 6px color-mix(in srgb, var(--term-fg) 4%, transparent), 0 14px 34px -22px color-mix(in srgb, var(--term-fg) 20%, transparent)',
       }}
     >
-      {/* Left rail: branch title + status chip. */}
+      {/* Left rail: branch title, and LIVE while it streams. */}
       <div style={{ flex: `0 0 ${RAIL_W}px`, minWidth: 0 }}>
         <div style={{
           fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-lg)', fontWeight: 700, lineHeight: 1.35,
           color: isRoot ? 'var(--term-accent-text)' : 'var(--term-fg)',
         }}>{node.title ?? ''}</div>
-        {(streaming || isRoot) && (
+        {streaming && (
           <span style={{
             display: 'inline-block', marginTop: 7,
             fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)', padding: '2px 8px',
-            color: streaming ? 'var(--term-run)' : 'var(--term-accent-text)',
-            background: streaming ? 'var(--term-run-f)' : 'var(--term-accent-f)',
+            color: 'var(--term-run)',
+            background: 'var(--term-run-f)',
           }}>
-            {streaming
-              ? <><span className="map-card__live-dot">●</span> LIVE</>
-              : 'MAIN'}
+            <span className="map-card__live-dot">●</span> LIVE
           </span>
         )}
       </div>

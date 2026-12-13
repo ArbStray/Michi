@@ -7,6 +7,7 @@ import { log } from "./logger";
 import * as sessionRegistry from "../agents/sessionRegistry";
 import { normalizeWorkspaceCwd } from "../agents/tools/pathSandbox";
 import { getRuntime } from "../agents/registry";
+import { matchesSessionMcpPolicy } from 'michi-runtime/internal/core/sessionAcquisition';
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
 import { getAgentConfig, isNativeResumeEnabled } from "./agentConfig";
 import {
@@ -23,7 +24,7 @@ import { rebuildInheritance } from './sessionRestore';
 import { chatHub } from '../agents/chatHub';
 import { ParentSessionBusyError } from '../agents/requestedTurnStart';
 import { AssistantBindingError, resolveAssistantBindingForSession, type AssistantSessionBinding } from '../assistant/binding';
-import { currentAssistantNodeId } from '../assistant/store';
+import { currentAssistantNodeId, maintenanceCwd } from '../assistant/store';
 import { LOCAL_AGENT_OWNER_ID } from './agentOwner';
 import { michiPause } from './michiPause';
 import { getCompanionSettings } from './companion/settings';
@@ -298,7 +299,6 @@ export class ChatManager {
         cwd?: string,
         mergeContexts?: string[],
         model?: string,
-        extraContexts?: ExtraContext[],
         enableFollowUps: boolean = true,
         contextManifest?: ExtraContext[],
     ): Promise<string> {
@@ -309,7 +309,6 @@ export class ChatManager {
             cwd: normalizeWorkspaceCwd(cwd ?? this.defaultCwd),
             parentChatId,
             mergeContexts,
-            extraContexts,
             contextManifest,
             enableFollowUps,
             model,
@@ -348,6 +347,8 @@ export class ChatManager {
         ownerUserId: string;
         workspaceId: string;
         nodeId: string;
+        /** A read-only workflow step acquires the thread before its turn guard exists. */
+        hostMcpOnly?: boolean;
         /** Server-owned scheduled maintenance profile; never inferred from user requests. */
         maintenance?: boolean;
         /** The maintenance run the session is opened for (its planId): an automatic memory run that rebuilds the user's profile gets that run's instructions. */
@@ -722,7 +723,7 @@ export class ChatManager {
         }
     }
 
-    private async restoreParentSession(input: { ownerUserId: string; workspaceId: string; nodeId: string; maintenance?: boolean; maintenancePlanId?: string | null }): Promise<AgentSession | null> {
+    private async restoreParentSession(input: { ownerUserId: string; workspaceId: string; nodeId: string; hostMcpOnly?: boolean; maintenance?: boolean; maintenancePlanId?: string | null }): Promise<AgentSession | null> {
         // No native resume and no replay for a check-in node, ever.
         refuseCheckinNode(input.nodeId);
         const owner = chatOwner(input.nodeId);
@@ -749,8 +750,6 @@ export class ChatManager {
         }
         const workspace = getWorkspace(input.workspaceId, input.ownerUserId);
         if (!workspace) return null;
-        // A work conversation with its own worktree opens there (D18, Q26), on a resume too.
-        const cwd = workConversationCwd(input.nodeId) ?? workspaceSessionCwd(workspace, input.ownerUserId, this.defaultCwd);
         const configured = getAgentConfig(process.env.MICHI_CLOUD === "1" ? input.ownerUserId : undefined);
         const primaryAgent = input.maintenance ? null : await this.resolvePrimaryAgentBinding({
             ownerUserId: input.ownerUserId,
@@ -775,7 +774,8 @@ export class ChatManager {
         const runtimeConfig = { runtimeId, providerId: provider, modelId: model, reasoning };
         const maintenanceHash = !input.maintenance ? null
             : memoryExtraction ? memoryExtractionProfileHash(runtimeConfig, memoryRunKind) : maintenanceProfileHash(runtimeConfig);
-        const bootstrap = !input.maintenance ? primaryAgentSessionOptions(primaryAgent)
+        const bootstrap = !input.maintenance
+            ? { ...primaryAgentSessionOptions(primaryAgent), ...(input.hostMcpOnly ? { hostMcpOnly: true } : {}) }
             : memoryExtraction
                 ? {
                     bootstrapInstructions: memoryRunKind === 'profile' ? memoryProfileBootstrapInstructions()
@@ -800,6 +800,7 @@ export class ChatManager {
             nativeResumeSettings: runtime.capabilities.nativeResumeSettings,
             liveSessionMatches: !!live && live.runtimeId === runtimeId
                 && (live.nativeSessionId ?? live.id) === nativeId
+                && matchesSessionMcpPolicy(live, input.hostMcpOnly)
                 && (live.runtimeProfileHash ?? null) === (maintenanceHash ?? primaryAgent?.profileHash ?? null)
                 && (!existingSignature || (existingSignature.reasoning === reasoning && existingSignature.modelId === model)),
         });
@@ -811,6 +812,13 @@ export class ChatManager {
         // before its begin commits, or a queued self-turn that captured this
         // session, would lose it to the reload too.
         if (!chatHub.isFree(input.nodeId)) throw new ParentSessionBusyError();
+        // Background maintenance holds only Michi's tools: on the desktop it opens in Michi's private
+        // folder, so a workspace whose folder is gone keeps its upkeep (its artifact writes still go to
+        // the workspace's folder, artifactWriteCwd). A work conversation with its own worktree opens
+        // there (D18, Q26), on a resume too. Any other chat needs its workspace's folder:
+        // workspaceSessionCwd refuses one that is gone before the live session is let go.
+        const cwd = input.maintenance && process.env.MICHI_CLOUD !== "1" ? maintenanceCwd()
+            : workConversationCwd(input.nodeId) ?? workspaceSessionCwd(workspace, input.ownerUserId, this.defaultCwd);
         if (live) {
             await getRuntime(live.runtimeId)?.releaseSession(live.id);
             sessionRegistry.dropSession(live.id);

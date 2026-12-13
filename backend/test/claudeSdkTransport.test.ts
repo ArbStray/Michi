@@ -266,7 +266,7 @@ test('synchronous SDK startup failure retires the process before Session owns it
 
 /** The options ClaudeSession hands the transport for the ⌘J assistant (ClaudeSession.doSpawn). */
 function assistantTransportOptions(): Partial<ClaudeSdkTransportOptions> {
-  const { claudeSpawnPolicy, assistantToolProfile } = require('../src/assistant/policy') as typeof import('../src/assistant/policy');
+  const { claudeSpawnPolicy } = require('../src/assistant/policy') as typeof import('../src/assistant/policy');
   const policy = claudeSpawnPolicy({ ownerMode: 'interactive', permissionMode: 'yolo', toolProfile: restrictedChatProfile() });
   return {
     tools: [...policy.tools!], disallowedTools: [...policy.disallowedTools!], restricted: true,
@@ -333,4 +333,24 @@ test("the real SDK turns the assistant's options into the CLI flags that lock it
   assert.equal(flag('--bare'), undefined);
   const mcp = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]);
   assert.deepEqual(Object.keys(mcp.mcpServers), ['__michi_internal__']);
+});
+
+test('Code Mode goes in the flag settings env block, the one place the CLI reads it, and the child keeps no copy', async t => {
+  const h = harness(t);
+  await h.create({ codeMode: true, spawnEnv: { ...process.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '0' } });
+  assert.deepEqual(h.options.settings.env, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' });
+  assert.equal(h.options.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE, undefined, 'the environment cannot outvote the setting');
+});
+
+test('Code Mode off is sent too, so a settings file cannot turn it on unseen', async t => {
+  const h = harness(t);
+  await h.create({ codeMode: false });
+  assert.deepEqual(h.options.settings.env, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '0' });
+});
+
+test('a session Michi decides no Code Mode for sends none', async t => {
+  const h = harness(t);
+  await h.create({ spawnEnv: { ...process.env, CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } });
+  assert.equal(h.options.settings.env, undefined);
+  assert.equal(h.options.env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE, '1', 'the CLI decides from what it was given');
 });

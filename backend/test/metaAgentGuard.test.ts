@@ -10,7 +10,7 @@ import {
   MAINTENANCE_HISTORY_TOOL_NAMES, MAINTENANCE_TOOL_NAMES, META_AGENT_MAINTENANCE_TOOL_NAMES,
   isMaintenanceProfile, maintenanceToolProfile,
 } from '../src/agents/maintenancePolicy';
-import { LAYOUT_RULES_TOOL, META_AGENT_CHAT_TOOL_NAMES, START_CONVERSATION_TOOL, assistantToolProfile, isAssistantProfile } from '../src/assistant/policy';
+import { LAYOUT_RULES_TOOL, META_AGENT_CHAT_TOOL_NAMES, START_CONVERSATION_TOOL, isAssistantProfile } from '../src/assistant/policy';
 import { PAGE_TOOL_NAMES } from '../src/agents/pageToolNames';
 
 describe('checkMetaAgentToolCatalog', () => {

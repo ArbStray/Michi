@@ -1,10 +1,9 @@
-import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageChangeDto, PageDatabase, TaskActivity } from 'michi-shared';
 import { taskDatabaseColumns, taskDatabaseViews } from 'michi-shared';
 import { toast } from 'sonner';
-import { changePageChange, revertPageBatch } from '../../../services/api/pages';
+import { changePageChange } from '../../../services/api/pages';
 import { fetchThreadStates } from '../../../services/api/spacesHome';
 import { fetchTaskActivity, fetchTaskOrigin } from '../../../services/api/taskDatabase';
 import { notifyPageChanged } from '../../../state/pages/pageEvents';
@@ -13,7 +12,7 @@ import NativeDatabase from './NativeDatabase';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('../../../services/api/pages', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../services/api/pages')>()), revertPageBatch: vi.fn(), changePageChange: vi.fn(),
+  ...(await importOriginal<typeof import('../../../services/api/pages')>()), changePageChange: vi.fn(),
 }));
 vi.mock('../../../services/api/spacesHome', () => ({ fetchThreadStates: vi.fn(), fetchHomeConversations: vi.fn() }));
 vi.mock('../../../services/api/taskDatabase', () => ({ fetchTaskActivity: vi.fn(), fetchTaskOrigin: vi.fn() }));
@@ -56,7 +55,6 @@ beforeEach(() => {
   localStorage.clear();
   vi.mocked(toast).mockReset();
   vi.mocked(toast.error).mockReset();
-  vi.mocked(revertPageBatch).mockReset();
   vi.mocked(changePageChange).mockReset().mockResolvedValue(suggestion);
   vi.mocked(notifyPageChanged).mockReset();
   vi.mocked(fetchThreadStates).mockReset().mockResolvedValue([]);
@@ -68,8 +66,7 @@ beforeEach(() => {
 
 // The agent's background maintenance is "<name> · Pages upkeep" (DESIGN-v2 §1.5); before a snapshot names it, Michi.
 describe('a task board with the agent’s Pages upkeep', () => {
-  it('notes the latest update above the board, marks its tasks, and undoes it', async () => {
-    vi.mocked(revertPageBatch).mockResolvedValue({ reverted: ['c1', 'c2'], conflicts: [] });
+  it('notes the latest update above the board, marks its tasks without offering Undo', async () => {
     show();
     const note = (await screen.findAllByText('Michi · Pages upkeep added 1 task, updated 1 and suggested 1 change'))[0];
     const line = note.closest('.michi-task-upkeep') as HTMLElement;
@@ -77,20 +74,7 @@ describe('a task board with the agent’s Pages upkeep', () => {
     expect(cardOf('Write the release notes').querySelector('[data-mark="new"]')).not.toBeNull();
     expect(cardOf('Ship the release').querySelector('[data-mark="updated"]')).not.toBeNull();
     expect(cardOf('Review the docs').querySelector('[data-mark="suggestion"]')).not.toBeNull();
-    fireEvent.click(within(line).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith('Undid the Pages upkeep update'));
-    expect(revertPageBatch).toHaveBeenCalledWith('batch-upkeep', { backendConnectionId: 'local', workspaceId: 'ws-1' });
-    expect(refresh).toHaveBeenCalled();
-    expect(notifyPageChanged).toHaveBeenCalledWith({ backendConnectionId: 'local', workspaceId: 'ws-1', databaseId: 'db-tasks' });
-    await waitFor(() => expect(fetchTaskActivity).toHaveBeenCalledTimes(2));
-  });
-
-  it('says so when part of the update changed again before Undo', async () => {
-    vi.mocked(revertPageBatch).mockResolvedValue({ reverted: ['c1'], conflicts: [{ changeId: 'c2', message: 'changed' }] });
-    show();
-    const line = (await screen.findAllByText(/^Michi · Pages upkeep added/))[0].closest('.michi-task-upkeep') as HTMLElement;
-    fireEvent.click(within(line).getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Not all of it was undone: some of it changed again since.'));
+    expect(within(line).queryByRole('button', { name: 'Undo' })).toBeNull();
   });
 
   it("accepts a suggestion from the task's details, and an opened task loses its mark", async () => {

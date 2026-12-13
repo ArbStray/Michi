@@ -1,4 +1,3 @@
-import React from 'react';
 import type { CompanionSourceStatus } from 'michi-shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   fetchAgentStatus: vi.fn(),
   parseWatch: vi.fn(),
   watchTeams: vi.fn(),
+  watchReads: vi.fn(),
 }));
 const catalog = vi.hoisted(() => ({
   value: {
@@ -44,6 +44,7 @@ vi.mock('../../../services/api/companion', async (importOriginal) => ({
   updateCompanionGoal: mocks.updateGoal,
   parseCompanionWatch: mocks.parseWatch,
   fetchCompanionWatchTeams: mocks.watchTeams,
+  fetchCompanionWatchReads: mocks.watchReads,
 }));
 vi.mock('../../../services/api/memories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/memories')>()),
@@ -113,6 +114,7 @@ beforeEach(() => {
   mocks.fetchMetaAgent.mockResolvedValue(META_INFO);
   mocks.fetchOverview.mockResolvedValue(OVERVIEW);
   mocks.watchTeams.mockResolvedValue([]);
+  mocks.watchReads.mockResolvedValue([]);
   mocks.fetchAgentStatus.mockResolvedValue({
     runtime: 'claude', model: 'claude-opus-5.5', reasoning: 'xhigh', availableRuntimes: [{ id: 'claude', label: 'Claude', available: true }],
   });
@@ -231,7 +233,7 @@ describe('Settings › <name>', () => {
     expect(row('Conversations').textContent).toContain('Claude · Opus 5.5');
     fireEvent.click(within(row('Conversations')).getByRole('button', { name: 'Conversations' }));
     expect(open).toHaveBeenLastCalledWith('runtime');
-    const work = within(section('Model')).getByRole('combobox', { name: 'Background work' }) as HTMLSelectElement;
+    const work = within(section('Model')).getByRole('combobox', { name: 'Check-ins and Pages upkeep' }) as HTMLSelectElement;
     expect(work.value).toBe('same');
     expect(Array.from(work.options).map((option) => option.textContent)).toEqual(['Same as conversations', 'Custom']);
     // Runtime, Model and Reasoning rows only under Custom.
@@ -297,7 +299,8 @@ describe('Settings › <name>', () => {
         </SettingsBackContext.Provider>
       </SettingsLayoutContext.Provider>,
     );
-    fireEvent.click(within(row('Working notes')).getByRole('button', { name: 'Open working notes' }));
+    fireEvent.click(within(row('Working notes')).getByRole('button', { name: 'Open working notes' }), { detail: 1 });
+    expect(document.querySelector('.notes-level[data-entrance]')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: 'Working notes' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Watching' })).toBeNull();
@@ -367,10 +370,57 @@ describe('Settings › <name>', () => {
     render(<CompanionSettings />);
     await flush();
     expect(screen.getByText('Michi’s check-ins aren’t available on this backend.')).toBeTruthy();
-    expect(within(section('Model')).getByRole('combobox', { name: 'Background work' })).toBeTruthy();
+    expect(within(section('Model')).getByRole('combobox', { name: 'Check-ins and Pages upkeep' })).toBeTruthy();
     expect(within(section('Pages')).getByRole('switch', { name: 'Keep workspace overviews up to date' })).toBeTruthy();
     // Home's recommendations, moved here from Appearance, are what Pages upkeep writes.
     fireEvent.click(within(section('Pages')).getByRole('switch', { name: 'Pages recommendations on Home' }));
     expect(prefsMock.setPref).toHaveBeenCalledWith('homeRecommendations', !DEFAULT_PREFS.homeRecommendations);
   });
+});
+
+it('keeps Model and Pages mounted as the snapshot fills the reserved sections', async () => {
+  resetCompanionStoreForTests();
+  render(<CompanionSettings />);
+  const model = section('Model');
+  const pages = section('Pages');
+  expect(within(section('Watching')).getByRole('status', { name: 'Loading' })).toBeTruthy();
+  expect(within(section('Instructions')).getByRole('status', { name: 'Loading' })).toBeTruthy();
+  await act(async () => adoptCompanionSnapshot(base));
+  expect(section('Model')).toBe(model);
+  expect(section('Pages')).toBe(pages);
+  expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
+});
+
+it('holds each saving switch immediately and dims only after a slow save', async () => {
+  let finish!: (value: typeof base) => void;
+  mocks.patch.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<CompanionSettings />);
+  await flush();
+  vi.useFakeTimers();
+  try {
+    const power = screen.getByRole('switch', { name: 'Robin' });
+    power.focus();
+    fireEvent.click(power);
+    fireEvent.click(power);
+    expect(mocks.patch).toHaveBeenCalledTimes(1);
+    expect(power.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Michi conversations' }).hasAttribute('aria-disabled')).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(199));
+    expect(power.parentElement?.hasAttribute('data-slow')).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(power.parentElement?.hasAttribute('data-slow')).toBe(true);
+    await act(async () => finish(named({ settings: { ...base.settings, paused: true } })));
+    expect(power.getAttribute('aria-checked')).toBe('false');
+    expect(document.activeElement).toBe(power);
+  } finally { vi.useRealTimers(); }
+});
+
+it('shows the cached Conversations runtime on reopening while its status refreshes', async () => {
+  resetCompanionStoreForTests({ snapshot: named({ conversation: null }) });
+  const first = render(<CompanionSettings />);
+  await waitFor(() => expect(row('Conversations').textContent).toContain('Claude · default model'));
+  first.unmount();
+  mocks.fetchAgentStatus.mockImplementation(() => new Promise(() => {}));
+  render(<CompanionSettings />);
+  expect(row('Conversations').textContent).toContain('Claude · default model');
 });

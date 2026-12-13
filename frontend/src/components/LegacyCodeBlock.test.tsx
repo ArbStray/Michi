@@ -33,6 +33,8 @@ describe('LegacyCodeBlock copy', () => {
     const { getByRole } = render(<LegacyCodeBlock text="echo hi" language="bash" deferHighlight />);
     const button = getByRole('button', { name: 'Copy code' });
     await act(async () => { fireEvent.click(button); });
+    expect(getByRole('status').textContent).toBe('Copied');
+    expect(button.querySelectorAll('svg')).toHaveLength(1); // keyboard activation lands in one frame
     expect(writeText).toHaveBeenCalledWith('echo hi');
     expect(button.classList.contains('is-copied')).toBe(true);
     act(() => { vi.advanceTimersByTime(1500); });

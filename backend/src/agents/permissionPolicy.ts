@@ -30,6 +30,7 @@ import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
 import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
 import { delegationInjector, isThreadSpawn } from './delegationInjection';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
+import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
 
 /**
  * The chat node whose modes, grants and reset token apply to an owner;
@@ -193,13 +194,14 @@ const ARTIFACT_READ_TOOLS: ReadonlySet<string> = new Set<string>(ARTIFACT_READ_T
 
 // Tools that decide themselves whether to ask the user, in every mode,
 // through their own single-use card (agents/hostApproval.ts): delete_artifact
-// for every deletion; start_conversation outside a turn the user sent (in
-// the user's own turn it starts without a card, 2026-11-12). A runtime prompt
+// for every deletion; update_workspace_instructions for every change;
+// start_conversation outside a turn the user sent (in the user's own turn it
+// starts without a card, 2026-11-12). A runtime prompt
 // in front would be a second card for the same call, and Trust, YOLO or a
 // grant must not stand in for the card, so the runtime lets them through and
 // the tool decides. Michi's own only (isMichiTool): another server's tool of
 // the same name asks as any tool does.
-const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings']);
+const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings', 'update_workspace_instructions']);
 
 // The plan card is the consent: proposing runs nothing, and the list is read-only.
 const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models', 'propose_workflow', 'run_workflow']
@@ -274,8 +276,10 @@ const laneDecision = (decision: PermissionDecision, what: string, verdict: CallV
  * services/turnGuard.ts (a turn the run registered); its autonomy snapshot
  * stands in for the chat's mode. Null when the turn is no step, or for a
  * write lane's self-gated tools, whose own rules hold.
- * - read-only lane: readOnlyCallDecision, where a network read that only
- *   reads (`gh pr view`, WebFetch) asks under Ask and runs otherwise. Codex
+ * - read-only lane: readOnlyCallDecision refuses a local change and an
+ *   egress; what it would ask (a network read, a credential read, what Michi
+ *   cannot read) asks under Ask and runs under Trust and YOLO, as in the
+ *   chat that started the run (owner 2026-12-10). Codex
  *   asks only to leave its read-only sandbox, and runs what is allowed
  *   outside it: these rules are its only gate;
  * - write lane: under Ask every call but a read asks; under Trust an egress
@@ -298,7 +302,10 @@ export function workflowStepCallDecision(access: 'write' | 'read-only', autonomy
             : verdict.consequence === 'egress' && (autonomy === 'trust' || !!verdict.danger);
         return laneDecision(asks ? 'ask' : 'allow', what, verdict);
     }
-    return laneDecision(readOnlyCallDecision(toolName, verdict, autonomy === 'ask' ? 'ask' : 'allow'), what, verdict);
+    // A read-only role refuses what it can tell writes here or leaves the machine. What it would ask follows the
+    // chat that started it (owner 2026-12-10): in Trust or YOLO its chat would not ask, so neither does the step.
+    const decision = readOnlyCallDecision(toolName, verdict, autonomy === 'ask' ? 'ask' : 'allow');
+    return laneDecision(decision === 'ask' && autonomy !== 'ask' ? 'allow' : decision, what, verdict);
 }
 
 /**
@@ -357,6 +364,8 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
     // Its deny is never forced: an adapter that reads the forced ask first would show a card for it.
     const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
     if (lane) return lane.decision === 'ask' ? { decision: 'ask', reason: lane.reason, verdict: lane.verdict } : null;
+    const scheduled = scheduledSubagentAsk(owner, toolName, detail, nativeRequest, hostTool);
+    if (scheduled) return scheduled;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return null;
     const guard = chatTurnGuard(owner);
     // A check-in's own turn has nobody to ask: backgroundRefusal refuses instead.
@@ -369,6 +378,33 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
     if (verdict.consequence !== 'egress' || !verdict.danger) return null;
     const because = guard.outsideSourced ? WHY_SOURCED : WHY_DRIVEN;
     return { decision: 'ask', reason: `Leaves this machine (${verdict.why ?? toolName}), and ${because}.`, verdict };
+}
+
+/** Michi's tools that start subagents: Agent Runs and branch chats. */
+const SUBAGENT_START_TOOLS: ReadonlySet<string> = new Set(['spawn_agent', 'spawn_branches']);
+
+/**
+ * The runtime's own subagent tools as their permission requests name them
+ * (Claude's Agent/Task; nativeSubagentPolicy.ts refuses them where the
+ * scheduled-job rule refuses).
+ */
+const NATIVE_SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task']);
+
+/**
+ * A start of a subagent from a scheduled job's turn the user's setting asks
+ * for (services/scheduledJobs/agentRuns.ts "ask": a Resume, Continue or
+ * Retry the user sent): no mode, grant, policy cover or YOLO answers it, so
+ * each start asks. Null for every other call, and for a start the rule
+ * refuses, which the tool itself refuses (runToolBridge.ts, spawnChild.ts,
+ * nativeSubagentPolicy.ts).
+ */
+function scheduledSubagentAsk(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail, nativeRequest: boolean,
+    hostTool: boolean): ForcedAsk | null {
+    const subagent = isMichiTool(SUBAGENT_START_TOOLS, toolName, nativeRequest, hostTool) || (!hostTool && NATIVE_SUBAGENT_TOOLS.has(toolName));
+    const nodeId = subagent ? permissionNodeId(owner) : undefined;
+    if (nodeId === undefined || runningTurnAgentRuns(nodeId)?.decision !== 'ask') return null;
+    const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
+    return { decision: 'ask', reason: SCHEDULED_SUBAGENT_ASK_REASON, verdict };
 }
 
 /**

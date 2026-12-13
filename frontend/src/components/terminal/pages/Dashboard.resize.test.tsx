@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePaneDragWidth } from '../paneDragWidth';
@@ -6,6 +5,7 @@ import { usePaneDragWidth } from '../paneDragWidth';
 const mocks = vi.hoisted(() => ({ setPaneWidth: vi.fn() }));
 
 vi.mock('../../../state/chatStore', () => ({
+  useOptionalChatNodeReader: () => undefined,
   useChatProjects: () => ({ activeProject: { id: 'workspace-1', activeTreeId: 'tree-1' }, agentStatus: {} }),
   useChatPanes: () => ({ openPanes: ['n1', 'n2'], focusedPane: 'n1', paneItems: {} }),
   useChatActions: () => ({ closePane: vi.fn(), setPaneWidth: mocks.setPaneWidth }),
@@ -21,7 +21,6 @@ vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { singlePaneC
 vi.mock('../../../services/api', () => ({ getAgentRunDetail: vi.fn(), getWebUploadCwd: vi.fn(), importWorkspaceFileUpload: vi.fn(), respondAgentRunInteraction: vi.fn() }));
 vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => null }));
 vi.mock('../TPane', () => ({ default: ({ nodeId }: { nodeId: string }) => <div data-testid={`pane-${nodeId}`} /> }));
-vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
 import TerminalDashboard from './Dashboard';
 
@@ -61,5 +60,39 @@ describe('Dashboard pane edge drag', () => {
     expect(mocks.setPaneWidth).toHaveBeenCalledTimes(1);
     expect(mocks.setPaneWidth).toHaveBeenCalledWith('n1', 560);
     expect(screen.getByTestId('drag-width').textContent).toBe('none');
+  });
+  it('moves the right pane with the seam of two panes and saves the width it stops at', async () => {
+    // jsdom measures every strip as 0 wide: no split.
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) { return this.classList.contains('terminal-dashboard') ? 1200 : 0; },
+    });
+    try {
+      const { container, rerender } = render(<TerminalDashboard />);
+      rerender(<TerminalDashboard />);
+      const strip = container.querySelector<HTMLElement>('.terminal-dashboard')!;
+      expect(strip.style.gridTemplateColumns).toBe('500px 700px');
+      const pane = strip.querySelector<HTMLElement>(':scope > [data-node-id="n1"]')!;
+      pane.getBoundingClientRect = () => ({ width: 500 } as DOMRect);
+      const handle = pane.querySelector<HTMLElement>(':scope > [title^="Drag to resize"]')!;
+      handle.setPointerCapture = vi.fn();
+
+      handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 600 }));
+      await act(async () => {
+        handle.dispatchEvent(new MouseEvent('pointermove', { clientX: 800 }));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(strip.style.gridTemplateColumns).toBe('700px 500px');
+      // Past the right pane's narrowest, the seam stops.
+      await act(async () => {
+        handle.dispatchEvent(new MouseEvent('pointermove', { clientX: 1300 }));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(strip.style.gridTemplateColumns).toBe('920px 280px');
+      act(() => { handle.dispatchEvent(new MouseEvent('pointerup', { clientX: 1300 })); });
+      expect(mocks.setPaneWidth).toHaveBeenCalledWith('n1', 920);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+    }
   });
 });

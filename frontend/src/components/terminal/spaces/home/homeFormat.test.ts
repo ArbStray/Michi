@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HomeSectionItem, PageBlock, PageChangeDto, SpaceActivityItem } from 'michi-shared';
+import type { PageBlock, PageChangeDto, SpaceActivityItem } from 'michi-shared';
 import { homeChangesShown, homeDateLabel, latestAgentWrite, splitHomeBlocks } from './homeFormat';
 import { useZhCnDefaultLocale } from '../../../../test/zhCnLocale';
 
 const block = (id: string, extra: Partial<PageBlock> = {}) => ({ id, rev: 1, type: 'markdown', text: id, ...extra }) as PageBlock;
 const change = (seq: number, proposalState: PageChangeDto['proposalState'] = null) => ({ id: `c${seq}`, seq, proposalState }) as PageChangeDto;
-const item = (target: HomeSectionItem['target']) => ({ id: 'x', kind: 'conversation', workspaceId: null, workspaceName: '', title: 't', at: null, summary: '', agentClaim: false, target }) as HomeSectionItem;
 
 describe('the Spaces home date', () => {
   afterEach(() => { vi.restoreAllMocks(); });

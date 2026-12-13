@@ -8,6 +8,7 @@ import { useAuthSession } from '../../../services/auth';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
 import { ACCENT_HUES, resolveAccent } from '../tokens';
+import { HistoryCount } from '../pages/settings/HistoryCount';
 import { NOTIFICATION_OPTIONS } from '../pages/settings/NotificationsPane';
 import { useLibrarySkillCount } from '../pages/settings/skillsModel';
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, type SettingsPage } from './settingsPages';
@@ -43,11 +44,11 @@ interface PhoneRowProps {
   /** A second line under the label. */
   sub?: string;
   icon?: IconComponent;
-  value?: string | number;
+  value?: React.ReactNode;
   tone?: Tone;
   /** Appended to the accessible name, e.g. "needs attention". */
   status?: string;
-  onClick: () => void;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
   rowRef: (id: string, button: HTMLButtonElement | null) => void;
   children?: React.ReactNode;
 }
@@ -89,7 +90,7 @@ function PhoneGroup({ title, children }: { title: string; children: React.ReactN
 export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRef }: {
   /** The agent's name: Settings › <name>'s row. */
   name: string;
-  onOpen: (page: SettingsPage) => void;
+  onOpen: (page: SettingsPage, tapped: boolean) => void;
   /** Counts for Trash and Archived; zero shows none. */
   history: { trash: number; archived: number };
   /** Pages upkeep needs attention: Settings › <name>'s row says so. */
@@ -111,14 +112,14 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
     machines: { ...machines, status: machines.tone === 'error' ? 'connection issue' : undefined },
     appearance: { value: appearance },
     notifications: { value: NOTIFICATION_OPTIONS.find((option) => option.value === prefs.notifications)?.label },
-    trash: { value: history.trash || undefined },
-    archived: { value: history.archived || undefined },
+    trash: { value: history.trash ? <HistoryCount value={history.trash} transferredFrom={history.archived} /> : undefined },
+    archived: { value: history.archived ? <HistoryCount value={history.archived} /> : undefined },
   };
   return (
     <nav className="terminal-settings-categories settings-phone" aria-label="Settings sections">
       {user && <div className="settings-phone__group settings-phone__group--account">
         <PhoneRow id="account" label={user.name || user.email} sub={user.name ? user.email : 'Signed in'}
-          onClick={() => onOpen('account')} rowRef={rowRef}>
+          onClick={event => onOpen('account', event.detail > 0 && !event.currentTarget.closest('[data-instant-input]'))} rowRef={rowRef}>
           <span className="settings-phone__avatar" aria-hidden="true">
             {user.image ? <img src={user.image} alt="" /> : (user.name || user.email).slice(0, 1).toUpperCase()}
           </span>
@@ -129,7 +130,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
           && (!SETTINGS_PAGES[item].customAgents || customAgents) && (!SETTINGS_PAGES[item].scriptWorkflows || scriptWorkflows));
         return <PhoneGroup key={group.title} title={group.title}>
           {pages.map((item) => <PhoneRow key={item} id={item} label={settingsPageLabel(item, name)} icon={SETTINGS_PAGES[item].icon}
-            onClick={() => onOpen(item)} rowRef={rowRef} {...values[item]} />)}
+            onClick={event => onOpen(item, event.detail > 0 && !event.currentTarget.closest('[data-instant-input]'))} rowRef={rowRef} {...values[item]} />)}
         </PhoneGroup>;
       })}
       <p className="settings-phone__note">Keyboard shortcuts and pane layout are in Settings on a computer.</p>

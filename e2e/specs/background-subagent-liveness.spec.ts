@@ -117,7 +117,7 @@ test('a background agent reads stopped once the feed stops listing it, and stays
     if (!(await delegation.isVisible())) await message.locator('button[data-toolgroup-header]').first().click();
     const line = delegation.getByTestId('subagent-summary');
     // (The line's hidden hint "Show in background work" is not its status.)
-    const inBackground = /in background(?! work)/;
+    const inBackground = /in background(?! work)/i;
 
     // The first connection's snapshot listed the agent and the client is
     // reconnecting: its last word still says the agent runs.
@@ -132,14 +132,14 @@ test('a background agent reads stopped once the feed stops listing it, and stays
     releaseSecond();
     await expect(badge).toHaveCount(0);
     await expect(line).toContainText(SUBAGENT_UNTRACKED_ERROR.split('\n')[0]);
-    await expect(line).toContainText('stopped');
+    await expect(line).toContainText(/stopped/i);
     await expect(line).not.toHaveText(inBackground);
 
     // That connection ended too and the backend is unreachable now: the
     // agent started before the disconnect, so it stays stopped.
     await expect.poll(connections).toBeGreaterThanOrEqual(3);
     await expect(badge).toHaveCount(0);
-    await expect(line).toContainText('stopped');
+    await expect(line).toContainText(/stopped/i);
     await expect(line).not.toHaveText(inBackground);
     expect(errors).toEqual([]);
   } finally {
@@ -181,11 +181,11 @@ test('an agent the backend records as ended reads stopped with its reason, whate
   const line = delegation.getByTestId('subagent-summary');
 
   await expect(badge).toHaveCount(0);
-  await expect(line).toContainText('stopped');
+  await expect(line).toContainText(/stopped/i);
   await expect(line).toContainText(SUBAGENT_SESSION_ENDED_ERROR.split('\n')[0]);
   // Later connections list it live again without its end: still stopped.
   await expect.poll(() => connections).toBeGreaterThanOrEqual(2);
   await expect(badge).toHaveCount(0);
-  await expect(line).toContainText('stopped');
+  await expect(line).toContainText(/stopped/i);
   expect(errors).toEqual([]);
 });

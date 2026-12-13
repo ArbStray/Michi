@@ -1,6 +1,6 @@
 {
   "name": "michi-crew-runtime",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "displayName": "Michi Crew Runtime",
   "description": "Use Michi with official Kiro Crew sessions, Memory, tools and approvals. Install this directory from your Michi installation. Approval access includes user-owned Crew chats; Michi restricts its adapter to its own App sessions.",
   "author": "Michi contributors",
@@ -8,7 +8,7 @@
   "mcpServers": {
     "michi": {
       "command": "python",
-      "args": ["-I", "-c", "import os,runpy;from pathlib import Path;root=Path(os.environ.get('MICHI_CREW_INSTALL_DIR') or Path.home()/'.michi');runpy.run_path(str(root/'crew-app'/'launch.py'),run_name='__main__')"]
+      "args": ["-I", "-c", "import os,runpy;from pathlib import Path;root=Path(os.environ.get('MICHI_CREW_INSTALL_DIR') or Path.home().joinpath('.michi'));runpy.run_path(str(root.joinpath('crew-app','launch.py')),run_name='__main__')"]
     }
   },
   "permissions": {

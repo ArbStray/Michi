@@ -156,7 +156,7 @@ describe('the Pages routes send a check-in\'s source as the post its run made', 
     assert.ok(change?.before?.kind === 'block' && change.before.exists && change.after?.kind === 'block' && change.after.exists);
     assert.deepEqual(change.before.block.sources, [opensPost('run-edit')]);
     assert.deepEqual(change.after.block.sources, [opensPost('run-edit')]);
-    assert.ok(change.forward.kind === 'block' && change.forward.op === 'upsert' && change.inverse.kind === 'block' && change.inverse.op === 'upsert');
+    assert.ok(change.forward?.kind === 'block' && change.forward.op === 'upsert' && change.inverse?.kind === 'block' && change.inverse.op === 'upsert');
     assert.deepEqual(change.forward.block.sources, [opensPost('run-edit')]);
     assert.deepEqual(change.inverse.block.sources, [opensPost('run-edit')]);
     assert.deepEqual(change.source, { kind: 'user' }, 'the edit itself is the person\'s');
@@ -308,13 +308,13 @@ describe('the Home card routes send the content page and the cards presented', (
 test('no Pages, Home or Home card route names a check-in node, whatever it wrote', async () => {
   const run = checkin('run-all');
   const page = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Plan' });
-  insertBlock(page.id, 'ws', run, 'Moved 3 tasks to Done.');
+  insertBlock(page.id, 'ws', run, 'Moved 3 tasks to Done.', Date.now());
   const made = createAgentDatabase({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Reading list', source: run, now: 11,
     columns: [{ name: 'Title', type: 'text' }] }).database;
   const tasks = openTaskDatabase({ workspaceId: 'ws', ownerUserId: OWNER, now: 12 }).database;
   applyUserDatabaseEdits({ databaseId: tasks.id, ownerUserId: OWNER, revision: tasks.revision, now: 13, ops: [{ op: 'row.add', values: { task: 'Mine' } }] });
   const mine = (await shown<{ rows: Array<{ id: string; rev: number }> }>(`/databases/${tasks.id}`)).rows[0]!;
-  const added = applyAgentDbEdits({ databaseId: tasks.id, workspaceId: 'ws', ownerUserId: OWNER, source: run, now: 14,
+  const added = applyAgentDbEdits({ databaseId: tasks.id, workspaceId: 'ws', ownerUserId: OWNER, source: run, now: Date.now(),
     ops: [{ op: 'row.add', values: { task: 'Review CR-1' } }, { op: 'row.update', id: mine.id, expectRev: mine.rev, values: { task: 'Mine, reworded' } }] });
   assert.equal(added.proposed.length, 1, 'a person\'s task gets a suggestion');
   const trashed = createPage({ workspaceId: 'ws', ownerUserId: OWNER, title: 'Old notes' });

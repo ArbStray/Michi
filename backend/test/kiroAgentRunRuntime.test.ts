@@ -22,8 +22,8 @@ import { runOwner } from './helpers/owners';
 
 const bridge: AgentToolBridge = {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 const RUN_OWNER: RuntimeSessionOwner = runOwner('run-1', 'attempt-1');

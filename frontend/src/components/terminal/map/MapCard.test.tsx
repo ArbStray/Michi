@@ -11,7 +11,7 @@ const NOW = 1_000_000_000_000;
 
 describe('MapCard (expanded)', () => {
   it('caps the trail at the 3 most recent entries and notes how many are elided', () => {
-    const { container } = render(<MapCard now={NOW} ribbon={null} expanded onToggle={() => {}} onOpenPane={() => {}}
+    const { container } = render(<MapCard now={NOW} ribbon={null} expanded onOpenPane={() => {}}
       node={node({ title: 'X', branchOverviewEntries: [
         { at: 1, text: '最老的一条' }, { at: 2, text: '第二条' }, { at: 3, text: '第三条' },
         { at: 4, text: '第四条' }, { at: 5, text: '最新进展' },
@@ -24,33 +24,32 @@ describe('MapCard (expanded)', () => {
     expect(container.querySelector('[data-trail-elided]')?.textContent).toContain('+2 earlier');
   });
 
-  it('open-pane footer calls onOpenPane and stops propagation to toggle', () => {
-    const onOpenPane = vi.fn(); const onToggle = vi.fn();
-    render(<MapCard now={NOW} ribbon={null} expanded onToggle={onToggle} onOpenPane={onOpenPane}
+  it('open-pane footer calls onOpenPane once', () => {
+    const onOpenPane = vi.fn();
+    render(<MapCard now={NOW} ribbon={null} expanded onOpenPane={onOpenPane}
       node={node({ title: 'X' })} />);
     fireEvent.click(screen.getByRole('button', { name: /Open in pane/ }));
     expect(onOpenPane).toHaveBeenCalledOnce();
-    expect(onToggle).not.toHaveBeenCalled();
   });
 });
 
 describe('MapCard message count & body dedup', () => {
   it('shows the node total when only its latest page is loaded', () => {
     const latest = Array.from({ length: 15 }, (_, i) => ({ id: `m${i}`, role: 'user' as const, text: '', toolCalls: [] }));
-    render(<MapCard now={NOW} ribbon={null} expanded={false} onToggle={() => {}} onOpenPane={() => {}}
+    render(<MapCard now={NOW} ribbon={null} expanded={false} onOpenPane={() => {}}
       node={node({ title: 'X', messages: latest, messagesLoaded: false, historyBefore: { seq: 25, id: 'm0' }, olderMessageCount: 25, messageCount: 40 })} />);
-    expect(screen.getByText('40 msgs')).toBeTruthy();
+    expect(screen.getByText('40 messages')).toBeTruthy();
   });
 
-  it('singularizes 1 msg and suppresses duplicate subtitle matching title', () => {
-    render(<MapCard now={NOW} ribbon={null} expanded={false} onToggle={() => {}} onOpenPane={() => {}}
+  it('singularizes 1 message and suppresses duplicate subtitle matching title', () => {
+    render(<MapCard now={NOW} ribbon={null} expanded={false} onOpenPane={() => {}}
       node={node({ title: 'Ticket expiry edge cases', messageCount: 1, messages: [{ id: 'm1', role: 'user', text: 'Ticket expiry edge cases', toolCalls: [] }] })} />);
-    expect(screen.getByText('1 msg')).toBeTruthy();
+    expect(screen.getByText('1 message')).toBeTruthy();
     expect(screen.getAllByText('Ticket expiry edge cases')).toHaveLength(1);
   });
 
   it('applies map-card--dim class when dimmed and --term-run when streaming', () => {
-    const { container } = render(<MapCard now={NOW} ribbon={null} expanded={false} dim onToggle={() => {}} onOpenPane={() => {}}
+    const { container } = render(<MapCard now={NOW} ribbon={null} expanded={false} dim onOpenPane={() => {}}
       node={node({ title: 'Live branch', status: 'streaming' })} />);
     const card = container.querySelector('[data-map-node="n1"]') as HTMLElement;
     expect(card.classList.contains('map-card--dim')).toBe(true);
@@ -61,7 +60,7 @@ describe('MapCard message count & body dedup', () => {
 describe('MapCard (B effects)', () => {
   it('marks unread nodes with data-unread', () => {
     const { container } = render(<MapCard now={NOW} ribbon={null} expanded={false}
-      onToggle={() => {}} onOpenPane={() => {}}
+      onOpenPane={() => {}}
       node={node({ title: 'X', lastAssistantAt: NOW, viewedAt: NOW - 1000 })} unread />);
     expect(container.querySelector('[data-unread="true"]')).not.toBeNull();
   });

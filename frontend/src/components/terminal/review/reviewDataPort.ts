@@ -14,11 +14,18 @@ export interface ReviewDataPort {
   loadSource(source: ReviewPaneSource, signal: AbortSignal): Promise<ReviewSource>;
   /** One file with full context; whitespace is DiffView's to fold, so one read serves both. */
   loadFileDiff(ref: ReviewSourceRef, path: string, signal: AbortSignal): Promise<ReviewFileDiff>;
+  /**
+   * The answer already held for this source, if any: a remount or a return to it renders loaded in its
+   * first frame, with no Loading one between two loaded states (MO-01, ST-14).
+   */
+  peekSource?(source: ReviewPaneSource): ReviewSource | undefined;
+  /** The diff already held for this file, if any; see `peekSource`. */
+  peekFileDiff?(ref: ReviewSourceRef, path: string): ReviewFileDiff | undefined;
 }
 
 /** How long an answer is reused: long enough that crossing the sheet breakpoint or reopening a file costs nothing. */
 export const REVIEW_DATA_TTL_MS = 60_000;
-const answers = new Map<string, { at: number; value: Promise<unknown> }>();
+const answers = new Map<string, { at: number; value: Promise<unknown>; settled?: unknown }>();
 
 /** One answer per key for REVIEW_DATA_TTL_MS; a failed read is not kept, and an aborted caller doesn't abort the shared read. */
 function cached<T>(key: string, signal: AbortSignal, read: () => Promise<T>): Promise<T> {
@@ -28,8 +35,12 @@ function cached<T>(key: string, signal: AbortSignal, read: () => Promise<T>): Pr
   if (hit && now - hit.at < REVIEW_DATA_TTL_MS) value = hit.value as Promise<T>;
   else {
     value = read();
-    answers.set(key, { at: now, value });
-    value.catch(() => { if (answers.get(key)?.value === value) answers.delete(key); });
+    const entry: { at: number; value: Promise<unknown>; settled?: unknown } = { at: now, value };
+    answers.set(key, entry);
+    value.then(
+      (settled) => { if (answers.get(key) === entry) entry.settled = settled; },
+      () => { if (answers.get(key) === entry) answers.delete(key); },
+    );
   }
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
@@ -38,10 +49,19 @@ function cached<T>(key: string, signal: AbortSignal, read: () => Promise<T>): Pr
   });
 }
 
+/** The settled answer under `key`, while it is still reused. */
+function peek<T>(key: string): T | undefined {
+  const hit = answers.get(key);
+  return hit && 'settled' in hit && Date.now() - hit.at < REVIEW_DATA_TTL_MS ? hit.settled as T : undefined;
+}
+
 /** Drops cached answers: a CR's after Send wrote to it, or all of them. */
 export function invalidateReviewData(crId?: string): void {
   for (const key of [...answers.keys()]) if (!crId || key.includes(`"crId":"${crId}"`)) answers.delete(key);
 }
+
+const sourceKey = (source: ReviewPaneSource) => `source:${JSON.stringify(source)}`;
+const fileKey = (ref: ReviewSourceRef, path: string) => `file:${JSON.stringify(ref)}:${path}`;
 
 /**
  * The review client's reads. A CR's answers are shared between the pane's mounts (the sheet and the
@@ -50,11 +70,13 @@ export function invalidateReviewData(crId?: string): void {
  */
 const DEFAULT_REVIEW_DATA_PORT: ReviewDataPort = {
   loadSource: (source, signal) => (source.kind === 'cr'
-    ? cached(`source:${JSON.stringify(source)}`, signal, () => fetchReviewSource(source))
+    ? cached(sourceKey(source), signal, () => fetchReviewSource(source))
     : fetchReviewSource(source, signal)),
   loadFileDiff: (ref, path, signal) => (ref.kind === 'cr'
-    ? cached(`file:${JSON.stringify(ref)}:${path}`, signal, () => fetchReviewFile(ref, path))
+    ? cached(fileKey(ref, path), signal, () => fetchReviewFile(ref, path))
     : fetchReviewFile(ref, path, signal)),
+  peekSource: (source) => (source.kind === 'cr' ? peek<ReviewSource>(sourceKey(source)) : undefined),
+  peekFileDiff: (ref, path) => (ref.kind === 'cr' ? peek<ReviewFileDiff>(fileKey(ref, path)) : undefined),
 };
 
 export const ReviewDataContext = createContext<ReviewDataPort | null>(null);
@@ -83,9 +105,10 @@ function loadOfError<T>(error: unknown, retry: () => void): ReviewLoad<T> {
 
 /**
  * One request per `key`, dropped when the key changes or the pane unmounts.
- * A null key or a missing client is unavailable.
+ * A null key or a missing client is unavailable. An answer `peek` already
+ * holds is loaded from the first render, with no request.
  */
-function useReviewRequest<T>(key: string | null, run: ((signal: AbortSignal) => Promise<T>) | null): ReviewLoad<T> {
+function useReviewRequest<T>(key: string | null, run: ((signal: AbortSignal) => Promise<T>) | null, peekHeld: (() => T | undefined) | null): ReviewLoad<T> {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ key: string | null; attempt: number; load: ReviewLoad<T> }>({ key: null, attempt: -1, load: { phase: 'loading' } });
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -93,6 +116,11 @@ function useReviewRequest<T>(key: string | null, run: ((signal: AbortSignal) => 
 
   useEffect(() => {
     if (!live || !run) return undefined;
+    const held = peekHeld?.();
+    if (held !== undefined) {
+      setState({ key, attempt, load: { phase: 'loaded', value: held } });
+      return undefined;
+    }
     const controller = new AbortController();
     setState({ key, attempt, load: { phase: 'loading' } });
     run(controller.signal).then(
@@ -103,17 +131,23 @@ function useReviewRequest<T>(key: string | null, run: ((signal: AbortSignal) => 
       },
     );
     return () => controller.abort();
-    // `run` is rebuilt every render; the key names what it reads.
+    // `run` and `peekHeld` are rebuilt every render; the key names what they read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, attempt, live, retry]);
 
   if (!live) return { phase: 'unavailable', retry };
-  // Until the effect for this key and attempt runs, the old answer is not this one's.
-  return state.key === key && state.attempt === attempt ? state.load : { phase: 'loading' };
+  if (state.key === key && state.attempt === attempt) return state.load;
+  // Until the effect for this key and attempt runs, the old answer is not this one's; a held one is.
+  const held = peekHeld?.();
+  return held !== undefined ? { phase: 'loaded', value: held } : { phase: 'loading' };
 }
 
 export function useReviewSource(port: ReviewDataPort | null, source: ReviewPaneSource, sourceKey: string): ReviewLoad<ReviewSource> {
-  return useReviewRequest(port ? sourceKey : null, port ? (signal) => port.loadSource(source, signal) : null);
+  return useReviewRequest(
+    port ? sourceKey : null,
+    port ? (signal) => port.loadSource(source, signal) : null,
+    port?.peekSource ? () => port.peekSource!(source) : null,
+  );
 }
 
 export function useReviewFileDiff(
@@ -123,6 +157,10 @@ export function useReviewFileDiff(
   path: string | null,
 ): ReviewLoad<ReviewFileDiff> | null {
   const key = port && ref && refKey && path ? `${refKey}\0${path}` : null;
-  const load = useReviewRequest(key, port && ref && path ? (signal) => port.loadFileDiff(ref, path, signal) : null);
+  const load = useReviewRequest(
+    key,
+    port && ref && path ? (signal) => port.loadFileDiff(ref, path, signal) : null,
+    port?.peekFileDiff && ref && path ? () => port.peekFileDiff!(ref, path) : null,
+  );
   return path ? load : null;
 }

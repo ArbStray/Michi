@@ -1,8 +1,10 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LegacyCodeBlock from './LegacyCodeBlock';
+import MarkdownContent from './MarkdownContent';
 
-vi.mock('./LegacyHighlightedCode', () => ({ default: ({ source }: { source: string }) => <span data-testid="highlighted">{source}</span> }));
+const cachedCode = vi.hoisted(() => vi.fn(() => false));
+vi.mock('./LegacyHighlightedCode', () => ({ cachedCode, default: ({ source }: { source: string }) => <span data-testid="highlighted">{source}</span> }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -28,4 +30,23 @@ describe('code highlight visibility', () => {
     unmount();
     expect(disconnect).toHaveBeenCalled();
   });
+});
+
+it('reopens a tokenized block before the viewport observer runs', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  const warm = render(<LegacyCodeBlock text="const warmed = 1" language="ts" />);
+  await screen.findByTestId('highlighted');
+  warm.unmount();
+  cachedCode.mockReturnValueOnce(true);
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+  render(<LegacyCodeBlock text="const warmed = 1" language="ts" />);
+  expect(screen.getByTestId('highlighted').textContent).toBe('const warmed = 1');
+});
+
+it('keeps the mounted code fence when the Markdown tail is parsed again', () => {
+  const view = render(<MarkdownContent text={'```ts\nlet x\n```'} appendStreamingTail />);
+  const block = view.container.querySelector('[data-michi-code-block]');
+  expect(block).not.toBeNull();
+  view.rerender(<MarkdownContent text={'```ts\nlet x\nlet y\n```'} appendStreamingTail />);
+  expect(view.container.querySelector('[data-michi-code-block]')).toBe(block);
 });

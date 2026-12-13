@@ -22,8 +22,8 @@ import { chatOwner } from './helpers/owners';
 
 const bridge: AgentToolBridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 describe('AcpAgentRuntime warm session handoff', () => {

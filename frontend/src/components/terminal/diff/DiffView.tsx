@@ -38,12 +38,6 @@ export interface DiffViewProps {
   onSelectLines?: (selection: DiffLineSelection) => void;
   /** Controlled selection to show; unset, the view shows the last one it reported. */
   selection?: DiffLineSelection | null;
-  /** Lines kept around each change (default 3). */
-  context?: number;
-  /** Highlighter language; defaults to the path's extension. */
-  language?: string;
-  className?: string;
-  'aria-label'?: string;
 }
 
 /** Past this many changed lines a diff waits behind Load diff, unless an anchor is inside. */
@@ -332,10 +326,6 @@ export function DiffView({
   renderAfterLine,
   onSelectLines,
   selection: selectionProp,
-  context,
-  language: languageProp,
-  className,
-  'aria-label': ariaLabel,
 }: DiffViewProps) {
   const prefs = useDiffViewPrefs();
   const layout = layoutProp ?? prefs.layout;
@@ -366,9 +356,9 @@ export function DiffView({
   const plan = useMemo(() => (lines.length > 0 ? planIntraLine(lines) : EMPTY_PLAN), [lines]);
   const [expanded, expand] = usePathSet(diff.path);
   const [openFolds, openFold] = usePathSet(diff.path);
-  const language = languageProp ?? languageOfPath(diff.path);
+  const language = languageOfPath(diff.path);
   const headingsOnly = PROSE_LANGUAGES.has(language);
-  const rows = useMemo(() => buildDiffRows(lines, { context, expanded, anchors, headingsOnly }), [lines, context, expanded, anchors, headingsOnly]);
+  const rows = useMemo(() => buildDiffRows(lines, { expanded, anchors, headingsOnly }), [lines, expanded, anchors, headingsOnly]);
   const items = useMemo(() => itemsOf(rows, lines, layout, plan.partner), [rows, lines, layout, plan.partner]);
   const syntax = useDiffSyntax(diff.lines, language, showLines);
   // The first row of each change run carries data-change-start, which a reader's next/previous change steps through.
@@ -540,10 +530,10 @@ export function DiffView({
     );
   };
 
-  const rootClass = ['diff-view', className].filter(Boolean).join(' ');
+  const rootClass = 'diff-view';
   if (binary || folded || !showLines) {
     return (
-      <div className={rootClass} data-state={binary ? 'binary' : folded ? 'folded' : 'empty'} role={ariaLabel ? 'group' : undefined} aria-label={ariaLabel}>
+      <div className={rootClass} data-state={binary ? 'binary' : folded ? 'folded' : 'empty'}>
         <div className="diff-view__note">
           {binary ? <span>Binary file</span> : null}
           {!binary && !folded ? <span>No line changes</span> : null}
@@ -586,7 +576,7 @@ export function DiffView({
   return (
     // Clicks on line numbers are delegated here; each number is its own button.
     <div ref={rootRef} className={rootClass} data-layout={layout} data-wrap={wrap ? 'on' : 'off'} style={style}
-      onClick={onClick} onMouseDown={onMouseDown} role={ariaLabel ? 'group' : undefined} aria-label={ariaLabel}>
+      onClick={onClick} onMouseDown={onMouseDown}>
       {body}
     </div>
   );

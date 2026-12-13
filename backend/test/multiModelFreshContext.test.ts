@@ -131,6 +131,7 @@ describe('fresh multi-model branches and fork cuts', () => {
   test('a runtime switch rebuilds a fresh branch without its parent and a fork branch with its cut', async () => {
     const other: AgentRuntime = {
       ...runtimeNamed('other'),
+      descriptor: { ...UNKNOWN_RUNTIME_DESCRIPTOR, topology: { ...UNKNOWN_RUNTIME_DESCRIPTOR.topology, historyReplay: 'messages' } },
       async loadSession() { throw new Error('a switched runtime is rebuilt, not loaded'); },
     };
     registerRuntime(other);
@@ -148,12 +149,12 @@ describe('fresh multi-model branches and fork cuts', () => {
     assert.equal(fresh.parentChatId, undefined);
     assert.equal(fresh.branchContext, undefined);
     assert.ok(!(fresh.mergeContexts ?? []).some((context) => context.includes('Parent question')));
-    assert.ok((fresh.mergeContexts ?? []).some((context) => context.includes('fresh own message')));
+    assert.deepEqual(fresh.replayHistory?.map(row => row.content), ['fresh own message', 'fresh own reply']);
 
     const fork = await load('fork');
     assert.equal(fork.parentChatId, undefined);
     assert.deepEqual(fork.branchContext?.messages.map((message) => message.content), ['Parent question']);
-    assert.ok((fork.mergeContexts ?? []).some((context) => context.includes('fork own message')));
+    assert.deepEqual(fork.replayHistory?.map(row => row.content), ['fork own message', 'fork own reply']);
 
     const plain = await load('plain');
     assert.equal(plain.parentChatId, 'parent', 'ordinary branches keep the previous behavior');

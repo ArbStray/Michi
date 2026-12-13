@@ -3,7 +3,7 @@ import type { ProjectEdge } from '../../state/chatTypes';
 import { PANE_EASE } from './paneMotion';
 import { isBranchEdge } from '../../state/tree';
 import { FRESH_MS } from '../../motion/useFresh';
-import { EASE } from '../../motion/tokens';
+import { DUR, EASE } from '../../motion/tokens';
 
 /**
  * How a new branch arrives on a phone, which shows one pane at a time.
@@ -44,32 +44,47 @@ export function branchMotionReduced(): boolean {
  * and hidden. Its animation holds it visible and in view until it is covered;
  * finishing or cancelling hands visibility and position back to React.
  */
-export function playBranchPush(incoming: HTMLElement, outgoing: HTMLElement, title: Element | null | undefined): () => void {
+export function playBranchPush(incoming: HTMLElement, outgoing: HTMLElement, title: Element | null | undefined, previousTitle?: string): () => void {
   if (!branchMotionAllowed()) return () => {};
+  const distance = incoming.offsetLeft - outgoing.offsetLeft;
   if (branchMotionReduced()) {
-    const fade = incoming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: REDUCED_PUSH_MS, easing: 'ease' });
-    return () => fade.cancel();
+    const hold = { transform: `translateX(${distance}px)`, visibility: 'visible' };
+    const parent = outgoing.animate([hold, hold], { duration: REDUCED_PUSH_MS });
+    const fade = incoming.animate([{ opacity: 0, zIndex: 1 }, { opacity: 1, zIndex: 1 }], { duration: REDUCED_PUSH_MS, easing: 'ease' });
+    return () => { fade.cancel(); parent.cancel(); };
   }
   const timing = { duration: PUSH_MS, easing: PANE_EASE };
-  const distance = incoming.offsetLeft - outgoing.offsetLeft;
   const shadow = 'var(--term-float-shadow)';
   const running = [
     incoming.animate([
-      { transform: 'translateX(100%)', boxShadow: shadow },
-      { transform: 'translateX(0)', boxShadow: shadow },
+      { transform: 'translateX(100%)', boxShadow: shadow, zIndex: 1 },
+      { transform: 'translateX(0)', boxShadow: shadow, zIndex: 1 },
     ], timing),
     outgoing.animate([
       { transform: `translateX(${distance}px)`, opacity: 1, visibility: 'visible' },
       { transform: `translateX(calc(${distance}px - ${PARENT_DRIFT}))`, opacity: PARENT_DIM, visibility: 'visible' },
     ], timing),
   ];
+  let ghost: HTMLElement | undefined;
+  if (title instanceof HTMLElement && previousTitle) {
+    const rect = title.getBoundingClientRect();
+    ghost = title.cloneNode(false) as HTMLElement;
+    ghost.textContent = previousTitle;
+    ghost.inert = true;
+    ghost.setAttribute('aria-hidden', 'true');
+    Object.assign(ghost.style, { position: 'fixed', top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, pointerEvents: 'none' });
+    title.after(ghost);
+    const fade = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DUR.dismiss * 1000, easing: 'linear' });
+    fade.onfinish = () => ghost?.remove();
+    running.push(fade);
+  }
   if (title) {
     running.push(title.animate([
-      { transform: 'translateX(16px)', opacity: 0 },
+      { transform: 'translateX(16px)', opacity: 1 },
       { transform: 'translateX(0)', opacity: 1 },
     ], timing));
   }
-  return () => { for (const animation of running) animation.cancel(); };
+  return () => { ghost?.remove(); for (const animation of running) animation.cancel(); };
 }
 
 /** The switcher acknowledging what just landed in it. */

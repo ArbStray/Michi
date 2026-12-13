@@ -43,6 +43,7 @@ describe('FirstRunSetup', () => {
   it('starts without a preselection and sorts available choices by name', () => {
     render(<FirstRunSetup />);
     expect(screen.queryByText('Kiro')).toBeNull();
+    expect(screen.getByRole('dialog').closest('[data-anchor]')?.getAttribute('data-anchor')).toBe('top');
     const choices = screen.getAllByRole('radio', { checked: false });
     expect(choices.map(radio => (radio as HTMLInputElement).value)).toEqual(['claude', 'codex', 'pi']);
     expect((screen.getByRole('button', { name: 'Choose a runtime' }) as HTMLButtonElement).disabled).toBe(true);

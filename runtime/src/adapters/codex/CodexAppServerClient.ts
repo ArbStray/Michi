@@ -3,7 +3,7 @@ import { createKeyedListenerSets } from 'michi-shared';
 import { spawnAgentProcess, killProcessTree } from '../../core/processTree';
 import { withDeadline } from '../../core/runtimeLifecycle';
 import { utf8LineReader } from '../../core/lineReader';
-import { findCodexBinary, invalidateCodexBinaryCache, warnIfCodexVersionBelowMinimum } from './codexBinary';
+import { codexBinaryIdentity, findCodexBinary, invalidateCodexBinaryCache, warnIfCodexVersionBelowMinimum } from './codexBinary';
 import type { CodexIncoming, CodexRpcId } from './codexProtocol';
 
 export class CodexRpcTimeoutError extends Error {
@@ -53,6 +53,12 @@ export interface CodexAppServerClientDeps {
   binaryPath?: string;
   /** More `app-server` arguments after `-c mcp_servers={}` (an ephemeral session's config overrides). */
   extraArgs?: readonly string[];
+  /**
+   * Test seam: the identity of the CLI a new app-server would run now, null
+   * when unknown. Default: codexBinaryIdentity of findCodexBinary's answer;
+   * none with a custom spawnFn.
+   */
+  binaryIdentity?: () => string | null;
 }
 
 interface Pending {
@@ -86,7 +92,7 @@ export class CodexAppServerClient {
   private readonly globalNotificationHandlers = new Set<NotificationHandler>();
   private serverRequestHandler: ServerRequestHandler | null = null;
   private readonly serverRequests = new Map<CodexRpcId, { threadId?: string; cancel: () => void }>();
-  private readonly exitHandlers = new Set<() => void>();
+  private readonly exitHandlers = new Set<(error: CodexDaemonExitedError) => void>();
   private readonly startHandlers = new Set<() => Promise<void>>();
   private readonly rpcTimeoutMs: number;
   private readonly initTimeoutMs: number;
@@ -95,12 +101,17 @@ export class CodexAppServerClient {
   private stopping: Promise<void> | null = null;
   private unsafeChild: ChildProcessWithoutNullStreams | null = null;
   private readonly failedSpawns = new WeakSet<ChildProcessWithoutNullStreams>();
+  private readonly binaryIdentity: () => string | null;
+  /** The identity of the CLI the running app-server was started from. */
+  private startedBinaryIdentity: string | null = null;
 
   constructor(deps: CodexAppServerClientDeps = {}) {
     this.rpcTimeoutMs = deps.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
     this.initTimeoutMs = deps.initTimeoutMs ?? INIT_TIMEOUT_MS;
     const spawnEnv = { ...deps.spawnEnv };
     const args = ['app-server', '-c', 'mcp_servers={}', ...(deps.extraArgs ?? [])];
+    this.binaryIdentity = deps.binaryIdentity
+      ?? (deps.spawnFn ? () => null : () => codexBinaryIdentity(findCodexBinary(deps.binaryPath)));
     this.spawnFn =
       deps.spawnFn ??
       (() => {
@@ -112,7 +123,7 @@ export class CodexAppServerClient {
   }
 
   isRunning(): boolean {
-    return this.child !== null;
+    return this.child !== null && this.child !== this.unsafeChild;
   }
 
   async ensureStarted(timeoutMs = this.initTimeoutMs): Promise<void> {
@@ -127,7 +138,24 @@ export class CodexAppServerClient {
     return this.starting;
   }
 
+  /**
+   * Whether the Codex CLI the running app-server was started from has since
+   * been replaced at its path (an update): a new app-server would run another
+   * install, and the old one may have been deleted under this one (toolbox
+   * keeps two). False when either identity is unknown.
+   */
+  binaryReplaced(): boolean {
+    if (!this.isRunning() || this.startedBinaryIdentity === null) return false;
+    const current = this.readBinaryIdentity();
+    return current !== null && current !== this.startedBinaryIdentity;
+  }
+
+  private readBinaryIdentity(): string | null {
+    try { return this.binaryIdentity(); } catch { return null; }
+  }
+
   private async start(timeoutMs: number): Promise<void> {
+    this.startedBinaryIdentity = this.readBinaryIdentity();
     const child = this.spawnFn();
     this.child = child;
 
@@ -136,15 +164,13 @@ export class CodexAppServerClient {
       const text = chunk.toString('utf8').trim();
       if (text) console.warn('[codex app-server stderr]', text.slice(0, 500));
     });
-    child.on('exit', (code) => {
+    child.on('exit', (code, signal) => {
       if (child.pid) killProcessTree(child.pid, 'SIGKILL');
       if (this.unsafeChild === child) this.unsafeChild = null;
-      if (this.child === child) this.onExited(code);
+      if (this.child === child) this.onExited(code, signal);
     });
     const broken = () => {
-      if (this.child !== child) return;
-      this.onExited(null);
-      void this.stopChild(child).catch(() => {});
+      this.onTransportClosed(child);
     };
     child.stdout.on('end', broken);
     child.stdout.on('close', broken);
@@ -154,6 +180,7 @@ export class CodexAppServerClient {
     child.on('error', (err) => {
       if (!child.pid) {
         this.failedSpawns.add(child);
+        if (this.child === child) this.onExited(null);
         invalidateCodexBinaryCache();
       }
       console.error('[CodexAppServerClient] spawn error:', err);
@@ -168,7 +195,7 @@ export class CodexAppServerClient {
       },
       timeoutMs,
     ).catch(async (err) => {
-      if (this.child === child) this.onExited(null);
+      if (this.child === child && this.unsafeChild !== child) this.onExited(null);
       await this.stopChild(child);
       throw err;
     });
@@ -295,7 +322,7 @@ export class CodexAppServerClient {
     timeoutMs: number,
   ): Promise<unknown> {
     const child = this.child;
-    if (!child) {
+    if (!child || child === this.unsafeChild) {
       return Promise.reject(
         new CodexDaemonExitedError('codex app-server is not running'),
       );
@@ -320,17 +347,11 @@ export class CodexAppServerClient {
     const child = this.child;
     try {
       child?.stdin.write(JSON.stringify(obj) + '\n', (error) => {
-        if (error && this.child === child) {
-          this.onExited(null);
-          void this.stopChild(child).catch(() => {});
-        }
+        if (error && child) this.onTransportClosed(child);
       });
     } catch (err) {
       console.warn('[CodexAppServerClient] stdin write failed:', err);
-      if (child && this.child === child) {
-        this.onExited(null);
-        void this.stopChild(child).catch(() => {});
-      }
+      if (child) this.onTransportClosed(child);
     }
   }
 
@@ -355,7 +376,7 @@ export class CodexAppServerClient {
     this.serverRequestHandler = handler;
   }
 
-  onExit(cb: () => void): () => void {
+  onExit(cb: (error: CodexDaemonExitedError) => void): () => void {
     this.exitHandlers.add(cb);
     return () => this.exitHandlers.delete(cb);
   }
@@ -371,22 +392,34 @@ export class CodexAppServerClient {
     return () => { this.startHandlers.delete(handler); };
   }
 
-  private onExited(code: number | null): void {
-    if (!this.child) return;
-    this.child = null;
-    const err = new CodexDaemonExitedError(
-      `codex app-server exited (code ${code ?? 'unknown'})`,
-    );
+  private onTransportClosed(child: ChildProcessWithoutNullStreams): void {
+    if (this.child !== child || this.unsafeChild === child) return;
+    this.rejectPending(new CodexDaemonExitedError('codex app-server transport closed before process exited'));
+    void this.stopChild(child).catch(() => {});
+  }
+
+  private rejectPending(err: CodexDaemonExitedError): void {
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(err);
     }
     this.pending.clear();
     for (const request of this.serverRequests.values()) request.cancel();
+  }
+
+  private onExited(code: number | null, signal?: NodeJS.Signals | null): void {
+    if (!this.child) return;
+    code ??= this.child.exitCode;
+    signal ??= this.child.signalCode;
+    this.child = null;
+    const err = new CodexDaemonExitedError(
+      `codex app-server exited (${signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`})`,
+    );
+    this.rejectPending(err);
     if (!this.shuttingDown) {
       for (const cb of this.exitHandlers) {
         try {
-          cb();
+          cb(err);
         } catch (cbErr) {
           console.warn('[CodexAppServerClient] exit handler threw:', cbErr);
         }

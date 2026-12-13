@@ -1,4 +1,7 @@
 import React, { useId } from 'react';
+import { motion, type TargetAndTransition } from 'motion/react';
+import { DUR, EASE } from '../../../motion/tokens';
+import { useHeightSettle } from '../../../motion/useHeightSettle';
 import { Button } from '../../ui/controls';
 import { HoverTip } from '../../ui/Popover';
 import { ChatIcon, CheckIcon } from '../icons';
@@ -6,6 +9,30 @@ import type { ChatBlockStrings } from './chatBlockLocale';
 import { NeedsYouChip } from './NeedsYouChip';
 import { QuestionContext } from './QuestionContext';
 import type { ChatBlockAnswer, ChatCardPhase } from './useChatBlockAnswer';
+
+const RECEIPT_FADE: TargetAndTransition = { opacity: [0, 1], transition: { duration: DUR.enter, ease: EASE.out } };
+const SETTLED = { opacity: 1 };
+
+export function CardHandoff({ phase, loading, children }: { phase: ChatCardPhase; loading: boolean; children: React.ReactNode }) {
+  const frame = React.useRef<HTMLDivElement>(null);
+  const keyboard = React.useRef(false);
+  const interactive = (phase === 'waiting' || phase === 'send-failed') && !loading;
+  const ended = phase === 'submitted' || phase === 'answered-in-chat' || phase === 'pending' || phase === 'skipped';
+  const [previous, setPrevious] = React.useState(interactive);
+  const [handoffs, setHandoffs] = React.useState(0);
+  if (previous !== interactive) {
+    setPrevious(interactive);
+    if (previous && ended && !keyboard.current) setHandoffs(handoffs + 1);
+  }
+  useHeightSettle(frame, String(handoffs));
+  const arriving = ended && handoffs > 0 && !keyboard.current;
+  return <motion.div ref={frame} initial={false} animate={arriving ? RECEIPT_FADE : SETTLED}
+    data-card-handoff={arriving ? '' : undefined}
+    onKeyDownCapture={event => { if (event.key === 'Enter' || event.key === ' ') keyboard.current = true; }}
+    onPointerDownCapture={() => { keyboard.current = false; }}>
+    {children}
+  </motion.div>;
+}
 
 /**
  * The pieces every chat card is drawn from, on the shared card grammar

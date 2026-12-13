@@ -220,11 +220,11 @@ describe('createDefaultHost', () => {
       ],
     });
     const anchors = bindings.forkAnchors;
-    const save = (nodeId: string, nativeSessionId: string) => anchors.saveClaudeForkAnchor({
+    const save = (nodeId: string, nativeSessionId: string) => anchors.saveForkAnchor({
       nodeId, nativeSessionId, assistantMessageId: 'a1', nativeMessageId: `na-${nodeId}`, userMessageId: 'u1', nativeUserMessageId: `nu-${nodeId}`,
-    });
+    }, 'claude');
     const read = (nodeId: string, nativeSessionId: string, extra: { workspaceId?: string | null; ownerUserId?: string | null; messageId?: string } = {}) =>
-      anchors.readClaudeForkAnchor({ nodeId, nativeSessionId, messageId: extra.messageId ?? 'a1', workspaceId: extra.workspaceId, ownerUserId: extra.ownerUserId });
+      anchors.readForkAnchor({ nodeId, nativeSessionId, messageId: extra.messageId ?? 'a1', workspaceId: extra.workspaceId, ownerUserId: extra.ownerUserId }, 'claude');
 
     for (const [nodeId, sid] of [['n1', 's1'], ['n2', 's2'], ['n3', 's3'], ['gone', 's4'], ['doc', 's5']]) save(nodeId, sid);
     save('n1', 'stale');
@@ -253,8 +253,8 @@ describe('createDefaultHost', () => {
     });
     bindings.forkAnchors.saveKiroForkAnchor({ nodeId: 'n1', nativeSessionId: 's1', engine: 'v3', assistantMessageId: 'a1', anchor: { messageId: 'k1' } });
     assert.deepEqual(bindings.forkAnchors.readKiroForkAnchor('n1', 's1', 'v3', 'a1'), { messageId: 'k1' });
-    bindings.forkAnchors.saveClaudeForkAnchor({ nodeId: 'n1', nativeSessionId: 's1', assistantMessageId: 'a1', nativeMessageId: 'na1' });
-    assert.equal(bindings.forkAnchors.readClaudeForkAnchor({ nodeId: 'n1', nativeSessionId: 's1', messageId: 'a1' }), 'na1');
+    bindings.forkAnchors.saveForkAnchor({ nodeId: 'n1', nativeSessionId: 's1', assistantMessageId: 'a1', nativeMessageId: 'na1' }, 'claude');
+    assert.equal(bindings.forkAnchors.readForkAnchor({ nodeId: 'n1', nativeSessionId: 's1', messageId: 'a1' }, 'claude'), 'na1');
     bindings.forkAnchors.saveClaudeForkBoundary({ nodeId: 'n1', nativeSessionId: 'child', boundaryAt: 'T1' });
     assert.equal(bindings.forkAnchors.readClaudeForkBoundary('n1', 'child'), 'T1', 'read before the chat binds to it');
     bindings.forkAnchors.saveClaudeForkBoundary({ nodeId: 'gone', nativeSessionId: 'child', boundaryAt: 'T1' });

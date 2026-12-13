@@ -17,7 +17,7 @@ function list(overrides: Partial<ChatNodeState> = {}, disabled = false, enableFo
   return <PaneMessageList
     node={{ ...node, ...overrides }} prefs={{ ...prefs, enableFollowUps }} contentStyle={{}}
     streaming={overrides.status === 'streaming'}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
     followUpsDisabled={disabled}
   />;
 }
@@ -67,7 +67,7 @@ describe('PaneMessageList follow-ups presentation', () => {
   it('shows as many follow-ups as Settings asks for', () => {
     render(<PaneMessageList
       node={node} prefs={{ ...prefs, followUpCount: 1 }} contentStyle={{}} streaming={false}
-      onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+      onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
     />);
     expect(screen.getAllByRole('button', { name: /^Continue follow-up/ })).toHaveLength(1);
   });
@@ -88,7 +88,7 @@ describe('PaneMessageList follow-ups presentation', () => {
 
       render(<PaneMessageList
         node={node} prefs={{ ...prefs, expandFollowUpsOnPhone: true }} contentStyle={{}} streaming={false}
-        onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+        onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
       />);
       expect(screen.getByRole('button', { name: 'Explore further' }).getAttribute('aria-expanded')).toBe('true');
     });
@@ -101,6 +101,22 @@ describe('PaneMessageList follow-ups presentation', () => {
     expect(within(section).getByRole('status').textContent).toBe('Preparing next steps…');
     expect(section.querySelectorAll('.t-followup-skeleton')).toHaveLength(3);
     expect(section.querySelector('.t-followup-row')).toBeNull();
+  });
+
+  it('keeps the loading boxes until parsed suggestions can replace them', () => {
+    const messages = [{ id: 'reply', role: 'assistant' as const, text: 'Answer', toolCalls: [] }];
+    const { rerender } = render(list({ messages, status: 'streaming', followUpsGenerating: true, followUps: [] }));
+    const section = screen.getByRole('region', { name: 'Explore further' });
+    rerender(list({ messages, status: 'streaming', followUpsGenerating: false }));
+    expect(section.isConnected).toBe(true);
+    expect(section.getAttribute('aria-busy')).toBe('true');
+    expect(section.querySelector('.t-followup-row')).toBeNull();
+    rerender(list({ messages }));
+    expect(section.querySelectorAll('.t-followup-row')).toHaveLength(3);
+    const placeholder = section.querySelector('.t-followup-placeholder[data-leaving]');
+    expect(placeholder).not.toBeNull();
+    fireEvent.animationEnd(placeholder!);
+    expect(section.querySelector('.t-followup-skeleton')).toBeNull();
   });
 
   it('shows no follow-ups after a failed turn', () => {

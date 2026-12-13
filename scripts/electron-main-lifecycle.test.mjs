@@ -203,6 +203,43 @@ test('a packaged launch forks a loopback backend and shows a skeleton until /api
   assertKnownEvents(main);
 });
 
+test('only the Michi document can write text to the native clipboard', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'packaged' });
+  const win = await firstWindow(main, 2);
+  const writeText = t.mock.fn(async () => {});
+  main.electron.clipboard = { writeText };
+  const channel = 'app:writeClipboardText';
+  const sender = win.webContents;
+  assert.equal(await main.invoke(channel, sender, 'First line\n第二行'), true);
+  writeText.mock.mockImplementationOnce(async () => { throw new Error('Pasteboard unavailable'); });
+  await assert.rejects(main.invoke(channel, sender, ''), /Pasteboard unavailable/);
+  assert.equal(await main.invoke(channel, sender, {}), false);
+  assert.equal(await main.invokeFrom(channel, { sender, senderFrame: { url: sender.url } }, 'from iframe'), false);
+  assert.equal(await main.invoke(channel, { id: 999 }, 'from another view'), false);
+  sender.url = new URL('/api/component-sandbox-wrapper', sender.url).href;
+  assert.equal(await main.invoke(channel, sender, 'from another document'), false);
+  sender.url = 'https://example.org/';
+  assert.equal(await main.invoke(channel, sender, 'from another origin'), false);
+  assert.deepEqual(writeText.mock.calls.map(call => call.arguments), [['First line\n第二行'], ['']]);
+});
+
+test('only the Michi document can write a PNG to the native clipboard', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'packaged' });
+  const sender = (await firstWindow(main, 2)).webContents;
+  const write = t.mock.fn(async () => {});
+  main.electron.clipboard = { write };
+  main.electron.ClipboardItem = class { constructor(items) { this.items = items; } };
+  const bytes = Uint8Array.from([137, 80, 78, 71]).buffer;
+  const channel = 'app:writeClipboardImage';
+  assert.equal(await main.invokeFrom(channel, { sender, senderFrame: { url: sender.url } }, bytes), false);
+  assert.equal(await main.invoke(channel, sender, 'image.png'), false);
+  assert.equal(await main.invoke(channel, sender, bytes), true);
+  assert.equal(write.mock.callCount(), 1);
+  const png = write.mock.calls[0].arguments[0][0].items['image/png'];
+  assert.equal(png.type, 'image/png');
+  assert.deepEqual(await png.arrayBuffer(), bytes);
+});
+
 test('the UI token the forked backend sends goes only to the top frame of an app window showing that backend', BOUNDED, async (t) => {
   const main = await startMain(t, { mode: 'packaged' });
   const backend = await waitFor(() => main.forks[0], 'fork');

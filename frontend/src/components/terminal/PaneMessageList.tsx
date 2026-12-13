@@ -1,18 +1,22 @@
 import React from 'react';
-import { animate } from 'motion/react';
-import type { ChatMessage, ChatNodeState } from '../../state/chatTypes';
+import { animate, motion } from 'motion/react';
+import type { RuntimeHealthResult } from '../../services/api';
+import type { ChatMessage, ChatNodeState, ToolCallState } from '../../state/chatTypes';
 import type { Prefs } from '../../state/prefs';
 import { messageDensity } from '../../state/density';
 import { visibleMessageText } from '../../state/assistantBlocks';
 import { FollowUpRow } from '../FollowUpRow';
 import { DARK_PALETTES } from './tokens';
-import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type TurnUsageInfo } from './MessageBlock';
-import { isAgentRunWakeInput, mergeRunUsage, messageRunPositions } from './messageRuns';
+import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type RetryModelOption, type TurnUsageInfo } from './MessageBlock';
+import { isLeftOutOfList, mergeRunUsage, messageRunPositions } from './messageRuns';
 import { steerLayout, SteerSlotContext } from './steerPlacement';
 import { DiffReceipt } from './DiffReceipt';
 import { MessagesLoadingPlaceholder } from './MessagesLoadingPlaceholder';
+import { useBannerArrival } from './useBannerArrival';
 import { StreamActivityIndicator, deriveStreamActivity } from './StreamActivityIndicator';
-import type { ChildAnchor } from '../../state/branchAnchors';
+import { isAwaitingUserInput } from '../../state/askUserSelectors';
+import { onRerun, type ChildAnchor, type RerunReplacement } from '../../state/branchAnchors';
+import { sameChatQuoteOrigins, type QuoteOrigin } from '../../state/quoteOrigins';
 import { replyQuotesByMessage } from '../../state/replyQuotes';
 import { countRender } from '../../services/renderCounters';
 import { shouldShowFollowUps } from '../../state/followUpsVisibility';
@@ -28,13 +32,14 @@ import { inlineSubagentRoster } from './subagents/subagentPresentation';
 import { BackgroundWorkNodeContext, openWorkflowRunDrawer } from './backgroundWork/backgroundWorkEvents';
 import { BackgroundCommandsLine } from './backgroundWork/BackgroundCommandsLine';
 import { MichiLinkConnectionContext } from './assistant/linkConnection';
-import { agentRunRosterByMessage, selectConversationAgentRuns } from './agentRuns/agentRunSubagent';
+import { agentRunRosterByMessage, linkRunsToSpawnCalls, selectConversationAgentRuns } from './agentRuns/agentRunSubagent';
 import type { AgentResourceIdentity } from '../../state/agentIdentity';
 import type { SubagentInfo } from '../../state/chatTypes';
 import { useSourceReference } from '../../state/sourceNav/sourceNav';
 import { SourceReferenceMark } from './source/SourceReferenceMark';
 import { isFresh } from '../../motion/useFresh';
-import { DUR } from '../../motion/tokens';
+import { DUR, TRANSITION } from '../../motion/tokens';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import type { MultiModelBranchControls } from './multiModelBranch';
 import { unloadedOlderMessageCount } from '../../state/nodeMessageCount';
@@ -62,8 +67,18 @@ const RuntimeWarningBanner = React.memo(RuntimeWarningBannerInner);
 const FollowUpsSection = React.memo(FollowUpsSectionInner);
 
 // The un-dim keeps the transition too, so leaving edit mode fades back in.
-const FRAME_STYLE: React.CSSProperties = { transition: 'opacity var(--t-enter)' };
+// Positioned: the reply a rerun replaced fades out over the new one's frame
+// (LeavingReplies); a settled frame's `contain: content` makes it one anyway.
+const FRAME_STYLE: React.CSSProperties = { transition: 'opacity var(--t-enter)', position: 'relative' };
 const DIMMED_FRAME_STYLE: React.CSSProperties = { ...FRAME_STYLE, opacity: 0.38 };
+// Over the new reply's content column: the frames inside bleed as live ones do.
+const LEAVING_STYLE: React.CSSProperties = {
+  position: 'absolute', top: 0, left: 'var(--message-frame-bleed-start)', right: 'var(--message-frame-bleed-end)',
+  pointerEvents: 'none', zIndex: 1,
+};
+const LEAVING_FROM = { opacity: 1 } as const;
+const LEAVING_TRANSITION = { ...TRANSITION.exit, ease: 'linear' } as const;
+const LEAVING_TO = { opacity: 0 } as const;
 
 /**
  * Whether a message plays its entrance: it was created while this list was
@@ -101,16 +116,28 @@ function replyUsageInfo(node: ChatNodeState, i: number): TurnUsageInfo | undefin
  * identity, so a stream chunk keeps every finished message's render.
  */
 function useRosterWithRuns(runRoster: ReadonlyMap<string, SubagentInfo[]>) {
-  const cache = React.useRef(new Map<string, { base: readonly SubagentInfo[] | undefined; runs: SubagentInfo[]; merged: readonly SubagentInfo[] }>());
-  return (messageId: string, base: readonly SubagentInfo[] | undefined): readonly SubagentInfo[] | undefined => {
-    const runs = runRoster.get(messageId);
-    if (!runs) { cache.current.delete(messageId); return base; }
-    const cached = cache.current.get(messageId);
-    if (cached && cached.base === base && cached.runs === runs) return cached.merged;
-    const merged = [...(base ?? []), ...runs];
-    cache.current.set(messageId, { base, runs, merged });
+  const cache = React.useRef(new Map<string, {
+    base: readonly SubagentInfo[] | undefined; runs: SubagentInfo[]; toolCalls: readonly ToolCallState[]; merged: readonly SubagentInfo[];
+  }>());
+  return (message: ChatMessage, base: readonly SubagentInfo[] | undefined): readonly SubagentInfo[] | undefined => {
+    const runs = runRoster.get(message.id);
+    if (!runs) { cache.current.delete(message.id); return base; }
+    const cached = cache.current.get(message.id);
+    if (cached && cached.base === base && cached.runs === runs && cached.toolCalls === message.toolCalls) return cached.merged;
+    // Each Run on the spawn_agent call that started it, its runtime's call id or not.
+    const linked = linkRunsToSpawnCalls(runs, message.toolCalls);
+    const merged = cached && cached.base === base && cached.runs === runs && sameEntries(cached.merged, base, linked)
+      ? cached.merged
+      : [...(base ?? []), ...linked];
+    cache.current.set(message.id, { base, runs, toolCalls: message.toolCalls, merged });
     return merged;
   };
+}
+
+/** Whether `merged` is `base` followed by `linked`, entry for entry: a chunk that changes no link keeps the roster. */
+function sameEntries(merged: readonly SubagentInfo[], base: readonly SubagentInfo[] | undefined, linked: readonly SubagentInfo[]): boolean {
+  const offset = base?.length ?? 0;
+  return merged.length === offset + linked.length && linked.every((entry, i) => merged[offset + i] === entry);
 }
 
 interface PaneMessageListProps {
@@ -129,10 +156,11 @@ interface PaneMessageListProps {
   contentStyle: React.CSSProperties;
   streaming: boolean;
   onRetryTurn: (userMessageIndex: number) => void;
+  onRetryTurnOnModel?: (userMessageIndex: number, modelId: string) => void;
+  retryModels?: readonly RetryModelOption[];
   onRunAgain?: (userMessageIndex: number) => void;
   /** Carry on the latest turn its answer marks stopped or ended early (chatStore resumeLastTurn). */
   onContinueTurn?: () => void;
-  onEditUserMessage: (text: string) => void;
   onContinueFollowUp: (question: string) => void;
   onBranchFollowUp: (question: string) => void;
   followUpsDisabled?: boolean;
@@ -152,6 +180,10 @@ interface PaneMessageListProps {
   anchorsByMessage?: Map<string, ChildAnchor[]>;
   /** Called when the user clicks a child-branch title. */
   onOpenBranch?: (childNodeId: string) => void;
+  /** A branch's first message and the parent reply it quoted (branchQuoteOrigin). */
+  branchQuote?: { messageId: string; origin: QuoteOrigin } | null;
+  /** Called when the user goes back to a sent quote's passage. */
+  onOpenQuoteOrigin?: (origin: QuoteOrigin) => void;
   /** Called when user clicks the per-message branch icon. */
   onBranchFromMessage?: (messageId: string) => void;
   /** Lowercased context names for highlighting @mentions in user messages. */
@@ -159,7 +191,7 @@ interface PaneMessageListProps {
   /** Called when user clicks a mention chip. */
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void;
   /** Probe backend connectivity for the connection/auth error-tail button. */
-  onTestConnection?: () => Promise<{ ok: boolean; detail?: string }>;
+  onTestConnection?: () => Promise<RuntimeHealthResult>;
   /** A transcript to read only: no retry, edit, branch or follow-up actions. */
   readOnly?: boolean;
   /**
@@ -170,8 +202,24 @@ interface PaneMessageListProps {
   planStep?: MultiModelBranchControls;
 }
 
+function InheritedHistoryDivider({ inheritedCount, forkedFromNodeId }: { inheritedCount: number; forkedFromNodeId?: string }) {
+  return (
+    <div
+      className="t-inherited-divider"
+      role="separator"
+      aria-label={`Inherited history: ${inheritedCount} messages`}
+      data-inherited-count={inheritedCount}
+      title={forkedFromNodeId
+        ? `Copied from ${forkedFromNodeId} when this thread was extracted.`
+        : 'Copied from the parent conversation when this thread was extracted.'}
+    >
+      <span>Inherited history · {inheritedCount} messages</span>
+    </div>
+  );
+}
+
 function PaneMessageListInner({
-  node,
+  node: liveNode,
   mountFrom = 0,
   unreadFrom,
   loadingOlder = false,
@@ -181,14 +229,17 @@ function PaneMessageListInner({
   contentStyle,
   streaming,
   onRetryTurn,
+  onRetryTurnOnModel,
+  retryModels,
   onRunAgain,
   onContinueTurn,
-  onEditUserMessage,
   onContinueFollowUp,
   onBranchFollowUp,
   followUpsDisabled = false,
   anchorsByMessage,
   onOpenBranch,
+  branchQuote,
+  onOpenQuoteOrigin,
   onBranchFromMessage,
   editingMessageId,
   onEditStart,
@@ -200,6 +251,31 @@ function PaneMessageListInner({
   readOnly = false,
   planStep,
 }: PaneMessageListProps) {
+  // A rerun the store announced (Retry, Edit-and-resend). When its trim
+  // commits before the resend lands (a /name lookup, the remote or a linked
+  // chat's history keeps the send waiting), the list still draws the
+  // messages as they were: the rows above keep their spacing and tail state,
+  // and from the replaced message on it shows the rows it had, inert.
+  const [rerun, setRerun] = React.useState<{
+    replacement: RerunReplacement;
+    messagesThen: ChatMessage[];
+    heldFrom: number;
+    held: React.ReactElement[];
+    replies: React.ReactNode;
+  } | null>(null);
+  const heldRerun = rerun
+    && !liveNode.messages.some(m => m.id === rerun.replacement.replacedId)
+    && !liveNode.messages.some(m => (m.clientKey ?? m.id) === rerun.replacement.userMessageId)
+    ? rerun : null;
+  // Only while the live list is exactly what the trim left: a message that
+  // arrives meanwhile (another window's send) is shown, with the held rows before it.
+  const heldMessages = heldRerun && liveNode.messages.length === heldRerun.heldFrom
+    && liveNode.messages.at(-1)?.id === heldRerun.messagesThen[heldRerun.heldFrom - 1]?.id
+    ? heldRerun.messagesThen : undefined;
+  const node = React.useMemo(
+    () => (heldMessages ? { ...liveNode, messages: heldMessages } : liveNode),
+    [liveNode, heldMessages],
+  );
   // PaneMessageList also supports provider-free render/perf unit tests.
   const agentDomain = useOptionalAgentDomain();
   const sourceReference = useSourceReference(node.nodeId);
@@ -233,7 +309,12 @@ function PaneMessageListInner({
     () => replyQuotesByMessage({ messages, pendingComments, composerDraft, pendingQueued }),
     [messages, pendingComments, composerDraft, pendingQueued],
   );
-  const inlineSubagents = React.useMemo(() => inlineSubagentRoster(node), [node]);
+  const quoteOrigins = React.useMemo(
+    () => sameChatQuoteOrigins(node.nodeId, messages, replyQuotes),
+    [node.nodeId, messages, replyQuotes],
+  );
+  // Background agents, the Runs the turn did not wait for among them, as one line under the newest reply that reports them.
+  const inlineSubagents = React.useMemo(() => inlineSubagentRoster(node, runRoster), [node, runRoster]);
   // Workflow runs this chat launched, attached to the message whose tool
   // call launched them. A run without a known launcher goes to the last
   // assistant message that existed when it started, so it stays in place
@@ -320,7 +401,16 @@ function PaneMessageListInner({
   // it fades out (120ms) and the new bubble fades in. Any other removal (a
   // loading state replaced, the answer still typing) is immediate, as it
   // always was.
-  const showSection = prefs.enableFollowUps && (followUpsLoading(node) || showFollowUps);
+  // Bridge only a skeleton this list showed for this reply. Rows may arrive
+  // before done or before its displayed text drains (TR-34).
+  const loadingReply = React.useRef<string | null | undefined>(undefined);
+  const loading = prefs.enableFollowUps && (followUpsLoading(node) || (
+    loadingReply.current === tailReplyKey && node.followUps.length > 0 && !showFollowUps && node.status !== 'error'
+  ));
+  React.useLayoutEffect(() => {
+    loadingReply.current = loading ? tailReplyKey : undefined;
+  }, [loading, tailReplyKey]);
+  const showSection = loading || (prefs.enableFollowUps && showFollowUps);
   const lastShownRef = React.useRef<ChatNodeState | null>(null);
   React.useLayoutEffect(() => {
     if (showSection) lastShownRef.current = node;
@@ -358,8 +448,9 @@ function PaneMessageListInner({
   // The failed plan step's turn: its user message and what follows it.
   const failedStepFrom = planStep && !readOnly ? node.messages.findLastIndex((message) => message.role === 'user') : -1;
 
-  // The step a permission request holds reads as waiting for you, not running (UX-AG-03).
-  const awaitingApproval = node.pendingPermission ? node.pendingPermission.toolCallId ?? AWAITING_CURRENT_STEP : null;
+  // A pending question or permission holds the step for the person (UX-AG-03).
+  const awaitingApproval = isAwaitingUserInput(node) ? AWAITING_CURRENT_STEP
+    : node.pendingPermission ? node.pendingPermission.toolCallId ?? AWAITING_CURRENT_STEP : null;
   const userInputCtx = React.useMemo(
     () => ({ userInput: node.pendingUserInput, nodeId: node.nodeId }),
     [node.pendingUserInput, node.nodeId],
@@ -371,6 +462,22 @@ function PaneMessageListInner({
     .filter((message) => message.role === 'assistant' && message.toolCalls.some((tool) => tool.deferred))
     .map((message) => message.id).join('\n'), [node.messages]);
   useDeferredToolPrefetch(listRef, node.nodeId, deferredSignature);
+  const rerunKeysRef = React.useRef(new Map<string, string>());
+  const replacement = rerun?.replacement;
+  const landedAt = replacement ? node.messages.findIndex(m => (m.clientKey ?? m.id) === replacement.userMessageId) : -1;
+  const reduceMotion = useReducedMotion(prefs.reduceMotion);
+  const leaving = landedAt >= 0 && !reduceMotion ? rerun?.replies : null;
+  const leavingDone = React.useCallback(() => setRerun(current => current === rerun ? null : current), [rerun]);
+  React.useLayoutEffect(() => {
+    if (!replacement) return;
+    const abandon = () => {
+      rerunKeysRef.current.delete(replacement.userMessageId);
+      setRerun(current => current?.replacement === replacement ? null : current);
+    };
+    if (replacement.signal.aborted) abandon();
+    else replacement.signal.addEventListener('abort', abandon);
+    return () => replacement.signal.removeEventListener('abort', abandon);
+  }, [replacement]);
   const collabFolds = React.useMemo(
     () => planCollabFolds(node.messages, node.status === 'streaming'),
     [node.messages, node.status],
@@ -383,7 +490,7 @@ function PaneMessageListInner({
   // section keeps what it had.
   const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailMessage.streaming
     && node.status !== 'streaming' && !tailAnswerSmoothing;
-  const followUpsHeadingInMetaNow = followUpsLoading(node)
+  const followUpsHeadingInMetaNow = loading
     ? tailMessage?.role === 'assistant' && !tailHidden
     : tailShowsMeta;
   const lastHeadingInMetaRef = React.useRef(followUpsHeadingInMetaNow);
@@ -402,28 +509,22 @@ function PaneMessageListInner({
   const activity = deriveStreamActivity(node, { showThoughts: prefs.showThoughts });
 
   // A steered message that a reply shows inside renders there, through
-  // SteerSlotContext, and is left out of the list (steerPlacement). An
-  // Agent Run wake's prompt is left out too (isAgentRunWakeInput).
-  const leftOut = (m: ChatMessage) => steers.inline.has(m.id) || isAgentRunWakeInput(m);
+  // SteerSlotContext, and is left out of the list (steerPlacement), as an
+  // Agent Run wake's prompt is (isLeftOutOfList).
+  const leftOut = (m: ChatMessage) => isLeftOutOfList(m, steers);
   const nextShownRole = (i: number) => {
     for (let k = i + 1; k < node.messages.length; k++) {
       if (!leftOut(node.messages[k])) return node.messages[k].role;
     }
     return undefined;
   };
-  const renderRow = (m: ChatMessage, i: number, nextRole = nextShownRole(i)) => {
+  const renderRow = (m: ChatMessage, i: number, nextRole = nextShownRole(i), phase: 'live' | 'held' | 'leaving' = 'live') => {
+    const ghost = phase === 'leaving';
+    const held = phase === 'held';
     const isUser = m.role === 'user';
-    let retryText: string | undefined;
-    if (isUser) {
-      retryText = m.text;
-    } else {
-      for (let j = i - 1; j >= 0; j--) {
-        if (node.messages[j].role === 'user') {
-          retryText = node.messages[j].text;
-          break;
-        }
-      }
-    }
+    let userIdx = i;
+    while (userIdx >= 0 && node.messages[userIdx].role !== 'user') userIdx--;
+    const retryable = !readOnly && !streaming && !!node.messages[userIdx]?.text;
 
     // Replies with no user message between them read as one message:
     // the meta line (actions and the run's usage) shows on its last
@@ -458,8 +559,10 @@ function PaneMessageListInner({
     // Messages saved before rosters were persisted fall back to the live
     // node roster, which only ever belongs to the tail turn.
     const ownRoster = messageSubagentRoster(node, m, tailAssistantId);
-    const roster = isUser ? ownRoster : rosterWithRuns(m.id, ownRoster);
-    const rowKey = m.clientKey ?? m.id;
+    const roster = isUser ? ownRoster : rosterWithRuns(m, ownRoster);
+    // A resend keeps the row of the message it replaced, from the commit it lands in.
+    const ownKey = m.clientKey ?? m.id;
+    const rowKey = rerunKeysRef.current.get(ownKey) ?? ownKey;
     const fresh = isFreshMessage(m.arrivedAt ?? m.createdAt, listMountedAt);
     const inFailedStep = failedStepFrom >= 0 && i >= failedStepFrom;
 
@@ -468,20 +571,10 @@ function PaneMessageListInner({
       // remount the row (and replay its entrance or drop its state).
       <React.Fragment key={rowKey}>
         {i === inheritedCount && inheritedCount > 0 && (
-          <div
-            className="t-inherited-divider"
-            role="separator"
-            aria-label={`Inherited history: ${inheritedCount} messages`}
-            data-inherited-count={inheritedCount}
-            title={node.forkedFromNodeId
-              ? `Copied from ${node.forkedFromNodeId} when this thread was extracted.`
-              : 'Copied from the parent conversation when this thread was extracted.'}
-          >
-            <span>Inherited history · {inheritedCount} messages</span>
-          </div>
+          <InheritedHistoryDivider inheritedCount={inheritedCount} forkedFromNodeId={node.forkedFromNodeId} />
         )}
         <div
-          data-msg-id={m.id}
+          data-msg-id={ghost ? undefined : m.id}
           data-role={m.role}
           // Spacing before the next turn and the user action row's
           // placement depend on what follows (index.css).
@@ -492,12 +585,14 @@ function PaneMessageListInner({
           data-run-end={endsRun ? 'true' : undefined}
           data-deferred-tools={!isUser && m.toolCalls.some((tool) => tool.deferred) ? 'true' : undefined}
           className="terminal-message-frame"
+          inert={held || undefined}
+          aria-hidden={held || undefined}
           style={isDownstream ? DIMMED_FRAME_STYLE : FRAME_STYLE}
         >
           <DeferredToolCallsScope nodeId={node.nodeId} messageId={m.id}>
           <MessageBlock
             m={m}
-            fresh={fresh}
+            fresh={!ghost && fresh}
             highlight={sourceReference?.messageId === m.id ? referenceMark : undefined}
             workspaceId={node.projectId}
             backendConnectionId={backendConnectionId}
@@ -515,22 +610,15 @@ function PaneMessageListInner({
             hidePendingIndicator={isStreamingTail && activity !== null}
             onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
             onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
+            turnRunning={isUser && streaming}
             copyText={() => (runParts
               ? runParts.filter((part) => part.role === 'assistant').map(visibleMessageText).filter(Boolean).join('\n\n')
               : visibleMessageText(m))}
-            onRetry={
-              readOnly || streaming || !retryText
-                ? undefined
-                : inFailedStep
-                ? planStep?.retry
-                : () => {
-                    const userIdx = isUser
-                      ? i
-                      : node.messages.slice(0, i).findLastIndex((msg) => msg.role === 'user');
-                    if (userIdx < 0) return;
-                    onRetryTurn(userIdx);
-                  }
-            }
+            onRetry={retryable ? inFailedStep ? planStep?.retry : () => onRetryTurn(userIdx) : undefined}
+            retryModels={isErrorTail ? retryModels : undefined}
+            onRetryOnModel={retryable && isErrorTail && !inFailedStep && onRetryTurnOnModel
+              ? (modelId) => onRetryTurnOnModel(userIdx, modelId) : undefined}
+            hasLaterMessages={node.messages.slice(i + 1).some((message) => message.role === 'user')}
             onEdit={
               !readOnly && isUser && !streaming && !editingMessageId
                 ? () => onEditStart?.(m.id)
@@ -562,6 +650,8 @@ function PaneMessageListInner({
             runtimeId={node.runtimeId}
             quoteAnchors={anchorsForMsg.some((a) => a.quotedText) ? anchorsForMsg : undefined}
             replyQuotes={isUser ? undefined : replyQuotes.get(m.id)}
+            quoteOrigin={!isUser ? undefined : branchQuote?.messageId === m.id ? branchQuote.origin : quoteOrigins.get(m.id)}
+            onOpenQuoteOrigin={isUser ? onOpenQuoteOrigin : undefined}
             turnAnchors={anchorsForMsg.length > 0 ? anchorsForMsg : undefined}
             workflowRuns={isUser ? undefined : workflowsByMessage.get(m.id)}
             onOpenWorkflowRun={openWorkflowRun}
@@ -570,11 +660,26 @@ function PaneMessageListInner({
             onMentionClick={onMentionClick}
             steers={isUser ? undefined : steers.byReply.get(m.id)}
             onVisibleSmoothingChange={
-              !isUser && m.id === tailAssistantId ? handleTailSmoothingChange : undefined
+              !ghost && !isUser && m.id === tailAssistantId ? handleTailSmoothingChange : undefined
             }
             readOnly={readOnly}
           />
           </DeferredToolCallsScope>
+          {/* The reply a rerun replaced, over the new one while it fades out: inert from the first frame (MO-09). */}
+          {phase === 'live' && leaving && i === landedAt + 1 && !isUser && (
+            <motion.div
+              className="terminal-message-leaving"
+              initial={LEAVING_FROM}
+              animate={LEAVING_TO}
+              transition={LEAVING_TRANSITION}
+              onAnimationComplete={leavingDone}
+              aria-hidden
+              inert
+              style={LEAVING_STYLE}
+            >
+              {leaving}
+            </motion.div>
+          )}
           {!isUser &&
             node.status !== 'streaming' &&
             !tailAnswerSmoothing &&
@@ -589,11 +694,82 @@ function PaneMessageListInner({
       </React.Fragment>
     );
   };
-  const renderSteer = (id: string) => {
+  const renderSteer = (id: string, phase: 'live' | 'leaving' = 'live') => {
     const i = steers.inline.get(id);
     const m = i === undefined ? undefined : node.messages[i];
-    return m && i !== undefined && !hideMessage?.(m, i, node.messages) ? renderRow(m, i, 'assistant') : null;
+    return m && i !== undefined && !hideMessage?.(m, i, node.messages) ? renderRow(m, i, 'assistant', phase) : null;
   };
+
+  // Rows and collaboration folds in display order; a row before a fold
+  // keeps an answer's spacing, as a fold reads as a line in the flow.
+  type Entry = { kind: 'row'; m: ChatMessage; i: number } | { kind: 'fold'; i: number; fold: CollabFold };
+  const shown = (m: ChatMessage, i: number) => !(i < mountFrom || hideMessage?.(m, i, node.messages) || leftOut(m));
+  const entries: Entry[] = [];
+  for (let i = 0; i < node.messages.length; i++) {
+    const fold = collabFolds.get(i);
+    if (!fold) {
+      if (shown(node.messages[i], i)) entries.push({ kind: 'row', m: node.messages[i], i });
+      continue;
+    }
+    entries.push({ kind: 'fold', fold, i });
+    fold.told.forEach((told, n) => {
+      entries.push({ kind: 'row', m: toldMessage(node.messages[told.messageIndex], told.text, n), i: told.messageIndex });
+    });
+    i = fold.end - 1;
+  }
+  const renderEntries = (selected = entries, phase: 'live' | 'held' | 'leaving' = 'live') => {
+    return selected.map((entry, e) => {
+      const beforeFold = selected[e + 1]?.kind === 'fold';
+      if (entry.kind === 'row') return renderRow(entry.m, entry.i, beforeFold ? 'assistant' : undefined, phase);
+      const { fold } = entry;
+      const inner: React.ReactNode[] = [];
+      for (let k = fold.start; k < fold.end; k++) {
+        if (shown(node.messages[k], k)) inner.push(renderRow(node.messages[k], k, k === fold.end - 1 ? 'assistant' : undefined, phase));
+      }
+      const words = collabFoldWords(fold);
+      const folded = node.messages.slice(fold.start, fold.end);
+      const lastStart = folded.findLast((msg) => msg.role === 'user');
+      return (
+        <LineCollabFold key={`collab-${node.messages[fold.start].id}`} lead={words.lead} rest={words.rest} inert={phase === 'held'}
+          at={fold.live ? undefined : clockTime(lastStart?.createdAt)} live={fold.live} find={(query) => folded.some(query.message)}
+          unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}>
+          {inner}
+        </LineCollabFold>
+      );
+    });
+  };
+  const captureRerun = React.useEffectEvent((announced: RerunReplacement) => {
+    if (announced.nodeId !== nodeId) return;
+    const at = node.messages.findIndex(m => m.id === announced.replacedId);
+    if (at < 0) return;
+    const oldEntries = entries.filter(entry => entry.i >= at);
+    const held = renderEntries(oldEntries, 'held');
+    // Resolve the key in this mounted list. A previous retry may already own
+    // the original row even after the server realigned its optimistic id.
+    const keys = rerunKeysRef.current;
+    keys.set(announced.userMessageId, keys.get(announced.rowKey) ?? announced.rowKey);
+    const downstream = reduceMotion ? [] : renderEntries(oldEntries.filter(entry => entry.i > at), 'leaving');
+    setRerun({ replacement: announced, messagesThen: node.messages, heldFrom: at, held, replies: downstream.length ? (
+      <NodeUserInputContext.Provider value={userInputCtx}>
+        <AwaitingApprovalContext.Provider value={awaitingApproval}>
+          <SteerSlotContext.Provider value={id => renderSteer(id, 'leaving')}>{downstream}</SteerSlotContext.Provider>
+        </AwaitingApprovalContext.Provider>
+      </NodeUserInputContext.Provider>
+    ) : null });
+  });
+  React.useLayoutEffect(() => onRerun(announced => captureRerun(announced)), []);
+  const hasLeavingRow = !!leaving && entries.some(entry => entry.kind === 'row' && entry.i === landedAt + 1 && entry.m.role === 'assistant');
+  React.useLayoutEffect(() => {
+    if (landedAt >= 0 && !hasLeavingRow) leavingDone();
+  }, [landedAt, hasLeavingRow, leavingDone]);
+  const rows = renderEntries();
+  if (heldRerun) {
+    const first = entries.findIndex(entry => entry.i >= heldRerun.heldFrom);
+    const from = first < 0 ? rows.length : first;
+    // Drawn from the messages as they were, the rows from the replaced one on
+    // are the held ones; otherwise they go before what arrived since.
+    rows.splice(from, heldMessages ? rows.length - from : 0, ...heldRerun.held);
+  }
 
   return (
     <NodeUserInputContext.Provider value={userInputCtx}>
@@ -624,62 +800,19 @@ function PaneMessageListInner({
         <MessagesLoadingPlaceholder key={node.nodeId} nodeId={node.nodeId} connectionId={backendConnectionId}
           reduceMotion={prefs.reduceMotion} />
       )}
-      {(() => {
-        // Rows and collaboration folds in display order; a row before a fold
-        // keeps an answer's spacing, as a fold reads as a line in the flow.
-        type Entry = { kind: 'row'; m: ChatMessage; i: number } | { kind: 'fold'; fold: CollabFold };
-        const shown = (m: ChatMessage, i: number) => !(i < mountFrom || hideMessage?.(m, i, node.messages) || leftOut(m));
-        const entries: Entry[] = [];
-        for (let i = 0; i < node.messages.length; i++) {
-          const fold = collabFolds.get(i);
-          if (!fold) {
-            if (shown(node.messages[i], i)) entries.push({ kind: 'row', m: node.messages[i], i });
-            continue;
-          }
-          entries.push({ kind: 'fold', fold });
-          fold.told.forEach((told, n) => entries.push({ kind: 'row', m: toldMessage(node.messages[told.messageIndex], told.text, n), i: told.messageIndex }));
-          i = fold.end - 1;
-        }
-        return entries.map((entry, e) => {
-          const beforeFold = entries[e + 1]?.kind === 'fold';
-          if (entry.kind === 'row') return renderRow(entry.m, entry.i, beforeFold ? 'assistant' : undefined);
-          const { fold } = entry;
-          const inner: React.ReactNode[] = [];
-          for (let k = fold.start; k < fold.end; k++) {
-            if (shown(node.messages[k], k)) inner.push(renderRow(node.messages[k], k, k === fold.end - 1 ? 'assistant' : undefined));
-          }
-          const words = collabFoldWords(fold);
-          const folded = node.messages.slice(fold.start, fold.end);
-          const lastStart = folded.findLast((msg) => msg.role === 'user');
-          return (
-            <LineCollabFold key={`collab-${node.messages[fold.start].id}`} lead={words.lead} rest={words.rest}
-              at={fold.live ? undefined : clockTime(lastStart?.createdAt)} live={fold.live} find={(query) => folded.some(query.message)}
-              unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}>
-              {inner}
-            </LineCollabFold>
-          );
-        });
-      })()}
+      {rows}
 
       {inheritedCount > 0 && inheritedCount === node.messages.length && (
-        <div
-          className="t-inherited-divider"
-          role="separator"
-          aria-label={`Inherited history: ${inheritedCount} messages`}
-          data-inherited-count={inheritedCount}
-          title={node.forkedFromNodeId
-            ? `Copied from ${node.forkedFromNodeId} when this thread was extracted.`
-            : 'Copied from the parent conversation when this thread was extracted.'}
-        >
-          <span>Inherited history · {inheritedCount} messages</span>
-        </div>
+        <InheritedHistoryDivider inheritedCount={inheritedCount} forkedFromNodeId={node.forkedFromNodeId} />
       )}
 
       {/* A fold still replying spins on its own line. */}
       {!tailHidden && ![...collabFolds.values()].some((fold) => fold.live) && (
         <StreamActivityIndicator
+          mode={activity?.mode}
           label={activity?.label}
           detail={activity?.detail}
+          waiting={activity?.waiting}
           streamingStartedAt={node.streamingStartedAt}
           live={node.status === 'streaming' && !node.visibleResponseComplete}
         />
@@ -694,7 +827,8 @@ function PaneMessageListInner({
           followUps={followUpsNode.followUps}
           status={followUpsNode.status}
           visibleResponseComplete={followUpsNode.visibleResponseComplete}
-          followUpsGenerating={followUpsNode.followUpsGenerating}
+          loading={loading}
+          reduced={reduceMotion}
           leaving={!showSection}
           onLeft={followUpsLeft}
           // Rows show only once the turn ended: set while it runs, the flag
@@ -730,14 +864,17 @@ export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   prev.contentStyle === next.contentStyle &&
   prev.streaming === next.streaming &&
   prev.onRetryTurn === next.onRetryTurn &&
+  prev.onRetryTurnOnModel === next.onRetryTurnOnModel &&
+  prev.retryModels === next.retryModels &&
   prev.onContinueTurn === next.onContinueTurn &&
-  prev.onEditUserMessage === next.onEditUserMessage &&
   prev.onContinueFollowUp === next.onContinueFollowUp &&
   prev.onBranchFollowUp === next.onBranchFollowUp &&
   (prev.followUpsDisabled ?? false) === (next.followUpsDisabled ?? false) &&
   (prev.readOnly ?? false) === (next.readOnly ?? false) &&
   prev.anchorsByMessage === next.anchorsByMessage &&
   prev.onOpenBranch === next.onOpenBranch &&
+  prev.branchQuote === next.branchQuote &&
+  prev.onOpenQuoteOrigin === next.onOpenQuoteOrigin &&
   prev.onBranchFromMessage === next.onBranchFromMessage &&
   prev.contextNames === next.contextNames &&
   prev.onMentionClick === next.onMentionClick &&
@@ -791,12 +928,36 @@ interface LatestWarning {
   ownerId: string;
 }
 
+/**
+ * Claude's API retries, which history still holds as warnings: the CLI
+ * retried each one itself, so none was a failure. New retries arrive as
+ * activity (retry_start) and are never stored.
+ */
+const isStoredRetry = (warning: RuntimeWarning) => warning.source === 'anthropic-api';
+
 /** The node's newest runtime warning, from a message or else the node. */
 function latestWarning(node: ChatNodeState | undefined): LatestWarning | null {
   if (!node) return null;
-  const owner = node.messages.findLast(message => message.warnings?.length);
-  const warning = owner?.warnings?.at(-1) ?? node.warning;
-  return warning ? { warning, ownerId: owner?.id ?? node.activeTurnId ?? '' } : null;
+  const last = node.messages.at(-1);
+  const latest = last?.warnings?.findLast(w => !isStoredRetry(w));
+  if (last && latest) return { warning: latest, ownerId: last.id };
+
+  const live = node.warning;
+  if (live?.code === 'model_fallback' && node.status === 'streaming') {
+    // The reducer keeps the node copy across turns. Stamped warnings name their
+    // turn, and an unstamped warning shares its object with the owning message.
+    const current = 'turnId' in live && typeof live.turnId === 'string'
+      ? live.turnId === node.activeTurnId
+      : !node.messages.some(message => message.warnings?.includes(live));
+    if (current && !isStoredRetry(live)) return { warning: live, ownerId: node.activeTurnId ?? '' };
+  }
+  for (let i = node.messages.length - 2; i >= 0; i--) {
+    const message = node.messages[i];
+    const warning = message.warnings?.findLast(w => !isStoredRetry(w) && w.code !== 'model_fallback');
+    if (warning) return { warning, ownerId: message.id };
+  }
+  return live && !isStoredRetry(live) && live.code !== 'model_fallback'
+    ? { warning: live, ownerId: node.activeTurnId ?? '' } : null;
 }
 
 const sameWarning = (a: LatestWarning | null, b: LatestWarning | null) =>
@@ -813,9 +974,10 @@ function RuntimeWarningBannerInner({ nodeId }: { nodeId: string }) {
   const [dismissedKey, setDismissedKey] = React.useState<string>();
   const warning = latest?.warning;
   const key = latest ? `${latest.ownerId}:${latest.warning.source}:${latest.warning.category}:${latest.warning.message}` : undefined;
+  const arrival = useBannerArrival(!!warning && key !== dismissedKey);
   if (!warning || key === dismissedKey) return null;
   const label = warning.source === 'mcp' ? `MCP server "${warning.serverName ?? 'unknown'}"` : warning.source;
-  return <div role="status" className="t-pre-block" style={{ margin: '8px 0', display: 'flex', gap: 8 }}>
+  return <div role="status" data-banner-arrival={arrival} className="t-pre-block" style={{ margin: '8px 0', display: 'flex', gap: 8 }}>
     <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{label}: {warning.message}</span>
     <button type="button" aria-label="Dismiss warning" onClick={() => setDismissedKey(key)}><CloseIcon size="sm" /></button>
   </div>;
@@ -828,11 +990,13 @@ function McpServerErrorInner({ error }: { error: ChatNodeState['mcpServerError']
   const errorKey = error ? `${error.serverName}::${error.error}` : null;
   React.useEffect(() => { setDismissed(false); }, [errorKey]);
 
+  const arrival = useBannerArrival(!!error && !dismissed);
   if (!error || dismissed) return null;
 
   return (
     <div
       role="alert"
+      data-banner-arrival={arrival}
       style={{
         margin: '8px 0',
         padding: '6px 10px',
@@ -901,7 +1065,8 @@ function FollowUpsSectionInner({
   followUps,
   status,
   visibleResponseComplete,
-  followUpsGenerating,
+  loading,
+  reduced,
   leaving,
   onLeft,
   arriving,
@@ -915,6 +1080,8 @@ function FollowUpsSectionInner({
   onBranchFollowUp,
   disabled,
 }: FollowUpFields & {
+  loading: boolean;
+  reduced: boolean;
   /** A send cleared it: fade out (120ms), then onLeft. */
   leaving: boolean;
   onLeft: () => void;
@@ -946,7 +1113,15 @@ function FollowUpsSectionInner({
       el.style.opacity = '';
     };
   }, [leaving, onLeft]);
-  const loading = followUpsLoading({ followUps, status, followUpsGenerating });
+  const [wasLoading, setWasLoading] = React.useState(loading);
+  const [fading, setFading] = React.useState(false);
+  if (wasLoading !== loading) {
+    setWasLoading(loading);
+    setFading(!loading && !reduced && !collapsed);
+  }
+  React.useEffect(() => {
+    if (reduced && arriving && !loading) onArrived();
+  }, [reduced, arriving, loading, onArrived]);
   // On a phone a background branch leaves the screen as it was, so the button
   // keeps the trace: it reads Branched. New follow-ups start clean.
   const phone = usePhoneLayout();
@@ -981,27 +1156,30 @@ function FollowUpsSectionInner({
         </button>
       </h3>}
       <div id={contentId} hidden={collapsed}>
-        {loading ? (
-          <>
-            <div className="t-followups-loading" role="status"><SpinnerIcon className="motion-safe:animate-spin" />Preparing next steps…</div>
-            <div aria-hidden>{Array.from({ length: limit }, (_, i) => <div key={i} className="t-followup-skeleton" />)}</div>
-          </>
-        ) : followUps.slice(0, limit).map((q, i, shown) => (
-          <FollowUpRow
-            key={i}
-            index={i}
-            question={q}
-            arriving={arriving}
-            onArrived={i === shown.length - 1 ? onArrived : undefined}
-            disabled={disabled || (status === 'streaming' && !visibleResponseComplete)}
-            onContinue={onContinueFollowUp}
-            onBranch={(question) => {
-              if (phone) setBranched((prev) => new Set(prev).add(question));
-              onBranchFollowUp(question);
-            }}
-            branched={phone && branched.has(q)}
-          />
-        ))}
+        {loading && <span className="sr-only" role="status">Preparing next steps…</span>}
+        <div className="t-followup-layers">
+          {(loading || (fading && !reduced && !collapsed)) && <div className="t-followup-placeholder" aria-hidden inert
+            data-leaving={loading ? undefined : ''}
+            onAnimationEnd={event => { if (event.target === event.currentTarget) setFading(false); }}>
+            {Array.from({ length: limit }, (_, i) => <div key={i} className="t-followup-skeleton" />)}
+          </div>}
+          {!loading && <div className="t-followup-choices">{followUps.slice(0, limit).map((q, i, shown) => (
+              <FollowUpRow
+                key={i}
+                index={i}
+                question={q}
+                arriving={arriving && !reduced}
+                onArrived={i === shown.length - 1 ? onArrived : undefined}
+                disabled={disabled || (status === 'streaming' && !visibleResponseComplete)}
+                onContinue={onContinueFollowUp}
+                onBranch={(question) => {
+                  if (phone) setBranched((prev) => new Set(prev).add(question));
+                  onBranchFollowUp(question);
+                }}
+                branched={phone && branched.has(q)}
+              />
+          ))}</div>}
+        </div>
       </div>
     </section>
   );

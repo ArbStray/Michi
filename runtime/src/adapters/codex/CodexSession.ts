@@ -1,5 +1,5 @@
 import { ApprovalCoordinator, chatApprovalOptions, forcedApprovalOptions } from '../../core/approvals';
-import { assertPermissionAnswer, nextInteractionRequestId } from '../../core/pendingInteractions';
+import { nextInteractionRequestId, PendingPermissions } from '../../core/pendingInteractions';
 import { randomUUID } from 'node:crypto';
 import type {
   AgentSession,
@@ -40,11 +40,12 @@ import { createCodexTranslator } from './codexEventTranslator';
 import { imageEventPayload, resolveShowImage, shownImage } from '../../core/showImage';
 import { hostEventSink } from '../../core/hostEventSink';
 import { prepareAttachments } from '../../core/attachments';
+import { fitImagesForModel } from '../../core/imageFit';
 import { formElicitationContent, formElicitationFields } from '../../core/formElicitation';
 import { askUserAnswers } from '../../mcp-host/askUser';
 import { codexChatTurnPolicy, codexRunTurnPolicy } from './codexTurnPolicy';
-import { CODEX_RESTRICTED_TURN_POLICY } from './codexRestrictedProfile';
-import { CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, isCodexModeKind } from './codexProtocol';
+import { CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck } from './codexRestrictedProfile';
+import { CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, isCodexModeKind, threadMcpServers, type CodexMcpStatus, CODEX_HOST_MCP_SERVER } from './codexProtocol';
 import { codexSpawnSignal, codexSpawnedThreadIds } from './codexCollab';
 import type { CodexHostText } from './CodexRuntime';
 import { importCodexGeneratedImage } from './codexGeneratedImage';
@@ -130,11 +131,14 @@ export interface CodexSessionDeps {
   workspaceAccess?: 'read_only' | 'read_write';
   workspaceWritableRoots?: readonly string[];
   workspacePrivateLoopback?: boolean;
+  workspaceInternet?: boolean;
   readOnlyDeniedPaths?: readonly string[];
   nativeShell?: false;
   nativeWebSearch?: false;
   /** RuntimeSessionBootstrapOptions.outputSchema; a headless owner's only: every turn's outputSchema. */
   outputSchema?: Record<string, unknown>;
+  /** RuntimeSessionBootstrapOptions.hostMcpOnly; an interactive owner's only. */
+  hostMcpOnly?: boolean;
   recover?: (session: CodexSession) => Promise<void>;
   cancelTimeoutMs?: number;
   /** How long an idle compaction may run before it is interrupted. Default 300s. */
@@ -205,12 +209,16 @@ export class CodexSession implements AgentSession {
   readonly workspaceWritableRoots?: readonly string[];
   /** A read-write Run's commands get a loopback of their own behind Codex's network proxy (workspacePrivateLoopback). */
   readonly privateLoopback: boolean;
+  /** A headless Run's commands reach the internet through Codex's network proxy, never this machine (workspaceInternet). */
+  readonly internet: boolean;
   /** Locations hidden by the Run's permission profile. */
   public readonly readOnlyDeniedPaths: readonly string[] | undefined;
   /** An Agent Run's outputSchema: its turns' final message is that JSON; undefined for a chat. */
   private readonly outputSchema: Record<string, unknown> | undefined;
   /** An Agent Run the host denies the shell: its threads run with Codex's command tools off (CODEX_SHELL_FEATURES_OFF). */
   public readonly shellOff: boolean;
+  private readonly readOnlyBranch: boolean;
+  openedHostMcpOnly?: boolean;
   /** A headless owner whose policy does not allow Browse: no native web search (Codex asks no permission for it). */
   public readonly webSearchOff: boolean;
 
@@ -227,6 +235,15 @@ export class CodexSession implements AgentSession {
   /** An Agent Run with read-only access (workspaceAccess). */
   get readOnlyRun(): boolean {
     return this.workspaceAccess === 'read_only';
+  }
+
+  /**
+   * The thread keeps only the host's MCP server: a read-only workflow
+   * branch (hostMcpOnly), or a chat whose thread opens inside a read-only
+   * step's turn (a branch restored for a retry). send() checks it again.
+   */
+  get hostMcpOnly(): boolean {
+    return this.interactive && (this.readOnlyBranch || this.approvals.turnGuard(this.owner, this.ownerUserId) === 'readonly');
   }
 
   /** An Agent Run with read-write access (workspaceAccess). */
@@ -246,7 +263,7 @@ export class CodexSession implements AgentSession {
    * not the legacy sandbox, and opens only when Codex reports it active.
    */
   get runPermissionProfile(): boolean {
-    return this.privateLoopback || this.workspaceWritableRoots !== undefined || this.readOnlyDeniedPaths !== undefined;
+    return this.privateLoopback || this.internet || this.workspaceWritableRoots !== undefined || this.readOnlyDeniedPaths !== undefined;
   }
 
   /** Either Meta agent toolset: read-only offline turns, every approval declined (assistant/policy.ts). */
@@ -360,10 +377,7 @@ export class CodexSession implements AgentSession {
 
   // Permission state — Michi request ids (NOT JSON-RPC ids)
   /** Exposed for test inspection (security contract tests). Do not mutate externally. */
-  public readonly pendingPermissions = new Map<
-    number,
-    { resolve: (optionId: string | null) => void; timer: NodeJS.Timeout; toolName?: string; forced?: boolean }
-  >();
+  public readonly pendingPermissions = new PendingPermissions();
 
   // User input state — as permissions, but a question waits for the user with no time limit
   private readonly pendingUserInputs = new Map<
@@ -371,7 +385,32 @@ export class CodexSession implements AgentSession {
     { resolve: (answers: UserInputAnswer[] | null) => void }
   >();
 
-  /** MCP servers of the user's config this thread disables (CodexRuntime.openThread); the title thread disables them too. */
+  public selectedMcpServers: ReadonlySet<string> = new Set();
+  private readonly mcpErrors = new Map<string, string>();
+  private readonly stateListeners = new Set<() => void>();
+
+  getSessionState() {
+    return { runtimeId: this.runtimeId, mcpErrors: Array.from(this.mcpErrors, ([serverName, error]) => ({ serverName, error })) };
+  }
+
+  onSessionState(notify: () => void): () => void {
+    this.stateListeners.add(notify);
+    return () => { this.stateListeners.delete(notify); };
+  }
+
+  updateMcpErrors(statuses: readonly CodexMcpStatus[]): void {
+    this.mcpErrors.clear();
+    for (const status of statuses) {
+      if (typeof status.name !== 'string' || !this.selectedMcpServers.has(status.name) || status.runtimeStatus === 'disabled') continue;
+      const error = status.runtimeStatus === 'authenticationRequired' || status.authStatus === 'notLoggedIn' ? 'Authentication required'
+        : typeof status.toolsError === 'string' && status.toolsError ? status.toolsError
+        : status.runtimeStatus === 'failed' ? 'MCP server connection failed' : null;
+      if (error) this.mcpErrors.set(status.name, error);
+    }
+    for (const notify of this.stateListeners) notify();
+  }
+
+  /** Configured servers, including workspace selections, to disable on the separate title thread. */
   public userMcpServers: string[] = [];
 
   // ---- Restricted sessions: sub-agents are stopped on sight -------------------
@@ -415,9 +454,11 @@ export class CodexSession implements AgentSession {
     this.workspaceAccess = this.interactive ? undefined : deps.workspaceAccess;
     this.workspaceWritableRoots = this.workspaceAccess === 'read_write' ? deps.workspaceWritableRoots : undefined;
     this.privateLoopback = this.workspaceAccess === 'read_write' && deps.workspacePrivateLoopback === true;
+    this.internet = this.workspaceAccess !== undefined && deps.workspaceInternet === true;
     this.readOnlyDeniedPaths = this.workspaceAccess !== undefined ? deps.readOnlyDeniedPaths : undefined;
     this.outputSchema = this.interactive ? undefined : deps.outputSchema;
     this.shellOff = !this.interactive && deps.nativeShell === false;
+    this.readOnlyBranch = this.interactive && deps.hostMcpOnly === true;
     this.webSearchOff = !this.interactive && deps.nativeWebSearch === false;
     this.recover = deps.recover;
     this.cancelTimeoutMs = deps.cancelTimeoutMs ?? 5_000;
@@ -505,6 +546,14 @@ export class CodexSession implements AgentSession {
       }
       controller.signal.throwIfAborted();
       await this.refreshAgentRunTools(controller.signal);
+      const turnGuard = this.interactive ? this.approvals.turnGuard(this.owner, this.ownerUserId) : 'none';
+      if (turnGuard === 'readonly') {
+        const statuses = await abortable(threadMcpServers(this.client, this.threadId), controller.signal);
+        const check = codexRestrictedMcpCheck(statuses);
+        if (!check.ok) throw new Error(`Codex cannot run this read-only workflow step: ${check.reason}`);
+      }
+      if (this.mcpErrors.size) yield { kind: 'session_state', state: this.getSessionState() };
+      controller.signal.throwIfAborted();
       const skillTurn = input?.skill ? await this.buildSkillTurn(input.skill, text, controller.signal) : null;
       const turnPrefix = this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
       const outgoingText = turnPrefix + (skillTurn?.text ?? text);
@@ -516,6 +565,9 @@ export class CodexSession implements AgentSession {
       // `localImage` is the only attachment input variant Michi sends, so
       // non-image attachments are named by path instead of dropped silently.
       const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, outgoingText);
+      // Codex sends a localImage at its original size, so it gets a copy fitted to the model's limits.
+      const modelImages = await fitImagesForModel(imageAttachments, { signal: controller.signal });
+      controller.signal.throwIfAborted();
       // Spaces chat and maintenance do not participate in ordinary chat
       // metadata, and a skill turn follows the skill's own output rules.
       const textForModel = turnContextPrefix(this.host.profile.maintenancePromptPrefix?.(maintenanceContext) ?? '', input)
@@ -580,7 +632,7 @@ export class CodexSession implements AgentSession {
       this.history.push({ role: 'user', content: input?.skill ? turnPrefix + skillHistoryText(input.skill, text) : outgoingText });
       this.markTranslatorTurnStart?.();
 
-      const turnInput = codexTurnInput(textForModel, skillTurn?.input, imageAttachments);
+      const turnInput = codexTurnInput(textForModel, skillTurn?.input, modelImages);
 
       // Start the real turn immediately. Title and response events share the
       // queue and are delivered in whichever order they actually complete.
@@ -592,7 +644,6 @@ export class CodexSession implements AgentSession {
         this.settleNativeTurn = () => resolve({ ok: true });
       });
       if (this.interactive) this.permissionModeForTurn = this.host.permissions.mode(this.owner, this.ownerUserId);
-      const turnGuard = this.interactive ? this.approvals.turnGuard(this.owner, this.ownerUserId) : 'none';
       const mainTurnStart = this.client.request('turn/start', codexTurnStartParams({
         // The Michi assistant runs read-only and offline whatever the chat's mode.
         policy: this.isAssistant ? CODEX_RESTRICTED_TURN_POLICY
@@ -712,6 +763,19 @@ export class CodexSession implements AgentSession {
       // A turn stopped for a sub-agent ended as interrupted; it failed.
       if (pendingTurnEnd && this.subagentBlocked && pendingTurnEnd.stopReason === 'cancelled') {
         pendingTurnEnd = { kind: 'turn_end', stopReason: 'error' };
+      }
+      if (pendingTurnEnd?.stopReason === 'completed' && !controller.signal.aborted && this.interactive
+        && input?.assistantMessageId && this.activeNativeTurnId && this.nativeSettled) {
+        try {
+          this.host.bindings.forkAnchors.saveForkAnchor({
+            nodeId: this.owner.key, nativeSessionId: this.threadId,
+            assistantMessageId: input.assistantMessageId, nativeMessageId: this.activeNativeTurnId,
+          }, this.runtimeId);
+        } catch (error) {
+          this.host.observability.log('warn', 'chat', 'Codex fork anchor could not be persisted', {
+            nodeId: this.owner.key, error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
       if (pendingTurnEnd) yield pendingTurnEnd;
       if (assistantChunks.length > 0) {
@@ -989,20 +1053,11 @@ export class CodexSession implements AgentSession {
   }
 
   respondToPermission(requestId: number, optionId: string): void {
-    assertPermissionAnswer(this.owner, optionId);
-    const entry = this.pendingPermissions.get(requestId);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    this.pendingPermissions.delete(requestId);
-    entry.resolve(optionId);
+    this.pendingPermissions.answer(this.owner, requestId, optionId);
   }
 
   cancelPermission(requestId: number): void {
-    const entry = this.pendingPermissions.get(requestId);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    this.pendingPermissions.delete(requestId);
-    entry.resolve(null);
+    this.pendingPermissions.cancel(requestId);
   }
 
   respondToUserInput(requestId: number, answers: UserInputAnswer[]): void {
@@ -1217,24 +1272,10 @@ export class CodexSession implements AgentSession {
   }
 
   private awaitPermission(requestId: number, signal?: AbortSignal, toolName?: string, forced = false): Promise<string | null> {
-    // The queue the request was pushed on, so the resolution reaches its turn.
     const queue = this.queue;
-    return new Promise<string | null>((resolve) => {
-      const onAbort = () => this.cancelPermission(requestId);
-      const finish = (value: string | null) => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve(value);
-      };
-      const timer = setTimeout(() => {
-        this.pendingPermissions.delete(requestId);
-        // Unanswered: the request is declined. Say so, as ACP does, so the
-        // host clears the pending request and no late answer is offered.
-        queue.push({ kind: 'permission_resolved', requestId });
-        finish(null);
-      }, this.approveTimeoutMs);
-      this.pendingPermissions.set(requestId, { resolve: finish, timer, toolName, ...(forced ? { forced } : {}) });
-      signal?.addEventListener('abort', onAbort, { once: true });
-      if (signal?.aborted) onAbort();
+    return this.pendingPermissions.register(requestId, {
+      toolName, signal, forced, timeoutMs: this.approveTimeoutMs,
+      onTimeout: () => queue.push({ kind: 'permission_resolved', requestId }),
     });
   }
 
@@ -1242,42 +1283,27 @@ export class CodexSession implements AgentSession {
    * Terminate all pending approvals and push a terminal event pair.
    * Called by CodexRuntime when the daemon exits unexpectedly.
    */
-  markCrashed(reason: string): void {
+  markCrashed(reason: string | Error): void {
     if (this.state === 'crashed' || this.state === 'disposed') return;
     this.state = 'crashed';
     this.resolveNativeTurnIdReady(null);
-    this.transportAbort.abort(new Error(reason));
+    const error = typeof reason === 'string' ? new Error(reason) : reason;
+    this.transportAbort.abort(error);
     this.unsubscribeNotification?.();
     this.unsubscribeNotification = null;
 
     this.clearInteractions();
 
-    // Clean up child thread tracking. The children ran in the daemon that
-    // exited: nothing will report the background ones.
-    const ends = this.backgroundSubagentEnds();
-    this.unsubGlobalNotification?.();
-    this.unsubGlobalNotification = null;
-    for (const [, unsub] of this.childNotificationUnsubs) unsub();
-    this.childNotificationUnsubs.clear();
-    this.childThreadInfos.clear();
-    this.childTurnIds.clear();
-    this.childPublishedTurn.clear();
-    this.childSpawnTurn.clear();
-    this.verifiedChildren.clear();
-    this.completedChildTurns.clear();
-    this.idleChildCompletions.clear();
-    this.idleChildEnded.clear();
-    this.endBackgroundSubagents(ends);
+    this.stopChildTracking();
 
-    this.queue.push({ kind: 'runtime_error', error: reason });
+    this.queue.push({ kind: 'runtime_error', error: error.message });
     this.queue.push({ kind: 'turn_end', stopReason: 'error' });
     this.queue.dispose();
   }
 
   private clearInteractions(): void {
     this.interactionAbort.abort();
-    for (const entry of this.pendingPermissions.values()) { clearTimeout(entry.timer); entry.resolve(null); }
-    this.pendingPermissions.clear();
+    this.pendingPermissions.cancelAll();
     for (const entry of this.pendingUserInputs.values()) entry.resolve(null);
     this.pendingUserInputs.clear();
   }
@@ -1567,6 +1593,16 @@ export class CodexSession implements AgentSession {
     this.unsubscribeNotification = this.client.onNotification(
       this.threadId,
       (method, params) => {
+        if (method === 'mcpServer/startupStatus/updated' && typeof params.name === 'string' && params.name !== CODEX_HOST_MCP_SERVER) {
+          if (this.selectedMcpServers.has(params.name)) {
+            if (params.status === 'ready') this.mcpErrors.delete(params.name);
+            else if (params.status === 'failed') this.mcpErrors.set(params.name, typeof params.error === 'string' ? params.error
+              : params.failureReason === 'reauthenticationRequired' ? 'Authentication required' : 'MCP server connection failed');
+            else return;
+            for (const notify of this.stateListeners) notify();
+          }
+          return;
+        }
         if (this.state === 'crashed' || this.state === 'disposed' || this.nativeSettled) return;
         const turn = params.turn as { id?: string; status?: string } | undefined;
         const turnId = typeof params.turnId === 'string' ? params.turnId : turn?.id;
@@ -1786,6 +1822,24 @@ export class CodexSession implements AgentSession {
     return sessionOwnerContext(this.host.principal, this.ownerUserId, this.workspaceId, this.owner);
   }
 
+  /** Stop following child threads (crash or dispose): nothing will report the background ones, so their ends are published here. */
+  private stopChildTracking(): void {
+    const ends = this.backgroundSubagentEnds();
+    this.unsubGlobalNotification?.();
+    this.unsubGlobalNotification = null;
+    for (const [, unsub] of this.childNotificationUnsubs) unsub();
+    this.childNotificationUnsubs.clear();
+    this.childThreadInfos.clear();
+    this.childTurnIds.clear();
+    this.childPublishedTurn.clear();
+    this.childSpawnTurn.clear();
+    this.verifiedChildren.clear();
+    this.completedChildTurns.clear();
+    this.idleChildCompletions.clear();
+    this.idleChildEnded.clear();
+    this.endBackgroundSubagents(ends);
+  }
+
   /**
    * How each background child this session still tracks ends now that
    * Michi stops listening to it: the outcome it finished with while the
@@ -1980,22 +2034,7 @@ export class CodexSession implements AgentSession {
     this.unsubscribeNotification?.();
     this.unsubscribeNotification = null;
 
-    // Unsubscribe global + child thread notification handlers
-    const ends = this.backgroundSubagentEnds();
-    this.unsubGlobalNotification?.();
-    this.unsubGlobalNotification = null;
-    for (const [, unsub] of this.childNotificationUnsubs) unsub();
-    this.childNotificationUnsubs.clear();
-    this.childThreadInfos.clear();
-    this.childTurnIds.clear();
-    this.childPublishedTurn.clear();
-    this.childSpawnTurn.clear();
-    this.verifiedChildren.clear();
-    this.completedChildTurns.clear();
-    this.idleChildCompletions.clear();
-    this.idleChildEnded.clear();
-    // Michi stops listening to the children: their outcome will not arrive.
-    this.endBackgroundSubagents(ends);
+    this.stopChildTracking();
 
     // A Run's commands end with it: Codex keeps a command running after
     // turn/interrupt, as a background terminal of the thread.

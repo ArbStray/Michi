@@ -50,22 +50,22 @@ test("a person's edit or automatic resend stamps the shared prefs it changes; a 
   const from = Date.now();
   const result = writePrefsChecked({
     edits: { uiFont: 'Mono', messageFont: SERVER_PREF_DEFAULTS.messageFont, trashTTLDays: 0 },
-    auto: { cornerRadius: 8 },
-    seeds: { codeWrap: true },
-    base: { cornerRadius: 4 },
+    auto: { focusDim: 8 },
+    seeds: { showSidebarTimestamps: true },
+    base: { focusDim: 20 },
   });
   assert.equal(result.wrote, true);
-  assert.deepEqual(disk().prefs, { uiFont: 'Mono', trashTTLDays: 0, cornerRadius: 8, codeWrap: true });
-  assert.deepEqual(Object.keys(stamps()).sort(), ['cornerRadius', 'uiFont']);
+  assert.deepEqual(disk().prefs, { uiFont: 'Mono', trashTTLDays: 0, focusDim: 8, showSidebarTimestamps: true });
+  assert.deepEqual(Object.keys(stamps()).sort(), ['focusDim', 'uiFont']);
   assertStampedHere('uiFont', from);
-  assertStampedHere('cornerRadius', from);
-  assert.deepEqual(heard, [['uiFont', 'cornerRadius']]);
+  assertStampedHere('focusDim', from);
+  assert.deepEqual(heard, [['uiFont', 'focusDim']]);
   assert.deepEqual(disk().unrelated, { kept: true });
 
   // A value already held keeps its stamp, in either write.
   const before = stamps();
   assert.equal(writePrefsChecked({ edits: { uiFont: 'Mono' } }).wrote, false);
-  writePrefs({ uiFont: 'Mono', cornerRadius: 8 });
+  writePrefs({ uiFont: 'Mono', focusDim: 8 });
   assert.deepEqual(stamps(), before);
 
   // A local pref alone: written, never stamped, no one told.
@@ -75,33 +75,33 @@ test("a person's edit or automatic resend stamps the shared prefs it changes; a 
 });
 
 test('a seed and the migration from SQLite stamp nothing and tell no one', () => {
-  assert.deepEqual(writePrefsChecked({ seeds: { cornerRadius: 8, uiFont: 'Mono' } }).applied, ['cornerRadius']);
-  assert.equal(disk().prefs?.cornerRadius, 8);
+  assert.deepEqual(writePrefsChecked({ seeds: { focusDim: 8, uiFont: 'Mono' } }).applied, ['focusDim']);
+  assert.equal(disk().prefs?.focusDim, 8);
   assert.equal(disk().prefsSync, undefined);
 
   setDisk({ unrelated: { kept: true } });
   mock.method(console, 'log', () => {});
-  migrateFromSqlite({ uiFont: 'Mono', cornerRadius: 12, sidebarExpanded: { a: true } });
-  assert.deepEqual(disk().prefs, { uiFont: 'Mono', cornerRadius: 12 });
+  migrateFromSqlite({ uiFont: 'Mono', focusDim: 12, sidebarExpanded: { a: true } });
+  assert.deepEqual(disk().prefs, { uiFont: 'Mono', focusDim: 12 });
   assert.equal(disk().prefsSync, undefined);
   assert.deepEqual(heard, []);
 });
 
 test('the plain writes (an older window, update_settings, the notification level) stamp only the shared prefs whose value changed', () => {
   const from = Date.now();
-  writePrefs({ uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, cornerRadius: 8, notifications: 'off', trashTTLDays: 0, sidebarExpanded: true });
-  assert.deepEqual(disk().prefs, { uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, cornerRadius: 8, notifications: 'off', trashTTLDays: 0 });
-  assert.deepEqual(Object.keys(stamps()).sort(), ['cornerRadius', 'notifications']);
-  assertStampedHere('cornerRadius', from);
+  writePrefs({ uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, focusDim: 8, notifications: 'off', trashTTLDays: 0, sidebarExpanded: true });
+  assert.deepEqual(disk().prefs, { uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, focusDim: 8, notifications: 'off', trashTTLDays: 0 });
+  assert.deepEqual(Object.keys(stamps()).sort(), ['focusDim', 'notifications']);
+  assertStampedHere('focusDim', from);
   assertStampedHere('notifications', from);
-  assert.deepEqual(heard, [['cornerRadius', 'notifications']]);
+  assert.deepEqual(heard, [['focusDim', 'notifications']]);
 
   // A write its verify refuses (update_settings' conflict) stamps nothing.
   const before = stamps();
   const conflict = new Error('setting changed');
-  assert.throws(() => writePrefs({ cornerRadius: 12 }, () => { throw conflict; }), (error) => error === conflict);
+  assert.throws(() => writePrefs({ focusDim: 12 }, () => { throw conflict; }), (error) => error === conflict);
   assert.deepEqual(stamps(), before);
-  assert.equal(disk().prefs?.cornerRadius, 8);
+  assert.equal(disk().prefs?.focusDim, 8);
   assert.equal(heard.length, 1);
 });
 
@@ -116,13 +116,13 @@ test("an edit after a stamp from a machine whose clock runs ahead is stamped aft
 });
 
 test('the export holds every shared pref, set or default, with its stamp, and no local one', () => {
-  writePrefsChecked({ edits: { cornerRadius: 8, trashTTLDays: 0 } });
+  writePrefsChecked({ edits: { focusDim: 8, trashTTLDays: 0 } });
   const exported = exportSharedPrefs();
   assert.ok(isSharedPrefsFile(exported));
   assert.equal(exported.version, 1);
   assert.deepEqual(Object.keys(exported.entries), [...SHARED_SERVER_PREFS]);
   assert.deepEqual(exported.entries.uiFont, { value: 'Inter', at: 0, by: host }, 'set, never stamped');
-  assert.deepEqual(exported.entries.cornerRadius, { value: 8, at: stamps().cornerRadius.at, by: host });
+  assert.deepEqual(exported.entries.focusDim, { value: 8, at: stamps().focusDim.at, by: host });
   assert.deepEqual(exported.entries.terminalPalette, { value: SERVER_PREF_DEFAULTS.terminalPalette, at: 0, by: host }, 'a default');
   assert.equal('trashTTLDays' in exported.entries, false);
 
@@ -135,22 +135,22 @@ test('a merge takes each newer entry with its stamp, ignores older ones, breaks 
   const at = { at: T, by: 'mac' };
   setDisk({
     unrelated: { kept: true },
-    prefs: { uiFont: 'Inter', cornerRadius: 8, messageFont: 'Geist', codeWrap: true },
-    prefsSync: { uiFont: at, cornerRadius: at, messageFont: at, codeWrap: at },
+    prefs: { uiFont: 'Inter', focusDim: 8, messageFont: 'Geist', showSidebarTimestamps: true },
+    prefsSync: { uiFont: at, focusDim: at, messageFont: at, showSidebarTimestamps: at },
   });
   const changed = importSharedPrefs(file({
     uiFont: { value: 'Mono', at: T + 1, by: 'devdesktop' },
-    cornerRadius: { value: 12, at: T - 1, by: 'zzz' },
+    focusDim: { value: 12, at: T - 1, by: 'zzz' },
     messageFont: { value: 'Serif', at: T, by: 'mad' },
-    codeWrap: { value: false, at: T, by: 'mab' },
+    showSidebarTimestamps: { value: false, at: T, by: 'mab' },
     // Newer, with the value held: only its stamp is taken.
-    focusDim: { value: SERVER_PREF_DEFAULTS.focusDim, at: T + 5, by: 'devdesktop' },
+    followUpCount: { value: SERVER_PREF_DEFAULTS.followUpCount, at: T + 5, by: 'devdesktop' },
   }), { now: T + HOUR });
   assert.deepEqual(changed, ['uiFont', 'messageFont']);
-  assert.deepEqual(disk().prefs, { uiFont: 'Mono', cornerRadius: 8, messageFont: 'Serif', codeWrap: true, focusDim: SERVER_PREF_DEFAULTS.focusDim });
+  assert.deepEqual(disk().prefs, { uiFont: 'Mono', focusDim: 8, messageFont: 'Serif', showSidebarTimestamps: true, followUpCount: SERVER_PREF_DEFAULTS.followUpCount });
   assert.deepEqual(disk().prefsSync, {
-    uiFont: { at: T + 1, by: 'devdesktop' }, cornerRadius: at, messageFont: { at: T, by: 'mad' }, codeWrap: at,
-    focusDim: { at: T + 5, by: 'devdesktop' },
+    uiFont: { at: T + 1, by: 'devdesktop' }, focusDim: at, messageFont: { at: T, by: 'mad' }, showSidebarTimestamps: at,
+    followUpCount: { at: T + 5, by: 'devdesktop' },
   });
   assert.deepEqual(disk().unrelated, { kept: true });
   assert.deepEqual(heard, [], 'a merge tells no listener');
@@ -166,16 +166,16 @@ test('a merge ignores values of another kind or too large, times more than a day
   const by = 'devdesktop';
   const before = inode();
   const ignored = importSharedPrefs(file({
-    cornerRadius: { value: '8', at: now, by },
+    focusDim: { value: '8', at: now, by },
     messageFontSize: { value: null, at: now, by },
     composerFontSize: { value: Number.NaN, at: now, by },
-    codeWrap: { value: 'true', at: now, by },
+    showSidebarTimestamps: { value: 'true', at: now, by },
     terminalAccentOverrides: { value: ['#ff0000'], at: now, by },
     paneRules: { value: { on: true }, at: now, by },
     terminalPalette: { value: 'x'.repeat(257), at: now, by },
     userInstructions: { value: 'x'.repeat(USER_INSTRUCTIONS_MAX_LENGTH + 1), at: now, by },
     sidebarDensity: { value: 'compact', at: now + DAY + 1, by },
-    sidebarRowStyle: { value: 'classic', at: now, by: 'x'.repeat(257) },
+    messageFont: { value: 'Serif', at: now, by: 'x'.repeat(257) },
     trashTTLDays: { value: 0, at: now, by },
     enableAgentRuns: { value: true, at: now, by },
     bogus: { value: 1, at: now, by },
@@ -185,7 +185,7 @@ test('a merge ignores values of another kind or too large, times more than a day
 
   // The same checks with preferTheirs.
   assert.deepEqual(importSharedPrefs(file({
-    cornerRadius: { value: '8', at: 0, by }, sidebarDensity: { value: 'compact', at: now + DAY + 1, by }, trashTTLDays: { value: 0, at: 0, by },
+    focusDim: { value: '8', at: 0, by }, sidebarDensity: { value: 'compact', at: now + DAY + 1, by }, trashTTLDays: { value: 0, at: 0, by },
   }), { now, preferTheirs: true }), []);
   assert.equal(inode(), before);
 
@@ -203,16 +203,16 @@ test('a merge ignores values of another kind or too large, times more than a day
 });
 
 test("preferTheirs takes the other machine's values, older or not, with their stamps", () => {
-  setDisk({ prefs: { uiFont: 'Inter', cornerRadius: 8 }, prefsSync: { uiFont: { at: T + 10, by: 'mac' }, cornerRadius: { at: T + 10, by: 'mac' } } });
+  setDisk({ prefs: { uiFont: 'Inter', focusDim: 8 }, prefsSync: { uiFont: { at: T + 10, by: 'mac' }, focusDim: { at: T + 10, by: 'mac' } } });
   const theirs = file({
     uiFont: { value: 'Mono', at: 0, by: 'devdesktop' },
-    cornerRadius: { value: 8, at: 0, by: 'devdesktop' },
-    codeWrap: { value: 'yes', at: 0, by: 'devdesktop' },
+    focusDim: { value: 8, at: 0, by: 'devdesktop' },
+    showSidebarTimestamps: { value: 'yes', at: 0, by: 'devdesktop' },
     trashTTLDays: { value: 0, at: 0, by: 'devdesktop' },
   });
   assert.deepEqual(importSharedPrefs(theirs, { now: T + HOUR, preferTheirs: true }), ['uiFont']);
-  assert.deepEqual(disk().prefs, { uiFont: 'Mono', cornerRadius: 8 });
-  assert.deepEqual(disk().prefsSync, { uiFont: { at: 0, by: 'devdesktop' }, cornerRadius: { at: 0, by: 'devdesktop' } });
+  assert.deepEqual(disk().prefs, { uiFont: 'Mono', focusDim: 8 });
+  assert.deepEqual(disk().prefsSync, { uiFont: { at: 0, by: 'devdesktop' }, focusDim: { at: 0, by: 'devdesktop' } });
   assert.deepEqual(heard, []);
 
   // Now the machines agree: neither kind of merge writes.
@@ -223,7 +223,7 @@ test("preferTheirs takes the other machine's values, older or not, with their st
 });
 
 test("merging this machine's own export changes nothing and writes nothing", () => {
-  writePrefsChecked({ edits: { cornerRadius: 8 } });
+  writePrefsChecked({ edits: { focusDim: 8 } });
   const before = inode();
   const exported = exportSharedPrefs();
   assert.deepEqual(importSharedPrefs(exported), []);
@@ -232,17 +232,17 @@ test("merging this machine's own export changes nothing and writes nothing", () 
 });
 
 test('a claim writes every shared pref it holds, stamped now by this machine, and after any stamp ahead of it', () => {
-  setDisk({ unrelated: { kept: true }, prefs: { uiFont: 'Inter', cornerRadius: 8, trashTTLDays: 0 }, prefsSync: { cornerRadius: { at: T + HOUR, by: 'clock-ahead' } } });
+  setDisk({ unrelated: { kept: true }, prefs: { uiFont: 'Inter', focusDim: 8, trashTTLDays: 0 }, prefsSync: { focusDim: { at: T + HOUR, by: 'clock-ahead' } } });
   claimSharedPrefs(T);
   const { prefs, prefsSync, unrelated } = disk();
   assert.deepEqual(unrelated, { kept: true });
   assert.deepEqual(prefs, {
     ...Object.fromEntries(SHARED_SERVER_PREFS.map((key) => [key, SERVER_PREF_DEFAULTS[key]])),
-    uiFont: 'Inter', cornerRadius: 8, trashTTLDays: 0,
+    uiFont: 'Inter', focusDim: 8, trashTTLDays: 0,
   });
   assert.deepEqual(prefsSync, {
     ...Object.fromEntries(SHARED_SERVER_PREFS.map((key) => [key, { at: T, by: host }])),
-    cornerRadius: { at: T + HOUR + 1, by: host },
+    focusDim: { at: T + HOUR + 1, by: host },
   });
   assert.deepEqual(heard, [], 'a claim tells no listener');
 
@@ -267,7 +267,7 @@ test('listeners hear changes a person made here, not merges, claims or seeds; on
   assert.deepEqual(heard, [['uiFont']]);
 
   assert.equal(writePrefsChecked({ seeds: { phoneTextSize: 'm' } }).wrote, true);
-  assert.deepEqual(importSharedPrefs(file({ cornerRadius: { value: 8, at: Date.now(), by: 'devdesktop' } })), ['cornerRadius']);
+  assert.deepEqual(importSharedPrefs(file({ focusDim: { value: 8, at: Date.now(), by: 'devdesktop' } })), ['focusDim']);
   claimSharedPrefs();
   assert.deepEqual(heard, [['uiFont']]);
 

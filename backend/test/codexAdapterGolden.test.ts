@@ -128,6 +128,7 @@ function recordingClient() {
         case 'thread/resume': return { thread: { id: params.threadId } };
         case 'config/read': return { config: { mcp_servers: { 'user-server': { command: 'user-mcp' } } } };
         case 'mcpServerStatus/list':
+          if (String(params.threadId).startsWith('title-thread-')) return { data: [{ name: 'user-server', runtimeStatus: 'disabled' }] };
           return { data: [{ name: '__michi_internal__', runtimeStatus: 'ready' }, { name: 'user-server', runtimeStatus: 'disabled' }] };
         case 'turn/start': {
           const threadId = String(params.threadId);
@@ -208,8 +209,8 @@ function recordingHost(recorded: unknown[]): RuntimeHost {
 
 const bridge: AgentToolBridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 interface Harness {

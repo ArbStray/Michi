@@ -46,7 +46,7 @@ function makeStubClient(threadId = 'thread-approval-test'): CodexAppServerClient
     request: async (method: string, params: Record<string, unknown>): Promise<unknown> => {
       if (method === 'thread/start') return { threadId: params.ephemeral ? titleThreadId : threadId };
       if (method === 'model/list') return { data: [] };
-      if (method === 'mcpServerStatus/list') return { data: [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
+      if (method === 'mcpServerStatus/list') return { data: params.threadId === titleThreadId ? [] : [{ name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'ready' }] };
       if (method === 'turn/start') {
         if (params.threadId === titleThreadId) {
           queueMicrotask(() => client._emit(titleThreadId, 'turn/completed', {
@@ -101,8 +101,8 @@ function makeStubMcpRegistry(): FakeMcpRegistry {
 function makeStubBridge(): AgentToolBridge {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 

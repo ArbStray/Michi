@@ -74,7 +74,7 @@ Crew 会把模板提示词放入自己的会话上下文；kiro-cli/KAS 也有�
 
 ## Complete the required App setup
 
-For a default installer checkout, install directly from the complete **~/.michi/crew-app** directory using Crew's **Install from path**. No generation script or copying is needed. The canonical manifest is `crew-app/app.json` (0.6.1).
+For a default installer checkout, install directly from the complete **~/.michi/crew-app** directory using Crew's **Install from path**. No generation script or copying is needed. The canonical manifest is `crew-app/app.json` (0.6.2).
 
 1. Consent to **sessionApproval** and confirm the App is **Enabled**.
 2. In **Developer → MCP Management**, enable/approve `michi-crew-runtime:michi` **Stub / Routed**.

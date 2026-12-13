@@ -1,7 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { AgentRunStatus, MAX_RUN_TTL_MS, MIN_RUN_TTL_MS, type AgentRunDtoV1, type AgentRunListQueryV1 } from 'michi-shared';
-import { AgentRunRetention, deriveRunExpiresAt } from '../src/agents/runs/agentRunRetention';
+import { AgentRunRetention, deriveRunExpiresAt, RUN_CHECKOUT_GRACE_MS } from '../src/agents/runs/agentRunRetention';
 import type { AgentRunChangesV1 } from '../src/services/agentRunActions';
 
 const noWorktrees = { changes: async () => assert.fail('unexpected worktree inspection') };
@@ -39,18 +42,19 @@ describe('Agent Run retention', () => {
     assert.deepEqual(touched, []);
   });
 
-  test('terminal cleanup releases resources, archives, and deletes idempotently', async () => {
+  test('terminal cleanup releases resources, archives once, and retains the Run', async () => {
     const runs = new Map([['run-1', { id: 'run-1', status: AgentRunStatus.Completed, expiresAt: 10,
       executionEnvironment: { kind: 'shared_workspace', access: 'read_only' } } as AgentRunDtoV1]]);
     const archived: string[] = []; const cleaned: string[] = [];
     const repository = {
       listTtlCandidates: () => [...runs.values()],
-      archiveRun: (_owner: string, id: string) => { archived.push(id); return true; },
+      archiveRun: (_owner: string, id: string, at: number) => { archived.push(id); runs.get(id)!.archivedAt = at; return true; },
       deleteRun: (_owner: string, id: string) => runs.delete(id),
     };
     const retention = new AgentRunRetention(repository as any, { cleanup: async (id) => { cleaned.push(id); } }, noWorktrees);
     assert.deepEqual(await retention.cleanupExpired('owner', 'ws', 100), ['run-1']);
     assert.deepEqual(await retention.cleanupExpired('owner', 'ws', 100), []);
+    assert.equal(runs.get('run-1')?.archivedAt, 100);
     assert.deepEqual(archived, ['run-1']);
     assert.deepEqual(cleaned, ['run-1']);
   });
@@ -63,7 +67,7 @@ describe('Agent Run retention', () => {
     const archived: string[] = []; const cleaned: string[] = [];
     const repository = {
       listTtlCandidates: () => [...runs.values()],
-      archiveRun: (_owner: string, id: string) => { archived.push(id); return true; },
+      archiveRun: (_owner: string, id: string, at: number) => { archived.push(id); runs.get(id)!.archivedAt = at; return true; },
       deleteRun: (_owner: string, id: string) => runs.delete(id),
     };
     let reverted = false;
@@ -128,7 +132,7 @@ describe('Agent Run retention', () => {
     }
     broken = false;
     assert.deepEqual(await pass(now + 60 * 60_000), ['failing']);
-    assert.equal(runs.size, 0);
+    assert.equal(runs.size, 2);
   });
 
   test('a Run a pending wake still renders is kept on the TTL and page-scan paths until the wake begins or settles', async () => {
@@ -172,5 +176,40 @@ describe('Agent Run retention', () => {
     });
     for (let pass = 0; pass < 5; pass++) await retention.cleanupExpired('owner', 'ws', 10 + pass, 1);
     assert.deepEqual(cleaned, ['d']);
+  });
+
+  test('releases at most five checkouts a pass, past gone and kept ones, then starts the list over', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-checkout-release-'));
+    try {
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+      const runs = ids.map((id) => ({ id, status: AgentRunStatus.Completed,
+        executionEnvironment: { kind: 'git_worktree', cwd: path.join(root, id) } } as AgentRunDtoV1));
+      for (const id of ids) if (id !== 'b') fs.mkdirSync(path.join(root, id));
+      const asked: Array<number | string | null> = [];
+      const repository = {
+        listCheckoutCandidates: (_owner: string, _workspace: string, endedBefore: number, afterId: string | null, limit: number) => {
+          asked.push(endedBefore, afterId);
+          return runs.filter((run) => !afterId || run.id > afterId).slice(0, limit);
+        },
+      };
+      const tried: string[] = [];
+      const retention = new AgentRunRetention(repository as any, { cleanup: async () => assert.fail('no TTL cleanup') }, noWorktrees,
+        async (run) => {
+          tried.push(run.id);
+          if (run.id === 'c') return false;
+          if (run.id === 'd') throw new Error('git failed');
+          fs.rmSync(run.executionEnvironment.cwd, { recursive: true });
+          return true;
+        });
+      const now = RUN_CHECKOUT_GRACE_MS + 50;
+      assert.deepEqual(await retention.releaseFinishedCheckouts('owner', 'ws', now), ['a', 'e', 'f']);
+      assert.deepEqual(tried, ['a', 'c', 'd', 'e', 'f']);
+      assert.deepEqual(await retention.releaseFinishedCheckouts('owner', 'ws', now), ['g', 'h']);
+      assert.deepEqual(await retention.releaseFinishedCheckouts('owner', 'ws', now), []);
+      assert.deepEqual(tried, ['a', 'c', 'd', 'e', 'f', 'g', 'h']);
+      assert.deepEqual(asked, [50, null, 50, 'f', 50, null]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -53,7 +53,7 @@ describe('usePaneModeCatalog', () => {
     const { result } = renderHook(() => usePaneModeCatalog('ws', 'claude', true));
     await flush();
     expect(result.current.error).toBe('boom');
-    await act(async () => { result.current.retry(); });
+    await act(async () => { result.current.retry!(); });
     expect(result.current.error).toBeNull();
     expect(result.current.availableModes).toEqual(plan);
   });

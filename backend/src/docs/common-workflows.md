@@ -24,9 +24,9 @@ Goal: get independent answers from other runtimes or models, then one synthesis 
 
 1. In an ordinary chat, ask for it ("also ask Codex and Claude what they think"), or run `/compare <question>`, a built-in skill.
 2. The agent calls `list_ready_models`, then `propose_multi_model_plan`. This only shows a **Multi-model plan** card under its reply; nothing runs yet.
-3. On the card, remove, replace or add models (at most five) and check each row's **Fork** (inherits this conversation up to your request) or **Fresh** (only the prompt the agent wrote). Review rounds are off unless you ask for them (at most two): each branch then reads the others' answers and may revise, which tends to pull minority views toward the majority. Press **Start**, or **Cancel**.
-4. Each model answers in a real branch of this chat, with the same permissions as this chat. Answer a branch's approval on its row; **Retry** or **Replace model** a failed one; **Side by side** opens the branches together; the Background work drawer lists the run.
-5. When the branches finish, the chat that proposed the plan wakes with their answers and writes the synthesis (and an addendum for an answer that arrives later). A branch with no answer is named as missing.
+3. On the card, remove, replace or add answering models (up to five). Choose **With context** to inherit the conversation up to your request, or **Fresh** to send only the prompt. Check the synthesis model and press **Start**.
+4. Each answering branch can write files, run commands and publish under the starting chat’s permission mode. In a Git workspace each branch works in its own worktree from HEAD. If a worktree cannot be created, branches take turns writing in the shared workspace. Answer approvals on the branch’s row. Use **Retry** or **Replace model** for a failed branch. **Side by side** opens the branch chats together, and Background work lists the run.
+5. A read-only synthesis model compares the independent answers and Michi delivers its synthesis to the original chat. Open a branch from its row to continue there. Ask it to run `pwd` for its working directory or run `git worktree list` in the original repository to locate the branch’s files.
 
 Success check: each branch answered the intended prompt, disagreements are named in the synthesis, and you can open each branch's original answer. Plans are not available in Agent Runs, the Pages Assistant (your agent's ⌘J panel), maintenance or inside a plan's branch; a backend started with `MICHI_DISABLE_MULTI_MODEL=1` has none.
 
@@ -61,7 +61,7 @@ If multiple chats share the directory, state the exact base/ref or file set. A n
 1. Reopen the original chat and wait for history/activity to hydrate; scrolling up loads older messages.
 2. Read the branch overview (**Map → Doc**), then ask for the exact source messages/files behind uncertain details.
 3. State the new constraint or next goal. Use steering if supported, otherwise queue the next turn.
-4. Save a compact handoff Artifact named `handoff` containing the goal, current state, paths, verification, pending decisions and sources. A `save_artifact` name uses only ASCII letters, digits, `_` and `-`, with no extension; an @-mention attaches an Artifact only when it matches the whole name, ignoring case.
+4. Save a compact handoff Artifact named `handoff` containing the goal, current state, paths, verification, pending decisions and sources. A `save_artifact` name uses only letters of any language, digits, `_` and `-` (at most 200 bytes of UTF-8), with no spaces or extension; an @-mention attaches an Artifact only when it matches the whole name, ignoring case.
 
 Example:
 
@@ -91,6 +91,8 @@ Goal: have an agent repeat a check or report without you starting it.
 Each connected machine runs its own jobs. Scheduled lists them beside this computer's, under the machine's name once more than one machine has jobs, and every action goes to the machine that owns the job; a new job can go in any workspace whose machine has a scheduler. A machine that stays unreachable is listed as **Offline**, without its jobs. Jobs run only while their backend runs; on macOS, **Settings → Machines → Local → Keep Michi running after you quit** keeps this computer's going (see `configuration`).
 
 Missed runs collapse into one catch-up run, an occurrence that would overlap a running one is skipped, and a job pauses itself after five failures in a row. Agent tools for scheduled jobs are not offered to Agent Runs and refuse to run inside a scheduled run.
+
+A scheduled run works alone by default: **Settings › Scheduled jobs › Agent Runs in scheduled runs** is **Off**, so its turn is not given the delegation policy, and `spawn_agent`, `spawn_branches` and Claude's own Agent/Task are refused in it. **Ask each time** asks before each one where you sent the turn (a **Resume**, **Continue** or **Retry** of the job's turn) and refuses where nobody is watching (the scheduled turn itself and Michi's continuations of it); **Allowed** lets the job delegate like any other chat. The setting covers every job on that machine and only the job's own turns: what you write in a job's thread yourself follows the chat as usual. Codex and Kiro's own subagent tools cannot be refused per call; their turn is only told not to use them.
 
 Success check: the job's first run appears where **Runs show** says and its result answers the prompt. If a run fails, open it from Scheduled to read why.
 

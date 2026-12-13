@@ -6,6 +6,8 @@ import { DRAFT_SOURCE, replyQuoteKey } from '../../state/replyQuotes';
 import { isImeComposing } from '../../lib/ime';
 import { keyboardInsetOf } from '../../hooks/useKeyboardInset';
 import { useBackLayer } from '../../lib/backStack';
+import { CommentEditorSwap } from './CommentEditorSwap';
+import { fadePreBlock } from './preBlockArrival';
 import { useFresh } from '../../motion/useFresh';
 import { PopoverSurface } from '../ui/Popover';
 import { useAnchoredPosition } from '../ui/useAnchoredPosition';
@@ -145,6 +147,7 @@ export function ContextTray({
           <ReviewTrayChip
             key={d.id}
             draft={d}
+            afterMount={afterMount.current}
             onRemove={onRemoveReviewDraft ? () => removeChip(i, () => onRemoveReviewDraft(d.id)) : undefined}
           />
         ))}
@@ -152,6 +155,7 @@ export function ContextTray({
           <CommentTrayChip
             key={c.id}
             comment={c}
+            afterMount={afterMount.current}
             open={openKey === c.id}
             cardId={cardId}
             onOpen={() => toggle(c.id)}
@@ -283,6 +287,7 @@ function TrayChip({ itemKey, kind, fresh, open, cardId, label, title, mark, head
       className={`t-ctx-chip is-${kind} t-reveal-host${open ? ' is-open' : ''}`}
       data-ctx-key={itemKey}
       data-reply-key={replyQuoteKey(DRAFT_SOURCE, itemKey)}
+      ref={fresh ? fadePreBlock : undefined}
       data-fresh={fresh || undefined}
       title={title}
     >
@@ -313,8 +318,8 @@ function TrayChip({ itemKey, kind, fresh, open, cardId, label, title, mark, head
  * its words, the rest in its tooltip. Nothing to open; × takes it back,
  * except while its write may have landed (sending, unknown).
  */
-function ReviewTrayChip({ draft, onRemove }: { draft: ReviewDraftRecord; onRemove?: () => void }) {
-  const fresh = useFresh(draft.createdAt);
+function ReviewTrayChip({ draft, afterMount, onRemove }: { draft: ReviewDraftRecord; afterMount: boolean; onRemove?: () => void }) {
+  const fresh = useFresh(afterMount ? draft.createdAt : undefined);
   const where = reviewDraftWhere(draft);
   const text = reviewDraftText(draft);
   const held = draft.state === 'sending' || draft.state === 'unknown';
@@ -324,6 +329,7 @@ function ReviewTrayChip({ draft, onRemove }: { draft: ReviewDraftRecord; onRemov
       data-ctx-key={draft.id}
       data-tone={reviewDraftTone(draft.kind)}
       data-state={draft.state}
+      ref={fresh ? fadePreBlock : undefined}
       data-fresh={fresh || undefined}
       aria-busy={draft.state === 'sending' || undefined}
       title={reviewDraftTitle(draft)}
@@ -350,14 +356,15 @@ function ReviewTrayChip({ draft, onRemove }: { draft: ReviewDraftRecord; onRemov
   );
 }
 
-function CommentTrayChip({ comment, open, cardId, onOpen, onRemove }: {
+function CommentTrayChip({ comment, afterMount, open, cardId, onOpen, onRemove }: {
   comment: PendingComment;
+  afterMount: boolean;
   open: boolean;
   cardId: string;
   onOpen: () => void;
   onRemove: () => void;
 }) {
-  const fresh = useFresh(comment.createdAt);
+  const fresh = useFresh(afterMount ? comment.createdAt : undefined);
   const note = oneLine(comment.body);
   const named = commentName(comment);
   return (
@@ -639,7 +646,7 @@ function PendingCommentRow({ comment, target, editing, onStartEdit, onFinishEdit
   const keyClosedRef = useRef(false);
   useLayoutEffect(() => {
     const field = textareaRef.current;
-    if (field) {
+    if (editing && field) {
       field.focus({ preventScroll: true });
       field.setSelectionRange(field.value.length, field.value.length);
     } else if (keyClosedRef.current) {
@@ -670,46 +677,48 @@ function PendingCommentRow({ comment, target, editing, onStartEdit, onFinishEdit
       data-target={target || undefined}
       title={`"${quotedText}"\n\n${body}`}
     >
-      {editing ? (
-        <>
-          {passage}
-          <textarea
-            ref={textareaRef}
-            className="t-ctx-edit"
-            aria-label="Edit comment"
-            defaultValue={body}
-            onKeyDown={(event) => {
-              if (isImeComposing(event)) return;
-              const submit = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
-              if (!submit && event.key !== 'Escape') return;
-              event.preventDefault();
-              keyClosedRef.current = true;
-              if (submit) save(event.currentTarget.value);
-              onFinishEdit();
+      <CommentEditorSwap editing={editing}>
+        {editing ? (
+          <>
+            {passage}
+            <textarea
+              ref={textareaRef}
+              className="t-ctx-edit"
+              aria-label="Edit comment"
+              defaultValue={body}
+              onKeyDown={(event) => {
+                if (isImeComposing(event)) return;
+                const submit = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+                if (!submit && event.key !== 'Escape') return;
+                event.preventDefault();
+                keyClosedRef.current = true;
+                if (submit) save(event.currentTarget.value);
+                onFinishEdit();
+              }}
+              onBlur={(event) => {
+                if (keyClosedRef.current) return;
+                save(event.currentTarget.value);
+                onFinishEdit();
+              }}
+              rows={2}
+            />
+          </>
+        ) : (
+          <button
+            ref={editRef}
+            type="button"
+            className="t-ctx-row-edit"
+            aria-label={`Edit comment: ${commentName(comment)}`}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              onStartEdit();
             }}
-            onBlur={(event) => {
-              if (keyClosedRef.current) return;
-              save(event.currentTarget.value);
-              onFinishEdit();
-            }}
-            rows={2}
-          />
-        </>
-      ) : (
-        <button
-          ref={editRef}
-          type="button"
-          className="t-ctx-row-edit"
-          aria-label={`Edit comment: ${commentName(comment)}`}
-          onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            onStartEdit();
-          }}
-        >
-          {passage}
-          <span className="t-ctx-note">{body.trim()}</span>
-        </button>
-      )}
+          >
+            {passage}
+            <span className="t-ctx-note">{body.trim()}</span>
+          </button>
+        )}
+      </CommentEditorSwap>
       <CtxRemoveButton label={`Remove comment: ${commentName(comment)}`} onClick={onRemove} />
     </li>
   );

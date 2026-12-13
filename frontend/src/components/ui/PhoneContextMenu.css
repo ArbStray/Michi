@@ -106,3 +106,7 @@
   font-size: var(--fs-sm);
   color: var(--term-muted);
 }
+
+.phone-menu__item { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+.phone-menu__item:active,
+.phone-menu__item[data-hot] { transition: none; }

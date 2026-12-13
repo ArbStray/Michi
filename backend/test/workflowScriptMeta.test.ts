@@ -7,7 +7,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WORKFLOW_SCRIPT_MAX_BYTES, type WorkflowScriptProblem } from 'michi-shared';
-import { compileScript, readMetaArgs, workflowCalls, type CompileScriptOptions } from '../src/services/workflows/scriptMeta';
+import { compileScript, readMetaArgs, readMetaShape, workflowCalls, type CompileScriptOptions } from '../src/services/workflows/scriptMeta';
 import { POLICY, readFixture } from './helpers/scriptWorkflows';
 
 const OPTIONS: CompileScriptOptions = { policy: POLICY, runtimeCheck: () => null };
@@ -28,6 +28,28 @@ async function problems(script: unknown, options = OPTIONS): Promise<WorkflowScr
 }
 
 describe('workflow script meta', () => {
+  test('template shape projects only the literal roles, steps, uses, numeric limits and ordered arg names', () => {
+    assert.deepEqual(readMetaShape(`export const meta = {
+      phases: [{ title: 'Read', detail: 'Read the diff', agents: ['reader'] }, {}, { title: 'Write' }],
+      agents: { reader: { runtime: 'kiro', model: 'custom' }, writer: { taskClass: 'edit', access: 'write' }, critic: { profile: 'review' } },
+      uses: ['gate', 'other', 'loop'], limits: { tokens: 1000, wallMin: '10', agents: 2 },
+      args: { task: 'what', base: 'where' }
+    }
+    throw new Error('body must never run')`), {
+      phases: [{ title: 'Read', detail: 'Read the diff', agents: ['reader'] }, { title: 'Write', agents: [] }],
+      roles: { reader: { runtime: 'kiro' }, writer: { writes: true }, critic: {} },
+      uses: ['gate', 'loop'], limits: { tokens: 1000, agents: 2 }, args: ['task', 'base'],
+    });
+    assert.deepEqual(readMetaShape('export const meta = { limits: {} }'), { phases: [], roles: {}, uses: [], args: [] });
+  });
+
+  test('template shape needs exactly one plain meta literal', () => {
+    for (const source of ['return 1', 'export const meta = build()', 'export const meta = { ...defaults }',
+      'export const meta = {}\nexport const meta = {}']) {
+      assert.equal(readMetaShape(source), null, source);
+    }
+  });
+
   test('a realistic template: meta as written, roles resolved under the policy, the body keeps meta', async () => {
     const result = await compileScript(REVIEW_LOOP, OPTIONS);
     assert.ok(result.ok, JSON.stringify(!result.ok && result.problems));

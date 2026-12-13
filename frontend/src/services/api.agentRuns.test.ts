@@ -6,7 +6,7 @@ import {
 } from '../config/backendConnections';
 import {
   listAgentRuns, getAgentRunDetail, getAgentRunEvents,
-  sendAgentRunInput, cancelAgentRun, spawnAgentRun, subscribeAgentRuns,
+  cancelAgentRun, subscribeAgentRuns,
 } from './api';
 
 const hash = 'a'.repeat(64);
@@ -24,47 +24,25 @@ describe('Agent REST/SSE multi-Backend routing', () => {
     vi.restoreAllMocks();
   });
 
-  it('routes Workspace list/spawn/get/input/cancel through the owning proxy', async () => {
+  it('routes Workspace list/get/cancel through the owning proxy', async () => {
     const calls: Array<{ url: string; method: string }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input); calls.push({ url, method: init?.method ?? 'GET' });
       if (url.includes('/agent-runs?')) return json({ runs: [run()] });
-      if (url.endsWith('/agent-runs') && init?.method === 'POST') return json({ run: run() });
-      if (url.endsWith('/input') || url.endsWith('/cancel')) return new Response(null, { status: 204 });
+      if (url.endsWith('/cancel')) return new Response(null, { status: 204 });
       return json({ run: run() });
     }));
     const listed = await listAgentRuns({ version: 1, workspaceId: 'remote-ws' });
-    const spawned = await spawnAgentRun({ version: 1, workspaceId: 'remote-ws', agentId: 'agent-1', ephemeralDefinition: null, task: 'Task', contextManifest: run().contextManifest, permissionRestriction: null, environment: { version: 1, kind: 'auto' }, expectedResult: null, completionMode: AgentRunCompletionMode.Notify, invocationMode: AgentRunInvocationMode.Delegated, runTtlMs: null, parentRunId: null, parentAttemptId: null, parentNodeId: 'remote-node', parentTurnId: 'turn-1', parentMessageId: 'message-1', parentToolCallId: null });
     const identity = { backendConnectionId: 'remote-a', id: 'same-run' };
     await getAgentRunDetail(identity);
-    await sendAgentRunInput({ identity, workspaceId: 'remote-ws', parentNodeId: 'remote-node' }, { version: 1, text: 'continue', mode: 'queued', expectedAttemptId: 'attempt-1' });
     await cancelAgentRun({ identity, workspaceId: 'remote-ws', parentNodeId: 'remote-node' }, { version: 1, expectedAttemptId: 'attempt-1', reason: null });
     expect(listed[0].backendConnectionId).toBe('remote-a');
-    expect(spawned.backendConnectionId).toBe('remote-a');
     expect(calls.every((call) => call.url.startsWith(backendApiBase('remote-a')))).toBe(true);
   });
 
   it('surfaces a failed request\'s message and status', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })));
     await expect(getAgentRunDetail({ backendConnectionId: 'remote-a', id: 'same-run' })).rejects.toMatchObject({ message: 'not_found', status: 404 });
-  });
-
-  it('routes spawn by the Workspace Backend and rejects a Parent from another Backend', async () => {
-    indexBackendProjects([
-      { id: 'remote-ws', backendConnectionId: 'remote-a', chatIds: ['remote-parent'] },
-      { id: 'other-ws', backendConnectionId: 'remote-b', chatIds: ['other-parent'] },
-    ]);
-    const fetch = vi.fn();
-    vi.stubGlobal('fetch', fetch);
-    await expect(spawnAgentRun({
-      version: 1, workspaceId: 'remote-ws', agentId: 'same-agent', ephemeralDefinition: null,
-      task: 'Task', contextManifest: run().contextManifest, permissionRestriction: null,
-      environment: { version: 1, kind: 'auto' }, expectedResult: null,
-      completionMode: AgentRunCompletionMode.Notify, invocationMode: AgentRunInvocationMode.Delegated,
-      runTtlMs: null, parentRunId: null, parentAttemptId: null, parentNodeId: 'other-parent', parentTurnId: 'turn-1',
-      parentMessageId: 'message-1', parentToolCallId: null,
-    })).rejects.toThrow(/different Backend/);
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('validates Attempt and Interaction records in Run detail responses, and keeps the policy rule the Run came from', async () => {

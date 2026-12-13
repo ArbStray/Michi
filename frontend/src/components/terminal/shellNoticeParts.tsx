@@ -1,5 +1,7 @@
+import { RollingCount } from './RollingCount';
+import { RESORT_MOVE } from '../../motion/resort';
 import React, { createContext, useEffect, useRef, useState } from 'react';
-import { motion, useIsPresent } from 'motion/react';
+import { motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { MinusIcon } from './icons';
 import { DUR, EASE } from '../../motion/tokens';
 
@@ -16,14 +18,22 @@ const SLIDE_IN = { duration: DUR.enter, ease: EASE.out };
 const SLIDE_OUT = { duration: DUR.exit, ease: EASE.drawer };
 
 /** A notice slides in from the window's right edge and back out, like a toast. */
-export function NoticeMotion({ children, noticeKey }: { children: React.ReactNode; noticeKey: string }) {
+export function NoticeMotion({ ref, children, noticeKey }: { ref?: React.Ref<HTMLDivElement>; children: React.ReactNode; noticeKey: string }) {
+  const present = useIsPresent();
+  const reduced = useReducedMotionConfig();
   return (
     <motion.div
+      ref={ref}
+      style={present ? undefined : { pointerEvents: 'none', zIndex: noticeKey.endsWith('-tab') ? 0 : 1 }}
       key={noticeKey}
+      layout={reduced ? false : "position"}
+      transition={RESORT_MOVE}
+      inert={!present}
+      aria-hidden={!present || undefined}
       className="shell-notice-motion"
-      initial={{ x: '100%', opacity: 0 }}
+      initial={{ x: reduced ? 0 : '100%', opacity: 0 }}
       animate={{ x: 0, opacity: 1, transition: SLIDE_IN }}
-      exit={{ x: '100%', opacity: 0, transition: SLIDE_OUT }}
+      exit={{ x: reduced ? 0 : '100%', opacity: 0, transition: SLIDE_OUT }}
     >
       {children}
     </motion.div>
@@ -126,7 +136,7 @@ export type NoticeTone = 'ask' | 'interrupted';
 
 /** A count, as the pane caption's ◆1 shows one: mono digits in the notice's colour. */
 export function NoticeCount({ tone, count }: { tone: NoticeTone; count: number }) {
-  return <span className={`shell-notice-count shell-notice-count--${tone}`}>{count}</span>;
+  return <span className={`shell-notice-count shell-notice-count--${tone}`}><RollingCount value={count} /></span>;
 }
 
 /** Focuses `ref` once after mount when asked to, then says it is done. */

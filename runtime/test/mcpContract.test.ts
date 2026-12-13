@@ -17,8 +17,8 @@ const invoker = (label: string): AgentRunToolInvoker => ({ invoke: async () => (
 
 const bridgeWith = (over: Partial<AgentToolBridge> = {}): AgentToolBridge => ({
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
   ...over,
 });
 
@@ -119,8 +119,8 @@ describe('MCP slot provider contract', () => {
     const slot = provider.create('session-1', '/tmp', null, {
       sink: { emit: () => {} },
       onSpawnBranches: async () => [],
-      onSaveArtifact: () => null,
-      onUpdateArtifact: () => null,
+      onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+      onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     });
     assert.equal(provider.get(slot.slotId), slot);
     assert.equal('sink' in slot, false, 'the sink stays off the binding');

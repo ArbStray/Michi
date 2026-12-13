@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { CHAT_BLOCK_STRINGS as s } from './chatBlockLocale';
-import { AnswerRow, CantAnswer, CardHead, CardRoot, PickedBox, PickedItem, ReadOnlyList, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
-import { useChatBlockAnswer, type ChatCardHost } from './useChatBlockAnswer';
+import { AnswerRow, CantAnswer, CardHandoff, CardHead, CardRoot, PickedBox, PickedItem, ReadOnlyList, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
+import { useChatBlockAnswer, type ChatCardHost, type ChatBlockAnswer } from './useChatBlockAnswer';
 import { tileStyle } from './cardTiles';
 import { OwnOption } from './ChatFields';
 import { areShortOptions, askOf, optionView } from './questionText';
@@ -23,7 +23,7 @@ const isWords = (value: unknown): value is string => typeof value === 'string' &
  * renderers did, and an own answer goes as its words, after a poll's places
  * or in place of a choice's.
  */
-export function ChatChoiceCard({ kind, block, question, options, multi, preset, host }: {
+export function ChatChoiceCard(props: {
   kind: 'poll' | 'choice';
   /** The block as its submission is keyed (signature). */
   block: Record<string, unknown>;
@@ -34,7 +34,11 @@ export function ChatChoiceCard({ kind, block, question, options, multi, preset, 
   preset?: number;
   host: ChatCardHost;
 }) {
-  const answer = useChatBlockAnswer({ block, ...host });
+  const answer = useChatBlockAnswer({ block: props.block, ...props.host });
+  return <CardHandoff phase={answer.phase} loading={answer.loading}><ChoiceContents {...props} answer={answer} /></CardHandoff>;
+}
+
+function ChoiceContents({ kind, question, options, multi, preset, answer }: Parameters<typeof ChatChoiceCard>[0] & { answer: ChatBlockAnswer }) {
   const [picked, setPicked] = useState<number[]>(() => (preset !== undefined && isIndex(preset) && preset < options.length ? [preset] : []));
   const [own, setOwn] = useState('');
   // A single pick is either an option or the person's own words: picking an option sets the words aside, typing drops the option.

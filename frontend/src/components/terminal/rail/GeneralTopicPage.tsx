@@ -6,6 +6,7 @@ import { ConnectionsPane } from '../pages/settings/ConnectionsPane';
 import { NotificationsPane } from '../pages/settings/NotificationsPane';
 import { BrowserSettingsPane } from '../pages/settings/BrowserSettingsPane';
 import { BackgroundPane } from '../pages/settings/BackgroundPane';
+import { TimePane } from '../pages/settings/TimePane';
 import { ShortcutsPane } from '../pages/settings/ShortcutsPane';
 import { AccountPane } from '../pages/settings/AccountPane';
 import { UpdatePane } from '../pages/settings/UpdatePane';
@@ -28,6 +29,7 @@ export default function GeneralTopicPage({ page, workspaceReady, onNav }: {
     case 'notifications': return <NotificationsPane />;
     case 'links': return <BrowserSettingsPane />;
     case 'scheduled': return <BackgroundPane onOpenScheduled={() => onNav('scheduled')} />;
+    case 'time': return <TimePane />;
     case 'shortcuts': return <ShortcutsPane />;
     case 'update': return <UpdatePane />;
     case 'experimental': return <ExperimentalPane />;

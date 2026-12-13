@@ -14,8 +14,6 @@ const KNOWN = [
   // Decorative, not a control: the step chevron and the Branch shortcut hint.
   'components/terminal/AgentLineBlocks.css .agent-line__chev',
   'index.css .t-action-kbd',
-  // Rendered by nothing (no .michi-home-row producer, Home.test.tsx).
-  'components/terminal/content/home/michiHome.css .michi-home-row__check',
 ];
 
 const root = dirname(fileURLToPath(import.meta.url));

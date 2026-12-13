@@ -5,18 +5,13 @@
 # occur fail the test (see AGENTS.md).
 # Drop stale entries with: node backend/scripts/runtimeBoundary.cjs --prune
 backend/src/agents/preamble.ts	crew	1
-backend/src/routes/michi.ts	claude	2
-backend/src/routes/michi.ts	codex	1
-backend/src/routes/michi.ts	kiro	2
-backend/src/routes/michi.ts	pi	1
+backend/src/routes/michi.ts	claude	1
+backend/src/routes/michi.ts	kiro	1
 backend/src/server.ts	kiro	1
 backend/src/services/agentConfig.ts	pi	2
-backend/src/services/dbRepository.ts	claude	1
-backend/src/services/dbRepository.ts	codex	1
-backend/src/services/dbRepository.ts	kiro	1
-backend/src/services/dbWorkerThread.ts	claude	1
-backend/src/services/dbWorkerThread.ts	codex	1
-backend/src/services/dbWorkerThread.ts	kiro	1
+backend/src/services/nodeResumeBinding.ts	claude	1
+backend/src/services/nodeResumeBinding.ts	codex	1
+backend/src/services/nodeResumeBinding.ts	kiro	1
 backend/src/services/resetKiroContext.ts	kiro	1
 backend/src/services/resumeStrategy.ts	kiro	3
 backend/src/services/workflowRunHub.ts	kiro	1

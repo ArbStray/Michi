@@ -53,6 +53,8 @@ const NO_REMOTES: readonly string[] = [];
 let entries = new Map<string, Entry>();
 let state = INITIAL;
 const listeners = new Set<() => void>();
+/** Readers of the snapshot that ask for no reads or polls (useScheduledJobsSnapshot). */
+const readers = new Set<() => void>();
 let stop: (() => void) | null = null;
 
 function entryFor(connectionId: string): Entry {
@@ -76,6 +78,7 @@ function publish() {
     machines,
   };
   for (const listener of listeners) listener();
+  for (const reader of readers) reader();
 }
 
 function setMachine(entry: Entry, machine: ScheduledMachineJobs) {
@@ -203,10 +206,26 @@ export function useScheduledJobs(remoteConnectionIds: readonly string[] = NO_REM
   return { ...snapshot, refresh, upsert, remove };
 }
 
+function subscribeReader(reader: () => void) {
+  readers.add(reader);
+  return () => { readers.delete(reader); };
+}
+
+/**
+ * The same snapshot, as the views that use useScheduledJobs keep it fresh,
+ * without reading or polling any machine itself: for a value that should
+ * follow the jobs when they are known (Recent's tab count) but is no reason
+ * to ask for them.
+ */
+export function useScheduledJobsSnapshot(): ScheduledJobsState {
+  return React.useSyncExternalStore(subscribeReader, () => state, () => INITIAL);
+}
+
 /** @testonly */
 export function resetScheduledJobsStore(): void {
   entries = new Map();
   entryFor(LOCAL_BACKEND_CONNECTION_ID);
   state = INITIAL;
   for (const listener of listeners) listener();
+  for (const reader of readers) reader();
 }

@@ -28,14 +28,15 @@
     "dev": "npm run shared:build && node scripts/dev.mjs",
     "build": "npm run frontend:build && npm run backend:build",
     "start": "cd backend && npm start",
-    "remote:setup": "npm install --workspace backend --workspace shared --workspace runtime --workspace frontend --include-workspace-root=false --no-audit --no-fund && npm run build",
+    "remote:install": "node scripts/native-install.mjs npm install --workspace backend --workspace shared --workspace runtime --workspace frontend --include-workspace-root=false --no-audit --no-fund",
+    "remote:setup": "npm run remote:install && npm run build",
     "remote:start": "cd backend && MICHI_REMOTE_ACCESS=1 npm start",
     "remote:launch": "node scripts/remote-control.mjs launch",
     "remote:status": "node scripts/remote-control.mjs status",
     "remote:stop": "node scripts/remote-control.mjs stop",
     "remote:restart": "node scripts/remote-control.mjs restart",
     "remote:service:remove": "node scripts/remote-control.mjs remove-service",
-    "server": "npm install && npm run build && node backend/dist/server.js",
+    "server": "node scripts/native-install.mjs npm install && npm run build && node backend/dist/server.js",
     "electron:build-main": "tsc -p electron",
     "electron:prepare-binary": "node scripts/prepare-electron-binary.mjs",
     "electron:rebuild-native": "node scripts/rebuild-electron-natives.mjs",
@@ -55,10 +56,10 @@
     "test:remote-setup": "node --test scripts/remote-setup.test.mjs",
     "test:review": "npm test -w michi-review",
     "test:runtime": "npm test -w michi-runtime && npm run test:file -w backend -- test/runtimeBoundary.test.ts",
-    "test:worktree": "node --test scripts/worktree-setup.test.mjs scripts/loopbackNoProxy.test.mjs scripts/preflight.test.mjs scripts/test-integrity.test.mjs",
+    "test:worktree": "node --require ./scripts/loopbackNoProxy.cjs --test scripts/worktree-setup.test.mjs scripts/loopbackNoProxy.test.mjs scripts/preflight.test.mjs scripts/testGuards.test.mjs scripts/loopback-preload.test.mjs scripts/test-integrity.test.mjs",
     "preflight": "node scripts/preflight.mjs",
     "test:integrity": "node scripts/test-integrity.mjs",
-    "test:remote-control": "node --test scripts/remote-control.test.mjs scripts/michi-remote-launcher.test.mjs",
+    "test:remote-control": "node --test scripts/remote-control.test.mjs scripts/michi-remote-launcher.test.mjs scripts/native-install.test.mjs",
     "test:electron-shortcuts": "npm run electron:build-main && node --test scripts/electron-pane-shortcut.test.mjs && node scripts/run-electron-smoke.mjs native-shortcut",
     "test:electron-browser": "npm run electron:build-main && node --test scripts/electron-browser-bounds.test.mjs scripts/electron-browser-theme.test.mjs scripts/run-electron-smoke.test.mjs && node scripts/run-electron-smoke.mjs browser-theme",
     "test:electron-service": "npm run electron:build-main && node --test scripts/electron-background-service.test.mjs",
@@ -67,7 +68,7 @@
     "test:phone-pairing": "node scripts/test-phone-pairing.mjs",
     "test:stream-transport": "node scripts/test-stream-transport.mjs",
     "test:perf": "node --test scripts/pane-perf-tools.test.mjs scripts/bench-startup.test.mjs scripts/jsonl-events.test.mjs benchmarks/conversation-loading/benchmark.test.mjs",
-    "test:contracts": "npm run shared:build && npm run electron:build-main && node --test scripts/build-info.test.mjs scripts/electron-backdrop-capture.test.mjs scripts/electron-browser-theme.test.mjs scripts/electron-chromium-features.test.mjs scripts/electron-attention-notifications.test.mjs scripts/electron-preload-contract.test.mjs scripts/electron-window-glass.test.mjs scripts/electron-text-context-menu.test.mjs scripts/electron-main-lifecycle.test.mjs scripts/electron-lifecycle-helpers.test.mjs scripts/electron-log.test.mjs scripts/electron-tray.test.mjs scripts/run-electron-smoke.test.mjs scripts/electron-workspace-files.test.mjs scripts/pages-real-runtime-helpers.test.mjs scripts/pages-real-ui-capability-evidence.test.mjs scripts/remote-auth.test.mjs scripts/knip-baseline.test.mjs scripts/icons.test.mjs scripts/dockerignore-docs.test.mjs scripts/install-app.test.mjs scripts/node-version.test.mjs scripts/verify-frontend-bundle.test.mjs scripts/doc-freshness.test.mjs scripts/sse-close-contract.test.mjs scripts/ci-xcrun.test.mjs scripts/ci-npm-install.test.mjs scripts/electron-windows-lifecycle.test.mjs scripts/electron-windows-lifetime-wiring.test.mjs",
+    "test:contracts": "npm run shared:build && npm run electron:build-main && node --test scripts/build-info.test.mjs scripts/electron-backdrop-capture.test.mjs scripts/electron-browser-theme.test.mjs scripts/electron-chromium-features.test.mjs scripts/electron-attention-notifications.test.mjs scripts/electron-preload-contract.test.mjs scripts/electron-window-glass.test.mjs scripts/electron-text-context-menu.test.mjs scripts/electron-main-lifecycle.test.mjs scripts/electron-lifecycle-helpers.test.mjs scripts/electron-log.test.mjs scripts/electron-tray.test.mjs scripts/run-electron-smoke.test.mjs scripts/electron-workspace-files.test.mjs scripts/pages-real-runtime-helpers.test.mjs scripts/pages-real-ui-capability-evidence.test.mjs scripts/remote-auth.test.mjs scripts/knip-baseline.test.mjs scripts/icons.test.mjs scripts/dockerignore-docs.test.mjs scripts/install-app.test.mjs scripts/node-version.test.mjs scripts/verify-frontend-bundle.test.mjs scripts/doc-freshness.test.mjs scripts/sse-close-contract.test.mjs scripts/ci-xcrun.test.mjs scripts/ci-npm-install.test.mjs scripts/electron-windows-lifecycle.test.mjs scripts/electron-windows-lifetime-wiring.test.mjs scripts/agent-rules-text-branching.test.mjs scripts/agent-rules-spawn-env.test.mjs scripts/agent-rules-turn-codes.test.mjs scripts/agent-rules-packaging.test.mjs scripts/agent-rules-test-isolation.test.mjs scripts/agent-rules-michi-links.test.mjs",
     "test:copy": "npm test -w frontend -- src/vagueCopy.test.js",
     "check:knip": "node scripts/knip-baseline.mjs",
     "check:deps": "node backend/scripts/dependencyRules.cjs",
@@ -127,6 +128,9 @@
       }
     ],
     "mac": {
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Michi uses the microphone for dictation in the composer."
+      },
       "target": {
         "target": "dmg",
         "arch": "arm64"

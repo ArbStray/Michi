@@ -310,25 +310,20 @@ function defaultBindings(host: RuntimeHost, options: DefaultHostOptions): Native
   };
 }
 
-/**
- * Anchors are saved only for a node still bound to that native session and,
- * for Claude, read back only while the chat is live, still bound to it, in a
- * live workspace the caller owns: the checks Michi's store makes in SQL. The
- * in-memory host records neither messages nor a runtime per node, so those
- * two checks of Michi's are not made here.
- */
+/** Message anchors follow the current chat binding and workspace owner. Node
+ * seeds may omit the runtime, and this host has no persisted message roles. */
 function memoryForkAnchors(host: RuntimeHost): ForkAnchorStore {
   const kiro = new Map<string, KiroForkAnchor>();
-  const claude = new Map<string, string>();
+  const messages = new Map<string, string>();
   const claudeBoundaries = new Map<string, string>();
   const key = (...parts: string[]) => parts.join('\u0000');
   const liveChat = (nodeId: string): HostNodeRecord | null => {
     const node = host.bindings.nodeBinding(nodeId);
     return node && node.kind === 'chat' && !node.deleted_at && !node.purged_at ? node : null;
   };
-  const boundChat = (nodeId: string, nativeSessionId: string): HostNodeRecord | null => {
+  const boundChat = (nodeId: string, nativeSessionId: string, runtimeId: string): HostNodeRecord | null => {
     const node = liveChat(nodeId);
-    return node && (node.external_session_id ?? node.acp_session_id) === nativeSessionId ? node : null;
+    return node && (!node.runtime_id || node.runtime_id === runtimeId) && (node.external_session_id ?? node.acp_session_id) === nativeSessionId ? node : null;
   };
   return {
     saveKiroForkAnchor: (input) => {
@@ -341,18 +336,18 @@ function memoryForkAnchors(host: RuntimeHost): ForkAnchorStore {
       const anchor = kiro.get(key(nodeId, nativeSessionId, engine, messageId));
       return anchor ? { ...anchor } : null;
     },
-    saveClaudeForkAnchor: (input) => {
+    saveForkAnchor: (input, runtimeId) => {
       if (!input.nativeMessageId || !input.assistantMessageId) return;
-      if (!boundChat(input.nodeId, input.nativeSessionId)) return;
-      claude.set(key(input.nodeId, input.nativeSessionId, input.assistantMessageId), input.nativeMessageId);
+      if (!boundChat(input.nodeId, input.nativeSessionId, runtimeId)) return;
+      messages.set(key(runtimeId, input.nodeId, input.nativeSessionId, input.assistantMessageId), input.nativeMessageId);
       // A user cut maps only to the prompt's own native id, never the answer's.
       if (input.userMessageId && input.nativeUserMessageId) {
-        claude.set(key(input.nodeId, input.nativeSessionId, input.userMessageId), input.nativeUserMessageId);
+        messages.set(key(runtimeId, input.nodeId, input.nativeSessionId, input.userMessageId), input.nativeUserMessageId);
       }
     },
-    readClaudeForkAnchor: (input) => {
-      const nativeMessageId = claude.get(key(input.nodeId, input.nativeSessionId, input.messageId));
-      const node = nativeMessageId ? boundChat(input.nodeId, input.nativeSessionId) : null;
+    readForkAnchor: (input, runtimeId) => {
+      const nativeMessageId = messages.get(key(runtimeId, input.nodeId, input.nativeSessionId, input.messageId));
+      const node = nativeMessageId ? boundChat(input.nodeId, input.nativeSessionId, runtimeId) : null;
       if (!node || (input.workspaceId != null && node.workspace_id !== input.workspaceId)) return null;
       const workspace = host.bindings.workspace(node.workspace_id);
       if (!workspace || workspace.deleted_at || workspace.archived_at) return null;

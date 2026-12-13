@@ -140,3 +140,15 @@ describe('ContextList', () => {
     expect(screen.queryByText('bananas.md')).toBeNull();
   });
 });
+
+it('rolls an added document into the count and settles a filtered count immediately', () => {
+  const props = { selectedContextId: null, onSelect: vi.fn(), onPin: vi.fn(), onDelete: vi.fn(), onOpen: vi.fn(), onAdd: vi.fn() };
+  const docs = [ctx('1', 'notes.md'), ctx('2', 'review.md')];
+  const { rerender } = render(<ContextList {...props} artifacts={docs.slice(0, 1)} filter="" />);
+  rerender(<ContextList {...props} artifacts={docs} filter="" />);
+  const heading = screen.getByText('Documents').parentElement!;
+  expect(heading.querySelector('[aria-hidden="true"]')?.textContent).toBe('1');
+  rerender(<ContextList {...props} artifacts={docs} filter="notes" />);
+  expect(heading.textContent).toBe('Documents· 1');
+  expect(heading.querySelector('[aria-hidden="true"]')).toBeNull();
+});

@@ -47,7 +47,7 @@ test('v3 defaults to shared warm sessions with a stable MCP definition and per-t
         prompts.push({ sid, text });
         yield { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } };
     });
-    const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null,
+    const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); },
         agentRunToolsForSession: () => customAgentsOn ? { invoke: async () => ({}) } : null };
     const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: dir, host: michiTestHost(), engine: 'v3' });
     try {

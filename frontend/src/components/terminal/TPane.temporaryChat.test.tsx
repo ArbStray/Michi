@@ -47,7 +47,6 @@ vi.mock('../../state/chatStore', async () => {
     setFocusedNodeId: () => {},
     switchAgent: () => Promise.resolve(),
     resolvePermission: () => {},
-    denyPermission: () => {},
     addPendingComment: () => {},
     removePendingComment: () => {},
     clearPendingComments: () => {},
@@ -88,8 +87,6 @@ vi.mock('../../state/prefs', async () => {
 });
 
 vi.mock('../SelectionActions', () => ({ default: () => null }));
-vi.mock('../SlashPopup', () => ({ default: () => null }));
-vi.mock('../AtMentionPopup', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef((_props: any, _ref: any) => <textarea data-testid="composer" />),
 }));

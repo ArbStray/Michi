@@ -280,6 +280,28 @@ describe('ChatScheduledJobExecutor', () => {
     assert.equal(messages[0].content, 'Summarize the news');
   });
 
+  test('a run\'s new thread is marked as the job\'s, fresh or persistent; a maintenance run\'s is not', async () => {
+    const origin = (nodeId: string) => getDb().prepare('SELECT origin, origin_job_id, claimed_at FROM nodes WHERE id = ?').get(nodeId);
+    const fresh = await executor().start(job(), run, { onAttention: () => {} });
+    await fresh.done;
+    assert.deepEqual({ ...origin(fresh.nodeId) }, { origin: 'scheduled', origin_job_id: 'job-1', claimed_at: null });
+
+    const persistent = await executor().start(job({ id: 'job-2', sessionMode: 'persistent' }), run, { onAttention: () => {} });
+    await persistent.done;
+    const again = await executor().start(job({ id: 'job-2', sessionMode: 'persistent', persistentNodeId: persistent.nodeId }), run, { onAttention: () => {} });
+    await again.done;
+    assert.equal(again.nodeId, persistent.nodeId);
+    // Its later runs are the job's input, not the person's: the thread stays unclaimed.
+    assert.deepEqual({ ...origin(persistent.nodeId) }, { origin: 'scheduled', origin_job_id: 'job-2', claimed_at: null });
+
+    const maintenance = await executor().start(job({ id: 'job-3' }), run, { onAttention: () => {}, maintenanceContext: {
+      workspaceId: 'ws-1', ownerUserId: LOCAL_AGENT_OWNER_ID, jobId: 'job-3', runId: 'run-1', claimedBy: 'worker-1',
+      configRevision: 1, planId: 'plan-1', sources: [],
+    } });
+    await maintenance.done;
+    assert.deepEqual({ ...origin(maintenance.nodeId) }, { origin: null, origin_job_id: null, claimed_at: null });
+  });
+
   test('reuses the persistent thread on later runs', async () => {
     const first = await executor().start(job({ sessionMode: 'persistent' }), run, { onAttention: () => {} });
     await first.done;

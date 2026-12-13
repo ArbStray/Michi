@@ -449,6 +449,34 @@ describe('ScheduledJobScheduler', () => {
     assert.equal(scheduler.getJob(job.id).consecutiveFailures, 0, 'a user cancel is not a failure');
   });
 
+  test('a retry starts now, counts a running job as retried, and queues one that finds every slot taken', async () => {
+    const scheduler = makeScheduler({ maxConcurrentRuns: 1 });
+    scheduler.start();
+    const first = scheduler.createJob(baseJob);
+    const second = scheduler.createJob({ ...baseJob, name: 'Evening digest' });
+    const paused = scheduler.createJob({ ...baseJob, name: 'Paused', enabled: false });
+    assert.deepEqual(scheduler.retry(first.id), { state: 'started' });
+    await settle();
+    assert.deepEqual(scheduler.retry(first.id), { state: 'running' });
+
+    // The slot is taken: the second is made due, so the due loop starts it once the slot frees.
+    assert.deepEqual(scheduler.retry(second.id), { state: 'queued' });
+    assert.equal(scheduler.getJob(second.id).nextRunAt, now);
+    assert.equal(executor.started.length, 1);
+    // A job the due loop never starts (off, paused, one-time) is refused instead of queued.
+    assert.throws(() => scheduler.retry(paused.id), ScheduledJobConflictError);
+    assert.equal(scheduler.getJob(paused.id).nextRunAt, null);
+
+    executor.started[0].resolve({ status: 'succeeded', summary: null, error: null });
+    await settle();
+    await scheduler.tick();
+    await settle();
+    assert.equal(executor.started.length, 2);
+    assert.equal(executor.started[1].job.id, second.id);
+    assert.equal(executor.started[1].run.trigger, 'scheduled');
+    assert.equal(scheduler.getJob(second.id).nextRunAt, now + 3_600_000, 'its own schedule goes on after the retry');
+  });
+
   test('a cancel stays the outcome when the time limit passes before the run stops', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const scheduler = makeScheduler();

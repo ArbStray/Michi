@@ -1,3 +1,4 @@
+import { useFirstAppearance } from './paneStatusMotion';
 import React, { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FilePaneItem, SourceLocation } from '../../state/paneItems';
 import { useChatActions, useChatProjects, useChatStore, ChatNodeStoreContext } from '../../state/chatStore';
@@ -10,7 +11,7 @@ import FileMarkdownView from './FileMarkdownView';
 import SelectionActions from '../SelectionActions';
 import { formatQuotedMessage, QuoteSource } from '../../lib/quoteFormat';
 import { computeTextSelector, rangeToOffsets, type TextSelector } from '../../lib/textSelector';
-import { ChevronDownIcon, RetryIcon, ExternalLinkIcon } from './icons';
+import { ChevronDownIcon, RetryIcon, ExternalLinkIcon, WarningIcon } from './icons';
 import PanePath from './PanePath';
 import { Button } from '../ui/controls';
 import { usePaneViewState } from './PaneViewState';
@@ -23,7 +24,9 @@ import './FilePane.css';
 
 import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
 import { filePreviewKind } from '../../lib/filePreviewKind';
-import { LoadingNote } from '../ui/Loading';
+import { PaneLoadNote, usePaneLoadArrival } from './PaneLoadArrival';
+import { useFresh } from '../../motion/useFresh';
+import { previewImageSize } from './previewImageSize';
 
 /** Larger files stay plain: one element per token would weigh on the pane. */
 const HIGHLIGHT_MAX_CHARS = 256 * 1024;
@@ -37,13 +40,20 @@ const SOURCE_METRICS: React.CSSProperties = { fontSize: 12, lineHeight: 1.625 };
 // Shiki loads only with the first file shown as source.
 const FileSourceTokens = React.lazy(() => import('./FileSourceTokens'));
 
+type FileReadRequest = Pick<FilePaneItem, 'filePath' | 'projectId' | 'treeId' | 'sourceReferencePath'> & {
+  backendConnectionId: string;
+  reloadKey: number;
+};
+
 type LoadState =
   | { phase: 'loading' }
   | {
       phase: 'loaded';
+      request: FileReadRequest;
       content: string;
       /** Binary previews keep their typed data URL in content. */
       format: 'text' | 'image' | 'pdf';
+      imageSize?: { width: number; height: number };
       size: number;
       modifiedAt: number;
       extension: string;
@@ -84,6 +94,26 @@ function getSelectionSourceLabel(context: unknown): string | undefined {
   return (context as CapturedFileSelection | null)?.source.name;
 }
 
+/**
+ * "● Changed on disk · refresh" or a warning mark and "Deleted on disk" beside the path. When it arrives while the pane is
+ * on screen it fades in over --t-brief with one arrival wash over --t-slow (TR-17's exception: the pane is
+ * already being read, and a notice that lands in one frame is easy to miss); a notice present when the
+ * pane mounts (diskState lives on the pane item and survives a tree or page switch) renders settled
+ * (MO-01, TR-02). Decided once, when the notice mounts, so no later render replays it. Under reduced
+ * motion the catch-all cuts both animations (MO-14).
+ */
+function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed'; arrived: boolean; onRefresh: () => void }) {
+  const [fresh] = useState(arrived);
+  if (state === 'changed') {
+    return (
+      <Button size="sm" className="file-disk-notice" data-fresh={fresh || undefined} onClick={onRefresh} style={{ whiteSpace: 'nowrap' }}>
+        <span aria-hidden style={{ color: 'var(--term-accent)' }}>●</span> Changed on disk · refresh
+      </Button>
+    );
+  }
+  return <span className="file-disk-notice file-disk-notice--removed" data-fresh={fresh || undefined} role="status"><WarningIcon size="sm" className="t-notice-icon" aria-hidden />Deleted on disk</span>;
+}
+
 export default function FilePane({ item }: { item: FilePaneItem }) {
   const { projects } = useChatProjects();
   const { focusPane, updatePaneItem, createChildChat, addPendingComment, setComposerDraft } = useChatActions();
@@ -93,12 +123,24 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const project = projects.find((candidate) => candidate.id === item.projectId);
   const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id);
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
+  // A read in flight while loaded content stays on screen: a Reload, a refresh after a change on disk (ST-14).
+  const [pending, setPending] = useState(false);
+  const errorFade = useFirstAppearance(state.phase === 'error');
   const [reloadKey, setReloadKey] = useState(0);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
-  const loadRef = useRef<{ key: string; promise: Promise<LoadState> } | null>(null);
+  const backendConnectionId = project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
+  const { projectId, treeId, filePath, sourceReferencePath } = item;
+  const request = useMemo<FileReadRequest>(() => ({ backendConnectionId, projectId, treeId, filePath, sourceReferencePath, reloadKey }),
+    [backendConnectionId, projectId, treeId, filePath, sourceReferencePath, reloadKey]);
+  const loadRef = useRef<{ request: FileReadRequest; promise: Promise<LoadState> } | null>(null);
   const diskStateRef = useRef(item.diskState);
   diskStateRef.current = item.diskState;
+  // False during the first render only: a disk notice present then is not an arrival.
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; }, []);
   const contentScrollRef = useRef<HTMLDivElement>(null);
+  const fresh = useFresh(item.createdAt);
+  const seenLoader = usePaneLoadArrival(contentScrollRef, state.phase === 'loaded', fresh);
   const viewState = usePaneViewState();
   const feedbackDraftKey = JSON.stringify([project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, item.projectId, item.treeId, item.filePath, item.sourceReferencePath ?? null]);
   const viewIdentity = JSON.stringify([item.createdAt, item.projectId, item.treeId, project?.backendConnectionId ?? null, item.filePath, item.sourceReferencePath ?? null, item.viewMode]);
@@ -109,9 +151,8 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const resolvedFilePath = state.phase === 'loaded'
     ? state.resolvedFilePath
     : item.sourceReferencePath ?? item.filePath;
-  const sourceLocation = item.sourceReferencePath
-    ? state.phase === 'loaded' && state.sourceReferenceFallback ? item.sourceLocation : undefined
-    : item.sourceLocation;
+  const currentRead = state.phase === 'loaded' && state.request === request;
+  const sourceLocation = currentRead && (!sourceReferencePath || state.sourceReferenceFallback) ? item.sourceLocation : undefined;
   const lineCount = useMemo(() => (state.phase === 'loaded' && state.format === 'text' ? countLines(state.content) : 0), [state]);
   const lineNumbers = useMemo(() => Array.from({ length: lineCount }, (_, index) => index + 1).join('\n'), [lineCount]);
 
@@ -256,55 +297,59 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     if (nativeSelection?.rangeCount && contentScrollRef.current?.contains(nativeSelection.getRangeAt(0).commonAncestorContainer)) {
       nativeSelection.removeAllRanges();
     }
-    setState({ phase: 'loading' });
-    const backendConnectionId = project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
-    const key = JSON.stringify([backendConnectionId, item.projectId, item.treeId, item.filePath, item.sourceReferencePath, reloadKey]);
+    // Content already shown holds, aria-busy, until the new read lands; a first read shows the delayed note.
+    setState((previous) => (previous.phase === 'loaded' ? previous : { phase: 'loading' }));
+    setPending(true);
     const loadPath = async (targetPath: string): Promise<Extract<LoadState, { phase: 'loaded' }>> => {
-      const result = await readWorkspaceFile({ workspaceId: item.projectId, local: isLocalProject({ id: item.projectId, backendConnectionId: project?.backendConnectionId }), path: targetPath });
+      const result = await readWorkspaceFile({ workspaceId: request.projectId, local: isLocalProject({ id: request.projectId, backendConnectionId: request.backendConnectionId }), path: targetPath });
       const content = result.kind === 'text' ? result.content : result.dataUrl;
       return {
         phase: 'loaded',
+        request,
         content,
         format: result.kind,
+        imageSize: result.kind === 'image' ? await previewImageSize(result.dataUrl) : undefined,
         size: result.size,
         modifiedAt: result.modifiedAt,
         extension: result.extension,
         resolvedFilePath: targetPath,
         snapshot: await createFileReadSnapshot(content, {
-          backendConnectionId, projectId: item.projectId, treeId: item.treeId, resolvedFilePath: targetPath, size: result.size, modifiedAt: result.modifiedAt,
+          backendConnectionId: request.backendConnectionId, projectId: request.projectId, treeId: request.treeId, resolvedFilePath: targetPath, size: result.size, modifiedAt: result.modifiedAt,
         }),
       };
     };
     const load = async (): Promise<LoadState> => {
       try {
-        if (item.sourceReferencePath) {
+        if (request.sourceReferencePath) {
           try {
-            return await loadPath(item.sourceReferencePath);
+            return await loadPath(request.sourceReferencePath);
           } catch {
             return {
-              ...await loadPath(item.filePath),
+              ...await loadPath(request.filePath),
               sourceReferenceFallback: true,
             };
           }
         }
-        return await loadPath(item.filePath);
+        return await loadPath(request.filePath);
       } catch (error) {
         return { phase: 'error', message: error instanceof Error ? error.message : 'Failed to read file' };
       }
     };
-    if (loadRef.current?.key !== key) loadRef.current = { key, promise: load() };
+    if (loadRef.current?.request !== request) loadRef.current = { request, promise: load() };
     void loadRef.current.promise.then((next) => {
       if (!active) return;
+      // One commit: the new content replaces the held one as the busy mark goes.
       setState(next);
+      setPending(false);
       if (next.phase === 'loaded' && diskStateRef.current) updatePaneItem(item.id, { diskState: undefined });
     });
     return () => { active = false; };
-  }, [item.filePath, item.id, item.projectId, item.treeId, item.sourceReferencePath, project?.backendConnectionId, reloadKey, updatePaneItem]);
+  }, [request, item.id, updatePaneItem]);
 
   // Dashboard navigation may unmount this view. Retain only the reading
   // position; reopen the file normally and restore after the same revision loads.
   useLayoutEffect(() => {
-    if (state.phase !== 'loaded' || !viewState) return;
+    if (!currentRead || !viewState) return;
     const container = contentScrollRef.current;
     if (!container) return;
     const saved = viewState.read(item, viewIdentity);
@@ -328,12 +373,13 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
       save();
       container.removeEventListener('scroll', save);
     };
-  }, [item, sourceLocation, state, viewIdentity, viewState]);
+  }, [currentRead, item, sourceLocation, state, viewIdentity, viewState]);
 
   // Scroll to the requested source line once per navigation request without
   // creating one DOM element per line.
   useEffect(() => {
-    if (state.phase !== 'loaded' || item.viewMode !== 'source') {
+    if (!currentRead) return;
+    if (item.viewMode !== 'source') {
       scrolledToRef.current = undefined;
       return;
     }
@@ -357,7 +403,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     const targetTop = preTop + (targetLine - 1) * lineHeight;
     container.scrollTop = Math.max(0, targetTop - Math.max(0, (container.clientHeight - lineHeight) / 2));
     scrolledToRef.current = loc;
-  }, [item.viewMode, lineCount, sourceLocation, state]);
+  }, [currentRead, item.viewMode, lineCount, sourceLocation, state]);
 
   const extension = state.phase === 'loaded'
     ? state.extension
@@ -396,12 +442,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
             source reference
           </span>
         ) : null}
-        {item.diskState === 'changed' ? (
-          <Button size="sm" onClick={() => setReloadKey((value) => value + 1)} style={{ whiteSpace: 'nowrap' }}>
-            <span aria-hidden style={{ color: 'var(--term-accent)' }}>●</span> Changed on disk · refresh
-          </Button>
-        ) : null}
-        {item.diskState === 'removed' ? <span style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>⚠ Deleted on disk</span> : null}
+        {item.diskState ? <DiskNotice key={item.diskState} state={item.diskState} arrived={mounted.current} onRefresh={() => setReloadKey((value) => value + 1)} /> : null}
         {isMarkdown || isHtml ? (
           <button
             type="button"
@@ -416,7 +457,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         {absolutePath && getElectron()?.openPath ? <button type="button" className="t-icon-btn" onClick={openExternal} aria-label="Open externally" title="Open externally"><ExternalLinkIcon /></button> : null}
       </div>
       {/* Source runs to the pane's sides, so the sticky gutter covers the code scrolled under it. */}
-      <div ref={contentScrollRef} className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: renderedHtml || (state.phase === 'loaded' && state.format === 'pdf') ? 0 : showSource ? '18px 0 28px' : '18px 22px 28px', color: 'var(--term-fg)' }}>
+      <div ref={contentScrollRef} data-file-body aria-busy={pending && state.phase === 'loaded' ? true : undefined} className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: renderedHtml || (state.phase === 'loaded' && state.format === 'pdf') ? 0 : showSource ? '18px 0 28px' : '18px 22px 28px', color: 'var(--term-fg)' }}>
         <SelectionActions
           key={feedbackDraftKey}
           selectionDraftKey={feedbackDraftKey}
@@ -428,15 +469,15 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           renderSelectionContext={renderSelectionContext}
           getSelectionSourceLabel={getSelectionSourceLabel}
         />
-        {state.phase === 'loading' ? <LoadingNote style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={item.filePath} /> : null}
-        {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>⚠ {state.message}</div> : null}
+        {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={request} /> : null}
+        {state.phase === 'error' ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}><WarningIcon size="sm" className="t-notice-icon" aria-hidden />{state.message}</div> : null}
         {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
           <FileMarkdownView text={state.content} />
         ) : null}
         {state.phase === 'loaded' && renderedHtml && <FileHtmlPreview title={basename(resolvedFilePath)} content={state.content} />}
         {state.phase === 'loaded' && state.format === 'pdf' && <FilePdfPreview title={basename(resolvedFilePath)} dataUrl={state.content} />}
         {state.phase === 'loaded' && state.format === 'image' ? (
-          <img src={state.content} alt={basename(resolvedFilePath)} style={{ maxWidth: '100%', height: 'auto', objectFit: 'contain' }} />
+          <img {...state.imageSize} src={state.content} alt={basename(resolvedFilePath)} style={{ maxWidth: '100%', height: 'auto', objectFit: 'contain' }} />
         ) : null}
         {showSource ? (
           <div
@@ -457,7 +498,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         ) : null}
       </div>
       {state.phase === 'loaded' ? (
-        <div style={{ height: 24, padding: '0 22px', borderTop: '1px solid var(--term-line)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
+        <div data-file-footer style={{ height: 24, padding: '0 22px', borderTop: '1px solid var(--term-line)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
           <span>{formatBytes(state.size, { empty: '0 B' })}</span>
           <span>{new Date(state.modifiedAt).toLocaleTimeString()}</span>
         </div>

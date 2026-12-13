@@ -42,8 +42,8 @@ const CHECKIN_OWN = COMPANION_OWN_TOOL_NAMES.filter((name) => CHECKIN_TOOL_NAMES
 function slotFor(nodeId: string, workspaceId: string, extra: Record<string, unknown> = {}): McpSlot {
   return new McpSlotRegistry().create(nodeId, '/tmp', null, {
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unsupported in test' }),
     onAskUser: async () => null,
     ...extra,

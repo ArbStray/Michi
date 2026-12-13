@@ -28,7 +28,10 @@ describe('MarkdownContent https pictures', () => {
 
   it('turns a picture that fails into a link to its address', () => {
     const container = draw('![Floor plan](https://t.example/plan.png)');
+    const frame = container.querySelector('.michi-markdown-picture');
+    expect(frame).not.toBeNull();
     fireEvent.error(container.querySelector('img')!);
+    expect(frame?.querySelector('[data-picture-failed]')).not.toBeNull();
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByRole('link', { name: 'Floor plan' }).getAttribute('href')).toBe('https://t.example/plan.png');
   });
@@ -44,4 +47,14 @@ describe('MarkdownContent https pictures', () => {
     const { container } = render(<MarkdownContent text="![x](http://t.example/a.png)" features={{ httpsImages: true }} />);
     expect(container.querySelector('img')?.getAttribute('src')).toBe('http://t.example/a.png');
   });
+});
+
+it('keeps a loading picture in its frame and adopts its intrinsic ratio on load', () => {
+  const container = draw('![Lobby](https://t.example/p.png)');
+  const img = container.querySelector('img')!;
+  expect(img.hasAttribute('data-loaded')).toBe(false);
+  Object.defineProperties(img, { naturalWidth: { value: 800 }, naturalHeight: { value: 400 } });
+  fireEvent.load(img);
+  expect(img.parentElement?.style.aspectRatio).toBe('800 / 400');
+  expect(img.hasAttribute('data-loaded')).toBe(true);
 });

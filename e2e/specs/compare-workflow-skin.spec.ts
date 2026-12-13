@@ -179,6 +179,19 @@ test.describe('the compare skin', () => {
     expect(errors).toEqual([]);
   });
 
+  test('Start stays on the plan while the proposing turn is active and Cancel still works', async ({ page }) => {
+    const { card, requests } = await open(page, proposed(), { next: {
+      start: () => run({ revision: 4, scriptPlan: comparePlan({ roles: ROLES, startRequested: true }) }),
+      cancel: () => run({ revision: 5, status: 'cancelled', scriptPlan: comparePlan({ phase: 'cancelled' }) }),
+    } });
+    await card.getByRole('button', { name: 'Start 3 branches' }).click();
+    await expect(card.getByText('Starts when Michi finishes')).toBeVisible();
+    await expect(card.getByRole('button', { name: /^Start/ })).toHaveCount(0);
+    await card.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => requests.map(request => request.command)).toEqual(['start', 'cancel']);
+    await expect(card).toContainText('Plan cancelled');
+  });
+
   test('(b) swapping the Synthesis model before Start sends the Compare\'s plan edit', async ({ page }) => {
     const swapped = (): WorkflowRunDtoV1 => run({
       revision: 4,

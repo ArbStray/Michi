@@ -1,4 +1,7 @@
+import { BusyLabel } from '../../../ui/controls';
 import React from 'react';
+import { GlyphSwap, LabelSwap } from '../../agentBlockMotion';
+import { LABEL_DWELL_MS, useDwell } from '../../useDwell';
 import { toast } from 'sonner';
 import {
   META_AGENT_DEFAULT_FIRST_RUN_DAYS,
@@ -8,7 +11,7 @@ import {
 import type { SpacesFirstRunStatus } from '../../../../services/api/spacesHome';
 import type { MetaAgentUpdateState } from '../../../../state/metaAgent/metaAgentUpdate';
 import { firstRunProgress, isFirstRunInProgress } from '../../../../state/metaAgent/spacesFirstRun';
-import { UPKEEP_HEADLINE, upkeepRetryHelps, upkeepStoppedHeadline } from '../../../../state/metaAgent/metaAgentStatus';
+import { UPKEEP_HEADLINE, upkeepRetryHelps } from '../../../../state/metaAgent/metaAgentStatus';
 import { CheckIcon, CloseIcon } from '../../icons';
 import { formatMichiAgo } from '../../content/michiFormat';
 import { useCompanionName } from '../../../../state/companion/companionName';
@@ -117,6 +120,11 @@ function summaryText(firstRun: SpacesFirstRunStatus, homes: number, reading: boo
   }
 }
 
+const Sep = () => <span className="spaces-home-status__sep" aria-hidden="true">·</span>;
+
+/** Reasons a different runtime would get around. */
+const RUNTIME_REASONS: ReadonlySet<MetaAgentStop['reason']> = new Set(['runtime-missing', 'signed-out', 'quota']);
+
 function Mark({ run, problem }: { run: FirstRunProgressDto | null; problem?: MetaAgentCursorRow['problem'] }) {
   if (problem && (!run || run.state === 'done')) {
     return <CloseIcon className="spaces-home-status__bad" aria-label={problem.stopped ? 'Stopped' : 'Failed'} />;
@@ -127,7 +135,7 @@ function Mark({ run, problem }: { run: FirstRunProgressDto | null; problem?: Met
   return <span className="spaces-home-status__queued" aria-hidden="true">·</span>;
 }
 
-function DetailList({ workspaces, firstRun, cursors, recentRuns, clock, days, showNote, onOpenWorkspace, onRetryWorkspace }: {
+function DetailList({ workspaces, firstRun, cursors, recentRuns, clock, days, showNote, onOpenWorkspace, onRetryWorkspace, onRetryStop, onChangeRuntime }: {
   workspaces: WorkspaceHomeSummaryDto[];
   firstRun: SpacesFirstRunStatus | null;
   cursors: readonly MetaAgentCursorRow[];
@@ -137,6 +145,9 @@ function DetailList({ workspaces, firstRun, cursors, recentRuns, clock, days, sh
   showNote: boolean;
   onOpenWorkspace?(workspaceId: string): void;
   onRetryWorkspace?(workspaceId: string): void;
+  /** A workspace whose upkeep stopped while others keep going: its row is the only place that says so. */
+  onRetryStop?(): Promise<void> | void;
+  onChangeRuntime?(): void;
 }) {
   const done = workspaces.filter((workspace) => workspace.firstRun?.state === 'done').length;
   const reading = workspaces.some((workspace) => isFirstRunInProgress(workspace.firstRun));
@@ -148,23 +159,33 @@ function DetailList({ workspaces, firstRun, cursors, recentRuns, clock, days, sh
         const run = workspace.firstRun;
         const cursor = cursors.find((row) => row.workspaceId === workspace.workspaceId);
         const last = recentRuns.find((item) => item.workspaceId === workspace.workspaceId);
+        const stop = cursor?.problem?.stopped && (!run || run.state === 'done') ? cursor.problem : null;
+        const name = workspace.workspaceName;
+        const actions = [
+          stop && onRetryStop && upkeepRetryHelps(stop) && <RetryButton key="retry" label={`Retry ${name}`} onRetry={onRetryStop} />,
+          stop && onChangeRuntime && RUNTIME_REASONS.has(stop.reason)
+            && <button key="runtime" type="button" className="spaces-home-link" aria-label={`Change runtime for ${name}`} onClick={onChangeRuntime}>Change runtime</button>,
+          run?.state === 'done' && onOpenWorkspace
+            && <button key="open" type="button" className="spaces-home-link" aria-label={`Open ${name}`} onClick={() => onOpenWorkspace(workspace.workspaceId)}>Open</button>,
+          run?.state === 'failed' && onRetryWorkspace
+            && <button key="retry-first" type="button" className="spaces-home-link" aria-label={`Retry ${name}`} onClick={() => onRetryWorkspace(workspace.workspaceId)}>Retry</button>,
+        ].filter(Boolean);
         return (
-          <li key={workspace.workspaceId} data-state={run?.state ?? 'none'} className={run?.state === 'queued' ? 'is-dim' : undefined}>
-            <Mark run={run} problem={cursor?.problem} />
+          <li key={workspace.workspaceId} data-state={run?.state ?? 'none'} data-stopped={stop ? '' : undefined} className={run?.state === 'queued' ? 'is-dim' : undefined}>
+            <GlyphSwap glyph={cursor?.problem && (!run || run.state === 'done') ? 'problem' : run?.state ?? 'queued'}>
+              <Mark run={run} problem={cursor?.problem} />
+            </GlyphSwap>
             <span className="spaces-home-status__name">{workspace.workspaceName}</span>
             <span className="spaces-home-status__mono">{workspaceDetailText(run, cursor, last, clock, days)}</span>
-            <span>
-              {run?.state === 'done' && onOpenWorkspace && <button type="button" className="spaces-home-link" aria-label={`Open ${workspace.workspaceName}`} onClick={() => onOpenWorkspace(workspace.workspaceId)}>Open</button>}
-              {run?.state === 'failed' && onRetryWorkspace && <button type="button" className="spaces-home-link" aria-label={`Retry ${workspace.workspaceName}`} onClick={() => onRetryWorkspace(workspace.workspaceId)}>Retry</button>}
-            </span>
+            <span className="spaces-home-status__actions">{actions.map((action, index) => <React.Fragment key={index}>{index > 0 && <Sep />}{action}</React.Fragment>)}</span>
           </li>
         );
       })}
       {firstRun && firstRun.requestedAt !== null && (
         <li data-state={globalDone ? 'done' : 'global'} className={globalDone || firstRun.summary.state === 'running' ? undefined : 'is-dim'}>
-          {globalDone ? <CheckIcon className="spaces-home-status__ok" aria-label="Done" />
+          <GlyphSwap glyph={firstRun.summary.state}>{globalDone ? <CheckIcon className="spaces-home-status__ok" aria-label="Done" />
             : firstRun.summary.state === 'running' ? <span className="agent-spinner" role="img" aria-label="In progress" />
-              : <span className="spaces-home-status__queued" aria-hidden="true">·</span>}
+              : <span className="spaces-home-status__queued" aria-hidden="true">·</span>}</GlyphSwap>
           <span className="spaces-home-status__name">Home (global)</span>
           <span className="spaces-home-status__mono">{summaryText(firstRun, done, reading)}</span>
           <span />
@@ -190,24 +211,30 @@ function updateNote(update: MetaAgentUpdateState | undefined): string | null {
   return null;
 }
 
-const Sep = () => <span className="spaces-home-status__sep" aria-hidden="true">·</span>;
+function UpdateNote({ note, phase }: { note: string; phase: string }) {
+  const value = React.useMemo(() => ({ phase, note }), [phase, note]);
+  const shown = useDwell(value, phase, LABEL_DWELL_MS, phase !== 'failed');
+  return <span role="status" className={shown.phase === 'failed' ? 'spaces-home-status__error' : undefined}>
+    <LabelSwap k={shown.phase} style={{ display: 'inline-grid' }}>{shown.note}</LabelSwap>
+  </span>;
+}
 
 /** The mark sits beside the first line; everything after it wraps as one run of text. */
-function Line({ mark, children }: { mark: React.ReactNode; children: React.ReactNode }) {
-  return <div className="spaces-home-status__line">{mark}<span className="spaces-home-status__text">{children}</span></div>;
+function Line({ mode, glyph = mode, mark, children }: { mode: string; glyph?: string; mark: React.ReactNode; children: React.ReactNode }) {
+  return <div className="spaces-home-status__line">
+    <GlyphSwap glyph={glyph} justify="center" style={{ width: 10, height: '1lh' }}>{mark}</GlyphSwap>
+    <span className="spaces-home-status__text"><LabelSwap k={mode}>{children}</LabelSwap></span>
+  </div>;
 }
 
 const Dot = ({ tone }: { tone?: 'off' | 'warn' | 'danger' }) => <span className="spaces-home-status__dot" data-tone={tone} aria-hidden="true" />;
-
-/** Reasons a different runtime would get around. */
-const RUNTIME_REASONS: ReadonlySet<MetaAgentStop['reason']> = new Set(['runtime-missing', 'signed-out', 'quota']);
 
 /** The days the first read covers: the range a running first read was queued with, else the one Settings chose. */
 function firstRunDaysOf(recentRuns: readonly MetaAgentRecentRun[] | null | undefined, chosen: number | null | undefined): number {
   return recentRuns?.find((row) => row.kind === 'first-run')?.firstRunDays ?? chosen ?? META_AGENT_DEFAULT_FIRST_RUN_DAYS;
 }
 
-function RetryButton({ onRetry }: { onRetry(): Promise<void> | void }) {
+function RetryButton({ onRetry, label }: { onRetry(): Promise<void> | void; label?: string }) {
   const [retrying, setRetrying] = React.useState(false);
   const mounted = React.useRef(true);
   React.useEffect(() => {
@@ -224,7 +251,7 @@ function RetryButton({ onRetry }: { onRetry(): Promise<void> | void }) {
       if (mounted.current) setRetrying(false);
     }
   };
-  return <button type="button" className="spaces-home-link" disabled={retrying} onClick={() => { void retry(); }}>{retrying ? 'Retrying…' : 'Retry'}</button>;
+  return <button type="button" className="spaces-home-link" aria-label={label} disabled={retrying} onClick={() => { void retry(); }}><BusyLabel busy={retrying} label="Retrying…">Retry</BusyLabel></button>;
 }
 const Spinner = () => <span className="agent-spinner spaces-home-status__spin" aria-hidden="true" />;
 
@@ -246,27 +273,30 @@ export function MetaAgentStatusLine({
   const live = firstRun?.workspaces ?? workspaces ?? [];
   const shown = live.filter((workspace) => workspace.hiddenAt === null);
   const toggle = <button type="button" className="spaces-home-link" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? 'Hide' : 'Details'}</button>;
+  // A stop of everything has its Retry and Change runtime on the line already.
+  const rowStop = mode !== 'stopped';
   const list = open && <DetailList workspaces={shown} firstRun={firstRun} cursors={cursors ?? []} recentRuns={recentRuns ?? []} clock={clock}
     days={firstRunDaysOf(recentRuns, firstRunDays)}
-    showNote={firstRunOpen} onOpenWorkspace={onOpenWorkspace} onRetryWorkspace={onRetryWorkspace} />;
+    showNote={firstRunOpen} onOpenWorkspace={onOpenWorkspace} onRetryWorkspace={onRetryWorkspace}
+    onRetryStop={rowStop ? onRetry : undefined} onChangeRuntime={rowStop ? onOpenSettings : undefined} />;
 
   if (mode === 'offline') {
     return <div className="spaces-home-status" data-mode="offline" role="status">
-      <Line mark={<Dot tone="off" />}>{UPKEEP_HEADLINE.offline} · showing the last saved Home</Line>
+      <Line mode={mode} mark={<Dot tone="off" />}>{UPKEEP_HEADLINE.offline} · showing the last saved Home</Line>
     </div>;
   }
   if (mode === 'unavailable' || mode === 'not-running') {
     return <div className="spaces-home-status" data-mode={mode} role="status">
-      <Line mark={<Dot tone="warn" />}>
+      <Line mode={mode} mark={<Dot tone="warn" />}>
         {UPKEEP_HEADLINE['not-running']}{reason ? ` · ${reason}` : ''}
-        {mode === 'unavailable' && onOpenSettings && <><Sep /><button type="button" className="spaces-home-link" onClick={onOpenSettings}>Settings › {name} › Background work</button></>}
+        {mode === 'unavailable' && onOpenSettings && <><Sep /><button type="button" className="spaces-home-link" onClick={onOpenSettings}>Settings › {name} › Check-ins and Pages upkeep</button></>}
       </Line>
     </div>;
   }
   if (mode === 'stopped' && stop) {
     return <div className="spaces-home-status" data-mode="stopped" role="status">
-      <Line mark={<Dot tone="danger" />}>
-        <span className="spaces-home-status__error">{upkeepStoppedHeadline(stop, cursors ?? undefined)}: {stop.message}</span>
+      <Line mode={mode} mark={<Dot tone="danger" />}>
+        <span className="spaces-home-status__error">{UPKEEP_HEADLINE.stopped}: {stop.message}</span>
         {onRetry && upkeepRetryHelps(stop) && <><Sep /><RetryButton onRetry={onRetry} /></>}
         {onOpenSettings && RUNTIME_REASONS.has(stop.reason) && <><Sep /><button type="button" className="spaces-home-link" onClick={onOpenSettings}>Change runtime</button></>}
         <Sep />{toggle}
@@ -276,7 +306,7 @@ export function MetaAgentStatusLine({
   }
   if (mode === 'paused') {
     return <div className="spaces-home-status" data-mode="paused">
-      <Line mark={<Dot tone="off" />}>
+      <Line mode={mode} mark={<Dot tone="off" />}>
         {UPKEEP_HEADLINE.paused}
         {onResume && <><Sep /><button type="button" className="spaces-home-link" onClick={onResume}>Resume</button></>}
       </Line>
@@ -290,7 +320,7 @@ export function MetaAgentStatusLine({
       : firstRun?.summary.state === 'held' ? 'waiting for Pages upkeep to resume' : 'waiting for its turn';
     const fraction = progress.total > 0 ? progress.read / progress.total : 0;
     return <div className="spaces-home-status" data-mode="first-run">
-      <Line mark={<Spinner />}>
+      <Line mode={mode} mark={<Spinner />}>
         First time opening Pages · {name}{status.runtimeLabel ? ` (${status.runtimeLabel})` : ''} is reading the last {firstRunDaysOf(recentRuns, firstRunDays)} days
         {' · '}<b>{progress.read}</b> / {progress.total}{' · '}{doing}
         <Sep />{toggle}
@@ -306,16 +336,17 @@ export function MetaAgentStatusLine({
   if (showLastWrite && status.lastWrite) parts.push(`wrote ${status.lastWrite.workspaceName} ${formatMichiAgo(status.lastWrite.at, clock)}`);
   const runtime = runtimePart(status);
   if (runtime) parts.push(runtime);
+
   const roundNote = updateNote(update);
   const note = roundNote ?? (homeUpdating && mode === 'normal' ? 'updating the summary in Pages…' : null);
   const working = update?.phase === 'running' || (roundNote === null && note !== null);
   const retrying = mode === 'normal' ? cursors?.find((row) => row.problem && !row.problem.stopped)?.problem : undefined;
   return (
     <div className="spaces-home-status" data-mode={mode}>
-      <Line mark={working ? <Spinner /> : <Dot />}>
+      <Line mode={mode} glyph={working ? 'working' : mode} mark={working ? <Spinner /> : <Dot />}>
         {parts.join(' · ')}
         <Sep />{toggle}
-        {note && <><Sep /><span role="status" className={update?.phase === 'failed' ? 'spaces-home-status__error' : undefined}>{note}</span></>}
+        {note && <><Sep /><UpdateNote note={note} phase={roundNote && update ? update.phase : 'summary'} /></>}
         {!note && retrying && <><Sep /><span className="spaces-home-status__error">{retrying.message} · retrying</span></>}
       </Line>
       {list}

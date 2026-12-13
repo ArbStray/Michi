@@ -37,6 +37,10 @@ export interface MemorySource {
 /** The runtime whose own memory an imported memory was read from: Claude Code's auto memory, Codex memories, Kiro's. */
 export type MemoryImportSource = 'claude' | 'codex' | 'kiro';
 
+export const MEMORY_IMPORT_SOURCE_LABELS: Readonly<Record<MemoryImportSource, string>> = {
+  claude: 'Claude Code', codex: 'Codex', kiro: 'Kiro',
+};
+
 export type MemoryAudience = 'all' | 'companion';
 
 export interface MemoryRecord {
@@ -223,15 +227,6 @@ export interface MemoryGuess {
   createdAt: number;
 }
 
-/** POST /api/memory-guesses/:id/dismiss: how many of its notes went with it. */
-export interface MemoryGuessDismissResponse {
-  removed: number;
-}
-
-/** GET /api/memory-guesses: the pending guesses, newest first. */
-export interface MemoryGuessListResponse {
-  guesses: MemoryGuess[];
-}
 
 export type MemoryErrorCode =
   | 'invalid_argument'

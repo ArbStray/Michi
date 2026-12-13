@@ -4,6 +4,7 @@
  */
 
 import { MICHI_MCP_SERVER } from 'michi-shared';
+import type { CodexAppServerClient } from './CodexAppServerClient';
 import type { McpHttpEndpoint } from '../../contract/mcp';
 
 export const CODEX_SERVER_REQUESTS = {
@@ -114,15 +115,49 @@ export function codexDisableMcpServers(base: Record<string, unknown>, names: rea
 
 /** Servers other than the host's that a thread's `mcpServerStatus/list` reports as not disabled. */
 export function codexOpenUserMcpServers(statuses: ReadonlyArray<{ name?: unknown; runtimeStatus?: unknown }>): string[] {
-  return statuses
-    .filter((status) => status.name !== CODEX_HOST_MCP_SERVER && status.runtimeStatus !== 'disabled')
-    .map((status) => String(status.name ?? '(unnamed)'));
+  return codexEnabledMcpServers(statuses).filter(name => name !== CODEX_HOST_MCP_SERVER);
+}
+
+export interface CodexMcpStatus {
+  name?: unknown;
+  runtimeStatus?: unknown;
+  authStatus?: unknown;
+  tools?: unknown;
+  toolsError?: unknown;
+}
+
+export function codexEnabledMcpServers(statuses: readonly CodexMcpStatus[]): string[] {
+  return statuses.filter(status => status.runtimeStatus !== 'disabled').map(status => String(status.name ?? '(unnamed)'));
+}
+
+/** Null means the server did not supply the complete thread-scoped list. */
+export async function threadMcpServers(client: CodexAppServerClient, threadId: string): Promise<CodexMcpStatus[] | null> {
+  const statuses: CodexMcpStatus[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await client.request('mcpServerStatus/list', {
+      threadId, detail: 'toolsAndAuthOnly', ...(cursor ? { cursor } : {}),
+    }) as { data?: unknown; nextCursor?: unknown } | undefined;
+    if (!Array.isArray(result?.data)) return null;
+    statuses.push(...result.data);
+    if (result.nextCursor != null && typeof result.nextCursor !== 'string') return null;
+    cursor = result.nextCursor ?? null;
+    if (!cursor) return statuses;
+  }
+  return null;
+}
+
+/** Tool-free ephemeral threads must prove isolation before receiving user text. */
+export async function checkToolFreeMcp(client: CodexAppServerClient, threadId: string, purpose: 'structured' | 'title'): Promise<void> {
+  const statuses = await threadMcpServers(client, threadId);
+  if (!statuses) throw new Error(`Codex did not list the ${purpose} thread’s MCP servers`);
+  const enabled = codexEnabledMcpServers(statuses);
+  if (enabled.length) throw new Error(`Codex ${purpose} thread has enabled MCP servers: ${enabled.join(', ')}`);
 }
 
 /** `collaborationMode/list` (experimental API) and the mode kinds turn/start accepts. */
 export const CODEX_COLLABORATION_MODE_LIST = 'collaborationMode/list';
 export type CodexModeKind = 'plan' | 'default';
-export const CODEX_MODE_KINDS: readonly CodexModeKind[] = Object.freeze(['default', 'plan']);
 
 export function isCodexModeKind(value: unknown): value is CodexModeKind {
   return value === 'plan' || value === 'default';
@@ -230,6 +265,10 @@ export function buildCodexMcpConfig(
         // still enforce workspace/user boundaries internally, so Codex should
         // not add a second approval prompt in front of every invocation.
         default_tools_approval_mode: 'approve',
+        // A model catalog with supports_search_tool defers every MCP tool
+        // behind tool_search. Michi's tools stay in the initial tool list,
+        // where its instructions expect them; without deferral this is a no-op.
+        omit_tools_from: ['deferred'],
       },
     },
   };

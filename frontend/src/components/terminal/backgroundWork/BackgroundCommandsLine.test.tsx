@@ -1,4 +1,6 @@
+import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onTestFinished } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { BackgroundTaskInfo } from 'michi-shared';
 import { BackgroundCommandsLineView, COMMAND_DONE_HOLD_MS } from './BackgroundCommandsLine';
@@ -27,6 +29,14 @@ describe('BackgroundCommandsLineView', () => {
     expect(opened).toEqual([{ nodeId: 'n1', focus: { kind: 'command', taskId: 'build' } }]);
   });
 
+  it('grows a late command after an initially visible line has left', () => {
+    const view = render(<BackgroundCommandsLineView nodeId="n1" tasks={[task('a')]} streaming={false} />);
+    expect(line()?.parentElement?.style.height).not.toBe('0px');
+    view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={[]} streaming={false} />);
+    view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={[task('b')]} streaming={false} />);
+    expect(parseFloat(line()!.parentElement!.style.height)).toBe(0);
+  });
+
   it('counts several running commands, leaves out ended ones, and hides while a turn streams', () => {
     const tasks = [task('a'), task('b', { kind: 'monitor' }), task('c', { status: 'failed', endedAt: START + 1 })];
     const view = render(<BackgroundCommandsLineView nodeId="n1" tasks={tasks} streaming={false} />);
@@ -37,9 +47,13 @@ describe('BackgroundCommandsLineView', () => {
 
   it('shows a check for a while when its commands completed, and goes at once when one failed', () => {
     vi.useFakeTimers({ now: START + 60_000 });
+    // The leaving dots are only there while motion runs.
+    MotionGlobalConfig.skipAnimations = false;
+    onTestFinished(() => { MotionGlobalConfig.skipAnimations = true; });
     const view = render(<BackgroundCommandsLineView nodeId="n1" tasks={[task('a')]} streaming={false} />);
     view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={[task('a', { status: 'completed', endedAt: START + 61_000 })]} streaming={false} />);
     expect(line()?.dataset.state).toBe('done');
+    expect(line()?.querySelector('[data-leaving] .background-commands-line__dots')).not.toBeNull();
     expect(line()?.textContent).toBe('Run a1m 1s');
     act(() => { vi.advanceTimersByTime(COMMAND_DONE_HOLD_MS); });
     expect(line()).toBeNull();

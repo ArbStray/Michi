@@ -220,7 +220,8 @@ test("the drawer opened on a run keeps its header in view when the run's clipped
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Audits');
-  await page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-card').click();
+  // The one finished run is a line under the reply, not a card.
+  await page.locator('[data-msg-id="answer"]').getByTestId('workflow-run-line').getByRole('button', { name: 'Open workflow audit-0, completed' }).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   const card = drawer.getByTestId('background-workflow-row');
   await expect(card.getByRole('button', { name: 'Show full result' })).toBeVisible();

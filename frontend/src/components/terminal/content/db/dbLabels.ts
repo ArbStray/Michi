@@ -130,7 +130,7 @@ export const OP_LABEL: Record<MichiDbFilterOp, string> = {
   after: 'is after',
   checked: 'is checked',
   unchecked: 'is not checked',
-  waiting: 'has one waiting on you',
+  waiting: 'has one that needs you',
 };
 
 /** A filter's value as its chip says it. */

@@ -1,0 +1,12 @@
+/* Hover cards are hoverable (WCAG 1.4.13), as tooltips are (.ui-tooltip in
+   OverlaySurface.css): this transparent ring spans the gap to the anchor
+   (--card-gap, set by HoverCard; 1px more for the card's border), so the
+   anchor, the gap and the card are one hover area. */
+.ui-hover-card::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1px - var(--card-gap));
+}
+.ui-hover-card > div {
+  position: relative;
+}

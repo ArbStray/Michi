@@ -210,13 +210,13 @@ function probeServe(origin: string, expectedToken: string, timeoutMs = 5000): Pr
 export function describeServeProbeError(error: unknown): string {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   const message = error instanceof Error ? error.message : '';
-  if (/HTTP 502\b/.test(message)) return 'Tailscale HTTPS returned HTTP 502: Serve could not reach the local Michi phone listener. Turn phone access off and on to recreate it.';
-  if (/HTTP 403\b/.test(message)) return 'Tailscale HTTPS returned HTTP 403: phone ingress authentication failed. Check the Tailscale account and enable phone access again.';
+  if (/HTTP 502\b/.test(message)) return 'Tailscale HTTPS returned HTTP 502: Serve could not reach the local Michi phone access listener. Turn phone access off and on to recreate it.';
+  if (/HTTP 403\b/.test(message)) return 'Tailscale HTTPS returned HTTP 403: phone access authentication failed. Check the Tailscale account and turn on phone access again.';
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'The Tailscale phone hostname could not be resolved. Check MagicDNS on this machine.';
   if (code?.includes('CERT') || code?.includes('TLS') || code?.includes('SSL')) return 'The Tailscale HTTPS certificate or TLS connection could not be verified. Check Tailscale HTTPS and this machine’s clock.';
   if (code === 'ETIMEDOUT' || /timed out/.test(message)) return 'The Tailscale HTTPS connection timed out. Check this machine’s Tailscale connection.';
   if (code === 'ECONNREFUSED') return 'The Tailscale HTTPS listener refused the connection. Check that Tailscale Serve is running.';
-  return 'Michi could not be reached through authenticated Tailscale HTTPS. Check Tailscale Serve and enable phone access again.';
+  return 'Michi could not be reached through authenticated Tailscale HTTPS. Check Tailscale Serve and turn on phone access again.';
 }
 
 /** A foreground Serve session owns only its own ephemeral configuration.
@@ -333,7 +333,7 @@ export class TailscaleMobileAccess {
     if (this.gateway && (hostname !== this.hostname || account !== this.account)) {
       this.suspendIngress();
       this.enabled = false;
-      this.current = { state: 'error', url: '', error: 'The Tailscale account changed. Enable phone access again for the new account.', available: true };
+      this.current = { state: 'error', url: '', error: 'The Tailscale account changed. Turn on phone access again for the new account.', available: true };
       this.setup = { state: 'ready', account };
       await this.cleanupServe();
       return this.snapshot();
@@ -392,7 +392,7 @@ export class TailscaleMobileAccess {
             // The CLI also refuses conflicts; never override or reset it.
             if (configurations(config).some(c => c.TCP?.[String(this.port)] || c.Web?.[hostPort] || c.AllowFunnel?.[hostPort])) {
               await this.cleanupServe(); this.enabled = false;
-              this.current = { state: 'error', url: '', error: 'Another Tailscale service is using this HTTPS port. Enable phone access again to choose a free port.', available: true };
+              this.current = { state: 'error', url: '', error: 'Another Tailscale service is using this HTTPS port. Turn on phone access again to choose a free port.', available: true };
             } else this.launchServe();
           }
         }

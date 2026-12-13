@@ -9,13 +9,13 @@
  * Picks are checked as propose_multi_model_plan checks them
  * (agents/multiModelTool.ts): each resolves against the ready models
  * (multiModel/readyModels.ts resolveReadyPick), no two branches answer with
- * the same model, and 1 to 5 branches answer; the synthesis may use any
- * ready model. Pure: the ready list comes in, errors go out as CompareEditError.
+ * the same model, and 1 to 5 branches answer. The synthesis needs a runtime
+ * that can enforce read-only access. Pure: the ready list comes in, errors go out as CompareEditError.
  */
-import type { ReadyModelsDto, WorkflowRoleAccess, WorkflowRoleContext } from 'michi-shared';
+import { workflowCompareModels, type ReadyModelsDto, type WorkflowRoleAccess, type WorkflowRoleContext } from 'michi-shared';
 import { MultiModelError } from '../../agents/multiModelTool';
 import { listedPickEntries, resolveReadyPick } from '../multiModel/readyModels';
-import { COMPARE_BRANCH_KEYS } from './builtin/compare';
+import { COMPARE_BRANCH_ACCESS, COMPARE_BRANCH_KEYS } from './builtin/compare';
 import type { ResolvedRole } from './roles';
 import type { ScriptRunRecord } from './store';
 
@@ -57,8 +57,6 @@ export class CompareEditError extends Error {
 
 export const COMPARE_SYNTH = 'synth';
 
-const DEFAULT_ACCESS: WorkflowRoleAccess = 'read-only';
-
 function roleOf(role: ResolvedRole): CompareRole {
   const { profile } = role;
   return {
@@ -96,13 +94,13 @@ function sameModel(a: Pick<CompareRole, 'runtimeId' | 'providerId' | 'modelId'>,
 }
 
 /** A pick resolved against the ready list, as propose_multi_model_plan resolves a thread's; its label for messages. */
-export function resolveComparePick(ready: ReadyModelsDto, pick: ComparePick): { role: CompareRole; label: string } {
+export function resolveComparePick(ready: ReadyModelsDto, pick: ComparePick, access: WorkflowRoleAccess): { role: CompareRole; label: string } {
   try {
-    const choice = resolveReadyPick(listedPickEntries(ready), {
+    const choice = resolveReadyPick(listedPickEntries(workflowCompareModels(ready, access)), {
       runtimeId: pick.runtimeId, providerId: pick.providerId ?? null, modelId: pick.modelId ?? null, reasoning: null,
     });
     return {
-      role: { runtimeId: choice.runtimeId, providerId: choice.providerId, modelId: choice.modelId, reasoning: choice.reasoning, access: DEFAULT_ACCESS },
+      role: { runtimeId: choice.runtimeId, providerId: choice.providerId, modelId: choice.modelId, reasoning: choice.reasoning, access },
       label: `${choice.runtimeLabel} · ${choice.modelLabel}`,
     };
   } catch (error) {
@@ -114,7 +112,7 @@ export function resolveComparePick(ready: ReadyModelsDto, pick: ComparePick): { 
 /** A role's model as the ready list names it, its ids when the list does not have it: what "the same model" compares. */
 function normalized(ready: ReadyModelsDto, role: CompareRole): CompareRole {
   try {
-    return { ...role, ...resolveComparePick(ready, role).role, access: role.access, reasoning: role.reasoning };
+    return { ...resolveComparePick(ready, role, role.access).role, reasoning: role.reasoning };
   } catch {
     return role;
   }
@@ -140,7 +138,7 @@ export function applyCompareEdit(plan: ComparePlan, op: CompareEditOp, ready: Re
     case 'add': {
       const key = COMPARE_BRANCH_KEYS.find((candidate) => !branches.some((branch) => branch.key === candidate));
       if (!key) throw new CompareEditError('limit', `A Compare asks at most ${COMPARE_BRANCH_KEYS.length} models`, 409);
-      const picked = resolveComparePick(ready, op.pick);
+      const picked = resolveComparePick(ready, op.pick, COMPARE_BRANCH_ACCESS);
       checkDistinct(plan, ready, key, picked);
       branches.push({ key, context: 'fresh' });
       roles[key] = picked.role;
@@ -154,13 +152,10 @@ export function applyCompareEdit(plan: ComparePlan, op: CompareEditOp, ready: Re
       break;
     }
     case 'replace': {
-      const picked = resolveComparePick(ready, op.pick);
-      if (op.key !== COMPARE_SYNTH) {
-        branchIndex(plan, op.key);
-        checkDistinct(plan, ready, op.key, picked);
-      }
-      // Another model: the effort the old one had is not carried over; the role keeps its access.
-      roles[op.key] = { ...picked.role, access: plan.roles[op.key].access };
+      if (op.key !== COMPARE_SYNTH) branchIndex(plan, op.key);
+      const picked = resolveComparePick(ready, op.pick, roles[op.key].access);
+      if (op.key !== COMPARE_SYNTH) checkDistinct(plan, ready, op.key, picked);
+      roles[op.key] = picked.role;
       break;
     }
     case 'context': {

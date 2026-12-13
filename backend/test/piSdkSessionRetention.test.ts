@@ -40,7 +40,7 @@ after(() => {
 afterEach(() => { fs.rmSync(path.join(dataDir, 'pi-sessions'), { recursive: true, force: true }); });
 
 const base: PiSessionDeps = {
-  bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+  bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
   preamble: 'Only follow the host prompt.', cwd: os.tmpdir(), enableFollowUps: false,
   workspaceId: 'ws-1', ownerUserId: 'user-1', owner: chatOwner('n-chat'), profileHash: 'profile-a',
 };

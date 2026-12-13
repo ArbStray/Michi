@@ -57,14 +57,16 @@ test('waits for registration, shares one cookie-authenticated socket and routes 
     assert.equal(f.requests[0].url, '/api/ws');
     f.sockets[0].send('bad json');
     f.send(f.sockets[0], 'tool_call', { slot: 'a', tool_call_id: 'one' });
+    f.send(f.sockets[0], 'chat_thinking', { slot: 'b', content: 'pondering' });
+    f.send(f.sockets[0], 'chat_thinking', { slot: 'b-child', content: 'child reasoning' });
     f.send(f.sockets[0], 'slot_title', { key: 'b', title: 'B' });
     f.send(f.sockets[0], 'tool_result', { slot: 'c', tool_call_id: 'secret' });
     f.send(f.sockets[0], 'context_usage', { slot: 'a', pct: 22 });
     f.send(f.sockets[0], 'todo_update', { slot: 'a', todo: { tasks: [] } });
     f.send(f.sockets[0], 'context_usage', { slot: 'c', pct: 90 });
-    await until(() => a.length === 4 && b.length === 2);
+    await until(() => a.some((e) => e.type === 'todo_update'));
     assert.deepEqual(a.map((e) => e.type), ['reconnected', 'tool_call', 'context_usage', 'todo_update']);
-    assert.deepEqual(b.map((e) => e.type), ['reconnected', 'slot_title']);
+    assert.deepEqual(b.map((e) => e.type), ['reconnected', 'chat_thinking', 'slot_title']);
     stopA();
     assert.equal(f.sockets[0].readyState, WebSocket.OPEN);
     stopB();

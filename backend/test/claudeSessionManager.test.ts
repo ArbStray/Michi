@@ -143,7 +143,7 @@ describe('ClaudeSessionManager Agent Run ownership', () => {
     const bindings: any[] = [];
     const submissions: any[] = [];
     const bridge = {
-      spawnBranches: async () => [], saveContext: () => null, updateContext: () => null,
+      spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); },
       agentRunToolsForSession: (binding: unknown) => { bindings.push(binding); return { invoke: async () => ({}) }; },
     };
     const manager = createManager(undefined, bridge);

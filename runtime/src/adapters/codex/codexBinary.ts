@@ -279,6 +279,23 @@ export function findCodexBinary(binaryPath?: string): string {
 }
 
 /**
+ * What tells one install of the Codex CLI at `file` from the next: the entry
+ * itself (toolbox and npm recreate the link on an update) and the file it
+ * resolves to (Homebrew points the link elsewhere; a copied binary gets a new
+ * inode or modification time). Null when either cannot be read.
+ */
+export function codexBinaryIdentity(file: string): string | null {
+  try {
+    const entry = fs.lstatSync(file);
+    const real = fs.realpathSync(file);
+    const target = fs.statSync(real);
+    return [entry.dev, entry.ino, entry.mtimeMs, real, target.dev, target.ino, target.size, target.mtimeMs].join(':');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Return the Codex home directory: `override`, the host's CODEX_HOME, when
  * set; otherwise `~/.codex`.
  */

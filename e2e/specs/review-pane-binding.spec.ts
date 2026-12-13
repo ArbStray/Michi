@@ -52,3 +52,33 @@ test('the chat’s Review opens beside it, covers it when narrow, and closes bac
   await expect(page.locator(COMPOSER_EDITOR).first()).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
+
+/**
+ * ⤢ narrows the chat beside its Review. Closed from the chat's caption, the
+ * Review leaves the chat alone on the strip, and a lone pane fills the strip;
+ * reopened, the pair comes back as it was.
+ */
+test('a chat left alone when its widened Review closes fills the strip again', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMockApi(page);
+  await bootWithWorkspace(page);
+  await page.locator(COMPOSER_EDITOR).first().fill('What is left on CR-123456?');
+  await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
+
+  const tracks = page.locator('.terminal-dashboard > [data-node-id]');
+  await expect(tracks).toHaveCount(1);
+  const full = (await tracks.first().boundingBox())!.width;
+  const toggle = page.getByTestId('pane-review-toggle');
+  await toggle.click();
+  await expect(tracks).toHaveCount(2);
+  await page.locator('[data-pane-kind="review"]').getByRole('button', { name: 'Widen the diff' }).click();
+  await expect.poll(async () => (await tracks.first().boundingBox())!.width).toBe(320);
+
+  await toggle.click();
+  await expect(tracks).toHaveCount(1);
+  await expect.poll(async () => (await tracks.first().boundingBox())!.width).toBe(full);
+
+  await toggle.click();
+  await expect(tracks).toHaveCount(2);
+  await expect.poll(async () => (await tracks.first().boundingBox())!.width).toBe(320);
+});

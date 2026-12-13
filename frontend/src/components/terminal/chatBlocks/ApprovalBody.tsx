@@ -1,6 +1,6 @@
 import type { UserInputApproval, UserInputApprovalFact } from 'michi-shared';
 import {
-  BellIcon, BoltIcon, CalendarClockIcon, ClockIcon, EyeOffIcon, FolderIcon, InfoIcon, PlayIcon,
+  BellIcon, CalendarClockIcon, ClockIcon, EyeOffIcon, FastForwardIcon, FolderIcon, InfoIcon, PlayIcon,
   ShieldAskIcon, ShieldOffIcon, ThreadIcon, TrashIcon, type IconComponent,
 } from '../icons';
 import './approvalBody.css';
@@ -14,8 +14,8 @@ function iconOf(fact: UserInputApprovalFact): IconComponent {
   switch (fact.icon) {
     case 'schedule': return CalendarClockIcon;
     case 'next': return PlayIcon;
-    // The composer's permission glyphs: Trust strikes the shield, YOLO is the bolt.
-    case 'permissions': return fact.tone === 'danger' ? BoltIcon : fact.tone === 'warn' ? ShieldOffIcon : ShieldAskIcon;
+    // The composer's permission glyphs: Trust strikes the shield, YOLO (full access) is ⏵⏵.
+    case 'permissions': return fact.tone === 'danger' ? FastForwardIcon : fact.tone === 'warn' ? ShieldOffIcon : ShieldAskIcon;
     case 'thread': return ThreadIcon;
     case 'notify': return BellIcon;
     case 'time-limit': return ClockIcon;

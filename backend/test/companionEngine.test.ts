@@ -2,8 +2,8 @@ import { enableSyntheticCompanionSources } from './helpers/companionSources';
 /**
  * The Companion's engine (coordinator.ts, DESIGN §6 with R2.3-R2.5, R2.9,
  * R2.10, R2.14), its deterministic half: polling cadence (a run row per
- * outside poll, of the quiet scheduled ones only each source's latest; one
- * MCP server's sources in turn, different servers at once; the intervals each
+ * outside poll, of the quiet scheduled ones only each source's latest; every
+ * source at once, those sharing an MCP server too; the intervals each
  * source asks for), backoff and the system_source_error item, the Auth gate
  * with the system_auth item, the baseline poll, the two-poll resolution and
  * reopening, item notices handed to attention (a calendar conflict once, two
@@ -409,7 +409,7 @@ describe('Companion engine: polls, notices and the lease', () => {
     assert.ok(Date.now() - stopAt < 1_000, 'stop did not wait out the source');
     const run = runsOf('cr').at(-1)!;
     assert.deepEqual([run.outcome, run.detail], ['skipped', 'Michi stopped before the check finished']);
-    assert.equal(pipeline.polls.length, 0, 'nothing polls after it');
+    assert.equal(pipeline.polls.length, 1, 'the pipelines polled alongside it (no source waits for another)');
     assert.equal(getItemByKey('cr:1'), null);
     release();
   });
@@ -541,7 +541,7 @@ describe('Companion engine: polls, notices and the lease', () => {
     assert.equal(getItemByKey(`reminder:${daily.id}`)!.version, 'daily:2026-11-09');
   });
 
-  test('sources on different MCP servers poll at the same time, those sharing one in turn; the tick (and Check now) waits for all (H#2)', async () => {
+  test('every source polls at the same time, those sharing an MCP server too (it answers a few calls at once); the tick (and Check now) waits for all', async () => {
     const email = new FakeSource('email', 5 * MINUTE);
     const calendar = new FakeSource('calendar', 15 * MINUTE);
     const releases = new Map<FakeSource, () => void>();
@@ -552,13 +552,10 @@ describe('Companion engine: polls, notices and the lease', () => {
     let ticked = false;
     const tick = parallel.tick().then(() => { ticked = true; });
     await settle();
-    assert.deepEqual(started(), [1, 0, 1, 0], 'CR (code source) and email (Outlook) at once; pipeline and calendar wait for their server');
+    assert.deepEqual(started(), [1, 1, 1, 1], 'CR and pipelines, email and calendar: all at once, those sharing a server too');
     releases.get(email)!();
-    await settle();
-    assert.deepEqual(started(), [1, 0, 1, 1], 'calendar after email, while CR still runs');
     releases.get(cr)!();
     await settle();
-    assert.deepEqual(started(), [1, 1, 1, 1]);
     assert.equal(ticked, false, 'the tick waits for every poll');
     releases.get(calendar)!();
     releases.get(pipeline)!();

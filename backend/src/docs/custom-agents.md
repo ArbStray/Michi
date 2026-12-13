@@ -65,6 +65,8 @@ Terminal Runs expose Continue as Branch with task/result/transcript selection. I
 
 A completed delegated worktree Run with changes gives its parent a Git commit for review through `check_agent`, `wait_agent` or a completion wake. The commit contains the Run’s edits relative to its starting snapshot. The parent reviews the diff, validates it and incorporates it using the project’s Git workflow. A read-only Run returns its findings directly. The result also records any permission refusal. The Run can ask you for a task decision.
 
-Retention is indefinite unless a bounded default is selected. Back up needed Run records and actual worktree files separately. See `data-and-backups`.
+A worktree Run's folder stays for a day after the Run ends. Then Michi removes it and keeps the Run's commit, so Changes, Apply and the parent still read the result. A Run with a partial result, or whose folder was edited after its commit was made, keeps its folder.
+
+Retention is indefinite unless a bounded default is selected. An expired Run whose changes were neither applied nor discarded keeps its commit. Back up needed Run records separately. See `data-and-backups`.
 
 Related documents: `permissions`, `common-workflows`, `runtime-capabilities`, `sessions-and-recovery`, `data-and-backups`.

@@ -7,11 +7,12 @@
  *   - the user's ✦ (POST /companion/items/:id/work): the message as the user
  *     left it after reading it (Q4), in the workspace they picked;
  *   - Michi's own step (runCompanionPrework, after a CR or pipeline poll):
- *     a review of a CR someone asked the user to review or by someone the
- *     user watches (owner, 2026-11-26), and the cause of a failing pipeline
- *     (Q3), once per CR revision or failure, while Michi is on and the
- *     source's `prework` switch is, at most PREWORK_RUNNING at a time and
- *     PREWORK_DAILY a day, PREWORK_WATCHED_DAILY of them watched CRs.
+ *     a review of a CR someone asked the user to review, by someone the
+ *     user watches (owner, 2026-11-26) or linked in a Slack channel they
+ *     watch (owner, 2026-12-01), and the cause of a failing pipeline (Q3),
+ *     once per CR revision or failure, while Michi is on and the source's
+ *     `prework` switch is, at most PREWORK_RUNNING at a time; see
+ *     runCompanionPrework for the day's limits.
  *
  * Either way the conversation is Michi's work: what would leave the machine
  * there asks (start_conversation marks its first turn; turnGuard.ts), and
@@ -44,8 +45,10 @@ const OWNER = LOCAL_AGENT_OWNER_ID;
 const PREWORK_RUNNING = 2;
 /** Michi's own steps started in a day (a rolling 24 hours). */
 const PREWORK_DAILY = 12;
-/** Of those, the reviews of watched CRs, so the reviews asked of the user always find room (owner, 2026-11-26). */
+/** Of those, the reviews of CRs watched by person or rule (owner, 2026-11-26). */
 const PREWORK_WATCHED_DAILY = 6;
+/** Of those, the reviews of CRs only a watched Slack channel linked (owner, 2026-12-01: up to the whole day's). */
+const PREWORK_CHANNEL_DAILY = 12;
 /** An item Michi first saw longer ago than this is not news enough to start on. */
 const PREWORK_MAX_AGE_MS = 3 * 24 * 3_600_000;
 /** The workspace every new conversation without a home goes to (frontend CHATS_WORKSPACE_ID). */
@@ -177,17 +180,30 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
   };
 }
 
-/** Who goes first: a failing pipeline, then a review asked of the user, then a CR the user only watches. */
-const preworkRank = (item: CompanionItemDto): number => (item.subtype === 'pipeline_blocked' ? 0 : item.subtype === 'cr_watched' ? 2 : 1);
+/** Whose share of the day a step takes: what was asked of the user (a failing pipeline, a review), a watched CR, a CR only a channel linked. */
+type PreworkShare = 'asked' | 'watched' | 'channel';
+function preworkShare(item: CompanionItemDto): PreworkShare {
+  if (item.subtype !== 'cr_watched') return 'asked';
+  // A script the user said asks them: its CRs wait on them like reviews asked of them (owner, 2026-12-01).
+  if (item.facts.relation === 'asks') return 'asked';
+  return item.facts.channelOnly === true ? 'channel' : 'watched';
+}
+
+/** Who goes first: a failing pipeline, then a review asked of the user, then a watched CR, then one only a channel linked. */
+const preworkRank = (item: CompanionItemDto): number => (item.subtype === 'pipeline_blocked' ? 0 : { asked: 1, watched: 2, channel: 3 }[preworkShare(item)]);
 
 /**
  * Michi's own steps (Q3): for each open item that has one and whose key it
  * has not taken yet, failing pipelines first, then the reviews asked of the
- * user, then watched CRs, the newest first within each, start it while fewer
- * than PREWORK_RUNNING run and the day's PREWORK_DAILY (watched CRs:
- * PREWORK_WATCHED_DAILY) is not used up. Only while Michi is on, and
- * never for an item the user already handed over or Michi first saw days
- * ago. Returns how many it started; a start that fails is logged and its key
+ * user, then watched CRs, then CRs only a channel linked, the newest first
+ * within each, start it while fewer than PREWORK_RUNNING run. A day's limits
+ * (owner, 2026-12-01: what was asked of the user always finds room): what
+ * was asked of the user counts only itself against PREWORK_DAILY, so watched
+ * and channel CRs never take its place; those start only while the day's
+ * PREWORK_DAILY of all steps is not used up, at most PREWORK_WATCHED_DAILY
+ * and PREWORK_CHANNEL_DAILY of their own. Only while Michi is on, and never
+ * for an item the user already handed over or Michi first saw days ago.
+ * Returns how many it started; a start that fails is logged and its key
  * stays free for the next poll.
  */
 export async function runCompanionPrework(now: number): Promise<number> {
@@ -195,9 +211,11 @@ export async function runCompanionPrework(now: number): Promise<number> {
   const settings = getCompanionSettings();
   if (settings.paused) return 0;
   const counts = preworkCounts(now - 24 * 3_600_000);
-  let room = Math.min(PREWORK_RUNNING - counts.running, PREWORK_DAILY - counts.started);
-  if (room <= 0) return 0;
-  let watchedRoom = PREWORK_WATCHED_DAILY - counts.watched;
+  let running = PREWORK_RUNNING - counts.running;
+  if (running <= 0) return 0;
+  let askedRoom = PREWORK_DAILY - (counts.started - counts.watched - counts.channel);
+  let othersRoom = PREWORK_DAILY - counts.started;
+  const shareRoom: Record<Exclude<PreworkShare, 'asked'>, number> = { watched: PREWORK_WATCHED_DAILY - counts.watched, channel: PREWORK_CHANNEL_DAILY - counts.channel };
   // A failing pipeline blocks more than a review waits, so it goes first; a review asked of the user before a CR it only watches;
   // then the newest change, then the id, so the order never depends on ties.
   const { cr, pipeline } = settings.sources;
@@ -208,14 +226,16 @@ export async function runCompanionPrework(now: number): Promise<number> {
   const handed = itemWorkFor(items);
   let started = 0;
   for (const item of items) {
-    if (room <= 0) break;
+    if (running <= 0) break;
     if (handed.has(item.id) && !handed.get(item.id)!.stale) continue;
     const step = companionPrework(item);
     if (!step || itemWorkKeyTaken(step.key) || starting.has(item.id)) continue;
-    const watched = item.subtype === 'cr_watched';
-    if (watched && watchedRoom <= 0) continue;
-    room -= 1;
-    if (watched) watchedRoom -= 1;
+    const share = preworkShare(item);
+    if (share === 'asked' ? askedRoom <= 0 : othersRoom <= 0 || shareRoom[share] <= 0) continue;
+    running -= 1;
+    othersRoom -= 1;
+    if (share === 'asked') askedRoom -= 1;
+    else shareRoom[share] -= 1;
     try {
       await startItemWork({ itemId: item.id, intent: step.intent.id, text: step.intent.prompt, origin: 'prework', workKey: step.key, now });
       started += 1;

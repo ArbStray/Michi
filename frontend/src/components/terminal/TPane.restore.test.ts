@@ -88,6 +88,14 @@ describe('unreadBoundary', () => {
     expect(unreadBoundary(node(timed), { viewedAt: 2, replies: 1 })).toEqual({ firstId: 'a2', pastPage: false });
   });
 
+  it('starts at the reply a steer new since the view shows inside', () => {
+    // u2's reply had started (block at 4) before s1 was steered into it at 5: the reply shows s1 inside.
+    const steered = { ...user('s1'), steered: true, createdAt: 5 };
+    const answer = { ...reply('a2'), createdAt: 3, blocks: [{ id: 'b', kind: 'answer', rawText: 'Working', startedAt: 4 }] } as ChatMessage;
+    const messages = [{ ...user('u1'), createdAt: 1 }, { ...reply('a1'), createdAt: 2 }, { ...user('u2'), createdAt: 3 }, steered, answer];
+    expect(unreadBoundary(node(messages), { viewedAt: 4.5, replies: 1 })).toEqual({ firstId: 'a2', pastPage: false });
+  });
+
   it('has no boundary while the wake prompt is all that is new', () => {
     const messages = [{ ...user('u1'), createdAt: 1 }, { ...reply('a1'), createdAt: 2 }, wake('w1', 3)];
     expect(unreadBoundary(node(messages), { viewedAt: 2, replies: 0 })).toBeUndefined();

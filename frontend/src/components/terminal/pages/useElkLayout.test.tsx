@@ -19,7 +19,8 @@ describe('lazy Map layout', () => {
     view.rerender({ enabled: true, ids: [] });
     expect(engine.load).not.toHaveBeenCalled();
     expect(engine.layout).not.toHaveBeenCalled();
-    expect(view.result.current?.ids).toEqual([]);
+    expect(view.result.current.layout?.ids).toEqual([]);
+    expect(view.result.current.status).toBe('ready');
   });
 
   it('discards a pending layout when the graph is disabled and reuses the engine on return', async () => {
@@ -29,9 +30,10 @@ describe('lazy Map layout', () => {
     await waitFor(() => expect(engine.layout).toHaveBeenCalledTimes(1));
     view.rerender({ enabled: false });
     await act(async () => { finish(laid); });
-    expect(view.result.current).toBeNull();
+    expect(view.result.current.layout).toBeNull();
+    expect(view.result.current.status).toBe('idle');
     view.rerender({ enabled: true });
-    await waitFor(() => expect(view.result.current?.ids).toEqual(['n']));
+    await waitFor(() => expect(view.result.current.layout?.ids).toEqual(['n']));
     expect(engine.load).toHaveBeenCalledTimes(1);
   });
 
@@ -55,8 +57,23 @@ describe('lazy Map layout', () => {
       { initialProps: { cardHeights: input.cardHeights } });
     await waitFor(() => expect(engine.layout).toHaveBeenCalledTimes(1));
     view.rerender({ cardHeights: new Map([['n', 80]]) });
-    await waitFor(() => expect(view.result.current?.ids).toEqual(['n']));
+    await waitFor(() => expect(view.result.current.layout?.ids).toEqual(['n']));
     await act(async () => { fail(new Error('stale layout')); });
-    expect(view.result.current?.ids).toEqual(['n']);
+    expect(view.result.current.layout?.ids).toEqual(['n']);
+    expect(view.result.current.status).toBe('ready');
+  });
+
+  it('reports pending until the result matches the current measurements', async () => {
+    let finish!: (value: typeof laid) => void;
+    engine.layout.mockResolvedValueOnce(laid)
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const view = renderHook(({ cardHeights }) => useElkLayout({ ...input, enabled: true, cardHeights }),
+      { initialProps: { cardHeights: input.cardHeights } });
+    await waitFor(() => expect(view.result.current.status).toBe('ready'));
+    view.rerender({ cardHeights: new Map([['n', 80]]) });
+    expect(view.result.current.status).toBe('pending');
+    await waitFor(() => expect(engine.layout).toHaveBeenCalledTimes(2));
+    await act(async () => { finish(laid); });
+    expect(view.result.current.status).toBe('ready');
   });
 });

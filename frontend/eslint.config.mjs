@@ -37,6 +37,65 @@ const noInlineSvg = {
   },
 };
 
+// A no-restricted-syntax rule under its own name. ESLint keeps one severity and
+// one option list per rule and file, so these errors cannot share
+// no-restricted-syntax with the token warnings below.
+const restrict = (message, ...selectors) => ({
+  meta: { type: 'problem', schema: [], messages: { restricted: message } },
+  create(context) {
+    const report = (node) => context.report({ node, messageId: 'restricted' });
+    return Object.fromEntries(selectors.map((selector) => [selector, report]));
+  },
+});
+
+// A whole string that is a hex colour, or a Tailwind arbitrary value such as bg-[#1a2b3c].
+const HEX_COLOUR = /^#[0-9a-fA-F]{3,8}$|-\[#[0-9a-fA-F]{3,8}\]/;
+
+// Files whose hex colours are not theme colours. One exception inside a themed
+// file takes a disable comment on its line instead: a comment that stops
+// firing is an error (reportUnusedDisableDirectives).
+const HEX_COLOUR_FILES = [
+  'src/components/LandingPage.tsx', // landing art and Google's logo
+  'src/components/terminal/content/page/mantine/MichiMantine.tsx', // the placeholder tuple Mantine requires
+  `${VENDOR_BLOCKS}/**`,
+];
+
+const CHAT_IDS = ":matches([object.name='chatIds'], [object.property.name='chatIds'], [object.expression.name='chatIds'], [object.expression.property.name='chatIds'])";
+// window.<name>, also through a cast such as (window as any).<name>.
+const onGlobalObject = (name) => {
+  const globalObject = '/^(window|globalThis|self)$/';
+  return `MemberExpression[property.name='${name}']:matches([object.name=${globalObject}], [object.expression.name=${globalObject}])`;
+};
+const EVENT_SOURCE = 'Open the feed with openSseFeed (services/api/sseFeed.ts) or a subscribe helper in services/api/stream.ts: they use fetchStream.';
+
+const michi = {
+  rules: {
+    'no-inline-svg': noInlineSvg,
+    'no-hex-colour': restrict(
+      "A hex colour does not follow the theme. Use a token: 'var(--term-fg)' in a style, or a theme class such as bg-surface, text-fg, border-line (index.css @theme).",
+      `Literal[value=${HEX_COLOUR}]`,
+      `TemplateElement[value.raw=${HEX_COLOUR}]`,
+    ),
+    'no-first-chat-id': restrict(
+      "chatIds[0] is not a thread's root: a workspace is a forest. Use activeTreeRootNodeId(project), or findTreeIdForNode(nodeId, project) for a node's tree (state/tree.ts).",
+      `MemberExpression[computed=true][property.value=0]${CHAT_IDS}`,
+      `CallExpression[arguments.0.value=0] > MemberExpression.callee[property.name='at']${CHAT_IDS}`,
+    ),
+    'no-window-electron': restrict(
+      'The preload bridge is absent in a browser. Call getElectron() from lib/electronBridge and feature-detect the method you need.',
+      onGlobalObject('electron'),
+    ),
+    'no-window-event-source': restrict(`Unexpected use of 'EventSource'. ${EVENT_SOURCE}`, onGlobalObject('EventSource')),
+    // A surface placed once at its anchor closes when the anchor moves under
+    // it. A listener that closes on any scroll also closes when a pane beside
+    // it follows a streaming reply.
+    'no-scroll-dismiss': restrict(
+      'Use useDismissWhenAnchorMoves (components/ui/useAnchoredPosition): a scroll that does not move the anchor leaves the surface open.',
+      "CallExpression[callee.property.name='addEventListener'][arguments.0.value='scroll'][arguments.1.type='Identifier'][arguments.1.name=/^(dismiss|close|hide|onClose|onDismiss)/]",
+    ),
+  },
+};
+
 export default tseslint.config(
   {
     ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
@@ -113,11 +172,42 @@ export default tseslint.config(
           selector: "Property[key.name=/^(transition|animation)$/] Literal[value=/\\d(ms|s)\\b/]",
           message: "Use a motion token: var(--t-quick|soft|brief|dismiss|enter|exit|move|collapse|scrim-exit|decay|slow) or var(--t-loop-fast|loop|loop-slow).",
         },
-        {
-          selector: "Property > Literal[value=/^#[0-9a-fA-F]{3,8}$/]",
-          message: "Use a palette token, e.g. 'var(--term-fg)', not a hex colour.",
-        },
       ],
+    },
+  },
+  {
+    // Colour comes from the theme. Unlike the token warnings above this is an
+    // error, and it covers JSX attributes, arrays and class names too.
+    files: ['src/**/*.tsx'],
+    ignores: ['src/**/*.test.tsx', ...HEX_COLOUR_FILES],
+    plugins: { michi },
+    rules: { 'michi/no-hex-colour': 'error' },
+  },
+  {
+    // A workspace is a forest: the first chat id is not the root of the thread
+    // in view. chatHydration.ts reads it to migrate saved states that predate trees.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/state/chatHydration.ts'],
+    plugins: { michi },
+    rules: { 'michi/no-first-chat-id': 'error' },
+  },
+  {
+    // One door to the preload bridge. Tests install a fake bridge on window.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/lib/electronBridge.ts'],
+    plugins: { michi },
+    rules: { 'michi/no-window-electron': 'error' },
+  },
+  {
+    // Feeds go through fetchStream, which rides the gateway's WebSocket once it
+    // is upgraded. A native EventSource opens its own HTTP connection instead.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}'],
+    plugins: { michi },
+    rules: {
+      'no-restricted-globals': ['error', { name: 'EventSource', message: EVENT_SOURCE }],
+      // no-restricted-globals reads window.EventSource only where window is a declared global; none are declared here.
+      'michi/no-window-event-source': 'error',
     },
   },
   {
@@ -148,7 +238,14 @@ export default tseslint.config(
   {
     files: ['src/**/*.tsx'],
     ignores: ['src/**/*.{test,spec}.tsx', 'src/**/__tests__/**', ...INLINE_SVG_FILES],
-    plugins: { michi: { rules: { 'no-inline-svg': noInlineSvg } } },
+    plugins: { michi },
     rules: { 'michi/no-inline-svg': 'error' },
+  },
+  {
+    // One rule for when a menu placed at its anchor closes: useDismissWhenAnchorMoves.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}'],
+    plugins: { michi },
+    rules: { 'michi/no-scroll-dismiss': 'error' },
   },
 );

@@ -3,6 +3,9 @@
 // them silently. The backend's test/helpers/isolateUserDirs.cjs applies the same rule to backend tests.
 // Behind Codex's network proxy (an Agent Run on Linux), a test's requests to its own loopback servers go direct.
 require('../../../scripts/loopbackNoProxy.cjs');
+// Stops the run with the fix when this checkout's dependencies are another checkout's (a worktree without
+// scripts/worktree-setup.mjs).
+require('../../../scripts/testGuards.cjs').guardTests();
 
 const GOLDEN_CONFIRM = 'MICHI_GOLDEN_WRITE_CONFIRM';
 

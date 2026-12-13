@@ -88,7 +88,7 @@ export async function wireClient(t: TestContext, cleanup = true, options: { star
 export async function activeWire(t: TestContext, chat = false) {
   const wire = await wireClient(t, false);
   const broker = { decision: 'ask' as RuntimePermissionDecision, async requestPermission() { return this.decision; } };
-  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }, mcpSlots: fakeMcpRegistry({
+  const runtime = new CodexRuntime({ ...codexTestOptions(), bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }, mcpSlots: fakeMcpRegistry({
     create: () => ({ slotId: 'contract-slot' }) as McpSlot, get: () => undefined,
   }, { mcpPort: 0 }) }, { client: wire.client });
   const session = await runtime.newSession({

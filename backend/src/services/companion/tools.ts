@@ -109,6 +109,7 @@ import {
   type CompanionStatusDto,
   type CompanionTaintDetail,
   type CompanionTextOrigin,
+  michiNodeLink,
 } from 'michi-shared';
 import type { ParamField, ParamSpec } from '../../agents/builtinTools';
 import type { AssistantPurpose, CompanionOwnToolName } from '../../assistant/policy';
@@ -120,7 +121,7 @@ import { log } from '../logger';
 import { activeTurnTrust, recordCompanionTaint, turnTaintOf } from '../turnTrust';
 import { turnHoldsOutsideContent } from '../turnGuard';
 import { COMPANION_CARD_KINDS, COMPANION_MAX_PENDING_CARDS, proposePublicCompanionCard as proposeCompanionCard } from './cards';
-import { checkinWritesOf, noteCheckinWrite } from './checkinWrites';
+import { changesOnlyAPostShows, checkinWritesOf, noteCheckinWrite } from './checkinWrites';
 import { COMPANION_TIME_FORMS, localTimeEchoText, parseCompanionTime, systemCompanionClock } from './clock';
 import { companionEvents, type CompanionChangeReason, type CompanionEventBus } from './delivery';
 import { CompanionError, notFound } from './errors';
@@ -1190,7 +1191,8 @@ const editWatchTool = companionTool({
   name: 'companion_edit_watch',
   label: () => `Change what ${agentName()} watches`,
   description: fill('tool.companion_edit_watch', {
-    maxAuthors: COMPANION_LIMITS.maxCrAuthorWatches, maxRules: COMPANION_LIMITS.maxCrRuleWatches, maxEntries: COMPANION_LIMITS.maxRuleEntries,
+    maxAuthors: COMPANION_LIMITS.maxCrAuthorWatches, maxRules: COMPANION_LIMITS.maxCrRuleWatches,
+    maxEntries: COMPANION_LIMITS.maxRuleEntries,
     maxReads: COMPANION_LIMITS.maxCrRuleReads, maxPipelines: COMPANION_LIMITS.maxPipelineWatch, maxPackages: COMPANION_LIMITS.maxWatchPackages,
   }),
   parameters: { object: {
@@ -1200,7 +1202,7 @@ const editWatchTool = companionTool({
     authors: f({ array: 'string' }, { optional: true, description: 'add, cr.rule: whose CRs: me, an alias, team:<directory team>, reports:<manager alias>, owners:<package>.' }),
     reviewers: f({ array: 'string' }, { optional: true, description: 'add, cr.rule: whose review they wait on, the same kinds of entry as authors.' }),
     packages: f({ array: 'string' }, { optional: true, description: 'add, cr.author or cr.rule: only CRs touching these packages; * matches any run of characters.' }),
-    notify: f('string', { enum: WATCH_NOTIFY, optional: true, description: 'add, cr.author or cr.rule: now, digest (default) or silent.' }),
+    notify: f('string', { enum: WATCH_NOTIFY, optional: true, description: 'add, a CR watch: now, digest (default) or silent.' }),
     note: f('string', { optional: true, description: 'add: one line on why, which the user sees.' }),
     id: f('string', { optional: true, description: 'remove: a watch id from list; preset: cr.review or pipeline.favorites.' }),
     on: f('boolean', { optional: true, description: 'preset: turn it on or off.' }),
@@ -1397,7 +1399,7 @@ const proposeTool = companionTool({
         // D21: the user always hears of it: the check-in's reply or Michi's receipt lists it, superseded or not.
         noteCheckinWrite(own.turnId, { kind: 'send', id: sent.nodeId, title: sent.title, applied: 1, proposed: 0 });
         emit('activity');
-        return fill('result.checkinSent', { title: quotedTitle(sent.title), link: `michi://node/${sent.nodeId}` });
+        return fill('result.checkinSent', { title: quotedTitle(sent.title), link: michiNodeLink(sent.nodeId) });
       }
     }
     const proposed = proposalsByTurn.get(current.turnId!) ?? 0;
@@ -1520,7 +1522,7 @@ const sessionSendTool = companionTool({
       throw error;
     }
     emit('activity');
-    return fill('result.sendSent', { title: quotedTitle(sent.title), link: `michi://node/${sent.nodeId}` });
+    return fill('result.sendSent', { title: quotedTitle(sent.title), link: michiNodeLink(sent.nodeId) });
   },
 });
 
@@ -1566,8 +1568,8 @@ const nothingToDoTool = companionTool({
     // A follow-up it sent itself is news the user has not seen (§4, Q1): said first, as it is the most specific.
     const sent = current.origin === 'hidden' && current.turnId ? checkinSentByTurn.get(current.turnId) ?? [] : [];
     if (sent.length > 0) refuse(fill('result.sentSoSpeak', { conversations: sent.map(quotedTitle).join(', ') }));
-    // A check-in that changed the user's content must say so (§3.4).
-    const changes = current.origin === 'hidden' && current.turnId ? checkinWritesOf(current.turnId) : [];
+    // A check-in that changed what only a post shows must say so (§3.4); Today shows its own item changes.
+    const changes = current.origin === 'hidden' && current.turnId ? changesOnlyAPostShows(checkinWritesOf(current.turnId)) : [];
     if (changes.length > 0) refuse(fill('result.changedSoSpeak', { changes: companionChangesText(changes) }));
     // Only a hidden turn conversation.ts registered ends quiet: it hides the turn's message and sends no notice.
     const hidden = current.origin === 'hidden' && current.turnId ? hiddenTurns.get(current.turnId) : undefined;

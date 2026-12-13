@@ -1,3 +1,4 @@
+import type { ProfileActivityDay, ProfileActivitySnapshot } from 'michi-shared';
 import type { SQLInputValue } from 'node:sqlite';
 import { getDb } from './db';
 
@@ -14,20 +15,7 @@ interface CountRow {
   count: number;
 }
 
-export interface ProfileActivityDay {
-  dateKey: string;
-  nodes: number;
-  branches: number;
-  messages: number;
-}
-
-export interface ProfileActivitySnapshot {
-  totalNodes: number;
-  totalThreads: number;
-  totalBranches: number;
-  totalMessages: number;
-  days: ProfileActivityDay[];
-}
+export type { ProfileActivityDay, ProfileActivitySnapshot } from 'michi-shared';
 
 export interface LoadProfileActivityInput {
   userId?: string;

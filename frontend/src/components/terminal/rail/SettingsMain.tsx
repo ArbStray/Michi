@@ -16,10 +16,11 @@ import { useWorkflowsSettingsShown } from '../../../state/workflowScriptsAvailab
 import { getElectron } from '../../../lib/electronBridge';
 import { AppearancePane } from '../pages/settings/AppearancePane';
 import {
-  SETTINGS_TOC_WIDTH, SettingsAsideContext, SettingsBackContext, SettingsHeaderActionContext, SettingsLayoutContext, SettingsOpenContext,
+  SETTINGS_REPEAT_WINDOW_MS, SETTINGS_TOC_WIDTH, SettingsAsideContext, SettingsBackContext, SettingsHeaderActionContext, SettingsLayoutContext, SettingsOpenContext,
   SettingsPageLabelContext, SettingsPageTitleContext, SettingsTargetContext, useSettingsAsideRoom, type SettingsHeaderAction,
 } from '../pages/settings/settingsPhone';
 import { SettingsToc } from './SettingsToc';
+import { DUR } from '../../../motion/tokens';
 import { Button } from '../../ui/controls';
 import { PhoneSettingsMenu } from './PhoneSettingsMenu';
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, type SettingsPage } from './settingsPages';
@@ -28,6 +29,7 @@ import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
 import { deferredComponent } from '../../deferredComponent';
 import { SettingsEmpty, SettingsSkeleton } from '../pages/settings/SettingsStatus';
+import { HistoryCount } from '../pages/settings/HistoryCount';
 import { usePageTrash } from '../pages/settings/HistoryList';
 import '../pages/Settings.css';
 import './rail.css';
@@ -85,7 +87,7 @@ export function prefetchSettings(): () => void {
 
 /** How long a picked search result stays marked: the settings-search-hit
  *  highlight in Settings.css runs this long, so the two must match. */
-const SEARCH_HIT_MS = 2400;
+const SEARCH_HIT_MS = (DUR.slow * 2 + DUR.enter) * 1000;
 
 function SectionContent({ children }: { children: React.ReactNode }) {
   return <React.Suspense fallback={<LoadingSettings />}>{children}</React.Suspense>;
@@ -178,7 +180,7 @@ function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, histor
             const Icon = SETTINGS_PAGES[item].icon;
             const label = settingsPageLabel(item, name);
             const status = alert[item];
-            const count = item === 'trash' || item === 'archived' ? String(history[item] || '') : '';
+            const count = item === 'trash' || item === 'archived' ? history[item] : 0;
             const countId = `${headingId}-${item}`;
             return <button key={item} type="button" className="settings-window__item"
               aria-current={item === page && !query ? 'page' : undefined}
@@ -186,7 +188,7 @@ function WindowNav({ page, pages, name, query, onQuery, onOpen, onSubmit, histor
               aria-describedby={count ? countId : undefined}
               onClick={() => onOpen(item)}>
               <Icon aria-hidden="true" /><span>{label}</span>
-              {count && <em id={countId} aria-hidden="true">{count}</em>}
+              {count > 0 && <em id={countId} aria-label={String(count)} aria-hidden="true"><HistoryCount value={count} transferredFrom={history.archived} /></em>}
               {status && <i className="settings-window__alert" aria-hidden="true" />}
             </button>;
           })}
@@ -260,6 +262,15 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   const contentId = useId();
   const [ownView, setOwnView] = useState<SettingsLevel>('menu');
   const view = hostView ?? ownView;
+  const lastClick = useRef({ target: null as Element | null, at: -Infinity });
+  const captureClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = (event.target as Element).closest('button, label, input, select');
+    const rapid = target === lastClick.current.target && event.timeStamp - lastClick.current.at < SETTINGS_REPEAT_WINDOW_MS;
+    event.currentTarget.toggleAttribute('data-instant-input', event.detail === 0 || rapid);
+    lastClick.current = { target, at: event.timeStamp };
+  };
+  const captureKey = (event: React.KeyboardEvent<HTMLDivElement>) => event.currentTarget.setAttribute('data-instant-input', '');
+  const tappedPage = useRef<SettingsPage | null>(null);
   const [query, setQuery] = useState('');
   // The setting a search result points at; a new pick remounts its page.
   const [target, setTarget] = useState<{ label: string; seq: number } | null>(null);
@@ -284,12 +295,14 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   useEffect(() => {
     const previous = previousView.current;
     previousView.current = view;
+    if (view === 'menu' || page !== tappedPage.current) tappedPage.current = null;
     if (!stacked || previous === view) return;
     if (view === 'section') headingRef.current?.focus({ preventScroll: true });
     else rowRefs.current.get(page)?.focus({ preventScroll: true });
   }, [view, stacked, page]);
 
-  const openPage = (next: SettingsPage, reveal?: string) => {
+  const openPage = (next: SettingsPage, reveal?: string, tapped = false) => {
+    tappedPage.current = tapped ? next : null;
     setOwnView('section');
     onViewChange?.('section');
     onPageChange(next);
@@ -349,6 +362,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   useEffect(() => {
     if (stacked) return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-dictation-recording]')) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
       event.preventDefault();
       event.stopPropagation();
@@ -393,7 +407,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
       body = <DelegationPane />;
       break;
     case 'workflows':
-      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} />;
+      body = <WorkflowsPane workspaceId={activeProject?.id ?? null} onNav={onNav} />;
       break;
     default:
       body = <GeneralTopicPage page={page} workspaceReady={workspaceReady} onNav={onNav} />;
@@ -402,7 +416,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   const action = stacked ? null : headerAction;
   const content = (
     <section id={contentId} ref={contentRef} className="terminal-settings-content term-scrollbar" aria-label={label}
-      key={`${page}:${target?.seq ?? 0}`}>
+      key={`${page}:${target?.seq ?? 0}`} data-entrance={stacked && view === 'section' && tappedPage.current === page && !target || undefined}>
       {/* The heading keeps its place as an action comes and goes, so focus on it stays. */}
       {!titled && <div className="settings-titlebar" data-action={action || closeButton ? '' : undefined}>{heading}
         {action && <Button variant="primary" onClick={action.onClick}>{action.icon && <action.icon aria-hidden="true" />}{action.label}</Button>}
@@ -426,10 +440,10 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
 
   if (stacked) return (
     <SettingsLayoutContext.Provider value="phone">
-      <div className="terminal-settings terminal-settings--drawer" data-page={page} data-cards="" data-stacked="" data-view={view}>
+      <div className="terminal-settings terminal-settings--drawer" onClickCapture={captureClick} onKeyDownCapture={captureKey} data-page={page} data-cards="" data-stacked="" data-view={view}>
         <div className="terminal-settings-layout">
           <aside className="terminal-settings-sidebar term-scrollbar">
-            <PhoneSettingsMenu name={name} onOpen={(next) => openPage(next)} metaAgentAlert={metaAgentAlert} rowRef={setRowRef}
+            <PhoneSettingsMenu name={name} onOpen={(next, tapped) => openPage(next, undefined, tapped)} metaAgentAlert={metaAgentAlert} rowRef={setRowRef}
               history={workspaceReady ? history : { trash: 0, archived: 0 }} />
           </aside>
           {content}
@@ -441,7 +455,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   return (
     <SettingsLayoutContext.Provider value="window">
       <SettingsAsideContext.Provider value={aside}>
-        <div className="terminal-settings terminal-settings--window" data-page={page} data-cards="">
+        <div className="terminal-settings terminal-settings--window" onClickCapture={captureClick} onKeyDownCapture={captureKey} data-page={page} data-cards="">
           {(searching || titled) && closeButton}
           <WindowNav page={page} pages={windowPages} name={name} query={query} onQuery={setQuery} onOpen={(next) => openPage(next)}
             onSubmit={() => { if (results[0]) pick(results[0]); }}
@@ -451,9 +465,9 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
         {/* Beside the window, outside its edge; drawn only while something is in it. Inside the
             dialog, so it shares the window's focus, Escape and motion, and a click on it is not one on the scrim. */}
         <div ref={setAside} className="settings-window__aside term-scrollbar" />
-        {/* A long page lists its groups there; keyed as the page is, so it reads the page shown. */}
+        {/* Keep the directory mounted when the scrolling column changes. */}
         {!searching && !titled && aside && tocRoom
-          && createPortal(<SettingsToc key={`toc:${page}:${target?.seq ?? 0}`} contentRef={contentRef} />, aside)}
+          && createPortal(<SettingsToc pageKey={`${page}:${target?.seq ?? 0}`} contentRef={contentRef} />, aside)}
       </SettingsAsideContext.Provider>
     </SettingsLayoutContext.Provider>
   );

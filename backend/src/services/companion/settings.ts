@@ -472,12 +472,12 @@ export function crAccountChanged(before: CompanionSettings, after: CompanionSett
   return effectiveCrAlias(before, defaultAlias) !== effectiveCrAlias(after, defaultAlias);
 }
 
-/** A CR watch (`cr.author`, `cr.rule`) in `after` that `before` did not have, or that now names other packages. */
+/** A CR watch (`cr.author`, `cr.rule`, `cr.channel`, `cr.script`) in `after` that `before` did not have, or that now names other packages or runs another script. */
 function authorWatchGrew(before: readonly CompanionWatch[], after: readonly CompanionWatch[]): boolean {
   return after.some((watch) => {
-    if (watch.kind !== 'cr.author' && watch.kind !== 'cr.rule') return false;
+    if (watch.kind !== 'cr.author' && watch.kind !== 'cr.rule' && watch.kind !== 'cr.channel' && watch.kind !== 'cr.script') return false;
     const was = before.find((other) => other.id === watch.id);
-    return !was || was.packages.join('\n') !== watch.packages.join('\n');
+    return !was || was.packages.join('\n') !== watch.packages.join('\n') || was.script !== watch.script;
   });
 }
 

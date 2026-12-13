@@ -62,7 +62,7 @@ export function buildArchiveEntries(projects: readonly Project[], nodes: Record<
     entries.push({
       key: `node:${groupId}`, kind: 'node', groupId, project, root, fromTitle,
       archivedAt: Math.max(...members.map(node => node.deletedAt ?? 0)),
-      title: root.title || chatLabel(root) || 'Untitled node',
+      title: root.title || chatLabel(root) || 'Untitled chat',
       nodeCount: members.length,
       messageCount: members.reduce((sum, node) => sum + nodeMessageCount(node), 0),
     });

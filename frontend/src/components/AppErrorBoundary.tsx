@@ -25,9 +25,9 @@ interface State {
  *
  * Recovery strategy:
  * 1. First few crashes → silent auto-retry after a short delay.
- *    Most render-phase race conditions (e.g. render-phase setState in
- *    PanePresentationProvider during rapid workspace switching) are transient
- *    and resolve on the next mount when state is rebuilt from backend hydration.
+ *    Most render-phase race conditions (e.g. a render-phase setState during
+ *    rapid workspace switching) are transient and resolve on the next mount
+ *    when state is rebuilt from backend hydration.
  * 2. If the crash persists beyond MAX_AUTO_RETRIES → show a fallback UI with
  *    a manual reload button so the user is never stuck on a blank screen.
  * 3. When `resetKeys` change (e.g. workspace/tree navigation completes),

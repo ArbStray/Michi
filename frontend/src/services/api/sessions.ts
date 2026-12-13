@@ -95,16 +95,16 @@ export async function warmCwd(cwd: string, connectionId?: string, signal?: Abort
   startupMark('warm_request_done', { cwd, status: res.status, durMs: Date.now() - startedAt });
 }
 
-/**
- * "Test Connection": ask the backend to force-respawn the runtime for a cwd /
- * workspace and probe backend reachability. Powers the affordance shown after a
- * connection-class turn failure. Unlike warmCwd, errors are surfaced (not
- * swallowed) — the whole point is to report the connection's health. Resolves
- * `{ ok }` on success or `{ ok:false, detail }` with the backend's reason.
- */
+export interface RuntimeHealthResult {
+  ok: boolean;
+  code?: 'unsupported' | 'not_registered';
+  detail?: string;
+}
+
+/** Probe the requested runtime in the workspace where the turn ran. */
 export async function checkRuntimeHealth(
   target: { cwd?: string; workspaceId?: string; runtimeId?: string },
-): Promise<{ ok: boolean; detail?: string }> {
+): Promise<RuntimeHealthResult> {
   let res: Response;
   try {
     const base = target.workspaceId ? workspaceBackendApiBase(target.workspaceId) : activeBackendApiBase();
@@ -120,7 +120,7 @@ export async function checkRuntimeHealth(
     return { ok: false, detail: `health check failed: ${res.status}` };
   }
   try {
-    return (await res.json()) as { ok: boolean; detail?: string };
+    return (await res.json()) as RuntimeHealthResult;
   } catch {
     return { ok: false, detail: 'invalid health response' };
   }
@@ -137,7 +137,6 @@ export interface EnsureSessionOptions {
   parentChatId?: string;
   mergeContexts?: string[];
   model?: string;
-  extraContexts?: Array<{ name: string; filePath: string; url?: string; size?: number; kind?: 'embedded' | 'reference' | 'symlink' }>;
   enableFollowUps?: boolean;
   /** The workspace's pinned artifacts (at most 50), named in a new session's first message. */
   contextManifest?: Array<{ name: string; filePath: string; url?: string; kind?: 'embedded' | 'reference' | 'symlink' }>;
@@ -183,6 +182,10 @@ export function bindPendingPrimaryAgent(
     throw new Error('The selected Agent belongs to a different Backend than this Workspace.');
   }
   pendingPrimaryAgents.set(nodeId, binding);
+}
+
+export function hasPendingPrimaryAgent(nodeId: string): boolean {
+  return pendingPrimaryAgents.has(nodeId);
 }
 
 export function clearPendingPrimaryAgent(nodeId: string): void {
@@ -260,7 +263,6 @@ export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureS
   if (opts.parentChatId) body.parentChatId = opts.parentChatId;
   if (opts.mergeContexts && opts.mergeContexts.length > 0) body.mergeContexts = opts.mergeContexts;
   if (opts.model) body.model = opts.model;
-  if (opts.extraContexts && opts.extraContexts.length > 0) body.extraContexts = opts.extraContexts;
   if (opts.enableFollowUps === false) body.enableFollowUps = false;
   if (opts.contextManifest && opts.contextManifest.length > 0) body.contextManifest = opts.contextManifest;
   if (opts.artifactCount !== undefined && opts.artifactCount > 0) body.artifactCount = opts.artifactCount;

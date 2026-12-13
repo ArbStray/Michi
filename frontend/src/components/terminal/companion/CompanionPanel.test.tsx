@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanionRunDto } from 'michi-shared';
@@ -8,12 +7,14 @@ import {
   resetCompanionPanelForTests,
   setCompanionTarget,
 } from '../../../state/companion/companionPanel';
-import { adoptCompanionSnapshot, getCompanionAssistant, resetCompanionStoreForTests, updateCompanionSnapshot } from '../../../state/companion/companionStore';
+import { adoptCompanionSnapshot, getCompanionAssistant, getCompanionState, resetCompanionStoreForTests, updateCompanionSnapshot } from '../../../state/companion/companionStore';
 import { getAssistantComposer, resetAssistantComposerForTests } from '../../../state/assistant/assistantComposer';
 import { dispatchPageHelperDraft } from '../../../state/pages/pageHelperDraft';
 import { backTarget, hasBackLayer } from '../../../lib/backStack';
 import { assistantInfo, companionItem, companionSnapshot, jsonResponse } from '../../../test/companionFixtures';
 import { COMPANION_PANEL_WIDTH_KEY, CompanionPanelHost } from './CompanionPanel';
+import { PANE_DOCK_EVENT } from '../paneMotion';
+import { CompanionTopbarButton } from './CompanionTopbarButton';
 
 const mocks = vi.hoisted(() => ({ preempt: vi.fn(), settings: vi.fn(), reveal: vi.fn(async () => true) }));
 vi.mock('./CompanionChatTab', async () => {
@@ -44,6 +45,12 @@ const snapshot = companionSnapshot({
   ],
   counts: { needsYou: 2, newItems: 1, unreadMessages: 2 },
 });
+/** A source Michi failed to check three polls in a row (coordinator.ts sourceTrouble). */
+const sourceError = companionItem('s', {
+  source: 'system', subtype: 'system_source_error', bucket: 'fyi', severity: 'silent', title: 'Couldn\'t check your Email',
+  summary: 'The check timed out', facts: { source: 'email', failures: 3, error: 'timeout' },
+});
+
 const ready = { status: 'ready' as const, info: assistantInfo() as never, error: null };
 const running = (kind: CompanionRunDto['kind']): CompanionRunDto => ({ id: `run-${kind}`, kind, trigger: 't', outcome: 'running', detail: null, startedAt: 1, finishedAt: null });
 
@@ -65,6 +72,27 @@ afterEach(() => {
 });
 
 describe('the panel (DESIGN-v2 §1)', () => {
+  it.each([false, true])('keeps unread messages on Today and clears them when Chat is seen (narrow: %s)', async (narrow) => {
+    render(<><CompanionTopbarButton /><CompanionPanelHost narrow={narrow} /></>);
+    await open({ tab: 'today' });
+    expect(getCompanionState().snapshot?.counts.unreadMessages).toBe(2);
+    expect(screen.getByRole('tab', { name: 'Chat 2 new' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sidekick, 3 new' })).toBeTruthy();
+    fireEvent(window, new Event('focus'));
+    expect(getCompanionState().snapshot?.counts.unreadMessages).toBe(2);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Chat 2 new' }));
+    expect(getCompanionState().snapshot?.counts.unreadMessages).toBe(0);
+    expect(screen.getByRole('tab', { name: 'Chat' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sidekick, 1 new' })).toBeTruthy();
+  });
+
+  it('clears unread messages when opened directly on Chat', async () => {
+    render(<CompanionPanelHost narrow={false} />);
+    await open({ tab: 'chat' });
+    expect(getCompanionState().snapshot?.counts.unreadMessages).toBe(0);
+  });
+
   it('shows nothing while closed, or when this backend has no assistant', async () => {
     const view = render(<CompanionPanelHost narrow={false} />);
     expect(panel()).toBeNull();
@@ -94,15 +122,46 @@ describe('the panel (DESIGN-v2 §1)', () => {
     render(<CompanionPanelHost narrow={false} />);
     await open({ tab: 'today' });
     expect(screen.getByText('Sidekick')).toBeTruthy();
-    const status = document.querySelector<HTMLElement>('.companion-head__status')!;
-    expect(status.textContent).toBe('Watching · not checked yet');
-    // Only the state words are live; the clock beside them changes every minute.
-    expect(within(status).getByRole('status').textContent).toBe('Watching');
+    // Watching as usual shows no words (UX-ST-01): the dot says it, and a screen reader hears the state.
+    expect(document.querySelector('.companion-head__status')).toBeNull();
+    expect(document.querySelector('.companion-avatar')!.getAttribute('data-tone')).toBe('ok');
+    // Today's ⟳ says when it last checked, so the header keeps to the state there.
+    const quiet = document.querySelector<HTMLElement>('.companion-head .sr-only')!;
+    expect(quiet.textContent).toBe('Watching');
+    expect(within(quiet).getByRole('status').textContent).toBe('Watching');
     expect(screen.getByRole('tab', { name: /Today/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByLabelText('1 need you')).toBeTruthy();
     act(() => updateCompanionSnapshot((current) => ({ ...current, counts: { ...current.counts, unreadMessages: 1 } })));
     expect(screen.getByLabelText('1 new')).toBeTruthy();
     expect(screen.getByRole('tabpanel', { name: 'Today' }).textContent).toContain('CR-1 has 1 comment waiting for your reply');
+    // On the Chat the header says when it last checked. Only the state words are live; the clock beside them changes every minute.
+    fireEvent.click(screen.getByRole('tab', { name: /Chat/ }));
+    expect(document.querySelector('.companion-head__status')).toBeNull();
+    const onChat = document.querySelector<HTMLElement>('.companion-head .sr-only')!;
+    expect(onChat.textContent).toBe('Watching · not checked yet');
+    expect(within(onChat).getByRole('status').textContent).toBe('Watching');
+  });
+
+  it('names a source Michi can’t check in words that open Today, where its health line says why', async () => {
+    resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, state: 'degraded' }, items: [...snapshot.items, sourceError] } });
+    render(<CompanionPanelHost narrow={false} />);
+    await open({ tab: 'chat' });
+    const go = screen.getByRole('button', { name: 'Can’t check mail' });
+    expect(go.closest('.companion-head__status')!.getAttribute('data-tone')).toBe('warn');
+    expect(document.querySelector('.companion-avatar')!.getAttribute('data-tone')).toBe('warn');
+    fireEvent.click(go);
+    expect(screen.getByRole('tab', { name: /Today/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel', { name: 'Today' }).textContent).toContain('Michi can’t check your mail right now: it took too long.');
+    // On Today the health line is right below: the words stay, as words.
+    expect(screen.queryByRole('button', { name: 'Can’t check mail' })).toBeNull();
+    expect(document.querySelector('.companion-head__status')!.textContent).toBe('Can’t check mail');
+  });
+
+  it('keeps the words while it works on the desktop, where the dot alone would cover a long wait (UX-ST-02)', async () => {
+    resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, working: true, firstLook: true } } });
+    render(<CompanionPanelHost narrow={false} />);
+    await open({ tab: 'chat' });
+    expect(document.querySelector('.companion-head__status')!.textContent).toBe('Taking a first look…');
   });
 
   it('puts Needs you beside the tabs on the Chat, not in a row above it, and it opens Today', async () => {
@@ -129,7 +188,8 @@ describe('the panel (DESIGN-v2 §1)', () => {
     try {
       render(<CompanionPanelHost narrow={false} />);
       await open({ tab: 'today' });
-      expect(topbar.querySelector('[data-companion-caption]')!.textContent).toBe('SidekickWatching · not checked yet');
+      expect(topbar.querySelector('[data-companion-caption]')!.textContent).toBe('SidekickWatching');
+      expect(topbar.querySelector('.companion-head__status'), 'Watching as usual: words for a screen reader only').toBeNull();
       const head = panel()!.querySelector<HTMLElement>('.companion-head')!;
       expect(head.querySelector('.companion-head__top')).toBeNull();
       const bar = within(head.querySelector<HTMLElement>('.companion-head__bar')!);
@@ -141,7 +201,7 @@ describe('the panel (DESIGN-v2 §1)', () => {
     }
   });
 
-  it('on a phone keeps the name and tabs in one row, with the status in words only for a check-in or Auth expired', async () => {
+  it('on a phone keeps the name and tabs in one row, with the status in words only for a check-in, a failure or Off', async () => {
     const view = render(<CompanionPanelHost narrow />);
     await open({ tab: 'chat' });
     const head = document.querySelector<HTMLElement>('.companion-head')!;
@@ -152,11 +212,27 @@ describe('the panel (DESIGN-v2 §1)', () => {
     expect(screen.getByRole('status').closest('.sr-only')!.textContent).toBe('Watching · not checked yet');
     expect(screen.getByRole('status').textContent).toBe('Watching');
     view.unmount();
+    // A poll that failed once retries by itself, and Today has nothing on it yet: no words, no red.
     resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, state: 'degraded' } } });
     const degraded = render(<CompanionPanelHost narrow />);
     expect(document.querySelector('.companion-head__status')).toBeNull();
-    expect(document.querySelector('.companion-avatar')!.getAttribute('data-tone')).toBe('warn');
+    expect(document.querySelector('.companion-avatar')!.getAttribute('data-tone')).toBe('ok');
     degraded.unmount();
+    resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, state: 'degraded' }, items: [...snapshot.items, sourceError] } });
+    const failing = render(<CompanionPanelHost narrow />);
+    expect(document.querySelector('.companion-head__status')!.textContent).toBe('Can’t check mail');
+    expect(screen.queryByRole('button', { name: /Needs you/ }), 'the words stand where Needs you does').toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Can’t check mail' }));
+    expect(screen.getByRole('tab', { name: /Today/ }).getAttribute('aria-selected')).toBe('true');
+    failing.unmount();
+    resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, settings: { ...snapshot.settings, paused: true } } });
+    const off = render(<CompanionPanelHost narrow />);
+    expect(document.querySelector('.companion-head__status')!.textContent).toBe('Off');
+    off.unmount();
+    resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, working: true, firstLook: true } } });
+    const looking = render(<CompanionPanelHost narrow />);
+    expect(document.querySelector('.companion-head__status'), 'while it works the dot pulses alone').toBeNull();
+    looking.unmount();
     resetCompanionStoreForTests({ assistant: ready, snapshot: { ...snapshot, status: { ...snapshot.status, auth: { ...snapshot.status.auth, valid: false } } } });
     const auth = render(<CompanionPanelHost narrow />);
     expect(document.querySelector('.companion-head__status')!.textContent).toBe('Auth expired — refresh your credentials');
@@ -202,7 +278,7 @@ describe('the panel (DESIGN-v2 §1)', () => {
     expect(document.activeElement).toBe(more);
   });
 
-  it('closes on Escape and gives focus back to where it was before it opened, leaving docked as a ghost its shield keeps from the pointer', async () => {
+  it('closes on Escape and gives focus back to where it was before it opened; docked, it is gone in that commit', async () => {
     render(<><button type="button">On the page</button><button type="button" data-companion-button="">Michi</button><CompanionPanelHost narrow={false} /></>);
     screen.getByRole('button', { name: 'On the page' }).focus();
     await open();
@@ -210,18 +286,105 @@ describe('the panel (DESIGN-v2 §1)', () => {
     tab.focus();
     fireEvent.keyDown(tab, { key: 'Escape' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'On the page' }));
-    const leaving = panel()!;
-    // Not inert docked: that would restyle its whole conversation in the frame Esc lands (TR-03, TR-25).
-    expect(leaving.hasAttribute('inert')).toBe(false);
-    expect(leaving.getAttribute('aria-hidden')).toBe('true');
-    expect(leaving.querySelector('.companion-panel__shield')).not.toBeNull();
-    await waitFor(() => expect(panel()).toBeNull());
+    // No ghost left to cover or fade: the page has its room in the frame Esc lands (owner, 2026-12-08).
+    expect(panel()).toBeNull();
+  });
+
+  describe('docked, it opens and closes as a pane does (owner, 2026-12-08)', () => {
+    interface Played { element: HTMLElement; frames: Keyframe[]; options: KeyframeAnimationOptions }
+    let played: Played[] = [];
+    let topbar: HTMLElement;
+    let measured = 0;
+    const onDock = () => { measured += 1; };
+    const originalAnimate = HTMLElement.prototype.animate;
+    const FADE = { frames: [{ opacity: 0 }, { opacity: 1 }], options: { duration: 120, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' } };
+
+    beforeEach(() => {
+      played = [];
+      measured = 0;
+      topbar = document.createElement('div');
+      topbar.className = 'terminal-topbar';
+      topbar.innerHTML = '<div data-companion-caption-host></div>';
+      window.addEventListener(PANE_DOCK_EVENT, onDock);
+      HTMLElement.prototype.animate = vi.fn(function (this: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions) {
+        played.push({ element: this, frames, options });
+        return { cancel: vi.fn() } as unknown as Animation;
+      }) as unknown as HTMLElement['animate'];
+    });
+    afterEach(() => {
+      window.removeEventListener(PANE_DOCK_EVENT, onDock);
+      HTMLElement.prototype.animate = originalAnimate;
+      delete document.documentElement.dataset.reduceMotion;
+    });
+    const shell = (narrow = false) => render(<CompanionPanelHost narrow={narrow} />, {
+      wrapper: ({ children }) => <div className="terminal-shell" ref={(element) => { element?.prepend(topbar); }}>{children}</div>,
+    });
+
+    it('opens whole in one commit: the strips measure its room at once and only what it holds fades in, 120ms', async () => {
+      shell();
+      await open({ tab: 'today' });
+      expect(played).toHaveLength(1);
+      expect(played[0]).toMatchObject(FADE);
+      expect(played[0].element).toBe(panel()!.querySelector('.companion-panel__surface'));
+      // Its frame and its caption in the topbar are there from the first frame, and its room is handed to the strips.
+      expect(topbar.querySelector('[data-companion-caption]')).not.toBeNull();
+      expect(topbar.style.getPropertyValue('--companion-dock-width')).not.toBe('');
+      expect(measured).toBe(1);
+    });
+
+    it('closes in one commit: it and its caption are out of the DOM, the strips have the room, nothing animates', async () => {
+      shell();
+      await open({ tab: 'today' });
+      played = [];
+      measured = 0;
+      fireEvent.click(screen.getByRole('button', { name: 'Close Sidekick' }));
+      expect(panel()).toBeNull();
+      expect(topbar.querySelector('[data-companion-caption], .companion-caption-edge')).toBeNull();
+      expect(topbar.style.getPropertyValue('--companion-dock-width')).toBe('');
+      expect(measured).toBe(1);
+      expect(played).toEqual([]);
+      // ⌘J again: a fresh panel, whose content fades in again.
+      await open({ tab: 'today' });
+      expect(panel()).not.toBeNull();
+      expect(played).toHaveLength(1);
+      expect(played[0]).toMatchObject(FADE);
+    });
+
+    it('keeps the content fade under reduced motion', async () => {
+      document.documentElement.dataset.reduceMotion = 'on';
+      shell();
+      await open({ tab: 'today' });
+      expect(played).toHaveLength(1);
+      expect(played[0]).toMatchObject(FADE);
+      fireEvent.click(screen.getByRole('button', { name: 'Close Sidekick' }));
+      expect(panel()).toBeNull();
+      expect(played).toHaveLength(1);
+    });
+
+    it('shows settled, without the fade, when it was open as the window loaded', async () => {
+      act(() => { openCompanionPanel({ tab: 'today' }); });
+      shell();
+      expect(panel()).not.toBeNull();
+      expect(played).toEqual([]);
+    });
+
+    it('leaves the panel over the page in a narrow window to its own motion', async () => {
+      shell(true);
+      await open({ tab: 'today' });
+      expect(played).toEqual([]);
+      expect(measured).toBe(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Close Sidekick' }));
+      // It sinks and fades out, a ghost until then.
+      expect(panel()!.getAttribute('aria-hidden')).toBe('true');
+      expect(panel()!.hasAttribute('inert')).toBe(true);
+      await waitFor(() => expect(panel()).toBeNull());
+    });
   });
 
   it('Today’s Ask attaches the item and drafts only “Tell me more about this.”', async () => {
     render(<CompanionPanelHost narrow={false} />);
     await open({ tab: 'today' });
-    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for CR-1 has 1 comment waiting for your reply' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for CR-1 has 1 comment waiting for your reply, urgent' })[0]);
     fireEvent.click(screen.getByRole('menuitem', { name: /^Ask / }));
     await waitFor(() => expect(getCompanionPanelState().tab).toBe('chat'));
     // The Chat tab takes the request; it is queued with the item as a chip and the bare prompt.

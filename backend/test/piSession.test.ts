@@ -233,7 +233,7 @@ test('PiSession resolves model and reasoning against pi runtime, not the active 
 
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   const session = new PiSession('pi-session', {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '',
     cwd: process.cwd(),
     enableFollowUps: true,
@@ -283,7 +283,7 @@ test('PiSession resolves model and reasoning against pi runtime, not the active 
   assert.equal(permissionEvent.options.some((option: any) => option.kind === 'allow_session'), false, 'Run decisions remain separate');
 
   const chat = new PiSession('pi-chat', {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'workspace-1', ownerUserId: null,
   });
   for await (const event of chat.send('permission test')) { if (event.kind === 'turn_end') break; }
@@ -342,7 +342,7 @@ test('PiSession sends thread messages directly and asks a requested approval thr
 
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   const chat = new PiSession('pi-thread-chat', {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'workspace-1', ownerUserId: null,
     owner: chatOwner('n-a'),
   });
@@ -456,7 +456,7 @@ test('PiSession refuses a write tool in a read-only workflow step, whatever the 
 
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   const lane = new PiSession('pi-lane', {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'ws-lane', ownerUserId: null,
     owner: chatOwner('n-lane'),
   });
@@ -515,7 +515,7 @@ function stubPiForMetaAgent(builtTools: string[]): { agentTools: () => string[] 
 function newPiMetaSession(id: string, toolProfile: unknown): any {
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   return new PiSession(id, {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'workspace-1', ownerUserId: null,
     owner: { mode: 'interactive', key: id },
     toolProfile: toolProfile as any,
@@ -527,7 +527,7 @@ async function drainPi(session: any, text: string, input?: unknown): Promise<voi
 }
 
 test('Pi Meta agent chat: only the chat toolset reaches the model', async () => {
-  const { assistantToolProfile, META_AGENT_CHAT_TOOL_NAMES } = require('../src/assistant/policy') as typeof import('../src/assistant/policy');
+  const { META_AGENT_CHAT_TOOL_NAMES } = require('../src/assistant/policy') as typeof import('../src/assistant/policy');
   const stub = stubPiForMetaAgent(['list_threads', 'send_to_thread', 'bash', 'read_page', 'save_artifact']);
   const session = newPiMetaSession('n-chat', restrictedChatProfile());
   await drainPi(session, 'what is waiting?');
@@ -543,7 +543,7 @@ test('Pi Michi chat omits metadata glue and reminders on fresh and restored turn
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   for (const restored of [false, true]) {
     const session = new PiSession(`michi-${restored}`, {
-      bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+      bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
       preamble: '', cwd: process.cwd(), enableFollowUps: true,
       firstUserGlue: buildFormatReminder(true), workspaceId: 'workspace-1', ownerUserId: null,
       toolProfile: restrictedChatProfile(),
@@ -564,7 +564,7 @@ test('Pi sends the workspace instructions, then the Michi Memory block, ahead of
   const stub = stubPiForMetaAgent([]);
   const { PiSession } = require('../src/agents/pi/PiSession') as typeof import('../src/agents/pi/PiSession');
   const session = new PiSession('pi-memory', {
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     preamble: '', cwd: process.cwd(), enableFollowUps: false, workspaceId: 'workspace-1', ownerUserId: null,
     owner: chatOwner('pi-memory'),
   });

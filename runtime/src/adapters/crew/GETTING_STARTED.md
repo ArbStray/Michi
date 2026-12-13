@@ -1,6 +1,6 @@
 # Use KiroCrew in Michi
 
-Updated November 18, 2026 for Michi Crew App **0.6.1**. The live acceptance record at the end of this guide used official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
+Updated December 3, 2026 for Michi Crew App **0.6.2**. The live acceptance record at the end of this guide used official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
 
 KiroCrew supplies the backend. After one-time setup, use **Michi** for chats, approvals, model selection, Memory, resume and forks. Keep KiroCrew running. **Michi MCP and sessionApproval are required and included in the App.**
 
@@ -10,7 +10,7 @@ The public installer clones Michi into **~/Michi**. For that checkout, first fol
 
 The direct **~/.michi/crew-app** instructions below apply only when your source checkout and build actually live at **~/.michi**. On macOS the desktop application is installed in **~/Applications/michi.app**. Crew stores its configuration and Apps in **~/.kiro/crew** by default.
 
-Use a Michi release containing Crew App **0.6.1**. If the installed App is older, Michi shows **Sync Crew App** and blocks new Crew work. Update through the normal command:
+Use a Michi release containing Crew App **0.6.2**. If the installed App is older, Michi shows **Sync Crew App** and blocks new Crew work. Update through the normal command:
 
 ```sh
 michi update
@@ -153,6 +153,7 @@ Buttons are neutral gray until hover/focus. There are no dedicated approval shor
 | Reconnect Crew, or "token exchange failed (HTTP 403): invalid secret" | Kiro Crew 0.13 accepts Michi only after its owner enables the App again. Choose Reconnect Crew in the composer, or turn michi-crew-runtime off and on in Crew Apps. Michi gets the App secret from Kiro Crew and keeps it in memory only. |
 | Crew is unavailable or a chat cannot start | Run the official Gateway, confirm the App is Enabled, and check the Node executable and ACP build. Custom Gateway URLs must remain loopback addresses. |
 | MCP reports missing caller identity | Reload Developer → MCP Management after Sync and resolve command changed by approving the current launch. Confirm Stub / Routed, restart the Gateway, then send a new turn from Michi. A saved Stub opt-in can coexist with an unapproved launch; direct stdio cannot replace the broker route. |
+| MCP reports missing caller identity on Crew 0.14 although Stub / Routed is on | App 0.6.1 launches the Michi server with a program Crew 0.14 reads as naming the chat folder, so Crew keeps it per chat. Sync the App to 0.6.2, then **Approve update** on its row in MCP Management and restart the Gateway. Still on 0.6.1: `kirocrew config set mcp_gateway.cwd_use '{"michi-crew-runtime:michi": "not_used"}'`, then `kirocrew restart --when-idle`. |
 | MCP uses an old worktree | Check MICHI_CREW_INSTALL_DIR for a custom installation and refresh the registered source described in section 9. |
 | Ask does not show a card | Check sessionApproval consent, App enablement, global/per-chat permissions, and Crew's allowlist/global YOLO. |
 | Changing Memory does not affect an existing chat | The mode is fixed after creation. Change the default, then start a new chat. |

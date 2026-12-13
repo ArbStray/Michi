@@ -17,10 +17,8 @@ vi.mock('../services/api', () => ({
   deleteWorkspace: () => Promise.resolve({ ok: true }),
   setChatMode: () => Promise.resolve('fake-chat'),
   respondToPermission: () => Promise.resolve({ ok: true }),
-  cancelPermission: () => Promise.resolve({ ok: true }),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   reattachTurnReplay: vi.fn(() => () => {}),
   cancelChat: () => Promise.resolve(),
@@ -28,7 +26,6 @@ vi.mock('../services/api', () => ({
   getSavedTurn: vi.fn(async () => null),
   postArtifactWatchPaths: async () => ({ ok: true }),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
-  fetchWorkspace: vi.fn(),
   fetchWorkspaceStructure: vi.fn(async () => null),
   fetchTreeMessagePage: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessageSnapshot: vi.fn(async () => { throw new Error('No tree snapshot in this test'); }),
@@ -139,5 +136,22 @@ describe('sending a message that mentions a page', () => {
     expect(text).toContain('=== Referenced page: Launch review');
     expect(text.endsWith('look again at @Launch review')).toBe(true);
     expect(options.userMetadata.mentions).toEqual([{ kind: 'page', refId: 'pg-ctx-c1', label: 'Launch review' }]);
+  });
+
+  it('sends a typed @name of an Artifact with a page as that page, the way its chip goes', async () => {
+    const { result, nodeId } = await thread();
+    await act(async () => { result.current.store.sendMessage(nodeId, 'make the report'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    act(() => {
+      const handlers = mockStreamMessage.mock.calls[0][2];
+      handlers.onArtifactSaved?.('launch_v2', 'reports/q4.html', 10, 'c1', 'pg-ctx-c1');
+      handlers.onDone?.();
+    });
+    await act(async () => { result.current.store.sendMessage(nodeId, '看看@launch_v2的数据'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    const [, text, , options] = mockStreamMessage.mock.calls[1];
+    expect(text).toContain('=== Referenced page: Launch review (pageId "pg-ctx-c1") ===');
+    expect(text.slice(text.lastIndexOf('---'))).toBe('---\n\n看看@Launch review的数据');
+    expect(options.userMetadata.mentions).toEqual([{ kind: 'page', refId: 'pg-ctx-c1', label: 'launch_v2' }]);
   });
 });

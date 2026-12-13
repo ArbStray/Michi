@@ -322,7 +322,7 @@ table agent_runs
   | expires_at INTEGER, service_tier TEXT CHECK (service_tier IS NULL OR json_valid(service_tier)), delegation TEXT
   | CHECK (delegation IS NULL OR (json_valid(delegation) AND json_extract(delegation, '$.version') = 1)), workflow_run_id TEXT REFERENCES multi_model_runs(id) ON DELETE SET NULL, workflow_effect_key TEXT, apply_status TEXT
   | CHECK (apply_status IS NULL OR apply_status IN ('pending','applied','discarded','conflict')), apply_json TEXT CHECK (apply_json IS NULL OR json_valid(apply_json)), title TEXT CHECK (title IS NULL OR length(title) <= 120), inherited_permissions TEXT
-  | CHECK (inherited_permissions IS NULL OR json_valid(inherited_permissions)),
+  | CHECK (inherited_permissions IS NULL OR json_valid(inherited_permissions)), events_cleared_at INTEGER,
   | CHECK (
   | (lease_token IS NULL AND lease_owner IS NULL AND lease_expires_at IS NULL) OR
   | (lease_token IS NOT NULL AND lease_owner IS NOT NULL AND lease_expires_at IS NOT NULL)
@@ -378,6 +378,7 @@ table agent_runs
   column 43 apply_json TEXT
   column 44 title TEXT
   column 45 inherited_permissions TEXT
+  column 46 events_cleared_at INTEGER
   foreign key 0.0 workflow_run_id -> multi_model_runs(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 active_attempt_id -> agent_run_attempts(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 parent_message_id -> messages(id); on update NO ACTION; on delete SET NULL; match NONE
@@ -393,6 +394,9 @@ index idx_agent_runs_agent_name_search on agent_runs; origin c (agent_name_snaps
 index idx_agent_runs_definition on agent_runs; origin c (definition_id)
   | CREATE INDEX idx_agent_runs_definition
   | ON agent_runs (definition_id)
+index idx_agent_runs_event_retention on agent_runs; origin c; partial (completed_at, id)
+  | CREATE INDEX idx_agent_runs_event_retention ON agent_runs(completed_at, id)
+  | WHERE events_cleared_at IS NULL AND completed_at IS NOT NULL
 index idx_agent_runs_expires on agent_runs; origin c (expires_at)
   | CREATE INDEX idx_agent_runs_expires
   | ON agent_runs (expires_at)
@@ -585,22 +589,6 @@ table chat_permission_grants
   column 1 tool_key TEXT; not null; pk 2
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_chat_permission_grants_1 on chat_permission_grants; unique; origin pk (node_id, tool_key)
-table claude_fork_anchors
-  | CREATE TABLE claude_fork_anchors (
-  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-  | native_session_id TEXT NOT NULL,
-  | message_id TEXT NOT NULL,
-  | message_role TEXT NOT NULL CHECK (message_role IN ('user', 'assistant')),
-  | native_message_id TEXT NOT NULL,
-  | PRIMARY KEY (node_id, native_session_id, message_id)
-  | )
-  column 0 node_id TEXT; not null; pk 1
-  column 1 native_session_id TEXT; not null; pk 2
-  column 2 message_id TEXT; not null; pk 3
-  column 3 message_role TEXT; not null
-  column 4 native_message_id TEXT; not null
-  foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
-index sqlite_autoindex_claude_fork_anchors_1 on claude_fork_anchors; unique; origin pk (node_id, native_session_id, message_id)
 table claude_fork_boundaries
   | CREATE TABLE claude_fork_boundaries (
   | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -1065,7 +1053,6 @@ table contexts
   | name TEXT NOT NULL,
   | file_path TEXT NOT NULL,
   | size INTEGER,
-  | auto_inject INTEGER NOT NULL DEFAULT 0,
   | source TEXT NOT NULL DEFAULT 'user',
   | created_at INTEGER NOT NULL,
   | updated_at INTEGER NOT NULL, rev INTEGER, type TEXT, url TEXT, origin_node_id TEXT, origin_message_id TEXT, kind TEXT, pinned_at INTEGER, page_id TEXT,
@@ -1076,18 +1063,17 @@ table contexts
   column 2 name TEXT; not null
   column 3 file_path TEXT; not null
   column 4 size INTEGER
-  column 5 auto_inject INTEGER; not null; default 0
-  column 6 source TEXT; not null; default 'user'
-  column 7 created_at INTEGER; not null
-  column 8 updated_at INTEGER; not null
-  column 9 rev INTEGER
-  column 10 type TEXT
-  column 11 url TEXT
-  column 12 origin_node_id TEXT
-  column 13 origin_message_id TEXT
-  column 14 kind TEXT
-  column 15 pinned_at INTEGER
-  column 16 page_id TEXT
+  column 5 source TEXT; not null; default 'user'
+  column 6 created_at INTEGER; not null
+  column 7 updated_at INTEGER; not null
+  column 8 rev INTEGER
+  column 9 type TEXT
+  column 10 url TEXT
+  column 11 origin_node_id TEXT
+  column 12 origin_message_id TEXT
+  column 13 kind TEXT
+  column 14 pinned_at INTEGER
+  column 15 page_id TEXT
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_contexts_page on contexts; unique; origin c; partial (page_id)
   | CREATE UNIQUE INDEX idx_contexts_page ON contexts(page_id) WHERE page_id IS NOT NULL
@@ -1183,6 +1169,36 @@ index idx_edges_target on edges; origin c (target_node_id)
 index idx_edges_workspace on edges; origin c (workspace_id)
   | CREATE INDEX idx_edges_workspace ON edges(workspace_id)
 index sqlite_autoindex_edges_1 on edges; unique; origin pk (id)
+table focus_spans
+  | CREATE TABLE focus_spans (
+  | id INTEGER PRIMARY KEY AUTOINCREMENT,
+  | owner_user_id TEXT NOT NULL,
+  | window_id TEXT NOT NULL CHECK (length(window_id) <= 128),
+  | item_key TEXT NOT NULL CHECK (length(item_key) <= 400),
+  | kind TEXT NOT NULL CHECK (kind IN ('thread', 'page', 'mock', 'file', 'web', 'review', 'terminal', 'workflow', 'today')),
+  | title TEXT NOT NULL CHECK (length(title) <= 200),
+  | workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  | started_at INTEGER NOT NULL,
+  | ended_at INTEGER NOT NULL CHECK (ended_at >= started_at),
+  | closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1))
+  | )
+  column 0 id INTEGER; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 window_id TEXT; not null
+  column 3 item_key TEXT; not null
+  column 4 kind TEXT; not null
+  column 5 title TEXT; not null
+  column 6 workspace_id TEXT
+  column 7 started_at INTEGER; not null
+  column 8 ended_at INTEGER; not null
+  column 9 closed INTEGER; not null; default 0
+  foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_focus_spans_time on focus_spans; origin c (owner_user_id, ended_at)
+  | CREATE INDEX idx_focus_spans_time ON focus_spans(owner_user_id, ended_at)
+index idx_focus_spans_window on focus_spans; origin c (owner_user_id, window_id, ended_at)
+  | CREATE INDEX idx_focus_spans_window ON focus_spans(owner_user_id, window_id, ended_at DESC)
+index idx_focus_spans_workspace on focus_spans; origin c; partial (workspace_id)
+  | CREATE INDEX idx_focus_spans_workspace ON focus_spans(workspace_id) WHERE workspace_id IS NOT NULL
 view general_memories
   | CREATE VIEW general_memories AS SELECT * FROM memories WHERE audience = 'all'
 table home_card_uses
@@ -2245,6 +2261,24 @@ table multi_model_turns
 index idx_multi_model_turns_run on multi_model_turns; origin c (run_id)
   | CREATE INDEX idx_multi_model_turns_run ON multi_model_turns (run_id)
 index sqlite_autoindex_multi_model_turns_1 on multi_model_turns; unique; origin pk (turn_id)
+table native_fork_anchors
+  | CREATE TABLE native_fork_anchors (
+  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | runtime_id TEXT NOT NULL,
+  | native_session_id TEXT NOT NULL,
+  | message_id TEXT NOT NULL,
+  | message_role TEXT NOT NULL CHECK (message_role IN ('user', 'assistant')),
+  | native_message_id TEXT NOT NULL,
+  | PRIMARY KEY (node_id, runtime_id, native_session_id, message_id)
+  | )
+  column 0 node_id TEXT; not null; pk 1
+  column 1 runtime_id TEXT; not null; pk 2
+  column 2 native_session_id TEXT; not null; pk 3
+  column 3 message_id TEXT; not null; pk 4
+  column 4 message_role TEXT; not null
+  column 5 native_message_id TEXT; not null
+  foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+index sqlite_autoindex_native_fork_anchors_1 on native_fork_anchors; unique; origin pk (node_id, runtime_id, native_session_id, message_id)
 table nodes
   | CREATE TABLE nodes (
   | id TEXT PRIMARY KEY,
@@ -2273,7 +2307,7 @@ table nodes
   | CHECK (
   | agent_effective_definition IS NULL OR
   | (json_valid(agent_effective_definition) AND json_extract(agent_effective_definition, '$.version') IS NOT NULL)
-  | ), pinned_at INTEGER, runtime_engine TEXT, permission_mode TEXT CHECK (permission_mode IN ('ask', 'trust', 'yolo')), crew_memory_mode TEXT CHECK (crew_memory_mode IN ('persistent', 'incognito', 'temporary')), forked_from_node_id TEXT, fork_boundary_message_id TEXT, inherited_message_count INTEGER NOT NULL DEFAULT 0, page_id TEXT REFERENCES pages(id) ON DELETE SET NULL, maintenance_job_id TEXT, viewed_at INTEGER, permission_approve_for_me INTEGER NOT NULL DEFAULT 0 CHECK (permission_approve_for_me IN (0, 1)), ultracode INTEGER NOT NULL DEFAULT 0 CHECK (ultracode IN (0, 1)), completion_seq INTEGER NOT NULL DEFAULT 0, last_completed_at INTEGER, last_completed_turn_id TEXT, seen_completion_seq INTEGER NOT NULL DEFAULT 0, scheduled_only_job_id TEXT, multi_model_run_id TEXT, fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (fresh_context IN (0, 1)), memory_mode TEXT, service_tier TEXT)
+  | ), pinned_at INTEGER, runtime_engine TEXT, permission_mode TEXT CHECK (permission_mode IN ('ask', 'trust', 'yolo')), crew_memory_mode TEXT CHECK (crew_memory_mode IN ('persistent', 'incognito', 'temporary')), forked_from_node_id TEXT, fork_boundary_message_id TEXT, inherited_message_count INTEGER NOT NULL DEFAULT 0, page_id TEXT REFERENCES pages(id) ON DELETE SET NULL, maintenance_job_id TEXT, viewed_at INTEGER, permission_approve_for_me INTEGER NOT NULL DEFAULT 0 CHECK (permission_approve_for_me IN (0, 1)), ultracode INTEGER NOT NULL DEFAULT 0 CHECK (ultracode IN (0, 1)), completion_seq INTEGER NOT NULL DEFAULT 0, last_completed_at INTEGER, last_completed_turn_id TEXT, seen_completion_seq INTEGER NOT NULL DEFAULT 0, scheduled_only_job_id TEXT, multi_model_run_id TEXT, fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (fresh_context IN (0, 1)), memory_mode TEXT, service_tier TEXT, origin TEXT CHECK (origin IN ('scheduled', 'michi')), origin_job_id TEXT, claimed_at INTEGER)
   column 0 id TEXT; pk 1
   column 1 workspace_id TEXT; not null
   column 2 tree_id TEXT
@@ -2331,6 +2365,9 @@ table nodes
   column 54 fresh_context INTEGER; not null; default 0
   column 55 memory_mode TEXT
   column 56 service_tier TEXT
+  column 57 origin TEXT
+  column 58 origin_job_id TEXT
+  column 59 claimed_at INTEGER
   foreign key 0.0 page_id -> pages(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 agent_definition_id -> agent_definitions(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 parent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
@@ -2475,8 +2512,8 @@ table page_changes
   | op TEXT NOT NULL,
   | before_json TEXT CHECK(before_json IS NULL OR json_valid(before_json)),
   | after_json TEXT CHECK(after_json IS NULL OR json_valid(after_json)),
-  | forward_json TEXT NOT NULL CHECK(json_valid(forward_json)),
-  | inverse_json TEXT NOT NULL CHECK(json_valid(inverse_json)),
+  | forward_json TEXT CHECK(forward_json IS NULL OR json_valid(forward_json)),
+  | inverse_json TEXT CHECK(inverse_json IS NULL OR json_valid(inverse_json)),
   | base_rev INTEGER NOT NULL CHECK(base_rev >= 1),
   | applied_rev INTEGER,
   | previous_head_id TEXT,
@@ -2486,6 +2523,9 @@ table page_changes
   | application_state TEXT CHECK(application_state IN ('applied','reverted')),
   | created_at INTEGER NOT NULL,
   | resolved_at INTEGER,
+  | row_action TEXT,
+  | row_conversations INTEGER NOT NULL DEFAULT 0,
+  | database_title_changed INTEGER NOT NULL DEFAULT 0,
   | CHECK((page_id IS NOT NULL) != (database_id IS NOT NULL)),
   | CHECK((proposal_state IS NULL AND application_state IS NOT NULL)
   | OR (proposal_state IN ('pending','dismissed') AND application_state IS NULL)
@@ -2503,8 +2543,8 @@ table page_changes
   column 9 op TEXT; not null
   column 10 before_json TEXT
   column 11 after_json TEXT
-  column 12 forward_json TEXT; not null
-  column 13 inverse_json TEXT; not null
+  column 12 forward_json TEXT
+  column 13 inverse_json TEXT
   column 14 base_rev INTEGER; not null
   column 15 applied_rev INTEGER
   column 16 previous_head_id TEXT
@@ -2514,6 +2554,9 @@ table page_changes
   column 20 application_state TEXT
   column 21 created_at INTEGER; not null
   column 22 resolved_at INTEGER
+  column 23 row_action TEXT
+  column 24 row_conversations INTEGER; not null; default 0
+  column 25 database_title_changed INTEGER; not null; default 0
   foreign key 0.0 database_id -> page_databases(id); on update NO ACTION; on delete CASCADE; match NONE
   foreign key 1.0 page_id -> pages(id); on update NO ACTION; on delete CASCADE; match NONE
   foreign key 2.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
@@ -2527,9 +2570,6 @@ index idx_page_changes_database_pending on page_changes; origin c; partial (data
   | CREATE INDEX idx_page_changes_database_pending ON page_changes(database_id, seq) WHERE proposal_state='pending'
 index idx_page_changes_database_source on page_changes; origin c (database_id, source_node_id)
   | CREATE INDEX idx_page_changes_database_source ON page_changes(database_id, source_node_id)
-index idx_page_changes_maintenance_run on page_changes; origin c; partial ((expression), seq)
-  | CREATE INDEX idx_page_changes_maintenance_run ON page_changes(json_extract(source,'$.runId'), seq)
-  | WHERE json_extract(source,'$.kind')='maintenance'
 index idx_page_changes_page on page_changes; origin c (page_id, seq)
   | CREATE INDEX idx_page_changes_page ON page_changes(page_id, seq)
 index idx_page_changes_page_created on page_changes; origin c (page_id, created_at)
@@ -3757,6 +3797,27 @@ trigger trees_delete_repoint_active_tree on trees
   | )
   | WHERE active_tree_id = OLD.id;
   | END
+table turn_changes
+  | CREATE TABLE turn_changes (
+  | message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  | node_id TEXT NOT NULL,
+  | files TEXT NOT NULL,
+  | patch TEXT,
+  | state TEXT NOT NULL CHECK (state IN ('kept', 'too_large', 'cleared')),
+  | source TEXT NOT NULL CHECK (source IN ('turn_diff', 'file_change')),
+  | created_at INTEGER NOT NULL
+  | )
+  column 0 message_id TEXT; pk 1
+  column 1 node_id TEXT; not null
+  column 2 files TEXT; not null
+  column 3 patch TEXT
+  column 4 state TEXT; not null
+  column 5 source TEXT; not null
+  column 6 created_at INTEGER; not null
+  foreign key 0.0 message_id -> messages(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_turn_changes_kept on turn_changes; origin c; partial (created_at)
+  | CREATE INDEX idx_turn_changes_kept ON turn_changes(created_at) WHERE state = 'kept'
+index sqlite_autoindex_turn_changes_1 on turn_changes; unique; origin pk (message_id)
 table turn_trust
   | CREATE TABLE turn_trust (
   | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,

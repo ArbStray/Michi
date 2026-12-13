@@ -25,7 +25,7 @@ function list(messages: ChatMessage[], status: ChatNodeState['status'] = 'idle')
   };
   return <PaneMessageList
     node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={status === 'streaming'}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
   />;
 }
 

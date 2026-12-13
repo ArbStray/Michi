@@ -1,7 +1,10 @@
+import { DisclosureChevron, timeDisclosureTurn } from './terminal/primitives';
 import { useEffect, useRef, useState } from 'react';
 import { formatRemoteDiagnostic, remoteSignInLabel, type RemoteConnectionDiagnostic } from 'michi-shared';
 import { fetchAgentStatus } from '../services/api/agentRuntime';
-import { copyText } from '../lib/clipboard';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { GlyphSwap } from './terminal/agentBlockMotion';
+import { CheckIcon, CopyIcon } from './terminal/icons';
 import { askLocalDiagnosticAgent, localDiagnosticRuntime } from '../services/remoteDiagnosticAgent';
 import { Button } from './ui/controls';
 import './RemoteConnection.css';
@@ -13,6 +16,8 @@ const STAGE_LABELS: Record<string, string> = { request: 'starting the request', 
 export function RemoteDiagnostics({ report, onBusyChange }: {
   report: RemoteConnectionDiagnostic; onBusyChange?: (busy: boolean) => void;
 }) {
+  const feedbackCopy = useCopyFeedback();
+  const copied = feedbackCopy.result === 'copied';
   const [localAgent, setLocalAgent] = useState<ReturnType<typeof localDiagnosticRuntime>>(null);
   const [agentStatus, setAgentStatus] = useState('Checking local agents…');
   const [feedback, setFeedback] = useState('');
@@ -30,7 +35,7 @@ export function RemoteDiagnostics({ report, onBusyChange }: {
   }, []);
 
   const copy = async () => {
-    if (await copyText(formatRemoteDiagnostic(report))) { setFeedback('Diagnostics copied.'); return; }
+    if (await feedbackCopy.copy(formatRemoteDiagnostic(report))) { setFeedback(''); return; }
     setShowLogs(true); setFeedback('Clipboard unavailable. Select the log text below and copy it.');
   };
   const askAgent = async () => {
@@ -57,8 +62,8 @@ export function RemoteDiagnostics({ report, onBusyChange }: {
     <p className="remote-connect__hint">{report.severity === 'info' ? 'In progress at' : report.severity === 'warning' ? 'Needs attention at' : 'Failed at'} <strong>{STAGE_LABELS[report.stage] ?? report.stage}</strong>{report.severity !== 'info' && <> · {report.code ?? 'connection_failed'}</>}</p>
     <div className="remote-diagnostic__actions">
       {report.authentication && <Button onClick={refreshAuthentication}>{remoteSignInLabel()}</Button>}
-      <Button variant="secondary" onClick={() => setShowLogs(value => !value)} aria-expanded={showLogs}>{showLogs ? 'Hide logs' : 'View logs'}</Button>
-      <Button variant="secondary" onClick={() => { void copy(); }}>Copy diagnostics</Button>
+      <Button variant="secondary" onClickCapture={timeDisclosureTurn} onClick={() => setShowLogs(value => !value)} aria-expanded={showLogs}><DisclosureChevron open={showLogs} />{showLogs ? 'Hide logs' : 'View logs'}</Button>
+      <Button variant="secondary" onClick={() => { void copy(); }}><GlyphSwap glyph={copied ? 'check' : 'copy'}>{copied ? <CheckIcon size="sm" /> : <CopyIcon size="sm" />}</GlyphSwap>Copy diagnostics</Button>
       {localAgent && <Button variant="primary" disabled={sending} onClick={() => { void askAgent(); }}>{sending ? 'Opening chat…' : 'Ask local agent'}</Button>}
     </div>
     <p className="remote-connect__hint" role="status">{agentStatus}</p>
@@ -66,6 +71,7 @@ export function RemoteDiagnostics({ report, onBusyChange }: {
       <p className="remote-connect__hint">Credentials are redacted. {report.stage === 'workspace' ? 'Recent client-side recovery attempts; remote service logs are not included.' : report.truncated ? 'Capture limit reached; see the report for available log paths.' : 'Captured output for this attempt.'}</p>
       <textarea className="remote-diagnostic__log ui-input" aria-label="Connection log" readOnly value={formatRemoteDiagnostic(report)} spellCheck={false} />
     </>}
+    <span className="sr-only" role="status">{copied && 'Diagnostics copied.'}</span>
     {feedback && <p role="status" className="remote-connection-notice">{feedback}</p>}
   </section>;
 }

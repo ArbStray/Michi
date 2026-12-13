@@ -1,12 +1,12 @@
 import { stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { isMichiBackendHealth } from 'michi-shared';
+import { isMichiBackendHealth, type BackendConnectionSummary, type BackendConnectionTransport } from 'michi-shared';
 import { getMichiConnectionConfigPath } from './configPaths';
 import { readJsonConfig, updateJsonConfig } from './jsonConfigStore';
 
 const CONFIG_PATH = getMichiConnectionConfigPath;
 
-export type BackendConnectionTransport = 'direct' | 'ssh';
+export type { BackendConnectionSummary, BackendConnectionTransport } from 'michi-shared';
 
 export interface BackendConnectionRecord {
   id: string;
@@ -19,23 +19,6 @@ export interface BackendConnectionRecord {
   remotePort?: number;
   token: string;
   /** Settings › Machines › Sync settings: this machine and that one share their settings (services/settingsSyncer.ts). Off when absent. */
-  syncSettings?: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface BackendConnectionSummary {
-  id: string;
-  name: string;
-  transport: BackendConnectionTransport;
-  apiUrl: string;
-  sshHost?: string;
-  sshUser?: string;
-  sshPort?: number;
-  remotePort?: number;
-  tunnelStatus?: 'disconnected' | 'connecting' | 'connected' | 'error';
-  tunnelError?: string;
-  hasToken: boolean;
   syncSettings?: boolean;
   createdAt: number;
   updatedAt: number;

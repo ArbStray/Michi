@@ -362,3 +362,15 @@ describe('Settings › Trash', () => {
     await waitFor(() => expect(state.fetchWorkspaceStructure).toHaveBeenCalledTimes(2));
   });
 });
+
+it('rolls the remaining group count after an item leaves and settles search counts immediately', () => {
+  fireEvent.pointerDown(document.body);
+  const view = render(<TrashPane />);
+  const todayCount = () => screen.getByRole('heading', { name: /^Today/ }).querySelector('em')!;
+  expect(todayCount().textContent).toBe('2');
+  state.nodes = { ...state.nodes, c: { ...state.nodes.c, deletedAt: undefined, deletionGroupId: undefined } };
+  view.rerender(<TrashPane />);
+  expect(todayCount().querySelector('[aria-hidden="true"]')?.textContent).toBe('2');
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Trash' }), { target: { value: 'DeepSeek' } });
+  expect(todayCount().textContent).toBe('1');
+});

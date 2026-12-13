@@ -1,7 +1,9 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { isBackgroundTaskRunning, type BackgroundTaskInfo } from 'michi-shared';
+import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import { useNow } from '../../../hooks/useNow';
 import { useBackgroundTasks } from '../../../state/workflowDomain';
+import { LineGlyphSwap, RevealOnShow } from '../agentBlockMotion';
 import { CheckIcon, ChevronRightIcon } from '../icons';
 import { formatElapsedMs } from '../toolCallGrouping/toolDuration';
 import { commandTitle } from './CommandCard';
@@ -27,23 +29,19 @@ export const BackgroundCommandsLine = memo(function BackgroundCommandsLine({ wor
 });
 
 export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeId: string; tasks: readonly BackgroundTaskInfo[]; streaming: boolean }) {
+  const reduced = useReducedMotion();
   const running = useMemo(() => (streaming ? [] : tasks.filter(isBackgroundTaskRunning)), [tasks, streaming]);
   // What the line showed running, and the same commands once they all
   // completed while it showed them (no turn started meanwhile). A failed or
   // stopped command just leaves: the drawer keeps how it ended.
-  const shownRef = useRef<readonly string[]>([]);
+  const [previous, setPrevious] = useState(running);
   const [done, setDone] = useState<readonly BackgroundTaskInfo[] | null>(null);
-  useEffect(() => {
-    const shown = shownRef.current;
-    shownRef.current = running.map((task) => task.taskId);
-    if (running.length > 0 || streaming) {
-      setDone(null);
-      return;
-    }
-    if (shown.length === 0) return;
-    const ended = shown.map((id) => tasks.find((task) => task.taskId === id));
-    if (ended.every((task) => task?.status === 'completed')) setDone(ended as BackgroundTaskInfo[]);
-  }, [running, tasks, streaming]);
+  if (running !== previous) {
+    setPrevious(running);
+    const ended = previous.map(({ taskId }) => tasks.find(task => task.taskId === taskId));
+    if (streaming || running.length) setDone(null);
+    else if (ended.length) setDone(ended.every(task => task?.status === 'completed') ? ended as BackgroundTaskInfo[] : null);
+  }
   useEffect(() => {
     if (!done) return undefined;
     const timer = window.setTimeout(() => setDone(null), COMMAND_DONE_HOLD_MS);
@@ -51,9 +49,13 @@ export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeI
   }, [done]);
 
   const items = done ?? running;
+  // Once an initially visible command has left, later commands arrive on screen.
+  const [initialLine, setInitialLine] = useState(items.length > 0);
+  // Only once this render's running/done hand-off has settled: in the pass where running empties, done is not set yet.
+  if (initialLine && !items.length && running === previous) setInitialLine(false);
   const single = items.length === 1 ? items[0] : undefined;
   const now = useNow(1_000, !done && single?.startedAt !== undefined);
-  if (items.length === 0) return null;
+
 
   const names = items.map(commandTitle);
   const lead = single ? names[0] : `${items.length} commands`;
@@ -67,27 +69,29 @@ export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeI
     : `${items.length} commands ${done ? 'finished' : 'running'}: ${names.join(', ')}. Show in Background work`;
 
   return (
-    <div className="agent-line-run background-commands-line" data-testid="background-commands-line" data-state={done ? 'done' : 'running'}>
-      <button
-        type="button"
-        className="agent-line"
-        aria-haspopup="dialog"
-        aria-label={label}
-        onClick={() => openBackgroundWork({ nodeId, ...(single ? { focus: { kind: 'command' as const, taskId: single.taskId } } : {}) })}
-      >
-        <span className="agent-line__ico" aria-hidden>
-          {done
-            ? <CheckIcon size="sm" className="background-commands-line__check" />
-            : <span className="background-commands-line__dots">{items.slice(0, 2).map((task) => <span key={task.taskId} className="term-dot-i term-dot-i--run" />)}</span>}
-        </span>
-        <span className="agent-line__txt">
-          <span className="agent-line__lead"><span className="agent-line__layer">{lead}</span></span>
-          {rest && <span className="agent-line__rest background-commands-line__rest"><span className="agent-line__layer">{rest}</span></span>}
-        </span>
-        <span className="agent-line__frag" />
-        <span className="agent-line__meta" />
-        <ChevronRightIcon size="sm" className="agent-line__chev" aria-hidden />
-      </button>
-    </div>
+    <RevealOnShow key={initialLine || reduced ? 'settled' : 'arrivals'} show={items.length > 0} enter={!reduced}>
+      <div className="agent-line-run background-commands-line" data-testid="background-commands-line" data-state={done ? 'done' : 'running'}>
+        <button
+          type="button"
+          className="agent-line"
+          aria-haspopup="dialog"
+          aria-label={label}
+          onClick={() => openBackgroundWork({ nodeId, ...(single ? { focus: { kind: 'command' as const, taskId: single.taskId } } : {}) })}
+        >
+          <LineGlyphSwap glyph={done ? 'done' : 'running'} className="agent-line__ico" layerClassName="agent-line__glyph">
+            {done
+              ? <CheckIcon size="sm" className="background-commands-line__check" />
+              : <span className="background-commands-line__dots">{items.slice(0, 2).map((task) => <span key={task.taskId} className="term-dot-i term-dot-i--run" />)}</span>}
+          </LineGlyphSwap>
+          <span className="agent-line__txt">
+            <span className="agent-line__lead"><span className="agent-line__layer">{lead}</span></span>
+            {rest && <span className="agent-line__rest background-commands-line__rest"><span className="agent-line__layer">{rest}</span></span>}
+          </span>
+          <span className="agent-line__frag" />
+          <span className="agent-line__meta" />
+          <ChevronRightIcon size="sm" className="agent-line__chev" aria-hidden />
+        </button>
+      </div>
+    </RevealOnShow>
   );
 }

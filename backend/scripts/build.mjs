@@ -53,6 +53,9 @@ mkdirSync(dist, { recursive: true });
 // and (per its catch) silently no-ops — every schema change stays unapplied.
 function copyAssets() {
   copyTree(createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm"), join(dist, "quickjs.wasm"));
+  // Photon reads its WASM beside the bundle that inlines it (dist/imageFitWorker.js).
+  const photonRequire = createRequire(createRequire(import.meta.url).resolve("michi-runtime/package.json"));
+  copyTree(join(dirname(photonRequire.resolve("@silvia-odwyer/photon-node")), "photon_rs_bg.wasm"), join(dist, "photon_rs_bg.wasm"));
   // The script workflow sandbox reads it beside the bundle (services/workflows/runner/vmPool.ts).
   copyTree(resolve(root, "src/services/workflows/runner/prelude.js"), join(dist, "workflowPrelude.js"));
   const piRoot = dirname(dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))));
@@ -145,6 +148,8 @@ const bundles = [
   { entry: "../runtime/src/adapters/crew/acp/main.ts", outfile: resolve(dist, "crewAcp.js") },
   { entry: "../runtime/src/adapters/crew/crewMcpMain.ts", outfile: resolve(dist, "crewMcp.js"), atomicWrite: true },
   { entry: "../runtime/src/adapters/crew/crewMcpHost.ts", outfile: resolve(dist, "crewMcpHost.js") },
+  // Image fitting worker thread (runtime/src/core/imageFit.ts), loaded by name.
+  { entry: "../runtime/src/core/imageFitWorker.ts", outfile: resolve(dist, "imageFitWorker.js") },
   {
     entry: "src/server.ts",
     outfile: stagedOutfile,

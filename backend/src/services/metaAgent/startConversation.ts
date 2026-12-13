@@ -28,6 +28,7 @@ import {
   type MichiConversationStart,
   type ProgressCardDto,
   type StartedFromSource,
+  michiNodeMarkdownLink,
 } from 'michi-shared';
 import type { AgentSession } from '../../agents/types';
 import type { StartedRequestedSelfTurn } from '../../agents/chatHub';
@@ -81,6 +82,14 @@ export interface StartConversationArgs {
   text?: unknown;
   title?: unknown;
   pageId?: unknown;
+}
+
+/**
+ * Michi started it on its own: a Today item's prework. The user's ✦ on an
+ * item (auto false) and a conversation the user asked for are the user's.
+ */
+function michiStartedOnItsOwn(startedFrom: StartedFromSource | undefined): boolean {
+  return startedFrom?.kind === 'today' && startedFrom.auto === true;
 }
 
 function oneLine(value: string): string {
@@ -245,7 +254,7 @@ export async function startConversationTool(
     node: { id: nodeId, treeId, parentNodeId: null, kind: 'chat', title: request.title, createdAt: now },
     edges: [],
     ownerUserId: workspace.owner_user_id ?? null,
-  });
+  }, michiStartedOnItsOwn(options.startedFrom) ? { origin: { kind: 'michi' } } : {});
   // What a temporary chat starts carries what it was told there: a temporary chat too.
   if (isTemporaryChat(caller.nodeId)) startTemporaryConversation({ ownerUserId }, nodeId);
   // ensure-session opens a new conversation with the profile stored on its node.
@@ -310,7 +319,7 @@ export async function startConversationTool(
     conversation,
     ...(progressCard ? { progressCard } : {}),
     ...(worktree ? { worktree: { branch: worktree.branch } } : {}),
-    next: `The conversation runs on its own. Tell the user it started and link it as [${request.title.replace(/[[\]]/g, '')}](michi://node/${nodeId}); `
+    next: `The conversation runs on its own. Tell the user it started and link it as ${michiNodeMarkdownLink(request.title, nodeId)}; `
       + (worktree ? `it works on its own branch \`${worktree.branch}\` in a separate worktree, so the user's checkout is untouched. ` : '')
       + 'they follow it from its progress card or the conversation page. Do not do its work yourself. '
       + (followed

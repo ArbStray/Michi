@@ -8,7 +8,9 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * UX-CT-02: a button names the action it triggers, and a failure says
- * Couldn’t; UX-CT-05: an aria-label starts with a capital. RULES check the
+ * Couldn’t; UX-CT-05: an aria-label starts with a capital; UX-CT-06: the
+ * voice is plain, with no sales words and no emoji standing in for an icon
+ * (components/terminal/icons.tsx has the marks). RULES check the
  * text the frontend can show: string literals, template text and JSX text in
  * src/. Comments, types and console output are not shown, and tests, src/test/
  * and the vendored blocks, which keep their upstream copy, are not read.
@@ -46,10 +48,10 @@ const PENDING = {
     'components/terminal/companion/CompanionSettings.tsx': 1,
     'components/terminal/delegation/DelegationPolicyReceipt.tsx': 2,
     'components/terminal/manage/FolderList.tsx': 2,
-    'components/terminal/manage/ManageComposer.tsx': 7,
+    'components/terminal/manage/ManageComposer.tsx': 6,
     'components/terminal/pages/WorkspaceManage.tsx': 1,
     'components/terminal/pages/Workspaces.tsx': 1,
-    'components/terminal/pages/settings/BackgroundPane.tsx': 2,
+    'components/terminal/pages/settings/BackgroundPane.tsx': 1,
     'components/terminal/pages/settings/BedrockConfigPanel.tsx': 3,
     'components/terminal/pages/settings/DelegationPane.tsx': 3,
     'components/terminal/pages/settings/ExperimentalPane.tsx': 1,
@@ -99,7 +101,7 @@ const PENDING = {
     'services/permissionPreferences.ts': 1,
     'services/remoteDiagnosticAgent.ts': 1,
     'state/chatHydration.ts': 2,
-    'state/chatStore.tsx': 10,
+    'state/chatStore.tsx': 9,
     'state/extractNodeTree.ts': 1,
     'state/metaAgent/metaAgentUpdate.ts': 2,
     'state/metaAgent/spacesFirstRun.ts': 1,
@@ -109,6 +111,11 @@ const PENDING = {
     'state/pages/usePageMaintenance.ts': 1,
   },
   'capitalize aria-label': {},
+  'call it a chat': {},
+  'call it a workspace': {},
+  'say Needs you': {},
+  'no sales words': {},
+  'no emoji for an icon': {},
 };
 
 const SRC = dirname(fileURLToPath(import.meta.url));
@@ -123,6 +130,13 @@ const RULES = {
     || /^(?:OK[.!]?|Continue\?)$/.test(text) || /\bclick here\b/i.test(text) || (whole && /^My(?:\s+\S+){1,2}$/.test(text)),
   'no Oops': (text) => /\boops\b|\bsomething went wrong\b/i.test(text),
   'write Couldn’t': (text) => /\bcould not\b|\bfailed to\b/i.test(text),
+  'call it a chat': (text, { node, fileName }) => /\bnodes?\b/i.test(text.replace(/\bNode\.js\b/g, ''))
+    && !isTechnicalTerm(node, text, fileName),
+  'call it a workspace': (text) => /\bBy project\b/i.test(text),
+  'say Needs you': (text) => /\bwaiting on you\b/i.test(text),
+  'no sales words': (text) => /\b(?:elevate|supercharg\w*|unleash\w*|streamlin\w*|empower\w*|seamless(?:ly)?|effortless(?:ly)?|cutting-edge|next-gen\w*|game-?chang\w*|revolutioni[sz]\w*|blazing(?:ly)?)\b/i.test(text),
+  // Emoji drawn as emoji, and ⚠, which stands in for WarningIcon. Arrows and check boxes (↗ ↩ ☑) are type.
+  'no emoji for an icon': (text) => /[\p{Emoji_Presentation}\u{FE0F}\u{26A0}]/u.test(text),
 };
 const ARIA_LABEL = 'capitalize aria-label';
 const ARIA_LABEL_NAMES = new Set(['aria-label', 'ariaLabel']);
@@ -161,6 +175,72 @@ function labelStarts(node) {
 
 const nameText = (name) => (ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : null);
 
+// These strings describe the wire format to the model, never UI copy.
+const MODEL_COPY = {
+  'state/contextBudget.ts': ['Referenced node is unavailable in this workspace.', '=== Referenced node:'],
+  'state/chatStore.tsx': ['The user referenced the following chat nodes. Short conversations are'],
+};
+// Internal diagnostics and binding origins are not labels or user-facing errors.
+const INTERNAL_COPY = {
+  'state/chatStore.tsx': ['workspace not found for node', 'unknown parent node', 'createMergedChat requires at least 2 source nodes'],
+  'state/nodeChanges.ts': ['[nodeChanges] a dispatch changed nodes its action did not name (touchedNodeIds):'],
+  'state/nodeBindingResolution.ts': ['node'],
+};
+// Serialized links, API paths and generated markup retain their protocol spelling.
+const CODE_COPY = {
+  'components/terminal/MessageBlock.tsx': ['" data-mention-kind="node" data-node-id="'],
+  'components/terminal/companion/CompanionPanel.tsx': ['.terminal-dashboard > [data-node-id]:not([aria-hidden])'],
+  'components/terminal/backgroundWork/WorkflowWorkCard.tsx': ['bw-node-'],
+  'components/terminal/workflows/WorkflowRunPane.tsx': ['workflow-node-'],
+  'lib/nodeMentionTokens.ts': ['@node:', '@node:(remote:'],
+  'state/assistant/assistantContext.ts': ['(michi://node/', 'michi://node/'],
+  'config/backendIdentity.ts': ['node:', 'node:remote:'],
+  'services/api/persistence.ts': ['/nodes/', '/nodes'],
+  'services/api/sessions.ts': ['/nodes/'],
+  'services/serverAttention.ts': [':node:'],
+  'services/attention/policy.ts': ['node:'],
+  'state/chatStore.tsx': ['/nodes/'],
+};
+
+/** Protocol discriminants, selectors, paths and metric keys keep their stored names. */
+function isTechnicalTerm(node, text, fileName) {
+  const name = fileName.split(sep).join('/');
+  if ([MODEL_COPY, INTERNAL_COPY, CODE_COPY].some((allowlist) => Object.entries(allowlist)
+    .some(([path, texts]) => name.endsWith(path) && texts.includes(text)))) return true;
+  let parent = node.parent;
+  if (ts.isTemplateSpan(parent)) parent = parent.parent;
+  if (ts.isTemplateExpression(parent)) parent = parent.parent;
+  if (ts.isAsExpression(parent)) parent = parent.parent;
+  if (ts.isJsxExpression(parent)) parent = parent.parent;
+  if (ts.isJsxAttribute(parent) && /^(?:id|className|data-.+)$/.test(parent.name.getText())) return true;
+  if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) return true;
+  if (name.endsWith('lib/mermaidDiagram.ts') && /^\.node\b/.test(text)) return true;
+  if (ts.isPropertyAssignment(parent) && (parent.name === node
+    || ['id', 'key', 'token', 'nodeId', 'kind', 'type', 'entity', 'source'].includes(nameText(parent.name)))) return true;
+  if (ts.isVariableDeclaration(parent) && parent.name.getText() === 'token' && text === 'node:') return true;
+  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)
+    && (['querySelector', 'querySelectorAll', 'closest', 'getAttribute'].includes(parent.expression.name.text)
+      || (/^data-/.test(text) && ['hasAttribute', 'setAttribute'].includes(parent.expression.name.text)))) return true;
+  if (ts.isBinaryExpression(parent) && [
+    ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+    ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ].includes(parent.operatorToken.kind)) return true;
+  if (ts.isCaseClause(parent)) return true;
+  if (!/^nodes?$/.test(text)) return false;
+  if (ts.isArrayLiteralExpression(parent)) {
+    // Stored metric keys, shell program names and API schema keys are never captions.
+    const holder = ts.isNewExpression(parent.parent) ? parent.parent.parent : parent.parent;
+    if (ts.isVariableDeclaration(holder)
+      && ['METRICS', 'SHELL_PROGRAMS'].includes(holder.name.getText())) return true;
+    return ['config/backendIdentity.ts', 'services/api/backup.ts'].some((path) => name.endsWith(path));
+  }
+  if (ts.isCallExpression(parent)) {
+    const callee = ts.isPropertyAccessExpression(parent.expression) ? parent.expression.name.text : parent.expression.getText();
+    return ['useState', 'countsFor', 'onMentionClick', 'noteMessageRequest', 'goneFromCompleteRead', 'push', 'noteHeld'].includes(callee);
+  }
+  return false;
+}
+
 /** The value given as an aria-label: a JSX attribute, an object property, or setAttribute('aria-label', …). */
 function ariaLabelValue(node) {
   if (ts.isJsxAttribute(node) && ARIA_LABEL_NAMES.has(node.name.getText())) {
@@ -188,7 +268,7 @@ function copyFindings(text, fileName) {
     const start = whole || ts.isTemplateHead(node);
     if (start || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       const shown = shownText(node.text);
-      for (const [rule, breaks] of Object.entries(RULES)) if (shown && breaks(shown, { start, whole })) add(rule, node, shown);
+      for (const [rule, breaks] of Object.entries(RULES)) if (shown && breaks(shown, { start, whole, node, fileName })) add(rule, node, shown);
     }
     for (const literal of labelStarts(ariaLabelValue(node))) {
       if (/^[a-z]/.test(literal.text)) add(ARIA_LABEL, literal, shownText(literal.text));
@@ -281,6 +361,44 @@ describe('the frontend’s button names and failure words', () => {
       'no Oops': ['2: Oops, try again'],
       'write Couldn’t': ['7: Failed to save', '7: Could not load'],
       'capitalize aria-label': ['8: delete row', '9: close', '10: close', '10: preview', '11: close', '11: open', '11: hide'],
+    });
+  });
+
+  it('rejects implementation terms in labels while preserving protocol names and Node.js', () => {
+    const probe = [
+      '<button>Merge selected nodes</button>;',
+      'const description = `node · ${count} messages`;',
+      "plural(count, 'node'); const title = 'Archived nodes';",
+      "<button title='By project'>By project</button>;",
+      'const waiting = `${count} waiting on you`; <h3>Nothing is waiting on you</h3>;',
+      "const item = { kind: 'node', id: `node-${id}` }; if (kind === 'node') {}",
+      '<div className="workflow-node" data-kind="node">Node.js setup</div>;',
+      "type Kind = 'node'; console.warn('unknown node'); // Archived nodes",
+      "const labels = ['nodes']; const label = 'nodes' as const;",
+      '<Widget caption="nodes" /><span>node-details</span>;',
+    ].join('\n');
+    expect(copyFindings(probe, 'probe.tsx')).toEqual({
+      'call it a chat': ['1: Merge selected nodes', '2: node ·', '3: node', '3: Archived nodes', '9: nodes', '9: nodes', '10: nodes', '10: node-details'],
+      'call it a workspace': ['4: By project', '4: By project'],
+      'say Needs you': ['5: waiting on you', '5: Nothing is waiting on you'],
+    });
+  });
+
+  it('finds sales words and emoji standing in for icons, not arrows, check boxes or the words in a comment', () => {
+    const probe = [
+      '<h2>Supercharge your reviews</h2>;',
+      "const tip = 'Sync settings seamlessly across machines';",
+      '<span>⚠ Deleted on disk</span>;',
+      "const title = `🚀 ${name} is ready`; const done = '✅ Done';",
+      "const warn = '⚠️ Offline';",
+      // Line 6 on: nothing here breaks a rule.
+      "const link = 'Code Browser ↗'; const box = '☑ '; const back = '↩';",
+      '<span><WarningIcon size="sm" aria-hidden />Deleted on disk</span>; // seamlessly, 🚀',
+      "const plain = 'Assign bugs, track progress and ship updates';",
+    ].join('\n');
+    expect(copyFindings(probe, 'probe.tsx')).toEqual({
+      'no sales words': ['1: Supercharge your reviews', '2: Sync settings seamlessly across machines'],
+      'no emoji for an icon': ['3: ⚠ Deleted on disk', '4: 🚀', '4: ✅ Done', '5: ⚠️ Offline'],
     });
   });
 });

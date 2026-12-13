@@ -86,7 +86,7 @@ export function ensurePageHelper(pageId: string, ownerUserId: string, now = Date
 /** Promote the current helper to an ordinary chat while preserving its tree and history. */
 export function promotePageHelper(pageId: string, ownerUserId: string, now = Date.now()): PageHelperDescriptor {
   return pagesTransaction(() => {
-    const page = pageRecord(pageId, ownerUserId, { write: true });
+    pageRecord(pageId, ownerUserId, { write: true });
     const descriptor = currentHelper(pageId);
     if (!descriptor) throw new PageWriteError(404, 'not_found', 'Page helper not found');
     getDb().prepare('UPDATE nodes SET page_id=NULL WHERE id=? AND page_id=?').run(descriptor.nodeId, pageId);

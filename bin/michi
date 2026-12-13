@@ -349,9 +349,9 @@ EOF
 
     git -C "$INSTALL_DIR" reset --hard "$REMOTE_BRANCH" --quiet
     if [ -f "$INSTALL_DIR/package-lock.json" ]; then
-      (cd "$INSTALL_DIR" && npm ci --no-fund --no-audit --loglevel=error)
+      (cd "$INSTALL_DIR" && node scripts/native-install.mjs npm ci --no-fund --no-audit --loglevel=error)
     else
-      (cd "$INSTALL_DIR" && npm install --no-fund --no-audit --loglevel=error)
+      (cd "$INSTALL_DIR" && node scripts/native-install.mjs npm install --no-fund --no-audit --loglevel=error)
     fi
     if [[ "$(uname -s)" == "Darwin" ]]; then
       find "$INSTALL_DIR/node_modules" -name '*.node' -print0 | \

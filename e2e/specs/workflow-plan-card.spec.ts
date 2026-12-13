@@ -178,13 +178,28 @@ for (const layout of LAYOUTS) {
 const CHANGED_SCRIPT = reviewScript().replace('limits: { tokens: 3000000, wallMin: 120 }', 'limits: { tokens: 2000000, wallMin: 120 }');
 
 /** The page 11 library: a personal and a repo recipe trusted, the built-in, a shadowed copy, one changed since trusted, one never trusted. */
+const ENDED = Date.now() - 3 * 3_600_000;
 const LIBRARY: WorkflowTemplateSummaryV1[] = [
-  template('compare-abc', 'personal', { description: 'GPT-6.1 sol, Gemini 3.1 Pro and Sonnet 5 answer, then this chat writes a synthesis', trusted: true, trust: { id: 'wt_abc', trustedAt: 1 } }),
-  template('compare', 'builtin', { description: 'Several models answer, review each other, then this chat writes a synthesis' }),
-  template('review-loop', 'repo', { description: 'Opus drafts, Codex and Kiro review until both approve', trusted: true, trust: { id: 'wt_loop', trustedAt: 1 } }),
+  template('compare-abc', 'personal', {
+    description: 'GPT-6.1 sol, Gemini 3.1 Pro and Sonnet 5 answer, then this chat writes a synthesis', trusted: true, trust: { id: 'wt_abc', trustedAt: 1 },
+    shape: { phases: [{ title: 'Answer', agents: ['sol', 'gemini', 'sonnet'] }, { title: 'Synthesize', agents: ['synth'] }], roles: { sol: { runtime: 'codex' }, gemini: { runtime: 'kiro' }, sonnet: { runtime: 'claude' }, synth: { runtime: 'claude' } }, uses: [], args: ['question'] },
+    lastRun: { runId: 'wr_abc', workspaceId: 'chats-default', nodeId: 'n-abc', status: 'completed', startedAt: ENDED - 240_000, endedAt: ENDED, phases: [{ title: 'Answer', status: 'completed', agents: 3 }, { title: 'Synthesize', status: 'completed', agents: 1 }] },
+  }),
+  template('compare', 'builtin', {
+    description: 'Several models answer, review each other, then this chat writes a synthesis', whenToUse: 'The user wants several models to answer one question',
+    shape: { phases: [{ title: 'Answer', agents: ['t1', 't2', 't3', 't4', 't5'] }, { title: 'Synthesize', agents: ['synth'] }], roles: { t1: {}, t2: {}, t3: {}, t4: {}, t5: {}, synth: {} }, uses: [], limits: { tokens: 4_000_000, wallMin: 120, agents: 20 }, args: ['question', 'brief', 'branches'] },
+  }),
+  template('review-loop', 'repo', {
+    description: 'Opus drafts, Codex and Kiro review until both approve', trusted: true, trust: { id: 'wt_loop', trustedAt: 1 },
+    shape: { phases: [{ title: 'Draft', agents: ['author'] }, { title: 'Review', agents: ['codexRev', 'kiroRev'] }, { title: 'Revise', agents: ['author'] }, { title: 'Decide', agents: [] }], roles: { author: { runtime: 'claude' }, codexRev: { runtime: 'codex' }, kiroRev: { runtime: 'kiro' } }, uses: ['loop', 'gate'], args: ['task'] },
+  }),
   template('review-loop', 'personal', { description: 'An older copy', shadowedBy: 'repo' }),
   template('migrate-callers', 'personal', { description: 'Find callers, change each in a worktree, verify', trust: { id: 'wt_migrate', trustedAt: 1 } }),
-  template('triage-then-fix', 'repo', { description: 'Find the cause, then fix it' }),
+  template('triage-then-fix', 'repo', {
+    description: 'Find the cause, then fix it',
+    shape: { phases: [{ title: 'Triage', agents: ['triager'] }, { title: 'Fix', agents: ['fixer'] }, { title: 'Review', agents: ['reviewer'] }, { title: 'Decide', agents: [] }], roles: { triager: { runtime: 'claude' }, fixer: { runtime: 'codex', writes: true }, reviewer: { runtime: 'kiro' } }, uses: ['gate'], args: ['task'] },
+    lastRun: { runId: 'wr_fix', workspaceId: 'chats-default', nodeId: 'n-fix', status: 'failed', startedAt: ENDED - 600_000, endedAt: ENDED, phases: [{ title: 'Triage', status: 'completed', agents: 1 }, { title: 'Fix', status: 'failed', agents: 1 }, { title: 'Review', status: 'skipped', agents: 0 }] },
+  }),
 ];
 
 const AGENT_STATUS = {
@@ -260,7 +275,11 @@ for (const layout of LAYOUTS) {
         ['migrate-callers', 'personal', 'changed', false],
         ['triage-then-fix', 'repo', 'untrusted', false],
       ]);
-      await expect(rows.nth(1)).toContainText('Shows a plan card: the agent picks the models');
+      // A built-in says nothing about trust; each card draws its steps from meta.
+      await expect(rows.nth(1).locator('.wf-card-top .wf-lib-tag')).toHaveText(['Built-in']);
+      await expect(rows.nth(1).locator('.wf-role-open')).toHaveCount(6);
+      await expect(rows.nth(2).locator('.wf-shape-title')).toHaveText(['Draft', 'Review', 'Revise', 'You']);
+      await expect(rows.nth(5)).toContainText('Failed');
       await expect(rows.nth(3)).toContainText('Hidden by the repo version');
       await expect(rows.nth(4)).toContainText('Changed since trusted');
       await expect(rows.nth(5)).toContainText('Not trusted');
@@ -278,8 +297,17 @@ for (const layout of LAYOUTS) {
       expect(writes).toEqual([{ method: 'POST', path: '/workflows/trust', body: { workspaceId: 'chats-default', source: 'personal', name: 'migrate-callers', sha256: LIBRARY[4].sha256 } }]);
       await expect(rows.nth(4)).toHaveAttribute('data-trust', 'trusted');
 
-      await rows.nth(0).getByRole('button', { name: 'Revoke' }).click();
-      await expect(rows.nth(0)).toHaveAttribute('data-trust', 'untrusted');
+      await rows.nth(5).getByRole('button', { name: 'triage-then-fix' }).click();
+      const steps = settingsMain(page).getByTestId('workflow-steps');
+      await expect(steps.locator('.wf-step')).toHaveCount(4);
+      expect(await steps.locator('.wf-step').evaluateAll((items) => items.map((item) => item.getAttribute('data-status')))).toEqual(['completed', 'failed', 'skipped', null]);
+      await page.screenshot({ path: info.outputPath(`${layout}-library-detail.png`), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      await expect(list).toBeVisible();
+
+      await rows.nth(0).getByRole('button', { name: 'compare-abc' }).click();
+      await settingsMain(page).getByRole('button', { name: 'Revoke' }).click();
+      await expect(settingsMain(page).getByText('Personal workflow · Not trusted')).toBeVisible();
       expect(writes.at(-1)).toEqual({ method: 'DELETE', path: '/workflows/trust/wt_abc', body: null });
       await page.screenshot({ path: info.outputPath(`${layout}-library-revoked.png`), animations: 'disabled' });
     });

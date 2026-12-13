@@ -4,7 +4,7 @@ import { PopoverSurface } from './Popover';
 import { useBackLayer } from '../../lib/backStack';
 import { isImeComposing } from '../../lib/ime';
 import { useMenuEscape } from './useMenuEscape';
-import { placeBelowAnchor } from './useAnchoredPosition';
+import { placeBelowAnchor, useDismissWhenAnchorMoves } from './useAnchoredPosition';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { PhoneContextMenu } from './PhoneContextMenu';
 import type { MenuSection } from '../ContextMenu';
@@ -101,15 +101,12 @@ function DesktopActionMenu({ anchor, onClose, label, items, width = 208 }: Actio
     };
     document.addEventListener('pointerdown', outside);
     window.addEventListener('keydown', keydown);
-    window.addEventListener('resize', dismiss);
-    window.addEventListener('scroll', dismiss, true);
     return () => {
       document.removeEventListener('pointerdown', outside);
       window.removeEventListener('keydown', keydown);
-      window.removeEventListener('resize', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
     };
   }, [present, anchor]);
+  useDismissWhenAnchorMoves(present, anchor, onClose);
   return (
     <PopoverSurface ref={surface} menuKind="context" role="menu" aria-label={label}
       width={width} left={position.left} top={position.top}>

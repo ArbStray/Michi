@@ -23,12 +23,13 @@ export function taskClassLabel(taskClass: string): string {
 }
 
 /**
- * A model id as words, for when no catalog names it: the provider prefix goes,
- * the dashes become spaces, except GPT keeps its version.
- * openai.gpt-6.2-astra → GPT-6.2 Astra.
+ * A model id as words, for when no catalog names it: the region and provider
+ * prefixes go (letters-only segments, so a version's dot stays), the dashes
+ * become spaces, except GPT keeps its version.
+ * global.openai.gpt-6.2-astra → GPT-6.2 Astra.
  */
 export function modelIdLabel(modelId: string): string {
-  const words = modelId.replace(/^[a-z0-9-]+\./i, '').split(/[-_\s]+/).filter(Boolean);
+  const words = modelId.replace(/^(?:[a-z]+\.)+/i, '').split(/[-_\s]+/).filter(Boolean);
   if (words.length === 0) return modelId;
   return words.map((word) => (/^(gpt|llm|ai)$/i.test(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1))).join(' ')
     .replace(/^GPT (?=\d)/, 'GPT-');

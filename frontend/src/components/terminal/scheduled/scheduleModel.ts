@@ -174,7 +174,7 @@ export function formatDateTime(ms: number, now: number = Date.now()): string {
   });
 }
 
-/** "in 5 min", "in 3 h", "2 days ago", "just now". */
+/** "in 5m", "in 3h", "2 days ago", "just now": minutes and hours written as Today and Pages write them. */
 export function relativeTime(ms: number, now: number = Date.now()): string {
   const delta = ms - now;
   const abs = Math.abs(delta);
@@ -182,8 +182,8 @@ export function relativeTime(ms: number, now: number = Date.now()): string {
   if (abs < 45_000) return future ? 'in a moment' : 'just now';
   const minutes = Math.round(abs / 60_000);
   let text: string;
-  if (minutes < 60) text = `${minutes} min`;
-  else if (minutes < 60 * 36) text = `${Math.round(minutes / 60)} h`;
+  if (minutes < 60) text = `${minutes}m`;
+  else if (minutes < 60 * 36) text = `${Math.round(minutes / 60)}h`;
   else text = plural(Math.round(minutes / 1440), 'day');
   return future ? `in ${text}` : `${text} ago`;
 }

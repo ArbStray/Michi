@@ -102,6 +102,13 @@ export interface CompanionPollContext {
   /** This source's stored observations by objectKey (to fetch details only for rows that changed). */
   previous: ReadonlyMap<string, CompanionSnapshotRecord>;
   signal?: AbortSignal;
+  /**
+   * A source that reads its items one by one (the CR source's details, a
+   * few at once) says how many, how far it is, and the item keys it reads
+   * now; a Check now shows them on Today's rows (checkProgress.ts).
+   * Optional, cheap, never throws.
+   */
+  progress?(step: { total?: number; done?: number; reading?: readonly string[] }): void;
 }
 
 /** One deterministic collector (sources/*.ts). */

@@ -1,3 +1,5 @@
+import { LoadingNote } from './ui/Loading';
+import { useOverlayRead } from './ui/useOverlayRead';
 import MarkdownContent from './MarkdownContent';
 import { TERM_PROSE_CLASS } from './markdownProse';
 import { DrawerShell } from './ui/DrawerShell';
@@ -22,6 +24,7 @@ const PANEL_PROSE = `${TERM_PROSE_CLASS} [&_code]:px-1 [&_code]:rounded-(--ui-ra
 export default function ExportPanel({ open, state, onClose, onSave }: ExportPanelProps) {
   const headerTitle = state.kind === 'idle' ? 'Export' : `Export · ${state.exportTitle}`;
 
+  const read = useOverlayRead(open && state.kind === 'loading', open ? headerTitle : null);
   return (
     <DrawerShell open={open} onClose={onClose} title={headerTitle}>
       {/* body */}
@@ -73,11 +76,11 @@ export default function ExportPanel({ open, state, onClose, onSave }: ExportPane
         )}
 
         {state.kind === 'loading' && (
-          <div role="status" className="p-5 text-fg-subtle">Loading conversation history…</div>
+          <LoadingNote className="p-5" label={read.showLabel ? 'Loading conversation history…' : ''} />
         )}
 
         {state.kind === 'done' && (
-          <div style={{ padding: 18 }}>
+          <div className={read.arrived ? 'overlay-read-arrived' : undefined} style={{ padding: 18 }}>
             <MarkdownContent text={state.markdown} className={PANEL_PROSE} />
           </div>
         )}

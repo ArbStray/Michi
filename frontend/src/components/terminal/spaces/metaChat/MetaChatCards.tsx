@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
-import type { LayoutRuleSectionLimit, PageChangeDto, PageLayoutRule } from 'michi-shared';
+import { PAGE_CHANGE_UNDO_MS, pageChangeUndoUntil, type LayoutRuleSectionLimit, type PageChangeDto, type PageLayoutRule } from 'michi-shared';
 import type { ToolCallState } from '../../../../state/chatTypes';
 import { Button } from '../../../ui/controls';
 import { AssistantLinkChip } from '../../assistant/AssistantLinks';
@@ -76,8 +76,8 @@ async function readState(receipt: TurnPageReceipt, options: { backendConnectionI
   // A receipt recovered from cut-off output lists no changes, and a database's changes are not in a page's history: the batch says whether the write is still applied.
   // Mixed (a conflict left some changes applied) counts as applied, so Undo stays.
   if (receipt.batchId && receipt.appliedCount > 0 && (receipt.partial || receipt.resourceKind !== 'page')) {
-    const { applied, reverted } = await fetchPageBatchState(receipt.batchId, options);
-    return applied + reverted === 0 ? null : { kind: 'applied', undone: applied === 0 };
+    const { applied, reverted, undoUntil } = await fetchPageBatchState(receipt.batchId, options);
+    return applied + reverted === 0 ? null : { kind: 'applied', undone: applied === 0, undoUntil };
   }
   if (receipt.resourceKind !== 'page' || receipt.changes.length === 0) return null;
   const minSeq = Math.min(...receipt.changes.map((c) => c.seq));
@@ -91,7 +91,7 @@ async function readState(receipt: TurnPageReceipt, options: { backendConnectionI
     return { kind: 'suggestion', resolved: pending ? null : accepted ? 'accepted' : 'dismissed' };
   }
   const applied = mine.filter((c) => receipt.changes.some((r) => r.id === c.id && !r.proposed));
-  return { kind: 'applied', undone: applied.length > 0 && applied.every((c) => c.applicationState === 'reverted') };
+  return { kind: 'applied', undoUntil: applied.length ? Math.min(...applied.map(pageChangeUndoUntil)) : undefined, undone: applied.length > 0 && applied.every((c) => c.applicationState === 'reverted') };
 }
 
 function PageWriteCard({ toolId, tool, receipt, filled = NO_RECEIPTS, boardPageId = null, context }: {
@@ -127,7 +127,8 @@ function PageWriteCard({ toolId, tool, receipt, filled = NO_RECEIPTS, boardPageI
     if (busy) return;
     setBusy(true);
     try {
-      setPageCardState(toolId, await action());
+      const next = await action();
+      setPageCardState(toolId, state.kind === 'applied' && next.kind === 'applied' ? { ...next, undoUntil: state.undoUntil } : next);
       refresh();
     } catch (error) {
       toast.error(error instanceof Error && error.message ? `${failure}: ${error.message}` : failure);
@@ -183,6 +184,8 @@ function PageWriteCard({ toolId, tool, receipt, filled = NO_RECEIPTS, boardPageI
   const summary = state.kind === 'created' ? createdSummary(receipt, filled) : receiptSummary(receipt, tool);
   const off = (state.kind === 'applied' && state.undone) || (state.kind === 'created' && state.removed);
   // A receipt recovered from cut-off output knows its batch but not its changes: both Undo and Restore go through the batch.
+  const writtenAt = tool.endedAt ?? tool.startedAt;
+  const undoUntil = state.kind === 'applied' ? state.undoUntil ?? (writtenAt === undefined ? undefined : writtenAt + PAGE_CHANGE_UNDO_MS) : undefined;
   const cutOff = receipt.partial === true && state.kind === 'applied';
   const resolved = state.kind === 'suggestion' && state.resolved ? (state.resolved === 'accepted' ? ' · accepted' : ' · ignored') : '';
   // A write to the task database says what it did to the tasks; one that put a task board on a page says so.
@@ -204,7 +207,7 @@ function PageWriteCard({ toolId, tool, receipt, filled = NO_RECEIPTS, boardPageI
         {off && cutOff && ' · undone'}
       </span>
       {pageId && <Button variant="ghost" size="sm" className="meta-chat-card__btn meta-chat-card__primary" aria-label="View" title="View" onClick={view}><ChevronRightIcon aria-hidden="true" /></Button>}
-      {state.kind !== 'suggestion' && !(cutOff && !receipt.batchId) && (off
+      {state.kind !== 'suggestion' && (undoUntil === undefined || Date.now() < undoUntil) && !(cutOff && !receipt.batchId) && (off
         ? <Button variant="ghost" size="sm" className="meta-chat-card__btn meta-chat-card__side" disabled={busy} onClick={() => { void restore(); }}>Restore</Button>
         : <Button variant="ghost" size="sm" className="meta-chat-card__btn meta-chat-card__side" disabled={busy} onClick={() => { void undo(); }}>Undo</Button>)}
     </div>

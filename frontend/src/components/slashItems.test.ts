@@ -34,6 +34,15 @@ describe('buildSlashItems', () => {
     expect(buildSlashItems(entries, 'core:p').map((item) => item.name)).toEqual(['core:packagebuild']);
     expect(buildSlashItems(undefined, 'br').map((item) => item.name)).toEqual(['branch']);
   });
+
+  it('lists an alias only while the typed name starts it', () => {
+    const entries = buildSlashEntries({});
+    expect(buildSlashItems(entries, '').map((item) => item.name)).toEqual(['agent', 'branch', 'fanout', 'compact']);
+    expect(buildSlashItems(entries, 'b').map((item) => item.name)).toEqual(['branch', 'btw']);
+    expect(buildSlashItems(entries, 'fan-').map((item) => item.name)).toEqual(['fan-out']);
+    // "an" is inside fan-out, not its start.
+    expect(buildSlashItems(entries, 'an').map((item) => item.name)).toEqual(['branch', 'fanout']);
+  });
 });
 
 describe('buildSlashItems without a compact command', () => {

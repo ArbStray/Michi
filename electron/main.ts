@@ -4,11 +4,12 @@ import type {
   DesktopBootstrapParam, DesktopInvokeArgs, DesktopInvokeResult, DesktopResidency, DesktopResidencyPatch, MichiBackendHealth,
   ScheduledRunTarget, TerminalSurfaceSnapshot, UI_TOKEN_IPC_MESSAGE,
 } from 'michi-shared';
-import { app, BrowserWindow, Menu, Tray, WebContentsView, ipcMain, dialog, shell, nativeImage, nativeTheme, powerSaveBlocker, powerMonitor, Notification as ElectronNotification } from 'electron';
+import { app, BrowserWindow, Menu, Tray, WebContentsView, ipcMain, clipboard, ClipboardItem, dialog, shell, systemPreferences, nativeImage, nativeTheme, powerSaveBlocker, powerMonitor, Notification as ElectronNotification } from 'electron';
 import type { NativeImage } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import * as pty from 'node-pty';
 import * as path from 'path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as http from 'http';
@@ -23,7 +24,7 @@ import {
   withStartupTraceQuery,
 } from './startupTrace';
 import { checkForUpdate, getUpdateState, downloadUpdate, installUpdate, initAutoUpdate, stopAutoUpdate } from './autoUpdate';
-import { forwardedShellChord, isClosePaneShortcut } from './paneShortcuts';
+import { forwardedShellChord, frameShellChord, isClosePaneShortcut } from './paneShortcuts';
 import { textContextMenuTemplate } from './textContextMenu';
 import { listWorkspaceDirectory, resolveAllowedDirectory } from './workspaceFiles';
 import { applyBrowserTheme, normalizeBrowserTheme, type BrowserTheme } from './browserTheme';
@@ -1815,6 +1816,54 @@ function buildAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+const devRendererUrl = process.env.MICHI_RENDERER_URL || 'http://127.0.0.1:3001';
+
+function isMicrophoneOrigin(url: string): boolean {
+  try {
+    const origin = new URL(url).origin;
+    return origin !== 'null' && (isDev ? origin === new URL(devRendererUrl).origin
+      : !!resolvedBackendPort && origin === `http://127.0.0.1:${resolvedBackendPort}`);
+  } catch { return false; }
+}
+
+let microphonePrompt: Promise<boolean> | undefined;
+function requestMicrophoneAccess(): Promise<boolean> {
+  if (process.platform !== 'darwin') return Promise.resolve(true);
+  const status = systemPreferences.getMediaAccessStatus('microphone');
+  if (status !== 'not-determined') return Promise.resolve(status === 'granted');
+  microphonePrompt ??= systemPreferences.askForMediaAccess('microphone').catch(() => false)
+    .finally(() => { microphonePrompt = undefined; });
+  return microphonePrompt;
+}
+
+function configureMicrophone(win: BrowserWindow): void {
+  const contents = win.webContents;
+  const ownsRequest = (sender: Electron.WebContents | null, url: string) => {
+    if (!sender || sender.isDestroyed() || !isMicrophoneOrigin(url)) return false;
+    const owner = BrowserWindow.fromWebContents(sender);
+    return !!owner && windows.has(owner) && owner.webContents === sender && isMicrophoneOrigin(sender.getURL());
+  };
+  contents.session?.setPermissionCheckHandler((sender, permission, origin, details) =>
+    permission === 'media' && details.isMainFrame && details.mediaType === 'audio' && ownsRequest(sender, origin)
+    && (process.platform !== 'darwin' || systemPreferences.getMediaAccessStatus('microphone') === 'granted'));
+  contents.session?.setPermissionRequestHandler((sender, permission, callback, details) => {
+    if (permission !== 'media' || !details.isMainFrame || !ownsRequest(sender, details.requestingUrl)
+      || !('mediaTypes' in details) || details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== 'audio') {
+      callback(false);
+      return;
+    }
+    void requestMicrophoneAccess().then(granted => callback(granted && ownsRequest(sender, details.requestingUrl)));
+  });
+  const fromRenderer = (event: Electron.IpcMainInvokeEvent) => event.senderFrame === contents.mainFrame
+    && ownsRequest(event.sender, event.senderFrame?.url ?? '');
+  contents.ipc?.handle('dictation:requestMicrophoneAccess', event => fromRenderer(event) && requestMicrophoneAccess());
+  contents.ipc?.handle('dictation:openMicrophoneSettings', async event => {
+    if (process.platform === 'darwin' && fromRenderer(event)) {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+    }
+  });
+}
+
 async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: CompanionTarget, options?: { hidden?: boolean }): Promise<void> {
   // Every window a background launch opens is the user's doing (a banner, the Dock, `michi`).
   engageBackgroundLaunch();
@@ -1869,6 +1918,17 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
     },
   });
   windows.add(win);
+  configureMicrophone(win);
+  // Keys pressed in an iframe (a preview, a component) never reach the shell's
+  // document: the chords that work from any focus are passed on from there.
+  win.webContents.on('before-input-event', (inputEvent, input) => {
+    const frame = win.webContents.focusedFrame;
+    if (!frame || frame === win.webContents.mainFrame) return;
+    const chord = frameShellChord(input);
+    if (!chord) return;
+    inputEvent.preventDefault();
+    sendDesktopEvent(win.webContents, 'shell:shortcut', chord);
+  });
   windowSlots.set(win, slot);
   const ownerWebContentsId = win.webContents.id;
   // Before the first await: a window closed while it waits for the backend
@@ -2034,7 +2094,7 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
     // Each worktree may have its own Vite process. The launcher selects an
     // available port and passes the exact renderer URL so we never attach to
     // a stale dev server from another checkout.
-    const url = withWindowId(process.env.MICHI_RENDERER_URL || 'http://127.0.0.1:3001');
+    const url = withWindowId(rendererEntryUrl().href);
     startupMark('renderer_load_start', { url, slot });
     await win.loadURL(withStartupTraceQuery(url));
     startupMark('renderer_load_done', { slot });
@@ -2061,12 +2121,12 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
     }
     if (win.isDestroyed()) return;
     if (resolvedBackendPort) {
-      const url = withWindowId(`http://127.0.0.1:${resolvedBackendPort}`);
+      const url = withWindowId(rendererEntryUrl().href);
       startupMark('renderer_load_start', { url, slot });
       await win.loadURL(withStartupTraceQuery(url));
       startupMark('renderer_load_done', { slot });
     } else {
-      const indexPath = path.join(app.getAppPath(), 'frontend', 'build', 'index.html');
+      const indexPath = fileURLToPath(rendererEntryUrl());
       startupMark('renderer_load_start', { file: indexPath, slot });
       await win.loadFile(indexPath, {
         query: { ...(startupTraceFileQuery() ?? {}), ...bootstrapQuery },
@@ -2075,6 +2135,34 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
     }
   }
 }
+
+/** The document the main window loads, before window-specific query parameters. */
+function rendererEntryUrl(): URL {
+  if (isDev) return new URL(devRendererUrl);
+  if (resolvedBackendPort) return new URL(`http://127.0.0.1:${resolvedBackendPort}`);
+  return pathToFileURL(path.join(app.getAppPath(), 'frontend', 'build', 'index.html'));
+}
+
+function isClipboardWriter(event: Electron.IpcMainInvokeEvent): boolean {
+  const owner = BrowserWindow.fromWebContents(event.sender);
+  const frame = event.senderFrame;
+  if (!owner || !windows.has(owner) || !frame || frame !== event.sender.mainFrame) return false;
+  const documentUrl = new URL(frame.url);
+  const entry = rendererEntryUrl();
+  return documentUrl.protocol === entry.protocol && documentUrl.host === entry.host && documentUrl.pathname === entry.pathname;
+}
+
+handleDesktopInvoke('app:writeClipboardImage', async (event, png) => {
+  if (!isClipboardWriter(event) || !(png instanceof ArrayBuffer) || !png.byteLength) return false;
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+  return true;
+});
+
+handleDesktopInvoke('app:writeClipboardText', async (event, text) => {
+  if (typeof text !== 'string' || !isClipboardWriter(event)) return false;
+  await clipboard.writeText(text);
+  return true;
+});
 
 function pickerDefaultPath(): string {
   if (LAUNCH_CWD && LAUNCH_CWD !== '/' && LAUNCH_CWD !== path.sep) return LAUNCH_CWD;

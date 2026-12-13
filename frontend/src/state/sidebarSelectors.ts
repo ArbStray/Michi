@@ -4,6 +4,7 @@ import { buildBranchChildrenOf, isBranchEdge, type TreeNode } from './tree';
 import { cachedBranchChildrenOf, cachedBranchTargetsOf } from './branchChildrenCache';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isListedThread, isVisibleConversationNode } from './conversationVisibility';
+import { EVERY_JOB_ROW, newestJobRuns, recentKindOf, type JobRowShown } from './conversationOrigin';
 import { hasUnseenCompletion } from './completionFacts';
 import { nodeAwaiting } from './spaceConversations/liveStatus';
 import { interruptionCauseOfKind } from './turnInterruption';
@@ -391,26 +392,48 @@ export function isNodeUnread(
 }
 
 /**
- * Unread nodes the sidebar can show: the threads the Activity view lists (a
- * live workspace that is not the assistant's, an unarchived thread whose root
- * is a live conversation) and the live branches below their roots. The store
+ * What Recent lists unread, its tab's count: the unread nodes of the person's
+ * threads (recentKindOf 'yours', claimed ones included: a live workspace that
+ * is not the assistant's, an unarchived thread whose root is a live
+ * conversation, and the live branches below their roots), plus one for each
+ * job row of its Scheduled section whose newest run is unread. The store
  * also holds nodes no list shows (archived threads, trash, a branch no edge
- * reaches); counting one would put a number on the badge with nothing to open.
+ * reaches, a job's older runs, Michi's own unclaimed work); counting one
+ * would put a number on the badge with nothing to open. A claimed newest run,
+ * listed in both places, counts once. `jobRowShown`: the jobs that have a row
+ * (jobRowsShownBy; every job while their lists are unknown).
  */
 export function selectUnreadTotal(
   projects: readonly Project[],
   nodes: Record<string, ChatNodeState>,
   focusedNodeId: string | null,
+  jobRowShown: JobRowShown = EVERY_JOB_ROW,
 ): number {
   let count = 0;
   for (const project of projects) {
     if (project.deletedAt || project.archivedAt || isSystemWorkspace(project)) continue;
     count += projectUnreadCount(project, nodes, focusedNodeId, buildBranchChildrenOf(project.edges));
   }
+  return count + jobRowsUnread(projects, nodes, focusedNodeId, null, jobRowShown);
+}
+
+/** The job rows selectUnreadTotal counts: each shown job whose newest run, not one of the person's threads, is unread. */
+function jobRowsUnread(
+  projects: readonly Project[],
+  nodes: Record<string, ChatNodeState>,
+  focusedNodeId: string | null,
+  candidates: ReadonlySet<string> | null,
+  jobRowShown: JobRowShown,
+): number {
+  let count = 0;
+  for (const { jobId, tree, project } of newestJobRuns(projects, nodes).values()) {
+    if (recentKindOf(nodes[tree.rootNodeId]) === 'yours' || !jobRowShown(jobId)) continue;
+    if (treeHasUnreadAmong(tree, project.edges, nodes, focusedNodeId, candidates, cachedBranchChildrenOf(project.edges))) count++;
+  }
   return count;
 }
 
-/** What selectUnreadTotal counts in one workspace it lists. */
+/** The person's threads' unread nodes selectUnreadTotal counts in one workspace it lists. */
 function projectUnreadCount(
   project: Pick<Project, 'trees'>,
   nodes: Record<string, ChatNodeState>,
@@ -420,7 +443,7 @@ function projectUnreadCount(
   let count = 0;
   const seen = new Set<string>();
   for (const tree of project.trees) {
-    if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
+    if (!isListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
     const stack = [tree.rootNodeId];
     while (stack.length > 0) {
       const id = stack.pop()!;
@@ -472,8 +495,9 @@ export function countUnread(
   nodes: Record<string, ChatNodeState>,
   focusedNodeId: string | null,
   candidates: ReadonlySet<string> | null,
+  jobRowShown: JobRowShown = EVERY_JOB_ROW,
 ): number {
-  if (!candidates) return selectUnreadTotal(projects, nodes, focusedNodeId);
+  if (!candidates) return selectUnreadTotal(projects, nodes, focusedNodeId, jobRowShown);
   if (candidates.size === 0) return 0;
   let count = 0;
   for (const project of projects) {
@@ -481,7 +505,7 @@ export function countUnread(
     if (!mayHaveUnread(project, candidates)) continue;
     count += projectUnreadCount(project, nodes, focusedNodeId, cachedBranchChildrenOf(project.edges));
   }
-  return count;
+  return count + jobRowsUnread(projects, nodes, focusedNodeId, candidates, jobRowShown);
 }
 
 /** {@link workspaceHasUnread}, false without a walk when `project` holds none of the `candidates` (null: walk). */

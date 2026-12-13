@@ -79,6 +79,28 @@ describe('where Today puts what Michi watches', () => {
     ]);
   });
 
+  it('says why a review is back with you as one tag: a reply, or a revision after the one you commented on (owner, 2026-12-09)', () => {
+    const tags = (facts: CompanionItemDto['facts']) => view([companionItem('r1', {
+      subtype: 'cr_review_requested', bucket: 'needs_you', severity: 'digest', title: 'Review requested: CR-1',
+      facts: { cr: 'CR-1', author: 'kim', title: 'Trim the planner', ...facts },
+    })]).waiting.rows[0].tags;
+    // Someone answered your comment: that is the reason, whatever the revisions say.
+    expect(tags({ revision: 2, reviewedRevision: 1, answered: true })).toEqual([
+      { tone: 'wait', icon: 'reply', text: 'Replied', title: 'Someone replied to your comment on rev 2' },
+    ]);
+    // A revision after the one you commented on takes the plain revision's place; the wait and the channel stay.
+    expect(tags({ revision: 3, reviewedRevision: 1, answered: false, lastTouchedAt: NOW - minutes(12 * 60), idleWorkdays: 2, channel: 'demo-dev' })).toEqual([
+      { tone: 'wait', text: 'rev 1→3', title: 'You commented on rev 1 · now rev 3' },
+      { tone: 'wait', text: '2 days' },
+      { tone: 'plain', text: '#demo-dev' },
+    ]);
+    // You never commented, or commented on this revision: no revision to compare, so none is shown.
+    expect(tags({ revision: 2, reviewedRevision: null, answered: false, idleWorkdays: 3 })).toEqual([{ tone: 'wait', text: '3 days' }]);
+    expect(tags({ revision: 2, reviewedRevision: 2, answered: false })).toEqual([]);
+    // A backend that does not send the fact keeps the plain revision.
+    expect(tags({ revision: 2, answered: false })).toEqual([{ tone: 'plain', text: 'rev 2' }]);
+  });
+
   it('says what a conversation waits for as a tag, and keeps only its subject in the words', () => {
     const waiting = (id: string, wait: string, summary: string) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest', title: id, summary, facts: { wait } });
     const rows = (item: CompanionItemDto) => view([item]).waiting.rows.map((row) => [row.summary, row.tags]);
@@ -129,7 +151,7 @@ describe('where Today puts what Michi watches', () => {
       conversation('Weekly report', 'question', NOW - minutes(130)),
       companionItem('rem', { source: 'system', subtype: 'reminder_due', bucket: 'needs_you', severity: 'now', title: 'Call Casey', changedAt: NOW - minutes(1), target: { kind: 'companion', tab: 'today' } }),
     ]);
-    expect(waiting.rows.map((row) => row.title)).toEqual(['Call Casey', 'CR-9 is waiting for your review', '2 conversations are waiting on you']);
+    expect(waiting.rows.map((row) => row.title)).toEqual(['Call Casey', 'CR-9 is waiting for your review', '2 conversations need you']);
     const conversations = waiting.rows[2];
     expect(conversations.meta).toBe('2h ago');
     expect(conversations.members?.map((member) => member.title)).toEqual(['Weekly report', 'Push dev']);
@@ -149,6 +171,15 @@ describe('where Today puts what Michi watches', () => {
     ]);
     expect(mine.folds[0].entries[0]).toMatchObject({ title: 'CR-5', summary: 'Trim the planner', action: { label: 'Merge it' } });
     expect(mine.folds[1].entries[0]).toMatchObject({ action: { label: 'Back to it' } });
+  });
+
+  it('tags CRs found by a script and groups asks with requested reviews', () => {
+    const watched = companionItem('tickets', { subtype: 'cr_watched', facts: { sourceName: 'Ticket reviews', cr: 'CR-1' } });
+    const tag = { tone: 'plain', text: 'Ticket reviews' };
+    expect(view([watched]).aside.entries[0].tags).toEqual([tag]);
+    const asked = { ...watched, facts: { ...watched.facts, relation: 'asks' } };
+    expect(companionTodayPlace(asked, NOW)).toEqual(companionTodayPlace({ ...asked, subtype: 'cr_review_requested' }, NOW));
+    expect(view([asked]).waiting.rows[0]).toMatchObject({ kind: 'cr-review', tags: [tag], action: { label: 'Review it' } });
   });
 
   it('groups mail by sender, leaves one-offs together, and keeps every row actionable', () => {
@@ -180,7 +211,29 @@ describe('where Today puts what Michi watches', () => {
     const one = view([watched('w1', 'CR-5')]);
     expect([one.waiting.count, one.aside.count]).toEqual([0, 1]);
     expect(one.aside.entries.map((entry) => [entry.title, entry.summary, entry.action?.label])).toEqual([['CR-5 · caseylee', 'Add the validator', 'Open the CR']]);
-    expect(view([watched('w1', 'CR-5'), watched('w2', 'CR-6')]).aside.entries[0].title).toBe('2 CRs by people you watch');
+    expect(view([watched('w1', 'CR-5'), watched('w2', 'CR-6')]).aside.entries[0].title).toBe('2 CRs you watch');
+  });
+
+  it('a CR a watched Slack channel linked says the channel as a tag, in what the user watches and in what waits on their review', () => {
+    const posted = companionItem('w1', {
+      subtype: 'cr_watched', bucket: 'update', severity: 'digest', title: 'CR-5 by author-b', summary: 'Revision 1 · Buffer Limits adapter',
+      facts: { cr: 'CR-5', author: 'author-b', title: 'Buffer Limits adapter', channel: 'demo-dev', channelOnly: true }, changedAt: NOW - minutes(10),
+    });
+    const person = companionItem('w2', {
+      subtype: 'cr_watched', bucket: 'update', severity: 'digest', title: 'CR-6 by caseylee', summary: 'Revision 1 · Add the validator',
+      facts: { cr: 'CR-6', author: 'caseylee', title: 'Add the validator' }, changedAt: NOW - minutes(20),
+    });
+    const group = view([posted, person]).aside.entries[0];
+    expect(group.title).toBe('2 CRs you watch');
+    expect(group.members?.map((member) => [member.title, member.tags])).toEqual([
+      ['CR-6 · caseylee', []],
+      ['CR-5 · author-b', [{ tone: 'plain', text: '#demo-dev' }]],
+    ]);
+    const asked = companionItem('r1', {
+      subtype: 'cr_review_requested', bucket: 'needs_you', severity: 'digest', title: 'Review requested: CR-7', summary: 'author-a · Bump the SDK',
+      facts: { cr: 'CR-7', author: 'author-a', revision: 2, title: 'Bump the SDK', channel: 'demo-dev' }, changedAt: NOW - minutes(30),
+    });
+    expect(view([asked]).waiting.rows[0].tags).toEqual([{ tone: 'plain', text: 'rev 2' }, { tone: 'plain', text: '#demo-dev' }]);
   });
 
   const mail = (overrides: Partial<CompanionItemDto> = {}) => companionItem('m', {
@@ -263,9 +316,9 @@ describe('where Today puts what Michi watches', () => {
   });
 
   it('counts the header from the rows themselves, so the two cannot disagree', () => {
-    expect(companionTodayHeadline(0)).toBe('Nothing is waiting on you');
-    expect(companionTodayHeadline(1)).toBe('1 waiting on you');
-    expect(companionTodayHeadline(4)).toBe('4 waiting on you');
+    expect(companionTodayHeadline(0)).toBe('Nothing needs you');
+    expect(companionTodayHeadline(1)).toBe('1 need you');
+    expect(companionTodayHeadline(4)).toBe('4 need you');
   });
 
   it('puts a deadline a mail states in front as a tag, and Michi’s judgement behind Why', () => {

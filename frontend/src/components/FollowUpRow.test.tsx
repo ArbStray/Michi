@@ -20,12 +20,25 @@ describe('FollowUpRow', () => {
 
   it('reads Branched once branched, and can still branch again', () => {
     const onBranch = vi.fn();
-    render(<FollowUpRow index={0} question="hello" branched onContinue={vi.fn()} onBranch={onBranch} />);
+    const props = { index: 0, question: 'hello', onContinue: vi.fn(), onBranch };
+    const { rerender } = render(<FollowUpRow {...props} />);
+    rerender(<FollowUpRow {...props} branched />);
     const button = screen.getByRole('button', { name: /Branch follow-up/i });
+    // Branched without a tap on this row (another window, a reload): the glyph lands settled, no swap.
+    expect(button.querySelectorAll('svg')).toHaveLength(1);
     expect(button.textContent).toBe('Branched');
     expect(button.closest('.t-followup-row')?.getAttribute('data-branched')).toBe('true');
     fireEvent.click(button);
     expect(onBranch).toHaveBeenCalledWith('hello');
+  });
+
+  it.each([0, 1])('cross-fades the branch glyph only for a tap (click detail %i)', detail => {
+    const props = { index: 0, question: 'Next?', onBranch: vi.fn(), onContinue: vi.fn() };
+    const { rerender } = render(<FollowUpRow {...props} />);
+    const button = screen.getByRole('button', { name: /Branch follow-up/i });
+    fireEvent.click(button, { detail });
+    rerender(<FollowUpRow {...props} branched />);
+    expect(button.querySelectorAll('svg')).toHaveLength(detail ? 2 : 1);
   });
 
   it('does not trigger actions while disabled', () => {

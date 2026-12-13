@@ -1,10 +1,9 @@
 import { probeBackendHealth } from '../services/api/backendReachability';
 import { clearRemoteRecoveryIssue, markRemoteRecoveryRetrying, reportRemoteRecoveryFailure, REMOTE_WORKSPACE_RETRY_EVENT } from './remoteRecovery';
-import { useCallback, useEffect, useMemo, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import {
   fetchAllWorkspacesMeta,
   fetchPersistenceCapabilities,
-  fetchWorkspace,
   fetchWorkspaces,
   applyWorkspaceCommands,
   listBackendConnections,
@@ -17,16 +16,10 @@ import {
   applyTreeMessages,
   buildMessagesByNode,
   isNodeFieldDeferred,
-  mapContextRow,
-  mapEdgeRow,
-  mapMessageRow,
-  mapNodeRowScalars,
-  mapTreeRow,
   STATE_SCHEMA_VERSION,
   type HydratedState,
   type SavedState,
 } from './chatHydration';
-import { messageForPersistence } from './assistantBlocks';
 import { serializeBranchOverviewEntries } from 'michi-shared';
 import { noteServerAttentionCapabilities } from '../services/serverAttentionStore';
 import type { ChatNodeState, Project, ProjectEdge } from './chatTypes';
@@ -368,12 +361,10 @@ export function readLocalStorageState(userId?: string): HydratedState {
 export const readInitialHydrated = readLocalStorageState;
 
 // ── Shared row-mapping helpers ─────────────────────────────────────────────
-// Both the full serializer (serializeWorkspaceForSync) and the delta serializer
-// (serializeWorkspaceDelta) build their wire rows EXCLUSIVELY through these
-// helpers. Keeping the per-entity mapping in one place is what guarantees the
-// two paths CONVERGE: a delta of one change produces the exact same row shapes
-// (and message-id derivation) a full sync of the post-change snapshot would.
-// Do NOT inline divergent mapping logic in either serializer.
+// The workspace commands (buildExplicitWorkspaceCommands), the durable-node
+// prerequisite and the field-guard confirmation build their wire rows
+// EXCLUSIVELY through these helpers, so each entity's mapping stays in
+// one place. Do NOT inline divergent mapping logic where they are built.
 
 /** The workspace row's settings, or null when it has none. */
 function workspaceSettings(project: Project): Record<string, unknown> | null {
@@ -567,63 +558,8 @@ export function durableNodePrerequisite(
   };
 }
 
-/**
- * Build the FULL message row list for one node (skipping streaming assistant
- * messages, exactly like the full serializer). The per-node message reconcile
- * on the backend treats this list as authoritative for that node, so it MUST be
- * the node's complete current message set. Returns [] when the node is missing.
- */
-export function serializeMessageRowsForNode(
-  nodes: Record<string, ChatNodeState>,
-  nid: string,
-) {
-  const n = nodes[nid];
-  if (!n) return [];
-  return (n.messages || []).flatMap((m, i) => {
-    if (m.role === 'assistant' && m.streaming) return [];
-    const persisted = messageForPersistence(m);
-    // Mirror every assistant metadata field the backend projection writes
-    // (turnPersistence.recipes durableMessageMetadata): a write-back that
-    // omits one silently erases it from the row. A cleared plan (`[]`) counts.
-    // turnEnd rides along but never forces a write: a row written null keeps
-    // the backend's metadata whole (COALESCE), its usage included.
-    const metadata = m.role === 'assistant'
-      ? (Array.isArray(m.plan) || persisted.steeringReports?.length || persisted.subagents?.length
-          ? { plan: m.plan, steeringReports: persisted.steeringReports, subagents: persisted.subagents, ...(m.turnEnd ? { turnEnd: m.turnEnd } : {}) } : null)
-      : (m.steered || m.scheduledJobId || m.quotedText || m.attachments?.length || m.comments?.length
-          || m.companionTurn || m.companionRefs?.length || m.blockAnswer
-          ? {
-              ...(m.steered ? { steered: true } : {}),
-              ...(m.scheduledJobId ? { scheduledJobId: m.scheduledJobId } : {}),
-              quotedText: m.quotedText,
-              quoteSource: m.quoteSource,
-              attachments: m.attachments,
-              comments: m.comments,
-              // What the route decided about a message to the agent, and what it referred to (F1a):
-              // the stored row keeps them, so a write-back must not drop them.
-              ...(m.companionTurn ? { companionTurn: m.companionTurn } : {}),
-              ...(m.companionRefs?.length ? { companionRefs: m.companionRefs } : {}),
-              ...(m.blockAnswer ? { blockAnswer: m.blockAnswer } : {}),
-              // A write the fields above force keeps where Michi's conversation came from.
-              ...(m.startedFrom ? { startedFrom: m.startedFrom } : {}),
-            }
-          : null);
-    return [{
-      id: m.id || `${nid}-${i}`,
-      node_id: nid,
-      role: m.role,
-      content: persisted.content,
-      blocks: persisted.blocks,
-      tool_calls: persisted.toolCalls.length > 0 ? JSON.stringify(persisted.toolCalls) : null,
-      metadata: metadata ? JSON.stringify(metadata) : null,
-      seq: i,
-      created_at: m.createdAt ?? Date.now(),
-    }];
-  });
-}
-
-/** Build one `artifacts` row. `auto_inject` is retired (always 0); the artifact
- *  fields (type/url/origin/kind/pinned_at) round-trip via migration 0008. */
+/** Build one `artifacts` row. The artifact fields (type/url/origin/kind/pinned_at)
+ *  round-trip via migration 0008. */
 export function serializeContextRow(project: Project, c: NonNullable<Project['artifacts']>[number]) {
   return {
     id: c.id,
@@ -631,7 +567,6 @@ export function serializeContextRow(project: Project, c: NonNullable<Project['ar
     name: c.name,
     file_path: c.filePath ?? '',
     size: c.size ?? null,
-    auto_inject: 0,
     source: c.source || 'user',
     type: c.type ?? null,
     url: c.url ?? null,
@@ -717,22 +652,6 @@ export function pendingThatWrites(pending: WorkspaceDirtyDelta, commands: readon
     contextUpsertIds: keep(pending.contextUpsertIds, written.contextUpsertIds),
     contextDeleteIds: keep(pending.contextDeleteIds, written.contextDeleteIds),
     workspaceChanged: pending.workspaceChanged && written.workspaceChanged,
-  };
-}
-
-export function serializeWorkspaceForSync(
-  project: Project,
-  nodes: Record<string, ChatNodeState>,
-) {
-  return {
-    workspace: serializeWorkspaceRow(project),
-    trees: (project.trees || []).map((t) => serializeTreeRow(project, t)),
-    nodes: project.chatIds
-      .map((nid) => serializeNodeRow(project, nodes, nid))
-      .filter(Boolean),
-    edges: (project.edges || []).map((e) => serializeEdgeRow(project, e)),
-    messages: project.chatIds.flatMap((nid) => serializeMessageRowsForNode(nodes, nid)),
-    artifacts: (project.artifacts || []).map((c) => serializeContextRow(project, c)),
   };
 }
 
@@ -1455,6 +1374,13 @@ export function useWorkspacePersistence({
   treeMessageRequests,
   remoteSnapshotCache,
 }: UseWorkspacePersistenceArgs) {
+  const [hydrationError, setHydrationError] = useState<string | null>(null);
+  const retryHydrationRef = useRef<(() => void) | null>(null);
+  const retryHydration = useCallback(() => {
+    // An in-flight read cannot be restarted here; reload is the slow-load escape.
+    if (retryHydrationRef.current) retryHydrationRef.current();
+    else window.location.reload();
+  }, []);
   // Compute the localStorage key used only for one-time migration and cleanup.
   const storageKey = userId ? buildStateKey(userId) : LEGACY_STATE_KEY;
   const storageKeyRef = useRef(storageKey);
@@ -2748,6 +2674,7 @@ export function useWorkspacePersistence({
     };
     const finishHydration = (hydrateSource: string) => {
       startupMarkOnce('state_hydrate_done', { hydrateSource });
+      setHydrationError(null);
       setHydrated(true);
     };
     startupMarkOnce('state_hydrate_start');
@@ -3018,12 +2945,18 @@ export function useWorkspacePersistence({
           const localWorkspaces = await fetchAllWorkspacesMeta(LOCAL_BACKEND_CONNECTION_ID);
           resolveLocalReachable();
           if (cancelled) return null;
+          setHydrationError(null);
           return { localWorkspaces, remotes: discoverRemotes() };
-        } catch {
+        } catch (error) {
           if (cancelled) return null;
+          setHydrationError(error instanceof Error ? error.message : String(error));
           // Connection-level failure: the backend is still starting. Wait and
           // retry — do NOT finalize as empty.
-          await new Promise<void>((resolve) => window.setTimeout(resolve, HYDRATION_RETRY_DELAY_MS));
+          await new Promise<void>((resolve) => {
+            const done = () => { retryHydrationRef.current = null; resolve(); };
+            const timer = window.setTimeout(done, HYDRATION_RETRY_DELAY_MS);
+            retryHydrationRef.current = () => { window.clearTimeout(timer); done(); };
+          });
         }
       }
     };
@@ -3463,6 +3396,7 @@ export function useWorkspacePersistence({
     })();
     return () => {
       cancelled = true;
+      retryHydrationRef.current?.();
       resolveLocalInstalled();
       if (bootRead && !bootRead.claimed) bootRead.controller.abort();
       // Nothing is left waiting on a copy this run showed.
@@ -3635,6 +3569,8 @@ export function useWorkspacePersistence({
   }, [syncPausedRef, workspacesBusy]);
 
   return {
+    hydrationError,
+    retryHydration,
     runWorkspaceMutation,
     noteRemoteTreePage,
     noteBackendInstalled,

@@ -305,12 +305,13 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.deepEqual(saved, ['notes']);
   });
 
-  test('a read-only Agent Run\'s slot is refused spawn_branches; its reads, artifacts and result run', async () => {
+  test('a read-only Agent Run\'s slot is refused spawn_branches; its reads, artifacts, external tools and result run', async () => {
     const saved: string[] = [];
     const submitted: unknown[] = [];
-    const readOnly = new McpSlotRegistry().create('attempt-1', '/tmp', null, {
+    const readOnly = new McpSlotRegistry().create('attempt-1', '/tmp', 'local-user', {
       owner: runOwner('run-1', 'attempt-1', true),
-      exposedToolNames: new Set(['spawn_branches', 'save_artifact', 'michi_docs', 'submit_agent_result']),
+      exposedToolNames: new Set(['spawn_branches', 'save_artifact', 'michi_docs', 'submit_agent_result', 'external_call_tool']),
+      runPermissionBroker: { requestPermission: async () => 'deny' },
       onSpawnBranches: async () => { spawned += 1; return []; },
       onSaveArtifact: (name: string) => { saved.push(name); return { name, filePath: `${name}.md`, size: 1 }; },
       onSubmitAgentResult: (payload: unknown) => { submitted.push(payload); },
@@ -319,6 +320,8 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.equal((await call(readOnly, 'michi_docs', {})).isError, false);
     assert.equal((await call(readOnly, 'save_artifact', { name: 'notes', body: 'x' })).isError, false, 'its ArtifactWrite policy decides');
     assert.equal((await call(readOnly, 'submit_agent_result', { version: 1 })).isError, false);
+    // Its handler asks the Run broker, which judges the named external tool; the dispatch does not refuse it.
+    await assert.rejects(call(readOnly, 'external_call_tool', { server: 'no-such-server', tool: 'search' }), /Unknown configured external server/);
     assert.deepEqual([spawned, saved, submitted.length], [0, ['notes'], 1]);
     assert.equal(readOnlyRunRefusal(runOwner('run-1', 'attempt-1'), 'spawn_branches'), null, 'a read-write Run');
   });

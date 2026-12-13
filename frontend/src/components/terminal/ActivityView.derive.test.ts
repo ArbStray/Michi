@@ -18,7 +18,7 @@ describe('deriveActivityData', () => {
       ],
     };
     const nodes = { user: node('user'), run: node('run', { maintenanceJobId: 'job-maint' }), helper: node('helper', { pageId: 'page-1' }) };
-    expect(deriveActivityData([project], nodes).map((item) => item.tree.id)).toEqual(['t-user']);
+    expect(deriveActivityData([project], nodes).trees.map((item) => item.tree.id)).toEqual(['t-user']);
   });
 
   it('puts a thread in Now while a workflow one of its conversations launched still runs', () => {
@@ -32,7 +32,7 @@ describe('deriveActivityData', () => {
       ],
     };
     const nodes = { a: node('a'), b: node('b'), 'b-child': node('b-child') };
-    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.map((item) => [item.tree.id, item.bucket]);
+    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.trees.map((item) => [item.tree.id, item.bucket]);
     expect(buckets(deriveActivityData([project], nodes))).toEqual([['t-a', 'today'], ['t-b', 'today']]);
     // b's branch launched it; its turn has ended (idle).
     expect(buckets(deriveActivityData([project], nodes, new Set(['b-child'])))).toEqual([['t-b', 'now'], ['t-a', 'today']]);
@@ -59,7 +59,7 @@ describe('deriveActivityData', () => {
       old: node('old'),
       'old-child': node('old-child', { lastAssistantAt: 5, viewedAt: 1 }),
     };
-    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.map((item) => [item.tree.id, item.bucket]);
+    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.trees.map((item) => [item.tree.id, item.bucket]);
     expect(buckets(deriveActivityData([project], nodes))).toEqual([['t-old', 'unread'], ['t-run', 'now'], ['t-read', 'today']]);
     // The branch the user is looking at counts as read.
     expect(buckets(deriveActivityData([project], nodes, undefined, 'old-child')))
@@ -76,7 +76,7 @@ describe('deriveActivityData', () => {
       ],
     };
     const buckets = (run: ChatNodeState) => deriveActivityData([project], { read: node('read'), run })
-      .map((item) => [item.tree.id, item.bucket]);
+      .trees.map((item) => [item.tree.id, item.bucket]);
     // The visible answer is complete (idle), its turn's tail still streams.
     expect(buckets(node('run', { visibleResponseComplete: true, backgroundTurnAssistantId: 'a1', completionSeq: 0, seenCompletionSeq: 0 })))
       .toEqual([['t-run', 'now'], ['t-read', 'today']]);
@@ -97,7 +97,7 @@ describe('deriveActivityData', () => {
     };
     // Opening the thread marked its reply seen.
     const nodes = { read: node('read'), old: node('old'), 'old-child': node('old-child', { lastAssistantAt: 5, viewedAt: 6 }) };
-    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.map((item) => [item.tree.id, item.bucket]);
+    const buckets = (items: ReturnType<typeof deriveActivityData>) => items.trees.map((item) => [item.tree.id, item.bucket]);
     const shown = new Set(['t-old']);
     // Anywhere in the thread, root or branch, it keeps its place.
     expect(buckets(deriveActivityData([project], nodes, undefined, 'old-child', shown)))
@@ -143,9 +143,68 @@ describe('deriveActivityData', () => {
       };
       const focus = rand() < 0.5 ? pick() : null;
       const candidates = NodeStatusIndex.of(nodes).unreadCandidates().candidates;
-      const buckets = (items: ReturnType<typeof deriveActivityData>) => items.map((item) => `${item.tree.id}:${item.bucket}`);
+      const buckets = (items: ReturnType<typeof deriveActivityData>) => items.trees.map((item) => `${item.tree.id}:${item.bucket}`);
       expect(buckets(deriveActivityData([project], nodes, undefined, focus, undefined, candidates)))
         .toEqual(buckets(deriveActivityData([project], nodes, undefined, focus)));
     }
+  });
+});
+
+describe('deriveActivityData: who started a thread', () => {
+  const noon = new Date().setHours(12, 0, 0, 0);
+  const run = (jobId: string, extra: Partial<ChatNodeState> = {}) => ({ origin: 'scheduled' as const, originJobId: jobId, ...extra });
+  function world() {
+    const nodes: Record<string, ChatNodeState> = {
+      mine: node('mine'),
+      older: node('older', { origin: null, originJobId: null, claimedAt: null }),
+      prework: node('prework', { origin: 'michi' }),
+      answered: node('answered', { origin: 'michi', claimedAt: noon }),
+      'a-1': node('a-1', run('job-a')),
+      'a-2': node('a-2', run('job-a')),
+      'a-3': node('a-3', run('job-a', { claimedAt: noon })),
+      'b-1': node('b-1', run('job-b')),
+      'b-2': node('b-2', run('job-b', { claimedAt: noon - 5_000 })),
+    };
+    const trees = [
+      { id: 't-mine', rootNodeId: 'mine', createdAt: 0, lastActiveAt: noon - 1_000 },
+      { id: 't-older', rootNodeId: 'older', createdAt: 0, lastActiveAt: noon - 2_000 },
+      { id: 't-prework', rootNodeId: 'prework', createdAt: 0, lastActiveAt: noon },
+      { id: 't-answered', rootNodeId: 'answered', createdAt: 0, lastActiveAt: noon - 3_000 },
+      // job-a ran three times; its newest run is the claimed one.
+      { id: 't-a-1', rootNodeId: 'a-1', createdAt: 1, lastActiveAt: noon - 4_000 },
+      { id: 't-a-2', rootNodeId: 'a-2', createdAt: 2, lastActiveAt: noon - 100 },
+      { id: 't-a-3', rootNodeId: 'a-3', createdAt: 3, lastActiveAt: noon - 6_000 },
+      // job-b's newest run is unclaimed; its claimed older run stays the person's.
+      { id: 't-b-1', rootNodeId: 'b-1', createdAt: 5, lastActiveAt: noon - 200 },
+      { id: 't-b-2', rootNodeId: 'b-2', createdAt: 4, lastActiveAt: noon - 5_000 },
+    ];
+    const project: Project = { id: 'p1', name: 'One', createdAt: 0, activeTreeId: 't-mine', chatIds: Object.keys(nodes), edges: [], trees };
+    return { nodes, project };
+  }
+
+  it('buckets the person’s threads, claimed ones included, and leaves Michi’s and the scheduled runs out', () => {
+    const { nodes, project } = world();
+    expect(deriveActivityData([project], nodes).trees.map((item) => item.tree.id))
+      .toEqual(['t-mine', 't-older', 't-answered', 't-b-2', 't-a-3']);
+  });
+
+  it('lists one entry per job, its newest run, the most recently active first', () => {
+    const { nodes, project } = world();
+    const { jobs } = deriveActivityData([project], nodes);
+    expect(jobs.map((job) => [job.jobId, job.tree.id, job.claimed])).toEqual([
+      ['job-b', 't-b-1', false],
+      ['job-a', 't-a-3', true],
+    ]);
+  });
+
+  it('lists no job for a Scheduled-only run, a trashed one or an archived workspace', () => {
+    const { nodes, project } = world();
+    const hidden = {
+      ...nodes,
+      'b-1': node('b-1', run('job-b', { scheduledOnlyJobId: 'job-b' })),
+      'a-3': node('a-3', run('job-a', { deletedAt: 1 })),
+    };
+    expect(deriveActivityData([project], hidden).jobs.map((job) => job.tree.id)).toEqual(['t-a-2', 't-b-2']);
+    expect(deriveActivityData([{ ...project, archivedAt: 1 }], nodes)).toEqual({ trees: [], jobs: [] });
   });
 });

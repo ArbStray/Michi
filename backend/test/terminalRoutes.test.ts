@@ -55,7 +55,7 @@ test('a phone needs the Terminal setting, which only the desktop management rout
   const f = await fixture(t);
   assert.deepEqual(await json(f.call('/api/terminals', { phone: true })), {
     available: false, reason: 'phone-off', terminals: [],
-    message: 'Terminals are off for phones on this machine. Turn them on in Settings › Phone access on your computer.',
+    message: 'Terminals are off for phone access on this machine. Turn them on in Settings › Phone access › Terminal on your computer.',
   });
   const refused = await f.call('/api/terminals', { method: 'POST', body: open, phone: true });
   assert.equal(refused.status, 403);

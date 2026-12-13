@@ -6,9 +6,6 @@ import { FollowUpRow } from '../FollowUpRow';
 
 import { kbd } from '../../lib/platform';
 
-const layout = vi.hoisted(() => ({ phone: false }));
-vi.mock('../../hooks/usePhoneLayout', () => ({ usePhoneLayout: () => layout.phone }));
-
 function renderActions(
   overrides: Partial<React.ComponentProps<typeof PaneComposerActions>> = {},
 ) {
@@ -20,7 +17,6 @@ function renderActions(
     onBranch: vi.fn(),
     onSend: vi.fn(),
     onStop: vi.fn(),
-    onRetry: vi.fn(),
     ...overrides,
   };
   render(<PaneComposerActions {...props} />);
@@ -30,7 +26,7 @@ function renderActions(
 describe('PaneComposerActions', () => {
   it('steers from the toolbar and advertises the keyboard shortcut', () => {
     const onSteer = vi.fn();
-    renderActions({ steer: { busy: false, count: 1, onSteer } });
+    renderActions({ steer: { busy: false, onSteer } });
     const button = screen.getByRole('button', { name: 'Steer' });
     expect(button.getAttribute('aria-keyshortcuts')).toBe('Alt+Enter');
     expect(button.textContent).toContain(kbd('alt', 'enter'));
@@ -40,23 +36,11 @@ describe('PaneComposerActions', () => {
 
   it('ignores repeat clicks while steering', () => {
     const onSteer = vi.fn();
-    renderActions({ steer: { busy: true, count: 1, onSteer } });
+    renderActions({ steer: { busy: true, onSteer } });
     const button = screen.getByRole('button', { name: 'Steering…' });
     expect(button.getAttribute('aria-busy')).toBe('true');
     fireEvent.click(button);
     expect(onSteer).not.toHaveBeenCalled();
-  });
-
-  it('shows only the icon and queue badge on a phone', () => {
-    layout.phone = true;
-    try {
-      renderActions({ steer: { busy: false, count: 2, onSteer: vi.fn() } });
-      const button = screen.getByRole('button', { name: 'Steer' });
-      expect(button.querySelector('svg')).toBeTruthy();
-      expect(button.textContent).toBe('2');
-    } finally {
-      layout.phone = false;
-    }
   });
 
   it('omits Branch in surfaces that cannot create branches', () => {
@@ -64,22 +48,16 @@ describe('PaneComposerActions', () => {
     expect(screen.queryByRole('button', { name: /^Branch \(/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Send (Enter)' })).toBeTruthy();
   });
-  it('labels uncertain recovery as a check and prevents duplicate checks', () => {
-    const props = renderActions({ sendMode: 'retry', inspectOriginal: true, checkingOriginal: true });
-    const button = screen.getByRole('button', { name: 'Check original turn' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.textContent).toContain('Checking');
-    fireEvent.click(button);
-    expect(props.onRetry).not.toHaveBeenCalled();
-  });
 
-  it('labels the retry action Resume after a restart cut the turn short', () => {
-    const props = renderActions({ sendMode: 'retry', resumeTurn: true });
-    const button = screen.getByRole('button', { name: 'Resume the interrupted turn' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(false);
-    expect(button.textContent).toContain('Resume');
-    fireEvent.click(button);
-    expect(props.onRetry).toHaveBeenCalledOnce();
+  it('is Send with nothing typed and no reply streaming: it holds no retry, resume or check', () => {
+    // A failed turn's action is its failure line's (MessageBlock ErrorTail); the plate only sends or stops.
+    const props = renderActions({ sendDisabled: true });
+    const plate = screen.getByRole('button', { name: 'Send (Enter)' }) as HTMLButtonElement;
+    expect(plate.disabled).toBe(true);
+    expect(plate.querySelector('[data-glyph]')?.getAttribute('data-glyph')).toBe('send');
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(plate);
+    expect(props.onSend).not.toHaveBeenCalled();
   });
 
   it('says what else Stop ends, in its label and tooltip', () => {
@@ -94,6 +72,8 @@ describe('PaneComposerActions', () => {
     renderActions({ sendMode: 'stop', streaming: true });
     const button = screen.getByRole('button', { name: 'Stop stream' });
     expect(button.getAttribute('title')).toBeNull();
+    // Stop wears the Stop pair, which is running's where the accent is the ink (White, Black).
+    expect(button.classList.contains('is-stop')).toBe(true);
   });
 
   it('shares the icon with follow-up branches', () => {
@@ -111,17 +91,15 @@ describe('PaneComposerActions', () => {
   });
 
   it('names one glyph per send state, so only a change of state swaps it', () => {
-    expect(composerGlyph('send', false, false)).toBe('send');
-    expect(composerGlyph('send', true, false)).toBe('send-next');
-    expect(composerGlyph('stop', true, false)).toBe('stop');
-    expect(composerGlyph('retry', false, false)).toBe('retry');
-    expect(composerGlyph('retry', false, true)).toBe('resume');
+    expect(composerGlyph('send', false)).toBe('send');
+    expect(composerGlyph('send', true)).toBe('send-next');
+    expect(composerGlyph('stop', true)).toBe('stop');
   });
 
   it('cross-fades the glyph on Send → Stop inside the same button, and not on mount', async () => {
     const base: React.ComponentProps<typeof PaneComposerActions> = {
       draftHasText: true, sendMode: 'send', streaming: false, sendDisabled: false,
-      onBranch: vi.fn(), onSend: vi.fn(), onStop: vi.fn(), onRetry: vi.fn(),
+      onBranch: vi.fn(), onSend: vi.fn(), onStop: vi.fn(),
     };
     const glyphs = (button: HTMLElement) => Array.from(button.querySelectorAll<HTMLElement>('[data-glyph]'));
     const { rerender } = render(<PaneComposerActions {...base} />);

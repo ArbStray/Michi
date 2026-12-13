@@ -91,6 +91,15 @@ describe('PaneChooser', () => {
     expect(state.actions.activateLauncherPane).toHaveBeenCalledWith('pane:launcher:1', 'side-chat');
   });
 
+  it('ends with the shared key-hint row: move, open, pick, close', async () => {
+    render(<PaneChooser item={launcher} />);
+    await act(async () => {});
+    const hints = document.querySelector('.ui-key-hints')!;
+    expect(hints.getAttribute('aria-hidden')).toBe('true');
+    expect([...hints.children].map((hint) => hint.textContent)).toEqual(['↑↓move', '↵open', '1–4pick', 'escclose']);
+    expect([...hints.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['↑', '↓', '↵', '1–4', 'esc']);
+  });
+
   it('takes the keyboard when its pane is focused, and moves with the arrows', async () => {
     state.focusedPane = 'pane:launcher:1';
     render(<PaneChooser item={launcher} />);
@@ -148,6 +157,12 @@ describe('PaneChooser', () => {
 describe('PaneChooser terminals on a phone', () => {
   beforeEach(() => { state.phone = true; });
 
+  it('shows no key hints: a phone has no keys to press', async () => {
+    render(<PaneChooser item={launcher} />);
+    await act(async () => {});
+    expect(document.querySelector('.ui-key-hints')).toBeNull();
+  });
+
   it('says why Terminal is off instead of opening a pane that cannot start', async () => {
     state.list.mockResolvedValue({ available: false, reason: 'phone-off', terminals: [] } satisfies TerminalListResponse);
     render(<PaneChooser item={launcher} />);
@@ -157,6 +172,19 @@ describe('PaneChooser terminals on a phone', () => {
     expect(terminal.textContent).toContain('Off on this phone');
     fireEvent.click(terminal);
     expect(screen.getByRole('note').textContent).toMatch(/Settings › Phone access › Terminal/);
+    expect(state.actions.activateLauncherPane).not.toHaveBeenCalled();
+  });
+
+  it('gives the backend’s own reason when terminals are unavailable there for another one', async () => {
+    state.list.mockResolvedValue({ available: false, reason: 'unsupported', message: 'Terminals could not start on this machine.', terminals: [] } satisfies TerminalListResponse);
+    render(<PaneChooser item={launcher} />);
+    await act(async () => {});
+    const terminal = screen.getByRole('button', { name: 'Terminal' });
+    expect(terminal.textContent).toContain('Unavailable on this machine');
+    fireEvent.click(terminal);
+    expect(screen.getByRole('note').textContent).toBe('Terminals could not start on this machine.');
+    fireEvent.click(terminal);
+    expect(screen.queryByRole('note')).toBeNull();
     expect(state.actions.activateLauncherPane).not.toHaveBeenCalled();
   });
 

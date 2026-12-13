@@ -14,7 +14,7 @@ import { DUR } from '../../motion/tokens';
  */
 
 /** A box relative to the composer's bottom-left corner, which stays put. */
-interface Box { x: number; y: number; w: number; h: number }
+export interface Box { x: number; y: number; w: number; h: number }
 
 /** The frame's colours and shadow, which change with focus. */
 interface Look { backgroundColor: string; borderColor: string; boxShadow: string }
@@ -22,16 +22,17 @@ interface Look { backgroundColor: string; borderColor: string; boxShadow: string
 export interface ComposerSnapshot {
   height: number;
   look: Look;
+  preBlockScrollTop: number;
   /** Toolbar controls that are laid out (display: none ones are absent). */
   controls: Map<HTMLElement, Box>;
   /** The text field; the caret row moves by its offset. */
   field: Box | null;
 }
 
-const CONTROLS = '.terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn, .composer-context-ring)';
+const CONTROLS = ':scope > .composer-pre-blocks-scroll, .terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn, .composer-context-ring)';
 const FIELD = '.terminal-composer__input :is([contenteditable="true"], textarea, [role="textbox"])';
 
-function boxOf(el: Element, origin: DOMRect): Box | null {
+export function boxOf(el: Element, origin: DOMRect): Box | null {
   const r = el.getBoundingClientRect();
   if (r.width === 0 && r.height === 0) return null;
   return { x: r.left - origin.left, y: r.top - origin.bottom, w: r.width, h: r.height };
@@ -39,6 +40,26 @@ function boxOf(el: Element, origin: DOMRect): Box | null {
 
 function lookOf(style: CSSStyleDeclaration): Look {
   return { backgroundColor: style.backgroundColor, borderColor: style.borderTopColor, boxShadow: style.boxShadow };
+}
+
+export function composerGhost(root: HTMLElement, el: HTMLElement, from: Box, height: number, border: number): HTMLElement {
+  const ghost = el.cloneNode(true) as HTMLElement;
+  ghost.removeAttribute('id');
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.setAttribute('inert', '');
+  ghost.classList.add('terminal-composer__ghost');
+  ghost.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+  if (el.matches('.composer-pre-blocks-scroll')) ghost.style.setProperty('display', 'block', 'important');
+  else if (getComputedStyle(el).display === 'none') ghost.style.setProperty('display', 'inline-flex', 'important');
+  Object.assign(ghost.style, {
+    left: `${from.x - border}px`,
+    top: `${height + from.y - border}px`,
+    width: `${from.w}px`,
+    height: `${from.h}px`,
+  });
+  root.appendChild(ghost);
+
+  return ghost;
 }
 
 /** What is on screen now, including a colour transition in progress. */
@@ -50,7 +71,8 @@ export function snapshotComposer(root: HTMLElement): ComposerSnapshot {
     if (box) controls.set(el, box);
   });
   const field = root.querySelector(FIELD);
-  return { height: origin.height, look: lookOf(getComputedStyle(root)), controls, field: field ? boxOf(field, origin) : null };
+  const preBlockScrollTop = root.querySelector('.composer-pre-blocks-scroll')?.scrollTop ?? 0;
+  return { height: origin.height, preBlockScrollTop, look: lookOf(getComputedStyle(root)), controls, field: field ? boxOf(field, origin) : null };
 }
 
 /** Where the frame's colour transition (focus) ends: the look to animate to. */
@@ -91,6 +113,7 @@ export function morphComposer(
   override?: { duration: number; easing: string },
 ): () => void {
   const { duration, easing } = override ?? timing();
+  root.dispatchEvent(new CustomEvent('michi:composer-morph', { bubbles: true, detail: { duration, easing } }));
   const animations: Animation[] = [];
   const ghosts: HTMLElement[] = [];
   const play = (el: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) => {
@@ -138,23 +161,12 @@ export function morphComposer(
     else play(el, [{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], {});
   }
 
-  // Chips that leave fade out as copies where they were: the real ones are
+  // Controls and pre-blocks that leave fade out as copies where they were: the real ones are
   // already display: none. Copies are placed from the padding box.
   for (const [el, from] of prev.controls) {
     if (next.controls.has(el) || !el.isConnected) continue;
-    const ghost = el.cloneNode(true) as HTMLElement;
-    ghost.removeAttribute('id');
-    ghost.setAttribute('aria-hidden', 'true');
-    ghost.setAttribute('inert', '');
-    ghost.classList.add('terminal-composer__ghost');
-    ghost.style.setProperty('display', 'inline-flex', 'important');
-    Object.assign(ghost.style, {
-      left: `${from.x - border}px`,
-      top: `${next.height + from.y - border}px`,
-      width: `${from.w}px`,
-      height: `${from.h}px`,
-    });
-    root.appendChild(ghost);
+    const ghost = composerGhost(root, el, from, next.height, border);
+    if (el.matches('.composer-pre-blocks-scroll')) ghost.scrollTop = prev.preBlockScrollTop;
     ghosts.push(ghost);
     play(ghost, [{ opacity: 1 }, { opacity: 0 }], { duration: duration * 0.6, fill: 'forwards' });
   }

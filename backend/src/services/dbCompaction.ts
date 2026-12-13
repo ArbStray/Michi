@@ -16,7 +16,11 @@ import { log } from './logger';
  * which also rewrites it without the free pages (about 17 s for 0.8 GB of
  * data, a one-time slow start, which the desktop app shows while it waits).
  * After that, each start hands the free pages
- * back with PRAGMA incremental_vacuum once they exceed RECLAIM_MIN_BYTES.
+ * back with PRAGMA incremental_vacuum once they exceed RECLAIM_MIN_BYTES, at
+ * most BOOT_RECLAIM_MAX_BYTES of them, so a start after a large cleanup is not
+ * held past the update's health check; the retention sweep
+ * (dataRetention.ts) hands back the rest a step at a time with
+ * reclaimFreePagesStep.
  *
  * initDb calls this after migrations, while its connection is the only one.
  * Nothing here stops startup: a failure, or too little free disk space for the
@@ -27,6 +31,7 @@ import { log } from './logger';
 
 const AUTO_VACUUM_INCREMENTAL = 2;
 const RECLAIM_MIN_BYTES = 64 * 1024 * 1024;
+const BOOT_RECLAIM_MAX_BYTES = 256 * 1024 * 1024;
 /** VACUUM writes a temporary copy of the data, then the data again into the database. */
 const VACUUM_SPACE_FACTOR = 2.2;
 
@@ -71,8 +76,9 @@ function reclaimFreePages(db: DatabaseSync, dbPath: string): void {
   const before = pageBytes(db);
   if (before.free < RECLAIM_MIN_BYTES) return;
   const startedAt = performance.now();
+  const pages = Math.ceil(BOOT_RECLAIM_MAX_BYTES / pragma(db, 'page_size'));
   withDatabaseStartupTask(path.dirname(dbPath), 'vacuum', () => {
-    db.exec('PRAGMA incremental_vacuum');
+    db.exec(`PRAGMA incremental_vacuum(${pages})`);
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   });
   log.info('boot', 'database free pages reclaimed', {
@@ -81,6 +87,20 @@ function reclaimFreePages(db: DatabaseSync, dbPath: string): void {
     afterBytes: pageBytes(db).total,
     durationMs: Math.round(performance.now() - startedAt),
   });
+}
+
+/**
+ * Hands up to `maxPages` free pages back to the file system while the backend
+ * runs; a no-op outside auto_vacuum INCREMENTAL and in owner-scoped (cloud)
+ * access, as compactDatabase.
+ */
+export function reclaimFreePagesStep(db: DatabaseSync, maxPages: number): { freedPages: number; remainingPages: number } {
+  if (isOwnerScopedAccess() || pragma(db, 'auto_vacuum') !== AUTO_VACUUM_INCREMENTAL) return { freedPages: 0, remainingPages: 0 };
+  const before = pragma(db, 'freelist_count');
+  if (before === 0 || !Number.isSafeInteger(maxPages) || maxPages < 1) return { freedPages: 0, remainingPages: before };
+  db.exec(`PRAGMA incremental_vacuum(${maxPages})`);
+  const after = pragma(db, 'freelist_count');
+  return { freedPages: before - after, remainingPages: after };
 }
 
 /** The main database's file; empty (null) for an in-memory or temporary database. */

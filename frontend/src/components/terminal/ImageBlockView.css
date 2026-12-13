@@ -27,3 +27,10 @@
   height: 100%;
   object-fit: contain;
 }
+
+.t-image-frame img[data-loading] { opacity: 0; }
+.t-image-frame img[data-arrived] { animation: fadeIn var(--t-brief) var(--t-ease); }
+@media (prefers-reduced-motion: reduce) {
+  .t-image-frame img[data-arrived] { animation: none; }
+}
+:root[data-reduce-motion='on'] .t-image-frame img[data-arrived] { animation: none; }

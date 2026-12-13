@@ -18,9 +18,7 @@
 
 import assert from 'node:assert/strict';
 import type {
-  AgentRuntime,
   AgentSession,
-  NewAgentSessionOptions,
   RuntimePermissionBroker,
   RuntimePermissionDecision,
   RuntimePermissionRequest,
@@ -29,7 +27,6 @@ import type {
 } from '../../src/agents/types';
 import type { RuntimeRunAdapter } from '../../src/agents/runs/runtimeRunAdapter';
 import { chatOwner, hostOwner, runOwner } from '../helpers/owners';
-import type { ResultBundleV1 } from 'michi-shared';
 
 // ---------------------------------------------------------------------------
 // Harness contract — each runtime test file provides one implementation

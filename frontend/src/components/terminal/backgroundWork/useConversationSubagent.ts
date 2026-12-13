@@ -61,16 +61,16 @@ export function useConversationSubagent(nodeId: string | null, sessionId: string
 }
 
 /**
- * How many of these roster entries are in each tone, judged as their lines
- * judge them (SubagentSummaryLine): the conversation's folded copy when
- * another turn holds one, the entry's own copy otherwise. An agent its line
- * shows `in background` (its turn ended, its outcome has not landed) is
+ * Each of these roster entries' tone, in order, judged as their lines judge
+ * them (SubagentSummaryLine): the conversation's folded copy when another
+ * turn holds one, the entry's own copy otherwise. An agent its line shows
+ * `in background` (its turn ended, its outcome has not landed) is
  * `background`; an agent no live process tracks reads `cancelled`.
  *
  * The snapshot is the tones joined into one string, so stream frames that
- * leave every tone as it is do not re-render the roster.
+ * leave every tone as it is do not re-render the caller.
  */
-export function useSubagentToneCounts(nodeId: string | null, subagents: readonly SubagentInfo[]): Readonly<Record<SubagentTone, number>> {
+export function useSubagentTones(nodeId: string | null, subagents: readonly SubagentInfo[]): readonly SubagentTone[] {
   const { subscribe, read } = useConversationSource(subagents.length > 0 ? nodeId : null);
   const getSnapshot = useCallback(() => {
     const { node, live } = read();
@@ -80,9 +80,15 @@ export function useSubagentToneCounts(nodeId: string | null, subagents: readonly
     }).join(' ');
   }, [read, subagents]);
   const tones = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useMemo(() => tones.split(' ').filter(Boolean) as SubagentTone[], [tones]);
+}
+
+/** How many of these roster entries are in each tone (useSubagentTones). */
+export function useSubagentToneCounts(nodeId: string | null, subagents: readonly SubagentInfo[]): Readonly<Record<SubagentTone, number>> {
+  const tones = useSubagentTones(nodeId, subagents);
   return useMemo(() => {
     const counts: Record<SubagentTone, number> = { running: 0, background: 0, completed: 0, ended: 0, failed: 0, cancelled: 0 };
-    for (const tone of tones.split(' ')) if (tone) counts[tone as SubagentTone] += 1;
+    for (const tone of tones) counts[tone] += 1;
     return counts;
   }, [tones]);
 }

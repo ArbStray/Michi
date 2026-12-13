@@ -1,3 +1,4 @@
+import { SkeletonList } from '../ui/Loading';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent, type MotionValue } from 'motion/react';
 import { SidebarContentPrefsProvider, usePrefs } from '../../state/prefs';
@@ -9,7 +10,7 @@ import ActivityView from './ActivityView';
 import TreeSelectionBar from './TreeSelectionBar';
 import ResizeHandle from '../ResizeHandle';
 import { useOverlayFocus } from '../ui/useOverlayFocus';
-import { rowGeom, rowPadding, spinePadding, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, rowPadding, spinePadding, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
 import './sidebar.css';
 import { UserIcon } from './icons';
 import {
@@ -77,6 +78,7 @@ export default function TerminalSidebar({
   workspaceReady = true,
   onNav,
   onOpenPalette,
+  onNewThread,
   areaContent,
   narrowMode = false,
   narrowOverlayOpen = false,
@@ -90,6 +92,7 @@ export default function TerminalSidebar({
   onNav: (p: PageId) => void;
   /** The narrow drawer's Search button (⌘K), placed beside the view tabs. Wide windows keep it in the Topbar. */
   onOpenPalette?: () => void;
+  onNewThread?: () => void;
   /** Sidebar body for the Spaces, Scheduled and Settings areas; the conversation tree when omitted. */
   areaContent?: React.ReactNode;
   narrowMode?: boolean;
@@ -113,6 +116,7 @@ export default function TerminalSidebar({
   const hasPalette = !!onOpenPalette;
   // Only the drawer shows this Search, and it closes itself first.
   const openPalette = useCallback(() => { closeOverlayRef.current?.(); openPaletteRef.current?.(); }, []);
+  const startThread = useCallback(() => { closeOverlayRef.current?.(); onNewThread?.(); }, [onNewThread]);
   const contents = useMemo(
     () => <>
       {areaContent ?? (
@@ -122,11 +126,12 @@ export default function TerminalSidebar({
           onNav={onNav}
           phoneDrawer={narrowMode}
           onOpenPalette={narrowMode && hasPalette ? openPalette : undefined}
+          onNewThread={narrowMode && hasPalette && onNewThread ? startThread : undefined}
         />
       )}
       <SidebarConnectionChip />
     </>,
-    [areaContent, activePage, workspaceReady, onNav, narrowMode, hasPalette, openPalette],
+    [areaContent, activePage, workspaceReady, onNav, narrowMode, hasPalette, openPalette, onNewThread, startThread],
   );
 
   // A drag keeps its width here and saves it to prefs once, on release: a pref
@@ -207,7 +212,7 @@ export default function TerminalSidebar({
   const collapsed = !narrowMode && prefs.sidebarCollapsed;
 
   const d = SIDEBAR_DENSITY[prefs.sidebarDensity];
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   const densityVars = {
     '--sb-fs': d.fs,
     '--sb-row-py': `${d.rowPy}px`,
@@ -221,11 +226,11 @@ export default function TerminalSidebar({
     '--sb-area-right': geom.isCard ? rowPadding(geom).paddingRight : `calc(10px + var(--sb-inset))`,
     '--sb-row-pb': geom.isCard ? 'calc(var(--sb-row-py) + 1px)' : 'var(--sb-row-py)',
     '--sb-indent-step': `${geom.indentStep}px`,
-    '--sb-workspace-weight': geom.workspaceAsHeader ? 500 : 450,
+    '--sb-workspace-weight': 400,
     '--sb-nav-left': geom.isCard ? rowPadding(geom).paddingLeft : 'calc(12px + var(--sb-inset))',
     '--sb-nav-right': geom.isCard ? rowPadding(geom).paddingRight : 'calc(12px + var(--sb-inset))',
     '--sb-nav-gap': geom.isCard ? '9px' : '11px',
-    '--sb-nav-weight': geom.isCard ? 500 : 400,
+    '--sb-nav-weight': 400,
     '--sb-section-padding': geom.isCard
       ? `0 ${spinePadding(geom, geom.rightGap)} 5px ${spinePadding(geom, geom.titleX)}`
       : 'var(--sb-row-py, 5px) 10px var(--sb-row-py, 4px) 6px',
@@ -520,28 +525,26 @@ function NarrowSidebarOverlay({
   );
 }
 
-function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpenPalette }: {
+function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpenPalette, onNewThread }: {
   activePage: PageId;
   workspaceReady: boolean;
   onNav: (p: PageId) => void;
   phoneDrawer: boolean;
   onOpenPalette?: () => void;
+  onNewThread?: () => void;
 }) {
   const { prefs } = usePrefs();
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   const tabsId = useSidebarViewTabsId();
   const onActivate = React.useCallback(() => onNav('dashboard'), [onNav]);
   const onOpenWorkspaces = React.useCallback(() => onNav('workspaces'), [onNav]);
   return <>
+    {(workspaceReady || onOpenPalette) && (
+      <SidebarViewTabs id={tabsId} onOpenPalette={onOpenPalette} onNewThread={onNewThread} workspaceReady={workspaceReady} />
+    )}
     {!workspaceReady ? (
-      <div aria-hidden="true" style={{ flex: 1, padding: '18px 16px' }}>
-        {[72, 88, 60].map((width) => (
-          <div key={width} style={{ width: `${width}%`, height: 12, marginBottom: 18, borderRadius: 'var(--ui-radius-sm)', background: 'var(--term-line)' }} />
-        ))}
-      </div>
+      <SkeletonList className="sidebar-loading" variant="side" slowAfterMs={false} label="Loading workspaces…" />
     ) : <>
-    {/* Above the list's scroller, so the tabs stay put while the list scrolls. */}
-    <SidebarViewTabs id={tabsId} onOpenPalette={onOpenPalette} searchDisabled={!workspaceReady} />
     <TreeSelectionBar />
     <SidebarViewPanel tabsId={tabsId}>
       {prefs.sidebarView === 'activity' ? (
@@ -622,7 +625,7 @@ function BottomNavItem({
         color: active ? 'var(--term-fg)' : 'var(--term-mid)',
         background: active ? 'var(--term-alt)' : 'transparent',
         fontSize: geom.isCard ? 'var(--sb-fs, var(--fs-xl))' : 14,
-        fontWeight: geom.isCard ? 500 : undefined,
+        fontWeight: 400,
         fontFamily: 'var(--ui-font)',
       }}
     >

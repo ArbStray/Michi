@@ -5,7 +5,7 @@ import { getWorkspace } from '../dbRepository';
 import { log } from '../logger';
 import { startOfLocalDay } from '../metaAgent/todayUsage';
 import {
-  buildConsolidationPrompt, CONSOLIDATION_LIMITS, CONSOLIDATION_PAYLOAD_SCHEMA,
+  CONSOLIDATION_LIMITS, CONSOLIDATION_PAYLOAD_SCHEMA,
   type ConsolidationBatch, type ConsolidationGroup, type ConsolidationNote, type ConsolidationWho,
 } from './consolidationPolicy';
 import { normalizeMemoryBody } from './extractionRepository';

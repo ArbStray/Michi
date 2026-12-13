@@ -71,6 +71,8 @@ export interface ScriptRunStateV3 {
   /** The last phase() title. */
   currentPhase: string | null;
   limits: BudgetLimits;
+  /** The plan card's Start while the proposing turn can still revise this run. */
+  startRequest?: { userId: string; at: number };
   startedBy?: WorkflowStartedByDto;
   overrides?: string[];
   result?: unknown;
@@ -143,6 +145,13 @@ function toRecord(row: Row | undefined): ScriptRunRecord | null {
 
 const SCRIPT_ROWS = "json_extract(plan_json, '$.version') = 3";
 
+export interface ScriptProposalCaller {
+  ownerUserId: string;
+  workspaceId: string;
+  nodeId: string;
+  turnId: string | null;
+}
+
 export interface ScriptRunStore {
   insert(record: Omit<ScriptRunRecord, 'revision' | 'updatedAt'>, at: number): void;
   /** Owner-scoped: null for another owner's run, and for a run that is not a script run. */
@@ -150,8 +159,8 @@ export interface ScriptRunStore {
   save(record: ScriptRunRecord, at: number): void;
   /** Proposed and running (or paused) script runs, oldest first. */
   listOpen(): ScriptRunRecord[];
-  /** The caller's proposed script run, which a new proposal revises in place. */
-  proposedFor(callerNodeId: string): ScriptRunRecord | null;
+  /** Prefer this turn's proposal. An unrequested plan can be revised across turns; a queued Start belongs to its proposing turn. */
+  proposedFor(caller: ScriptProposalCaller): ScriptRunRecord | null;
 }
 
 export class SqliteScriptRunStore implements ScriptRunStore {
@@ -184,9 +193,12 @@ export class SqliteScriptRunStore implements ScriptRunStore {
       .all() as unknown as Row[]).flatMap((row) => toRecord(row) ?? []);
   }
 
-  proposedFor(callerNodeId: string): ScriptRunRecord | null {
-    return toRecord(getDb().prepare(`SELECT * FROM multi_model_runs WHERE caller_node_id = ? AND status = 'proposed' AND ${SCRIPT_ROWS}
-      ORDER BY created_at DESC LIMIT 1`).get(callerNodeId) as Row | undefined);
+  proposedFor(caller: ScriptProposalCaller): ScriptRunRecord | null {
+    return toRecord(getDb().prepare(`SELECT * FROM multi_model_runs
+      WHERE owner_user_id = ? AND workspace_id = ? AND caller_node_id = ? AND status = 'proposed' AND ${SCRIPT_ROWS}
+        AND (caller_turn_id IS ? OR json_type(state_json, '$.startRequest') IS NULL)
+      ORDER BY (caller_turn_id IS ?) DESC, created_at DESC LIMIT 1`)
+      .get(caller.ownerUserId, caller.workspaceId, caller.nodeId, caller.turnId, caller.turnId) as Row | undefined);
   }
 }
 

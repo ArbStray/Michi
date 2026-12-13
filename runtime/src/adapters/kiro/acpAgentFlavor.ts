@@ -12,6 +12,8 @@ import type { CancelAck, NewAgentSessionOptions } from '../../contract/types';
 export interface AcpAgentFlavor {
     /** Host ports the flavor reads besides Kiro's own, asserted when the runtime is built. */
     readonly hostPorts: readonly RuntimePortName[];
+    /** kiro-cli v2 retries once after a lost response with no visible output. */
+    readonly retryAmbiguousV2Prompt?: boolean;
     /** How the host's text reaches the agent. */
     readonly prompt: {
         /** The text before a new chat's first message. */
@@ -30,6 +32,8 @@ export interface AcpAgentFlavor {
          * stands, because the session held what the host cannot rebuild.
          */
         readonly replaceable: boolean;
+        /** A loaded chat needs its persisted mode reapplied before it can accept prompts. */
+        readonly restoreMode?: boolean;
         /**
          * The fork point a completed chat turn leaves. Absent: kiro-cli's,
          * the last user message on v3 and the newest rewind log index on v2.
@@ -189,6 +193,7 @@ export interface KiroNewSessionMemory {
  * docs/validation/2026-09-24-kiro-acp.md).
  */
 export const KIRO_FLAVOR: AcpAgentFlavor = {
+    retryAmbiguousV2Prompt: true,
     hostPorts: [],
     prompt: {
         firstMessage: (host, input) => host.prompt.preamble(input),

@@ -9,7 +9,7 @@ function box(left: number, width: number): DOMRect {
 }
 
 /** A Dashboard strip 1000px wide holding the given panes. */
-function paintStrip(panes: Array<{ id: string; left?: number; width?: number; hidden?: boolean; exiting?: boolean }>): void {
+function paintStrip(panes: Array<{ id: string; left?: number; width?: number; hidden?: boolean }>): void {
   const strip = document.createElement('div');
   strip.setAttribute('data-pane-strip', '');
   strip.getBoundingClientRect = () => box(0, 1000);
@@ -17,7 +17,6 @@ function paintStrip(panes: Array<{ id: string; left?: number; width?: number; hi
     const wrapper = document.createElement('div');
     wrapper.dataset.nodeId = pane.id;
     if (pane.hidden) wrapper.setAttribute('aria-hidden', 'true');
-    if (pane.exiting) wrapper.setAttribute('data-pane-exiting', '');
     wrapper.getBoundingClientRect = () => box(pane.left ?? 0, pane.width ?? 500);
     strip.appendChild(wrapper);
   }
@@ -46,17 +45,16 @@ describe('target visibility in this window', () => {
     expect(isPaneShownInWindow('a', ['a'])).toBe(false);
   });
 
-  it('trusts the painted strip: hidden, exiting or scrolled-away panes are not shown', () => {
+  it('trusts the painted strip: hidden or scrolled-away panes are not shown', () => {
     paintStrip([
       { id: 'on', left: 0 },
       { id: 'mostly-on', left: 700 },
       { id: 'mostly-away', left: 750 },
       { id: 'away', left: 1200 },
       { id: 'phone-hidden', hidden: true },
-      { id: 'closing', exiting: true },
       { id: 'wide', left: -200, width: 1400 },
     ]);
-    const open = ['on', 'mostly-on', 'mostly-away', 'away', 'phone-hidden', 'closing', 'wide', 'unpainted'];
+    const open = ['on', 'mostly-on', 'mostly-away', 'away', 'phone-hidden', 'wide', 'unpainted'];
     // 60% of a pane inside the strip counts, as Dashboard's own paneOnScreen.
     expect(open.filter((id) => isPaneShownInWindow(id, open))).toEqual(['on', 'mostly-on', 'wide', 'unpainted']);
     // Without the layout's pane list (a server-decided notice), only what the strip paints.

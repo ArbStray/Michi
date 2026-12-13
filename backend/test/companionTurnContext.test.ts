@@ -32,7 +32,6 @@ import type { AgentSession } from '../src/agents/types';
 import { ensureAssistant } from '../src/assistant/store';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { proposeCompanionCard, setCompanionCardDeps } from '../src/services/companion/cards';
-import { localDateKey } from '../src/services/companion/clock';
 import {
   addGoal,
   decideCard,

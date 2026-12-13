@@ -2,7 +2,6 @@
   "claude-fresh": {
     "wire": [
       "event: spawn_branches\ndata: {\"topics\":[{\"title\":\"Alpha\",\"chatId\":\"claude-fresh-child-chat-1\",\"nodeId\":\"claude-fresh-child-node-1\"},{\"title\":\"Beta\",\"chatId\":\"claude-fresh-child-chat-2\",\"nodeId\":\"claude-fresh-child-node-2\"}]}\n\n",
-      "event: spawn_branches\ndata: {\"topics\":[]}\n\n",
       "event: artifact_saved\ndata: {\"contextId\":\"claude-fresh-ctx-1\",\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":10}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":12}\n\n",
       "event: image\ndata: {\"path\":\"chart.png\",\"caption\":\"Quarterly chart\",\"mimeType\":\"image/png\",\"size\":16}\n\n",
@@ -21,7 +20,6 @@
   "claude-resume": {
     "wire": [
       "event: spawn_branches\ndata: {\"topics\":[{\"title\":\"Alpha\",\"chatId\":\"claude-resume-child-chat-1\",\"nodeId\":\"claude-resume-child-node-1\"},{\"title\":\"Beta\",\"chatId\":\"claude-resume-child-chat-2\",\"nodeId\":\"claude-resume-child-node-2\"}]}\n\n",
-      "event: spawn_branches\ndata: {\"topics\":[]}\n\n",
       "event: artifact_saved\ndata: {\"contextId\":\"claude-resume-ctx-1\",\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":10}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":12}\n\n",
       "event: image\ndata: {\"path\":\"chart.png\",\"caption\":\"Quarterly chart\",\"mimeType\":\"image/png\",\"size\":16}\n\n",
@@ -40,7 +38,6 @@
   "codex": {
     "wire": [
       "event: spawn_branches\ndata: {\"topics\":[{\"title\":\"Alpha\",\"chatId\":\"codex-child-chat-1\",\"nodeId\":\"codex-child-node-1\"},{\"title\":\"Beta\",\"chatId\":\"codex-child-chat-2\",\"nodeId\":\"codex-child-node-2\"}]}\n\n",
-      "event: spawn_branches\ndata: {\"topics\":[]}\n\n",
       "event: artifact_saved\ndata: {\"contextId\":\"codex-ctx-1\",\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":10}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":12}\n\n",
       "event: image\ndata: {\"path\":\"chart.png\",\"caption\":\"Quarterly chart\",\"mimeType\":\"image/png\",\"size\":16}\n\n",
@@ -60,7 +57,6 @@
   "kiro": {
     "wire": [
       "event: spawn_branches\ndata: {\"topics\":[{\"title\":\"Alpha\",\"chatId\":\"kiro-child-chat-1\",\"nodeId\":\"kiro-child-node-1\"},{\"title\":\"Beta\",\"chatId\":\"kiro-child-chat-2\",\"nodeId\":\"kiro-child-node-2\"}]}\n\n",
-      "event: spawn_branches\ndata: {\"topics\":[]}\n\n",
       "event: artifact_saved\ndata: {\"contextId\":\"kiro-ctx-1\",\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":10}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":12}\n\n",
       "event: image\ndata: {\"path\":\"chart.png\",\"caption\":\"Quarterly chart\",\"mimeType\":\"image/png\",\"size\":16}\n\n",
@@ -81,7 +77,6 @@
   "pi": {
     "wire": [
       "event: spawn_branches\ndata: {\"topics\":[{\"title\":\"Alpha\",\"chatId\":\"pi-child-chat-1\",\"nodeId\":\"pi-child-node-1\"},{\"title\":\"Beta\",\"chatId\":\"pi-child-chat-2\",\"nodeId\":\"pi-child-node-2\"}]}\n\n",
-      "event: spawn_branches\ndata: {\"topics\":[]}\n\n",
       "event: artifact_saved\ndata: {\"contextId\":\"pi-ctx-1\",\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":10}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\",\"size\":12}\n\n",
       "event: artifact_updated\ndata: {\"name\":\"notes\",\"filePath\":\".contexts/notes.md\"}\n\n",

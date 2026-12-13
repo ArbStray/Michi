@@ -1,3 +1,4 @@
+import { RunChip } from '../workflows/RunChip';
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   isWorkflowRunTerminal,
@@ -15,8 +16,8 @@ import { useWorkflowRun } from '../../../state/workflowDomain';
 import MarkdownContent from '../../MarkdownContent';
 import { MenuPresence } from '../../ContextMenu';
 import { useNow } from '../../../hooks/useNow';
-import { resultProseVars } from '../resultProseVars';
 import { formatWorkflowTokens } from '../workflows/workflowPresentation';
+import { ToolApprovalButtons, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import {
   addendumOutcome,
   approvalForRow,
@@ -100,11 +101,7 @@ function Chip({ run, view, now }: { run: WorkflowRunDtoV1; view: MultiModelRunVi
   const chip = runChip(run, view, now);
   const { color, fill } = RUN_CHIP_COLOR[chip.tone];
   return (
-    <span data-testid="background-workflow-status" className="run-chip" style={{ background: fill, color }}>
-      {chip.tone === 'run' && <span aria-hidden className="term-dot-i term-dot-i--run" />}
-      {chip.label}
-      {chip.time && <span className="run-chip__time">{chip.time}</span>}
-    </span>
+    <RunChip kind={view.phase} label={chip.label} color={color} fill={fill} time={chip.time} testId="background-workflow-status" />
   );
 }
 
@@ -190,6 +187,7 @@ function ApprovalLine({ view, approval, actions }: { view: MultiModelRunView; ap
   const thread = threadOfApproval(view, approval);
   const child = thread?.childNodeId;
   const long = isLongApproval(approval);
+  const toolChoices = toolApprovalChoices(approval);
   const detailId = useId();
   return (
     <div role="group" aria-label={`Approval needed: ${approval.title}`} data-testid="workflow-approval" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
@@ -215,7 +213,7 @@ function ApprovalLine({ view, approval, actions }: { view: MultiModelRunView; ap
       </div>
       {actions.answer && (
         <div style={{ display: 'flex', gap: 6 }}>
-          {approval.options.map((option, index) => (
+          {toolChoices ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={actions.busy} onAnswer={actions.answer} /> : approval.options.map((option, index) => (
             <button key={option.optionId} type="button" disabled={actions.busy} onClick={() => actions.answer?.(approval.id, option.optionId)}
               className={index === 0 && !long ? 'mm-dbtn is-warn' : 'mm-dbtn'}>
               {option.name}
@@ -289,7 +287,7 @@ function Excerpt({ text, tail }: { text: string; tail: boolean }) {
     <div data-testid="multi-model-excerpt" style={{ margin: '0 0 8px', padding: '6px 10px', borderLeft: '2px solid var(--term-line-s)', background: 'color-mix(in srgb, var(--term-alt) 35%, transparent)', overflowWrap: 'anywhere' }}>
       <div ref={box} data-testid="multi-model-excerpt-body" data-clipped={clipped || undefined}
         style={{ maxHeight: EXCERPT_MAX_HEIGHT, overflow: 'hidden', ...(tail ? { display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } : {}), maskImage: fade, WebkitMaskImage: fade }}>
-        <MarkdownContent text={shown} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-md)', lineHeight: 1.55, flexShrink: 0 }} />
+        <MarkdownContent text={shown} size="sm" style={{ fontSize: 'var(--fs-md)', lineHeight: 1.55, flexShrink: 0 }} />
         {tail && <span aria-hidden data-testid="multi-model-live-caret" className="agent-glyph-run" style={{ flexShrink: 0, color: 'var(--term-run)', lineHeight: 1.2 }}>▍</span>}
       </div>
     </div>

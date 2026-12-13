@@ -96,5 +96,9 @@ describe('ContextRing', () => {
     // An icon-only chip: ComposerShell treats a tap on it like its other controls.
     expect(meter.classList.contains('t-toolbar-chip')).toBe(true);
     expect(meter.textContent).toBe('');
+    rerender(<ContextRing percentage={50} />);
+    expect(meter.isConnected).toBe(true);
+    expect(meter.closest('[inert]')).toBeTruthy();
+    expect(screen.queryByRole('meter')).toBeNull();
   });
 });

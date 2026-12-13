@@ -93,6 +93,7 @@ test('freezes source routing and transaction-composable immutable receipts; retr
   assert.equal(saved.operationKey,maintenanceOperationKey('job','turn-source','page',page.id,plan.generation));
   assert.equal(maintenancePlanIsTerminal(plan.id,'alice'),true);
   const retry=runInTransaction(()=>persistMaintenanceReceiptInTransaction({...receiptInput,result:{applied:['different']},now:34}));
+  assert.ok('result' in retry);
   assert.deepEqual(retry.result,{applied:['change-1']});
   assert.deepEqual(getMaintenanceReceipt(saved.operationKey),saved);
   assert.equal(routed.sources[0]?.routingComplete,true);

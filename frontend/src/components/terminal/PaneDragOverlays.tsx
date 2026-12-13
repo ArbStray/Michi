@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePaneVisibilityTransition } from './paneStatusMotion';
 
 export function PaneDropIndicator({ side }: { side: 'left' | 'right' | null }) {
   if (!side) return null;
@@ -29,16 +30,18 @@ export function FileDropOverlay({
   fileCount: number;
   label?: string;
 }) {
-  if (!visible) return null;
-
+  const animate = usePaneVisibilityTransition(visible);
   return (
     <div
+      aria-hidden={!visible}
+      data-transition={animate && fileCount > 0 || undefined}
+      className="pane-file-drop"
+      data-visible={visible || undefined}
       style={{
         position: 'absolute',
         inset: 0,
         border: '2px dashed var(--term-accent)',
         background: 'color-mix(in srgb, var(--term-accent) 12%, transparent)',
-        display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         pointerEvents: 'none',

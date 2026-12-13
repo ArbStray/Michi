@@ -1,4 +1,7 @@
 import React, { useRef } from 'react';
+import { MotionConfig } from 'motion/react';
+import { LabelSwap } from './agentBlockMotion';
+import { LABEL_DWELL_MS, useDwell } from './useDwell';
 import type { AssistantBlock, ChatNodeState, ToolCallState } from '../../state/chatTypes';
 import type { PlanEntry } from '../../services/api';
 import { answerBlockShowsText, blocksShowNothing, splitAssistantRuns, tailRunsFormAgentCluster } from '../../state/streamingProjection';
@@ -6,6 +9,8 @@ import { hasAssistantBlocks } from '../../state/assistantBlocks';
 import { isRunningStatus, isHiddenInternalTool } from './toolCallGrouping';
 import { useNow } from '../../hooks/useNow';
 import { useFresh } from '../../motion/useFresh';
+import { isAwaitingUserInput } from '../../state/askUserSelectors';
+import { formatElapsedMs } from './toolCallGrouping';
 
 /**
  * Phase 1 "backend is working" indicator — runtime-agnostic.
@@ -35,6 +40,10 @@ export interface StreamActivity {
    * stays undefined and the row degrades to the Phase 1 label alone.
    */
   detail?: string;
+  /** Runtime prose and plan text can change inside one activity. */
+  mode: string;
+  /** The agent is waiting on the person; no motion or elapsed counter. */
+  waiting?: boolean;
 }
 
 const MAX_PLAN_STEP = 48;
@@ -58,6 +67,7 @@ function planStepActivity(plan: PlanEntry[] | undefined): StreamActivity | null 
   const entry = plan[idx];
   const content = entry.content?.trim();
   return {
+    mode: `step-${idx}`,
     detail: `Step ${idx + 1}/${plan.length}`,
     label: content ? truncate(content, MAX_PLAN_STEP) : 'Working',
   };
@@ -109,6 +119,18 @@ function toolRowIsLive(blocks: readonly AssistantBlock[], toolCalls: readonly To
 }
 
 /**
+ * The pending permission's tool row is on screen: that row already reads
+ * "Waiting for you" (AwaitingApprovalContext), so the standalone row stays out.
+ */
+function toolRowShowsPermission(node: ChatNodeState): boolean {
+  const last = node.messages[node.messages.length - 1];
+  const toolCallId = node.pendingPermission?.toolCallId;
+  return last?.role === 'assistant' && last.toolCalls.some(
+    (t) => isRunningStatus(t.status) && !isHiddenInternalTool(t.title) && (!toolCallId || t.id === toolCallId),
+  );
+}
+
+/**
  * Pure label derivation. Returns null when no standalone row should render.
  * Exported for unit testing — keep it free of React/timing concerns.
  */
@@ -116,19 +138,23 @@ export function deriveStreamActivity(
   node: ChatNodeState,
   ctx?: StreamActivityRenderContext,
 ): StreamActivity | null {
-  if (node.status === 'idle' && node.runtimeActivity) return { label: node.runtimeActivity };
+  if (node.status === 'idle' && node.runtimeActivity) return { label: node.runtimeActivity, mode: 'runtime' };
   if (node.status !== 'streaming' || node.visibleResponseComplete) return null;
-  if (node.cancelPhase === 'requested') return { label: 'Cancel requested' };
-  if (node.cancelPhase === 'acknowledged') return { label: 'Cancel acknowledged' };
-  if (node.runtimeActivity) return { label: node.runtimeActivity };
-  if (node.compacting) return { label: 'Compacting' };
+  // A question or a permission request holds the turn for the person: no dots, no clock.
+  if (isAwaitingUserInput(node) || (node.pendingPermission && !toolRowShowsPermission(node))) {
+    return { mode: 'waiting', label: 'Waiting for you', waiting: true };
+  }
+  if (node.cancelPhase === 'requested') return { mode: 'cancel-requested', label: 'Cancel requested' };
+  if (node.cancelPhase === 'acknowledged') return { mode: 'cancel-acknowledged', label: 'Cancel acknowledged' };
+  if (node.runtimeActivity) return { label: node.runtimeActivity, mode: 'runtime' };
+  if (node.compacting) return { mode: 'compacting', label: 'Compacting' };
 
   // Working subagents have their own live rows (delegation cards and the
   // message roster). Don't double up while any of them are working.
   if (node.subagents?.some((s) => s.status === 'working')) return null;
 
   const last = node.messages[node.messages.length - 1];
-  if (!last || last.role !== 'assistant') return { label: 'Working' };
+  if (!last || last.role !== 'assistant') return { mode: 'working', label: 'Working' };
 
   // Nothing on screen yet → MessageBlock's in-bubble dots own this, on the
   // same test it shows them by.
@@ -167,25 +193,26 @@ export function deriveStreamActivity(
     // Fall through — cursor hasn't moved in 2s, show activity indicator.
   }
 
-  // Kiro plan progress: richer than the bare Thinking/Working fallbacks, so it
-  // takes over once no tool is running and no answer is streaming. Claude never
-  // emits a plan, so it falls straight through to the fallbacks below.
-  const planStep = planStepActivity(last.plan);
-  if (planStep) return planStep;
-
   // The thought block's own header already says "Thinking…"/"Working…" with a
-  // live timer; a second bare row underneath repeats it.
+  // live timer; a second row underneath repeats it, plan step or not (the plan
+  // block above marks the step in progress).
   if (thoughtHeaderIsLive(blocks, !!last.streaming, ctx)) return null;
   // Likewise the live tool row.
   if (last.streaming && toolRowIsLive(blocks, last.toolCalls)) return null;
 
+  // Plan progress: richer than the bare Thinking/Working fallbacks, so it
+  // takes over in a gap no other row shows as live. A runtime that emits no
+  // plan falls straight through to the fallbacks below.
+  const planStep = planStepActivity(last.plan);
+  if (planStep) return planStep;
+
   // Tail block tells us what the model is mid-producing.
-  if (tail?.kind === 'thinking' && tail.streaming) return { label: 'Thinking' };
+  if (tail?.kind === 'thinking' && tail.streaming) return { mode: 'thinking', label: 'Thinking' };
 
   // Blocks exist but nothing is actively streaming and no tool is running:
   // a real between-steps gap (e.g. extended thinking with thoughts collapsed,
   // or the model deciding its next move). This is the case that read as frozen.
-  return { label: 'Working' };
+  return { mode: 'working', label: 'Working' };
 }
 
 /** Only surface an elapsed counter once a turn has run long enough to matter. */
@@ -221,17 +248,21 @@ function ActivityRow({ startedAt, ariaLabel, children }: {
 }
 
 function StreamActivityIndicatorInner({
-  label,
-  detail,
+  label: nextLabel,
+  mode,
+  detail: nextDetail,
   streamingStartedAt,
   live,
+  waiting: nextWaiting = false,
 }: {
   /** deriveStreamActivity's label; none renders nothing. */
   label?: string;
+  mode?: string;
   detail?: string;
   streamingStartedAt?: number;
   /** The turn is streaming and its visible response is not complete. */
   live: boolean;
+  waiting?: boolean;
 }) {
   // Elapsed ticker. Seeded from the store's streamingStartedAt so the timer
   // survives unmount/remount cycles (e.g. switching threads and back). Falls
@@ -241,19 +272,21 @@ function StreamActivityIndicatorInner({
   if (streamingStartedAt && streamingStartedAt !== startRef.current) {
     startRef.current = streamingStartedAt;
   }
-  // Only tick while the turn is actually streaming. The component stays
-  // mounted across label flips within a turn (and renders null when idle),
-  // but once the node goes idle/error there is nothing to count — leaving the
-  // 1Hz setState running on every idle pane that ever streamed was pure
-  // wasted re-render churn.
-  const elapsedMs = useNow(1_000, live) - startRef.current;
+  const previouslyVisible = useRef(!!nextLabel);
+  const next = React.useMemo(() => ({ label: nextLabel, detail: nextDetail, waiting: nextWaiting, mode: mode ?? '' }),
+    [nextLabel, nextDetail, nextWaiting, mode]);
+  const shown = useDwell(next, next.mode, LABEL_DWELL_MS, !!nextLabel && !!previouslyVisible.current);
+  React.useLayoutEffect(() => { previouslyVisible.current = !!nextLabel; }, [nextLabel]);
+  const { label, detail, waiting } = shown;
+  // Stay mounted across label flips, but tick only for a visible running row.
+  const ticking = live && !!label && !waiting;
+  const elapsedMs = useNow(1_000, ticking) - startRef.current;
 
   // Render nothing (but stay mounted, preserving the timer across label flips
   // within a turn) when there's no standalone activity to show.
   if (!label) return null;
 
-  const seconds = Math.floor(elapsedMs / 1000);
-  const showElapsed = live && elapsedMs >= ELAPSED_GRACE_MS;
+  const showElapsed = ticking && elapsedMs >= ELAPSED_GRACE_MS;
 
   // The live region announces the activity when it changes, never the
   // ticking seconds (ST-27): they stay out of the label and aria-hidden.
@@ -261,22 +294,26 @@ function StreamActivityIndicatorInner({
 
   return (
     <ActivityRow startedAt={streamingStartedAt} ariaLabel={ariaLabel}>
-      <span aria-hidden style={{ display: 'inline-flex', alignItems: 'center' }}>
-        <span className="typing-dot" />
-        <span className="typing-dot" style={{ animationDelay: '.15s' }} />
-        <span className="typing-dot" style={{ animationDelay: '.3s' }} />
-      </span>
-      {detail && (
-        <span style={{ color: 'var(--term-run)', fontVariantNumeric: 'tabular-nums' }}>
-          {detail}
-        </span>
-      )}
-      <span style={{ minWidth: 0, flex: '1 1 auto', overflowWrap: 'anywhere' }}>
-        {label}
-      </span>
+      <MotionConfig reducedMotion="always">
+        <LabelSwap k={shown.mode} style={{ flex: '1 1 auto' }} layerStyle={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {!waiting && <span aria-hidden style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <span className="typing-dot" />
+            <span className="typing-dot" style={{ animationDelay: '.15s' }} />
+            <span className="typing-dot" style={{ animationDelay: '.3s' }} />
+          </span>}
+          {detail && (
+            <span style={{ color: 'var(--term-run)', fontVariantNumeric: 'tabular-nums' }}>
+              {detail}
+            </span>
+          )}
+          <span style={{ minWidth: 0, flex: '1 1 auto', overflowWrap: 'anywhere', color: waiting ? 'var(--term-waiting-text)' : undefined }}>
+            {label}
+          </span>
+        </LabelSwap>
+      </MotionConfig>
       {showElapsed && (
         <span aria-hidden style={{ marginLeft: 'auto', flexShrink: 0, color: 'var(--term-muted)', fontVariantNumeric: 'tabular-nums' }}>
-          {seconds}s
+          {formatElapsedMs(elapsedMs)}
         </span>
       )}
     </ActivityRow>

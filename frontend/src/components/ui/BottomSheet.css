@@ -47,8 +47,10 @@
   -webkit-tap-highlight-color: transparent;
 }
 .ui-sheet__action > svg { flex: none; color: var(--term-mid); }
-.ui-sheet__action:active,
-.ui-sheet__action:hover { background: var(--term-hover-bg, var(--term-alt)); }
+.ui-sheet__action:active { background: var(--term-hover-bg, var(--term-alt)); }
+@media (hover: hover) {
+  .ui-sheet__action:hover { background: var(--term-hover-bg, var(--term-alt)); }
+}
 .ui-sheet__action:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .ui-sheet__action[data-danger],
 .ui-sheet__action[data-danger] > svg { color: var(--term-danger-text); }
@@ -82,3 +84,6 @@
   min-height: 48px;
   font-size: var(--fs-2xl);
 }
+
+.ui-sheet__action { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+.ui-sheet__action:active { transition: none; }

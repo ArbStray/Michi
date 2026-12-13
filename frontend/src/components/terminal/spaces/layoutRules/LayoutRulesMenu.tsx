@@ -26,8 +26,7 @@ export function useLayoutRulesMenu({ pageId, backendConnectionId, readOnly = fal
   const entry = React.useCallback((from: HTMLElement | null): MichiMenuItem => ({
     id: 'layout-rules',
     label: 'Layout preferences',
-    count,
-    sub: 'Edit how this page is organized',
+    count: count || undefined,
     disabled: !pageId,
     onSelect: () => {
       if (!from) return;

@@ -39,3 +39,17 @@ export function forwardedShellChord(input: PaneShortcutInput, platform = process
     ? { key: input.key, meta: input.meta, control: input.control, shift: input.shift, alt: input.alt }
     : null;
 }
+
+/**
+ * The shell chords that work from any focus (⌘J, ⇧⌘J, ⌘K, ⌘,), when pressed
+ * in an iframe of the window: a preview or a component. Keys pressed there
+ * never reach the shell's document, so main hands these back to replay.
+ */
+export function frameShellChord(input: PaneShortcutInput, platform = process.platform): ShellChord | null {
+  if (input.type !== 'keyDown' || input.alt || !platformModifier(input, platform)) return null;
+  const key = input.key.toLowerCase();
+  const forwarded = key === 'j' || (!input.shift && (key === 'k' || key === ','));
+  return forwarded
+    ? { key: input.key, meta: input.meta, control: input.control, shift: input.shift, alt: input.alt }
+    : null;
+}

@@ -9,4 +9,4 @@ export {
   type DiffAnchorKey, type DiffLineModel, type DiffRow, type SplitPair,
 } from './diffRows';
 export { foldSegments, planIntraLine, type FoldPiece, type IntraLinePlan, type Seg } from './intraline';
-export { diffTextToReviewFileDiff } from './parseUnifiedDiff';
+export { diffTextToReviewFileDiff, parseUnifiedDiff as parseDiffFiles, type ParsedFileDiff } from './parseUnifiedDiff';

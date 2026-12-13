@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import TerminalShell from './TerminalShell';
@@ -21,7 +20,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatProjects: () => ({
       activeProject: null, activeProjectId: null, projects: store.projects, order: [], edges: [], theme: 'light', availableModes: [],
       agentStatus: null, warmFailedError: null, focusedNodeId: null, selection: new Set<string>(), hydrated: store.hydrated,
-      treeSelection: new Set<string>(), searchHighlightTerm: null,
+      treeSelection: new Set<string>(),
     }),
     useChatPanes: () => ({ openPanes: [], focusedPane: null, focusNonce: 0, paneItems: {}, viewMode: 'single' as const }),
     useChatActions: () => ({

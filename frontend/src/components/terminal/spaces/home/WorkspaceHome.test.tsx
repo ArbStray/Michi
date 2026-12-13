@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   dialog: vi.fn(),
   live: null as unknown,
   retry: vi.fn(),
-  opened: vi.fn(),
   newChat: vi.fn(),
   openConversation: vi.fn(async () => true),
   homeReads: [] as string[],
@@ -29,7 +28,6 @@ vi.mock('../../../../state/metaAgent/spacesFirstRun', async (importOriginal) => 
   ...(await importOriginal<typeof import('../../../../state/metaAgent/spacesFirstRun')>()),
   useSpacesFirstRun: () => ({ load: 'ready', data: mocks.live, error: null, unreachable: false, schedulerOff: false, justFinished: false }),
   retrySpacesFirstRunNow: mocks.retry,
-  markWorkspaceHomeOpened: mocks.opened,
 }));
 
 vi.mock('../../../../state/metaAgent/remoteSpaces', () => ({ useOfflineConnections: () => mocks.offline }));
@@ -118,7 +116,6 @@ beforeEach(() => {
   mocks.nodes = { n9: { title: 'Pages direction' } };
   mocks.live = null;
   mocks.retry.mockReset();
-  mocks.opened.mockReset();
   mocks.newChat.mockReset();
   mocks.revealBackendNode.mockReset().mockResolvedValue(true);
   mocks.selectProject.mockReset();
@@ -254,7 +251,7 @@ describe('Workspace home', () => {
     expect(rows.map((row) => row.textContent)).toEqual([
       // A running branch outranks the Home's "Stalled" for its conversation.
       'Notarize failureClaudeRunning · 50m ago',
-      'Release notes draftWaiting on you · 2h ago',
+      'Release notes draftNeeds you · 2h ago',
       'Incremental edge casesStalled · 3d ago',
     ]);
     fireEvent.click(rows[1]!);
@@ -381,7 +378,6 @@ describe('Workspace home', () => {
     expect(screen.getByRole('status').textContent).toContain('Michi is reading sample-notes’s 38 past conversations and writes them here when it is done.');
     expect(screen.queryByTestId('empty-editor')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Pages in this workspace' })).toBeNull();
-    expect(mocks.opened).not.toHaveBeenCalled();
   });
 
   it('follows the live first-run status when it is newer than the page’s own copy', () => {
@@ -391,13 +387,6 @@ describe('Workspace home', () => {
       summary: { state: 'waiting', summarizedAt: null }, haltedReason: null };
     view();
     expect(screen.getByRole('status').textContent).toContain('is reading sample-notes’s 38 past conversations');
-  });
-
-  it('marks the home opened once its first read is written', () => {
-    mocks.home = home([block('l', 'Line')], run('done', { updatedAt: 77 }));
-    mocks.page = (mocks.home as WorkspaceHomeDto).page;
-    view();
-    expect(mocks.opened).toHaveBeenCalledWith('local', 'ws-1', 77);
   });
 
   it('offers the empty-page editor once no first read is under way', () => {

@@ -3,7 +3,6 @@
  * the active one: the topbar names it "Assistant" and offers none of the
  * launchers that act on the active workspace.
  */
-import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
@@ -18,7 +17,6 @@ vi.mock('../../../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
   fetchTreeMessages: vi.fn(async () => []),

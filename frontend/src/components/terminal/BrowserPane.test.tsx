@@ -26,7 +26,7 @@ const createdState: BrowserSurfaceState = {
 const electronBridge = {
   browserCreate,
   browserSetBounds,
-  onBrowserState: vi.fn(() => vi.fn()),
+  onBrowserState: vi.fn((_handler: (next: BrowserSurfaceState) => void) => vi.fn()),
   onBrowserFocus: vi.fn(() => vi.fn()),
   onBrowserCloseRequest: vi.fn((handler: (surfaceId: string) => void) => {
     closeRequest = handler;
@@ -57,7 +57,8 @@ vi.mock('../../hooks/usePaneShellStyle', () => ({
 }));
 
 let electron: typeof electronBridge | null = electronBridge;
-vi.mock('../../lib/electronBridge', () => ({
+vi.mock('../../lib/electronBridge', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../lib/electronBridge')>(),
   getElectron: () => electron,
 }));
 
@@ -86,6 +87,14 @@ describe('BrowserPane native bridge', () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the outgoing reload glyph hidden from accessibility as Stop appears', async () => {
+    const view = render(<BrowserPane item={item} />);
+    await act(async () => resolveBrowserCreate?.(createdState));
+    const [publish] = electronBridge.onBrowserState.mock.calls.at(-1)!;
+    act(() => publish({ ...createdState, loading: true }));
+    expect(view.getByRole('button', { name: 'Stop' }).querySelector('span[aria-hidden=true] svg')).not.toBeNull();
+  });
 
   it('styles the address field as the shared input, so keyboard focus shows its ring', () => {
     const { getByRole } = render(<BrowserPane item={item} />);

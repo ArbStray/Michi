@@ -4,6 +4,7 @@ import type {
   ScheduledJobInput,
   ScheduledJobPatch,
   ScheduledJobPreviewResponse,
+  ScheduledJobRetryResponse,
   ScheduledJobRunDto,
   ScheduledJobRunEvent,
   ScheduledJobSchedule,
@@ -147,6 +148,12 @@ export async function deleteScheduledJob(id: string): Promise<void> {
 export async function runScheduledJobNow(id: string): Promise<ScheduledJobRunDto> {
   const { connectionId, url } = at(id);
   return scopeRun(connectionId, await json<ScheduledJobRunDto>(await request(connectionId, `${url}/run`, { method: 'POST' }), 'runScheduledJobNow'));
+}
+
+/** Tries a failed job again: it starts now, or queues for the next free run slot (Today's Retry). */
+export async function retryScheduledJob(id: string): Promise<ScheduledJobRetryResponse> {
+  const { connectionId, url } = at(id);
+  return json<ScheduledJobRetryResponse>(await request(connectionId, `${url}/retry`, { method: 'POST' }), 'retryScheduledJob');
 }
 
 export async function cancelScheduledJobRun(id: string): Promise<{ cancelled: boolean }> {

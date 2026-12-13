@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import type { ReviewThread } from 'michi-shared';
 import MarkdownContent from '../../MarkdownContent';
 import { UNTRUSTED_MARKDOWN } from '../../markdownProse';
-import { resultProseVars } from '../resultProseVars';
 import type { MarkdownFeatureProfile } from '../../MarkdownContent';
 import { HoverTip } from '../../ui/Popover';
 import { CheckIcon, ChevronDownIcon } from '../icons';
@@ -67,7 +66,7 @@ export function ReviewThreadCard({ paneId, thread, actions }: { paneId: string; 
               </HoverTip>
             ) : null}
           </div>
-          <MarkdownContent text={comment.body} size="sm" features={COMMENT_MARKDOWN} className={comment.isBot ? 'review-thread__body review-thread__body--bot' : 'review-thread__body'} style={resultProseVars} />
+          <MarkdownContent text={comment.body} size="sm" features={COMMENT_MARKDOWN} className={comment.isBot ? 'review-thread__body review-thread__body--bot' : 'review-thread__body'} />
         </div>
       ))}
       {bot && (

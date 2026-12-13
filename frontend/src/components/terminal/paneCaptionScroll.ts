@@ -19,8 +19,15 @@ export function captionCellPane(cell: Element): string | undefined {
   return paneCaptionId ?? paneCaptionFill;
 }
 
-/** The dashboard owns scrolling; captions are a non-scrolling projection. */
-export function bindPaneCaptionScroll(strip: HTMLElement, captions: readonly HTMLElement[], moving = false) {
+/**
+ * The dashboard owns scrolling; captions are a non-scrolling projection.
+ * `scripted`: a scripted scroll (scrollStripTo) is writing the strip's offset
+ * and the captions' in the same task, frame by frame. A native scroll
+ * timeline is sampled as a frame starts, so it would read one frame behind
+ * such a write: until the scripted scroll ends, the captions keep to the
+ * offsets written here.
+ */
+export function bindPaneCaptionScroll(strip: HTMLElement, captions: readonly HTMLElement[], scripted = false) {
   const viewport = captions[0].closest<HTMLElement>('[data-pane-caption-viewport]') ?? captions[0].parentElement!;
   // motion-dom declares its own global `ScrollTimeline`; read the native one untyped.
   const Timeline = (window as unknown as { ScrollTimeline?: ScrollTimelineConstructor }).ScrollTimeline;
@@ -35,7 +42,7 @@ export function bindPaneCaptionScroll(strip: HTMLElement, captions: readonly HTM
     if (next === range) return;
     range = next;
     mirror();
-    if (moving || !Timeline || captions.some(caption => typeof caption.animate !== 'function')) return;
+    if (scripted || !Timeline || captions.some(caption => typeof caption.animate !== 'function')) return;
     const frames = [{ transform: 'translateX(0px)' }, { transform: `translateX(${-range}px)` }];
     if (animations.length) {
       for (const animation of animations) (animation.effect as KeyframeEffect).setKeyframes(frames);
@@ -61,7 +68,7 @@ export function bindPaneCaptionScroll(strip: HTMLElement, captions: readonly HTM
     strip.scrollBy({ left: delta * unit, behavior: 'instant' });
   };
 
-  // Track animated grid widths as well as viewport resizes. Observe only the
+  // Track the grid's widths as well as viewport resizes. Observe only the
   // pane wrappers, never transcript mutations on the streaming hot path.
   const observer = new ResizeObserver(updateRange);
   observer.observe(strip);

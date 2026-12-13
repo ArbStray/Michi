@@ -1,11 +1,11 @@
-import { useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import type { AssistantBlock } from '../../state/chatTypes';
 import { artifactImageUrl } from '../../services/api/artifacts';
 import { Lightbox } from './Lightbox';
 import './ImageBlockView.css';
 
 type ImageBlock = Extract<AssistantBlock, { kind: 'image' }>;
-type Zoom = { src: string; filename: string; mimeType: string; size: number; caption?: string };
+type Zoom = { src: string; filename: string; mimeType: string; size: number; caption?: string; origin: HTMLElement | null };
 type PixelSize = { width: number; height: number };
 
 /**
@@ -24,7 +24,25 @@ function sameRatio(a: PixelSize, width: number, height: number): boolean {
   return Math.abs(a.width / a.height - width / height) <= 0.01 * (width / height);
 }
 
-export function ImageBlockView({ blocks }: { blocks: readonly AssistantBlock[] }) {
+function TranscriptImage({ id, live, drawn, onLoad, ...props }: ComponentProps<'img'> & {
+  id: string; live: boolean; drawn?: Set<string>;
+}) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [fresh] = useState(() => live && !!drawn && !drawn.has(id));
+  useLayoutEffect(() => {
+    drawn?.add(id);
+    if (fresh && ref.current && !ref.current.complete) ref.current.dataset.loading = '';
+  }, [id, fresh, drawn]);
+  return <img {...props} ref={ref} onLoad={event => {
+    if (event.currentTarget.hasAttribute('data-loading')) {
+      delete event.currentTarget.dataset.loading;
+      event.currentTarget.dataset.arrived = '';
+    }
+    onLoad?.(event);
+  }} />;
+}
+
+export function ImageBlockView({ blocks, live = false, drawn }: { blocks: readonly AssistantBlock[]; live?: boolean; drawn?: Set<string> }) {
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   // Sizes read from the loaded picture: a message saved without one, or one
@@ -53,8 +71,9 @@ export function ImageBlockView({ blocks }: { blocks: readonly AssistantBlock[] }
               data-sized={size ? '' : undefined}
               style={size ? frameStyle(size) : undefined}
               aria-label={b.caption || 'Open image'}
-              onClick={() =>
+              onClick={(e) =>
                 setZoom({
+                  origin: e.currentTarget.querySelector('img'),
                   src,
                   filename: b.path.split('/').pop() || b.path,
                   mimeType: b.mimeType,
@@ -63,7 +82,7 @@ export function ImageBlockView({ blocks }: { blocks: readonly AssistantBlock[] }
                 })
               }
             >
-              <img
+              <TranscriptImage id={b.id} live={live} drawn={drawn}
                 src={src}
                 alt={b.caption ?? ''}
                 width={size?.width}
@@ -89,6 +108,7 @@ export function ImageBlockView({ blocks }: { blocks: readonly AssistantBlock[] }
           mimeType={zoom.mimeType}
           size={zoom.size}
           caption={zoom.caption}
+          origin={zoom.origin}
           onClose={() => setZoom(null)}
         />
       )}

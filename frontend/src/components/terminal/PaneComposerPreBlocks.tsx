@@ -6,10 +6,11 @@ import { buildSlashEntries, resolveSlashRun, type SlashEntry } from '../../state
 import { artifactHasImagePreview } from 'michi-shared';
 import { attachmentImageUrl } from '../../services/api/artifacts';
 import { DUR, EASE } from '../../motion/tokens';
+import { fadePreBlock, usePreBlockArrival } from './preBlockArrival';
 import { useFresh } from '../../motion/useFresh';
 import { Button } from '../ui/controls';
 import { AssistantAttachmentsPreBlock } from './assistant/AssistantAttachments';
-import { CloseIcon, EditIcon, FileIcon } from './icons';
+import { CloseIcon, CornerDownRightIcon, EditIcon, FileIcon } from './icons';
 import { oneLine, sourceMeta } from './ContextItem';
 import { ContextTray } from './ContextTray';
 import { useReviewDrafts } from '../../state/reviewDrafts';
@@ -66,6 +67,8 @@ interface PaneComposerPreBlocksProps {
   slashEntries?: readonly SlashEntry[];
   /** A steer request is on its way. */
   steeringQueued: boolean;
+  /** Steer the queue into the running reply from its caption (a phone's; wider windows steer beside Stop). */
+  steer?: { busy: boolean; onSteer: () => void };
   /** Take an entry back into the composer. */
   onRestoreQueued: (queueId: string) => void;
   /** Send a paused queue now. */
@@ -84,6 +87,7 @@ export function PaneComposerPreBlocks({
   workspaceId,
   slashEntries,
   steeringQueued,
+  steer,
   onRestoreQueued,
   onSendQueuedNow,
   onEditPendingComment,
@@ -108,10 +112,12 @@ export function PaneComposerPreBlocks({
           <QueueBlock
             key="queue"
             queued={queued}
+            afterMount={mountedRef.current}
             slashEntries={slashEntries ?? LOCAL_SLASH_ENTRIES}
             paused={!!node.queueErrored}
             stopped={!!node.queueStopped}
             steering={steeringQueued}
+            steer={steer}
             onSendNow={node.status !== 'streaming' ? onSendQueuedNow : undefined}
             onRestore={onRestoreQueued}
           />
@@ -146,6 +152,7 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
   onRemove: (attachmentId: string) => void;
 }) {
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const arrival = usePreBlockArrival();
   if (items.length === 0) return null;
   return (
     <div className="t-att-pending-row">
@@ -154,7 +161,7 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
 
         if (thumbSrc && !broken.has(thumbSrc)) {
           return (
-            <span key={p.id} title={p.name} className="t-att-pending-item t-reveal-host" style={{ display: 'inline-block' }}>
+            <span ref={arrival} key={p.id} title={p.name} className="t-att-pending-item t-reveal-host" style={{ display: 'inline-block' }}>
               <img
                 src={thumbSrc}
                 alt={p.name}
@@ -174,7 +181,7 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
         }
 
         return (
-          <span key={p.id} className="t-att-pending-item t-att-pending-file t-reveal-host" title={p.absPath}>
+          <span ref={arrival} key={p.id} className="t-att-pending-item t-att-pending-file t-reveal-host" title={p.absPath}>
             <FileIcon size="sm" style={{ opacity: 0.7, flexShrink: 0 }} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 }}>
               {p.name}
@@ -211,19 +218,21 @@ function queueStatus(count: number, paused: boolean, stopped: boolean, together:
  * when the queue goes and holds the one action that changes that. While the
  * queue leaves it is out of the a11y tree and inert.
  */
-function QueueBlock({ queued, slashEntries, paused, stopped, steering, onSendNow, onRestore }: {
+function QueueBlock({ queued, afterMount, slashEntries, paused, stopped, steering, steer, onSendNow, onRestore }: {
   queued: readonly PendingQueuedMessage[];
+  afterMount: boolean;
   slashEntries: readonly SlashEntry[];
   /** The queue waits for the user: its turn errored, or was stopped (stopped). */
   paused: boolean;
   stopped: boolean;
   steering: boolean;
+  steer?: { busy: boolean; onSteer: () => void };
   /** Absent while a turn runs. */
   onSendNow?: () => void;
   onRestore: (queueId: string) => void;
 }) {
   const present = useIsPresent();
-  const fresh = useFresh(queued[0].queuedAt);
+  const fresh = useFresh(afterMount ? queued[0].queuedAt : undefined);
   const reduced = useReducedMotionConfig() === true;
   const busy = steering || queued.some((entry) => entry.steering);
   const [lead, rest] = queueStatus(queued.length, paused, stopped, nextQueuedBatch(queued, slashEntries).length === queued.length, busy);
@@ -235,14 +244,21 @@ function QueueBlock({ queued, slashEntries, paused, stopped, steering, onSendNow
       aria-hidden={present ? undefined : true}
       inert={!present}
     >
-      <div className="t-queue-cap" data-fresh={fresh || undefined}>
-        <span><span className="t-queue-lead">{lead}</span>{rest}</span>
+      <div className="t-queue-cap" ref={fresh ? fadePreBlock : undefined} data-fresh={fresh || undefined}>
+        {/* Steer says what the rest would: the queue need not wait for the reply's end. */}
+        <span><span className="t-queue-lead">{lead}</span>{steer ? '' : rest}</span>
+        {steer && (
+          <Button className="t-queue-steer" busy={steer.busy} busyLabel="Steering…"
+            aria-label={steer.busy ? 'Steering…' : 'Steer'} onClick={steer.onSteer}>
+            <CornerDownRightIcon size="sm" />Steer
+          </Button>
+        )}
         {paused && onSendNow && <Button size="sm" onClick={onSendNow}>Send now</Button>}
       </div>
       <ol className="t-queue-lines" aria-label="Queued messages">
         <AnimatePresence initial={false}>
           {queued.map((entry) => (
-            <QueuedLine key={entry.id} entry={entry} reduced={reduced} disabled={busy} onRestore={onRestore} />
+            <QueuedLine key={entry.id} entry={entry} afterMount={afterMount} reduced={reduced} disabled={busy} onRestore={onRestore} />
           ))}
         </AnimatePresence>
       </ol>
@@ -251,15 +267,16 @@ function QueueBlock({ queued, slashEntries, paused, stopped, steering, onSendNow
 }
 
 /** One queued message. While it leaves it is out of the a11y tree and inert. */
-function QueuedLine({ entry, reduced, disabled, onRestore }: {
+function QueuedLine({ entry, afterMount, reduced, disabled, onRestore }: {
   entry: PendingQueuedMessage;
+  afterMount: boolean;
   reduced: boolean;
   /** A steer request is taking the queue. */
   disabled: boolean;
   onRestore: (queueId: string) => void;
 }) {
   const present = useIsPresent();
-  const fresh = useFresh(entry.queuedAt);
+  const fresh = useFresh(afterMount ? entry.queuedAt : undefined);
   const text = oneLine(entry.value);
   const files = entry.attachments;
   const filesLabel = files.length === 1 ? files[0].name : `${files.length} files`;
@@ -276,7 +293,7 @@ function QueuedLine({ entry, reduced, disabled, onRestore }: {
       <button
         type="button"
         className="t-queue-line t-reveal-host"
-        data-fresh={fresh || undefined}
+        ref={fresh ? fadePreBlock : undefined} data-fresh={fresh || undefined}
         aria-label={name ? `Edit queued message: ${name}` : 'Edit queued message'}
         aria-disabled={disabled || undefined}
         onClick={disabled ? undefined : () => onRestore(entry.id)}

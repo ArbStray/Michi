@@ -48,7 +48,8 @@ import { revertRunPageChanges } from '../pages/pageChanges';
 import { pagesMadeBy } from '../pages/repository';
 import { checkinMemoryHolds } from './checkinNode';
 import { companionEvents, type CompanionEventBus } from './delivery';
-import { checkinRunSends, getRun, markRunUndone, recordRunPost, runItemAndGoalChanges, undoRunChanges } from './repository';
+import { checkinRunSends, getRun, markRunUndone, recordRunChanges, recordRunPost, runItemAndGoalChanges, undoRunChanges } from './repository';
+import { changesOnlyAPostShows } from './checkinWrites';
 import { companionPostReceipt } from './prompts';
 import { getCompanionSettings } from './settings';
 import type { CompanionClock, CompanionMessageNotifier } from './types';
@@ -104,7 +105,7 @@ function databaseTitleBefore(databaseId: string, before: number, renamedFrom: st
   const db = getDb();
   const row = db.prepare('SELECT title, created_at FROM page_databases WHERE id = ?').get(databaseId) as { title: string; created_at: number } | undefined;
   if (!row || row.created_at >= before) return null;
-  const first = db.prepare(`SELECT source_node_id, json_extract(target, '$.kind') AS kind, json_extract(before_json, '$.database.revision') AS revision
+  const first = db.prepare(`SELECT source_node_id, json_extract(target, '$.kind') AS kind, base_rev AS revision
       FROM page_changes WHERE database_id = ? ORDER BY seq ASC LIMIT 1`).get(databaseId) as { source_node_id: string | null; kind: unknown; revision: unknown } | undefined;
   if (first && first.kind === 'database' && first.revision === 1 && checkinSourceNode(first.source_node_id)) return null;
   const title = renamedFrom ?? row.title;
@@ -239,8 +240,9 @@ function withdrawChanges(runId: string, deps: CompanionPostDeps): void {
  * it on the run (posted_message_id, posted_at, the receipt's changes),
  * tells the snapshot's subscribers (`conversation`, for the unread count)
  * and hands it to the notification gate (companionSpoke; its rules decide
- * whether a notice goes out). Null when there is nothing to post (no text,
- * nothing changed). Throws CompanionCheckinWithdrawn when what the
+ * whether a notice goes out). Null when there is nothing to post: no text,
+ * and nothing changed that only a post shows (changesOnlyAPostShows; a run
+ * that changed only Today items records them on the run, unposted). Throws CompanionCheckinWithdrawn when what the
  * check-in's memory pack showed no longer holds as its turn in V comes up
  * (its changes undone first, the receipt of its follow-ups posted), and what
  * postSelfMessage throws.
@@ -248,7 +250,16 @@ function withdrawChanges(runId: string, deps: CompanionPostDeps): void {
 export async function postCompanionMessage(input: CompanionPostInput, deps: CompanionPostDeps): Promise<CompanionPostResult | null> {
   const changes = input.changes ?? checkinRunChanges(input.runId);
   const own = input.text?.trim() ?? '';
-  if (!own && changes.length === 0) return null;
+  if (!own && changesOnlyAPostShows(changes).length === 0) {
+    if (changes.length === 0) return null;
+    // Only Today items changed: Today shows each with its Undo, so no receipt; Activity still lists the run.
+    if (!checkinMemoryHolds(input.runId)) {
+      withdrawChanges(input.runId, deps);
+      throw new CompanionCheckinWithdrawn(input.runId);
+    }
+    recordRunChanges(input.runId, changes);
+    return null;
+  }
   const text = own || receiptText(changes, input.stoppedEarly === true);
   const messageId = companionPostId(input.runId);
   const followUps = own ? input.followUps?.filter((label) => label.trim()) ?? [] : [];

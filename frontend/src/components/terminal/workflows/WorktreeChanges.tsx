@@ -1,5 +1,6 @@
-import React from 'react';
+import { BusyLabel } from '../../ui/controls';
 import { plural, type WorkflowChangesDto } from 'michi-shared';
+import { confirmDialog } from '../../ui/ConfirmDialog';
 import './workflowScript.css';
 
 /**
@@ -58,6 +59,13 @@ export function WorktreeChanges({ changes, commands, pending, stepName }: {
   const busy = !!pending;
   const open = changes.status === 'pending';
   const hasActions = !!commands && (open ? !!(commands.apply || commands.discard || commands.reviewDiff) : !!commands.reviewDiff && changes.status !== 'discarded');
+  const discard = async () => {
+    if (await confirmDialog({
+      title: 'Discard the changes?',
+      message: `Deletes the ${changes.worktrees} worktrees and their changes. This can’t be undone.`,
+      confirmLabel: `Discard ${fileCount(changes)} files`,
+    })) commands?.discard?.();
+  };
   return (
     <section className="wf-changes" data-testid="workflow-changes" data-status={changes.status} aria-label="Changes from this workflow">
       <div className="wf-changes-head">{heading(changes)}</div>
@@ -101,13 +109,13 @@ export function WorktreeChanges({ changes, commands, pending, stepName }: {
         <div className="wf-changes-actions">
           {open && commands.apply && (
             <button type="button" className="workflow-card-btn" data-variant="go" disabled={busy} aria-busy={pending === 'apply' || undefined} onClick={commands.apply}>
-              {pending === 'apply' ? 'Applying…' : 'Apply to this checkout'}
+              <BusyLabel busy={pending === 'apply'} label="Applying…">Apply to this checkout</BusyLabel>
             </button>
           )}
           {commands.reviewDiff && <button type="button" className="workflow-card-btn" disabled={busy} onClick={commands.reviewDiff}>Review diff</button>}
           {open && commands.discard && (
-            <button type="button" className="workflow-card-btn" data-variant="reject" disabled={busy} aria-busy={pending === 'discard' || undefined} onClick={commands.discard}>
-              {pending === 'discard' ? 'Discarding…' : 'Discard'}
+            <button type="button" className="workflow-card-btn" data-variant="reject" disabled={busy} aria-busy={pending === 'discard' || undefined} onClick={() => { void discard(); }}>
+              <BusyLabel busy={pending === 'discard'} label="Discarding…">Discard…</BusyLabel>
             </button>
           )}
         </div>

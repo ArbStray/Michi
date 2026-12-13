@@ -52,7 +52,7 @@ describe('scheduled maintenance runtime isolation', () => {
       exposedToolNames: new Set(MAINTENANCE_TOOL_NAMES),
       getActiveMaintenanceExecutionContext: () => null,
       isServing: () => true,
-      onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unused' }),
     });
     const tools = (buildMcpServerForSlot(slot) as any)._registeredTools as Record<string, { handler(args: unknown): Promise<any> }>;
@@ -68,7 +68,7 @@ describe('scheduled maintenance runtime isolation', () => {
       maintenance: true,
       exposedToolNames: new Set(MAINTENANCE_TOOL_NAMES),
       getActiveMaintenanceExecutionContext: () => null,
-      onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unused' }),
     }, { workspaceId: 'ws-1' });
     const mcpServer = buildMcpServerForSlot(slot) as any;

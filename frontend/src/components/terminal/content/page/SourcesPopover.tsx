@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useIsPresent } from 'motion/react';
 import { PopoverSurface } from '../../../ui/Popover';
 import { useOverlayFocus } from '../../../ui/useOverlayFocus';
 import { useBackLayer } from '../../../../lib/backStack';
-import { placeBelowAnchor } from '../../../ui/useAnchoredPosition';
+import { placeBelowAnchor, useDismissWhenAnchorMoves } from '../../../ui/useAnchoredPosition';
 import { ChatIcon, FileIcon } from '../../icons';
 import { isImeComposing } from '../../../../lib/ime';
 import './michiPage.css';
@@ -61,6 +61,12 @@ export function SourcesPopover({
     setPosition(placeBelowAnchor(anchor.getBoundingClientRect(), { width: box?.width || WIDTH, height: box?.height || 0 }, { align: 'end', gap: GAP, pad: PAD }));
   }, [anchor]);
 
+  // An outside press, a resize or the anchor scrolling away: focus inside goes back to the Sources button.
+  const dismiss = useCallback(() => {
+    if (surfaceRef.current?.contains(document.activeElement)) anchor.focus({ preventScroll: true });
+    onCloseRef.current();
+  }, [anchor]);
+
   useEffect(() => {
     if (!present) return;
     const onKey = (event: KeyboardEvent) => {
@@ -70,10 +76,6 @@ export function SourcesPopover({
       anchor.focus({ preventScroll: true });
       onCloseRef.current();
     };
-    const dismiss = () => {
-      if (surfaceRef.current?.contains(document.activeElement)) anchor.focus({ preventScroll: true });
-      onCloseRef.current();
-    };
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (target && (surfaceRef.current?.contains(target) || anchor.contains(target))) return;
@@ -81,15 +83,12 @@ export function SourcesPopover({
     };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onPointer, true);
-    window.addEventListener('resize', dismiss);
-    window.addEventListener('scroll', dismiss, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onPointer, true);
-      window.removeEventListener('resize', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
     };
-  }, [present, anchor]);
+  }, [present, anchor, dismiss]);
+  useDismissWhenAnchorMoves(present, anchor, dismiss);
 
   return (
     <PopoverSurface

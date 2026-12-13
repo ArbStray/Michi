@@ -16,7 +16,7 @@ import { buildTreeContextMenu } from '../../../lib/treeContextMenu';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import type { MenuSection } from '../../ContextMenu';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../../state/chatTypes';
-import { exportPanelEvent } from '../../../state/appEvents';
+import { exportPanelEvent, revealWorkspaceEvent } from '../../../state/appEvents';
 
 type Expanded = Prefs['sidebarExpanded'];
 
@@ -120,15 +120,20 @@ function pinBeforeSwitch(
  *
  * `phoneDrawer`: the view is the phone drawer's, whose conversations fold by
  * ST-36 (see `isThreadOpen`).
+ *
+ * `listsWorkspaces`: the view has a header per workspace, so it shows a
+ * workspace the user jumped to from its header (see the reveal below).
  */
 export function useSidebarTreeController({
   onActivate,
   branchIdsForProject,
   phoneDrawer = false,
+  listsWorkspaces = false,
 }: {
   onActivate?: () => void;
   branchIdsForProject: (project: Project) => string[];
   phoneDrawer?: boolean;
+  listsWorkspaces?: boolean;
 }) {
   const { projects, activeProjectId, activeProject, selection, treeSelection, focusedNodeId } = useChatProjects();
   const { focusedPane, openPanes, tabPanes, paneItems } = useChatPanes();
@@ -399,22 +404,81 @@ export function useSidebarTreeController({
 
   const isBranchSelected = useCallback((nodeId: string) => selection.has(nodeId), [selection]);
 
-  // ── Reveal the focused pane ──
+  // ── Reveal the focused pane, or the workspace the user jumped to ──
   // Expand the owning workspace, thread and every ancestor branch so the row
   // becomes visible, then scroll it into view on desktop. Runs only when focusedPane
   // changes; the ref holds the latest projects so a manual collapse/expand by
   // the user isn't undone by unrelated updates (e.g. background streams).
   // The phone drawer needs the workspace alone: its current thread opens
   // itself (isThreadOpen) and shows every branch at one level.
-  const revealRef = useRef({ projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer });
-  revealRef.current = { projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer };
+  //
+  // ⌘K's workspace rows land on Home, which has no row to show, so the list
+  // brings that workspace's header to its top instead of nudging the pane the
+  // switch focused into view at the list's bottom edge. The switch focuses
+  // one of the workspace's panes some commits after the jump, through no
+  // pane at all, so the jump lasts until the focus has left the pane it
+  // started from (`from`) and landed on a pane. Landing in the workspace is
+  // the switch's own focus change; landing anywhere else is the user's.
+  const revealRef = useRef({ projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane });
+  revealRef.current = { projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane };
   const readNode = useChatNodeReader();
   const lastFocusedRef = useRef<string | null>(null);
+  const workspaceJumpRef = useRef<{ projectId: string; from: string | null } | null>(null);
+  const [workspaceJumps, setWorkspaceJumps] = useState(0);
   useEffect(() => {
+    if (!listsWorkspaces) return;
+    return revealWorkspaceEvent.subscribe(({ projectId }) => {
+      workspaceJumpRef.current = { projectId, from: revealRef.current.focusedPane };
+      setWorkspaceJumps((count) => count + 1);
+    });
+  }, [listsWorkspaces]);
+  useEffect(() => {
+    const { projects: all, activeProject: active, activeProjectId: pid, phoneDrawer: drawer } = revealRef.current;
+    // Wait two frames so the expansion-driven re-render commits before we
+    // query the DOM — collapsed rows aren't in the document until React
+    // paints with the new `sidebarExpanded`.
+    const scrollAfterExpansion = (find: () => Element | null, block: ScrollLogicalPosition) => {
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          // Reduce motion (the OS setting or the app's) jumps instead of gliding.
+          const smooth = !prefersReducedMotion(revealRef.current.reduceMotion);
+          find()?.scrollIntoView({ block, behavior: smooth ? 'smooth' : 'auto' });
+        });
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    };
+
+    const jump = workspaceJumpRef.current;
+    if (jump) {
+      const target = all.find((p) => p.id === jump.projectId);
+      const inTarget = !!focusedPane && !!target && findTreeIdForNode(focusedPane, target) !== null;
+      // Still on the pane the jump started from, or on none: the switch has not focused its pane yet.
+      const switching = !focusedPane || (!inTarget && focusedPane === jump.from);
+      // Once the focus has left that pane, coming back to it is somewhere the user went.
+      if (!focusedPane) jump.from = null;
+      if (!switching) workspaceJumpRef.current = null;
+      // A pane of another workspace is where the user went since: its row, below.
+      if (switching || inTarget) {
+        if (focusedPane) lastFocusedRef.current = focusedPane;
+        updateExpanded((cur) => (isWorkspaceExpanded(cur, jump.projectId, pid)
+          ? cur
+          : { ...cur, workspaces: { ...cur.workspaces, [jump.projectId]: true } }));
+        // Opening the phone drawer browses the list from its own scroll position.
+        if (drawer) return;
+        return scrollAfterExpansion(
+          () => document.querySelector(`[data-sidebar-workspace="${CSS.escape(jump.projectId)}"]`),
+          'start',
+        );
+      }
+    }
+
     if (!focusedPane) return;
     const previous = lastFocusedRef.current;
     lastFocusedRef.current = focusedPane;
-    const { projects: all, activeProject: active, activeProjectId: pid, phoneDrawer: drawer } = revealRef.current;
     // The open conversation was archived or deleted and the store opened
     // another in its place. The user did not go there, so the list stays
     // where they were reading it.
@@ -467,25 +531,11 @@ export function useSidebarTreeController({
     // Opening the phone drawer browses the list from its own scroll position.
     if (drawer) return;
 
-    // Wait two frames so the expansion-driven re-render commits before we
-    // query the DOM — collapsed rows aren't in the document until React
-    // paints with the new `sidebarExpanded`.
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        const el = document.querySelector(
-          `[data-sidebar-row="${CSS.escape(focusedPane)}"]`,
-        ) as HTMLElement | null;
-        // Reduce motion (the OS setting or the app's) jumps instead of gliding.
-        const smooth = !prefersReducedMotion(revealRef.current.reduceMotion);
-        el?.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
-      });
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-    };
-  }, [focusedPane, updateExpanded, readNode]);
+    return scrollAfterExpansion(
+      () => document.querySelector(`[data-sidebar-row="${CSS.escape(focusedPane)}"]`),
+      'nearest',
+    );
+  }, [focusedPane, workspaceJumps, updateExpanded, readNode]);
 
   // ── Branch context menu ──
   const [menu, setMenu] = useState<BranchMenu | null>(null);

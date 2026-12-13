@@ -46,6 +46,7 @@ export const WORKFLOW_CHIP: Record<WorkflowRunStatus, { label: string; color: st
   cancelled: { label: 'Stopped', color: 'var(--term-muted)', fill: 'var(--term-alt)' },
 };
 export const WORKFLOW_NEEDS_YOU_CHIP = { label: 'Needs you', color: 'var(--term-waiting-text)', fill: 'var(--term-waiting-f)' };
+export const WORKFLOW_START_REQUESTED_LABEL = 'Starts when Michi finishes';
 /** A script run that only waits on something outside (a CR, a pipeline, a time, U5): grey, no running light, not the waiting-on-you hue. */
 export const WORKFLOW_WAITING_CHIP = { label: 'Waiting', color: 'var(--term-mid)', fill: 'var(--term-alt)' };
 

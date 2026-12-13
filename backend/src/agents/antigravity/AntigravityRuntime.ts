@@ -1,3 +1,4 @@
+import { agentSpawnEnv } from "../agentSpawnEnv";
 import { ANTIGRAVITY_RUNTIME_DESCRIPTOR } from "./antigravityDescriptor";
 import { spawnAgentProcess } from "../processTree";
 import path from "node:path";
@@ -109,7 +110,6 @@ export class AntigravityRuntime implements AgentRuntime {
     const firstTurnPrefix = buildFirstTurnPrefix({
       cwd: opts.cwd,
       contextManifest: opts.contextManifest,
-      extraContexts: opts.extraContexts,
       ancestors: ancestorChain,
       mergeContexts: opts.mergeContexts,
       workspaceInstructions,
@@ -241,6 +241,7 @@ export class AntigravityRuntime implements AgentRuntime {
 async function runModelsCommand(binaryPath: string): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawnAgentProcess(binaryPath, ["models"], {
+      env: agentSpawnEnv(),
       // AGY keeps waiting when Node leaves its stdin pipe open. An ignored
       // stdin matches normal non-interactive shell invocation and lets the
       // catalog command exit as soon as it has printed the models.

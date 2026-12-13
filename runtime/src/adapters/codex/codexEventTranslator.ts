@@ -1,7 +1,10 @@
 import type { NormalizedEvent } from '../../contract/events';
 import { omitInlineImages, truncateToolOutput, truncateToolPayload } from '../../contract/toolPayload';
 import { contextFillPercentage } from '../../contract/usage';
+import { CodexAgentMessages } from './codexAgentMessages';
 import { parseJsonAnswer } from '../../core/structuredAnswer';
+import { providerBoundaryErrorCode } from '../../core/providerTurnError';
+import { TURN_ERROR_CODES } from 'michi-shared';
 import {
   CODEX_COLLAB_ITEM,
   CODEX_SUBAGENT_ACTIVITY_ITEM,
@@ -27,6 +30,7 @@ const N = {
   mcpToolCallProgress: 'item/mcpToolCall/progress',
   planDelta: 'item/plan/delta',
   turnPlanUpdated: 'turn/plan/updated',
+  turnDiffUpdated: 'turn/diff/updated',
   tokenUsageUpdated: 'thread/tokenUsage/updated',
   turnStarted: 'turn/started',
   turnCompleted: 'turn/completed',
@@ -381,7 +385,7 @@ export interface CodexTranslatorOptions {
  */
 export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, options: CodexTranslatorOptions = {}): CodexTranslatorHandle {
   let turnStartMs: number = Date.now();
-  let lastRuntimeError: string | undefined;
+  let lastRuntimeError: unknown;
   let lastReasoningSummaryPartKey: string | undefined;
   // The agentMessage item whose text streamed last this turn. Codex sends a
   // commentary message ("I'll check…") and the answer as separate items, often
@@ -389,8 +393,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
   // ("…`ls ~`.I can't…"), so a new item starts a new paragraph (as Claude's
   // translator does between text blocks).
   let lastAgentMessageItemId: string | undefined;
-  // That item's text: with an outputSchema, the turn's final one is its structured output.
-  let lastAgentMessageText = '';
+  let messages = options.structuredOutput ? new CodexAgentMessages() : undefined;
+  let retrying = false;
   // Last context-window fill % observed from tokenUsageUpdated this turn, so
   // the turn-end usage_summary can report it instead of a hardcoded 0
   // (matches claudeEventTranslator). Persists across turns because the
@@ -411,7 +415,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
     lastRuntimeError = undefined;
     lastReasoningSummaryPartKey = undefined;
     lastAgentMessageItemId = undefined;
-    lastAgentMessageText = '';
+    messages = options.structuredOutput ? new CodexAgentMessages() : undefined;
+    retrying = false;
     lastTurnTokenUsage = undefined;
     turnBaseTokens = undefined;
     threadTokens = undefined;
@@ -430,6 +435,12 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
     // Guard: always treat params as a plain object, never throw on missing keys.
     const p = params ?? {};
 
+    if (retrying && (method === N.agentMessageDelta || method === N.reasoningTextDelta || method === N.reasoningSummaryTextDelta
+      || method === N.itemStarted || method === N.itemCompleted || method === N.planDelta || method === N.turnCompleted)) {
+      retrying = false;
+      emit({ kind: 'retry_end' });
+    }
+
     switch (method) {
       // ── Text streaming ──────────────────────────────────────────────────────
 
@@ -440,9 +451,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         if (itemId && lastAgentMessageItemId !== undefined && itemId !== lastAgentMessageItemId) {
           emit({ kind: 'chunk', text: '\n\n' });
         }
-        if (itemId !== lastAgentMessageItemId) lastAgentMessageText = '';
         if (itemId) lastAgentMessageItemId = itemId;
-        lastAgentMessageText += text;
+        messages?.delta(itemId, text);
         emit({ kind: 'chunk', text });
         break;
       }
@@ -540,6 +550,15 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       case N.itemCompleted: {
         const item = (p['item'] ?? p) as Record<string, unknown>;
         const itemType = typeof item['type'] === 'string' ? item['type'] : '';
+        if (itemType === 'agentMessage' && messages) {
+          const remaining = messages.complete(item);
+          if (remaining) {
+            if (lastAgentMessageItemId !== undefined && lastAgentMessageItemId !== item.id) emit({ kind: 'chunk', text: '\n\n' });
+            if (typeof item.id === 'string') lastAgentMessageItemId = item.id;
+            emit({ kind: 'chunk', text: remaining });
+          }
+          break;
+        }
         if (COMPACTION_ITEM_TYPES.has(itemType)) {
           emit({ kind: 'compaction_end', detail: itemType });
           break;
@@ -631,6 +650,12 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
               priority: 'medium' as const,
             })),
         });
+        break;
+      }
+
+      case N.turnDiffUpdated: {
+        const diff = p['diff'];
+        if (typeof diff === 'string') emit({ kind: 'turn_diff', diff });
         break;
       }
 
@@ -728,16 +753,22 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
           ...(threadTokens ? { turnTokens: tokensSince(threadTokens, turnBaseTokens) } : {}),
         });
         if (stopReason === 'failed') {
+          const error = turn['error'] ?? lastRuntimeError;
+          const message = errorMessage(error) ?? 'Codex turn failed';
+          const code = isRecord(error) && error['codexErrorInfo'] === 'serverOverloaded'
+            ? TURN_ERROR_CODES.providerOverloaded
+            : providerBoundaryErrorCode(error) ?? providerBoundaryErrorCode(message);
           emit({
             kind: 'runtime_error',
-            error: errorMessage(turn['error']) ?? lastRuntimeError ?? 'Codex turn failed',
+            error: message,
+            ...(code ? { code } : {}),
           });
           emit({ kind: 'turn_end', stopReason: 'error' });
           lastRuntimeError = undefined;
           break;
         }
         emit({ kind: 'turn_end', stopReason: stopReason === 'interrupted' ? 'cancelled' : stopReason,
-          ...(options.structuredOutput && stopReason !== 'interrupted' ? { structuredOutput: parseJsonAnswer(lastAgentMessageText) } : {}) });
+          ...(messages && stopReason !== 'interrupted' ? { structuredOutput: parseJsonAnswer(messages.answer()) } : {}) });
         lastRuntimeError = undefined;
         break;
       }
@@ -758,7 +789,11 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         // Keep the latest detail and let turn/completed decide whether the turn
         // actually failed; retryable notifications must not create a false MCP
         // banner or terminate a turn that later succeeds.
-        lastRuntimeError = errorMessage(p['error']) ?? errorMessage(p) ?? 'Codex runtime error';
+        lastRuntimeError = p['error'] ?? (errorMessage(p) ? p : 'Codex runtime error');
+        if (p.willRetry === true) {
+          retrying = true;
+          emit({ kind: 'retry_start', detail: errorMessage(lastRuntimeError) });
+        }
         break;
       }
 

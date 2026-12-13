@@ -7,7 +7,7 @@ import MentionEditor, { type MentionEditorHandle } from './MentionEditor';
 async function editorWith(text: string) {
   const ref = createRef<MentionEditorHandle>();
   render(<MentionEditor ref={ref} value="" mentions={[]} onChange={vi.fn()} currentNodeId="current"
-    onSubmit={vi.fn()} artifacts={[{ id: 'notes', name: 'Design notes', filePath: 'notes.md', source: 'user', createdAt: 1, updatedAt: 1 }]} />);
+    onSubmit={vi.fn()} artifacts={[{ id: 'notes', name: 'Design notes', filePath: 'notes.md', source: 'user', createdAt: 1, updatedAt: 1, pageId: 'pg-ctx-notes' }]} />);
   await waitFor(() => expect(ref.current?.editor).toBeTruthy());
   const editor = ref.current!.editor!;
   if (text) await act(async () => { editor.commands.insertContent(text); });
@@ -21,7 +21,8 @@ describe('MentionEditorHandle.startMention', () => {
   it.each([
     ['', '@'],
     ['Look at', 'Look at @'],
-    ['帮我看看', '帮我看看 @'],
+    ['帮我看看', '帮我看看@'],
+    ['look.', 'look.@'],
     ['Look ', 'Look @'],
   ])('types @ after %j so the picker opens', async (text, expected) => {
     const { handle, editor } = await editorWith(text);
@@ -30,11 +31,19 @@ describe('MentionEditorHandle.startMention', () => {
     await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
   });
 
-  it('spaces a caret in the middle of the text from the word before it', async () => {
+  it('spaces a caret in the middle of the text from an ASCII word before it, not from Chinese', async () => {
     const { handle, editor } = await editorWith('看看这个');
     caretAt(editor, 3);
     await act(async () => { handle.startMention(); });
-    expect(editor.getText()).toBe('看看 @这个');
+    expect(editor.getText()).toBe('看看@这个');
+    await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
+  });
+
+  it('spaces an @ from an ASCII word', async () => {
+    const { handle, editor } = await editorWith('seethis');
+    caretAt(editor, 4);
+    await act(async () => { handle.startMention(); });
+    expect(editor.getText()).toBe('see @this');
     await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
   });
 

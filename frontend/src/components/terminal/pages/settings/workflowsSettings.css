@@ -1,25 +1,330 @@
-/* Settings › Workflows (WorkflowsPane.tsx): the template library as rows of
-   name, source, trust and last run; on a narrow page each row stacks. */
+/* Settings › Workflows (WorkflowsPane.tsx, WorkflowShape.tsx): the template
+   library as cards, each drawing its steps from meta, and a workflow's detail
+   level with its graph, which runs top to bottom on a narrow page. */
 .wf-lib {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
-  container-type: inline-size;
 }
-.wf-lib-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 6px 12px;
-  align-items: start;
-  padding: 8px 4px;
-
-  font-size: var(--fs-md);
-}
-.wf-lib-main {
+.wf-card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius);
+  font-size: var(--fs-md);
+}
+@media (hover: hover) {
+  .wf-card:has(.wf-card-open:hover) { background: var(--term-hover-bg, var(--term-alt)); }
+}
+.wf-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
+}
+/* The card's open action: its name, stretched over the card; the controls in it sit above. */
+.wf-card-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wf-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.wf-card-open:focus-visible { outline: 2px solid transparent; }
+.wf-card:has(.wf-card-open:focus-visible) { outline: var(--focus-ring); outline-offset: 1px; }
+.wf-card-actions,
+.wf-card-top .wf-lib-tag,
+.wf-card-flags { position: relative; z-index: 1; }
+.wf-card-spacer { flex: 1; }
+.wf-card-flags {
+  display: inline-flex;
+  gap: 8px;
+  color: var(--term-muted);
+}
+.wf-card-run { font-size: var(--fs-sm); }
+.wf-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--term-line);
+}
+.wf-card-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--term-line);
+  border-radius: var(--ui-radius);
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+}
+.wf-card-hidden .wf-lib-name { color: var(--term-muted); font-weight: 400; }
+
+/* The card's strip: one box per step, a mark per role, a diamond where you decide. */
+.wf-shape {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-shape-step {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+.wf-shape-step[data-gate] { flex: 0 0 28px; }
+.wf-shape-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+}
+.wf-shape-step[data-gate] .wf-shape-box { border: 0; }
+/* The arrow to the next step, in the gap. */
+.wf-shape-step:not(:last-child) .wf-shape-box::after {
+  content: '';
+  position: absolute;
+  left: calc(100% + 3px);
+  top: 50%;
+  width: 10px;
+  border-top: 1px solid var(--term-faint);
+}
+.wf-shape-step[data-gate]:not(:last-child) .wf-shape-box::after { left: 100%; }
+.wf-shape-title {
+  overflow: hidden;
+  color: var(--term-mid);
+  font-size: var(--fs-xs);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-gate {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--term-mid);
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.wf-gate > svg { transform: rotate(-45deg); color: var(--term-fg); }
+.wf-gate[data-size='lg'] { width: 30px; height: 30px; }
+/* A role whose model the run chooses. */
+.wf-role-open {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: 1.5px dashed var(--term-mid);
+  border-radius: var(--ui-radius-pill);
+}
+.wf-role-open[data-size='sm'] { width: 18px; height: 18px; }
+.mm-avatars > .wf-role-open + .wf-role-open,
+.mm-avatars > .mm-avatar + .wf-role-open,
+.mm-avatars > .wf-role-open + .mm-avatar { margin-left: 4px; }
+
+/* How a run ended: Done, Failed or Stopped, when, and on the detail how long. */
+.wf-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--term-muted);
+}
+.wf-run-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-mid);
+}
+.wf-run[data-status='completed'] .wf-run-dot { background: var(--term-digest); }
+.wf-run[data-status='completed'] .wf-run-word { color: var(--term-digest); }
+.wf-run[data-status='failed'] .wf-run-dot { background: var(--term-danger); }
+.wf-run[data-status='failed'] .wf-run-word { color: var(--term-danger-text); }
+.wf-run[data-status='cancelled'] .wf-run-word { color: var(--term-mid); }
+
+/* The detail: when to use it, the command, the graph, the last run. */
+.wf-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 4px 22px;
+  container-type: inline-size;
+}
+.wf-detail-when {
+  margin: 0;
+  color: var(--term-mid);
+  font-size: var(--fs-lg);
+}
+.wf-detail-command {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--fs-md);
+}
+.wf-detail-command code { color: var(--term-fg); }
+.wf-detail-command em { color: var(--term-muted); font-style: normal; }
+.wf-detail-mono { font-family: var(--font-mono); font-size: var(--fs-md); }
+.wf-detail-run {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-md);
+}
+.wf-detail-run .wf-run { flex: 1; }
+.wf-detail-error { flex-basis: 100%; }
+
+.wf-steps {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 28px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-bg);
+  list-style: none;
+}
+.wf-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: var(--term-surface);
+}
+.wf-step[data-status='completed'] { border-color: color-mix(in srgb, var(--term-digest) 35%, var(--term-line)); }
+.wf-step[data-status='failed'] { border-color: color-mix(in srgb, var(--term-danger) 35%, var(--term-line)); }
+.wf-step[data-status='skipped'],
+.wf-step[data-status='pending'] { border-style: dashed; }
+.wf-step[data-gate] {
+  flex-direction: row;
+  align-items: center;
+  align-self: center;
+  gap: 12px;
+  border: 0;
+  background: none;
+}
+/* The arrow down to the next step. */
+.wf-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  height: 20px;
+  border-left: 1px solid var(--term-faint);
+}
+.wf-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--term-line);
+}
+.wf-step-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--term-fg);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-step-outcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+}
+.wf-step-outcome[data-status='completed'] { color: var(--term-digest); }
+.wf-step-outcome[data-status='failed'] { color: var(--term-danger-text); }
+.wf-step-count { font-family: var(--font-mono); }
+.wf-step-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px 10px;
+  list-style: none;
+}
+.wf-step-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-md);
+}
+.wf-step-role-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-step-role-writes { flex-shrink: 0; color: var(--term-mid); }
+.wf-step-role-runtime {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--term-muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.wf-step-gate-label { color: var(--term-mid); font-size: var(--fs-md); }
+
+/* Left to right where the steps fit side by side. */
+@container (min-width: 560px) {
+  .wf-steps { flex-direction: row; align-items: flex-start; }
+  .wf-step { flex: 1 1 0; min-width: 0; }
+  .wf-step[data-gate] { flex: 0 0 auto; flex-direction: column; gap: 8px; align-self: flex-start; padding-top: 4px; }
+  .wf-step:not(:last-child)::after {
+    left: calc(100% + 4px);
+    top: 17px;
+    width: 20px;
+    height: 0;
+    border-left: 0;
+    border-top: 1px solid var(--term-faint);
+  }
+  .wf-step[data-gate]:not(:last-child)::after { top: 19px; }
+  /* Side by side a step is narrow: the runtime's letter stays, its name is read out only. */
+  .wf-step-role-runtime {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .wf-lib-name {
   font-family: var(--font-mono);
@@ -29,25 +334,10 @@
   color: var(--term-fg);
   overflow-wrap: anywhere;
 }
-.wf-lib-row[data-shadowed] .wf-lib-name,
-.wf-lib-row[data-shadowed] .wf-lib-tag,
-.wf-lib-dim {
-  color: var(--term-muted);
-  font-weight: 400;
-}
 .wf-lib-note {
   color: var(--term-muted);
   font-size: var(--fs-sm);
   line-height: 1.45;
-}
-.wf-lib-trust {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.wf-lib-trust > div {
-  flex-basis: 100%;
 }
 .wf-lib-tag {
   display: inline-flex;
@@ -102,18 +392,6 @@
   padding: 10px 14px;
 }
 
-@container (max-width: 420px) {
-  .wf-lib-row {
-    grid-template-columns: minmax(0, 1fr);
-    padding-block: 10px;
-  }
-
-  .wf-lib-trust { grid-column: 1 / -1; }
-  .wf-lib-row[data-shadowed] .wf-lib-trust { display: none; }
-}
-
-.wf-lib-row + .wf-lib-row { border-top: 1px solid var(--term-line); }
-.wf-lib-main .wf-lib-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ui-modal-panel:has(.wf-lib-review) .ui-overlay-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (max-width: 600px) {
   .ui-modal-panel:has(.wf-lib-review) { width: 100vw !important; max-width: 100vw !important; height: 100dvh; max-height: 100dvh !important; }

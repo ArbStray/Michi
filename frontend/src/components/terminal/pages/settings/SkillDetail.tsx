@@ -1,8 +1,10 @@
-import React, { useEffect, useId, useState } from 'react';
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { useCachedRead } from '../../../../state/cachedRead';
+import React, { useEffect, useRef, useId, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { CodeIcon, CopyIcon, EditIcon, EyeIcon, SkillIcon, TrashIcon } from '../../icons';
 import { toast } from 'sonner';
-import { parseSkillFile, withSkillFileName, type SkillDetail, type SkillSummary } from 'michi-shared';
+import { parseSkillFile, withSkillFileName, type SkillSummary } from 'michi-shared';
 import MarkdownContent from '../../../MarkdownContent';
 import { UNTRUSTED_MARKDOWN } from '../../../markdownProse';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
@@ -40,7 +42,8 @@ function enabledText(skill: SkillSummary): string {
  * renamed and deleted here; a built-in one is only turned on or off; a
  * runtime's own skill is read only.
  */
-export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, onBack, onChanged, onRenamed, onDeleted, onEdit }: {
+export function SkillDetailLevel({ entrance, skill, place, runtimeLabel, revision, taken, onBack, onChanged, onRenamed, onDeleted, onEdit }: {
+  entrance: boolean;
   skill: SkillSummary;
   place: SkillPlace;
   /** The label of the runtime that reported it. */
@@ -59,8 +62,6 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   const builtin = skill.origin === BUILTIN;
   // Built-in and library skills are switched here; a runtime's own are not.
   const switchable = library || builtin;
-  const [file, setFile] = useState<{ detail: SkillDetail | null; error: string | null }>({ detail: null, error: null });
-  const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState(false);
   const [renaming, setRenaming] = useState(false);
   // The write in flight, shown on the control it came from.
@@ -68,15 +69,15 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
   const instructionsId = useId();
   const { workspaceId, backendConnectionId, machine, root } = place;
 
+  const key = useSettingsResourceKey('skill-instructions', backendConnectionId, workspaceId, skill.id);
+  const { data: detail, error, refresh } = useCachedRead(key, () => fetchSkillDetail(skill.id, { workspaceId, backendConnectionId }));
+  const previous = useRef({ key, revision });
   useEffect(() => {
-    const controller = new AbortController();
-    fetchSkillDetail(skill.id, { workspaceId, backendConnectionId, signal: controller.signal })
-      .then((detail) => { if (!controller.signal.aborted) setFile({ detail, error: null }); })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setFile((current) => ({ ...current, error: errorText(reason) })); });
-    return () => controller.abort();
-  }, [skill.id, workspaceId, backendConnectionId, revision, attempt]);
+    if (previous.current.key === key && previous.current.revision !== revision) void refresh();
+    previous.current = { key, revision };
+  }, [key, revision, refresh]);
 
-  const content = file.detail?.content;
+  const content = detail?.content;
   const fileName = library || builtin ? 'SKILL.md' : skill.path?.split(/[\\/]/).pop() || 'SKILL.md';
   const backend = { backendConnectionId };
 
@@ -132,26 +133,26 @@ export function SkillDetailLevel({ skill, place, runtimeLabel, revision, taken, 
     },
     {
       label: 'Files',
-      value: file.detail ? <span className="skills-files">{[fileName, ...file.detail.files].map((name) => <code key={name}>{name}</code>)}</span> : <code>{fileName}</code>,
+      value: detail ? <span className="skills-files">{[fileName, ...detail.files].map((name) => <code key={name}>{name}</code>)}</span> : <code>{fileName}</code>,
     },
   ];
 
   let instructions: React.ReactNode;
   if (content === undefined) {
-    instructions = file.error
-      ? <SettingsErrorRow message={`Couldn’t read ${fileName}: ${file.error}.`} retryLabel="Try again" onRetry={() => setAttempt((value) => value + 1)} />
+    instructions = error
+      ? <SettingsErrorRow message={`Couldn’t read ${fileName}: ${error}.`} retryLabel="Try again" onRetry={refresh} />
       : <SettingsSkeleton rows={2} />;
   } else if (source) {
     instructions = <pre className="skills-raw">{content}</pre>;
   } else {
     const body = parseSkillFile(content).body;
     instructions = body.trim()
-      ? <div className="skills-rendered"><MarkdownContent text={body} size="sm" className="prose prose-sm max-w-none wrap-break-word" features={UNTRUSTED_MARKDOWN} /></div>
+      ? <div className="skills-rendered"><MarkdownContent text={body} size="sm" features={UNTRUSTED_MARKDOWN} /></div>
       : <p className="settings-history__preview-empty">No instructions after the frontmatter.</p>;
   }
 
   return <>
-    <HistoryDetail backLabel="Skills" onBack={onBack} icon={SkillIcon} title={skill.name} details={details} pageTitle
+    <HistoryDetail entrance={entrance} backLabel="Skills" onBack={onBack} icon={SkillIcon} title={skill.name} details={details} pageTitle
       kind={switchable ? `${library ? 'Library' : 'Built-in'} skill${skill.enabled ? '' : ' · Off'}` : [runtimeLabel, scopeLabel(skill)].filter(Boolean).join(' · ')}
       readOnly={!switchable}
       lead={<>

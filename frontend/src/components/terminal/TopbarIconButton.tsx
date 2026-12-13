@@ -67,9 +67,11 @@ export function TopbarIconButton({
         } as React.CSSProperties}
       >
         {children}
-        {dot && (
+        {dot !== undefined && (
           <span
             aria-hidden
+            className="shell-badge-dot"
+            data-set={dot || undefined}
             style={{
               position: 'absolute',
               top: 3,

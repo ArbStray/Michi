@@ -164,6 +164,7 @@ export function useMapCamera({
 
   /** Apply a user-driven camera change on the next frame. */
   const userMove = useCallback((next: Camera) => {
+    if (!initializedRef.current) return;
     tweenRef.current = null;
     autoRef.current = false;
     camRef.current = clampToContent(next);
@@ -301,6 +302,7 @@ export function useMapCamera({
   }, []);
 
   const zoomByButton = useCallback((factor: number) => {
+    if (!initializedRef.current) return;
     const { width, height } = viewportRef.current;
     const base = tweenRef.current?.to ?? camRef.current;
     autoRef.current = false;
@@ -310,6 +312,12 @@ export function useMapCamera({
   const goAuto = useCallback((animate: boolean) => {
     autoRef.current = true;
     const target = autoTargetRef.current;
+    // A new graph can still be measuring. Its first target must snap before
+    // paint even if the previous graph had already initialized this camera.
+    if (!animate) {
+      initializedRef.current = target !== null;
+      tweenRef.current = null;
+    }
     if (!target) { publish(); return; }
     if (animate) {
       animateTo(target);

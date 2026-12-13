@@ -285,13 +285,41 @@ describe('Agent Run Apply', () => {
       clock: { now: () => now, setTimeout, clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout) } });
     await assembly.runMaintenance();
     assert.equal(fs.existsSync(untouched.cwd), false);
-    assert.equal(repository.getRun('owner-a', untouched.runId), null);
+    assert.equal(repository.getRun('owner-a', untouched.runId)?.archivedAt, now);
     assert.equal(repository.getRun('owner-a', dirty.runId)?.archivedAt, null);
     assert.equal(fs.readFileSync(path.join(dirty.cwd, 'output.txt'), 'utf8'), 'worker output');
     await actions.discard('owner-a', dirty.runId, request);
     now += 3_600_000;
     await assembly.runMaintenance();
-    assert.equal(repository.getRun('owner-a', dirty.runId), null);
+    assert.equal(repository.getRun('owner-a', dirty.runId)?.archivedAt, now);
+  });
+
+  test('maintenance releases a finished Run’s checkout a day after it ends and keeps its result past the TTL', async () => {
+    createParent('chat');
+    const done = await worktreeRun((cwd) => write(cwd, 'output.txt', 'worker output\n'));
+    const partial = await worktreeRun((cwd) => write(cwd, 'partial.txt', 'half done\n'));
+    setParentAndResult(done.runId, 'chat', bundle);
+    setParentAndResult(partial.runId, 'chat', null);
+    const ended = 4; // worktreeRun's completed_at
+    let now = ended + 24 * 60 * 60 * 1_000 - 1;
+    const assembly = createAgentRunAssembly({ enabled: true, dataDir: dataRoot, repository,
+      clock: { now: () => now, setTimeout, clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout) } });
+    await assembly.runMaintenance();
+    assert.equal(fs.existsSync(done.cwd), true);
+    now += 1;
+    await assembly.runMaintenance();
+    assert.equal(fs.existsSync(done.cwd), false);
+    assert.equal(fs.readFileSync(path.join(partial.cwd, 'partial.txt'), 'utf8'), 'half done\n');
+    getDb().prepare('UPDATE agent_runs SET expires_at = 1 WHERE id = ?').run(done.runId);
+    now += 3_600_000;
+    await assembly.runMaintenance();
+    assert.equal(repository.getRun('owner-a', done.runId)?.archivedAt, null);
+    assert.deepEqual((await actions.changes('owner-a', done.runId, request)).files, [{ path: 'output.txt', added: 1, removed: 0 }]);
+    const tools = assembly.createToolInvoker({ kind: 'conversation', ownerUserId: 'owner-a', workspaceId: 'ws-a', parentNodeId: 'chat' });
+    const { gitHandoff } = (await tools.invoke('check_agent', { runId: done.runId })).run as { gitHandoff: RunGitHandoff };
+    assert.equal(gitHandoff.status === 'ready' && git(repo, 'show', `${gitHandoff.commitId}:output.txt`), 'worker output\n');
+    assert.equal((await actions.apply('owner-a', done.runId, request)).status, 'applied');
+    assert.equal(read('output.txt'), 'worker output\n');
   });
 
   test('applies only the Run\'s own changes, staged, records them and removes the worktree', async () => {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { reduceNodes } from './chatReducers';
-import { visibleMessageText } from './assistantBlocks';
 import type { ChatNodeState } from './chatTypes';
 
 function baseNode(nodeId = 'n1'): ChatNodeState {
@@ -33,26 +32,6 @@ describe('broadcast seq watermark', () => {
     nodes = reduceNodes(nodes, { type: 'apply-background-seq', nodeId: 'n1', turnId: 'T2', seq: 0 });
     expect(nodes.n1.lastAppliedBackgroundTurnId).toBe('T2');
     expect(nodes.n1.lastAppliedBackgroundSeq).toBe(0);
-  });
-});
-
-describe('block-reset', () => {
-  it('clears assistant content and broadcast watermarks', () => {
-    let nodes: Record<string, ChatNodeState> = { n1: baseNode() };
-    nodes = reduceNodes(nodes, {
-      type: 'observer-turn-start',
-      nodeId: 'n1',
-      turnId: 'T1',
-      assistantId: 'a-n1-T1',
-      userText: 'x',
-    });
-    nodes = reduceNodes(nodes, { type: 'chunk', nodeId: 'n1', assistantId: 'a-n1-T1', text: 'stale' });
-    nodes = reduceNodes(nodes, { type: 'block-reset', nodeId: 'n1', assistantId: 'a-n1-T1' });
-
-    const assistant = nodes.n1.messages.find((m) => m.id === 'a-n1-T1')!;
-    expect(visibleMessageText(assistant)).toBe('');
-    expect(nodes.n1.lastAppliedTurnId).toBeUndefined();
-    expect(nodes.n1.lastAppliedSeq).toBeUndefined();
   });
 });
 

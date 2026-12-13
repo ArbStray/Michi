@@ -5,8 +5,8 @@
  * it prevents the cold-start flash where the backend isn't listening yet and
  * `projects` is momentarily empty.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import TerminalShell from './TerminalShell';
 import { PrefsProvider } from '../../state/prefs';
 
@@ -16,10 +16,12 @@ const renderShell = () => render(
   </PrefsProvider>,
 );
 
-const gate = vi.hoisted(() => ({ hydrated: false }));
+const gate = vi.hoisted(() => ({ hydrated: false, hydrationError: null as string | null, retryHydration: vi.fn() }));
 const mutations = vi.hoisted(() => ({ createProject: vi.fn(), createBlankChild: vi.fn(), restoreLastDeletion: vi.fn(), closePane: vi.fn() }));
 
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
+vi.mock('./pages/Home', () => ({ default: () => <div>Workspace content</div> }));
+vi.mock('./companion/CompanionPanel', () => ({ CompanionPanelHost: () => null }));
 
 const projectsValue = () => ({
   activeProject: null,
@@ -34,8 +36,9 @@ const projectsValue = () => ({
   focusedNodeId: null,
   selection: new Set<string>(),
   hydrated: gate.hydrated,
+  hydrationError: gate.hydrationError,
+  retryHydration: gate.retryHydration,
   treeSelection: new Set<string>(),
-  searchHighlightTerm: null,
 });
 vi.mock('../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../state/chatStore');
@@ -54,6 +57,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatNodesSnapshot: () => ({}),
     useNodesSelector: (s: (n: Record<string, unknown>) => unknown) => s({}),
     useChatNode: () => null,
+    useChatNodeReader: () => () => undefined,
     chatLabel: () => '',
   };
 });
@@ -61,8 +65,41 @@ vi.mock('../../state/chatStore', async () => {
 describe('TerminalShell hydration gate', () => {
   beforeEach(() => {
     gate.hydrated = false;
+    gate.hydrationError = null;
     vi.clearAllMocks();
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false }));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('offers Retry after eight seconds of loading', () => {
+    vi.useFakeTimers();
+    renderShell();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    act(() => { vi.advanceTimersByTime(8000); });
+    expect(screen.getByText('Still loading…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(gate.retryHydration).toHaveBeenCalledOnce();
+  });
+
+  it('shows a connection failure and its details until hydration recovers', () => {
+    vi.useFakeTimers();
+    gate.hydrationError = 'Failed to fetch';
+    const view = renderShell();
+    // A failed first read can be a backend still starting: loading stays until it is slow.
+    expect(screen.queryByRole('alert')).toBeNull();
+    act(() => { vi.advanceTimersByTime(8000); });
+    expect(screen.getByRole('alert').textContent).toBe('Can’t reach Michi');
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText('Failed to fetch')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(gate.retryHydration).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/new workspace/i)).toBeNull();
+    gate.hydrated = true;
+    gate.hydrationError = null;
+    view.rerender(<PrefsProvider><TerminalShell /></PrefsProvider>);
+    expect(screen.queryByText('Can’t reach Michi')).toBeNull();
+    expect(screen.queryByText('Loading workspaces…')).toBeNull();
+    expect(screen.getByText('Workspace content')).toBeTruthy();
   });
 
   it('paints shell navigation while keeping unknown workspaces behind the barrier', () => {
@@ -70,7 +107,8 @@ describe('TerminalShell hydration gate', () => {
     renderShell();
     expect(screen.getByText(/loading workspaces/i)).toBeTruthy();
     expect(document.querySelector('.terminal-topbar')).not.toBeNull();
-    expect(document.querySelector('.terminal-sidebar')).not.toBeNull();
+    const skeleton = screen.getByRole('status', { name: 'Loading workspaces…' });
+    expect(skeleton.classList.contains('ui-skeleton--side')).toBe(true);
     expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
     // The topbar's Search waits for workspaces.
     expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(true);
@@ -80,7 +118,7 @@ describe('TerminalShell hydration gate', () => {
     expect(screen.queryByRole('tablist', { name: 'Sidebar view' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^All \d+ workspaces$/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'New thread' }));
-    expect(screen.getByRole('status', { name: 'Loading workspaces' })).toBeTruthy();
+    expect(screen.getByText('Loading workspaces…').getAttribute('role')).toBe('status');
   });
 
   it('allows settings to open before workspace hydration', async () => {
@@ -88,7 +126,7 @@ describe('TerminalShell hydration gate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByText('Appearance pane')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
-    expect(screen.getByRole('status', { name: 'Loading workspaces' })).toBeTruthy();
+    expect(screen.getByText('Loading workspaces…').getAttribute('role')).toBe('status');
     fireEvent.click(screen.getByRole('button', { name: 'Runtime & model' }));
     // A page that needs workspaces holds its rows' place with skeleton rows until they load.
     expect(await within(screen.getByRole('dialog', { name: 'Settings' })).findByRole('status', { name: 'Loading' })).toBeTruthy();

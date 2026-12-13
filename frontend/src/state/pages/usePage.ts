@@ -104,16 +104,20 @@ export function usePage({ backendConnectionId, workspaceId, pageId, enabled = tr
     const readId = ++changesReadRef.current;
     setChangesError(null);
     try {
-      const answer = await listPageChanges(pageId, { ...identity, direction: 'backward', limit: CHANGE_PAGE_SIZE });
+      const answer = await listPageChanges(pageId, { ...identity, includePendingMaintenance: true, direction: 'backward', limit: CHANGE_PAGE_SIZE });
       if (readId !== changesReadRef.current || loadedPageIdRef.current !== pageId) return;
       const previous = changesRef.current;
       const byId = new Map(previous.map((change) => [change.id, change]));
       const previousIds = new Set(byId.keys());
+      const latestWindowFloor = answer.changes.reduce<number | null>((floor, change) => floor === null ? change.seq : Math.min(floor, change.seq), null);
+      // Once reviewed, a maintenance suggestion leaves this feed. Replace the refreshed window's pending entries.
+      for (const change of previous) {
+        if (change.source.kind === 'maintenance' && (!answer.hasMore || (latestWindowFloor !== null && change.seq >= latestWindowFloor))) byId.delete(change.id);
+      }
       for (const change of answer.changes) byId.set(change.id, change);
       const merged = [...byId.values()].sort((a, b) => a.seq - b.seq);
       setChanges(merged);
       const overlapsLoadedWindow = answer.changes.some((change) => previousIds.has(change.id));
-      const latestWindowFloor = answer.changes.reduce<number | null>((floor, change) => floor === null ? change.seq : Math.min(floor, change.seq), null);
       const hasDisjointNewerWindow = previous.length > 0 && !overlapsLoadedWindow && answer.hasMore && latestWindowFloor !== null &&
         previous.at(-1)!.seq < latestWindowFloor;
       if (!changesInitializedRef.current || previous.length === 0 || hasDisjointNewerWindow) {
@@ -188,7 +192,7 @@ export function usePage({ backendConnectionId, workspaceId, pageId, enabled = tr
     try {
       const answer = await listPageChanges(pageId, {
         ...identity,
-        direction: 'backward',
+        includePendingMaintenance: true, direction: 'backward',
         beforeSeq: changesCursor,
         limit: CHANGE_PAGE_SIZE,
       });

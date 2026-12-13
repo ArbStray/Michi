@@ -47,7 +47,7 @@ async function installPiCatalog(page: Page) {
         return true;
       }
 
-      if (path === '/agent/models') {
+      if (path === '/agent/models' || path === '/agent/runtime-catalog') {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -58,6 +58,8 @@ async function installPiCatalog(page: Page) {
               { id: 'google/gemini-3-pro', label: 'Gemini 3 Pro' },
             ],
             sanitizedModel: null,
+            providers: [],
+            capabilities: null,
           }),
         });
         return true;
@@ -70,42 +72,26 @@ async function installPiCatalog(page: Page) {
   return openSettings(page, 'Runtime (global)');
 }
 
-test('Pi model picker filters the live provider catalog', async ({ page }, testInfo) => {
-  await installPiCatalog(page);
+test('New chats opens the composer model picker under its chip, inside the window', async ({ page }, testInfo) => {
+  const settings = await installPiCatalog(page);
 
-  const model = page.getByRole('combobox', { name: 'Model' });
-  await expect(model).toContainText('Ox Alpha');
-  // The filter is part of the model list, not a second field above it.
-  await expect(page.getByRole('searchbox', { name: 'Filter models' })).toHaveCount(0);
-  await model.click();
+  const chip = settings.getByRole('button', { name: /^New chats Pi/ });
+  await expect(chip).toContainText('Ox Alpha');
+  await chip.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  await expect(picker.getByRole('button', { name: 'Select model: Ox Alpha' })).toBeVisible();
+  await expect(picker.getByRole('slider', { name: 'Thinking effort' })).toBeVisible();
 
-  const filter = page.getByRole('searchbox', { name: 'Filter models' });
-  await expect(filter).toBeFocused();
-  await filter.fill('ox');
-  await expect(filter).toBeFocused();
-  await expect(filter).toHaveCSS('outline-style', 'none');
-  await expect(filter).toHaveCSS('box-shadow', 'none');
+  const chipBox = (await chip.boundingBox())!;
+  const pickerBox = (await picker.boundingBox())!;
+  expect(pickerBox.y).toBeGreaterThan(chipBox.y + chipBox.height - 1);
+  expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  await page.screenshot({ path: testInfo.outputPath('new-chats-picker.png'), fullPage: true });
 
-  const options = page.getByRole('listbox', { name: 'Models' }).getByRole('option');
-  await expect(options).toHaveCount(1);
-  await expect(options).toContainText(['Ox Alpha']);
-  await expect(page.getByText('1 of 3 models')).toBeVisible();
-
-  // The list opens under the trigger and inside the window.
-  const trigger = (await model.boundingBox())!;
-  const list = (await page.getByRole('listbox', { name: 'Models' }).boundingBox())!;
-  expect(list.y).toBeGreaterThan(trigger.y + trigger.height - 1);
-  expect(list.x + list.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-
-  const screenshotPath = process.env.MODEL_FILTER_SCREENSHOT
-    ?? testInfo.outputPath('pi-model-filter.png');
-  await page.screenshot({ path: screenshotPath, fullPage: true });
-
-  // Esc closes the list and leaves Settings open.
+  // Esc closes the picker and leaves Settings open, focus on the chip.
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('listbox', { name: 'Models' })).toHaveCount(0);
-  await expect(model).toBeFocused();
-  await expect(model).toBeVisible();
+  await expect(picker).toHaveCount(0);
+  await expect(chip).toBeFocused();
 });
 
 test('a saved API key is a status the size of the buttons beside it', async ({ page }, testInfo) => {

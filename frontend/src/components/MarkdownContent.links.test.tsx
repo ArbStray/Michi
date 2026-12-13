@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import MarkdownContent from './MarkdownContent';
 
 function anchors(container: HTMLElement) {
@@ -23,14 +23,14 @@ describe('MarkdownContent links', () => {
     expect(received).toEqual(['notes/design.md']);
   });
 
-  it('does not prevent default on hash-only links', () => {
+  it('keeps missing fragments from navigating outside the message', () => {
     const { container } = render(
       <MarkdownContent text="[section](#heading)" />,
     );
     const a = byHref(container, '#heading')!;
     const event = new MouseEvent('click', { bubbles: true, cancelable: true });
     a.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(false);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('autolinks scheme-less domain.tld/path', () => {
@@ -133,3 +133,25 @@ describe('MarkdownContent links', () => {
     const linked = Array.from(container.querySelectorAll('[data-file-link]'), link => link.textContent);
     expect(linked).toEqual(['/README.md', '/home/me', '../src/x', 'src/a.ts:3']);
   });
+
+  it('links a name without a folder only when its file type is known', () => {
+    const { container } = render(<MarkdownContent text={'`admin.example.internal` `reviews.example.org` `127.0.0.1` `22.19` `JSON.stringify` `eu.prod` `agent.service` `michi.app` `README.md` `chatHub.ts` `vite.config.mts` `shot.png` `src/unit.service` `/etc/unit.service`'} />);
+    const linked = Array.from(container.querySelectorAll('[data-file-link]'), link => link.textContent);
+    expect(linked).toEqual(['README.md', 'chatHub.ts', 'vite.config.mts', 'shot.png', 'src/unit.service', '/etc/unit.service']);
+  });
+
+it('lands a footnote and its backlink instantly inside the message that was clicked', () => {
+  const text = 'See this[^1].\n\n[^1]: local note';
+  render(<MarkdownContent text={text} />);
+  const { container } = render(<MarkdownContent text={text} />);
+  const links = container.querySelectorAll<HTMLAnchorElement>('a[href^="#"]');
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const target = container.querySelector<HTMLElement>(link.hash)!;
+    expect(target).not.toBeNull();
+    target.scrollIntoView = vi.fn();
+    link.click();
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'center' });
+    expect(target.classList.contains('t-msg-flash')).toBe(true);
+  }
+});

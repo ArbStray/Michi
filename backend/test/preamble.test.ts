@@ -46,7 +46,7 @@ describe('buildStableSystemPrompt', () => {
                 assert.match(prompt, formGuidance);
                 assert.match(prompt, /In interactive chat, when show_blocks is available/);
                 assert.match(prompt, /Use ask_user for a small clarification/);
-                assert.match(prompt, /end the turn and wait for the next user message/);
+                assert.match(prompt, /after showing it, add only one short sentence saying what you are waiting for \(the user already sees the answer above, so do not repeat it\), then end the turn and wait for the next user message/);
                 // The analysis the decisions rest on comes before the block, so the block ends the reply.
                 assert.match(prompt, /as its last step: write the final answer the decisions rest on, metadata lines included, before showing it/);
                 // A reply's limits, which checkChatBlocks enforces, and the single decision that goes to ask_user.
@@ -201,28 +201,6 @@ describe('buildStableSystemPrompt', () => {
 });
 
 describe('buildFirstTurnPrefix', () => {
-    test('renders reference-kind extraContexts', () => {
-        const s = buildFirstTurnPrefix({
-            cwd: '/tmp/x',
-            extraContexts: [{ name: 'styleguide', filePath: 'docs/style.md', kind: 'reference' }],
-        });
-        assert.match(s, /### @styleguide/);
-        assert.match(s, /Referenced file at: docs\/style\.md/);
-    });
-
-    test('renders link-type extraContexts as [Link: url] (never reads a file)', () => {
-        const s = buildFirstTurnPrefix({
-            cwd: '/tmp/x',
-            extraContexts: [
-                { name: 'stripe-refunds', filePath: '', url: 'https://stripe.com/docs/refunds', kind: 'reference' },
-            ],
-        });
-        assert.match(s, /### @stripe-refunds/);
-        assert.match(s, /\[Link: https:\/\/stripe\.com\/docs\/refunds\]/);
-        // A link must NOT be rendered as a file reference.
-        assert.doesNotMatch(s, /Referenced file at:/);
-    });
-
     test('a native fork says the session is a branch of its parent in the same tree', () => {
         const s = buildFirstTurnPrefix({ cwd: '/tmp/x', nativeForkParentNodeId: 'n-parent', nativeForkParentTitle: 'Design "v1"\nreview' });
         assert.match(s, /a branch of the thread "Design v1 review" \(node n-parent\) in the same conversation tree/);

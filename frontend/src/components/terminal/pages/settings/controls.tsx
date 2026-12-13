@@ -13,23 +13,25 @@ const option = <T extends string>(item: T | RadioOption<T>): RadioOption<T> => t
 export function Radio<T extends string>({
   opts,
   value,
+  busy,
   onChange,
   label,
 }: {
   opts: ReadonlyArray<T | RadioOption<T>>;
   value: T;
+  busy?: T;
   onChange: (v: T) => void;
   label?: string;
 }) {
   const name = React.useId();
   return (
-    <div role="radiogroup" aria-label={label} className="settings-radio">
+    <div role="radiogroup" aria-label={label} className="settings-radio" aria-disabled={busy !== undefined || undefined}>
       {opts.map((item, i) => {
         const o = option(item);
         const sel = o.value === value;
         return (
-          <label key={o.value} className={`settings-radio__option t-row-hover${sel ? ' is-active' : ''}`}>
-            <input type="radio" aria-label={o.label} name={name} value={o.value} checked={sel} onChange={() => onChange(o.value)}
+          <label key={o.value} aria-busy={busy === o.value || undefined} className={`settings-radio__option t-row-hover${sel ? ' is-active' : ''}`}>
+            <input type="radio" aria-label={o.label} name={name} value={o.value} checked={sel} disabled={busy !== undefined} onChange={() => onChange(o.value)}
               className="settings-radio__input"
               aria-describedby={o.description ? `${name}-${i}-description` : undefined} />
             <span>

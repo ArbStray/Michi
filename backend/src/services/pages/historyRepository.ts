@@ -1,17 +1,18 @@
 import { getDb } from '../db';
 import {
-  changeTargetKey, checkinNodeId, companionCheckinTurnId, isValidChangeState, parseChangeSource, parseChangeTarget, parsePageChangeDto,
+  taskThreadIds, TASK_COLUMN, PAGE_CHANGE_UNDO_MS, changeTargetKey, checkinNodeId, companionCheckinTurnId, isValidChangeState, parseChangeSource, parseChangeTarget, parsePageChangeDto,
   parseTargetMutation, parseTargetSnapshot,
   type ApplicationState, type ChangeTarget, type PageChangeDto, type ProposalState,
 } from 'michi-shared';
 import { presentChanges } from './checkinSources';
-import { PageWriteError, requirePagesWorkspace, sourceNodeId } from './core';
+import { PageWriteError, pagesTransaction, requirePagesWorkspace, sourceNodeId } from './core';
 
 type ChangeRow = {
   seq: number; id: string; owner_user_id: string; workspace_id: string; page_id: string | null;
   database_id: string | null; target_key: string; target: string; batch_id: string; op: string;
-  before_json: string | null; after_json: string | null; forward_json: string; inverse_json: string;
+  before_json: string | null; after_json: string | null; forward_json: string | null; inverse_json: string | null;
   base_rev: number; applied_rev: number | null; previous_head_id: string | null; source: string;
+  row_action: 'added' | 'updated' | 'removed' | null; row_conversations: number;
   proposal_state: ProposalState; application_state: ApplicationState; created_at: number; resolved_at: number | null;
 };
 
@@ -35,6 +36,24 @@ function decode(row: ChangeRow): PageChangeDto {
   const parsed = parsePageChangeDto(value);
   if (!parsed) throw new PageWriteError(409, 'invalid', 'Stored page change is invalid');
   return parsed;
+}
+
+function storedBody(change: PageChangeDto): PageChangeDto {
+  if (change.source.kind !== 'maintenance' || change.proposalState === 'pending') return change;
+  return { ...change, before: null, after: null, forward: null, inverse: null };
+}
+
+const jsonBody = (value: unknown): string | null => value === null ? null : json(value);
+
+function rowAction(change: PageChangeDto): ChangeRow['row_action'] {
+  if (change.after?.kind !== 'row') return null;
+  if (!change.after.exists) return 'removed';
+  return change.before?.kind === 'row' && change.before.exists ? 'updated' : 'added';
+}
+
+function databaseTitleChanged(change: PageChangeDto): number {
+  if (change.before?.kind !== 'database' || !change.before.exists) return 0;
+  return Number(change.after?.kind !== 'database' || !change.after.exists || change.before.database.title !== change.after.database.title);
 }
 
 function activeTarget(workspaceId: string, ownerUserId: string, target: ChangeTarget, write: boolean): { pageId: string | null; databaseId: string | null } {
@@ -71,18 +90,19 @@ export function insertChange(ownerUserId: string, workspaceId: string, change: O
   const candidate = parsePageChangeDto({ ...change, target, source, seq: 1 });
   if (!candidate) return invalid();
   const db = getDb();
+  const stored = storedBody(candidate);
   try {
     const result = db.prepare(`INSERT INTO page_changes
       (id,owner_user_id,workspace_id,page_id,database_id,target_key,target,batch_id,op,before_json,after_json,
        forward_json,inverse_json,base_rev,applied_rev,previous_head_id,source,source_node_id,proposal_state,
-       application_state,created_at,resolved_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+       application_state,created_at,resolved_at,database_title_changed,row_action,row_conversations)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(candidate.id, ownerUserId, workspaceId, owner.pageId, owner.databaseId, targetKey(target), json(target),
-        candidate.batchId, candidate.op, candidate.before === null ? null : json(candidate.before),
-        candidate.after === null ? null : json(candidate.after), json(candidate.forward), json(candidate.inverse),
+        candidate.batchId, candidate.op, jsonBody(stored.before), jsonBody(stored.after), jsonBody(stored.forward), jsonBody(stored.inverse),
         candidate.baseRev, candidate.appliedRev, candidate.previousHeadId, json(candidate.source), sourceNodeId(candidate.source),
-        candidate.proposalState, candidate.applicationState, candidate.createdAt, candidate.resolvedAt);
-    return { ...candidate, seq: Number(result.lastInsertRowid) };
+        candidate.proposalState, candidate.applicationState, candidate.createdAt, candidate.resolvedAt, databaseTitleChanged(candidate), rowAction(candidate),
+        candidate.after?.kind === 'row' && candidate.after.exists ? taskThreadIds(candidate.after.row.values[TASK_COLUMN.threads]).length : 0);
+    return { ...stored, seq: Number(result.lastInsertRowid) };
   } catch (error) {
     if (String(error).includes('UNIQUE')) throw new PageWriteError(409, 'invalid', 'Page change already exists');
     throw error;
@@ -133,19 +153,19 @@ export function updateChange(id: string, ownerUserId: string, patch: ChangeLifec
   if (changesAcceptedContent && (current.proposalState !== 'pending' || patch.proposalState !== 'accepted')) {
     return invalid('Accepted proposal details can only be recorded while accepting a pending proposal');
   }
-  const updated = { ...current, ...patch };
+  const updated = storedBody({ ...current, ...patch });
   if (!parsePageChangeDto(updated)) return invalid('Invalid change lifecycle state');
   const row = getDb().prepare(`UPDATE page_changes SET proposal_state=?,application_state=?,resolved_at=?,before_json=?,after_json=?,
     forward_json=?,inverse_json=?,base_rev=?,applied_rev=?,previous_head_id=?
     WHERE id=? AND owner_user_id=? RETURNING *`).get(updated.proposalState, updated.applicationState, updated.resolvedAt,
       updated.before === null ? null : json(updated.before), updated.after === null ? null : json(updated.after),
-      json(updated.forward), json(updated.inverse), updated.baseRev, updated.appliedRev, updated.previousHeadId, id, ownerUserId) as ChangeRow | undefined;
+      jsonBody(updated.forward), jsonBody(updated.inverse), updated.baseRev, updated.appliedRev, updated.previousHeadId, id, ownerUserId) as ChangeRow | undefined;
   if (!row) return fail404();
   return decode(row);
 }
 
 export interface RelevantChangeOptions {
-  afterSeq?: number; beforeSeq?: number; direction?: 'forward' | 'backward'; limit?: number; proposalState?: ProposalState; applicationState?: ApplicationState;
+  includePendingMaintenance?: boolean; afterSeq?: number; beforeSeq?: number; direction?: 'forward' | 'backward'; limit?: number; proposalState?: ProposalState; applicationState?: ApplicationState;
 }
 /**
  * A page's history as its owner is shown it: a check-in's changes open the
@@ -167,6 +187,8 @@ export function listRelevantChanges(pageId: string, ownerUserId: string, options
   const refs = db.prepare(`SELECT r.database_id FROM page_database_refs r JOIN page_databases d ON d.id=r.database_id
     WHERE r.page_id=? AND d.owner_user_id=? AND d.workspace_id=? AND d.deleted_at IS NULL`).all(pageId, ownerUserId, page.workspace_id) as unknown as { database_id: string }[];
   const clauses = [`owner_user_id=?`, `workspace_id=?`, direction === 'backward' ? `seq<?` : `seq>?`, `(page_id=? OR database_id IN (${refs.length ? refs.map(() => '?').join(',') : "''"}))`];
+  if (options.proposalState !== 'pending') clauses.push(options.includePendingMaintenance
+    ? "(json_extract(source,'$.kind') <> 'maintenance' OR proposal_state='pending')" : "json_extract(source,'$.kind') <> 'maintenance'");
   const params: Array<string | number | null> = [ownerUserId, page.workspace_id, direction === 'backward' ? before : after, pageId, ...refs.map((row) => row.database_id)];
   if (options.proposalState !== undefined) { clauses.push('proposal_state IS ?'); params.push(options.proposalState); }
   if (options.applicationState !== undefined) { clauses.push('application_state IS ?'); params.push(options.applicationState); }
@@ -255,14 +277,33 @@ export function pendingRowProposals(databaseId: string, ownerUserId: string, lim
   return rows.map(decode);
 }
 
+function taskChange(row: ChangeRow) {
+  return { ...decode(row), rowAction: row.row_action, conversations: row.row_conversations };
+}
+
 /** Background maintenance's row changes to a database since a time, oldest first: the newest `limit` of them. */
-export function upkeepRowChanges(databaseId: string, ownerUserId: string, since: number, limit: number): PageChangeDto[] {
+export function upkeepRowChanges(databaseId: string, ownerUserId: string, since: number, limit: number) {
   const rows = getDb().prepare(TASK_ACTIVITY_SQL.upkeep).all(ownerUserId, databaseId, since, limit) as unknown as ChangeRow[];
-  return rows.reverse().map(decode);
+  return rows.reverse().map(taskChange);
 }
 
 /** The first change Michi recorded for a row, if any. */
-export function firstRowChange(databaseId: string, rowId: string, ownerUserId: string, workspaceId: string): PageChangeDto | null {
+export function firstRowChange(databaseId: string, rowId: string, ownerUserId: string, workspaceId: string) {
   const row = getDb().prepare(TASK_ACTIVITY_SQL.first).get(ownerUserId, workspaceId, databaseId, changeTargetKey({ kind: 'row', databaseId, rowId })) as ChangeRow | undefined;
-  return row ? decode(row) : null;
+  return row ? taskChange(row) : null;
+}
+
+/** Clears one batch of undo bodies: every upkeep change's, and the others' once they are 7 days old (dataRetention.ts). */
+export function prunePageChangeBodies(now: number, limit = 500): { changed: number; more: boolean } {
+  if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(limit) || limit < 1) return invalid('Invalid pruning time or limit');
+  return pagesTransaction(() => {
+    const db = getDb();
+    const eligible = `forward_json IS NOT NULL AND proposal_state IS NOT 'pending'
+      AND (created_at <= ? OR json_extract(source,'$.kind')='maintenance')`;
+    const cutoff = now - PAGE_CHANGE_UNDO_MS;
+    const result = db.prepare(`UPDATE page_changes SET before_json=NULL,after_json=NULL,forward_json=NULL,inverse_json=NULL
+      WHERE seq IN (SELECT seq FROM page_changes WHERE ${eligible} ORDER BY seq LIMIT ?)`).run(cutoff, limit);
+    const changed = Number(result.changes);
+    return { changed, more: changed === limit && !!db.prepare(`SELECT 1 FROM page_changes WHERE ${eligible} LIMIT 1`).get(cutoff) };
+  });
 }

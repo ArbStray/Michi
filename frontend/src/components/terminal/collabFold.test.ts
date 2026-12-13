@@ -18,10 +18,14 @@ describe('planCollabFolds', () => {
     expect(folds.map((f) => [f.start, f.end, f.told.length])).toEqual([[0, 4, 0]]);
   });
 
-  it('keeps an Agent Run wake in the turn before it, as one that stored no message did', () => {
-    const wake = u('wake', undefined, { agentRunWake: { kind: 'end', runIds: ['run-1'] } });
-    const folds = [...planCollabFolds([u('t1', 'Settings'), a('r1'), wake, a('r2'), u('q')], false).values()];
-    expect(folds.map((f) => [f.start, f.end])).toEqual([[0, 4]]);
+  it('ends a fold at an Agent Run wake: the wake starts a turn of its own, shown as it is', () => {
+    const wake = (id: string) => u(id, undefined, { agentRunWake: { kind: 'end', runIds: [`run-${id}`] } });
+    const messages = [u('t1', 'Settings'), a('r1'), wake('w1'), a('r2'), wake('w2'), a('r3')];
+    const folds = [...planCollabFolds(messages, false).values()];
+    expect(folds.map((f) => [f.start, f.end])).toEqual([[0, 2]]);
+    // While the wake's turn streams, the fold before it is settled and names no reply.
+    const streaming = [...planCollabFolds(messages.slice(0, 4), true).values()];
+    expect(streaming.map((f) => [f.start, f.end, f.live])).toEqual([[0, 2, false]]);
   });
 
   it('folds consecutive thread turns, ends a fold at a told line and at the person\'s message', () => {

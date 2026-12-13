@@ -21,7 +21,7 @@ import { AgentRunsRepository } from '../services/agentRunsRepository';
 import { callerPermissionPort } from '../services/runs/callerContext';
 import { subscribeRunChanges } from '../services/runs/runEvents';
 import { readRunFeedHeader } from '../services/runs/runFeedReads';
-import { AgentRunActionsService, createRunGitHandoffResolver } from '../services/agentRunActions';
+import { AgentRunActionsService, createRunCheckoutRelease, createRunGitHandoffResolver } from '../services/agentRunActions';
 import { effectiveDelegationPolicyForChat, proposeDelegationPolicy } from '../services/delegationPolicies';
 import { getDb, runInTransaction } from '../services/db';
 import { getMichiDataDir } from '../services/dataDir';
@@ -437,7 +437,8 @@ export class AgentRunAssembly {
     this.routeService = this.guardedRouteService(api);
     this.sse = { source: this.repository, events: this.coordinator.events, now: () => this.clock.now() };
     this.retention = deps.retention ?? new AgentRunRetention(this.repository, cleaner,
-      new AgentRunActionsService({ runs: this.repository, worktrees, definitions: this.definitionService }));
+      new AgentRunActionsService({ runs: this.repository, worktrees, definitions: this.definitionService }),
+      createRunCheckoutRelease(worktrees, workspaces, gitHandoff));
     this.recoverySource = deps.recoverySource ?? new SqliteRecoverySource(this.repository);
     this.activeTurns = deps.activeTurns ?? {
       resolve: (input) => hub.resolveActiveInvocationAnchor({
@@ -615,6 +616,7 @@ export class AgentRunAssembly {
     const scopes = getDb().prepare('SELECT DISTINCT owner_user_id, workspace_id FROM agent_runs')
       .all() as Array<{ owner_user_id: string; workspace_id: string }>;
     for (const scope of scopes) {
+      await this.retention.releaseFinishedCheckouts(scope.owner_user_id, scope.workspace_id, this.clock.now());
       await this.retention.cleanupExpired(scope.owner_user_id, scope.workspace_id, this.clock.now());
     }
     const swept = await watchRecovery;

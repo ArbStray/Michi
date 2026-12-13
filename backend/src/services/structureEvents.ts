@@ -4,6 +4,7 @@ import {
   WORKSPACE_STRUCTURE_CHANGED_EVENT,
   isArchiveGroupId,
   isWindowId,
+  parseWorkspaceSettings,
   type WorkspaceStructureChange,
   type WorkspaceStructureChangedEvent,
   type WorkspaceStructureCursor,
@@ -236,6 +237,12 @@ interface WorkspaceStructureRow {
   name: string;
   deleted_at?: number | null;
   archived_at?: number | null;
+  settings?: string | null;
+}
+
+function instructionsOf(settings: string | null | undefined): string | null {
+  const value = parseWorkspaceSettings(settings)?.instructions;
+  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 export function recordWorkspaceRowChange(before: Omit<WorkspaceStructureRow, 'id'> | null, after: WorkspaceStructureRow): void {
@@ -254,6 +261,9 @@ export function recordWorkspaceRowChange(before: Omit<WorkspaceStructureRow, 'id
     recordStructureChange({ entity: 'workspace', op: 'archived', workspaceId });
   } else if ((before.archived_at ?? null) !== null && (after.archived_at ?? null) === null) {
     recordStructureChange({ entity: 'workspace', op: 'unarchived', workspaceId });
+  }
+  if (instructionsOf(before.settings) !== instructionsOf(after.settings)) {
+    recordStructureChange({ entity: 'workspace', op: 'updated', workspaceId });
   }
 }
 

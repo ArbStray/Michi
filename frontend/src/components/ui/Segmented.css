@@ -14,6 +14,7 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-height: 26px;
   padding: 0 12px;
   color: var(--term-muted);
@@ -25,6 +26,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
+.ui-segmented__option > svg { flex: none; width: 13px; height: 13px; }
 .ui-segmented__option + .ui-segmented__option { border-left: 1px solid var(--term-line); }
 .ui-segmented__option:has(:checked) { background: color-mix(in srgb, var(--term-fg) 10%, transparent); color: var(--term-fg); }
 /* The accent fill runs to the frame's rounded corners, not past them. */

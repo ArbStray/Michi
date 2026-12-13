@@ -16,6 +16,7 @@ import { finalizeTurnContent, type CompanionItemDto, type CompanionItemWorkDto, 
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { getDb } from '../db';
 import { serverLiveWait, type HomeLiveWaitReader } from '../pages/homeSections';
+import { subjectVersion } from './itemVersion';
 
 const OWNER = LOCAL_AGENT_OWNER_ID;
 /** The row's line: a result's first sentence, or why it waits or failed. */
@@ -85,15 +86,23 @@ export function itemWorkNodeIdsSince(since: number): Set<string> {
   return new Set(rows.map((row) => row.node_id));
 }
 
-/** How many of Michi's own steps started since `since`, and how many of those still run. */
-export function preworkCounts(since: number): { started: number; running: number; watched: number } {
+/**
+ * How many of Michi's own steps started since `since`, and how many of those
+ * still run; of those started, the reviews of CRs the user watches by person
+ * or rule (`watched`) and of CRs only a Slack channel linked (`channel`, the
+ * item's `channelOnly` fact).
+ */
+export function preworkCounts(since: number): { started: number; running: number; watched: number; channel: number } {
   const rows = getDb().prepare(`SELECT w.node_id, (SELECT t.status FROM turns t WHERE t.node_id = w.node_id ORDER BY t.started_at DESC, t.rowid DESC LIMIT 1) AS status,
-      (SELECT i.subtype FROM companion_items i WHERE i.owner_user_id = w.owner_user_id AND i.id = w.item_id) AS subtype
-      FROM companion_item_work w WHERE w.owner_user_id = ? AND w.origin = 'prework' AND w.created_at >= ?`).all(OWNER, since) as Array<{ status: string | null; subtype: string | null }>;
+      (SELECT i.subtype FROM companion_items i WHERE i.owner_user_id = w.owner_user_id AND i.id = w.item_id) AS subtype,
+      (SELECT json_extract(i.facts_json, '$.channelOnly') FROM companion_items i WHERE i.owner_user_id = w.owner_user_id AND i.id = w.item_id) AS channel_only
+      FROM companion_item_work w WHERE w.owner_user_id = ? AND w.origin = 'prework' AND w.created_at >= ?`).all(OWNER, since) as Array<{ status: string | null; subtype: string | null; channel_only: number | null }>;
+  const watched = rows.filter((row) => row.subtype === 'cr_watched');
   return {
     started: rows.length,
     running: rows.filter((row) => row.status === 'active' || row.status === null).length,
-    watched: rows.filter((row) => row.subtype === 'cr_watched').length,
+    watched: watched.filter((row) => row.channel_only !== 1).length,
+    channel: watched.filter((row) => row.channel_only === 1).length,
   };
 }
 
@@ -179,7 +188,8 @@ export function itemWorkFor(items: readonly Pick<CompanionItemDto, 'id' | 'versi
       AND w.created_at = (SELECT MAX(x.created_at) FROM companion_item_work x WHERE x.owner_user_id = w.owner_user_id AND x.item_id = w.item_id)`)
     .all(OWNER, ...ids) as unknown as WorkRow[];
   const turns = turnRows([...new Set(rows.map((row) => row.node_id))]);
-  const versions = new Map(items.map((item) => [item.id, item.version]));
+  // Older only when the subject changed since the work, not when time passing marked the version (itemVersion.ts).
+  const versions = new Map(items.map((item) => [item.id, subjectVersion(item.version)]));
   for (const row of rows) {
     if (out.has(row.item_id)) continue;
     const state = stateOf(turns.get(row.node_id), live);
@@ -193,7 +203,7 @@ export function itemWorkFor(items: readonly Pick<CompanionItemDto, 'id' | 'versi
       nodeId: row.node_id,
       startedAt: row.created_at,
       ...state,
-      stale: versions.get(row.item_id) !== row.item_version,
+      stale: versions.get(row.item_id) !== subjectVersion(row.item_version),
     });
   }
   return out;

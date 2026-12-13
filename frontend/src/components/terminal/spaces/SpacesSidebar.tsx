@@ -65,8 +65,6 @@ function useExpandedWorkspaces(): [ReadonlySet<string>, (key: string) => void] {
  */
 export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage, onOpenAllTasks, onNewSpace, onOpenSettings, settingsOpen }: {
   current: SpacesSidebarCurrent;
-  /** Reminder counts are temporarily hidden in Pages navigation. */
-  waitingCount?: number;
   onOpenHome: () => void;
   onOpenWorkspace: (target: WorkspaceTarget) => void;
   onOpenPage: (route: OpenNativePageRoute) => void;
@@ -113,7 +111,7 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
       <SidebarScroller className="area-side__grow">
         <div className="area-side__row is-strong is-nav" role="button" tabIndex={0} aria-current={homeCurrent ? 'page' : undefined} onClick={openHome} onKeyDown={keys(openHome)}>
           <HomeIcon aria-hidden="true" />
-          <span className="area-side__label">Home</span>
+          <span className="area-side__label">Pages</span>
           {homeReading && <span className="agent-spinner" role="img" aria-label={`${name} is reading`} />}
         </div>
         {onOpenAllTasks && (

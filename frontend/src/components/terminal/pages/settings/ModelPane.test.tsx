@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS } from '../../../../state/prefs';
 import { ModelPane } from './ModelPane';
 
@@ -8,6 +8,7 @@ const setPermissionSettings = vi.fn();
 const refreshAgentStatus = vi.fn();
 const saveAgentOptions = vi.hoisted(() => vi.fn());
 const listAgentModels = vi.hoisted(() => vi.fn());
+const fetchRuntimeCatalog = vi.hoisted(() => vi.fn());
 const saveWebSearchKey = vi.hoisted(() => vi.fn());
 const clearWebSearchKey = vi.hoisted(() => vi.fn());
 const saveProviderKey = vi.hoisted(() => vi.fn());
@@ -27,6 +28,7 @@ vi.mock('../../../../state/chatStore', () => ({
 vi.mock('../../../../services/api', () => ({
   saveAgentOptions,
   listAgentModels,
+  fetchRuntimeCatalog,
   saveWebSearchKey,
   clearWebSearchKey,
   saveProviderKey,
@@ -77,9 +79,11 @@ describe('ModelPane Kiro sidecar title setting', () => {
     peekRuntimeCatalog.mockReset();
     // A pane that lists Claude shows Claude subagent defaults, which loads Claude's catalog.
     listAgentModels.mockReset().mockResolvedValue({ models: [], sanitizedModel: null });
+    fetchRuntimeCatalog.mockReset().mockResolvedValue({ models: [], providers: [], capabilities: null });
     agentStatus = null;
     prefsOverride = {};
   });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   function nativeResumeStatus(runtime = 'codex') {
     return { runtime, label: runtime === 'codex' ? 'Codex' : 'Claude',
@@ -108,55 +112,24 @@ describe('ModelPane Kiro sidecar title setting', () => {
     expect(screen.queryByRole('switch', { name: /Workflows/ })).toBeNull();
   });
 
-  it('hides unavailable choices and allows recovery when only one other runtime is available', async () => {
-    agentStatus = { runtime: 'claude', label: 'Claude', capabilities: {}, hasRequiredKey: true,
-      availableRuntimes: [{ id: 'crew', label: 'Kiro Crew', available: false }, { id: 'kiro', label: 'Kiro', available: true }] };
+  it('offers automatic dictation by default and fixes it to one language for speed', () => {
+    agentStatus = { runtime: 'claude', label: 'Claude', capabilities: {}, hasRequiredKey: true, availableRuntimes: [] };
     render(<ModelPane activeProjectId={null} />);
-    const picker = screen.getByRole('combobox', { name: 'Runtime' });
-    expect(within(picker).queryByRole('option', { name: /Kiro Crew/ })).toBeNull();
-    expect((picker as HTMLSelectElement).value).toBe('');
-    fireEvent.change(picker, { target: { value: 'kiro' } });
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'kiro' }));
+    const picker = screen.getByRole('combobox', { name: 'Dictation language' }) as HTMLSelectElement;
+    expect(picker.value).toBe('auto');
+    expect(screen.getByText('Detects Mandarin, English, Japanese, Korean, Spanish. One language is faster.')).toBeTruthy();
+    expect(within(picker).getByRole('option', { name: 'Mandarin · also takes English' })).toBeTruthy();
+    fireEvent.change(picker, { target: { value: 'ja-JP' } });
+    expect(setPref).toHaveBeenCalledWith('dictationLanguage', 'ja-JP');
   });
 
-  it('keeps a runtime pick in the select while it saves, then shows its cached models without loading', async () => {
-    let finishSave!: (result: { ok: true }) => void;
-    saveAgentOptions.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
-    agentStatus = { runtime: 'kiro', label: 'Kiro', provider: 'anthropic', model: 'opus-5.5', hasRequiredKey: true,
-      availableRuntimes: [{ id: 'kiro', label: 'Kiro', available: true }, { id: 'codex', label: 'Codex', available: true, defaultProvider: 'openai' }],
-      capabilities: { models: true } };
-    listAgentModels.mockImplementation(({ runtime }: { runtime: string }) => runtime === 'kiro'
-      ? Promise.resolve({ models: [{ id: 'opus-5.5', label: 'Opus 5.5' }], sanitizedModel: null }) : new Promise(() => {}));
-    peekRuntimeCatalog.mockImplementation((_base: string, runtime: string, provider?: string) => runtime === 'codex' && provider === 'openai'
-      ? { models: [{ id: 'gpt-5.4', label: 'GPT-5.4' }], providers: [], capabilities: { models: true } } : undefined);
-    const view = render(<ModelPane activeProjectId={null} />);
-    // Warmed under the provider status will name once Codex is the default.
-    await waitFor(() => expect(warmRuntimeCatalog).toHaveBeenCalledWith('codex', 'openai', { connectionId: 'local' }));
-    const picker = screen.getByRole('combobox', { name: 'Runtime' }) as HTMLSelectElement;
-    fireEvent.change(picker, { target: { value: 'codex' } });
-    expect(picker.value).toBe('codex');
-    await act(async () => finishSave({ ok: true }));
-    expect(picker.value).toBe('codex');
-    agentStatus = { ...agentStatus, runtime: 'codex', label: 'Codex', provider: 'openai', model: 'gpt-5.4' };
-    view.rerender(<ModelPane activeProjectId={null} />);
-    expect(picker.value).toBe('codex');
-    const model = screen.getByRole('combobox', { name: 'Model' });
-    expect(model.textContent).toContain('GPT-5.4');
-    expect(model.textContent).not.toContain('Loading');
-    await waitFor(() => expect(listAgentModels).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: 'codex', provider: 'openai' })));
-  });
-
-  it('selects a custom endpoint before its model is known and disables providers with no chat models', async () => {
-    agentStatus = keyStatus();
-    agentStatus.providers.push(keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', customEndpoint: {}, defaultModel: '' }),
-      keyProvider({ id: 'typesafe', label: 'TypeSafe', hasChatModels: false, defaultModel: '' }));
-    render(<ModelPane activeProjectId={null} />);
-    const picker = screen.getByRole('combobox', { name: 'Provider' });
-    expect(within(picker).getByRole('option', { name: /TypeSafe/ })).toHaveProperty('disabled', true);
-    fireEvent.change(picker, { target: { value: 'openai-compatible' } });
-    expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ provider: 'openai-compatible', expectedRuntime: 'pi' });
-    await waitFor(() => expect(picker).toHaveProperty('disabled', false));
-  });
+  // New chats' defaults are the composer's model picker, opened from the row's chip.
+  function openPicker() {
+    // Reduced motion confirms menu picks without the blink delay.
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^New chats/ }));
+    return screen.getByRole('dialog', { name: 'Model settings' });
+  }
 
   it('saves a hand-entered endpoint and model when the provider has no catalog', async () => {
     agentStatus = keyStatus(keyProvider({ id: 'openai-compatible', label: 'OpenAI-compatible', hasKey: false, customEndpoint: {} }));
@@ -164,7 +137,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
     agentStatus.capabilities.models = true;
     saveCustomPiEndpoint.mockResolvedValue({ ok: true });
     render(<ModelPane activeProjectId={null} />);
-    await waitFor(() => expect(listAgentModels).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fetchRuntimeCatalog).toHaveBeenCalledOnce());
     fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://models.example/v1' } });
     fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'private/model-7' } });
     const key = screen.getByLabelText('Endpoint API key');
@@ -175,7 +148,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
       baseUrl: 'https://models.example/v1', modelId: 'private/model-7', apiKey: 'synthetic-key',
     }));
     await waitFor(() => expect(key).toHaveProperty('value', ''));
-    await waitFor(() => expect(listAgentModels).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchRuntimeCatalog).toHaveBeenCalledTimes(2));
   });
 
   it('clears the saved endpoint key and asks for a new one when changing the URL', async () => {
@@ -194,93 +167,57 @@ describe('ModelPane Kiro sidecar title setting', () => {
     expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
   });
 
-  it('puts the select back on the saved runtime when a runtime pick fails', async () => {
-    saveAgentOptions.mockResolvedValueOnce({ ok: false, error: 'Codex is not installed' });
-    agentStatus = { runtime: 'kiro', label: 'Kiro', capabilities: {}, hasRequiredKey: true,
-      availableRuntimes: [{ id: 'kiro', label: 'Kiro', available: true }, { id: 'codex', label: 'Codex', available: true }] };
+  it('picks the runtime of new chats in the composer picker, which leaves out unavailable runtimes', async () => {
+    agentStatus = { runtime: 'claude', label: 'Claude', capabilities: {}, hasRequiredKey: true,
+      availableRuntimes: [{ id: 'crew', label: 'Kiro Crew', available: false }, { id: 'kiro', label: 'Kiro', available: true }] };
     render(<ModelPane activeProjectId={null} />);
-    const picker = screen.getByRole('combobox', { name: 'Runtime' }) as HTMLSelectElement;
-    fireEvent.change(picker, { target: { value: 'codex' } });
-    expect(picker.value).toBe('codex');
-    expect((await screen.findByRole('alert')).textContent).toBe('Codex is not installed');
-    expect(picker.value).toBe('kiro');
+    const picker = openPicker();
+    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
+    expect(within(picker).queryByRole('menuitemradio', { name: /Kiro Crew/ })).toBeNull();
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Kiro' }));
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'kiro' }));
+    // The pick shows before status reports it.
+    expect(screen.getByRole('button', { name: /^New chats Kiro/ })).toBeTruthy();
+    // Once when the pane opens, once when the save lands.
+    await waitFor(() => expect(refreshAgentStatus).toHaveBeenCalledTimes(2));
   });
 
-  it('saves model and effort for the runtime Settings shows', async () => {
-    agentStatus = { runtime: 'kiro', label: 'Kiro', model: 'opus-5.5', reasoning: 'low', hasRequiredKey: true,
-      availableRuntimes: [], capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] } };
-    listAgentModels.mockResolvedValue({ models: [{ id: 'opus-5.5', label: 'Opus 5.5' }, { id: 'sonnet-5.5', label: 'Sonnet 5.5' }], sanitizedModel: null });
+  it('saves provider, model and effort for the runtime Settings shows', async () => {
+    const provider = (id: string) => ({ id, label: id.toUpperCase(), keyLabel: '', envVars: [], defaultModel: `${id}-default`, supportsReasoning: true, hasKey: true });
+    const capabilities = { models: true, providerModels: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] };
+    agentStatus = { runtime: 'pi', label: 'Pi', provider: 'p1', model: 'opus-5.5', reasoning: 'low', providers: [provider('p1'), provider('p2')],
+      hasRequiredKey: true, availableRuntimes: [], capabilities };
+    fetchRuntimeCatalog.mockResolvedValue({ models: [{ id: 'opus-5.5', label: 'Opus 5.5' }, { id: 'sonnet-5.5', label: 'Sonnet 5.5' }],
+      providers: [provider('p1'), provider('p2')], capabilities });
     render(<ModelPane activeProjectId={null} />);
-    const model = screen.getByRole('combobox', { name: 'Model' });
-    await waitFor(() => expect(model.textContent).toContain('Opus 5.5'));
-    fireEvent.click(model);
-    // A short catalog is a plain list: no filter field.
-    expect(screen.queryByRole('searchbox', { name: 'Filter models' })).toBeNull();
-    const list = screen.getByRole('listbox', { name: 'Models' });
-    expect(within(list).getByRole('option', { name: /Opus 5\.5/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(within(list).getByRole('option', { name: /Sonnet 5\.5/ }));
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ model: 'sonnet-5.5', expectedRuntime: 'kiro' }));
-    expect(screen.queryByRole('listbox', { name: 'Models' })).toBeNull();
-    // A few effort levels read side by side, named as the composer names them.
-    const effort = screen.getByRole('radiogroup', { name: 'Reasoning effort' });
-    expect(within(effort).getAllByRole('radio').map((radio) => radio.getAttribute('value'))).toEqual(['low', 'high']);
-    expect((within(effort).getByRole('radio', { name: 'Low' }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(within(effort).getByRole('radio', { name: 'High' }));
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'kiro' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^New chats Pi Opus 5\.5 · Low$/ })).toBeTruthy());
+    const picker = openPicker();
+    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
+    fireEvent.click(await within(picker).findByRole('menuitemradio', { name: /^Sonnet 5\.5/ }));
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ model: 'sonnet-5.5', expectedRuntime: 'pi' }));
+    // Named as the composer names it.
+    fireEvent.change(await within(picker).findByRole('slider', { name: 'Thinking effort' }), { target: { value: '1' } });
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'pi' }));
+    fireEvent.click(within(picker).getByRole('button', { name: /^Select provider:/ }));
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'P2' }));
+    // The backend switches the model to the provider's default.
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ provider: 'p2', expectedRuntime: 'pi' }));
   });
 
-  it('lists effort in a select when there are more levels than fit side by side', async () => {
-    agentStatus = { runtime: 'codex', label: 'Codex', model: 'gpt', reasoning: 'medium', hasRequiredKey: true, availableRuntimes: [],
-      capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] } };
-    listAgentModels.mockResolvedValue({ models: [{ id: 'gpt', label: 'GPT' }], sanitizedModel: null });
+  it('announces a verification failure and flashes its visible note once', async () => {
+    agentStatus = keyStatus();
+    verifyProviderKey.mockResolvedValueOnce({ ok: false, error: 'Verification failed' });
     render(<ModelPane activeProjectId={null} />);
-    expect(screen.queryByRole('radiogroup', { name: 'Reasoning effort' })).toBeNull();
-    const effort = screen.getByRole('combobox', { name: 'Reasoning effort' }) as HTMLSelectElement;
-    expect(within(effort).getAllByRole('option').map((option) => option.textContent)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max']);
-    expect(effort.value).toBe('medium');
-    fireEvent.change(effort, { target: { value: 'xhigh' } });
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'xhigh', expectedRuntime: 'codex' }));
-  });
-
-  it('filters the Pi catalog inside the model list and picks with the keyboard', async () => {
-    agentStatus = { runtime: 'pi', label: 'Pi', provider: 'openrouter', model: 'stealth/ox-alpha', hasRequiredKey: true,
-      providers: [keyProvider({ id: 'openrouter', label: 'OpenRouter', requiresUserKey: false })],
-      availableRuntimes: [], capabilities: { models: true, providerModels: true } };
-    listAgentModels.mockResolvedValue({ sanitizedModel: null, models: [
-      { id: 'stealth/ox-alpha', label: 'Ox Alpha' },
-      { id: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6' },
-      { id: 'google/gemini-3-pro', label: 'Gemini 3 Pro' },
-    ] });
-    render(<ModelPane activeProjectId={null} />);
-    const model = screen.getByRole('combobox', { name: 'Model' });
-    await waitFor(() => expect(model.textContent).toContain('Ox Alpha'));
-    // One control: the filter lives in the list, not above it.
-    expect(screen.queryByRole('searchbox', { name: 'Filter models' })).toBeNull();
-    fireEvent.click(model);
-    expect(model.getAttribute('aria-expanded')).toBe('true');
-    const filter = screen.getByRole('searchbox', { name: 'Filter models' });
-    expect(document.activeElement).toBe(filter);
-    fireEvent.change(filter, { target: { value: 'gemini' } });
-    const list = screen.getByRole('listbox', { name: 'Models' });
-    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual([expect.stringContaining('Gemini 3 Pro')]);
-    expect(screen.getByRole('status').textContent).toBe('1 of 3 models');
-    fireEvent.keyDown(filter, { key: 'Enter' });
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ model: 'google/gemini-3-pro', expectedRuntime: 'pi' }));
-    expect(document.activeElement).toBe(model);
-
-    fireEvent.click(model);
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter models' }), { target: { value: 'nothing' } });
-    expect(screen.getByRole('status').textContent).toBe('No models match “nothing”.');
-    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter models' }), { key: 'Escape' });
-    expect(screen.queryByRole('listbox', { name: 'Models' })).toBeNull();
-    expect(document.activeElement).toBe(model);
-    expect(saveAgentOptions).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-fail-flash]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.closest('.settings-note-motion')?.querySelector('[data-fail-flash]')).toBeTruthy();
   });
 
   it('shows a saved key as a status beside Verify, Replace and Clear, and asks for a key only when replacing', async () => {
     agentStatus = keyStatus();
     render(<ModelPane activeProjectId={null} />);
-    expect(screen.getByText('Key saved')).toBeTruthy();
+    expect(screen.getByText('Key saved').closest('.settings-status-swap')).toBeTruthy();
     expect(screen.queryByLabelText('Google AI API key')).toBeNull();
     expect(screen.getByRole('link', { name: 'Open Google AI key console ↗' }).getAttribute('href')).toBe('https://aistudio.google.com/apikey');
 
@@ -367,15 +304,6 @@ describe('ModelPane Kiro sidecar title setting', () => {
     expect((screen.getByRole('combobox', { name: 'Permission mode' }) as HTMLSelectElement).disabled).toBe(true);
   });
 
-  it('switches provider for the runtime Settings shows', async () => {
-    const provider = (id: string) => ({ id, label: id.toUpperCase(), keyLabel: '', envVars: [], defaultModel: `${id}-default`, supportsReasoning: false, hasKey: true });
-    agentStatus = { runtime: 'pi', label: 'Pi', provider: 'p1', providers: [provider('p1'), provider('p2')], hasRequiredKey: true,
-      availableRuntimes: [], capabilities: { providerModels: true } };
-    render(<ModelPane activeProjectId={null} />);
-    fireEvent.change(screen.getByDisplayValue(/^P1/), { target: { value: 'p2' } });
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ provider: 'p2', model: 'p2-default', expectedRuntime: 'pi' }));
-  });
-
   it('keeps the Native Fork preference on failure and supports retry', async () => {
     agentStatus = nativeResumeStatus();
     saveAgentOptions.mockResolvedValueOnce({ ok: false, error: 'Unable to persist fork preference' });
@@ -431,7 +359,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
   it('sets how many follow-ups show, 0 turning them off, and whether a phone opens them', () => {
     agentStatus = { runtime: 'codex', label: 'Codex', capabilities: {}, hasRequiredKey: true, availableRuntimes: [] };
     const { unmount } = render(<ModelPane activeProjectId={null} />);
-    const counts = screen.getByRole('radiogroup', { name: 'Follow-up questions' });
+    const counts = screen.getByRole('radiogroup', { name: 'Explore further' });
     expect((within(counts).getByRole('radio', { name: '3' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(within(counts).getByRole('radio', { name: '1' }));
     expect(setPref.mock.calls).toEqual([['enableFollowUps', true], ['followUpCount', 1]]);
@@ -447,7 +375,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
 
     prefsOverride = { enableFollowUps: false, followUpCount: 2 };
     render(<ModelPane activeProjectId={null} />);
-    expect((within(screen.getByRole('radiogroup', { name: 'Follow-up questions' })).getByRole('radio', { name: '0' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(screen.getByRole('radiogroup', { name: 'Explore further' })).getByRole('radio', { name: '0' }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole('switch', { name: 'Expand follow-ups on phone' })).toHaveProperty('disabled', true);
   });
 

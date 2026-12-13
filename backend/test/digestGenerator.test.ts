@@ -14,7 +14,7 @@ function manager(events: NormalizedEvent[]) {
   let prompt = '';
   let followUps: boolean | undefined;
   const fake = {
-    async newChat(...args: Parameters<ChatManager['newChat']>) { followUps = args[5]; return 'digest-session'; },
+    async newChat(...args: Parameters<ChatManager['newChat']>) { followUps = args[4]; return 'digest-session'; },
     async *sendMessage(_id: string, text: string) { prompt = text; yield* events; },
   };
   return { chatManager: fake as unknown as ChatManager, prompt: () => prompt, followUps: () => followUps };

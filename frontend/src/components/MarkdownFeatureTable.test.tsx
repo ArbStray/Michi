@@ -1,8 +1,13 @@
-import { act, fireEvent, render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MarkdownFeatureTable, { MarkdownTableLiveContext } from './MarkdownFeatureTable';
 
 afterEach(() => vi.useRealTimers());
+
+const live = (isLive: boolean, children: ReactNode) => (
+  <MarkdownTableLiveContext.Provider value={isLive}><MarkdownFeatureTable>{children}</MarkdownFeatureTable></MarkdownTableLiveContext.Provider>
+);
 
 const rows = (
   <>
@@ -20,41 +25,52 @@ describe('MarkdownFeatureTable settling', () => {
     expect(table.hasAttribute('data-cards')).toBe(true);
   });
 
-  it('keeps a streaming table fixed until its content rests, then settles it', () => {
+  it('keeps a streaming table fixed through a pause in the stream and more rows, until its message finishes', () => {
     vi.useFakeTimers();
-    const { container } = render(
-      <MarkdownTableLiveContext.Provider value><MarkdownFeatureTable>{rows}</MarkdownFeatureTable></MarkdownTableLiveContext.Provider>,
-    );
+    const { container, rerender } = render(live(true, rows));
     const table = container.querySelector('table')!;
     expect(table.className).toBe('');
-    act(() => { vi.advanceTimersByTime(300); });
+    act(() => { vi.advanceTimersByTime(1_000); });
     expect(table.className).toBe('');
-    act(() => { vi.advanceTimersByTime(200); });
+    expect(table.hasAttribute('data-cards')).toBe(false);
+    rerender(live(true, <>{rows}<tbody><tr><td>C-3</td><td>kim</td></tr></tbody></>));
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(table.className).toBe('');
+    rerender(live(false, <>{rows}<tbody><tr><td>C-3</td><td>kim</td></tr></tbody></>));
     expect(table.className).toBe('michi-table-settled');
+    expect(table.hasAttribute('data-cards')).toBe(true);
   });
 
-  it('settles a streaming table as soon as its message finishes', () => {
+  it('a table remounted live while the next block streams stays fixed too', () => {
     vi.useFakeTimers();
-    const view = (live: boolean) => (
-      <MarkdownTableLiveContext.Provider value={live}><MarkdownFeatureTable>{rows}</MarkdownFeatureTable></MarkdownTableLiveContext.Provider>
-    );
-    const { container, rerender } = render(view(true));
-    const table = container.querySelector('table')!;
-    expect(table.className).toBe('');
-    rerender(view(false));
-    expect(table.className).toBe('michi-table-settled');
+    const first = render(live(true, rows));
+    act(() => { vi.advanceTimersByTime(1_000); });
+    first.unmount();
+    const { container } = render(live(true, rows));
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(container.querySelector('table')!.className).toBe('');
+  });
+
+  it('settles in one commit, with no animation of its own (the final parse swaps in without motion, MO-18)', () => {
+    const animate = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+    try {
+      const { container, rerender } = render(live(true, rows));
+      rerender(live(false, rows));
+      expect(container.querySelector('table')!.className).toBe('michi-table-settled');
+      expect(animate).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
   });
 });
 
 describe('MarkdownFeatureTable cards', () => {
   it('labels each cell with its column once the table settles', () => {
-    vi.useFakeTimers();
-    const { container } = render(
-      <MarkdownTableLiveContext.Provider value><MarkdownFeatureTable>{rows}</MarkdownFeatureTable></MarkdownTableLiveContext.Provider>,
-    );
+    const { container, rerender } = render(live(true, rows));
     const table = container.querySelector('table')!;
     expect(table.hasAttribute('data-cards')).toBe(false);
-    act(() => { vi.advanceTimersByTime(500); });
+    rerender(live(false, rows));
     expect(table.hasAttribute('data-cards')).toBe(true);
     expect(Array.from(table.querySelectorAll('td'), (cell) => cell.dataset.label)).toEqual(['Ticket', 'Owner', 'Ticket', 'Owner']);
   });
@@ -79,6 +95,8 @@ describe('MarkdownFeatureTable copy', () => {
       fireEvent.click(getByRole('button', { name: 'Table actions' }));
       await act(async () => { fireEvent.click(getByRole('button', { name: 'Copy table' })); });
       await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(getByRole('button', { name: 'Copy table' }).textContent).toContain('Couldn’t copy');
+      expect(getByRole('status').textContent).toContain('Couldn’t copy');
       expect(unhandled).not.toHaveBeenCalled();
     } finally {
       node.off('unhandledRejection', unhandled);
@@ -103,4 +121,20 @@ it('keeps the disclosure with its own header when its cells change', () => {
   rerender(table(['First', 'Updated header']));
   expect(toggle.closest('th')?.textContent).toBe('Updated header');
   expect(getByRole('button', { name: 'Copy table' })).toBeTruthy();
+});
+
+it('confirms a successful fullscreen copy inside the dialog and excludes the controls from the Markdown', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    const { getByRole } = render(<MarkdownFeatureTable>{rows}</MarkdownFeatureTable>);
+    fireEvent.click(getByRole('button', { name: 'Table actions' }));
+    fireEvent.click(getByRole('button', { name: 'View table fullscreen' }));
+    const dialog = within(getByRole('dialog', { name: 'Table fullscreen' }));
+    const button = dialog.getByRole('button', { name: 'Copy table' });
+    await act(async () => { fireEvent.click(button); });
+    expect(writeText).toHaveBeenCalledWith('| Ticket | Owner |\n| --- | --- |\n| B-1 | alex |\n| A-2 | sam |');
+    expect(button.textContent).toBe('Copied');
+    expect(dialog.getByRole('status').textContent).toBe('Copied');
+  } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
 });

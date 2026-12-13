@@ -36,7 +36,9 @@ function KindIcon({ kind }: { kind: 'page' | 'scheduled-job' | 'companion' }) {
 
 /**
  * One thing a reply changed: verb, name, a short note and its own View.
- * The verbs line up in a column; details, when given, open behind a chevron.
+ * The verbs line up in a column; details, when given, open from anywhere on
+ * the row (UX-PD-02): the chevron is the row's button, its ::after covers
+ * the row, and View and the open details sit above it (ST-20).
  */
 export function ReceiptRow({ kind, verb, object, meta, action, details, detailsName = 'details' }: {
   kind: 'page' | 'scheduled-job' | 'companion';
@@ -58,7 +60,7 @@ export function ReceiptRow({ kind, verb, object, meta, action, details, detailsN
     <div role="listitem" className="receipt-row" data-receipt={kind}>
       <KindIcon kind={kind} />
       <span className="receipt-row__verb">{verb}</span>{' '}
-      <span className="receipt-row__object" title={line}>{object}</span>{' '}
+      <span className="receipt-row__object" title={details ? undefined : line}>{object}</span>{' '}
       {meta && <span className="receipt-row__meta">{meta}</span>}
       {(action || details) && <>{' '}<span className="receipt-row__actions">
         {action && (
@@ -72,6 +74,8 @@ export function ReceiptRow({ kind, verb, object, meta, action, details, detailsN
             aria-expanded={open}
             aria-controls={detailsId}
             aria-label={`${open ? 'Hide' : 'Show'} ${detailsName}`}
+            // It covers the name, so it carries the name's full line.
+            title={line}
             onClick={() => { openedByClickRef.current = !open; setOpen(!open); }}
           >
             <ChevronRightIcon />

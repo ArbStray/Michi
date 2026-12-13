@@ -1,3 +1,7 @@
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { API_BASE_URL } from '../../../../config/env';
+import { writeResource, useResource } from '../../../../state/pages/resourceCache';
+import { SettingsNote, SettingsEditor, SettingsStatusLabel } from './SettingsMotion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SelfUpdateCheck, SelfUpdateJob, SelfUpdateStatus } from 'michi-shared';
 import { Button } from '../../../ui/controls';
@@ -29,9 +33,10 @@ function errorMessage(error: unknown): string {
  * new version.
  */
 export function UpdatePane({ reload = () => window.location.reload() }: { reload?: () => void } = {}) {
-  const [status, setStatus] = useState<SelfUpdateStatus | null>(null);
+  const cacheKey = useSettingsResourceKey('update-status', API_BASE_URL);
+  const { data: status } = useResource<SelfUpdateStatus>(cacheKey);
   const [check, setCheck] = useState<SelfUpdateCheck | null>(null);
-  const [job, setJob] = useState<SelfUpdateJob | null>(null);
+  const [job, setJob] = useState<SelfUpdateJob | null>(status?.job ?? null);
   const [checking, setChecking] = useState(false);
   const [starting, setStarting] = useState(false);
   const [unreachableSince, setUnreachableSince] = useState<number | null>(null);
@@ -53,11 +58,13 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
   useEffect(() => {
     const controller = new AbortController();
     fetchSelfUpdate(controller.signal).then((next) => {
-      setStatus(next);
+      if (controller.signal.aborted) return;
+      writeResource(cacheKey, next);
       if (next.job) follow(next.job);
+      else setJob(null);
     }).catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason)); });
     return () => controller.abort();
-  }, [follow, readAttempt]);
+  }, [cacheKey, follow, readAttempt]);
 
   // Follow a running update. The backend stops while it switches builds, so
   // failed reads mean "restarting" until the new backend reports the outcome.
@@ -71,7 +78,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
       try {
         const next = await fetchSelfUpdate(controller.signal);
         if (controller.signal.aborted) return;
-        setStatus(next);
+        writeResource(cacheKey, next);
         setUnreachableSince(null);
         if (next.job?.id === following) {
           setJob(next.job);
@@ -87,7 +94,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
     };
     timer = setTimeout(() => { void poll(); }, POLL_MS);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [following]);
+  }, [cacheKey, following]);
 
   // The new build is serving: load its UI.
   const switched = job?.phase === 'succeeded' && !!status && status.current.revision !== job.from;
@@ -106,13 +113,13 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
       const next = await checkSelfUpdate();
       if (!mounted.current) return;
       setCheck(next);
-      setStatus(next);
+      writeResource(cacheKey, next);
     } catch (reason) {
       if (mounted.current) setError(errorMessage(reason));
     } finally {
       if (mounted.current) setChecking(false);
     }
-  }, []);
+  }, [cacheKey]);
 
   const update = async () => {
     if (!check) return;
@@ -157,9 +164,9 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
           onClick={() => { void runCheck(); }}>Check for updates</Button>}>
         {!status.supported && <p className="settings-row__note">{status.reason}</p>}
         {status.supported && !check && !job && <p className="settings-row__note">Updates follow the {status.branch} branch.</p>}
-        {check?.state === 'current' && !running && <p className="settings-row__note" role="status">
+        <SettingsNote>{check?.state === 'current' && !running && <p className="settings-row__note" role="status">
           Up to date with {check.branch} ({short(check.latest)}).
-        </p>}
+        </p>}</SettingsNote>
       </SettingsRow>}
       {error && <SettingsErrorRow message={error} onRetry={() => {
         if (status) void runCheck();
@@ -167,7 +174,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
       }} />}
     </SettingsSection>
 
-    {offering && (
+    <SettingsEditor>{offering && (
       <SettingsSection title="Update available" className="self-update">
         <SettingsRow label={`New on ${check.branch}`} status={`${check.total} new ${check.total === 1 ? 'commit' : 'commits'}`}
           control={!check.blocked && <Button ref={updateRef} variant="primary" disabled={checking} busy={starting} busyLabel="Starting…" onClick={() => { void update(); }}>Update now</Button>}>
@@ -180,7 +187,7 @@ export function UpdatePane({ reload = () => window.location.reload() }: { reload
         {check.total > check.commits.length && <p className="settings-row__note">And {check.total - check.commits.length} more.</p>}
         </SettingsRow>
       </SettingsSection>
-    )}
+    )}</SettingsEditor>
 
     {job && (running || watched || job.phase === 'failed') && <JobSection job={job} switched={switched && watched}
       unreachable={running && unreachableSince !== null} late={running && unreachableSince !== null && now - unreachableSince > RESTART_PATIENCE_MS}
@@ -200,7 +207,7 @@ function JobSection({ job, switched, unreachable, late, onRetry }: {
       : job.stage === 'switching' ? 'Switching to the new build. Running chats are interrupted.'
         : `Building ${short(job.target)} beside the running Michi. This takes a few minutes; you can keep chatting.`;
     return <SettingsSection title="Updating" className="self-update">
-      <p className="settings-row__note" role="status">{headline}</p>
+      <p className="settings-row__note" role="status"><SettingsStatusLabel kind={unreachable ? 'unreachable' : switched ? 'switched' : job.stage}>{headline}</SettingsStatusLabel></p>
       {!unreachable && <p className="settings-row__note self-update__detail">{job.message}</p>}
       {late && <p className="settings-row__note" role="alert">
         Michi has not come back for 10 minutes. On the machine, run michi status, or see {job.logFile}.

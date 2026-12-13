@@ -1,4 +1,5 @@
 import { test, type TestContext } from 'node:test';
+import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
 import { PiSession } from '../src/agents/pi/PiSession';
 import { streamSimpleWithFallback } from '../src/agents/pi/piStreamFallback';
@@ -21,7 +22,7 @@ async function drain(iterator: AsyncIterable<NormalizedEvent>) {
 }
 const nativeImport = new Function('name', 'return import(name)') as (name: string) => Promise<any>;
 const model = { id: 'pi-model', contextWindow: 1000 };
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const sessionDeps = {
   bridge, preamble: '', cwd: '/tmp', workspaceId: null, ownerUserId: null, enableFollowUps: false,
   requestedProvider: 'deepseek', requestedModel: 'pi-model',
@@ -249,11 +250,12 @@ test('Pi cancellation releases a pending permission broker without allowing a la
 async function askBash(session: PiSession, agent: any) {
   const banners: NormalizedEvent[] = [];
   (session as any).activePush = (event: NormalizedEvent) => banners.push(event);
-  const answer = agent.options.beforeToolCall({ toolCall: { name: 'bash' }, args: { command: 'ls' } }, new AbortController().signal);
+  const { signal } = new AbortController();
+  const answer = agent.options.beforeToolCall({ toolCall: { name: 'bash' }, args: { command: 'ls' } }, signal);
   await tick();
   const banner = banners.find((event) => event.kind === 'permission_request');
   assert.ok(banner?.kind === 'permission_request');
-  return { id: banner.requestId, answer, banners };
+  return { id: banner.requestId, answer, banners, signal };
 }
 
 test('replacing the same Pi node ignores an old approval reply', async (t) => {
@@ -274,6 +276,7 @@ test('replacing the same Pi node ignores an old approval reply', async (t) => {
   assert.equal((replacement.session as any).pendingPermissions.has(current.id), true);
   replacement.session.respondToPermission(current.id, 'reject_once');
   assert.deepEqual(await current.answer, { block: true, reason: 'user denied' });
+  assert.equal(getEventListeners(current.signal, 'abort').length, 0);
 });
 
 test('an unanswered Pi approval times out after MICHI_APPROVE_TIMEOUT_MS as a denial with permission_resolved', async (t) => {
@@ -284,6 +287,7 @@ test('an unanswered Pi approval times out after MICHI_APPROVE_TIMEOUT_MS as a de
   await drain(session.send('init'));
   const pending = await askBash(session, agents[0]);
   assert.deepEqual(await pending.answer, { block: true, reason: 'user denied' });
+  assert.equal(getEventListeners(pending.signal, 'abort').length, 0);
   assert.deepEqual(pending.banners.at(-1), { kind: 'permission_resolved', requestId: pending.id });
   assert.equal((session as any).pendingPermissions.size, 0);
 });
@@ -529,7 +533,7 @@ test('a prompt rejection with no agent_end shows its real error, then turn_end e
 test('a prompt rejection carrying a JSON provider body reads as its message', async (t) => {
   const { session } = sessionFixture(t, async () => { throw new Error('429 {"error":{"message":"rate limited"}}'); });
   const events = await drain(session.send('hi'));
-  assert.deepEqual(events.find((ev) => ev.kind === 'runtime_error'), { kind: 'runtime_error', error: '429: rate limited' });
+  assert.deepEqual(events.find((ev) => ev.kind === 'runtime_error'), { kind: 'runtime_error', error: '429: rate limited', code: 'provider_overloaded' });
 });
 
 test('an AbortError rejection without a Stop is a failure', async (t) => {

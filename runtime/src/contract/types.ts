@@ -285,6 +285,14 @@ export interface RuntimeSessionBootstrapOptions {
    */
   workspacePrivateLoopback?: boolean;
   /**
+   * The session's commands reach the internet, read-only or read-write
+   * alike: through Codex's network proxy with every domain allowed, so this
+   * machine's services and private addresses stay refused while public
+   * sites answer (.probe/codex-research-net, codex 0.171). It includes the
+   * loopback of workspacePrivateLoopback. Other runtimes ignore it.
+   */
+  workspaceInternet?: boolean;
+  /**
    * Absolute paths, symlinks resolved, that nothing the session runs may
    * read or write (Michi: credential stores and its own data), for a
    * read-only session or one that writes where they may lie (in place, or
@@ -307,6 +315,14 @@ export interface RuntimeSessionBootstrapOptions {
    * Interactive owners ignore it.
    */
   outputSchema?: Record<string, unknown>;
+  /**
+   * An interactive owner's session keeps none of the user's own MCP servers,
+   * only the host's (Michi: a read-only workflow role's branch). A runtime
+   * that runs those servers itself, where no host gate sees their calls
+   * (Codex), opens its thread with them off and refuses the session when
+   * they stay on; others ignore it.
+   */
+  hostMcpOnly?: boolean;
 }
 
 /** One parent message included in an inherited branch transcript. */
@@ -465,6 +481,10 @@ export interface ForkAgentSessionOptions extends NewAgentSessionOptions {
 }
 
 export interface AgentSession {
+  /** False when the live process cannot enforce workflow thread restrictions. */
+  readonly workflowLane?: boolean;
+  /** MCP policy applied when this interactive thread opened. Absent for runtimes without a thread-scoped selection. */
+  readonly openedHostMcpOnly?: boolean;
   getSessionState?(): AgentSessionState;
   onSessionState?(notify: () => void): () => void;
   /** Refresh idle retention when a caller acquires this live session. */
@@ -707,7 +727,7 @@ export interface AgentRuntime {
    * process/connection first. Powers the "Test Connection" affordance the UI
    * shows after a connection-class turn failure. Resolves `{ ok }` when the
    * runtime can reach its backend again, or `{ ok: false, detail }` with a
-   * human-readable reason. Optional: runtimes without it fall back to warm().
+   * human-readable reason. A runtime without this probe reports the test as unsupported.
    */
   checkHealth?(cwd: string, opts?: { model?: string | null }): Promise<{ ok: boolean; detail?: string }>;
   /**

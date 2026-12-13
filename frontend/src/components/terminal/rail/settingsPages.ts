@@ -2,7 +2,7 @@ import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { SETTINGS_AREA_SECTIONS, type SettingsAreaSection } from '../../../state/shellArea';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import {
-  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, KeyboardIcon, PaletteIcon, ServerIcon,
+  ArchiveIcon, BackupIcon, BellIcon, BrainIcon, ChartIcon, ClockIcon, CpuIcon, ExternalLinkIcon, FlagIcon, HourglassIcon, KeyboardIcon, PaletteIcon, ServerIcon,
   SkillIcon, SubagentIcon, TrashIcon, UpdateIcon, UserIcon, WorkflowIcon, type IconComponent,
 } from '../icons';
 
@@ -13,7 +13,7 @@ import {
  */
 export type SettingsPage =
   | 'account' | 'runtime' | 'companion' | 'memory' | 'skills' | 'delegation' | 'workflows' | 'machines' | 'appearance'
-  | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'shortcuts' | 'update' | 'experimental';
+  | 'notifications' | 'links' | 'trash' | 'archived' | 'backup' | 'scheduled' | 'time' | 'shortcuts' | 'update' | 'experimental';
 
 export interface SettingsPageInfo {
   label: string;
@@ -46,7 +46,7 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   delegation: { label: 'Delegation', icon: SubagentIcon, section: 'general', customAgents: true },
   /** Workflow templates from the repo, the user and Michi, and which ones run without a plan card. */
   workflows: { label: 'Workflows', icon: WorkflowIcon, section: 'general', customAgents: true, scriptWorkflows: true },
-  /** Connected machines, and phone access, which opens one of them on a phone. */
+  /** Connected machines, and phone access, which opens one of them in a browser. */
   machines: { label: 'Machines', icon: ServerIcon, section: 'general' },
   appearance: { label: 'Appearance', icon: PaletteIcon, section: 'appearance' },
   notifications: { label: 'Notifications', icon: BellIcon, section: 'general' },
@@ -57,6 +57,8 @@ export const SETTINGS_PAGES: Readonly<Record<SettingsPage, SettingsPageInfo>> = 
   archived: { label: 'Archived', icon: ArchiveIcon, section: 'data' },
   backup: { label: 'Backup & restore', icon: BackupIcon, section: 'data' },
   scheduled: { label: 'Scheduled jobs', icon: ClockIcon, section: 'general' },
+  /** How long each thread, Page, mock or file was in front of the user. */
+  time: { label: 'Time', icon: HourglassIcon, section: 'general' },
   shortcuts: { label: 'Keyboard shortcuts', icon: KeyboardIcon, section: 'general', only: 'window' },
   update: { label: 'Update', icon: UpdateIcon, section: 'general', only: 'web' },
   /** Who is signed in; the window lists it only for a signed-in user. */
@@ -72,10 +74,9 @@ export function settingsPageLabel(page: SettingsPage, name: string): string {
 
 /** The groups both layouts list, in order. The phone lists the account above them. */
 export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; pages: readonly SettingsPage[] }> = [
-  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows'] },
-  { title: 'Workspace', pages: ['machines', 'scheduled', 'links'] },
-  { title: 'App', pages: ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental'] },
-  { title: 'Data', pages: ['trash', 'archived', 'backup'] },
+  { title: 'Agent', pages: ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows', 'scheduled'] },
+  { title: 'App', pages: ['machines', 'links', 'appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental'] },
+  { title: 'Data', pages: ['trash', 'archived', 'backup', 'time'] },
 ];
 
 export function isSettingsPage(value: unknown): value is SettingsPage {
@@ -104,12 +105,12 @@ export function settingsPageForRequest(value: unknown): SettingsPage | null {
 export const PAGES_UPKEEP_TITLE = 'Pages';
 
 /** The row of Settings › <name> › Model that sets what check-ins and Pages upkeep run on. */
-export const BACKGROUND_WORK_LABEL = 'Background work';
+export const BACKGROUND_WORK_LABEL = 'Check-ins and Pages upkeep';
 
 /**
  * The setting a request points at on its page, by the name the page shows
  * it under: the request's own `setting`, or, for the old Meta agent page
- * (asked for from Pages to change the runtime), Background work. Null when
+ * (asked for from Pages to change the runtime), that row. Null when
  * it names none.
  */
 export function settingsRevealForRequest(section: unknown, setting?: unknown): string | null {

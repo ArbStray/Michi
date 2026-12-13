@@ -3,14 +3,14 @@
  * so. A regular chat's row has neither.
  */
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ThreadRow from './ThreadRow';
 import type { ChatNodeState } from '../../state/chatTypes';
 
-const H = vi.hoisted(() => ({ node: null as ChatNodeState | null, sidebarRowStyle: 'classic' }));
+const H = vi.hoisted(() => ({ node: null as ChatNodeState | null }));
 
 vi.mock('../../state/prefs', () => ({
-  usePrefs: () => ({ prefs: { showSidebarTimestamps: false, sidebarRowStyle: H.sidebarRowStyle } }),
+  usePrefs: () => ({ prefs: { showSidebarTimestamps: false } }),
 }));
 vi.mock('../../state/chatStore', () => ({
   useChatActions: () => ({ clearTreeSelection: vi.fn() }),
@@ -31,11 +31,8 @@ function row() {
   );
 }
 
-beforeEach(() => { H.sidebarRowStyle = 'classic'; });
-
 describe('a temporary chat’s sidebar row', () => {
-  it.each(['classic', 'rounded-inset'])('puts a ghost before the title (row style %s), and names the row a temporary chat', (style) => {
-    H.sidebarRowStyle = style;
+  it('puts a ghost before the title, and names the row a temporary chat', () => {
     H.node = node({ temporary: true });
     const { container } = row();
     const mark = container.querySelector('[data-temporary-chat-mark]');

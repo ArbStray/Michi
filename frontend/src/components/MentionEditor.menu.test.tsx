@@ -16,7 +16,7 @@ async function openEditor(text: string, slash: { slashEntries?: readonly SlashEn
   const onChange = vi.fn();
   const view = render(<MentionEditor ref={ref} value="" mentions={[]} onChange={onChange} currentNodeId="current"
     onSubmit={onSubmit} {...slash}
-    artifacts={[{ id: 'notes', name: 'Design notes', filePath: 'notes.md', source: 'user', createdAt: 1, updatedAt: 1 }]} />);
+    artifacts={[{ id: 'notes', name: 'Design notes', filePath: 'notes.md', source: 'user', createdAt: 1, updatedAt: 1, pageId: 'pg-ctx-notes' }]} />);
   await waitFor(() => expect(ref.current?.editor).toBeTruthy());
   await act(async () => { ref.current!.editor!.commands.insertContent(text); });
   await waitFor(() => expect(screen.getByRole('listbox')).toBeTruthy());
@@ -148,7 +148,7 @@ describe('Composer autocomplete menus', () => {
 });
 
 describe('@ menu row motion', () => {
-  const artifact = (id: string, name: string) => ({ id, name, filePath: `${id}.md`, source: 'user' as const, createdAt: 1, updatedAt: 1 });
+  const artifact = (id: string, name: string) => ({ id, name, filePath: `${id}.md`, source: 'user' as const, createdAt: 1, updatedAt: 1, pageId: `pg-ctx-${id}` });
 
   async function filterAndCountSlides() {
     const animate = vi.fn();

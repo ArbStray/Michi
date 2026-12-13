@@ -86,8 +86,9 @@ import {
 } from "../agents/scheduledJobTools";
 import { MEMORY_TOOL_NAMES, isMemoryToolName, memoryTool, type MemoryToolName } from "../agents/memoryTools";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "../agents/artifactToolNames";
-import { artifactResultText, artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
+import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
 import { askUserApprover } from "../agents/hostApproval";
+import { WORKSPACE_INSTRUCTIONS_TOOL, workspaceInstructionsTool } from "../agents/workspaceInstructionsTool";
 import {
     AGENT_RUN_TOOL_NAMES,
     RUN_EXTERNAL_TOOL_NAMES, isRunExternalTool,
@@ -97,7 +98,8 @@ import {
     type AgentRunToolInvoker,
     type BridgeContextResult,
 } from "michi-runtime/internal/contract/tools";
-import { MAX_BRANCHES_PER_CALL } from "../agents/toolBridge";
+import { codedErrorResult } from "../agents/tools/types";
+import { MAX_BRANCHES_PER_CALL, branchesOverCallLimit, spawnBranchesToolResult } from "../agents/toolBridge";
 import type {
     McpHttpEndpoint,
     McpSlot as RuntimeMcpSlot,
@@ -107,7 +109,6 @@ import type {
 } from "michi-runtime/internal/contract/mcp";
 import type { MichiHostEvent } from "../agents/hostEvents";
 import { prepareShowBlocks } from "../agents/showBlocks";
-import type { RuntimeSessionOwner, MaintenanceExecutionContext } from "../agents/types";
 import { createMaintenanceTools } from './pages/maintenanceTools';
 import { META_AGENT_MAINTENANCE_TOOL_NAMES } from '../agents/maintenancePolicy';
 import { isMemoryExtractionToolName } from './memory/extractionProfile';
@@ -115,7 +116,7 @@ import { createMemoryExtractionTools } from './memory/extractionTools';
 import { log } from "./logger";
 import { JSON_BODY_LIMIT_BYTES } from "./requestBodyLimit";
 import { selfLoopbackBase } from "./remoteAccess";
-import { metadataDoneToolResult, SET_BRANCH_OVERVIEW_DESCRIPTION, SET_FOLLOW_UPS_DESCRIPTION } from "../agents/turnMetadataText";
+import { SET_BRANCH_OVERVIEW_DESCRIPTION, SET_FOLLOW_UPS_DESCRIPTION } from "../agents/turnMetadataText";
 import { PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool, RUN_WORKFLOW_TOOL, runWorkflowTool } from "../agents/workflowScriptTool";
 import { LOCAL_AGENT_OWNER_ID } from "./agentOwner";
 
@@ -496,7 +497,10 @@ function registerMaintenanceTools(registerTool: AddTool, slot: McpSlot): void {
             inputSchema: wireInputSchema(toolZodSchema(tool.config.inputSchema)),
             execute: async (args, signal) => {
                 const parsed = await safeParseAsync(toolZodSchema(tool.config.inputSchema), args);
-                if (!parsed.success) throw new Error('Invalid Michi tool arguments');
+                if (!parsed.success) {
+                    const issues = argumentErrorReason("error" in parsed ? parsed.error : "Unknown error");
+                    throw new Error(`INVALID_ARGUMENT: ${tool.name}: ${issues}. Fix: correct the listed fields and retry ${tool.name}.`);
+                }
                 signal?.throwIfAborted();
                 if (getContext()?.execution.turnId !== context.execution.turnId) throw new Error('Maintenance turn changed');
                 assertMaintenanceAuthority(context);
@@ -719,6 +723,16 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         registerTool(name, { ...builtinRegistration(name), annotations: { readOnlyHint: name === 'read_settings' } },
             (args) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args));
     }
+    // Its own single-use card asks the user every time (agents/workspaceInstructionsTool.ts).
+    if (exposes(WORKSPACE_INSTRUCTIONS_TOOL) && !isRunOwner(slot.owner)) {
+        registerTool(WORKSPACE_INSTRUCTIONS_TOOL, {
+            ...builtinRegistration(WORKSPACE_INSTRUCTIONS_TOOL),
+            annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        }, (args) => workspaceInstructionsTool(
+            { ownerUserId: slot.ownerUserId, workspaceId: resolveSlotBinding(slot).workspaceId },
+            args, askUserApprover(slot.onAskUser, "Instructions"),
+        ));
+    }
     const docsTool = listEnabledBuiltinTools().find(tool => tool.name === 'michi_docs');
     if (docsTool && exposes(docsTool.name)) registerTool(docsTool.name, {
         description: docsTool.description,
@@ -766,37 +780,16 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                     case "open_url": return openUrlTool({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args.url);
                     case "spawn_branches": {
                         const spawn = slotSpawnBranches(slot, exposes, extra?.sink);
-                        if (!spawn) throw new Error("spawn_branches is unavailable");
-                        const result = await spawn(Array.isArray(args?.topics) ? args.topics : []);
-                        const summary = result.map((r) => `- ${r.title} (chatId: ${r.chatId})`).join("\n");
-                        return {
-                            content: [{
-                                type: "text",
-                                text: `Spawned ${result.length} branch${result.length === 1 ? "" : "es"}:\n${summary}`,
-                            }],
-                        };
+                        if (!spawn) return codedErrorResult("UNAVAILABLE", "spawn_branches is unavailable in this session. Fix: open a session with branching enabled");
+                        const result = spawnBranchesToolResult(await spawn(Array.isArray(args?.topics) ? args.topics : []));
+                        const { details, ...response } = result;
+                        return response;
                     }
-                    case "save_artifact": {
-                        const name = typeof args?.name === "string" ? args.name.trim() : "";
-                        if (!name || (typeof args?.body === "string") === (typeof args?.path === "string")) {
-                            throw new Error("save_artifact requires name and exactly one of body or path");
-                        }
-                        if (!slot.onSaveArtifact) throw new Error("save_artifact is unavailable");
-                        const result = slot.onSaveArtifact(name, args.body, args.path);
-                        if (!result) throw new Error(`Could not save artifact: @${name}`);
-                        report({ type: "artifact_saved", payload: artifactPayload(result) });
-                        return { content: [{ type: "text", text: artifactResultText("Saved", result) }] };
-                    }
+                    case "save_artifact":
                     case "update_artifact": {
-                        const name = typeof args?.name === "string" ? args.name.trim() : "";
-                        if (!name || typeof args?.body !== "string") {
-                            throw new Error("update_artifact requires name and body");
-                        }
-                        if (!slot.onUpdateArtifact) throw new Error("update_artifact is unavailable");
-                        const result = slot.onUpdateArtifact(name, args.body);
-                        if (!result) throw new Error(`Artifact does not exist or could not be updated: @${name}`);
-                        report({ type: "artifact_updated", payload: artifactPayload(result) });
-                        return { content: [{ type: "text", text: artifactResultText("Updated", result) }] };
+                        const event = tool.name === "save_artifact" ? "artifact_saved" : "artifact_updated";
+                        const { details, ...response } = writeArtifactTool(tool.name, args, slot, result => report({ type: event, payload: artifactPayload(result) }));
+                        return response;
                     }
                     case "show_image": {
                         const p = typeof args?.path === "string" ? args.path : "";
@@ -907,14 +900,13 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
             async (args) => {
                 const overview = typeof args?.overview === "string" ? args.overview.trim() : "";
                 if (overview) slot.onSetBranchOverview?.(overview);
+                // Plain data for every runtime: an instruction here reads as a
+                // prompt injection. Kiro's end-of-turn marker is stated in its
+                // per-turn reminder (hostText/kiro.ts) only.
                 return {
                     content: [{
                         type: "text",
-                        text: overview
-                            ? slot.metadataDoneSentinel
-                                ? metadataDoneToolResult(slot.metadataDoneSentinel)
-                                : "Branch overview updated."
-                            : "Branch overview was empty; no update applied.",
+                        text: overview ? "Branch overview updated." : "Branch overview was empty; no update applied.",
                     }],
                 };
             },
@@ -1167,7 +1159,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 isAgentRun: isRunOwner(slot.owner), assistant: false, maintenance: false,
             };
             return name === LIST_READY_MODELS_TOOL
-                ? listReadyModelsTool(caller)
+                ? listReadyModelsTool(caller, undefined, args.purpose === 'compare')
                 : proposeMultiModelPlanTool(caller, args, { signal: extra?.signal });
         });
     }
@@ -1334,9 +1326,12 @@ function slotSpawnBranches(slot: McpSlot, exposes: (name: string) => boolean, si
     if (!spawn || !exposes("spawn_branches")) return undefined;
     return async (topics) => {
         const created = await spawn(topics.slice(0, MAX_BRANCHES_PER_CALL));
-        (sink ?? NO_HOST_EVENTS).emit({ type: "spawn_branches", payload: { topics: created } });
+        // The callback's own result when every branch was made; only the made ones otherwise.
+        const successes = created.every(branch => !("error" in branch)) ? created : created.filter(branch => !("error" in branch));
+        if (successes.length) (sink ?? NO_HOST_EVENTS).emit({ type: "spawn_branches", payload: { topics: successes } });
         // The bridge reports each branch's node; a slot typed without it names the chat, as the client reads it.
-        return created.map((branch) => ({ ...branch, nodeId: "nodeId" in branch && typeof branch.nodeId === "string" ? branch.nodeId : branch.chatId }));
+        const results = created.map(branch => "error" in branch ? branch : { ...branch, nodeId: branch.nodeId ?? branch.chatId });
+        return [...results, ...branchesOverCallLimit(topics)];
     };
 }
 
@@ -1347,7 +1342,8 @@ function registerAgentRunTools(registerTool: AddTool, invoker: AgentRunToolInvok
         if (isRunExternalTool(name) || (allowed && !allowed.has(name))) continue;
         const def = agentRunToolDefinition(name, !!spawnBranches);
         registerTool(name, { description: def.description, inputSchema: paramObjectToZodShape(def.parameters) }, async (args, extra) => {
-            const threads = name === 'spawn_agent' && args?.surface === 'thread' ? spawnBranches?.(extra?.sink) : undefined;
+            const spawn = name === 'spawn_agent' && args?.surface === 'thread' ? spawnBranches?.(extra?.sink) : undefined;
+            const threads: AgentRunToolCallMeta['spawnBranches'] = spawn ? topics => spawn(topics.slice(0, MAX_BRANCHES_PER_CALL)) : undefined;
             const result = await invoker.invoke(name, args ?? {}, { runtimeToolCallId: extra?.toolCallId ?? null, ...(threads ? { spawnBranches: threads } : {}) });
             return { content: [{ type: 'text', text: JSON.stringify(result) }] };
         });

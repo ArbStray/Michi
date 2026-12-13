@@ -50,9 +50,11 @@ export interface CallVerdict {
    * The call only reads: every part of it is a command Michi vetted, which
    * changes nothing here and sends nothing but its request (`git log`, `rg`,
    * `gh pr view`, `curl` with no output or upload flag), run as typed (no
-   * wrapper, assignment, path or redirection but to /dev/null). Only a
-   * read-only workflow step reads it (permissionPolicy.workflowLaneDecision);
-   * every other rule goes by the consequence alone.
+   * wrapper, assignment, path or redirection but to /dev/null). The rule of
+   * work that may only read reads it (permissionPolicy.readOnlyCallDecision:
+   * a read-only workflow step or Agent Run), and so does an Agent Run limited
+   * to its writable folders (runtimeRunExecutor keepsToRoots); every other
+   * rule goes by the consequence alone.
    */
   readsOnly?: true;
 }
@@ -97,10 +99,10 @@ const SHELL_TOOLS = new Set(['Bash', 'bash', 'shell', 'execute_bash', 'run_comma
 const FILE_READ_TOOLS = new Set(['Read', 'read', 'fs_read', 'view_file', 'read_file', 'NotebookRead', 'Glob', 'Grep', 'LS', 'ls',
   'grep', 'find', 'glob', 'list_dir', 'find_by_name', 'grep_search', 'LSP']);
 const FILE_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write', 'edit', 'fs_write', 'apply_patch',
-  'write_file', 'replace_file_content', 'multi_replace_file_content']);
-const WEB_TOOLS = new Set(['WebFetch', 'WebSearch', 'WebBrowser', 'web_fetch', 'web_search', 'fetch_content', 'fetch']);
+  'write_file', 'replace_file_content', 'multi_replace_file_content', 'str_replace']);
+const WEB_TOOLS = new Set(['WebFetch', 'WebSearch', 'WebBrowser', 'web_fetch', 'web_search', 'fetch_content', 'fetch', 'remote_web_search']);
 /** Runtime web tools that fetch a page or search results and write nothing here (a browser could fill in forms). */
-const WEB_READS = new Set(['WebFetch', 'WebSearch', 'web_fetch']);
+const WEB_READS = new Set(['WebFetch', 'WebSearch', 'web_fetch', 'remote_web_search']);
 /** Runtime built-ins that plan, ask the user, keep a todo list or run a subagent (whose own calls are judged as they come). */
 const QUIET_TOOLS = new Set(['TodoWrite', 'todo', 'todo_list', 'AskUserQuestion', 'ExitPlanMode', 'EnterPlanMode', 'thinking', 'think',
   'Task', 'Agent', 'delegate', 'use_subagent', 'subagent', 'summary', 'ToolSearch', 'Skill', 'SlashCommand', 'TaskStop', 'TaskCreate',
@@ -683,11 +685,13 @@ function argvVerdict(argv: readonly string[], segment: Segment, depth: number): 
     default:
       break;
   }
-  // A script that names a release step (./deploy.sh, scripts/release).
-  if (argv[0].includes('/') && EGRESS_WORD.test(baseName(argv[0]).replace(/\.(sh|bash|py|js|ts|rb)$/, ''))) {
-    return verdict('egress', `${baseName(argv[0])} looks like a release script`, 'deploy');
-  }
-  return LOCAL;
+  // A script run by its path (./deploy.sh, scripts/release).
+  return argv[0].includes('/') ? scriptVerdict(argv[0], /\.(sh|bash|py|js|ts|rb)$/) : LOCAL;
+}
+
+/** A script, judged by its path and not its contents: one whose name is a release step is a deploy. */
+function scriptVerdict(path: string, extension: RegExp): CallVerdict {
+  return EGRESS_WORD.test(baseName(path).replace(extension, '')) ? verdict('egress', `${baseName(path)} looks like a release script`, 'deploy') : LOCAL;
 }
 
 /** The first argument that is not a flag. */
@@ -711,8 +715,7 @@ function shellInvocation(args: readonly string[], segment: Segment, depth: numbe
       return shellConsequence(script, depth + 1);
     }
     if (!arg.startsWith('-')) {
-      // A script file: its contents are not judged; a release-sounding name is.
-      return EGRESS_WORD.test(baseName(arg).replace(/\.(sh|bash|zsh)$/, '')) ? verdict('egress', `${baseName(arg)} looks like a release script`, 'deploy') : LOCAL;
+      return scriptVerdict(arg, /\.(sh|bash|zsh)$/);
     }
   }
   if (segment.heredocs.length > 0) return segment.heredocs.reduce((acc, body) => worse(acc, shellConsequence(body, depth + 1)), LOCAL);
@@ -720,7 +723,15 @@ function shellInvocation(args: readonly string[], segment: Segment, depth: numbe
   return verdict('unclear', 'a shell reads commands Michi cannot see');
 }
 
+/** `node -v`, `python3 --version`: the interpreter prints its version and runs no code. */
+function isVersionQuery(cmd: string, args: readonly string[]): boolean {
+  return (INTERPRETERS.has(cmd) || /^python\d(\.\d+)?$/.test(cmd)) && args.length === 1
+    && (args[0] === '--version' || (args[0] === '-v' && ['node', 'nodejs', 'deno', 'bun'].includes(cmd))
+      || (args[0] === '-V' && cmd.startsWith('python')));
+}
+
 function interpreterInvocation(cmd: string, args: readonly string[], segment: Segment): CallVerdict {
+  if (isVersionQuery(cmd, args) && segment.heredocs.length === 0) return LOCAL;
   const inlineFlags = new Set(['-c', '-e', '--eval', '-p', '--print', '-r', '-E', '-command', '-Command']);
   const codeParts: string[] = [];
   let script: string | null = null;
@@ -750,7 +761,7 @@ function interpreterInvocation(cmd: string, args: readonly string[], segment: Se
     return NETWORK_CODE.test(code) ? verdict('unclear', `${cmd} inline code reaches for the network or runs commands`) : LOCAL;
   }
   if (script !== null) {
-    return EGRESS_WORD.test(baseName(script).replace(/\.[a-z]+$/, '')) ? verdict('egress', `${baseName(script)} looks like a release script`, 'deploy') : LOCAL;
+    return scriptVerdict(script, /\.[a-z]+$/);
   }
   // A REPL, or code from a pipe Michi cannot see.
   return verdict('unclear', `${cmd} reads code Michi cannot see`);
@@ -803,6 +814,7 @@ function readsOnlyCommand(cmd: string, args: readonly string[], segment: Segment
     }
     case 'find': return !args.some((arg) => FIND_ACTIONS.test(arg));
     default: {
+      if (isVersionQuery(cmd, args)) return true;
       if (!LOCAL_READS.has(cmd)) return false;
       const writes = LOCAL_READS.get(cmd);
       return !writes || !args.some((arg) => writes.test(arg));

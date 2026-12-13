@@ -109,15 +109,15 @@ describe('NativeDatabase', () => {
     const { rerender } = render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId="board" presentation="page" />);
     const root = document.querySelector<HTMLElement>('[data-native-database][data-presentation="page"]')!;
     expect(within(root).getByRole('heading', { level: 2, name: 'Plan' })).toBeTruthy();
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Database · Board view');
+    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Board');
     // Editing stays where it was: the view's tabs, toolbar and New are all still there.
     fireEvent.click(within(root).getByRole('tab', { name: 'Table' }));
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Database · Table view');
+    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Table');
     expect(within(root).getByRole('button', { name: 'New' })).toBeTruthy();
     expect(within(root).getByRole('checkbox', { name: 'Select Task' })).toBeTruthy();
     // Narrow (docked) shows a board as a table and says so.
     rerender(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId="board" presentation="page" compact />);
-    expect(document.querySelector('.native-db-head__tag')?.textContent).toBe('Database · Table view');
+    expect(document.querySelector('.native-db-head__tag')?.textContent).toBe('Table');
   });
 
   it('offers every Michi view, and Custom… asks the page assistant to build one', () => {
@@ -159,10 +159,10 @@ describe('NativeDatabase', () => {
     for (const type of types) {
       const { rerender, unmount } = render(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId={type} presentation="page" />);
       expect(document.querySelector(drawn[type]), type).toBeTruthy();
-      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(`Database · ${label[type]} view`);
+      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(label[type]);
       rerender(<NativeDatabase databaseId="db-native" workspaceId="ws-1" connectionId="local" viewId={type} presentation="page" compact />);
       expect(document.querySelector(drawn[type]), type).toBeTruthy();
-      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(`Database · ${label[type]} view`);
+      expect(document.querySelector('.native-db-head__tag')?.textContent).toBe(label[type]);
       unmount();
     }
   });
@@ -203,7 +203,7 @@ describe('NativeDatabase as a task board', () => {
     const root = document.querySelector<HTMLElement>('[data-native-database][data-tasks]')!;
     expect(within(root).getByRole('heading', { level: 2, name: 'Release tasks' })).toBeTruthy();
     expect(root.querySelector('.native-db-head__count')?.textContent).toBe('1');
-    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Tasks · Board view');
+    expect(root.querySelector('.native-db-head__tag')?.textContent).toBe('Board');
     fireEvent.click(await within(root).findByTitle('Schema naming'));
     expect(onOpenThread).toHaveBeenCalledWith(waitingCard);
     expect(fetchThreadStates).toHaveBeenCalledWith('local', { nodeIds: ['n1'], signal: expect.any(AbortSignal) });

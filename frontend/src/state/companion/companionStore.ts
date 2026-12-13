@@ -27,6 +27,7 @@ import {
   type AssistantInfo,
 } from '../../services/api/assistant';
 import type { AssistantConversationSource } from '../assistant/assistantSource';
+import { noteCompanionCheck } from './companionCheck';
 
 /**
  * Window-wide state of the Companion (DESIGN §9, R2.12): the last snapshot
@@ -179,6 +180,8 @@ function adopt(snapshot: CompanionSnapshot, readAtAssistantEpoch = assistantEpoc
   }
   noteArrivals(snapshot);
   confirmed = snapshot;
+  // A window that opens or reconnects in the middle of a Check now picks it up here (the feed carries the rest).
+  noteCompanionCheck(snapshot.status.check);
   publish({ availability: 'available', stale: false });
 }
 

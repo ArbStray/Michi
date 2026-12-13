@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { resolveShowImage } from 'michi-runtime/internal/core/showImage';
 import { McpSlotRegistry, buildMcpServerForSlot } from '../src/services/mcpServer';
+import { createAgentToolBridge } from '../src/agents/toolBridge';
 import { buildPiTools } from '../src/agents/pi/piTools';
 import { loadPiAi, loadPiTypebox } from '../src/agents/pi/piAi';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
@@ -16,7 +17,7 @@ import { AGENT_RUN_TOOL_NAMES } from '../src/agents/runToolBridge';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { chatOwner, runOwner } from './helpers/owners';
 
-const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null };
+const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); } };
 const store = { getNode: () => null, listMessages: () => [], getWorkspace: () => null, getWorkspaceInstructions: () => null };
 const baseCfg = { getAgentConfig: () => ({ runtime: 'pi', provider: 'x', modelByRuntime: {}, reasoningByRuntime: {} }), resolveModel: () => '', resolveReasoning: () => undefined };
 async function connect(t: any, supplied: Record<string, unknown> = {}) {
@@ -136,7 +137,7 @@ test('side-effect tools answer the model the same on MCP and Pi', async t => {
   fs.writeFileSync(path.join(cwd, 'shot.png'), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   let stored = true;
   const branches = (topics: Array<{ title: string; prompt: string }>) => topics.map((topic, i) => ({ ...topic, chatId: `child-${i}`, nodeId: `child-${i}` }));
-  const artifact = (name: string) => stored ? { id: 'ctx-1', name, filePath: `/tmp/${name}.md`, size: 4 } : null;
+  const artifact = (name: string) => stored ? { id: 'ctx-1', name, filePath: `/tmp/${name}.md`, size: 4 } : { error: { code: 'NOT_FOUND', message: `artifact @${name} does not exist. Fix: create it with save_artifact` } };
   const client = await connect(t, {
     onSpawnBranches: async (topics: any) => branches(topics),
     onSaveArtifact: (name: string) => artifact(name),
@@ -175,4 +176,47 @@ test('side-effect tools answer the model the same on MCP and Pi', async t => {
   for (const [name, args] of [['save_artifact', { name: 'notes', body: 'text' }], ['update_artifact', { name: 'gone', body: 'more' }]] as const) {
     assert.equal(await viaPi(name, args), await viaMcp(name, args), `${name} when the bridge refuses`);
   }
+});
+
+test('artifact refusals give a working fix and branch refusals preserve partial success', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-errors-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cwd = path.join(dir, 'workspace');
+  fs.mkdirSync(cwd);
+  const outside = path.join(dir, 'design.xlsx');
+  fs.writeFileSync(outside, 'data');
+  fs.writeFileSync(path.join(cwd, 'hotels.xlsx'), 'data');
+  const bridge = createAgentToolBridge({ createChild: async ({ title }) => {
+    if (title === 'B') throw new Error('private database details');
+    return { chatId: 'child-a', nodeId: 'node-a' };
+  } });
+  const client = await connect(t, {
+    onSaveArtifact: (name: string, body?: string, path?: string) => bridge.saveContext({ cwd, name, body, path }),
+    onUpdateArtifact: (name: string, body: string) => bridge.updateContext({ cwd, name, body }),
+    onSpawnBranches: (topics: Array<{ title: string; prompt: string }>) => bridge.spawnBranches({ parentChatId: 'parent', cwd, enableFollowUps: true, topics }),
+  });
+  const check = async (name: string, args: Record<string, unknown>, text: string, isError = true) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(Boolean(result.isError), isError);
+    assert.deepEqual(result.content, [{ type: 'text', text }]);
+  };
+  await t.test('existing spreadsheet with a Chinese name', () => check('save_artifact', { name: '云岛花园123处-20000101', path: 'hotels.xlsx' },
+    'Saved artifact: @云岛花园123处-20000101', false));
+  await t.test('name with a space', () => check('save_artifact', { name: 'hotel list', path: 'hotels.xlsx' },
+    'INVALID_ARGUMENT: name "hotel list" may contain only letters of any language, digits, _ and -, with no spaces or other punctuation. Fix: rename it, for example to "hotel-list"'));
+  const externalError = `INVALID_ARGUMENT: path "${outside}" is outside this workspace (${cwd}). Fix: copy the file into the workspace and pass that path`;
+  const args = { name: 'garden-metrics-design', path: outside };
+  await t.test('absolute external path', () => check('save_artifact', args, externalError));
+  await t.test('agent follows the copy-and-retry instruction', async () => {
+    await check('save_artifact', args, externalError);
+    fs.copyFileSync(outside, path.join(cwd, 'design.xlsx'));
+    await check('save_artifact', { ...args, path: 'design.xlsx' }, 'Saved artifact: @garden-metrics-design', false);
+  });
+  await t.test('missing document', () => check('update_artifact', { name: 'x', body: 'v2' },
+    'NOT_FOUND: artifact @x does not exist. Fix: create it with save_artifact'));
+  const topics = ['A', 'B'].map(title => ({ title, prompt: 'Go' }));
+  await t.test('partial branch creation', () => check('spawn_branches', { topics },
+    'Spawned 1 of 2 branches:\n- A (chatId: child-a)\nNot created:\n- "B" — UNAVAILABLE: child creation failed. Fix: retry this topic', false));
+  await t.test('all branches failed', () => check('spawn_branches', { topics: topics.slice(1) },
+    'UNAVAILABLE: Spawned 0 of 1 branch:\nNot created:\n- "B" — UNAVAILABLE: child creation failed. Fix: retry this topic'));
 });

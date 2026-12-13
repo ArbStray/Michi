@@ -1,3 +1,4 @@
+import { AnimatePresence } from 'motion/react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { ReviewDraftRecord, ReviewHandoff, ReviewSendPreview } from 'michi-shared';
@@ -116,15 +117,15 @@ export function ReviewSendButton({ chatNodeId, count, streaming }: ReviewSendBut
       >
         {`Send ${count}`}
       </Button>
-      {preview && (
-        <ReviewSendDialog
+      <AnimatePresence>{preview && (
+        <ReviewSendDialog key="send"
           preview={preview}
           sending={phase === 'sending'}
           onCancel={() => { setPreview(null); setPhase('idle'); }}
           onRetry={async () => { const fresh = await check(); if (fresh) setPreview(fresh); }}
           onSend={() => void send(preview)}
         />
-      )}
+      )}</AnimatePresence>
     </>
   );
 }

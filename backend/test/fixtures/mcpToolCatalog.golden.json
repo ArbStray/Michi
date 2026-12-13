@@ -476,13 +476,16 @@
               "type": "object",
               "properties": {
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "2–40 lowercase letters a–z, digits or hyphens, starting with a letter."
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank text, at most 500 characters."
                 },
                 "code": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank component source, at most 200000 UTF-8 bytes."
                 },
                 "propsSchema": {
                   "type": "object",
@@ -494,7 +497,8 @@
                 "name",
                 "description",
                 "code"
-              ]
+              ],
+              "additionalProperties": {}
             }
           },
           "required": [
@@ -686,6 +690,28 @@
         }
       },
       {
+        "name": "update_workspace_instructions",
+        "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new instructions."
+            }
+          },
+          "required": [
+            "instructions"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "michi_docs",
         "description": "Look up Michi's bundled product documentation offline for usage, runtime setup, permissions or troubleshooting. List the catalog, search keywords, then read relevant document lines. Reference material for this backend build; not live settings or authorization. No filesystem paths or URLs accepted.",
         "inputSchema": {
@@ -818,7 +844,7 @@
       },
       {
         "name": "save_artifact",
-        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names must contain only letters, digits, underscores or hyphens. When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
+        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names may use letters of any language, digits, _ and -, with no spaces or other punctuation, up to 200 bytes of UTF-8 (a CJK character takes 3). When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -884,7 +910,7 @@
       },
       {
         "name": "show_blocks",
-        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write one sentence that introduces the blocks; after it, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
+        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write the answer the blocks rest on: what this turn found or made, with every link it produced (a mock or Tunnel URL, a file), since tool output is folded away and a URL only there goes unseen; then one sentence that introduces the blocks. After the call, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, add only one short sentence saying what you are waiting for, then end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1451,7 +1477,15 @@
         "description": "List the agent runtimes and models that are ready to run right now (ids, labels, defaults, reasoning levels), for propose_multi_model_plan. Read-only.",
         "inputSchema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "enum": [
+                "compare"
+              ],
+              "description": "Use compare for propose_multi_model_plan to list models eligible for its answering branches. Omit for the full ready catalog."
+            }
+          },
           "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "annotations": {
@@ -1462,7 +1496,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2265,7 +2299,7 @@
       },
       {
         "name": "save_artifact",
-        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names must contain only letters, digits, underscores or hyphens. When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
+        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names may use letters of any language, digits, _ and -, with no spaces or other punctuation, up to 200 bytes of UTF-8 (a CJK character takes 3). When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4083,13 +4117,16 @@
               "type": "object",
               "properties": {
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "2–40 lowercase letters a–z, digits or hyphens, starting with a letter."
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank text, at most 500 characters."
                 },
                 "code": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank component source, at most 200000 UTF-8 bytes."
                 },
                 "propsSchema": {
                   "type": "object",
@@ -4101,7 +4138,8 @@
                 "name",
                 "description",
                 "code"
-              ]
+              ],
+              "additionalProperties": {}
             }
           },
           "required": [
@@ -4282,7 +4320,7 @@
       },
       {
         "name": "start_conversation",
-        "description": "Start a new ordinary conversation in one of the user's workspaces and send its first message, when the user asks for work to be done there. It runs on the user's own global runtime settings, not yours, and you do not do its work yourself. Never use it to continue an existing conversation: offer to open that conversation instead, and the user sends from there. Returns the new conversation's node id; link it as [title](michi://node/<nodeId>).",
+        "description": "Start a new ordinary conversation in one of the user's workspaces and send its first message: for work that changes files, runs a series of commands or takes many steps, instead of doing it yourself or with subagents. It runs on the user's own global runtime settings, not yours, and you do not do its work yourself. Never use it to continue an existing conversation: offer to open that conversation instead, and the user sends from there. Returns the new conversation's node id; link it as [title](michi://node/<nodeId>).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4825,7 +4863,7 @@
       },
       {
         "name": "companion_update_item",
-        "description": "Snooze, dismiss or mute one Today item, restore it, or raise it on the user's Today tab. In the user's own turn: only the change they just asked for in their own words, and never raise or lower (say it in your message instead). In a check-in: snooze, dismiss, restore, raise or lower, when Michi's data clearly shows it, with reason (one line the user sees beside the change, which Michi posts with an Undo), at most 10 items; never mute, and never restore an item the user muted. until (snooze only): a local time \"YYYY-MM-DD HH:MM\" or a time from now such as \"+90m\", \"+3h\" or \"+2d\", at most 30 days ahead; the answer gives the local time it set: check it against what was asked and fix it at once when it differs. dismiss means done with this version (a new change brings the item back); mute means never show this object again; restore undoes a dismiss or a snooze, and in the user's own turn a mute. raise puts the item with your reason at the top of Today, where the user sees what waits on them: for the few things that really wait on them today, never for a whole kind and never for something they already handled; lower takes a raise of yours back when it no longer waits on them. Raise only an item on Today (new or seen; restore a snoozed or dismissed one first). A raise does not change the item's status; it lasts until the end of the local day, until the item changes again or until the user puts it away, and a note from Michi marks the items you raised today.",
+        "description": "Snooze, dismiss or mute one Today item, restore it, or raise it on the user's Today tab. In the user's own turn: only the change they just asked for in their own words, and never raise or lower (say it in your message instead). In a check-in: snooze, dismiss, restore, raise or lower, when Michi's data clearly shows it, with reason (one line the user sees beside the change on Today, with an Undo; Michi does not post it), at most 10 items; never mute, and never restore an item the user muted. until (snooze only): a local time \"YYYY-MM-DD HH:MM\" or a time from now such as \"+90m\", \"+3h\" or \"+2d\", at most 30 days ahead; the answer gives the local time it set: check it against what was asked and fix it at once when it differs. dismiss means done with this version (a new change brings the item back); mute means never show this object again; restore undoes a dismiss or a snooze, and in the user's own turn a mute. raise puts the item with your reason at the top of Today, where the user sees what waits on them: for the few things that really wait on them today, never for a whole kind and never for something they already handled; lower takes a raise of yours back when it no longer waits on them. Raise only an item on Today (new or seen; restore a snoozed or dismissed one first). A raise does not change the item's status; it lasts until the end of the local day, until the item changes again or until the user puts it away, and a note from Michi marks the items you raised today.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -4959,6 +4997,8 @@
               "enum": [
                 "cr.author",
                 "cr.rule",
+                "cr.channel",
+                "cr.script",
                 "pipeline"
               ],
               "description": "add: cr.author (a person's CRs), cr.rule (CRs by authors, for reviewers, in packages) or pipeline."
@@ -4995,7 +5035,7 @@
                 "digest",
                 "silent"
               ],
-              "description": "add, cr.author or cr.rule: now, digest (default) or silent."
+              "description": "add, a CR watch: now, digest (default) or silent."
             },
             "note": {
               "type": "string",
@@ -5867,13 +5907,16 @@
               "type": "object",
               "properties": {
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "2–40 lowercase letters a–z, digits or hyphens, starting with a letter."
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank text, at most 500 characters."
                 },
                 "code": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank component source, at most 200000 UTF-8 bytes."
                 },
                 "propsSchema": {
                   "type": "object",
@@ -5885,7 +5928,8 @@
                 "name",
                 "description",
                 "code"
-              ]
+              ],
+              "additionalProperties": {}
             },
             "session_id": {
               "type": "string",
@@ -6120,6 +6164,34 @@
         }
       },
       {
+        "name": "update_workspace_instructions",
+        "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new instructions."
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Current ACP SessionID from the latest Michi session context."
+            }
+          },
+          "required": [
+            "instructions",
+            "session_id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "michi_docs",
         "description": "Look up Michi's bundled product documentation offline for usage, runtime setup, permissions or troubleshooting. List the catalog, search keywords, then read relevant document lines. Reference material for this backend build; not live settings or authorization. No filesystem paths or URLs accepted.",
         "inputSchema": {
@@ -6280,7 +6352,7 @@
       },
       {
         "name": "save_artifact",
-        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names must contain only letters, digits, underscores or hyphens. When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
+        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names may use letters of any language, digits, _ and -, with no spaces or other punctuation, up to 200 bytes of UTF-8 (a CJK character takes 3). When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6364,7 +6436,7 @@
       },
       {
         "name": "show_blocks",
-        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write one sentence that introduces the blocks; after it, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
+        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write the answer the blocks rest on: what this turn found or made, with every link it produced (a mock or Tunnel URL, a file), since tool output is folded away and a URL only there goes unseen; then one sentence that introduces the blocks. After the call, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, add only one short sentence saying what you are waiting for, then end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6834,7 +6906,7 @@
                     "prompt",
                     "redirect"
                   ],
-                  "description": "redirect: your own subagent tool is refused and points you to spawn_agent. Default prompt."
+                  "description": "With redirect, Claude blocks Agent and Task calls and directs you to spawn_agent. Other runtimes receive instructions to use spawn_agent. Default prompt."
                 },
                 "limits": {
                   "type": "object",
@@ -7512,6 +7584,13 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "purpose": {
+              "type": "string",
+              "enum": [
+                "compare"
+              ],
+              "description": "Use compare for propose_multi_model_plan to list models eligible for its answering branches. Omit for the full ready catalog."
+            },
             "session_id": {
               "type": "string",
               "minLength": 1,
@@ -7531,7 +7610,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8850,13 +8929,16 @@
               "type": "object",
               "properties": {
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "2–40 lowercase letters a–z, digits or hyphens, starting with a letter."
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank text, at most 500 characters."
                 },
                 "code": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Nonblank component source, at most 200000 UTF-8 bytes."
                 },
                 "propsSchema": {
                   "type": "object",
@@ -8868,7 +8950,8 @@
                 "name",
                 "description",
                 "code"
-              ]
+              ],
+              "additionalProperties": {}
             }
           },
           "required": [
@@ -9060,6 +9143,28 @@
         }
       },
       {
+        "name": "update_workspace_instructions",
+        "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new instructions."
+            }
+          },
+          "required": [
+            "instructions"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "michi_docs",
         "description": "Look up Michi's bundled product documentation offline for usage, runtime setup, permissions or troubleshooting. List the catalog, search keywords, then read relevant document lines. Reference material for this backend build; not live settings or authorization. No filesystem paths or URLs accepted.",
         "inputSchema": {
@@ -9192,7 +9297,7 @@
       },
       {
         "name": "save_artifact",
-        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names must contain only letters, digits, underscores or hyphens. When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
+        "description": "Save a named artifact referenceable as @name across conversations. Supply exactly one of body or path. body writes a Markdown document to .contexts/<name>.md. path registers an existing workspace file of ANY type (images, PDF, code, HTML, archives, audio, video, etc.) without changing its bytes or copying it. Use path after creating a file or to save a chat attachment to Artifacts. Keep the source file available. Names may use letters of any language, digits, _ and -, with no spaces or other punctuation, up to 200 bytes of UTF-8 (a CJK character takes 3). When the result names a pageId, that is the artifact's page: put notes about the artifact there with edit_page, after its first block (the file).",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9258,7 +9363,7 @@
       },
       {
         "name": "show_blocks",
-        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write one sentence that introduces the blocks; after it, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
+        "description": "Show rich blocks to the USER inline in your reply: a parameter form, a quick poll or choice, next-step buttons (actions), or compact results (stats, a chart, key-values, a status, a stepper, a gauge). Several decisions or fields go in one form. For a small clarification that needs an answer before you can continue this turn, or a single decision whose options need explaining or a recommendation, use ask_user instead. At most one interactive block (form, poll, choice or actions) per reply, in one show_blocks call; display blocks may go with it; ask the next one after the user answers. A form has at most 6 fields. Give them sensible defaults, and do not mark them required: the user may leave any field empty. Every select, multiselect, poll and choice also lets the user type their own answer, which comes back in place of an option: do not add an Other option. Before the call, write the answer the blocks rest on: what this turn found or made, with every link it produced (a mock or Tunnel URL, a file), since tool output is folded away and a URL only there goes unseen; then one sentence that introduces the blocks. After the call, do not repeat their content. When the user submits a form, votes in a poll, picks a choice or presses a button, the answer comes back to this conversation as their next message: the block's prompt or question with the values (a form sends its prompt, a blank line and the values as JSON by field key; a field left empty comes back as null, empty text or an empty list). After showing an interactive block, add only one short sentence saying what you are waiting for, then end your turn and wait for that message; the user may also skip the block or answer in their own words. Each block is answered once. Not for long documents, plans or reports: those belong in Pages. 1-12 blocks, drawn in order. Block content, by type: quote {text, cite?}; divider {}; code {code, title?, lang?}; diff {before, after, title?, lang?}; before or after must contain text; math {tex, display?: boolean}; mermaid {code}; keyvalue {title?, items: [{key, value}] (1-50)}; tags {items: [{label, tone?: info|warn|success|danger}] (1-50)}; status {label, tone?: info|warn|success|danger, summary?, note?}; stat {label, value, delta?, deltaTone?: up|down|flat, spark?: [number] (2-100)}; progress {title, actual: number 0..1, expected?: number 0..1}; ring {title?, items: [{label, value: number 0..1}] (1-8)}; gauge {title, value: number, min: number, max: number, unit?}; max is greater than min; leaderboard {title, items: [{name, value: number, note?}] (1-50)}; rating {title?, items: [{label, score: number 0..5}] (1-50)}; pros-cons {title?, pros: [text] (at most 50), cons: [text] (at most 50)}; pros and cons together need at least one entry; choice {question, options: [text] (1-50), selected?: integer ≥ 0}; selected is an index into options; milestones {title?, items: [{label, date, done: boolean, note?, tone?: info|warn|success|danger}] (1-50)}; stepper {title?, steps: [{label, text?}] (1-50), current: integer ≥ 0}; current is at most the number of steps; agenda {title?, date?, items: [{time, title, note?}] (1-50)}; calendar {title?, month: YYYY-MM, events: [{date: YYYY-MM-DD, title}] (at most 100)}; every event date falls in month; gantt {title?, items: [{label, start: ISO 8601 date or date-time, end: ISO 8601 date or date-time, group?, done?: number 0..1}] (1-50)}; each item ends on or after its start; countdown {title, to: ISO 8601 date or date-time}; clocks {zones: [{label, tz: IANA time zone such as Asia/Tokyo}] (1-12)}; image {url: https URL, alt?, caption?}; before-after {before: https URL, after: https URL, caption?}; carousel {items: [{url: https URL, caption?}] (1-50)}; embed {url: https URL, title?, height?: integer 120..1200}; link {url: https URL, title, description?, image?: https URL, site?}; file {path, title?, note?}; person {name, role?, avatar?: https URL, note?, links?: [{label, url: https URL}] (at most 10)}; place {name, address?, note?, url?: https URL}; actions {buttons: [{label, prompt: text sent to the assistant when pressed}] (1-6)}; form {title, fields: [{key, label, type: text|textarea|number|slider|select|multiselect|date|time|checkbox, options?: [text] (1-50), min?: number, max?: number, step?: number > 0, unit?: shown after a number or slider value, default?: text | number | boolean | [text] (at most 50), help?: one short line under the control}] (1-6), submitLabel?, prompt}; field keys are unique; a select or multiselect field needs options; min, max, step and unit are only for number and slider fields; a slider needs min and max; max is greater than min; default fits the field: its type, options and range; poll {question, options: [text] (2-50), multi?: boolean}; options are unique; chart {title, kind: bar|line|area, series: [{label, points: [{x: text | number, y: number}] (1-100)}] (1-10), stacked?: boolean} | {title, kind: composite, series: [{label, as: bar|line|area, points: [{x: text | number, y: number}] (1-100)}] (1-10)} | {title, kind: pie, slices: [{label, value: number ≥ 0}] (1-50), donut?: boolean} | {title, kind: scatter|bubble, series: [{label, points: [{x: number, y: number, z?: number}] (1-100)}] (1-10)} | {title, kind: radar, axes: [text] (3-12), series: [{label, values: [number] (3-12)}] (1-10)} | {title, kind: heatmap, days: [{date: YYYY-MM-DD, value: number}] (1-400)} | {title, kind: funnel, steps: [{label, value: number ≥ 0}] (1-50)} | {title, kind: sparkline, values: [number] (2-100)} | {title, kind: sankey, nodes: [{name}] (2-50), links: [{source, target, value: number > 0}] (1-100)}; every radar series needs one value per axis; at least one pie slice must be above 0; sankey node names must be unique; every sankey link source and target must be a node name; sankey links must not form a cycle; legacy: {title, kind: bar|line, labels: [text], series: [{label, values: [number ≥ 0, one per label]}], stacked?, unit?}.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9785,7 +9890,15 @@
         "description": "List the agent runtimes and models that are ready to run right now (ids, labels, defaults, reasoning levels), for propose_multi_model_plan. Read-only.",
         "inputSchema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "purpose": {
+              "type": "string",
+              "enum": [
+                "compare"
+              ],
+              "description": "Use compare for propose_multi_model_plan to list models eligible for its answering branches. Omit for the full ready catalog."
+            }
+          },
           "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "annotations": {
@@ -9796,7 +9909,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {

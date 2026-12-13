@@ -1,10 +1,11 @@
 /**
  * Whether a backend keeps Artifacts as pages (docs/features/unified-pages.md):
- * its GET /persistence/capabilities says `unifiedPages: 'v1'`, which it does
- * only while Settings › Experimental › Unified pages is on. Every new surface
- * (page viewer for saved pages, page picker, result cards, @page) asks this per
- * connection, so a window connected to an older backend keeps today's UI there.
- * Unknown means no until the probe answers; an answer is kept for a minute.
+ * its GET /persistence/capabilities says `unifiedPages: 'v1'`. Every backend
+ * since 2026-11-30 does; an older one only while its Settings › Experimental ›
+ * Unified pages was on. Every new surface (page viewer for saved pages, page
+ * picker, result cards, @page) asks this per connection, so a window connected
+ * to an older backend keeps the Artifacts drawer there. Unknown means no until
+ * the probe answers; an answer is kept for a minute.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { fetchPersistenceCapabilities, supportsPinnedNotes, supportsUnifiedPages } from '../services/api/persistence';
@@ -35,19 +36,6 @@ function probe(connectionId: string): Promise<boolean> {
 /** The last answer for a connection, false until one arrives. */
 export function unifiedPagesSupported(connectionId: string): boolean {
   return answers.get(connectionId)?.supported ?? false;
-}
-
-/**
- * Ask again (after the Experimental switch changes, or a reconnect): the
- * connections asked before are probed now, so a window whose answer was no
- * learns of a yes without waiting for a reload.
- */
-export function invalidateUnifiedPages(connectionId?: string): void {
-  const asked = connectionId ? [connectionId] : [...answers.keys()];
-  if (connectionId) answers.delete(connectionId);
-  else answers.clear();
-  emit();
-  for (const id of asked) void probe(id);
 }
 
 export async function backendHasUnifiedPages(connectionId: string): Promise<boolean> {

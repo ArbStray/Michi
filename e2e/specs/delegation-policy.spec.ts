@@ -147,9 +147,17 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   await expect(settings.getByText('3 at once', { exact: true })).toBeVisible();
   await settings.getByRole('button', { name: 'Simple exec' }).click();
   await expect(settings.getByRole('heading', { level: 1, name: 'Simple exec' })).toBeVisible();
-  await expect(settings.getByLabel('Model')).toHaveValue('openai.gpt-6.1-sol');
-  await expect(settings.getByRole('radio', { name: 'Extra high' })).toBeChecked();
-  await expect(settings.getByRole('switch', { name: 'Ultrafast' })).toHaveAttribute('aria-checked', 'true');
+  await expect(settings.getByText('simple_exec', { exact: true })).toBeVisible();
+  // What it runs on is one chip; it opens the composer's model picker, and Esc closes only that.
+  const target = settings.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' });
+  await target.click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  await expect(picker.getByRole('slider', { name: 'Thinking effort' })).toHaveAttribute('aria-valuetext', 'Extra high');
+  await expect(picker.getByRole('switch', { name: 'Ultrafast' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await expect(target).toBeFocused();
+  await expect(settings.getByRole('heading', { level: 1, name: 'Simple exec' })).toBeVisible();
   await expect(settings.getByRole('radio', { name: 'Whole workspace' })).toBeChecked();
   await settings.locator('.settings-history__back').click();
   await expect(settings.getByRole('button', { name: 'Simple exec' })).toBeFocused();

@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 import type {
-  AgentRunDtoV1, AgentRunEventV1, AgentRunInputRequestV1, AgentRunInteractionDtoV1,
-  AgentRunListQueryV1, AgentRunWatchDtoV1, CancelAgentRunRequestV1, SpawnAgentRunRequestV1,
+  AgentRunDtoV1, AgentRunEventV1, AgentRunInteractionDtoV1,
+  AgentRunListQueryV1, CancelAgentRunRequestV1,
 } from 'michi-shared';
 import { AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun } from 'michi-shared';
 import {
   cancelAgentRun, getAgentRunDetail, getAgentRunEvents, listAgentRuns,
-  sendAgentRunInput, spawnAgentRun, subscribeAgentRuns, type AgentRunRouteTarget,
+  subscribeAgentRuns, type AgentRunRouteTarget,
 } from '../services/api';
 import { SseHttpError } from '../services/api/sseParser';
 import { HttpResponseError } from '../services/api/httpError';
@@ -14,57 +14,30 @@ import { backendConnectionIdForWorkspace } from '../config/backendConnections';
 import { backendEntityId, serverEntityId } from '../config/backendIdentity';
 import {
   type AgentResourceIdentity, type LocatedAgentResource, agentResourceKey,
-  identityOf, parentAgentIndexKey, parentTurnAgentIndexKey, workspaceAgentIndexKey,
+  identityOf, workspaceAgentIndexKey,
 } from './agentIdentity';
 import { forgetKnownAgentRuns, noteKnownAgentRuns } from './agentRunNotifications';
 
 export interface AgentDomainState {
   runs: Record<string, LocatedAgentResource<AgentRunDtoV1>>;
-  watches: Record<string, LocatedAgentResource<AgentRunWatchDtoV1>>;
   eventsByRun: Record<string, AgentRunEventV1[]>;
   interactionsByRun: Record<string, AgentRunInteractionDtoV1[]>;
   cursors: Record<string, number>;
-  workspaceRunKeys: Record<string, string[]>;
-  parentRunKeys: Record<string, string[]>;
-  parentTurnRunKeys: Record<string, string[]>;
-  subscribedWorkspaces: Record<string, boolean>;
-  optimisticInput: Record<string, boolean>;
   optimisticCancel: Record<string, boolean>;
   errors: string[];
 }
 
 export const initialAgentDomainState: AgentDomainState = {
-  runs: {}, watches: {}, eventsByRun: {}, interactionsByRun: {}, cursors: {},
-  workspaceRunKeys: {}, parentRunKeys: {}, parentTurnRunKeys: {}, subscribedWorkspaces: {}, optimisticInput: {}, optimisticCancel: {}, errors: [],
+  runs: {}, eventsByRun: {}, interactionsByRun: {}, cursors: {},
+  optimisticCancel: {}, errors: [],
 };
 
 export type AgentDomainAction =
   | { type: 'upsert-runs'; resources: Array<LocatedAgentResource<AgentRunDtoV1>> }
-  | { type: 'remove-run'; identity: AgentResourceIdentity }
-  | { type: 'upsert-watch'; resource: LocatedAgentResource<AgentRunWatchDtoV1> }
   | { type: 'replace-run-feed'; resource: LocatedAgentResource<AgentRunDtoV1>; events: AgentRunEventV1[]; interactions?: AgentRunInteractionDtoV1[] }
   | { type: 'apply-event'; backendConnectionId: string; event: AgentRunEventV1 }
-  | { type: 'subscription'; workspaceKey: string; active: boolean }
-  | { type: 'optimistic-input'; runKey: string; active: boolean }
   | { type: 'optimistic-cancel'; runKey: string; active: boolean }
   | { type: 'error'; message: string };
-
-function withIndexes(state: AgentDomainState, runs: AgentDomainState['runs']): AgentDomainState {
-  const workspaceRunKeys: Record<string, string[]> = {};
-  const parentRunKeys: Record<string, string[]> = {};
-  const parentTurnRunKeys: Record<string, string[]> = {};
-  for (const [runKey, resource] of Object.entries(runs)) {
-    const run = resource.value;
-    const workspaceKey = workspaceAgentIndexKey(resource.backendConnectionId, run.workspaceId);
-    (workspaceRunKeys[workspaceKey] ??= []).push(runKey);
-    if (run.parentMessageId) {
-      const parentKey = parentAgentIndexKey(resource.backendConnectionId, run.parentMessageId, run.parentToolCallId);
-      (parentRunKeys[parentKey] ??= []).push(runKey);
-    }
-    if (run.parentTurnId) (parentTurnRunKeys[parentTurnAgentIndexKey(resource.backendConnectionId, run.parentTurnId)] ??= []).push(runKey);
-  }
-  return { ...state, runs, workspaceRunKeys, parentRunKeys, parentTurnRunKeys };
-}
 
 function applyStatusEvent(run: AgentRunDtoV1, event: AgentRunEventV1): AgentRunDtoV1 {
   if (event.seq <= run.latestEventSeq || isAgentRunTerminal(run.status)) return run;
@@ -108,34 +81,36 @@ export function agentDomainReducer(state: AgentDomainState, action: AgentDomainA
   switch (action.type) {
     case 'upsert-runs': {
       const runs = { ...state.runs };
+      let eventsByRun = state.eventsByRun;
       for (const resource of action.resources) {
         const key = agentResourceKey(identityOf(resource));
-        if (!runs[key] || runs[key].value.latestEventSeq <= resource.value.latestEventSeq) runs[key] = resource;
+        const previous = runs[key]?.value;
+        if (previous && (previous.latestEventSeq > resource.value.latestEventSeq ||
+          (previous.eventsClearedAt !== undefined && resource.value.eventsClearedAt === undefined))) continue;
+        runs[key] = resource;
+        if (resource.value.eventsClearedAt !== undefined && eventsByRun[key]?.length) {
+          if (eventsByRun === state.eventsByRun) eventsByRun = { ...eventsByRun };
+          delete eventsByRun[key];
+        }
       }
-      return withIndexes(state, runs);
+      return { ...state, eventsByRun, runs };
     }
-    case 'remove-run': {
-      const key = agentResourceKey(action.identity); const runs = { ...state.runs }; delete runs[key];
-      const eventsByRun = { ...state.eventsByRun }; delete eventsByRun[key];
-      const interactionsByRun = { ...state.interactionsByRun }; delete interactionsByRun[key];
-      const cursors = { ...state.cursors }; delete cursors[key];
-      return withIndexes({ ...state, eventsByRun, interactionsByRun, cursors }, runs);
-    }
-    case 'upsert-watch': return { ...state, watches: { ...state.watches, [agentResourceKey(identityOf(action.resource))]: action.resource } };
     case 'replace-run-feed': {
       const runKey = agentResourceKey(identityOf(action.resource));
-      const ordered = [...action.events].sort((a, b) => a.seq - b.seq).filter((event, index, all) => index === 0 || all[index - 1].seq !== event.seq);
+      const known = state.runs[runKey];
+      const cleared = action.resource.value.eventsClearedAt !== undefined;
+      if (known?.value.eventsClearedAt !== undefined && !cleared) return state;
+      const ordered = cleared ? [] : [...action.events].sort((a, b) => a.seq - b.seq).filter((event, index, all) => index === 0 || all[index - 1].seq !== event.seq);
       // A detail read and the workspace stream can finish in either order.
       const lastFetched = ordered.at(-1)?.seq ?? -1;
-      for (const event of state.eventsByRun[runKey] ?? []) {
+      for (const event of cleared ? [] : state.eventsByRun[runKey] ?? []) {
         if (event.seq > lastFetched) ordered.push(event);
       }
       const cursor = ordered.at(-1)?.seq ?? action.resource.value.latestEventSeq ?? -1;
-      const known = state.runs[runKey];
       const stale = known && known.value.latestEventSeq > action.resource.value.latestEventSeq;
       const snapshot = stale ? known : action.resource;
       const value = ordered.reduce(applyStatusEvent, snapshot.value);
-      const base = withIndexes(state, { ...state.runs, [runKey]: { ...snapshot, value } });
+      const base = { ...state, runs: { ...state.runs, [runKey]: { ...snapshot, value } } };
       let interactionsByRun = base.interactionsByRun;
       if (action.interactions) {
         const fetched = new Map(action.interactions.map((interaction) => [interaction.id, interaction]));
@@ -153,13 +128,11 @@ export function agentDomainReducer(state: AgentDomainState, action: AgentDomainA
       const cursor = state.cursors[runKey] ?? -1;
       if (action.event.seq <= cursor || action.event.seq !== cursor + 1) return state;
       const resource = state.runs[runKey];
-      if (!resource) return state;
+      if (!resource || resource.value.eventsClearedAt !== undefined) return state;
       const updated = { ...resource, value: applyStatusEvent(resource.value, action.event) };
-      const base = withIndexes(state, { ...state.runs, [runKey]: updated });
+      const base = { ...state, runs: { ...state.runs, [runKey]: updated } };
       return { ...base, eventsByRun: { ...base.eventsByRun, [runKey]: [...(base.eventsByRun[runKey] ?? []), action.event] }, cursors: { ...base.cursors, [runKey]: action.event.seq } };
     }
-    case 'subscription': return { ...state, subscribedWorkspaces: { ...state.subscribedWorkspaces, [action.workspaceKey]: action.active } };
-    case 'optimistic-input': return { ...state, optimisticInput: { ...state.optimisticInput, [action.runKey]: action.active } };
     case 'optimistic-cancel': return { ...state, optimisticCancel: { ...state.optimisticCancel, [action.runKey]: action.active } };
     case 'error': return { ...state, errors: [...state.errors.slice(-49), action.message] };
   }
@@ -167,26 +140,22 @@ export function agentDomainReducer(state: AgentDomainState, action: AgentDomainA
 
 export interface AgentDomainApi {
   listRuns: typeof listAgentRuns;
-  spawnRun: typeof spawnAgentRun;
   getDetail: typeof getAgentRunDetail;
   getEvents: typeof getAgentRunEvents;
   subscribe: typeof subscribeAgentRuns;
-  sendInput: typeof sendAgentRunInput;
   cancelRun: typeof cancelAgentRun;
 }
 
 // Built on first use, not at import: importing this module (TPane does, through
 // AgentRunControls) must not read services/api exports that a test's mock leaves out.
 let defaultApi: AgentDomainApi | undefined;
-const getDefaultApi = (): AgentDomainApi => (defaultApi ??= { listRuns: listAgentRuns, spawnRun: spawnAgentRun, getDetail: getAgentRunDetail, getEvents: getAgentRunEvents, subscribe: subscribeAgentRuns, sendInput: sendAgentRunInput, cancelRun: cancelAgentRun });
+const getDefaultApi = (): AgentDomainApi => (defaultApi ??= { listRuns: listAgentRuns, getDetail: getAgentRunDetail, getEvents: getAgentRunEvents, subscribe: subscribeAgentRuns, cancelRun: cancelAgentRun });
 
 export interface AgentDomainContextValue {
   state: AgentDomainState;
   loadRuns(query: AgentRunListQueryV1): Promise<void>;
-  spawn(request: SpawnAgentRunRequestV1): Promise<LocatedAgentResource<AgentRunDtoV1>>;
   reconcileRun(identity: AgentResourceIdentity): Promise<void>;
   subscribeWorkspace(workspaceId: string): () => void;
-  sendInput(target: AgentRunRouteTarget, request: AgentRunInputRequestV1): Promise<void>;
   cancel(target: AgentRunRouteTarget, request: CancelAgentRunRequestV1): Promise<void>;
   dispatch: React.Dispatch<AgentDomainAction>;
 }
@@ -242,9 +211,6 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
   const loadRuns = useCallback(async (query: AgentRunListQueryV1) => {
     dispatch({ type: 'upsert-runs', resources: await api.listRuns(query) });
   }, [api]);
-  const spawn = useCallback(async (request: SpawnAgentRunRequestV1) => {
-    const resource = await api.spawnRun(request); dispatch({ type: 'upsert-runs', resources: [resource] }); return resource;
-  }, [api]);
   const reads = useRef(new Map<string, Promise<void>>());
   const reconcileRun = useCallback((identity: AgentResourceIdentity, atSeq?: number) => {
     const seq = atSeq ?? stateRef.current.runs[agentResourceKey(identity)]?.value.latestEventSeq;
@@ -255,16 +221,12 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
       const { backendConnectionId, value: { run, events, interactions } } = await api.getDetail(identity);
       const last = events.at(-1)?.seq ?? -1;
       // The detail route returns the first page. A denial may be beyond it.
-      const rest = last < run.latestEventSeq ? await api.getEvents(identity, last) : [];
+      const rest = run.eventsClearedAt === undefined && last < run.latestEventSeq ? await api.getEvents(identity, last) : [];
       dispatch({ type: 'replace-run-feed', resource: { backendConnectionId, value: run },
         events: [...events, ...rest.filter((event) => event.seq <= run.latestEventSeq)], interactions });
     })().finally(() => reads.current.delete(key));
     reads.current.set(key, read);
     return read;
-  }, [api, dispatch]);
-  const sendInput = useCallback(async (target: AgentRunRouteTarget, request: AgentRunInputRequestV1) => {
-    const runKey = agentResourceKey(target.identity); dispatch({ type: 'optimistic-input', runKey, active: true });
-    try { await api.sendInput(target, request); } finally { dispatch({ type: 'optimistic-input', runKey, active: false }); }
   }, [api, dispatch]);
   const cancel = useCallback(async (target: AgentRunRouteTarget, request: CancelAgentRunRequestV1) => {
     const runKey = agentResourceKey(target.identity); dispatch({ type: 'optimistic-cancel', runKey, active: true });
@@ -284,7 +246,7 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
       // Pages are ordered by id, so the first page alone can miss even a live Run.
       let cursor: string | undefined;
       do {
-        const page = await api.listRuns({ version: 1, workspaceId, limit: RUN_LIST_PAGE_SIZE, cursor }, signal);
+        const page = await api.listRuns({ version: 1, workspaceId, includeArchived: true, limit: RUN_LIST_PAGE_SIZE, cursor }, signal);
         if (signal.aborted) return;
         dispatch({ type: 'upsert-runs', resources: page });
         if (page.length < RUN_LIST_PAGE_SIZE) return;
@@ -356,7 +318,6 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
         onDisconnect: (error) => {
           if (stopped) return;
           if (error) dispatch({ type: 'error', message: error.message });
-          dispatch({ type: 'subscription', workspaceKey, active: false });
           const giveUp = () => { if (subscriptions.current.get(workspaceKey) === feed) subscriptions.current.delete(workspaceKey); };
           if (error instanceof SseHttpError && FATAL_STATUSES.has(error.status)) { giveUp(); return; }
           // The saved Runs can still be read when the live feed fails to open.
@@ -377,7 +338,6 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
           delay = Math.min(delay * 2, RETRY_MAX_MS);
         },
       });
-      dispatch({ type: 'subscription', workspaceKey, active: true });
     };
     const feed: WorkspaceFeed = {
       refs: 1,
@@ -387,7 +347,6 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
         // Given up already: the workspace's state is a later feed's to report.
         if (subscriptions.current.get(workspaceKey) !== feed) return;
         subscriptions.current.delete(workspaceKey);
-        dispatch({ type: 'subscription', workspaceKey, active: false });
       },
     };
     subscriptions.current.set(workspaceKey, feed); connect(); return releaseOnce(feed);
@@ -413,7 +372,7 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
     return () => { for (const release of holds.values()) release(); holds.clear(); };
   }, []);
 
-  const value = useMemo<AgentDomainContextValue>(() => ({ state, loadRuns, spawn, reconcileRun, subscribeWorkspace, sendInput, cancel, dispatch }), [state, loadRuns, spawn, reconcileRun, subscribeWorkspace, sendInput, cancel, dispatch]);
+  const value = useMemo<AgentDomainContextValue>(() => ({ state, loadRuns, reconcileRun, subscribeWorkspace, cancel, dispatch }), [state, loadRuns, reconcileRun, subscribeWorkspace, cancel, dispatch]);
   return <AgentDomainContext.Provider value={value}>{children}</AgentDomainContext.Provider>;
 }
 

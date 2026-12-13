@@ -130,7 +130,7 @@ export function trayGuid(platform: string, packaged: boolean): string | undefine
 
 // ── The data: a mirror of shared/src/companion.ts CompanionTrayDto ───────────
 
-export type TrayStatusTone = 'ok' | 'working' | 'quiet' | 'off' | 'warn';
+export type TrayStatusTone = 'ok' | 'working' | 'off' | 'warn';
 
 export interface TrayItem {
   id: string;
@@ -165,7 +165,7 @@ const MAX_STATUS_CHARS = 80;
 const MAX_ID_CHARS = 160;
 /** "Needs you" shows at most this many rows. */
 export const TRAY_MAX_NEEDS_YOU = 5;
-const TONES: readonly TrayStatusTone[] = ['ok', 'working', 'quiet', 'off', 'warn'];
+const TONES: readonly TrayStatusTone[] = ['ok', 'working', 'off', 'warn'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -543,9 +543,8 @@ export const TRAY_REFRESH_DEBOUNCE_MS = 500;
 /**
  * With no change signal the copy is fetched again this long after the last
  * fetch, while the icon is up. The status line carries an age ("Watching ·
- * checked 2m ago", companionStatusLine) and turns at times no frame marks
- * (quiet hours begin and end, the turn budget resumes the next day), so the
- * first click after a quiet hour must not show the hour-old line. It also
+ * checked 2m ago", companionStatusLine) that grows with no frame to mark it,
+ * so the first click after an idle hour must not show the hour-old line. It also
  * retries a backend that did not answer, but not one without the endpoint
  * (404), which only a restart changes. The backend leaves these polls out of
  * its access log (accessLog.ts).

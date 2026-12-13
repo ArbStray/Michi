@@ -131,7 +131,7 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
               />
             </th>
             {columns.map((c) => {
-              const Icon = columnIcon(db, c);
+              const Icon = columnIcon(c);
               return (
                 <th key={c.id} scope="col" className="michi-db-th" data-own={c.builtin ? undefined : 'true'}>
                   <button

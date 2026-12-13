@@ -1,6 +1,9 @@
 import { describe, test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { McpClientManager, mcpSubprocessEnvironment } from "../src/services/mcpClientManager";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { McpClientManager, mcpSubprocessEnvironment, resolveMcpCommand } from "../src/services/mcpClientManager";
 
 // ─── Tests ──────────────────────────────────────────────────────────────
 
@@ -41,6 +44,28 @@ test("desktop MCP servers start without the backend's own environment; their own
     const env = mcpSubprocessEnvironment({ serverName: "s", command: "s", env: { MICHI_DATA_DIR: "/server/data" } }, {});
     assert.deepEqual(names.filter((name) => name in env), ["MICHI_DATA_DIR", "MCP_HOST_CREDENTIAL"]);
     assert.equal(env.MICHI_DATA_DIR, "/server/data", "named by the server's configuration");
+});
+
+test("a bare server command off PATH runs from ~/.toolbox/bin or ~/.mcp-broker/bin, as the runtimes' CLIs do", (t) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "michi-mcp-home-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const install = (dir: string, name: string) => {
+        fs.mkdirSync(path.join(home, dir), { recursive: true });
+        const file = path.join(home, dir, name);
+        fs.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+        return file;
+    };
+    const toolbox = install(".toolbox/bin", "fixture-example-mcp");
+    const broker = install(".mcp-broker/bin", "fixture-broker-mcp");
+    // A backend started by a desktop launcher: PATH without the user's tool folders.
+    const env = { PATH: "/usr/bin:/bin" };
+    assert.equal(resolveMcpCommand("fixture-example-mcp", { env, home }), toolbox);
+    assert.equal(resolveMcpCommand("fixture-broker-mcp", { env, home }), broker);
+    // PATH still wins, a path stays as written, and a name found nowhere is kept for the spawn's error.
+    const onPath = install("on-path", "fixture-example-mcp");
+    assert.equal(resolveMcpCommand("fixture-example-mcp", { env: { PATH: path.dirname(onPath) }, home }), onPath);
+    assert.equal(resolveMcpCommand("./servers/fixture-example-mcp", { env, home }), "./servers/fixture-example-mcp");
+    assert.equal(resolveMcpCommand("fixture-missing-mcp", { env, home }), "fixture-missing-mcp");
 });
 
 // ─── Remote (HTTP) servers ──────────────────────────────────────────────

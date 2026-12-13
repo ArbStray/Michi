@@ -8,6 +8,7 @@ import { metaAgentResolvedText } from '../settings/metaAgent/runtimeCopy';
 import { formatMichiClock } from '../content/michiFormat';
 import { MaintenanceWatches } from './MaintenanceWatches';
 import { useCompanionName } from '../../../state/companion/companionName';
+import { BusyLabel, Switch } from '../../ui/controls';
 
 export function MaintenanceEnrollmentCheckbox({ checked, onChange, disabled = false }: {
   checked: boolean;
@@ -15,9 +16,9 @@ export function MaintenanceEnrollmentCheckbox({ checked, onChange, disabled = fa
   disabled?: boolean;
 }) {
   return (
-    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 9, color: 'var(--term-fg)', fontSize: 'var(--fs-sm)' }}>
+    <label className="spaces-maintenance-enrollment" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, color: 'var(--term-fg)', fontSize: 'var(--fs-sm)' }}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-      <span><strong>Keep up to date from this workspace’s conversations</strong><br /><span style={{ color: 'var(--term-muted)' }}>You can change this later. Existing pages are not enrolled automatically.</span></span>
+      <span><strong>Keep up to date from this workspace’s threads</strong><br /><span style={{ color: 'var(--term-muted)' }}>You can change this later.</span></span>
     </label>
   );
 }
@@ -116,8 +117,8 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
           <p style={{ margin: '5px 0 0', color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', maxWidth: 680 }}>{statusDetail}</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {paused || notConfigured ? <button type="button" disabled={busy || loading} onClick={safeAction(enableOrPause)}>{busy ? 'Saving…' : 'Enable updates'}</button>
-            : <button type="button" disabled={busy || loading} onClick={safeAction(togglePause)}>{busy ? 'Saving…' : 'Pause'}</button>}
+          {paused || notConfigured ? <button type="button" disabled={busy || loading} onClick={safeAction(enableOrPause)}><BusyLabel busy={busy} label="Saving…">Enable updates</BusyLabel></button>
+            : <button type="button" disabled={busy || loading} onClick={safeAction(togglePause)}><BusyLabel busy={busy} label="Saving…">Pause</BusyLabel></button>}
           <button type="button" disabled={busy || loading || paused || notConfigured || updating} onClick={safeAction(runNow)}>{busy ? 'Working…' : 'Run now'}</button>
           {jobId && onOpenJob && <button type="button" onClick={() => onOpenJob(jobId)}>View automatic maintenance</button>}
         </div>
@@ -131,14 +132,14 @@ export function MaintenanceStatus({ backendConnectionId, workspaceId, pendingPro
       <p style={{ margin: '12px 0 0', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
         Runs on Pages upkeep’s runtime{value?.runtime ? `: ${metaAgentResolvedText(value.runtime)}` : ''}.{' '}
         {backendConnectionId === LOCAL_BACKEND_CONNECTION_ID
-          ? <button type="button" onClick={requestMetaAgentSettings}>Change in Settings › {name} › Background work</button>
+          ? <button type="button" onClick={requestMetaAgentSettings}>Change in Settings › {name} › Check-ins and Pages upkeep</button>
           : 'It is set in Pages upkeep’s settings on that machine.'}
       </p>
 
       {spaceId && <div style={{ borderTop: '1px solid var(--term-line)', marginTop: 12, paddingTop: 10 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--fs-sm)' }}>
-          <input type="checkbox" checked={!excluded} disabled={busy || loading} onChange={(event) => void maintenance.setSpaceExcluded(spaceId, !event.target.checked).catch(() => undefined)} />
-          Keep {spaceTitle ? `“${spaceTitle}”` : 'this page'} up to date from workspace conversations
+        <label style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, fontSize: 'var(--fs-sm)' }}>
+          <Switch on={!excluded} disabled={loading} busy={busy} onChange={(on) => void maintenance.setSpaceExcluded(spaceId, !on).catch(() => undefined)} />
+          <span>Keep {spaceTitle ? `“${spaceTitle}”` : 'this page'} up to date from workspace threads</span>
         </label>
         {excluded && <div style={{ marginTop: 7, color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
           Re-enable this page before queueing an explicit catch-up of recent completed conversations. Re-enabling alone does not revisit earlier turns.

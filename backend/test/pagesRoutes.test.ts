@@ -155,20 +155,21 @@ test('a batch can be undone and redone over HTTP, scoped to its owner, and an un
   const col = created.columns[0]!.id;
   const edited = await (await request(`/databases/${created.id}/edits`, {
     method: 'POST', body: json({ revision: 1, ops: [{ op: 'row.add', values: { [col]: 'One' } }, { op: 'row.add', values: { [col]: 'Two' } }] }),
-  })).json() as { changes: { applied: Array<{ id: string; batchId: string }> } };
+  })).json() as { changes: { applied: Array<{ id: string; batchId: string; createdAt: number }> } };
   const batchId = edited.changes.applied[0]!.batchId;
+  const undoUntil = edited.changes.applied[0]!.createdAt + 604800000;
   const rows = async () => ((await (await request(`/databases/${created.id}`)).json()) as { rows: Array<{ values: Record<string, unknown> }> }).rows.map((row) => row.values[col]);
 
   assert.equal((await request(`/page-batches/${batchId}/redo`, { method: 'POST', body: json({}), headers: { 'x-user-id': 'someone-else' } })).status, 404);
   assert.equal((await request(`/page-batches/${batchId}`, { headers: { 'x-user-id': 'someone-else' } })).status, 404);
   assert.equal((await request('/page-batches/no-such-batch')).status, 404);
   const state = async () => await (await request(`/page-batches/${batchId}`)).json();
-  assert.deepEqual(await state(), { batchId, applied: 2, reverted: 0 });
+  assert.deepEqual(await state(), { batchId, undoUntil, applied: 2, reverted: 0 });
   assert.equal((await request('/page-batches/no-such-batch/redo', { method: 'POST', body: json({}) })).status, 404);
   const reverted = await (await request(`/page-batches/${batchId}/revert`, { method: 'POST', body: json({}) })).json() as { reverted: string[] };
   assert.equal(reverted.reverted.length, 2);
   assert.deepEqual(await rows(), []);
-  assert.deepEqual(await state(), { batchId, applied: 0, reverted: 2 });
+  assert.deepEqual(await state(), { batchId, undoUntil, applied: 0, reverted: 2 });
   const redone = await request(`/page-batches/${batchId}/redo`, { method: 'POST', body: json({}) });
   assert.equal(redone.status, 200);
   const answer = await redone.json() as { redone: string[]; conflicts: unknown[] };
@@ -180,6 +181,6 @@ test('a batch can be undone and redone over HTTP, scoped to its owner, and an un
   getDb().prepare("UPDATE workspaces SET archived_at=1 WHERE id='ws-a'").run();
   const archived = await request(`/page-batches/${batchId}`);
   assert.equal(archived.status, 200);
-  assert.deepEqual(await archived.json(), { batchId, applied: 2, reverted: 0 });
+  assert.deepEqual(await archived.json(), { batchId, undoUntil, applied: 2, reverted: 0 });
   assert.equal((await request(`/page-batches/${batchId}/revert`, { method: 'POST', body: json({}) })).status, 409);
 });

@@ -271,11 +271,19 @@ describe('CrewTurn on official Gateway 0.11.0.1 (captured App-socket payloads)',
             meteringUsage: [{ value: 0.321, unit: 'credit', unitPlural: 'credits' }], turnDurationMs: 23170 }]);
     });
 
-    it('invents no usage: no credits, a cancelled turn, or no context reading send nothing', async () => {
+    it('reports confirmed credits once while context occupancy is stale', async () => {
+        const messages = [{ type: 'user', role: 'user' }, { type: 'assistant', role: 'assistant', meta: { turn_stats: { credits: 0.5 } } }];
+        const { turn, updates } = fixture(async () => ({ key: 'own', messages, context_stale: true }));
+        await turn.finish(false);
+        await turn.finish(false);
+        assert.deepEqual(updates.filter(u => u.sessionUpdate === 'usage_summary'), [{ sessionUpdate: 'usage_summary',
+            meteringUsage: [{ value: 0.5, unit: 'credit', unitPlural: 'credits' }] }]);
+    });
+
+    it('omits usage for missing credits or a cancelled turn', async () => {
         const cases: Array<[any[], Record<string, unknown>, boolean]> = [
             [[{ role: 'user' }, { role: 'assistant', meta: { turn_stats: { elapsed_ms: 6229, model: 'claude-sonnet-4.6' } } }], { context_pct: 0, context_stale: false }, false],
             [[{ role: 'user' }, { role: 'assistant', meta: { turn_stats: { elapsed_ms: 100, credits: 0.5 } } }], { context_pct: 1, context_stale: false }, true],
-            [[{ role: 'user' }, { role: 'assistant', meta: { turn_stats: { elapsed_ms: 100, credits: 0.5 } } }], { context_stale: true }, false],
         ];
         for (const [messages, extra, cancelled] of cases) {
             const updates: any[] = [];

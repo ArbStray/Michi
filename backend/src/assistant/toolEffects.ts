@@ -49,7 +49,7 @@ export const MICHI_TOOL_EFFECTS: Readonly<Record<string, MichiToolEffect>> = Obj
     'list_pages', 'read_page', 'preview_page', 'read_database', 'read_home', 'list_page_components', 'read_page_component', 'list_tasks',
   ]),
   ...of('michi_write', [
-    'update_settings', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
+    'update_settings', 'update_workspace_instructions', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
   ]),
   // Scheduled jobs: each runs a prompt later on the user's runtime.

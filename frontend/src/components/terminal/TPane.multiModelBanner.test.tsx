@@ -49,7 +49,6 @@ vi.mock('../../state/chatStore', async () => {
     setFocusedNodeId: () => {},
     switchAgent: () => Promise.resolve(),
     resolvePermission: () => {},
-    denyPermission: () => {},
     addPendingComment: () => {},
     removePendingComment: () => {},
     clearPendingComments: () => {},
@@ -90,8 +89,6 @@ vi.mock('../../state/prefs', async () => {
 });
 
 vi.mock('../SelectionActions', () => ({ default: () => null }));
-vi.mock('../SlashPopup', () => ({ default: () => null }));
-vi.mock('../AtMentionPopup', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef((_props: any, _ref: any) => <textarea data-testid="composer" />),
 }));
@@ -128,7 +125,8 @@ describe('TPane branch banner', () => {
     expect(details).toEqual([{ nodeId: 'p0', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_1']) } }]);
   });
 
-  it('sends the composer\'s Retry of a failed plan step to the plan, not a pane retry', () => {
+  it('sends a failed plan step\'s action to the plan, not a pane retry, and leaves the composer on Send', () => {
+    state.retryLastTurn.mockClear();
     state.child = branch({
       multiModelRunId: 'wfr_1', status: 'error', error: 'Codex exited',
       messages: [
@@ -137,11 +135,15 @@ describe('TPane branch banner', () => {
       ],
     });
     render(<TPane nodeId="n1" />);
+    // The step's one action is on its failure line; the plate does not turn into a second one.
+    expect(screen.getByRole('button', { name: 'Send (Enter)' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry last turn' })).toBeNull();
+    expect(screen.queryByTestId('error-tail-retry')).toBeNull();
     const details: OpenBackgroundWorkDetail[] = [];
     const listener = (event: Event) => details.push((event as CustomEvent<OpenBackgroundWorkDetail>).detail);
     window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Retry last turn' }));
+      fireEvent.click(screen.getByTestId('error-tail-open-plan'));
     } finally {
       window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
     }

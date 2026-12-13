@@ -12,6 +12,15 @@ yarn-error.log*
 dist/
 *.tsbuildinfo
 
+# Tauri shell (feat/tauri-native): Cargo's build cache, the schemas
+# tauri-build regenerates and the shell's staged and comparison outputs.
+# tauri/.gitignore on that branch ignores the same.
+tauri/target/
+tauri/app/gen/schemas/
+tauri/app/resources/staged/
+tauri/.drive-out/
+tauri/.compare-out/
+
 # Environment — secret files stay ignored, but tracked templates are not.
 .env
 .env.local

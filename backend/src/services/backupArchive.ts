@@ -103,14 +103,29 @@ export function sanitizeWorkspace<M extends Ref>(data: Shape<M>): Shape<M> {
 }
 
 /**
- * Only ordinary conversations: Page helpers (a Node with page_id) and, unless
+ * What a backup leaves out of a Workspace: Page helpers (page_id) and the Meta
+ * agent's maintenance transcripts (maintenance_job_id: Space and Pages upkeep,
+ * automatic memory). Another Michi has none of their jobs, and saveNode keeps
+ * neither column, so a restored one would come back as an ordinary thread.
+ * Scheduled-only runs stay: they are the user's own results, and once their
+ * job is gone the workspace is the only place left to read them.
+ * The picker's counts (backupContents) apply the same rule in SQL.
+ */
+function backupSkipsNode(node: Pick<NodeRow, 'page_id' | 'maintenance_job_id'>): boolean {
+  return node.page_id != null || node.maintenance_job_id != null;
+}
+const BACKUP_KEEPS_NODE_SQL = 'n.page_id IS NULL AND n.maintenance_job_id IS NULL';
+
+/**
+ * Only ordinary conversations: the Nodes backupSkipsNode names and, unless
  * `keepArchived`, archived Trees go, with every Node under them and what
  * refers to those Nodes or their Messages. A Workspace is the unit a backup
  * keeps whole; inside it only this closure is cut, so no kept row refers to a
  * missing one. `messages` may be the full rows or just their ids and Nodes.
+ * Exports cut before they write, and imports again, for files made before.
  */
 export function pruneWorkspace<M extends Ref>(data: Shape<M>, keepArchived = true): Shape<M> {
-  const hidden = new Set(data.nodes.filter((node) => node.page_id != null).map((node) => node.id));
+  const hidden = new Set(data.nodes.filter(backupSkipsNode).map((node) => node.id));
   const hiddenTrees = new Set(data.trees
     .filter((tree) => hidden.has(tree.root_node_id) || (!keepArchived && tree.archived_at != null))
     .map((tree) => tree.id));
@@ -212,7 +227,7 @@ export function backupContents(ownerUserId: string, userId?: string): BackupCont
       (SELECT SUM(octet_length(m.content) + COALESCE(octet_length(m.blocks), 0) + COALESCE(octet_length(m.metadata), 0))
         FROM messages m WHERE m.node_id = n.id) AS text,
       (SELECT SUM(COALESCE(octet_length(m.tool_calls), 0)) FROM messages m WHERE m.node_id = n.id) AS tools
-    FROM nodes n WHERE n.workspace_id IN (SELECT value FROM json_each(?)) AND n.purged_at IS NULL AND n.page_id IS NULL`)
+    FROM nodes n WHERE n.workspace_id IN (SELECT value FROM json_each(?)) AND n.purged_at IS NULL AND ${BACKUP_KEEPS_NODE_SQL}`)
     .all(ids) as Array<{ workspace_id: string; tree_id: string | null; text: number | null; tools: number | null }>;
   const archivedTrees = new Set((db.prepare(`SELECT id FROM trees WHERE workspace_id IN (SELECT value FROM json_each(?))
     AND archived_at IS NOT NULL`).all(ids) as Array<{ id: string }>).map((row) => row.id));
@@ -226,7 +241,7 @@ export function backupContents(ownerUserId: string, userId?: string): BackupCont
   }
   const trees = db.prepare(`SELECT t.workspace_id AS workspace_id, (t.archived_at IS NOT NULL) AS archived, COUNT(*) AS count
     FROM trees t JOIN nodes n ON n.id = t.root_node_id
-    WHERE t.workspace_id IN (SELECT value FROM json_each(?)) AND n.page_id IS NULL AND n.purged_at IS NULL AND n.deleted_at IS NULL
+    WHERE t.workspace_id IN (SELECT value FROM json_each(?)) AND ${BACKUP_KEEPS_NODE_SQL} AND n.purged_at IS NULL AND n.deleted_at IS NULL
     GROUP BY t.workspace_id, archived`).all(ids) as Array<{ workspace_id: string; archived: number; count: number }>;
   const artifacts = db.prepare(`SELECT workspace_id, COUNT(*) AS count FROM contexts
     WHERE workspace_id IN (SELECT value FROM json_each(?)) GROUP BY workspace_id`).all(ids) as Array<{ workspace_id: string; count: number }>;

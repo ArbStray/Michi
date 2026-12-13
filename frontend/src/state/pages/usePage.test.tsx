@@ -154,8 +154,8 @@ describe('usePage activity acknowledgement', () => {
   });
 
   it('loads the newest bounded activity first and pages backward to older changes', async () => {
-    const newest = { id: 'newest', seq: 90 } as never;
-    const older = { id: 'older', seq: 40 } as never;
+    const newest = { id: 'newest', seq: 90, source: { kind: 'user' } } as never;
+    const older = { id: 'older', seq: 40, source: { kind: 'user' } } as never;
     api.fetchPage.mockResolvedValue(null);
     api.listPageChanges
       .mockResolvedValueOnce({ changes: [newest], nextAfter: 0, nextBefore: 90, hasMore: true })
@@ -170,9 +170,9 @@ describe('usePage activity acknowledgement', () => {
   });
 
   it('keeps the cursor at the newest window floor so a burst over 100 changes remains pageable', async () => {
-    const old = { id: 'old', seq: 100 } as never;
-    const middle = { id: 'middle', seq: 200 } as never;
-    const newest = { id: 'newest', seq: 300 } as never;
+    const old = { id: 'old', seq: 100, source: { kind: 'user' } } as never;
+    const middle = { id: 'middle', seq: 200, source: { kind: 'user' } } as never;
+    const newest = { id: 'newest', seq: 300, source: { kind: 'user' } } as never;
     api.fetchPage.mockResolvedValue(null);
     api.listPageChanges
       .mockResolvedValueOnce({ changes: [old], nextAfter: 0, nextBefore: 100, hasMore: false })
@@ -194,9 +194,9 @@ describe('usePage activity acknowledgement', () => {
   });
 
   it('keeps older history exhausted across a poll even when the latest window has older entries', async () => {
-    const oldest = { id: 'oldest', seq: 10 } as never;
-    const middle = { id: 'middle', seq: 20 } as never;
-    const newest = { id: 'newest', seq: 30 } as never;
+    const oldest = { id: 'oldest', seq: 10, source: { kind: 'user' } } as never;
+    const middle = { id: 'middle', seq: 20, source: { kind: 'user' } } as never;
+    const newest = { id: 'newest', seq: 30, source: { kind: 'user' } } as never;
     api.fetchPage.mockResolvedValue(null);
     api.listPageChanges
       .mockResolvedValueOnce({ changes: [newest], nextAfter: 0, nextBefore: 30, hasMore: true })

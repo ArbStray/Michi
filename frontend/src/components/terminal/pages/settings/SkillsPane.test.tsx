@@ -229,9 +229,19 @@ describe('Settings › Skills', () => {
     expect(vi.mocked(listSkills).mock.calls[1][0]?.signal?.aborted).toBe(false);
     await act(async () => { land(); });
     expect(toast.success).not.toHaveBeenCalled();
-    backend.pending = [];
-    await act(async () => { vi.advanceTimersByTime(2_000); });
-    await waitFor(() => expect(rowNames(group(/^Claude/))).toHaveLength(5));
+    const fade = vi.fn();
+    const previousAnimate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = fade;
+    try {
+      backend.pending = [];
+      await act(async () => { vi.advanceTimersByTime(2_000); });
+      await waitFor(() => expect(rowNames(group(/^Claude/))).toHaveLength(5));
+      const rowFades = fade.mock.calls.filter((_, i) => (fade.mock.contexts[i] as HTMLElement)?.matches?.('[data-history-key]'));
+      expect(rowFades).toHaveLength(5);
+      for (const [frames] of rowFades) expect(frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    } finally {
+      HTMLElement.prototype.animate = previousAnimate;
+    }
     expect(listSkills).toHaveBeenCalledTimes(3);
     expect(toast.success).toHaveBeenCalledWith('Runtime skills are up to date');
   });
@@ -283,7 +293,9 @@ describe('Settings › Skills', () => {
     expect(within(details).getByText('/review-pr')).toBeTruthy();
     expect(within(details).getByText('[pr-number]')).toBeTruthy();
     expect(await within(details).findByText('references/checklist.md')).toBeTruthy();
-    expect(await screen.findByRole('heading', { name: 'Review a pull request' })).toBeTruthy();
+    const heading = await screen.findByRole('heading', { name: 'Review a pull request' });
+    // The instructions are .prose, which index.css gives the palette's colours (proseColors.css.test.js).
+    expect(heading.closest('.prose')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'View source' }));
     expect(screen.getByText(/license: MIT/)).toBeTruthy();
     // A page in a detail has no New skill.
@@ -414,7 +426,9 @@ describe('Settings › Skills', () => {
   it('renames a skill, refusing a name the library has', async () => {
     backend.library.push(librarySkill('weekly-report', '---\nname: weekly-report\ndescription: Drafts my report.\n---\n\nWrite it.\n'));
     render(<Host />);
+    fireEvent.pointerDown(document.body);
     await openSkill('review-pr');
+    expect(document.querySelector('.settings-history__detail[data-entrance]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Rename…' }));
     const dialog = await screen.findByRole('dialog', { name: /Rename skill/i });
     const input = within(dialog).getByRole('textbox', { name: 'New name' });
@@ -424,6 +438,7 @@ describe('Settings › Skills', () => {
     fireEvent.change(input, { target: { value: 'pr-review' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
     await screen.findByRole('heading', { level: 1, name: 'pr-review' });
+    expect(document.querySelector('.settings-history__detail[data-entrance]')).toBeNull();
     expect(updateLibrarySkill).toHaveBeenCalledWith('review-pr', { newName: 'pr-review', content: REVIEW.replace('name: review-pr', 'name: pr-review') }, { backendConnectionId: 'local' });
   });
 

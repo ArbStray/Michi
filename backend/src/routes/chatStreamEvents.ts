@@ -10,6 +10,9 @@ import { META_AGENT_GUARD_ERROR_CODE } from 'michi-shared';
 import { metaAgentGuardFailureOf } from '../services/metaAgent/guardStatus';
 
 export { CHAT_STREAM_EVENTS };
+
+/** What a turn changed, as its runtime reported it: kept for the turn's record, not streamed. */
+export type TurnChangeEvent = Extract<NormalizedEvent, { kind: 'file_change' | 'turn_diff' }>;
 export type { ChatStreamEvent };
 
 /**
@@ -37,10 +40,11 @@ function productStreamEvent(event: MichiHostEvent): ChatStreamEvent {
 }
 
 /**
- * The wire event for a runtime event. Only a host event can map to null:
- * one Michi cannot decode is dropped (decodeMichiHostEvent logs it).
+ * The wire event for a runtime event. A host event Michi cannot decode maps to null
+ * (decodeMichiHostEvent logs it), and so do a turn's file changes, which the hub keeps
+ * for the turn's record (services/turnChanges) and never streams.
  */
-export function toChatStreamEvent(ev: Exclude<NormalizedEvent, HostEvent>): ChatStreamEvent;
+export function toChatStreamEvent(ev: Exclude<NormalizedEvent, HostEvent | TurnChangeEvent>): ChatStreamEvent;
 export function toChatStreamEvent(ev: NormalizedEvent): ChatStreamEvent | null;
 export function toChatStreamEvent(ev: NormalizedEvent): ChatStreamEvent | null {
     switch (ev.kind) {
@@ -75,6 +79,9 @@ export function toChatStreamEvent(ev: NormalizedEvent): ChatStreamEvent | null {
                     output: ev.output,
                 },
             };
+        case "file_change":
+        case "turn_diff":
+            return null;
         case "heartbeat":
             return { event: CHAT_STREAM_EVENTS.heartbeat, data: { idleMs: ev.idleMs } };
         case "title":

@@ -193,14 +193,18 @@ test('contract: the backend names the desktop feed\'s change frames as the feed 
   }
 });
 
-/** A CompanionStatusLineInput (a snapshot's settings, status and activity) for shared companionStatusLine. */
-function statusInput({ settings = {}, status = {}, activity } = {}) {
+/** A CompanionStatusLineInput (a snapshot's settings, status, open items and activity) for shared companionStatusLine. */
+function statusInput({ settings = {}, status = {}, items = [], activity } = {}) {
   return {
     settings: { enabled: true, paused: false, quietHours: { start: '22:00', end: '08:00' }, dailyTurnBudget: 30, ...settings },
     status: { state: 'ok', working: false, auth: { valid: true, expiresAt: null, checkedAt: null }, turnsToday: 0, lastCheckAt: null, ...status },
+    items,
     ...(activity ? { activity } : {}),
   };
 }
+
+/** What the backend raises after three failed polls of the mail in a row: Today's health line and the status line name it. */
+const MAIL_TROUBLE = { id: 's', subtype: 'system_source_error', title: "Couldn't check your Email", facts: { source: 'email', failures: 3, error: 'timeout' } };
 
 test('contract: every status line shared companionStatusLine gives reaches the menu as the panel shows it; warnings open Settings', () => {
   const now = 1_800_000_000_000;
@@ -211,10 +215,10 @@ test('contract: every status line shared companionStatusLine gives reaches the m
     [statusInput({ status: { working: true }, activity: [{ kind: 'wake', outcome: 'running' }] }), 'Checking in…', 'working'],
     [statusInput({ status: { working: true, firstLook: true } }), 'Taking a first look…', 'working'],
     [statusInput({ status: { working: true } }), 'Working…', 'working'],
-    [statusInput({ status: { state: 'quiet_hours' } }), 'Quiet hours until 08:00', 'quiet'],
     [statusInput({ status: { auth: { valid: false, expiresAt: null, checkedAt: null } } }), 'Auth expired — refresh your credentials', 'warn'],
     [statusInput({ status: { lastCheckAt: now - 120_000 } }), 'Watching · checked 2m ago', 'ok'],
-    [statusInput({ status: { state: 'degraded' } }), 'Watching · not checked yet', 'warn'],
+    [statusInput({ status: { state: 'degraded' } }), 'Watching · not checked yet', 'ok'],
+    [statusInput({ status: { state: 'degraded' }, items: [MAIL_TROUBLE] }), 'Can’t check mail', 'warn'],
   ];
   for (const [input, text, tone] of cases) {
     const line = sharedStatus.companionStatusLine(input, now);
@@ -222,7 +226,7 @@ test('contract: every status line shared companionStatusLine gives reaches the m
     const enabled = input.settings.enabled;
     const parsed = tray.parseCompanionTrayDto(dto({ enabled, paused: input.settings.paused, statusLine: line }));
     assert.ok(parsed, `the tray takes "${text}"`);
-    assert.deepEqual(parsed.statusLine, { text, tone }, 'the panel\'s Stop (stoppable) stays out of the tray');
+    assert.deepEqual(parsed.statusLine, { text, tone }, 'the panel\'s Stop (stoppable) and Today link (opensToday) stay out of the tray');
     const row = tray.trayMenuModel({ kind: 'ready', dto: parsed }, { platform: 'darwin' })[0];
     assert.equal(row.label, `Robin · ${text}`);
     assert.deepEqual(row.action, tone === 'warn' ? { kind: 'open', target: SETTINGS } : null, text);
@@ -349,10 +353,10 @@ test('menu: a short-lived status replaces the status row', () => {
   assert.deepEqual(menu[0], { type: 'item', label: 'Another Michi is checking', enabled: false, action: null });
 });
 
-test('menu: a warning status row (Auth expired, a source degraded) opens Settings; the others stay plain (E-map §2.4)', () => {
+test('menu: a warning status row (Authentication expired, a source degraded) opens Settings; the others stay plain (E-map §2.4)', () => {
   const auth = tray.trayMenuModel(ready({ statusLine: { text: 'Auth expired — refresh your credentials', tone: 'warn' } }), { platform: 'darwin' });
   assert.deepEqual(auth[0], { type: 'item', label: 'Robin · Auth expired — refresh your credentials', enabled: true, action: { kind: 'open', target: SETTINGS } });
-  for (const tone of ['ok', 'working', 'quiet', 'off']) {
+  for (const tone of ['ok', 'working', 'off']) {
     const row = tray.trayMenuModel(ready({ statusLine: { text: 'Watching', tone } }), { platform: 'darwin' })[0];
     assert.deepEqual([row.label, row.enabled, row.action], ['Robin · Watching', false, null], tone);
   }

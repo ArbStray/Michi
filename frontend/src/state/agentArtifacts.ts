@@ -1,3 +1,4 @@
+import { artifactNameKey } from 'michi-shared';
 import { fetchPersistenceCapabilities, supportsArtifactTools } from '../services/api/persistence';
 import type { ArtifactEntry } from './chatTypes';
 
@@ -143,7 +144,7 @@ export function deletedArtifactId(
   const exact = all.filter((artifact) => artifact.name === deleted.name);
   if (exact.length === 1) return exact[0].id;
   if (exact.length > 1) return undefined;
-  const lower = deleted.name.toLowerCase();
-  const loose = all.filter((artifact) => artifact.name.toLowerCase() === lower);
+  const key = artifactNameKey(deleted.name);
+  const loose = all.filter((artifact) => artifactNameKey(artifact.name) === key);
   return loose.length === 1 ? loose[0].id : undefined;
 }

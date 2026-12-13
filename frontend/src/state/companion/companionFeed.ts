@@ -2,6 +2,7 @@ import { subscribeCompanionEvents } from '../../services/api/companion';
 import { SseHttpError } from '../../services/api/sseParser';
 import { noteNotificationLevelChanged } from '../prefs';
 import { getCompanionState, loadCompanion, noteCompanionChanged, refreshCompanion, subscribeCompanion } from './companionStore';
+import { noteCompanionCheck } from './companionCheck';
 
 /**
  * The Companion's change feed (GET /api/companion/events), kept the way
@@ -43,6 +44,7 @@ function connect(): void {
       openedAt = Date.now();
       connectedOnce = true;
     },
+    onCheck: noteCompanionCheck,
     onEvent: (event) => {
       noteCompanionChanged(event);
       // Michi changed the user's notification level: the prefs read it again.

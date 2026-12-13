@@ -648,7 +648,7 @@ describe('the trust boundary between a check-in and V (DESIGN-v2 §2.8)', () => 
       const grants = permissions(modes, true);
       const owner = chatOwner(nodeId);
       // Kiro V3 over Michi's own permission port: the preset it opens or reopens a session with.
-      const kiro = new KiroRuntime({ bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+      const kiro = new KiroRuntime({ bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
         host: createMichiRuntimeHost(), defaultCwd: tmpDir, engine: 'v3' } as never);
       t.after(() => kiro.shutdown());
       const seen: Array<string | null> = [];

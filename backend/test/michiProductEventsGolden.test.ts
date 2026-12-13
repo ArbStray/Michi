@@ -35,7 +35,7 @@ import { encodeChatStreamEvent, type EffectiveAgentDefinitionV1 } from 'michi-sh
 import { toChatStreamEvent } from '../src/routes/chatStreamEvents';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import type { AgentRuntime, AgentSession, NewAgentSessionOptions, RuntimeSessionOwner } from '../src/agents/types';
-import type { AgentToolBridge, SpawnedBranch } from '../src/agents/toolBridge';
+import type { AgentToolBridge, BranchResult } from '../src/agents/toolBridge';
 import { closeDb } from '../src/services/db';
 import { McpSlotRegistry, mountMcp, type McpSlot } from '../src/services/mcpServer';
 import { JSON_BODY_LIMIT_BYTES } from '../src/services/requestBodyLimit';
@@ -199,10 +199,9 @@ async function record(name: string, events: readonly NormalizedEvent[]): Promise
 function goldenBridge(label: string): AgentToolBridge {
   let spawns = 0;
   return {
-    async spawnBranches(args): Promise<SpawnedBranch[]> {
+    async spawnBranches(args): Promise<BranchResult[]> {
       spawns += 1;
-      // The second call creates nothing: the event still reports an empty list.
-      if (spawns > 1) return [];
+      if (spawns > 1) return args.topics.map(({ title }) => ({ title, error: { code: 'UNAVAILABLE', message: 'spawn limit reached. Fix: work in this thread' } }));
       return args.topics.map((topic, index) => ({
         title: topic.title, prompt: topic.prompt, chatId: `${label}-child-chat-${index + 1}`, nodeId: `${label}-child-node-${index + 1}`,
       }));
@@ -220,7 +219,7 @@ const TOPICS = [
 
 // ---- Michi's MCP routes ------------------------------------------------------------
 
-type CallTool = (name: string, args: Record<string, unknown>) => Promise<void>;
+type CallTool = (name: string, args: Record<string, unknown>, expectError?: boolean) => Promise<void>;
 
 /**
  * A slot registry behind Michi's MCP routes, served as server.ts serves them
@@ -258,9 +257,9 @@ async function michiMcp(): Promise<{
       const client = new Client({ name: 'michi-product-events-golden', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(registry.endpoint(slot.slotId).url)));
       clients.push(client);
-      return async (name, args) => {
+      return async (name, args, expectError = false) => {
         const result = await client.callTool({ name, arguments: args }) as { content: Array<{ text?: string }>; isError?: boolean };
-        assert.notEqual(result.isError, true, `${name}: ${result.content.map((part) => part.text ?? '').join('')}`);
+        assert.equal(Boolean(result.isError), expectError, `${name}: ${result.content.map((part) => part.text ?? '').join('')}`);
       };
     },
     async close() {
@@ -277,7 +276,7 @@ async function michiMcp(): Promise<{
  */
 async function callMichiTools(callTool: CallTool): Promise<void> {
   await callTool('spawn_branches', { topics: TOPICS });
-  await callTool('spawn_branches', { topics: [{ title: 'Gamma', prompt: 'Explore gamma' }] });
+  await callTool('spawn_branches', { topics: [{ title: 'Gamma', prompt: 'Explore gamma' }] }, true);
   await callTool('save_artifact', { name: 'notes', body: 'saved body' });
   await callTool('update_artifact', { name: 'notes', body: 'updated body' });
   await callTool('show_image', { path: 'chart.png', caption: 'Quarterly chart' });
@@ -486,14 +485,14 @@ test('Pi: tool results and show_image report the same events', async (t) => {
   t.after(() => __resetRuntimeDeps());
   const ctx = { cumulative: { inputTokens: 0, outputTokens: 0, totalCost: 0 }, runStartMs: 0 };
   const events: NormalizedEvent[] = [];
-  const end = (toolName: string, details: unknown) => {
-    events.push(...mapAgentEvent({ type: 'tool_execution_end', toolName, toolCallId: `${toolName}-1`, isError: false, result: { content: [], details } }, ctx));
+  const end = (toolName: string, details: unknown, isError = false) => {
+    events.push(...mapAgentEvent({ type: 'tool_execution_end', toolName, toolCallId: `${toolName}-1`, isError, result: { content: [], details } }, ctx));
   };
   end('spawn_branches', { created: [
     { title: 'Alpha', prompt: 'Explore alpha', chatId: 'pi-child-chat-1', nodeId: 'pi-child-node-1' },
     { title: 'Beta', prompt: 'Explore beta', chatId: 'pi-child-chat-2', nodeId: 'pi-child-node-2' },
   ] });
-  end('spawn_branches', { created: [] });
+  end('spawn_branches', { created: [] }, true);
   end('save_artifact', { id: 'pi-ctx-1', name: 'notes', filePath: '.contexts/notes.md', size: 10 });
   end('update_artifact', { name: 'notes', filePath: '.contexts/notes.md', size: 12 });
   end('update_artifact', { name: 'notes', filePath: '.contexts/notes.md' });

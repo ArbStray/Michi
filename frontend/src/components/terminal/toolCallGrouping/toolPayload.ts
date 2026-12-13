@@ -1,5 +1,5 @@
 import type { ToolCallState } from '../../../state/chatTypes';
-import { toolCommand, toolPath, toolPattern, toolRowDetail } from './toolInput';
+import { parseDetailObject, toolCommand, toolPath, toolPattern, toolRowDetail } from './toolInput';
 import { toolKind } from './toolKind';
 
 function stripHtml(html: string): string {
@@ -44,14 +44,19 @@ export function formatToolPayload(raw: string): string {
   }
 }
 
-/** What an opened call shows on its first line: its command, its pattern (and where), its file, else its detail. */
+/** What an opened call shows on its first line: its command or script, its pattern (and where), its file, else its detail. */
 export interface PayloadSubject {
-  kind: 'command' | 'pattern' | 'path' | 'detail';
+  kind: 'command' | 'script' | 'pattern' | 'path' | 'detail';
   text: string;
   within?: string;
 }
 
 export function payloadSubject(tool: ToolCallState): PayloadSubject | undefined {
+  // Claude Code Mode's script, as written: its lines are its meaning.
+  if (tool.title === 'REPL') {
+    const code = parseDetailObject(tool.inputJson)?.code;
+    if (typeof code === 'string' && code.trim()) return { kind: 'script', text: code };
+  }
   const kind = toolKind(tool);
   if (kind === 'bash') {
     const command = toolCommand(tool);

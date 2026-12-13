@@ -63,6 +63,7 @@ describe('Agent Run shutdown integration', () => {
     )`).run();
     let attempts = 0;
     const retention = {
+      releaseFinishedCheckouts: async () => [],
       cleanupExpired: async () => {
         attempts += 1;
         if (attempts === 1) throw new Error('filesystem cleanup failed');

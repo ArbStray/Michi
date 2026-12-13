@@ -1,3 +1,4 @@
+import { DUR, EASE, cssBezier } from '../../../../motion/tokens';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ErrorIcon, PlusIcon, RetryIcon, SearchIcon, SkillIcon } from '../../icons';
 import { toast } from 'sonner';
@@ -27,7 +28,7 @@ const PREVIEW_ROWS = 5;
 const PENDING_RETRY_MS = 2_000;
 const PENDING_RETRIES = 10;
 
-type Level = { kind: 'skill'; id: string } | { kind: 'new' } | { kind: 'edit'; skill: SkillSummary; content: string } | null;
+type Level = { kind: 'skill'; id: string; back?: boolean } | { kind: 'new' } | { kind: 'edit'; skill: SkillSummary; content: string } | null;
 
 interface Answer {
   /** The backend and workspace it lists. */
@@ -225,6 +226,19 @@ export function SkillsPane() {
     if (levelKey) root.current?.closest('.terminal-settings-content')?.scrollTo?.({ top: 0 });
   }, [levelKey]);
 
+  const previousListing = useRef({ key, catalog, level, source, query });
+  useLayoutEffect(() => {
+    const previous = previousListing.current;
+    previousListing.current = { key, catalog, level, source, query };
+    if (level || previous.level || previous.key !== key || previous.source !== source || previous.query !== query || previous.catalog === catalog || !previous.catalog?.pending?.length) return;
+    const pending = new Set(previous.catalog.pending);
+    const existed = new Set(previous.catalog.skills.map(skill => skill.id));
+    const arriving = new Set(catalog?.skills.filter(skill => skill.origin === 'runtime' && skill.runtimeId && pending.has(skill.runtimeId) && !existed.has(skill.id)).map(skill => skill.id));
+    root.current?.querySelectorAll<HTMLElement>('[data-history-key]').forEach(row => {
+      if (arriving.has(row.dataset.historyKey!)) row.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: DUR.brief * 1000, easing: cssBezier(EASE.out) });
+    });
+  }, [catalog, key, level, source, query]);
+
   const taken = new Set(library.map((skill) => skill.name));
   // Without a workspace no runtime is asked: their skills are a folder's.
   const registry = catalog ?? libraryCatalog;
@@ -254,22 +268,22 @@ export function SkillsPane() {
 
   if (level?.kind === 'new' || level?.kind === 'edit') {
     const editing = level.kind === 'edit' ? level : undefined;
-    return content(<SkillForm key={level.kind} editing={editing} taken={taken} backendConnectionId={backendConnectionId} root={folder} machine={machine}
-      onCancel={() => editing ? setLevel({ kind: 'skill', id: editing.skill.id }) : back(null)}
+    return content(<SkillForm entrance key={level.kind} editing={editing} taken={taken} backendConnectionId={backendConnectionId} root={folder} machine={machine}
+      onCancel={() => editing ? setLevel({ kind: 'skill', id: editing.skill.id, back: true }) : back(null)}
       onSaved={(saved) => {
         upsert(saved);
-        setLevel({ kind: 'skill', id: saved.id });
+        setLevel({ kind: 'skill', id: saved.id, back: true });
         toast.success(editing ? 'Saved' : `${saved.name} created · /${saved.name} is in the / menu`);
       }} />);
   }
   const open = level?.kind === 'skill' ? skills.find((skill) => skill.id === level.id) : undefined;
   if (open) {
-    return content(<SkillDetailLevel key={open.id} skill={open} place={place} runtimeLabel={labelOf(open.runtimeId)} revision={revision} taken={taken}
+    return content(<SkillDetailLevel entrance={level?.kind === 'skill' && !level.back} key={open.id} skill={open} place={place} runtimeLabel={labelOf(open.runtimeId)} revision={revision} taken={taken}
       onBack={() => back(open.id)}
       onChanged={(saved) => upsert(saved)}
       onRenamed={(saved, previousId) => {
         upsert(saved, previousId);
-        setLevel({ kind: 'skill', id: saved.id });
+        setLevel({ kind: 'skill', id: saved.id, back: true });
         toast.success(`Renamed to ${saved.name}`);
       }}
       onDeleted={(gone) => {

@@ -3,19 +3,22 @@
 //
 //   node scripts/preflight.mjs [--root <checkout>]
 //
-//   FAIL  michi-runtime or michi-shared, looked up from backend/ or frontend/, lives outside the
-//         checkout: tests and tsc would exercise another checkout's source (fix: scripts/worktree-setup.mjs).
+//   FAIL  a workspace package (michi-shared, -runtime, -review), looked up from a directory whose
+//         package.json declares it, lives outside the checkout: tests and tsc would exercise another checkout's
+//         source. The line after it is the command that fixes it (scripts/worktree-setup.mjs in a worktree).
+//   FAIL  a linked worktree's node_modules holds a real package: something was installed there.
 //   FAIL  NODE_ENV=production: Vitest loads React's production build and npm install skips devDependencies.
 //   WARN  installed versions differ from package-lock.json; names the suites that load the drifted packages.
 // In a worktree set up by scripts/worktree-setup.mjs node_modules links into the main checkout, so it also
-// says that installs are forbidden there.
+// says that installs are forbidden there. The resolution and install checks live in scripts/testGuards.cjs,
+// which the test entry points run before every test command.
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import guards from './testGuards.cjs';
 
-export const MARKER = '.michi-linked-worktree';
-const CHECKED_PACKAGES = ['michi-runtime', 'michi-shared'];
-const CHECKED_FROM = ['backend', 'frontend'];
+export const { MARKER } = guards;
+const { checkResolution } = guards;
 const SUITES = {
   '': 'root tooling (npm run check, test:e2e, electron scripts)',
   backend: 'backend tests and tsc (npm test -w backend, test:file)',
@@ -24,47 +27,6 @@ const SUITES = {
   shared: 'shared tests (npm test -w michi-shared)',
 };
 const LISTED = 20;
-
-function isInside(root, path) {
-  const rel = relative(root, path);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-// Node's directory lookup: the first node_modules/<name> in fromDir or an ancestor.
-function findPackageDir(fromDir, name) {
-  for (let dir = fromDir; ; dir = dirname(dir)) {
-    const candidate = join(dir, 'node_modules', name);
-    if (existsSync(candidate)) return candidate;
-    if (dirname(dir) === dir) return null;
-  }
-}
-
-export function checkResolution(root, fromDirs = CHECKED_FROM) {
-  const realRoot = realpathSync(root);
-  const failures = [];
-  for (const from of fromDirs) {
-    for (const name of CHECKED_PACKAGES) {
-      const found = findPackageDir(join(root, from), name);
-      if (!found) {
-        failures.push(`${name} does not resolve from ${from}/ (node_modules missing?)`);
-        continue;
-      }
-      const real = realpathSync(found);
-      if (!isInside(realRoot, real)) failures.push(`${name} from ${from}/ resolves to ${real}, outside this checkout`);
-    }
-  }
-  return failures;
-}
-
-function readMarker(root) {
-  const path = join(root, MARKER);
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return {};
-  }
-}
 
 // The lock key npm would install `name` at for a package at fromKey ('' is the root, 'backend' a workspace).
 function lockKeyFor(packages, fromKey, name) {
@@ -134,24 +96,26 @@ function lockDrift(root) {
 }
 
 export function preflight({ root, env = process.env }) {
-  const marker = readMarker(root);
+  const marker = guards.readMarker(root);
   const resolution = checkResolution(root);
+  const installed = guards.installedProblem(root);
   const nodeEnv = env.NODE_ENV === 'production'
     ? 'NODE_ENV=production: unset NODE_ENV (Vitest/typecheck: NODE_ENV=test)'
     : null;
   const modules = join(root, 'node_modules');
   // The checkout whose install these node_modules are; a reinstall has to happen there.
   const installOwner = marker?.main ?? (existsSync(modules) ? dirname(realpathSync(modules)) : root);
-  return { root, marker, installOwner, resolution, failures: [...resolution, ...(nodeEnv ? [nodeEnv] : [])], drift: lockDrift(root) };
+  const failures = [...resolution, ...(installed ? [installed.replace('\n', '\n        ')] : []), ...(nodeEnv ? [nodeEnv] : [])];
+  return { root, marker, installOwner, resolution, failures, drift: lockDrift(root) };
 }
 
 export function formatReport({ root, marker, installOwner, resolution, failures, drift }) {
   const lines = [`preflight: ${root}`];
   if (resolution.length === 0) {
-    lines.push(`  ok    ${CHECKED_PACKAGES.join(' and ')} resolve inside this checkout from ${CHECKED_FROM.join('/ and ')}/`);
+    lines.push('  ok    workspace packages resolve inside this checkout from every package.json that declares them');
   }
   for (const failure of failures) lines.push(`  FAIL  ${failure}`);
-  if (resolution.length > 0) lines.push(`        In a worktree, run: node scripts/worktree-setup.mjs ${root}`);
+  if (resolution.length > 0) lines.push(`        Fix: ${guards.setupRecipe(root)}`);
   if (!drift) {
     lines.push('  WARN  no package-lock.json; installed versions were not checked');
   } else if (drift.drifted.length === 0) {

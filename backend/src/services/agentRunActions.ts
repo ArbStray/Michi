@@ -475,6 +475,26 @@ export function createRunGitHandoffResolver(worktrees: Pick<GitWorktreeEnvironme
   };
 }
 
+/**
+ * Pins a finished Run's result and removes its checkout, as retention does a day after the Run ends:
+ * Changes, Apply and the Parent's handoff then read the pinned commit. A partial result is never
+ * pinned and keeps its checkout for review; an empty one is released as settlement releases it.
+ */
+export function createRunCheckoutRelease(worktrees: Pick<GitWorktreeEnvironment, 'releaseCheckout'>,
+  workspaces: AgentRunWorkspaceResolver, gitHandoff: (run: AgentRunDtoV1, releaseEmpty: boolean) => Promise<RunGitHandoff | null>) {
+  return async (run: AgentRunDtoV1): Promise<boolean> => {
+    if (run.workflowRunId || run.executionEnvironment.kind !== 'git_worktree' || !isAgentRunTerminal(run.status)) return false;
+    if ((await gitHandoff(run, true))?.status !== 'ready') return false;
+    return serializePerWorkspace(run.workspaceId, async () => {
+      // Apply or Discard may have settled it since; either already removed its worktree.
+      if (settledGitHandoff(run)) return false;
+      const released = await worktrees.releaseCheckout(worktreeTarget(run, workspaces.resolve(run.ownerUserId, run.workspaceId).cwd));
+      if (released) log.info('chat', 'Released finished Agent Run checkout', { runId: run.id });
+      return released;
+    });
+  };
+}
+
 const applyQueues = new Map<string, Promise<void>>();
 
 /** One Apply or Discard at a time per workspace, since its Runs all apply into its one checkout. */

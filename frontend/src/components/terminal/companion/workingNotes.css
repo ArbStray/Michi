@@ -17,12 +17,6 @@
 /* ── The Settings row: one line and the meter; the whole row opens the editor ── */
 .companion-notes-row { position: relative; }
 .companion-notes-row .notes-meter { margin-top: 6px; }
-.companion-notes-open::after { content: ''; position: absolute; inset: 0; }
-.companion-notes-open:focus-visible { outline: 2px solid transparent; }
-.companion-notes-open:focus-visible::after { outline: var(--focus-ring); outline-offset: -2px; border-radius: var(--ui-radius-sm); }
-@media (hover: hover) {
-  .companion-notes-row:hover .companion-notes-open { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
-}
 
 /* ── Editor ── */
 .notes-editor { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
@@ -80,3 +74,7 @@
 }
 
 .notes-editor[data-layout='window']:has(.notes-editor__empty) { height: auto; max-height: min(calc(86vh - 48px), 812px); }
+.notes-editor[data-view='list'] .notes-meter__seg,
+.notes-editor[data-view='list'] .notes-editor__day-bar i {
+  transition: width var(--t-move) var(--notes-layout-ease);
+}

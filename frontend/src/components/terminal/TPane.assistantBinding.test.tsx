@@ -41,7 +41,6 @@ vi.mock('../../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChatAndObserve: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
@@ -157,7 +156,7 @@ describe('TPane — the assistant runs on its conversation\'s own settings', () 
     const effort = await screen.findByRole('slider', { name: 'Thinking effort' });
     fireEvent.change(effort, { target: { value: '2' } });
     await waitFor(() => expect(updateAssistantSettings).toHaveBeenCalledWith({ reasoning: 'high', nodeId: 'n-sys' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Model settings: / }).textContent).toContain('High'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Model settings: / }).getAttribute('aria-label')).toMatch(/High effort/));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
     const ensure = vi.mocked(api.ensureSession);

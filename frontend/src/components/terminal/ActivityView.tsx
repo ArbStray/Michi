@@ -1,15 +1,15 @@
+import { useSidebarRowMotion } from './sidebar/sidebarRowMotion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Transition } from 'motion/react';
 import { useChatPanes, useChatProjects, useChatActions, useChatNodesSnapshot, useStructuralSnapshot } from '../../state/chatStore';
-import { EASE } from '../../motion/tokens';
-import { usePrefs } from '../../state/prefs';
+import { useResortMotion } from '../../motion/resort';
 import type { Project, Tree, ProjectEdge, ChatNodeState } from '../../state/chatTypes';
 import { buildTree, findTreeIdForNode } from '../../state/tree';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import ThreadRow from './ThreadRow';
 import BranchRow from './BranchRow';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { rowGeom, spinePadding, branchBlockGap, activityIndent } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, spinePadding, branchBlockGap, activityIndent } from './sidebarRowStyle';
 import { flattenBranchIds, useSidebarTreeController, type ThreadRowClick } from './sidebar/useSidebarTreeController';
 import {
   nodeOpenState,
@@ -25,12 +25,26 @@ import { useRunningWorkNodeIds } from '../../state/runningWork';
 import {
   ACTIVITY_PAGE_SIZE,
   ACTIVITY_PREVIEW_LIMIT,
+  SCHEDULED_PAGE_SIZE,
+  SCHEDULED_PREVIEW_LIMIT,
+  capRows,
   limitShowing,
   truncateActivityBuckets,
 } from './activityTruncation';
 import { withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
 import { isListedThread } from '../../state/conversationVisibility';
+import { jobRowJob, newestJobRuns, recentKindOf } from '../../state/conversationOrigin';
+import { remoteConnectionIdsOf } from '../../config/backendConnections';
+import { useScheduledJobsSnapshot } from './scheduled/useScheduledJobs';
+import {
+  ScheduledJobRow,
+  ScheduledJobsFeed,
+  ScheduledSectionHeader,
+  useScheduledHeaderSignals,
+  useScheduledRowsExempt,
+  type ScheduledJobEntry,
+} from './ActivityScheduledSection';
 import { SidebarScroller } from './SidebarScroller';
 
 // ── Time bucket helpers ────────────────────────────────────────────────────
@@ -41,7 +55,6 @@ function getTimeBucket(lastActiveAt: number, isRunning: boolean, isUnread: boole
   if (isRunning) return 'now';
   if (isUnread) return 'unread';
   const now = Date.now();
-  const d = new Date(lastActiveAt);
   const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   if (lastActiveAt >= today.getTime()) return 'today';
@@ -54,6 +67,8 @@ function getTimeBucket(lastActiveAt: number, isRunning: boolean, isUnread: boole
 // Finished but unseen work sits above what is still running; everything the
 // user has read follows by recency.
 const BUCKET_ORDER: TimeBucket[] = ['unread', 'now', 'today', 'yesterday', 'earlier'];
+/** The list top to bottom: the Scheduled section sits after Unread, before Now and Today. */
+const LIST_ORDER: ReadonlyArray<TimeBucket | 'scheduled'> = ['unread', 'scheduled', 'now', 'today', 'yesterday', 'earlier'];
 const BUCKET_LABELS: Record<TimeBucket, string> = {
   unread: 'Unread',
   now: 'Now',
@@ -65,17 +80,6 @@ const BUCKET_LABELS: Record<TimeBucket, string> = {
 // or a workflow it launched still runs) on the agent; neither counts toward
 // the preview cap or is ever hidden behind "Show more".
 const CAP_EXEMPT_BUCKETS: ReadonlySet<TimeBucket> = new Set<TimeBucket>(['unread', 'now']);
-
-// ── Re-sort motion ─────────────────────────────────────────────────────────
-// When the list re-sorts (a thread starts or stops streaming, or a send moves
-// it to the top), rows and bucket labels glide to their new places. Position
-// only: a row that also changed height snaps to it.
-const RESORT_MOVE: Transition = { layout: { duration: 0.22, ease: EASE.drawer } };
-// Under the pointer the list re-sorts at once, so nothing slides under the cursor.
-const RESORT_INSTANT: Transition = { layout: { duration: 0 } };
-/** Stands in for the order while the pointer is over the list: an unchanged
- *  layoutDependency means motion does not even measure. */
-const RESORT_FROZEN = 'pointer-over';
 
 // ── Data derivation ────────────────────────────────────────────────────────
 
@@ -119,6 +123,28 @@ function hasRunningNode(
   return false;
 }
 
+/** A job's newest run, for the Scheduled section (its job's name and state come from the job lists). */
+export interface ActivityJobRun {
+  /** The job's renderer id (originJobKey). */
+  jobId: string;
+  tree: Tree;
+  project: Project;
+  /** The person claimed the run: the time buckets list it too. */
+  claimed: boolean;
+}
+
+export interface ActivityData {
+  /** The time buckets' threads: the person's own (recentKindOf 'yours'), in list order. */
+  trees: ActivityTree[];
+  /** The Scheduled section: each job's newest run, the most recently active first. */
+  jobs: ActivityJobRun[];
+}
+
+/**
+ * Recent's lists (conversationOrigin.ts): the person's threads, claimed ones
+ * included, in time buckets; each scheduled job's newest run, claimed or not,
+ * for the Scheduled section; Michi's own unclaimed work in neither.
+ */
 export function deriveActivityData(
   projects: readonly Project[],
   nodes: Record<string, ChatNodeState>,
@@ -128,7 +154,7 @@ export function deriveActivityData(
   shownUnread: ReadonlySet<string> = NO_TREES,
   /** The node status index's unread candidates: a thread reaching none of them is read without a walk (null: walk each). */
   unreadCandidates: ReadonlySet<string> | null = null,
-): ActivityTree[] {
+): ActivityData {
   const items: ActivityTree[] = [];
   const focusedProjectId = focusedNodeId !== null ? nodes[focusedNodeId]?.projectId : undefined;
   for (const project of projects) {
@@ -141,7 +167,7 @@ export function deriveActivityData(
       ? findTreeIdForNode(focusedNodeId, project)
       : null;
     for (const tree of project.trees) {
-      if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
+      if (!isListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
       const running = hasRunningNode(tree, childrenOf, nodes, workRunning);
       const held = tree.id === heldTreeId && shownUnread.has(tree.id);
       const unread = !running && (held || treeHasUnreadAmong(tree, project.edges, nodes, focusedNodeId, unreadCandidates, childrenOf));
@@ -155,7 +181,10 @@ export function deriveActivityData(
     if (ai !== bi) return ai - bi;
     return b.tree.lastActiveAt - a.tree.lastActiveAt;
   });
-  return items;
+  const jobs = [...newestJobRuns(projects, nodes).values()]
+    .sort((a, b) => b.tree.lastActiveAt - a.tree.lastActiveAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0))
+    .map((run): ActivityJobRun => ({ ...run, claimed: recentKindOf(nodes[run.tree.rootNodeId]) === 'yours' }));
+  return { trees: items, jobs };
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -185,7 +214,6 @@ export default function ActivityView({
     moveTreeToWorkspace,
     renameNode,
   } = useChatActions();
-  const { prefs } = usePrefs();
   const nodes = useChatNodesSnapshot();
   // deriveActivityData reads structural fields only (status, deletion,
   // visibility, completion facts, backgroundTurnAssistantId, projectId), so a
@@ -194,7 +222,7 @@ export default function ActivityView({
   const structuralNodes = useStructuralSnapshot(nodes);
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
 
   // Trees under Unread at the last commit: opening one marks it read in the
   // same update that focuses it, so only the list's previous state knows it
@@ -202,10 +230,30 @@ export default function ActivityView({
   const shownUnreadRef = useRef<ReadonlySet<string>>(NO_TREES);
   // Threads that can reach no unread candidate skip their unread walk.
   const unreadCandidates = useUnreadCandidates();
-  const activityItems = useMemo(
+  const activityData = useMemo(
     () => deriveActivityData(projects, structuralNodes, workRunning, focusedNodeId, shownUnreadRef.current, unreadCandidates?.candidates ?? null),
     [projects, structuralNodes, workRunning, focusedNodeId, unreadCandidates],
   );
+  const activityItems = activityData.trees;
+  const jobRuns = activityData.jobs;
+
+  // ── Scheduled: one row per job that shows its runs here ──
+  // The job lists are read (and polled) only while a job has a run listed.
+  const jobMachines = useMemo(() => remoteConnectionIdsOf(jobRuns.map((run) => run.project)), [jobRuns]);
+  const { machines } = useScheduledJobsSnapshot();
+  const jobEntries = useMemo(() => jobRuns.flatMap((run): ScheduledJobEntry[] => {
+    const job = jobRowJob(run.jobId, machines);
+    return job.kind === 'none' ? [] : [{ ...run, job }];
+  }), [jobRuns, machines]);
+  // Folded on every mount; only the header's own click or key opens it.
+  const [scheduledOpen, setScheduledOpen] = useState(false);
+  // Its job rows open at SCHEDULED_PREVIEW_LIMIT, with "Show N more" for the
+  // rest; each open or fold starts over, as a workspace's threads do.
+  const [scheduledLimit, setScheduledLimit] = useState(SCHEDULED_PREVIEW_LIMIT);
+  const toggleScheduled = useCallback(() => {
+    setScheduledOpen((open) => !open);
+    setScheduledLimit(SCHEDULED_PREVIEW_LIMIT);
+  }, []);
   useEffect(() => {
     shownUnreadRef.current = new Set(
       activityItems.filter((item) => item.bucket === 'unread').map((item) => item.tree.id),
@@ -227,23 +275,21 @@ export default function ActivityView({
   // thread past the default cap needs that thread rendered.
   const [visibleLimit, setVisibleLimit] = useState(() => rememberedVisibleLimit);
   useEffect(() => { rememberedVisibleLimit = visibleLimit; }, [visibleLimit]);
-  // A conversation opened from elsewhere (Today, search, a link) in a thread
-  // past the cap grows the cap to it, in the render that focuses it: the
-  // reveal (useSidebarTreeController) scrolls only to a row that is rendered.
-  const [cappedFor, setCappedFor] = useState<string | null>(null);
-  if (focusedPane !== cappedFor) {
-    setCappedFor(focusedPane);
-    const projectId = focusedPane ? nodes[focusedPane]?.projectId : undefined;
+  // A conversation opened from elsewhere must be rendered before the reveal
+  // scroll. Its extra history lasts only while focused; scrolling alone grows
+  // the remembered preview, so visiting an old chat cannot leave thousands of rows mounted.
+  const focusedLimit = useMemo(() => {
+    const projectId = focusedPane ? structuralNodes[focusedPane]?.projectId : undefined;
     const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
     const treeId = focusedPane && project ? findTreeIdForNode(focusedPane, project) : null;
-    const needed = treeId
+    return treeId
       ? limitShowing(bucketGroups, BUCKET_ORDER, CAP_EXEMPT_BUCKETS, (item) => item.tree.id === treeId)
       : 0;
-    if (needed > visibleLimit) setVisibleLimit(needed);
-  }
+  }, [focusedPane, structuralNodes, projects, bucketGroups]);
+  const renderedLimit = Math.max(visibleLimit, focusedLimit);
   const { visible: visibleBuckets, hidden: hiddenCount } = useMemo(
-    () => truncateActivityBuckets(bucketGroups, BUCKET_ORDER, visibleLimit, CAP_EXEMPT_BUCKETS),
-    [bucketGroups, visibleLimit],
+    () => truncateActivityBuckets(bucketGroups, BUCKET_ORDER, renderedLimit, CAP_EXEMPT_BUCKETS),
+    [bucketGroups, renderedLimit],
   );
   // ⇧+click range selection walks the thread rows on screen, across workspaces.
   const shownTreeIds = useMemo(
@@ -251,19 +297,6 @@ export default function ActivityView({
     [visibleBuckets],
   );
 
-  // The visible order, the only thing whose change lets rows glide: streaming
-  // chunks re-render this list every frame without re-sorting it, and motion
-  // measures rows only when their layoutDependency changes.
-  const visibleOrder = useMemo(
-    () => BUCKET_ORDER.map((bucket) => `${bucket}:${(visibleBuckets.get(bucket) ?? []).map((item) => item.tree.id).join(',')}`).join('|'),
-    [visibleBuckets],
-  );
-  // A ref, not state: hovering must not re-render (and re-measure) every row.
-  // It is read on the render that re-sorts, which is all that needs it.
-  const pointerOverRef = useRef(false);
-  const pointerOver = pointerOverRef.current;
-  const resortDependency = pointerOver ? RESORT_FROZEN : visibleOrder;
-  const resortTransition = pointerOver ? RESORT_INSTANT : RESORT_MOVE;
 
   const isAlive = useCallback(
     (id: string) => !nodes[id]?.deletedAt,
@@ -327,6 +360,97 @@ export default function ActivityView({
   // ── Other live workspaces for the "Move to workspace" menu ──
   const moveTargetsOf = useCallback((projectId: string) => moveTargetsFor(projects, projectId), [projects]);
 
+  const scheduledSignals = useScheduledHeaderSignals(jobEntries, scheduledOpen, focusedNodeId, getSubtreeOpenState);
+  const scheduledExempt = useScheduledRowsExempt(jobEntries, scheduledOpen, focusedNodeId, getSubtreeOpenState);
+  const isActiveJob = useCallback(
+    (entry: ScheduledJobEntry) => chatViewActive && entry.project.id === activeProjectId && entry.tree.id === entry.project.activeTreeId,
+    [chatViewActive, activeProjectId],
+  );
+  const { shown: shownJobs, hidden: hiddenJobs } = useMemo(
+    () => (scheduledOpen
+      ? capRows(jobEntries, scheduledLimit, (entry) => scheduledExempt.has(entry.jobId), isActiveJob)
+      : { shown: [], hidden: 0 }),
+    [scheduledOpen, jobEntries, scheduledLimit, scheduledExempt, isActiveJob],
+  );
+
+  // The visible order, the only thing whose change lets rows glide: streaming
+  // chunks re-render this list every frame without re-sorting it, and motion
+  // measures rows only when their layoutDependency changes.
+  const visibleOrder = useMemo(
+    () => LIST_ORDER.map((part) => part === 'scheduled'
+      ? `scheduled:${jobEntries.length === 0 ? '' : scheduledOpen ? `${shownJobs.map((entry) => entry.jobId).join(',')}+${hiddenJobs}` : 'folded'}`
+      : `${part}:${(visibleBuckets.get(part) ?? []).map((item) => item.tree.id).join(',')}`).join('|'),
+    [visibleBuckets, jobEntries, scheduledOpen, shownJobs, hiddenJobs],
+  );
+  // When the list re-sorts (a thread starts or stops streaming, or a send moves
+  // it to the top), rows and bucket labels glide to their new places; under
+  // the pointer they land at once (motion/resort.ts).
+  const rowMotion = useSidebarRowMotion();
+  const { dependency: resortDependency, transition: resortTransition, listProps: resortListProps } = useResortMotion(visibleOrder, rowMotion.relocating());
+
+  const scheduledParts = (): React.ReactElement[] => {
+    if (jobEntries.length === 0) return [];
+    return [
+      <motion.div
+        key="scheduled:header"
+        layout="position"
+        layoutDependency={resortDependency}
+        transition={resortTransition}
+        style={{ marginTop: geom.isCard ? 13 : 8 }}
+      >
+        <ScheduledSectionHeader open={scheduledOpen} onToggle={toggleScheduled} geom={geom} signals={scheduledSignals} />
+      </motion.div>,
+      // Packed, one row against the next, as a workspace's threads are in By workspace.
+      ...shownJobs.map((entry) => {
+        const isActive = isActiveJob(entry);
+        return (
+          <motion.div
+            key={`job:${entry.jobId}`}
+            layout="position"
+            layoutDependency={resortDependency}
+            transition={resortTransition}
+          >
+            <ScheduledJobRow
+              entry={entry}
+              geom={geom}
+              focusedNodeId={focusedNodeId}
+              // A claimed run's own row in the time buckets is the one marked.
+              isActive={isActive && !entry.claimed}
+              openState={getSubtreeOpenState(entry.tree.rootNodeId, entry.project.edges)}
+              onOpen={() => openThreadRoot(entry.tree, entry.project)}
+              onZoom={() => zoomRow(entry.tree.rootNodeId)}
+            />
+          </motion.div>
+        );
+      }),
+      ...(hiddenJobs === 0 ? [] : [
+        <motion.div
+          key="scheduled:more"
+          layout="position"
+          layoutDependency={resortDependency}
+          transition={resortTransition}
+        >
+          <button
+            type="button"
+            className="sb-flush show-more-toggle"
+            data-scheduled-more=""
+            aria-expanded={scheduledLimit > SCHEDULED_PREVIEW_LIMIT}
+            onClick={() => setScheduledLimit((limit) => limit + SCHEDULED_PAGE_SIZE)}
+            // On the spine the job rows' clocks and the thread titles share.
+            style={{
+              padding: geom.isCard
+                ? `0 ${spinePadding(geom, geom.rightGap)} 0 ${spinePadding(geom, geom.titleX + activityIndent(geom))}`
+                : '0 8px 0 25px',
+            }}
+          >
+            {/* The number the click brings in, not the number still hidden. */}
+            Show {Math.min(SCHEDULED_PAGE_SIZE, hiddenJobs)} more
+          </button>
+        </motion.div>,
+      ]),
+    ];
+  };
+
   return (
     <SidebarScroller
       scrollKey={phoneDrawer ? 'phone-activity' : 'activity'}
@@ -337,12 +461,14 @@ export default function ActivityView({
         paddingRight: 'var(--sb-inset, 0px)',
         fontSize: 'var(--sb-fs, var(--fs-xl))',
       }}
-      onPointerEnter={() => { pointerOverRef.current = true; }}
-      onPointerLeave={() => { pointerOverRef.current = false; }}
+      {...resortListProps}
     >
+      {jobRuns.length > 0 && <ScheduledJobsFeed remoteConnectionIds={jobMachines} />}
       {/* One flat list, labels and rows as siblings, so a row that changes
-          bucket moves instead of remounting under another section. */}
-      {BUCKET_ORDER.flatMap((bucket) => {
+          bucket moves instead of remounting under another section; the
+          Scheduled header and its job rows are siblings in it too. */}
+      {LIST_ORDER.flatMap((bucket) => {
+        if (bucket === 'scheduled') return scheduledParts();
         const items = visibleBuckets.get(bucket);
         if (!items || items.length === 0) return [];
         return [
@@ -358,7 +484,7 @@ export default function ActivityView({
               gap: 6,
               // Sentence case in every mode, like the By project section labels.
               fontSize: geom.isCard ? 'var(--sb-ts-fs, var(--fs-md))' : 'var(--fs-sm)',
-              fontWeight: 600,
+              fontWeight: 400,
               color: 'var(--term-muted)',
               // Card modes drop the label onto the same text spine as the
               // thread titles below it, at one shared size.
@@ -413,7 +539,7 @@ export default function ActivityView({
       {hiddenCount > 0 && (
         <ActivityLoadMoreSentinel onLoadMore={() => setVisibleLimit((v) => v + ACTIVITY_PAGE_SIZE)} />
       )}
-      {activityItems.length === 0 && (
+      {activityItems.length === 0 && jobEntries.length === 0 && (
         <div
           style={{
             padding: '40px 16px',
@@ -501,7 +627,7 @@ function ActivityTreeEntry({
   onRenameEnd,
   phoneDrawer,
 }: {
-  /** The list's re-sort motion (see RESORT_MOVE): rows glide only when this changes. */
+  /** The list's re-sort motion (motion/resort.ts RESORT_MOVE): rows glide only when this changes. */
   resortDependency: string;
   resortTransition: Transition;
   item: ActivityTree;
@@ -538,8 +664,7 @@ function ActivityTreeEntry({
   /** In the phone drawer: the thread's branches are drawn at one level (ST-36). */
   phoneDrawer: boolean;
 }) {
-  const { prefs } = usePrefs();
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   const { tree, project } = item;
   const rawRoot = buildTree(tree.rootNodeId, project.edges, isAlive, cachedBranchChildrenOf(project.edges));
   const root = phoneDrawer

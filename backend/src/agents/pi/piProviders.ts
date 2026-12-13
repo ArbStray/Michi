@@ -722,6 +722,7 @@ function dynamicOpenRouterModel(modelId: string, info?: OpenRouterModelInfo): Re
         name: info?.model_name || modelId,
         reasoning: info?.reasoning ?? OPENROUTER_MODEL_DEFAULTS.reasoning,
         input: info?.input ?? OPENROUTER_MODEL_DEFAULTS.input,
+        pricingKnown: info?.pricingKnown ?? false,
         cost: info?.cost ?? OPENROUTER_MODEL_DEFAULTS.cost,
         contextWindow:
             info?.context_window_tokens ?? OPENROUTER_MODEL_DEFAULTS.contextWindow,
@@ -831,6 +832,7 @@ function synthesizeProviderModel(
 
     return {
         ...base,
+        pricingKnown: isKnownAlias && !!template?.cost,
         id: modelId,
         name: live?.name || (isKnownAlias ? `${info.name} (latest)` : modelId),
         ...(live?.contextWindow ? { contextWindow: live.contextWindow } : {}),

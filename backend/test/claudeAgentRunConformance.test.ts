@@ -51,7 +51,7 @@ function createClaudeHarness() {
   let nextSlot = 0;
   const manager = new ClaudeSessionManager({
     options: claudeTestOptions(),
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpRegistry: {
       create: (_id: string, _cwd: string, _user: string, callbacks: unknown) => {
         const slot = { slotId: `slot-${++nextSlot}`, ...(callbacks as object) };

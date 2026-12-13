@@ -4,6 +4,8 @@ import { checkRemoteVersion, fetchRemoteUpdate, updateRemoteBackend } from '../s
 import { requestRemoteAuthentication } from '../state/remoteAuthentication';
 import { RemoteDiagnostics } from './RemoteDiagnostics';
 import { Button } from './ui/controls';
+import { LabelSwap } from './terminal/agentBlockMotion';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import './RemoteConnection.css';
 
 /** While the gateway reports a running update this view did not start, read it again this often. */
@@ -35,6 +37,9 @@ export function RemoteUpdateNotice({ connectionId, name, onUpdated, unreachable 
   // True while this view follows a gateway-owned update instead of its own stream.
   const [following, setFollowing] = useState(false);
   const [sendingDiagnostic, setSendingDiagnostic] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const previousConnection = useRef(connectionId);
+  const reduced = useReducedMotion();
   const [check, setCheck] = useState(0);
   const [retry, setRetry] = useState(0);
   const stream = useRef<AbortController | null>(null);
@@ -52,7 +57,12 @@ export function RemoteUpdateNotice({ connectionId, name, onUpdated, unreachable 
   useEffect(() => {
     const controller = new AbortController();
     started.current = false; settled.current = false;
-    setStatus(null); setCheckError(''); setView(null); setFollowing(false);
+    setChecking(true);
+    if (previousConnection.current !== connectionId) {
+      previousConnection.current = connectionId;
+      setCheckError('');
+    }
+    setStatus(null); setView(null); setFollowing(false);
     // Closing Settings or switching panes detaches progress, not the update.
     // Show the gateway's attempt rather than offering a duplicate.
     void fetchRemoteUpdate(connectionId, controller.signal).then(job => {
@@ -60,10 +70,10 @@ export function RemoteUpdateNotice({ connectionId, name, onUpdated, unreachable 
       setView(fromJob(job)); setFollowing(job.phase === 'running');
     }).catch(() => { /* Without update state, the version check still decides. */ });
     void checkRemoteVersion(connectionId, controller.signal).then(value => {
-      if (!controller.signal.aborted && !settled.current) setStatus(value);
+      if (!controller.signal.aborted && !settled.current) { setStatus(value); setCheckError(''); }
     }).catch(failure => {
       if (!controller.signal.aborted && !settled.current) setCheckError(errorMessage(failure));
-    });
+    }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
     return () => { controller.abort(); stream.current?.abort(); };
   }, [connectionId, check]);
 
@@ -127,21 +137,18 @@ export function RemoteUpdateNotice({ connectionId, name, onUpdated, unreachable 
   const progress = running ? view.message : succeeded ? UP_TO_DATE : '';
   const showCheckError = !!checkError && !status && !running && !unreachable;
   if (!older && !running && !progress && !failed && !showCheckError) return null;
-  return <div className="remote-update" aria-label={`Michi update for ${name}`} aria-busy={running}>
-    {older ? <>
-      <p className="remote-update__heading">Remote Michi is older than this app</p>
-      <p className="remote-update__versions">Remote {status.remote?.revision?.slice(0, 7)} · This app {status.local.revision?.slice(0, 7)}</p>
-    </> : (running || failed) && <p className="remote-update__heading">{running ? 'Updating remote Michi' : 'Remote Michi update failed'}</p>}
+  const heading = older ? 'Remote Michi is older than this app' : showCheckError ? checkError : running ? 'Updating remote Michi' : failed ? 'Remote Michi update failed' : null;
+  const headingNode = showCheckError ? <p role="alert" className="remote-connection-notice" data-tone="error">{heading}</p> : <p className="remote-update__heading">{heading}</p>;
+  return <div className="remote-update" aria-label={`Michi update for ${name}`} aria-busy={running || checking}>
+    {heading && (reduced ? headingNode : <LabelSwap as="div" k={showCheckError ? 'error' : older ? 'older' : 'update'}>{headingNode}</LabelSwap>)}
+    {older && <p className="remote-update__versions">Remote {status.remote?.revision?.slice(0, 7)} · This app {status.local.revision?.slice(0, 7)}</p>}
     {running || (older && status.canUpdate) ? <>
       <p>Update to this app’s version. Michi builds first, then restarts the remote service. Running chats will be interrupted.</p>
-      <Button size="sm" disabled={running || sendingDiagnostic} onClick={() => { void update(); }}>{running ? 'Updating…' : 'Update remote Michi'}</Button>
+      <Button busy={running} busyLabel="Updating…" size="sm" disabled={sendingDiagnostic} onClick={() => { void update(); }}>Update remote Michi</Button>
     </> : older && <p>{status.message}</p>}
     {progress && <p role="status" aria-live="polite">{progress}</p>}
     {failed && <p role="alert" className="remote-connection-notice" data-tone="error">{failed.message}</p>}
-    {showCheckError && <>
-      <p role="alert" className="remote-connection-notice" data-tone="error">{checkError}</p>
-      <Button size="sm" variant="ghost" onClick={() => setCheck(value => value + 1)}>Check version again</Button>
-    </>}
+    {showCheckError && <Button size="sm" variant="ghost" busy={checking} busyLabel="Checking…" onClick={() => setCheck(value => value + 1)}>Check version again</Button>}
     {failed?.diagnostic && <RemoteDiagnostics key={failed.diagnostic.id} report={failed.diagnostic} onBusyChange={setSendingDiagnostic} />}
   </div>;
 }

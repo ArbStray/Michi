@@ -153,20 +153,6 @@ export function createMemoryMock(options: MemoryMockOptions = {}): MemoryMockCon
         await json(route, profileView(), 202);
         return true;
       }
-      if (method === 'POST' && path === '/memory-profile/remove-line') {
-        const { index, version } = request.postDataJSON() as { index: number; version?: number };
-        if (version !== undefined && version !== state.profile.version) {
-          await json(route, { error: 'The profile changed since it was read', code: 'version_conflict' }, 409);
-          return true;
-        }
-        const line = state.profile.lines.filter((candidate) => candidate.refs.every((id) => find(id)))[index];
-        if (!line) { await json(route, { error: 'Profile line not found', code: 'not_found' }, 404); return true; }
-        state.records = state.records.filter((record) => !line.refs.includes(record.id));
-        state.profile.lines = state.profile.lines.filter((candidate) => candidate !== line);
-        state.profile.rebuildRequested = true;
-        await json(route, profileView());
-        return true;
-      }
       await json(route, profileView());
       return true;
     }

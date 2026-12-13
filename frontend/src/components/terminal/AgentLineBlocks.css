@@ -7,7 +7,8 @@
    what is scanned, faint = decoration; --term-danger only for glyphs and
    --term-danger-text for error words. Only transform and opacity animate. */
 
-.agent-line-run {
+.agent-line-run,
+.t-plan {
   --agent-line-hang: 24px;
   --agent-line-hover: color-mix(in srgb, var(--term-fg) 6%, transparent);
   position: relative;
@@ -25,8 +26,12 @@
    already separates it. */
 .terminal-message-assistant > :is(.agent-line-group, .agent-line-run--thought, .agent-line-workfold):first-child { margin-top: 0; }
 /* The count line under a message (MessageSubagents): a run's grid and type at
-   the message's own distance. */
-.agent-line-run--roster { margin: 10px 0 6px; }
+   the message's own distance. It sits in the answer's footer, so it never
+   hangs: its diamond shares a centre with the meta line's copy glyph and the
+   Explore further arrows, its text starts with theirs, and Details ends where
+   their right-hand glyphs do (e2e/specs/answer-footer-alignment). */
+.agent-line-run--roster { margin: 10px 0 6px; --agent-line-hang: 0px; }
+.agent-line-run--roster .agent-line { padding: 5px 12px 5px 6px; column-gap: 6px; }
 
 .agent-line {
   display: grid;
@@ -58,14 +63,14 @@ button.agent-line { cursor: pointer; }
   .agent-line--step { min-height: 32px; }
 }
 @container (max-width: 560px) {
-  .agent-line, .agent-line-steps__thought, .agent-line-stepbox, .agent-line-workfold__work { --agent-line-hang: 0px; }
+  .agent-line, .agent-line-steps__thought, .agent-line-stepbox, .agent-line-workfold__work, .t-plan__body { --agent-line-hang: 0px; }
   .agent-line__more { display: none; }
 }
 /* The hang needs the comfortable pane's 32px gutter (24px hang + 8px air). In
    tighter gutters (compact 24, dense 22, the meta chat window's 16) the icon
    moves inline, as in a narrow column, instead of sitting on the pane edge. */
-.terminal-pane__transcript:not([data-density='comfortable']) .agent-line-run,
-.meta-chat-conversation .agent-line-run { --agent-line-hang: 0px; }
+.terminal-pane__transcript:not([data-density='comfortable']) :is(.agent-line-run, .t-plan),
+.meta-chat-conversation :is(.agent-line-run, .t-plan) { --agent-line-hang: 0px; }
 .agent-line[data-live] { color: var(--term-mid); }
 .agent-line[aria-expanded='true'] { color: var(--term-fg); }
 @media (hover: hover) {
@@ -114,7 +119,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   max-width: 100%;
   font-weight: 500;
   color: var(--term-mid);
-  transition: color var(--t-move) ease-out;
+  transition: color var(--t-quick) var(--t-ease);
 }
 /* A settled run's sentence: one muted line across the whole text column. */
 .agent-line__lead.is-sentence { flex: 1 1 0; font-weight: 400; color: var(--term-muted); }
@@ -127,7 +132,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   button.agent-line:hover .agent-line__lead.is-sentence { color: var(--term-mid); }
   button.agent-line[aria-expanded='true']:hover .agent-line__lead.is-sentence { color: var(--term-fg); }
 }
-.agent-line__rest { flex: 1 1 0; min-width: 6em; color: var(--term-muted); transition: color var(--t-soft) ease-out; }
+.agent-line__rest { flex: 1 1 0; min-width: 6em; color: var(--term-muted); transition: color var(--t-quick) var(--t-ease); }
 .agent-line__rest.is-empty { min-width: 0; flex: 0 0 0; }
 .agent-line__rest.is-thought { font-family: var(--message-latin-font), var(--message-cjk-font); }
 .agent-line__rest:is(.is-cmd, .is-error) { font: 400 var(--fs-md)/18px var(--font-mono); }
@@ -179,8 +184,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   pointer-events: none;
 }
 
-/* Spinner: rotates on a <g> for as long as the run is live. */
-.agent-line-spin__g { transform-box: fill-box; transform-origin: center; animation: agentLineSpin var(--t-loop-fast) linear infinite; }
+/* Rotate the outer SVG: transforming its inner geometry relayouts the document every frame. */
+.agent-line-spin { transform-origin: center; animation: agentLineSpin var(--t-loop-fast) linear infinite; }
 @keyframes agentLineSpin { to { transform: rotate(360deg); } }
 
 /* ── Body: step rows, thought prose, payload wells ── */
@@ -242,7 +247,12 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
    payload, so there an open payload still raises the cap. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .agent-line-steps-scroll { max-height: calc(6 * var(--agent-line-step-pitch) + 4px); }
-  .agent-line-steps-scroll:has(.agent-line-body:not([hidden])) { max-height: calc(6 * var(--agent-line-step-pitch) + 304px); }
+  .agent-line-steps-scroll:has(.agent-line--step[aria-expanded='true']) { max-height: calc(6 * var(--agent-line-step-pitch) + 304px); }
+  /* Return to six rows during the last payload's slide. Its leaving body
+     stays mounted until the slide ends. */
+  .agent-line-steps-scroll:has(.agent-line-body[data-leaving]) {
+    transition: max-height var(--t-enter) cubic-bezier(0.32, 0.72, 0, 1);
+  }
 }
 .agent-line-steps-scroll:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .agent-line-steps-scroll[data-more='up'] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18px); mask-image: linear-gradient(to bottom, transparent, #000 18px); }
@@ -349,6 +359,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   scrollbar-width: thin;
   scrollbar-color: var(--term-line) transparent;
 }
+.agent-line-payload__marker[data-cleared] { color: var(--term-accent-text); }
 .agent-line-payload__out:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .agent-line-payload__raw { border-top: 1px solid var(--term-line); }
 .agent-line-payload__wait { padding: 8px 10px; color: var(--term-muted); font-family: var(--ui-font); }
@@ -393,6 +404,11 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line--sub { display: flex; }
 .agent-line--sub > .agent-line__ico { align-self: center; }
 .agent-line-run + .agent-line-sub { margin-top: 2px; }
+/* Agents side by side, one line (AgentStack): opened, or showing its failures,
+   their lines hang from a line under its icon, as a run's steps do. */
+.agent-line-stack__lines { padding-bottom: 2px; }
+.agent-line-stack__lines .agent-line-sub + .agent-line-sub { margin-top: 0; }
+.agent-line-stack__more .agent-line__lead { color: var(--term-muted); }
 
 /* Verbatim mono text: Geist Mono's contextual alternates draw "rev-list --count"
    as "rev-list--count" and "dev...origin" as "dev.origin". Declared last and
@@ -406,7 +422,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-line-spin__g { animation: none; }
+  .agent-line-spin { animation: none; }
   .agent-line__chev-g,
   .agent-line,
   .agent-line__lead { transition: none; }

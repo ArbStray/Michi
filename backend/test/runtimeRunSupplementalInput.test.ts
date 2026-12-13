@@ -423,7 +423,7 @@ test('real Codex Session applies immediate Run input after native interruption a
   };
   const session = new CodexSession({ nodeId: 'attempt-1', threadId: 'native-thread', cwd: '/tmp', workspaceId: null,
     owner: runOwner('run-1', 'attempt-1'), client: client as any,
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpRegistry: { dispose: async () => {} } as any, host: michiTestHost(), hostText: michiCodexHostText(), enableFollowUps: false,
   });
   session.wireNotifications();
@@ -479,7 +479,7 @@ test('real Pi Session applies immediate Run input after Agent abort as a new tur
   const session = new PiSession('attempt-1', { cwd: '/tmp', preamble: '', workspaceId: null, ownerUserId: null,
     enableFollowUps: false, owner: runOwner('run-1', 'attempt-1'),
     requestedProvider: 'deepseek', requestedModel: 'model',
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
   });
   const runtime: AgentRuntime = { descriptor: UNKNOWN_RUNTIME_DESCRIPTOR, id: 'pi', label: 'fixture', capabilities: { modes: false, models: true, permissions: true,
     providerModels: false, reasoning: true, supportedReasoningLevels: ['medium'], apiKeys: false, warmSessions: false,

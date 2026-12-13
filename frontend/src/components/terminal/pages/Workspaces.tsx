@@ -1,5 +1,9 @@
+import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
+import { GlyphSlot, GlyphSwap } from '../agentBlockMotion';
+import { RAPID_INPUT_MS } from '../sidebar/sidebarRowMotion';
 import React from 'react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion, type Transition } from 'motion/react';
+import { useResortMotion } from '../../../motion/resort';
 import { useChatStore, useChatNodesSnapshot } from '../../../state/chatStore';
 import { useStreamingNodeIds } from '../../../state/nodeActivity';
 import { setManageWorkspaceId } from '../../../state/manageRoute';
@@ -52,7 +56,7 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
     for (const id of liveIds) {
       const n = snapshot[id];
       if (!n) continue;
-      if (n.parentNodeId && treeContains(p, snapshot, t.rootNodeId, id)) branches++;
+      if (n.parentNodeId && treeContains(snapshot, t.rootNodeId, id)) branches++;
     }
     return {
       title,
@@ -125,7 +129,7 @@ export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, s
   };
 }
 
-function treeContains(p: Project, snapshot: Record<string, ChatNodeState>, rootId: string, nodeId: string): boolean {
+function treeContains(snapshot: Record<string, ChatNodeState>, rootId: string, nodeId: string): boolean {
   let cur: string | undefined = nodeId;
   let guard = 0;
   while (cur && guard++ < 256) {
@@ -266,6 +270,18 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
   const connections = useBackendConnections();
   const searchRef = React.useRef<HTMLInputElement>(null);
   const phone = usePhoneLayout();
+  const liveMeasure = React.useRef<HTMLSpanElement>(null);
+  const [liveWidth, setWidth] = React.useState<number | null>(null);
+  React.useLayoutEffect(() => {
+    const node = liveMeasure.current;
+    if (!node) return;
+    const update = () => setWidth(node.getBoundingClientRect().width);
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [phone]);
 
   const allCards = React.useMemo(() => {
     return projects
@@ -291,7 +307,22 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
     return [...matching].sort((a, b) => sign * compareBy(sort.key, a, b));
   }, [allCards, query, sort, connections]);
 
-  const toggleSort = (key: SortKey) => {
+  // A thread's send or reply moves its workspace up the Last column (its
+  // card's lastTs changes): rows glide to their new places, and land at once
+  // under the pointer. A sort or search the user changed re-renders in one
+  // frame (TR-28): the order from that change is frozen for its render.
+  const userOrder = `${sort.key}:${sort.dir}:${query}`;
+  const lastUserOrder = React.useRef(userOrder);
+  const userChanged = lastUserOrder.current !== userOrder;
+  React.useEffect(() => { lastUserOrder.current = userOrder; });
+  const resort = useResortMotion(cards.map((card) => card.id).join(','), userChanged);
+
+  const lastSort = React.useRef(-Infinity);
+  const sortGeneration = React.useRef(0);
+  const toggleSort = (key: SortKey, pointer: boolean) => {
+    const now = performance.now();
+    if (!pointer || prefersReducedMotion() || now - lastSort.current < RAPID_INPUT_MS) sortGeneration.current++;
+    lastSort.current = now;
     setSort((cur) =>
       cur.key === key
         ? { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' }
@@ -368,6 +399,7 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
           }}
         >
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 }}>
+            <span aria-hidden ref={liveMeasure} className="workspaces-live workspaces-live--measure"><Dot color="var(--term-run)" size={6} /></span>
             <h1
               style={{
                 margin: 0,
@@ -400,7 +432,7 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
                 aria-label="Filter workspaces"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="filter workspaces, machines, paths…"
+                placeholder="Filter workspaces, machines, paths…"
               />
               {query && (
                 <button
@@ -419,33 +451,24 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
           </div>
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 18,
-            flexWrap: 'wrap',
-            marginTop: 12,
-            fontFamily: 'var(--ui-font)',
-            fontSize: 'var(--fs-md)',
-            color: 'var(--term-muted)',
-            letterSpacing: 'var(--ls-wide)',
-          }}
-        >
-          <Metric
-            label="streaming"
-            value={totals.streaming}
-            color={totals.streaming > 0 ? 'var(--term-run)' : undefined}
-            pulse={totals.streaming > 0}
-          />
-          <span style={{ flex: 1 }} />
-          {totals.lastTs > 0 && (
-            <span style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--font-mono, ui-monospace, monospace)', fontSize: 'var(--fs-sm)' }}>
-              last activity{' '}
-              <span style={{ color: 'var(--term-fg)' }}>{formatAgo(totals.lastTs)}</span>
-            </span>
-          )}
-        </div>
+        {/* Only while something runs: a zero count and the newest row's own time say nothing more. */}
+        {totals.streaming > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 18,
+              flexWrap: 'wrap',
+              marginTop: 12,
+              fontFamily: 'var(--ui-font)',
+              fontSize: 'var(--fs-md)',
+              color: 'var(--term-muted)',
+              letterSpacing: 'var(--ls-wide)',
+            }}
+          >
+            <Metric label="streaming" value={totals.streaming} color="var(--term-run)" pulse />
+          </div>
+        )}
       </header>
 
       {cards.length === 0 ? (
@@ -490,19 +513,22 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
             </colgroup>
             <thead>
               <tr>
-                <SortHeader label="Name" sortKey="name" sort={sort} onSort={toggleSort} first />
+                <SortHeader label="Name" sortKey="name" sort={sort} generation={sortGeneration.current} onSort={toggleSort} first />
                 <th scope="col" style={TH_STYLE}>Path</th>
                 <th scope="col" style={TH_STYLE}>Connection</th>
                 <th scope="col" style={TH_STYLE}>{query.trim() ? 'Match' : 'Latest thread'}</th>
-                <SortHeader label="Last" sortKey="last" sort={sort} onSort={toggleSort} numeric />
+                <SortHeader label="Last" sortKey="last" sort={sort} generation={sortGeneration.current} onSort={toggleSort} numeric />
                 <th scope="col" style={{ ...TH_STYLE, padding: 0 }}><span style={VISUALLY_HIDDEN}>Actions</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody {...resort.listProps}>
               {cards.map((w) => (
                 <WorkspaceTableRow
                   key={w.id}
                   w={w}
+                  liveWidth={liveWidth}
+                  resortDependency={resort.dependency}
+                  resortTransition={resort.transition}
                   query={query.trim()}
                   menuOpen={menu?.id === w.id}
                   renaming={renamingId === w.id}
@@ -542,6 +568,7 @@ export default function TerminalWorkspaces({ onNav }: { onNav: (p: PageId) => vo
 function SortHeader({
   label,
   sortKey,
+  generation,
   sort,
   onSort,
   numeric,
@@ -550,11 +577,13 @@ function SortHeader({
   label: string;
   sortKey: SortKey;
   sort: { key: SortKey; dir: SortDir };
-  onSort: (key: SortKey) => void;
+  generation: number;
+  onSort: (key: SortKey, pointer: boolean) => void;
   numeric?: boolean;
   first?: boolean;
 }) {
   const active = sort.key === sortKey;
+  const arrow = active ? (sort.dir === 'asc' ? '↑' : '↓') : '\u00a0';
   return (
     <th
       scope="col"
@@ -567,7 +596,7 @@ function SortHeader({
     >
       <button
         type="button"
-        onClick={() => onSort(sortKey)}
+        onClick={event => onSort(sortKey, event.detail > 0)}
         style={{
           display: 'inline-flex',
           // Right-aligned columns put the arrow slot BEFORE the label, so the
@@ -590,7 +619,7 @@ function SortHeader({
             Never empty: an empty inline-block has no text baseline, and the
             button would then sit lower than its neighbours. */}
         <span aria-hidden style={{ display: 'inline-block', width: '1ch' }}>
-          {active ? (sort.dir === 'asc' ? '↑' : '↓') : <>&nbsp;</>}
+          <GlyphSwap key={generation} glyph={arrow}>{arrow}</GlyphSwap>
         </span>
       </button>
     </th>
@@ -599,6 +628,7 @@ function SortHeader({
 
 function WorkspaceTableRow({
   w,
+  liveWidth,
   query,
   menuOpen,
   renaming,
@@ -606,8 +636,11 @@ function WorkspaceTableRow({
   onOpenMenu,
   onRename,
   onRenameEnd,
+  resortDependency,
+  resortTransition,
 }: {
   w: WorkspaceCardData;
+  liveWidth: number | null;
   query: string;
   menuOpen: boolean;
   renaming: boolean;
@@ -615,6 +648,9 @@ function WorkspaceTableRow({
   onOpenMenu: (trigger: HTMLElement) => void;
   onRename: (name: string) => void;
   onRenameEnd: () => void;
+  /** The table's re-sort motion (motion/resort.ts): the row glides only when this changes. */
+  resortDependency: string;
+  resortTransition: Transition;
 }) {
   // While the filter is active, the latest-thread cell shows the newest
   // matching node instead, so the user sees *why* this row matched. Falls back
@@ -634,7 +670,10 @@ function WorkspaceTableRow({
   }, [renaming]);
 
   return (
-    <tr
+    <motion.tr
+      layout="position"
+      layoutDependency={resortDependency}
+      transition={resortTransition}
       data-testid={`workspace-table-row-${w.id}`}
       // The whole row is a pointer target; keyboard users reach the same action
       // through the name button below, whose click bubbles up to here.
@@ -659,7 +698,7 @@ function WorkspaceTableRow({
               width: 20,
               height: 20,
               background: accent,
-              // eslint-disable-next-line no-restricted-syntax -- fixed workspace badge palette, not theme-driven
+              // eslint-disable-next-line michi/no-hex-colour -- fixed workspace badge palette, not theme-driven
               color: '#fff',
               display: 'inline-flex',
               alignItems: 'center',
@@ -717,24 +756,11 @@ function WorkspaceTableRow({
               <Highlight text={w.name} q={query} />
             </button>
           )}
-          {w.streaming > 0 && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                flexShrink: 0,
-                fontSize: 'var(--fs-xs)',
-                color: 'var(--term-run)',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: 'var(--ls-caps)',
-              }}
-            >
-              <Dot color="var(--term-run)" size={6} pulse />
-              LIVE
-            </span>
-          )}
+          {liveWidth !== null && <AnimatePresence initial={false}>
+            {w.streaming > 0 && <GlyphSlot size={liveWidth} gap={10}>
+              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />LIVE</span>
+            </GlyphSlot>}
+          </AnimatePresence>}
         </span>
       </td>
 
@@ -808,7 +834,7 @@ function WorkspaceTableRow({
           <MoreIcon />
         </button>
       </td>
-    </tr>
+    </motion.tr>
   );
 }
 

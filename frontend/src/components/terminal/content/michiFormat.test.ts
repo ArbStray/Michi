@@ -9,7 +9,7 @@ const DAY = 24 * HOUR;
 
 describe('michiStateLabel', () => {
   it('names every state in English', () => {
-    expect(michiStateLabel('waiting')).toBe('Waiting on you');
+    expect(michiStateLabel('waiting')).toBe('Needs you');
     expect(michiStateLabel('doing')).toBe('In progress');
     expect(michiStateLabel('stalled')).toBe('Stalled');
     expect(michiStateLabel('done')).toBe('Done');

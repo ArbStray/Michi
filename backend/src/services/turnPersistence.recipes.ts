@@ -124,6 +124,16 @@ export const NODE_SQL = {
     SET completion_seq = completion_seq + 1, last_completed_at = ?, last_completed_turn_id = ?
     WHERE id = ?`,
 
+  /**
+   * A person's user message claims a conversation the person did not start
+   * (migration 0131) unless it is the node's first user message: another
+   * user row of the node is already stored. Params: positional (claimed_at, node id, message id).
+   */
+  claimByPersonMessage: `
+    UPDATE nodes SET claimed_at = ?
+    WHERE id = ? AND origin IS NOT NULL AND claimed_at IS NULL
+      AND EXISTS (SELECT 1 FROM messages m WHERE m.node_id = nodes.id AND m.role = 'user' AND m.id <> ?)`,
+
 } as const;
 
 /**

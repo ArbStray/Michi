@@ -58,8 +58,8 @@ function slotFor(nodeId: string, workspaceId: string, extra: Record<string, unkn
   return registry.create(nodeId, '/tmp', null, {
     owner: chatOwner(nodeId),
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unsupported in test' }),
     onAskUser: async () => null,
     ...extra,

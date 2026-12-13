@@ -34,6 +34,7 @@ interface OpenRouterApiModel {
 export interface OpenRouterModelInfo extends PiModelInfo {
     reasoning: boolean;
     input: Array<"text" | "image">;
+    pricingKnown: boolean;
     cost: {
         input: number;
         output: number;
@@ -47,12 +48,15 @@ const CATALOG_KEY = "openrouter-catalog";
 /** The catalog runs to megabytes, so its download gets longer than a provider's id list. */
 const REQUEST_TIMEOUT_MS = 8_000;
 
-function pricePerMillion(value: string | undefined): number {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed * 1_000_000 : 0;
+function pricePerMillion(value: string | undefined): number | undefined {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
+    const price = Number(value) * 1_000_000;
+    return Number.isFinite(price) && price >= 0 ? price : undefined;
 }
 
 function toModelInfo(m: OpenRouterApiModel): OpenRouterModelInfo {
+    const inputPrice = pricePerMillion(m.pricing?.prompt);
+    const outputPrice = pricePerMillion(m.pricing?.completion);
     return {
         model_id: m.id,
         model_name: m.name || m.id,
@@ -72,9 +76,10 @@ function toModelInfo(m: OpenRouterApiModel): OpenRouterModelInfo {
                 ? ["image" as const]
                 : []),
         ],
+        pricingKnown: inputPrice !== undefined && outputPrice !== undefined,
         cost: {
-            input: pricePerMillion(m.pricing?.prompt),
-            output: pricePerMillion(m.pricing?.completion),
+            input: inputPrice ?? 0,
+            output: outputPrice ?? 0,
             cacheRead: 0,
             cacheWrite: 0,
         },

@@ -15,10 +15,12 @@
  * structure feed and the turn through the child's own stream. No window
  * sends the prompt, so two windows open on the parent cannot both send it.
  */
+import { CodedToolError } from '../agents/tools/types';
 import { randomUUID } from 'node:crypto';
 import type { DelegationProfileV1 } from 'michi-shared';
 import type { StartedRequestedSelfTurn, StartRequestedSelfTurnArgs } from '../agents/chatHub';
 import { startUnderRestoreLock } from '../agents/requestedTurnStart';
+import type { BridgeFailure } from 'michi-runtime/internal/contract/tools';
 import type { AgentToolBridgeDeps } from '../agents/toolBridge';
 import type { AgentRuntime, AgentSession } from '../agents/types';
 import { getRuntime } from '../agents/registry';
@@ -32,6 +34,7 @@ import { getNode, getNodeSessionBinding, getWorkspace, type NodeRow } from './db
 import { log } from './logger';
 import { tryForkChatSession } from './nativeFork';
 import { spawnBranchesRefusal } from './spawnLimits';
+import { runningTurnAgentRuns, scheduledSubagentRefusal } from './scheduledJobs/agentRuns';
 import { isDbOpen } from './db';
 import { resolveExecutorProfile } from './runs/callerContext';
 import { syncRunHeader } from './runs/runDualWrite';
@@ -55,10 +58,17 @@ function spawnParentNode(parentChatId: string, ownerUserId: string | null | unde
   return process.env.MICHI_CLOUD === '1' ? null : getNode(parentChatId);
 }
 
-/** AgentToolBridgeDeps.spawnRefusal: the limits of services/spawnLimits.ts for the spawning chat. */
+/**
+ * AgentToolBridgeDeps.spawnRefusal: a scheduled job's turn whose subagents
+ * are refused (scheduledJobs/agentRuns.ts), then the limits of
+ * services/spawnLimits.ts for the spawning chat.
+ */
 export function spawnRefusal(args: { parentChatId: string; ownerUserId?: string | null; requested: number }): string | null {
   const parent = spawnParentNode(args.parentChatId, args.ownerUserId);
-  return parent ? spawnBranchesRefusal(parent.id, args.requested) : null;
+  if (!parent) return null;
+  const scheduled = runningTurnAgentRuns(parent.id);
+  if (scheduled?.decision === 'refuse') return scheduledSubagentRefusal(scheduled);
+  return spawnBranchesRefusal(parent.id, args.requested);
 }
 
 type BranchRole = NonNullable<SpawnChildArgs['role']>;
@@ -66,8 +76,9 @@ type BranchRole = NonNullable<SpawnChildArgs['role']>;
 const BRANCH_ROLE_FIX = 'Name a taskClass or a profile of the chat\'s delegation policy, or leave both out to branch on this chat\'s runtime';
 
 /** What a topic's taskClass or profile picks under the spawning chat's delegation policy, or why it cannot. */
-function branchProfile(parent: NodeRow, ownerUserId: string | null | undefined, role: BranchRole): { profile: DelegationProfileV1 } | { refusal: string } {
-  const refuse = (message: string, fix = BRANCH_ROLE_FIX) => ({ refusal: `spawn_branches: ${message}. Fix: ${fix}` });
+function branchProfile(parent: NodeRow, ownerUserId: string | null | undefined, role: BranchRole): { profile: DelegationProfileV1 } | BridgeFailure {
+  const refuse = (message: string, fix = BRANCH_ROLE_FIX, code: BridgeFailure['error']['code'] = 'INVALID_ARGUMENT'): BridgeFailure =>
+    ({ error: { code, message: `spawn_branches: ${message}. Fix: ${fix}` } });
   if (role.taskClass && role.profile) return refuse('a topic names both taskClass and profile', 'Name one of them');
   const owner = process.env.MICHI_CLOUD === '1' ? ownerUserId ?? '' : LOCAL_AGENT_OWNER_ID;
   const policy = effectiveDelegationPolicyForChat(owner, parent.id);
@@ -80,16 +91,16 @@ function branchProfile(parent: NodeRow, ownerUserId: string | null | undefined, 
     return refuse(`the delegation policy has no ${field} "${role[field]}"`, `Use one of: ${choices.join(', ') || 'none'}`);
   }
   const { profile } = resolved;
-  if (!getRuntime(profile.runtimeId)) return refuse(`the runtime ${profile.runtimeId} is not available`, 'Branch without taskClass or profile, or turn that runtime on');
+  if (!getRuntime(profile.runtimeId)) return refuse(`the runtime ${profile.runtimeId} is not available`, 'Branch without taskClass or profile, or turn that runtime on', 'UNAVAILABLE');
   return { profile };
 }
 
 /** AgentToolBridgeDeps.branchRoleRefusal: whether a topic's taskClass or profile resolves for the spawning chat. */
-export function branchRoleRefusal(args: { parentChatId: string; ownerUserId?: string | null; role: BranchRole }): string | null {
+export function branchRoleRefusal(args: { parentChatId: string; ownerUserId?: string | null; role: BranchRole }): BridgeFailure['error'] | null {
   const parent = spawnParentNode(args.parentChatId, args.ownerUserId);
   if (!parent) return null;
   const resolved = branchProfile(parent, args.ownerUserId, args.role);
-  return 'refusal' in resolved ? resolved.refusal : null;
+  return 'error' in resolved ? resolved.error : null;
 }
 
 export async function createSpawnChild(
@@ -98,13 +109,13 @@ export async function createSpawnChild(
   deps: SpawnChildDeps,
 ): Promise<{ chatId: string; nodeId: string }> {
   const parentNode = spawnParentNode(args.parentChatId, args.ownerUserId);
-  if (!parentNode) throw new Error(`spawn parent node not found for ${args.parentChatId}`);
+  if (!parentNode) throw new CodedToolError("NOT_FOUND", "spawn parent node not found. Fix: open an existing thread and retry");
   const workspace = getWorkspace(parentNode.workspace_id);
-  if (!workspace) throw new Error(`spawn workspace ${parentNode.workspace_id} not found`);
+  if (!workspace) throw new CodedToolError("NOT_FOUND", "the parent workspace does not exist. Fix: open an existing workspace and retry");
   const owner = workspace.owner_user_id ?? null;
   const userId = process.env.MICHI_CLOUD === '1' ? owner ?? undefined : undefined;
   const role = args.role ? branchProfile(parentNode, args.ownerUserId, args.role) : null;
-  if (role && 'refusal' in role) throw new Error(role.refusal);
+  if (role && 'error' in role) throw new CodedToolError(role.error.code, role.error.message);
   const chosen = role?.profile;
   const runtime = chosen ? getRuntime(chosen.runtimeId) ?? parentRuntime : parentRuntime;
   const profile = await resolveNewThreadProfile(runtime, {

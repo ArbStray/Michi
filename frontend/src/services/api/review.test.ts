@@ -28,6 +28,17 @@ describe('review client', () => {
     expect(source.ref).toBe(ref);
   });
 
+  it('names a remote turn\'s chat as its backend does, for the source and its files', async () => {
+    const ref: ReviewSourceRef = { kind: 'turn', workspaceId: 'remote:build:ws-7', nodeId: 'remote:build:n-1', turnId: 'a-n-1-t-1' };
+    request.mockResolvedValueOnce(ok({ ref, files: [], threads: [] }));
+    request.mockResolvedValueOnce(ok({ path: 'a.ts', lines: [], fullContext: true }));
+    await fetchReviewSource(ref);
+    await fetchReviewFile(ref, 'a.ts');
+    const wire = { kind: 'turn', workspaceId: 'ws-7', nodeId: 'n-1', turnId: 'a-n-1-t-1' };
+    expect(refOf(request.mock.calls[0][0])).toEqual(wire);
+    expect(refOf(request.mock.calls[1][0])).toEqual(wire);
+  });
+
   it('reads a CR from this machine\'s backend, and a file with its path', async () => {
     const ref: ReviewSourceRef = { kind: 'cr', crId: 'CR-12', pair: { from: 'base', to: 3 } };
     const signal = new AbortController().signal;

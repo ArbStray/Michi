@@ -1,11 +1,13 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { DelegationPolicyV1 } from 'michi-shared';
+import type { DelegationPolicyV1, DurableMessageMetadata } from 'michi-shared';
 import { DELEGATION_POLICY_REMOVED, DelegationInjector } from '../src/agents/delegationInjection';
 import { ChatHub } from '../src/agents/chatHub';
 import type { AgentSession, AgentTurnInput } from '../src/agents/types';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { runOwner } from './helpers/owners';
+import { SCHEDULED_SUBAGENTS_OFF_CONTEXT } from '../src/services/scheduledJobs/agentRuns';
+import { updateScheduledJobSettings } from '../src/services/scheduledJobs/settings';
 
 const POLICY: DelegationPolicyV1 = {
   version: 1, scope: 'workspace', scopeId: 'ws-1', revision: 1, updatedAt: 1, nativeSubagents: 'redirect',
@@ -52,9 +54,9 @@ function delegationHub(state: { policy: DelegationPolicyV1 | null; enabled: bool
   });
 }
 
-async function turn(hub: ChatHub, session: RecordingSession, next?: NormalizedEvent[]): Promise<string | undefined> {
+async function turn(hub: ChatHub, session: RecordingSession, next?: NormalizedEvent[], userMetadata?: DurableMessageMetadata): Promise<string | undefined> {
   if (next) session.next = next;
-  const started = await hub.startTurn({ chatId: session.id, nodeId: session.id, text: 'hello', session, ownerUserId: null });
+  const started = await hub.startTurn({ chatId: session.id, nodeId: session.id, text: 'hello', session, ownerUserId: null, ...(userMetadata ? { userMetadata } : {}) });
   await started.done;
   return session.inputs.at(-1)?.instructionsContext;
 }
@@ -91,6 +93,22 @@ describe('the delegation policy in a chat\'s turns', () => {
     assert.equal(await turn(off, recordingSession('chat')), undefined);
     const hub = delegationHub({ policy: POLICY, enabled: true });
     assert.equal(await turn(hub, recordingSession('run', runOwner('run-1', 'attempt-1'))), undefined);
+  });
+
+  test('a scheduled job\'s turn says subagents are off instead, for that turn only, unless the setting allows them', async () => {
+    const hub = delegationHub({ policy: POLICY, enabled: true });
+    const session = recordingSession('chat');
+    const job = { scheduledJobId: 'job-1' };
+    try {
+      assert.equal(await turn(hub, session, undefined, job), SCHEDULED_SUBAGENTS_OFF_CONTEXT);
+      assert.match((await turn(hub, session))!, /^Delegation policy/, 'the user\'s own turn still gets the policy');
+      assert.equal(await turn(hub, session, undefined, job), SCHEDULED_SUBAGENTS_OFF_CONTEXT);
+      assert.equal(await turn(hub, session), undefined, 'the session still holds the policy');
+      updateScheduledJobSettings({ agentRuns: 'allow' });
+      assert.equal(await turn(hub, session, undefined, job), undefined);
+    } finally {
+      updateScheduledJobSettings({ agentRuns: 'off' });
+    }
   });
 
   test('follows the workspace instructions in the same block, and a failed turn sends it again', async () => {

@@ -69,7 +69,7 @@ for (const [label, grantKey] of [['michiGrantKey', michiGrantKey], ['michiPermis
 // asks in Ask. A new Michi tool fails the catalog test below until it is
 // placed in one of the two lists.
 const SELF_SCOPED = new Set([
-    'read_settings', 'update_settings', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
+    'read_settings', 'update_settings', 'update_workspace_instructions', 'michi_docs', 'michi_skills', 'list_workflows', 'list_workspaces', 'list_threads', 'search_messages', 'read_node', 'read_node_overview',
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',
@@ -468,7 +468,8 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         }
     }
 
-    test('a read-only workflow step reads, asks before reaching outside in Ask, and is refused writes, egress and Michi\'s writes whatever the grants', () => {
+    test('a read-only workflow step reads, asks before reaching outside only in Ask (Trust and YOLO run it, as its chat would), and is refused writes, egress and Michi\'s writes whatever the grants', () => {
+        const askOnly: Expected = { ask: 'ask', trust: 'allow', yolo: 'allow' };
         grants.add(`${node}:bash`);
         grants.add(`${node}:edit`);
         const michi = (tool: string) => `mcp____michi_internal____${tool}`;
@@ -477,18 +478,21 @@ describe('the chat policy by consequence (D19, Q26)', () => {
             // Commands that only read (callConsequence readsOnly); anything else that writes here is refused or asks.
             ...['git log -5', 'rg foo', 'cat a | head', 'cd repo && git diff HEAD~1'].map((command): Row => ['Bash', { command }, each('allow')]),
             ['Bash', { command: 'cat a > b' }, each('deny')],
-            ...['echo x > f && curl https://y', 'curl -o f https://x', 'wget https://x', 'npm install'].map((command): Row => ['Bash', { command }, each('ask')]),
+            ...['echo x > f && curl https://y', 'curl -o f https://x', 'wget https://x', 'npm install'].map((command): Row => ['Bash', { command }, askOnly]),
             [michi('read_node'), { nodeId: 'n-x' }, each('allow')],
             ...['ask_user', 'set_title', 'set_follow_ups'].map((tool): Row => [michi(tool), {}, each('allow')]),
             // Michi's own network reads: refused in Ask, where Codex would run them unasked.
             [michi('web_search'), { query: 'x' }, { ask: 'deny', trust: 'allow', yolo: 'allow' }],
             ['WebFetch', { url: 'https://x' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
             ['Bash', { command: 'gh pr view 12' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
-            // What Michi cannot read may write: it asks whatever the snapshot.
-            ['Bash', { command: 'sh -c "$(curl x)"' }, each('ask')],
-            ['Bash', { command: 'crontab -e' }, each('ask')],
-            ['Bash', { command: 'dd if=/dev/zero of=disk.img bs=1M count=1' }, each('ask')],
-            ['Read', { file_path: '/home/u/.aws/credentials' }, each('ask')],
+            // What Michi cannot read may write: it asks in Ask; in Trust and YOLO it runs, as in the chat that started the run (owner 2026-12-10).
+            ['Bash', { command: 'sh -c "$(curl x)"' }, askOnly],
+            // The calls a read-only Compare run asked for under global YOLO (2026-12-10): an MCP search, a Python fetch.
+            ['mcp__example_search__web_search', { query: 'x' }, askOnly],
+            ['Bash', { command: 'python3 -c "import urllib.request; print(1)"' }, askOnly],
+            ['Bash', { command: 'crontab -e' }, askOnly],
+            ['Bash', { command: 'dd if=/dev/zero of=disk.img bs=1M count=1' }, askOnly],
+            ['Read', { file_path: '/home/u/.aws/credentials' }, askOnly],
             ['Edit', { file_path: 'src/a.ts' }, each('deny')],
             ['Bash', { command: 'npm test' }, each('deny')],
             ['Bash', { command: 'git push' }, each('deny')],
@@ -496,7 +500,7 @@ describe('the chat policy by consequence (D19, Q26)', () => {
             // Codex's escalations out of its read-only sandbox (codexApprovalMapping), which run unsandboxed once allowed.
             ['bash', { command: ['npm', 'test'], reason: 'needs to write' }, each('deny')],
             ['bash', { command: ['gh', 'pr', 'view', '12'], reason: 'needs the network' }, { ask: 'ask', trust: 'allow', yolo: 'allow' }],
-            ['bash', { reason: 'needs the network' }, each('ask')],
+            ['bash', { reason: 'needs the network' }, askOnly],
             ['edit', { changes: [{ path: 'src/a.ts' }] }, each('deny')],
             ...['send_to_thread', 'start_conversation', 'edit_page', 'save_artifact', 'memory_save'].map((tool): Row => [michi(tool), {}, each('deny')]),
             ['@michi/send_to_thread', {}, each('deny')],
@@ -553,6 +557,16 @@ describe('the chat policy by consequence (D19, Q26)', () => {
         // A v1 run's step: Michi's work, no lane.
         startWorkflowStep(node, 'ws-1', { access: 'read-only', planJson: JSON.stringify({ version: 1 }) });
         assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'work');
+    });
+
+    test('an unreadable node purpose keeps the runtime guard read-only', () => {
+        startWorkflowStep(node, 'ws-1', { access: 'read-only' });
+        getDb().exec('ALTER TABLE meta RENAME TO meta_unreadable');
+        try {
+            assert.equal(michiPermissionPolicy.turnGuard!(owner, null), 'readonly');
+        } finally {
+            getDb().exec('ALTER TABLE meta_unreadable RENAME TO meta');
+        }
     });
 
     test('a step Michi cannot read only reads, and asks in Ask; one whose lane it cannot find only reads', () => {

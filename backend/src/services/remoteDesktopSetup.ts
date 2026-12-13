@@ -33,7 +33,8 @@ type RunSsh = (target: SshTarget, script: string, signal?: AbortSignal, progress
 export const runRemoteSsh: RunSsh = (target, script, signal, progress, diagnostics) => new Promise((resolve, reject) => {
   if (signal?.aborted) { reject(signal.reason); return; }
   const args = [
-    '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+    // Host key checks follow ssh_config (see buildSshTunnelArgs).
+    '-T', '-o', 'BatchMode=yes',
     '-o', `ConnectTimeout=${SSH_CONNECT_TIMEOUT_SECONDS}`, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
     ...(target.sshPort ? ['-p', String(target.sshPort)] : []),
     target.sshUser ? `${target.sshUser}@${target.sshHost}` : target.sshHost, 'bash -s',
@@ -277,7 +278,7 @@ trap 'rmdir "$root/setup.lock" "$data/remote-recovery.lock" 2>/dev/null || true'
 log="$root/update.${attemptId}.log"
 touch "$log"; chmod 600 "$log"
 [ -z "$(git -C "$old_repo" status --porcelain --untracked-files=normal -- . ':!package-lock.json')" ] || { echo MICHI_ERROR:modified_source; exit 1; }
-export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10'
+export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10'
 repo="$root/releases/${revision}-${attemptId}"
 echo MICHI_PROGRESS:source
 if ! (git clone --no-checkout --single-branch --branch ${shellQuote(ref)} -- ${shellQuote(sourceUrl)} "$repo" &&
@@ -338,7 +339,7 @@ mkdir "$root/setup.lock" 2>/dev/null || { echo MICHI_ERROR:busy; exit 1; }
 trap 'rmdir "$root/setup.lock" 2>/dev/null || true' EXIT
 log="$root/setup${attemptId ? "." + attemptId : ""}.log"
 touch "$log"; chmod 600 "$log"
-export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10'
+export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10'
 repo="$root/source"
 echo MICHI_PROGRESS:source
 if [ ! -d "$repo/.git" ]; then

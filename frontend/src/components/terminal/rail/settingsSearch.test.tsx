@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { DEFAULT_PREFS } from '../../../state/prefs';
@@ -30,12 +29,11 @@ describe('Settings pages', () => {
     expect([...listed].sort()).toEqual([...ALL_PAGES].sort());
   });
 
-  it('groups pages by what they are about: the agent, the workspace, the app and its data', () => {
+  it('groups pages by what they are about: the agent, the app and its data', () => {
     expect(SETTINGS_GROUPS.map((group) => [group.title, group.pages])).toEqual([
-      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows']],
-      ['Workspace', ['machines', 'scheduled', 'links']],
-      ['App', ['appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental']],
-      ['Data', ['trash', 'archived', 'backup']],
+      ['Agent', ['runtime', 'companion', 'memory', 'skills', 'delegation', 'workflows', 'scheduled']],
+      ['App', ['machines', 'links', 'appearance', 'notifications', 'shortcuts', 'update', 'account', 'experimental']],
+      ['Data', ['trash', 'archived', 'backup', 'time']],
     ]);
   });
 
@@ -63,18 +61,18 @@ describe('Settings search', () => {
 
   it('puts names that start with the query first, then other matches in page order', () => {
     const results = search('sidebar');
-    expect(results[0].label).toBe('Sidebar row style');
-    expect(results.map((result) => result.label)).toEqual(expect.arrayContaining(['Sidebar row style', 'Density', 'Sidebar timestamps']));
+    expect(results[0].label).toBe('Sidebar timestamps');
+    expect(results.map((result) => result.label)).toEqual(expect.arrayContaining(['Density', 'Sidebar timestamps']));
     expect(search('sidebar time')[0].label).toBe('Sidebar timestamps');
   });
 
   it('matches descriptions, keywords and preference keys, and says where each setting is', () => {
     expect(search('yolo')[0]).toMatchObject({ page: 'runtime', label: 'Use global permissions', path: 'Agent › Runtime & model › Chats' });
-    expect(search('theme.codeWrap')[0]).toMatchObject({ label: 'Code wrap', path: 'App › Appearance › Advanced' });
+    expect(search('theme.composerFontSize')[0]).toMatchObject({ label: 'Composer size', path: 'App › Appearance › Advanced' });
     expect(search('theme.messageFontSize')[0]).toMatchObject({ label: 'Text size', path: 'App › Appearance › Reading' });
     expect(search('accent hue')[0]).toMatchObject({ label: 'Accent', path: 'App › Appearance › Theme' });
     expect(search('notify')[0]).toMatchObject({ page: 'notifications', path: 'App › Notifications' });
-    expect(search('qr')[0]).toMatchObject({ page: 'machines', label: 'Phone access', path: 'Workspace › Machines' });
+    expect(search('qr')[0]).toMatchObject({ page: 'machines', label: 'Phone access', path: 'App › Machines' });
     // The row on the page is named Open on your phone.
     expect(search('open on your phone')[0]).toMatchObject({ label: 'Phone access' });
     expect(search('telemetry')).toEqual([]);
@@ -90,14 +88,14 @@ describe('Settings search', () => {
   });
 
   it('leaves a group out of the path on a page that shows only one group, as the page leaves out its title', () => {
-    expect(search('open links in')[0]).toMatchObject({ page: 'links', group: 'Browser', path: 'Workspace › Links' });
-    expect(search('scheduled job thread')[0]).toMatchObject({ page: 'scheduled', path: 'Workspace › Scheduled jobs' });
+    expect(search('open links in')[0]).toMatchObject({ page: 'links', group: 'Browser', path: 'App › Links' });
+    expect(search('scheduled job thread')[0]).toMatchObject({ page: 'scheduled', path: 'Agent › Scheduled jobs' });
     // Machines shows two groups, and Trash its Cleanup beside the deleted items.
     expect(search('empty trash')[0]).toMatchObject({ path: 'Data › Trash › Cleanup' });
   });
 
-  it('finds the code block style and glass settings under Advanced', () => {
-    expect(search('theme.codeBlockStyle')[0]).toMatchObject({ label: 'Code blocks', path: 'App › Appearance › Advanced' });
+  it('finds the interface font and glass settings under Advanced', () => {
+    expect(search('theme.uiFont')[0]).toMatchObject({ label: 'Interface font', path: 'App › Appearance › Advanced' });
     const glass = search('glass').map((result) => result.label);
     expect(glass).toEqual(expect.arrayContaining(['Sidebar glass']));
     expect(glass).not.toContain('Glass defaults');
@@ -153,7 +151,7 @@ describe('Settings search', () => {
     const upkeep = search('meta agent', ALL_PAGES, 'Robin');
     expect(upkeep.every((result) => result.page === 'companion')).toBe(true);
     expect(upkeep.map((result) => result.path)).toContain('Agent › Robin › Pages');
-    expect(upkeep.map((result) => result.label)).toEqual(expect.arrayContaining(['Background work', 'Robin', 'Pages', 'First read', 'Keep workspace overviews up to date']));
+    expect(upkeep.map((result) => result.label)).toEqual(expect.arrayContaining(['Check-ins and Pages upkeep', 'Robin', 'Pages', 'First read', 'Keep workspace overviews up to date']));
     // What a result shows (its name, description and path) never says Meta agent.
     for (const entry of settingsSearchIndex('Robin')) expect(`${entry.label} ${entry.description ?? ''} ${entry.group ?? ''}`).not.toMatch(/meta agent/i);
   });
@@ -167,8 +165,8 @@ describe('Settings search', () => {
 
   it('names the agent’s two shortcuts by its name, and finds the background switch under Machines', () => {
     expect(search('today', ['shortcuts'], 'Robin').map((result) => result.label)).toContain('Robin: Today');
-    expect(search('open robin', ['shortcuts'], 'Robin')[0]).toMatchObject({ label: 'Open Robin', path: 'App › Keyboard shortcuts › Navigation (terminal)' });
-    expect(search('keep michi running')[0]).toMatchObject({ page: 'machines', path: 'Workspace › Machines › Connected machines' });
+    expect(search('open robin', ['shortcuts'], 'Robin')[0]).toMatchObject({ label: 'Open Robin', path: 'App › Keyboard shortcuts › Navigation' });
+    expect(search('keep michi running')[0]).toMatchObject({ page: 'machines', path: 'App › Machines › Connected machines' });
     expect(search('tray')[0]).toMatchObject({ page: 'notifications' });
   });
 });

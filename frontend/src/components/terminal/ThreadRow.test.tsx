@@ -88,8 +88,37 @@ describe('ThreadRow', () => {
     mockStoreState.node = makeNode();
     mockStoreState.nodes = {};
     mockStoreState.projects = [];
-    delete mockPrefs.sidebarRowStyle;
     localStorage.clear();
+  });
+
+  it('names the visible descendants of a collapsed row without drawing a count', () => {
+    mockStoreState.nodes = {
+      child: { ...makeNode(), nodeId: 'child' },
+      grandchild: { ...makeNode(), nodeId: 'grandchild' },
+      deleted: { ...makeNode(), nodeId: 'deleted', deletedAt: 1 },
+      helper: { ...makeNode(), nodeId: 'helper', pageId: 'page-1' },
+      merged: { ...makeNode(), nodeId: 'merged' },
+    };
+    mockStoreState.projects = [{ id: 'p1', edges: [
+      { source: 'n1', target: 'child', kind: 'branch' },
+      { source: 'child', target: 'grandchild', kind: 'branch' },
+      { source: 'n1', target: 'deleted', kind: 'branch' },
+      { source: 'n1', target: 'helper', kind: 'branch' },
+      { source: 'n1', target: 'merged', kind: 'merge' },
+    ] }];
+    const { rerender, props } = renderThreadRow({ hasBranches: true });
+    const row = () => document.querySelector('[data-sidebar-row="n1"]')!;
+    expect(row().getAttribute('aria-label')).toBe('Root title, 2 branches');
+    expect(screen.queryByText('2')).toBeNull();
+    fireEvent.click(row().querySelector('[data-card-caret]')!);
+    expect(props.onToggleExpand).toHaveBeenCalledOnce();
+    expect(props.onActivate).not.toHaveBeenCalled();
+    rerender({ expanded: true });
+    expect(screen.queryByText('2')).toBeNull();
+    expect(row().getAttribute('aria-label')).toBe('Root title');
+    rerender({ hasBranches: false });
+    expect(screen.queryByText('2')).toBeNull();
+    expect(row().getAttribute('aria-label')).toBe('Root title');
   });
 
   describe('a thread with no title yet', () => {
@@ -100,8 +129,7 @@ describe('ThreadRow', () => {
       messages: text === undefined ? [] : [{ id: 'm1', role: 'user', text, createdAt: 1 } as ChatNodeState['messages'][number]],
     });
 
-    it.each(['classic', 'square-full'])('shows an excerpt of the first message as a provisional label in %s rows', (style) => {
-      mockPrefs.sidebarRowStyle = style;
+    it('shows an excerpt of the first message as a provisional label', () => {
       mockStoreState.node = untitled('> a quoted line\nwhere does the warm-pool effort default live');
       renderThreadRow({ isActive: false });
       expect(label()?.textContent).toBe('where does the warm-pool effort default live');
@@ -111,12 +139,23 @@ describe('ThreadRow', () => {
     });
 
     it('stays provisional above the workspace name in Activity rows', () => {
-      mockPrefs.sidebarRowStyle = 'square-full';
       mockStoreState.node = untitled('tail-spacer e2e once more');
       renderThreadRow({ subtitle: 'Michi' });
       expect(label()?.textContent).toBe('tail-spacer e2e once more');
       expect(label()?.style.color).toBe('var(--term-muted)');
       expect(label()?.style.fontStyle).toBe('italic');
+    });
+
+    it('retires the excerpt once and edits a durable title in the same layer', () => {
+      mockStoreState.node = untitled('first words');
+      const { rerender } = renderThreadRow();
+      mockStoreState.node = { ...mockStoreState.node, title: 'Release plan' };
+      rerender({});
+      expect(screen.getByText('first words').closest('[data-leaving][inert]')).not.toBeNull();
+      const title = screen.getByText('Release plan');
+      mockStoreState.node = { ...mockStoreState.node, title: 'Edited plan' };
+      rerender({});
+      expect(screen.getByText('Edited plan')).toBe(title);
     });
 
     it('drops the provisional look once a title arrives, and says Untitled with nothing to quote', () => {
@@ -185,7 +224,6 @@ describe('ThreadRow', () => {
     });
 
     it('keeps the current Activity row clear of its ⋯ in card rows', () => {
-      mockPrefs.sidebarRowStyle = 'square-full';
       const { rerender } = renderThreadRow({ subtitle: 'Michi', isActive: false });
       expect(row().style.paddingRight).toBe('16px');
       rerender({ isActive: true });
@@ -193,7 +231,6 @@ describe('ThreadRow', () => {
     });
 
     it('hangs a pinned card row\'s star in the gutter before the title, where choosing the row leaves it', () => {
-      mockPrefs.sidebarRowStyle = 'square-full';
       const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
       const { rerender } = renderThreadRow({ tree, subtitle: 'Michi', isActive: false });
       const star = () => row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
@@ -204,25 +241,16 @@ describe('ThreadRow', () => {
       expect(star().style.left).toBe('-12px');
       expect(star().nextElementSibling?.textContent).toBe('Root title');
     });
-
-    it('keeps a classic row\'s star after the title, in the flow', () => {
-      mockPrefs.sidebarRowStyle = 'classic';
-      const tree = { id: 't1', rootNodeId: 'n1', createdAt: 0, lastActiveAt: Date.now(), pinnedAt: 1 };
-      renderThreadRow({ tree });
-      const star = row().querySelector('svg[aria-label="Pinned"]') as SVGElement;
-      expect(star.style.position).toBe('');
-      expect(star.previousElementSibling?.textContent).toBe('Root title');
-    });
   });
 
   describe('workspace name (Activity view)', () => {
     const row = () => document.querySelector('[data-sidebar-row="n1"]') as HTMLElement;
     const workspace = () => row().querySelector('[data-row-workspace]') as HTMLElement | null;
 
-    it.each(['square-full', 'rounded-inset'])('is a second muted line inside the row, under the title, in %s rows', (style) => {
-      mockPrefs.sidebarRowStyle = style;
+    it('is a second muted line inside the row, under the title', () => {
       renderThreadRow({ subtitle: 'Michi' });
-      const title = screen.getByText('Root title');
+      // The title text sits in its label swap's layer; the row's title element holds the layout.
+      const title = screen.getByText('Root title').closest<HTMLElement>('.sb-row-title')!;
       expect(workspace()?.textContent).toBe('Michi');
       // Below the title line, not on it: the title keeps the whole first line.
       expect(workspace()?.contains(title)).toBe(false);
@@ -232,59 +260,16 @@ describe('ThreadRow', () => {
       expect(title.style.flex).toBe('1 1 0%');
     });
 
-    it('is left to Activity view in classic rows, which draws it under the row', () => {
-      mockPrefs.sidebarRowStyle = 'classic';
-      renderThreadRow({ subtitle: 'Michi' });
-      expect(workspace()).toBeNull();
-    });
-
     it('is absent in Structure view, which passes no workspace name', () => {
-      mockPrefs.sidebarRowStyle = 'square-full';
       renderThreadRow();
       expect(workspace()).toBeNull();
     });
   });
 
-  describe('unread dot', () => {
-    const dot = () => document.querySelector('[data-sidebar-row="n1"] .sb-unread-dot') as HTMLElement;
-    const title = () => screen.getByText('Root title').closest('[data-sidebar-row]') as HTMLElement;
-    const unreadBranch = (): ChatNodeState => ({
-      ...makeNode(), nodeId: 'b1', title: 'Branch', lastAssistantAt: 5, viewedAt: 1,
-    });
-
-    it('is solid on an unread root and brightens its title, without the old 900 weight', () => {
-      mockStoreState.node = { ...makeNode(), lastAssistantAt: 5, viewedAt: 1 };
-      mockStoreState.nodes = { n1: mockStoreState.node };
-      renderThreadRow({ isActive: false });
-      expect(dot().dataset.unread).toBe('self');
-      expect(title().style.fontWeight).toBe('520');
-      expect(title().style.color).toBe('var(--term-fg)');
-    });
-
-    it('rings a collapsed thread whose unread reply is in a branch, and clears once expanded', () => {
-      mockStoreState.nodes = { n1: mockStoreState.node, b1: unreadBranch() };
-      mockStoreState.projects = [{ id: 'p1', edges: [{ source: 'n1', target: 'b1', kind: 'branch' } as ProjectEdge] }];
-      const { rerender } = renderThreadRow({ isActive: false, hasBranches: true, expanded: false });
-      expect(dot().dataset.unread).toBe('within');
-      // The root itself is read: its title keeps the read weight and colour.
-      expect(title().style.fontWeight).toBe('450');
-      expect(title().style.color).toBe('var(--term-mid)');
-
-      rerender({ isActive: false, hasBranches: true, expanded: true });
-      expect(dot().dataset.unread).toBe('none');
-    });
-
-    it('stays mounted at "none" on a read row, so a reply arriving later animates in', () => {
-      renderThreadRow();
-      expect(dot().dataset.unread).toBe('none');
-    });
-  });
-
-  describe('unread rail (card rows)', () => {
+  describe('unread rail', () => {
     const row = () => document.querySelector('[data-sidebar-row="n1"]') as HTMLElement;
     const rail = () => row().querySelector('[data-rail]') as HTMLElement | null;
     const unreadRoot = (): ChatNodeState => ({ ...makeNode(), lastAssistantAt: 5, viewedAt: 1 });
-    beforeEach(() => { mockPrefs.sidebarRowStyle = 'square-full'; });
 
     it('paints the rail green for an unread root, in place of the dot', () => {
       mockStoreState.node = unreadRoot();
@@ -292,7 +277,7 @@ describe('ThreadRow', () => {
       expect(rail()!.dataset.rail).toBe('unread');
       expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(row().querySelector('.sb-unread-dot')).toBeNull();
-      expect(row().style.fontWeight).toBe('520');
+      expect(row().style.fontWeight).toBe('500');
     });
 
     it('paints the same green rail for a collapsed thread hiding an unread branch, until it is expanded', () => {
@@ -325,14 +310,6 @@ describe('ThreadRow', () => {
       expect(rail()!.style.transition).toBe('background-color var(--t-decay) var(--t-ease)');
       expect(screen.queryByTestId('rail-afterglow')).toBeNull();
     });
-
-    it('leaves Classic rows to the dot, with no green rail', () => {
-      mockPrefs.sidebarRowStyle = 'classic';
-      mockStoreState.node = unreadRoot();
-      renderThreadRow({ isActive: false });
-      expect(rail()).toBeNull();
-      expect((row().querySelector('.sb-unread-dot') as HTMLElement).dataset.unread).toBe('self');
-    });
   });
 
   it('shows the first message while waiting, then accepts the main response title', () => {
@@ -352,7 +329,8 @@ describe('ThreadRow', () => {
     rerender({});
 
     expect(screen.getByText('Claude 主对话标题生成')).toBeTruthy();
-    expect(screen.queryByText('Claude 标题应该如何生成？')).toBeNull();
+    // The provisional title cross-fades out as an aria-hidden layer: gone for a reader at once.
+    expect(screen.queryByText('Claude 标题应该如何生成？', { ignore: 'script, style, [aria-hidden="true"], [aria-hidden="true"] *' })).toBeNull();
   });
 
   describe('open rail', () => {
@@ -365,12 +343,12 @@ describe('ThreadRow', () => {
       renderThreadRow({ openState: 'streaming' });
       expect(rail()!.style.background).toBe('var(--term-run)');
       expect(rail()!.className, 'the running dot class, which Reduce motion stops').toContain('term-dot-i--run');
-      expect(rail()!.style.right).toBe('2px');
+      expect(rail()!.style.right).toBe('3px');
     });
 
-    it('marks an open pane in the accent only while the thread is collapsed', () => {
+    it('marks an open pane in the idle rail only while the thread is collapsed', () => {
       const { rerender } = renderThreadRow({ openState: 'idle' });
-      expect(rail()!.style.background).toBe('var(--term-accent)');
+      expect(rail()!.style.background).toBe('var(--term-line-s)');
       expect(rail()!.style.animation).toBe('');
       rerender({ openState: 'idle', expanded: true });
       expect(rail()).toBeNull();
@@ -496,7 +474,6 @@ describe('ThreadRow', () => {
     });
 
     it('says it on an Activity card\'s workspace line, and after a one-line title gives way to the ⋯', () => {
-      mockPrefs.sidebarRowStyle = 'square-full';
       mockStoreState.node = waitingRoot();
       const { rerender } = renderThreadRow({ isActive: false, subtitle: 'Michi' });
       expect(chip()!.parentElement!.hasAttribute('data-row-workspace')).toBe(true);
@@ -575,17 +552,15 @@ describe('ThreadRow checked for a batch action', () => {
     mockStoreState.node = makeNode();
     mockStoreState.nodes = {};
     mockStoreState.projects = [];
-    delete mockPrefs.sidebarRowStyle;
     mockStoreState.treeSelection = new Set(['t1']);
   });
   afterEach(() => { mockStoreState.treeSelection = new Set(); });
 
-  it('takes the accent fill, bar and check, leaving amber to waiting on you', () => {
+  it('takes the selected fill, leaving amber to waiting on you', () => {
     renderThreadRow({ isActive: false });
     const row = document.querySelector('[data-sidebar-row="n1"]') as HTMLElement;
     const style = row.getAttribute('style') ?? '';
-    expect(style).toContain('var(--term-accent-f)');
-    expect(style).toContain('2px solid var(--term-accent)');
+    expect(style).toContain('var(--sb-card-fill-select)');
     expect(style).not.toContain('--term-select');
     expect(row.innerHTML).not.toContain('--term-select');
   });

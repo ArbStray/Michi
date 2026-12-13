@@ -1,4 +1,7 @@
 import React, { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { DUR, EASE } from '../../../motion/tokens';
+import { LabelSwap } from '../agentBlockMotion';
 import type { HomeCard } from 'michi-shared';
 import { CHATS_WORKSPACE_ID, shallowArrayEqual, useChatStore, useStructuralSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
@@ -32,8 +35,16 @@ import { LoadingNote } from '../../ui/Loading';
 
 const ChatHomeDocument = lazy(loadChatHomeDocument);
 
+function HomeBelowContent({ children }: { children: React.ReactNode }) {
+  const present = useIsPresent();
+  return <motion.div className="home-below__content" inert={!present} aria-hidden={!present || undefined}
+    initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: DUR.enter, ease: EASE.out } }}
+    exit={{ opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } }}>{children}</motion.div>;
+}
+
 interface HomeProps {
-  onSubmitted: () => void;
+  /** After a send; `nodeId` is the thread it made. */
+  onSubmitted: (nodeId?: string) => void;
 }
 
 /** Where Home's larger chips stop fitting on one toolbar row, with a typical
@@ -114,7 +125,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
   // The clock and the cards re-render Home; the composer doesn't need to follow.
   const onSubmittedRef = useRef(onSubmitted);
   onSubmittedRef.current = onSubmitted;
-  const handleSubmitted = useCallback(() => onSubmittedRef.current(), []);
+  const handleSubmitted = useCallback((nodeId?: string) => onSubmittedRef.current(nodeId), []);
   const composerRef = useRef<ManageComposerHandle>(null);
   const composer = useMemo(() => (
     // Override the shared composer typography vars only on Home, so the
@@ -256,28 +267,31 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
         background: 'var(--term-page-bg, var(--term-bg))',
       }}
     >
-      {/* data-recentres: centred in the column, it slides to its new place as the docked Michi panel closes (uncoverPage). */}
-      <div className="home-page" data-recentres="" aria-busy={pending || undefined} data-arriving={arriving || undefined}>
+      <div className="home-page" aria-busy={pending || undefined} data-arriving={arriving || undefined}>
         <div className="home-head">
-          {temporary ? <TemporaryChatGreeting /> : defaultLayout ? (
-            <h1 className="home-default-headline">
-              <span className="michi-home-headline__mark">_ </span>
-              Another road diverged in a yellow wood.
-            </h1>
-          ) : <HomeGreeting greeting={greeting} now={clock} pending={pending} />}
+          <LabelSwap k={temporary ? 'temporary' : 'regular'} as="div">
+            {temporary ? <TemporaryChatGreeting /> : defaultLayout ? (
+              <h1 className="home-default-headline">
+                <span className="michi-home-headline__mark">_ </span>
+                Another road diverged in a yellow wood.
+              </h1>
+            ) : <HomeGreeting greeting={greeting} now={clock} pending={pending} />}
+          </LabelSwap>
         </div>
         <div className="home-compose">
           {composer}
         </div>
         {/* The placeholders fade out under what replaces them. */}
         <div className="home-below">
-          {!temporary && (pending || arriving) && <HomeCardGridSkeleton count={3} leaving={!pending} />}
-          {temporary || pending ? null : contentMode === 'default' ? (recommendations ? grid : null) : contentMode === 'page' ? (
-            homeCards.contentPage ? PreloadedDocument ? <PreloadedDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
-              : <Suspense fallback={<LoadingNote label="Loading Home content…" />}>
-                <ChatHomeDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
-              </Suspense> : <p role="status">Your Home page is unavailable. Ask the agent to choose another page or restore the default Home.</p>
-          ) : null}
+          <AnimatePresence initial={false}>{!temporary && <HomeBelowContent>
+            {(pending || arriving) && <HomeCardGridSkeleton count={3} leaving={!pending} />}
+            {pending ? null : contentMode === 'default' ? (recommendations ? grid : null) : contentMode === 'page' ? (
+              homeCards.contentPage ? PreloadedDocument ? <PreloadedDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
+                : <Suspense fallback={<LoadingNote label="Loading Home content…" />}>
+                  <ChatHomeDocument key={homeCards.contentPage.id} page={homeCards.contentPage} />
+                </Suspense> : <p role="status">Your Home page is unavailable. Ask the agent to choose another page or restore the default Home.</p>
+            ) : null}
+          </HomeBelowContent>}</AnimatePresence>
         </div>
       </div>
     </div>

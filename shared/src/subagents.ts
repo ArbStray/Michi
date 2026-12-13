@@ -56,6 +56,8 @@ export interface SubagentInfo {
   dependsOn: string[];
   /** Parent tool call that spawned this subagent (exact chip link). */
   parentToolCallId?: string;
+  /** When Michi cleared the Agent Run’s retained steps. */
+  eventsClearedAt?: number;
   /** Full delegated instructions, truncated to SUBAGENT_LIMITS.prompt. */
   prompt?: string;
   /** Delegation description/goal when the runtime separates it from the prompt. */

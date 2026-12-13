@@ -7,7 +7,7 @@ import { buildMcpServerForSlot, McpSlotRegistry } from '../src/services/mcpServe
 function slot(names: string[]) {
     return new McpSlotRegistry().create('docs-test', '/tmp', null, {
         exposedToolNames: new Set(names), onSpawnBranches: async () => [],
-        onSaveArtifact: () => null, onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unavailable' }),
     });
 }

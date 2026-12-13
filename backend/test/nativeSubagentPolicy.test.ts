@@ -1,7 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DelegationPolicyV1 } from 'michi-shared';
-import { createNativeSubagentPolicy } from '../src/agents/nativeSubagentPolicy';
+import { agentRunToolDefinition } from '../src/agents/builtinTools';
+import { ASSISTANT_SUBAGENT_REDIRECT, createNativeSubagentPolicy } from '../src/agents/nativeSubagentPolicy';
 import { chatOwner, runOwner } from './helpers/owners';
 
 const POLICY: DelegationPolicyV1 = {
@@ -14,6 +15,14 @@ const POLICY: DelegationPolicyV1 = {
 };
 
 describe('Claude\'s own subagents under the delegation policy', () => {
+  test('the policy tool identifies where redirect is enforced', () => {
+    const policy = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.policy.type;
+    assert.ok(typeof policy === 'object' && 'object' in policy);
+    const description = policy.object.nativeSubagents.description ?? '';
+    assert.match(description, /Claude blocks Agent and Task/);
+    assert.match(description, /Other runtimes receive instructions/);
+  });
+
   test('a chat whose policy says redirect is pointed to spawn_agent with its task classes', () => {
     const seen: string[] = [];
     const policyFor = createNativeSubagentPolicy({ isEnabled: () => true, policyFor: (owner, nodeId) => { seen.push(`${owner}/${nodeId}`); return POLICY; } });
@@ -24,6 +33,17 @@ describe('Claude\'s own subagents under the delegation policy', () => {
         + 'simple_research (one question); simple_exec. Handle quick tasks, unclassified work and tasks needing this session’s access yourself.',
     });
     assert.deepEqual(seen, ['local-user/n-1']);
+  });
+
+  test('Michi\'s own conversation is pointed to start_conversation, whatever the policy or the Agent Runs setting; a check-in or an ordinary chat is not', () => {
+    const v = { mode: 'redirect', message: ASSISTANT_SUBAGENT_REDIRECT };
+    const isV = (nodeId: string) => nodeId === 'n-v';
+    assert.deepEqual(createNativeSubagentPolicy({ isEnabled: () => false, policyFor: () => null, assistantMain: isV })(chatOwner('n-v')), v);
+    assert.deepEqual(createNativeSubagentPolicy({ isEnabled: () => true, policyFor: () => POLICY, assistantMain: isV })(chatOwner('n-v')), v);
+    assert.match(ASSISTANT_SUBAGENT_REDIRECT, /start_conversation/);
+    assert.deepEqual(createNativeSubagentPolicy({ isEnabled: () => true, policyFor: () => null, assistantMain: isV })(chatOwner('n-1')), { mode: 'allow' });
+    assert.deepEqual(createNativeSubagentPolicy({ isEnabled: () => false, policyFor: () => null })(chatOwner('n-1')), { mode: 'allow' },
+      'the default check reads no database here, and unreadable is not Michi\'s conversation');
   });
 
   test('is allowed with prompt, without a policy, while Agent Runs are off, and for an Agent Run', () => {

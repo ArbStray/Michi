@@ -68,7 +68,7 @@ test('installation-wide prefs reach every window of this backend, whoever its fe
   const alice: ChatSettingsChangedKey[] = [];
   const releaseAlice = subscribeChatSettings('alice', (key) => alice.push(key));
   try {
-    await applyChangedPrefs(['cornerRadius']);
+    await applyChangedPrefs(['focusDim']);
     assert.deepEqual(alice, ['prefs']);
     assert.deepEqual(told, ['prefs']);
   } finally {

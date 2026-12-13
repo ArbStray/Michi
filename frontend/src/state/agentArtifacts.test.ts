@@ -244,6 +244,11 @@ describe('artifact_deleted: deletedArtifactId + delete-context', () => {
     expect(deletedArtifactId(p.artifacts, { name: '' })).toBeUndefined();
   });
 
+  it('without an id, a name in another Unicode normalization matches', () => {
+    const p = project([entry('a', 'ガイド')]);
+    expect(deletedArtifactId(p.artifacts, { name: 'ガイド'.normalize('NFD') })).toBe('a');
+  });
+
   it('a replayed event, or one for a workspace hydrated without the artifact, changes nothing', () => {
     const once = remove(project([entry('ctx-1', 'notes')]), { name: 'notes', contextId: 'ctx-1' });
     expect(once.artifacts).toEqual([]);

@@ -97,8 +97,8 @@ function seedOwner(ownerUserId = 'owner-a'): { runId: string } {
     }));
   getDb().prepare('UPDATE agent_runs SET latest_event_seq = 1 WHERE id = ?').run(run.id);
   getDb().prepare(`INSERT INTO contexts
-    (id, workspace_id, name, file_path, auto_inject, source, url, created_at, updated_at)
-    VALUES ('context-source','ws-a','Source file','/Users/source/context.txt',0,'user',
+    (id, workspace_id, name, file_path, source, url, created_at, updated_at)
+    VALUES ('context-source','ws-a','Source file','/Users/source/context.txt','user',
       'https://example.com/file?token=signed-secret#private',1,1)`).run();
   return { runId: run.id };
 }
@@ -244,7 +244,7 @@ describe('Custom Agent backup and administration routes', () => {
           target_node_id: 'node-child', kind: 'branch', anchor_message_id: 'message-source', created_at: 1 }],
         messages: [{ id: 'message-source', node_id: 'node-root', role: 'user', content: 'hello', seq: 0, created_at: 1 }],
         contexts: [{ id: 'context-source', workspace_id: 'victim-ws', name: 'File',
-          file_path: '/source/context.txt', auto_inject: 0, source: 'user', origin_node_id: 'node-root',
+          file_path: '/source/context.txt', source: 'user', origin_node_id: 'node-root',
           origin_message_id: 'message-source', created_at: 1, updated_at: 1 }],
       }],
     };
@@ -330,8 +330,8 @@ describe('Custom Agent backup and administration routes', () => {
     const { runId } = seedOwner();
     for (const [id, url] of [['context-local', 'file:///Users/source/private.txt'],
       ['context-login', 'https://user:login-password@example.com/page']]) {
-      getDb().prepare(`INSERT INTO contexts (id, workspace_id, name, file_path, auto_inject, source, url, created_at, updated_at)
-        VALUES (?, 'ws-a', ?, '', 0, 'user', ?, 1, 1)`).run(id, id, url);
+      getDb().prepare(`INSERT INTO contexts (id, workspace_id, name, file_path, source, url, created_at, updated_at)
+        VALUES (?, 'ws-a', ?, '', 'user', ?, 1, 1)`).run(id, id, url);
     }
     const quiesced: string[] = [];
     const lifecycle = new AgentRunAdministrativeLifecycle({

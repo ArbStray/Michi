@@ -1,4 +1,5 @@
 import type { CodexAppServerClient } from './CodexAppServerClient';
+import { checkToolFreeMcp } from './codexProtocol';
 import { abortable } from '../../core/runtimeLifecycle';
 import { cleanGeneratedTitle, fallbackTitleFromUserText, MAX_TITLE_INPUT_CHARS, truncateChars } from '../../core/titles';
 
@@ -78,9 +79,14 @@ export async function generateCodexTitle(opts: GenerateCodexTitleOptions): Promi
   opts.onThreadStarted?.(threadId);
   opts.signal?.throwIfAborted();
 
+  const check = checkToolFreeMcp(opts.client, threadId, 'title');
+  await (opts.signal ? abortable(check, opts.signal) : check);
+  opts.signal?.throwIfAborted();
+
   let output = '';
   let timer: NodeJS.Timeout | undefined;
   let unsubscribe = () => {};
+  let unsubscribeExit = () => {};
   let turnId: string | undefined;
   let timedOut = false;
   const interrupt = () => {
@@ -96,6 +102,7 @@ export async function generateCodexTitle(opts: GenerateCodexTitleOptions): Promi
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TITLE_TIMEOUT_MS;
 
   const completed = new Promise<string>((resolve, reject) => {
+    unsubscribeExit = opts.client.onExit(reject);
     timer = setTimeout(() => {
       timedOut = true;
       interrupt();
@@ -134,6 +141,7 @@ export async function generateCodexTitle(opts: GenerateCodexTitleOptions): Promi
     return parseGeneratedCodexTitle(rawTitle, opts.userText);
   } finally {
     if (timer) clearTimeout(timer);
+    unsubscribeExit();
     unsubscribe();
   }
 }

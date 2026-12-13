@@ -9,6 +9,7 @@ import { spawnAgentProcess, killProcessTree } from '../../core/processTree';
 import { withDeadline } from '../../core/runtimeLifecycle';
 import type { RuntimeObservability } from '../../contract/host';
 import { ClaudeSdkMissingError } from './claudeSdkPeer';
+import { CLAUDE_CODE_MODE_ENV } from './claudeCodeMode';
 
 export type ClaudeSdkModule = typeof import('@anthropic-ai/claude-agent-sdk');
 let modulePromise: Promise<ClaudeSdkModule> | undefined;
@@ -201,6 +202,9 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
   const settingsEnv: NodeJS.ProcessEnv = settings.env && typeof settings.env === 'object'
     ? Object.fromEntries(Object.entries(settings.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
   delete settings.env;
+  // Code Mode is read from the flag settings' env block alone (claudeCodeMode.ts),
+  // and is no credential: it stays there, and the child's own copy goes.
+  if (args.codeMode !== undefined) settings.env = { [CLAUDE_CODE_MODE_ENV]: args.codeMode ? '1' : '0' };
   const mcpServers = args.mcpConfigInline ? JSON.parse(args.mcpConfigInline).mcpServers : {};
   const options: Options = {
     cwd: args.cwd,
@@ -229,6 +233,7 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
     additionalDirectories: args.addDirs,
     env: (() => {
       const env = claudeChildEnv({ ...args.spawnEnv, ...settingsEnv }, args.configDir, args.env);
+      if (args.codeMode !== undefined) delete env[CLAUDE_CODE_MODE_ENV];
       return args.quietTelemetry ? claudeEphemeralEnv(env) : env;
     })(),
     extraArgs: { ...(args.bare && !restricted ? { bare: null } : {}), ...(args.includeHookEvents ? { 'include-hook-events': null } : {}),

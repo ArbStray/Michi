@@ -167,7 +167,7 @@ function ownLine(name: OwnTool, input: Record<string, unknown>, doing: boolean, 
         }
         case 'remove': return `${say('Stopping watching', 'Stopped watching')} ${id ? clip(companionWatchLabel(id)) : 'something'}`;
         case 'preset': {
-          const scope = id === 'cr.review' ? 'reviews waiting on you' : id === 'pipeline.favorites' ? 'your favorite pipelines' : 'a scope';
+          const scope = id === 'cr.review' ? 'reviews that need you' : id === 'pipeline.favorites' ? 'your favorite pipelines' : 'a scope';
           return input.on === false ? `${say('Stopping watching', 'Stopped watching')} ${scope}` : `${say('Watching', 'Now watching')} ${scope}`;
         }
         default: return say('Changing what it watches', 'Changed what it watches');

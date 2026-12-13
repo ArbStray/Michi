@@ -14,7 +14,7 @@ import { projectNodes, summarizeResult } from '../src/services/workflows/project
 import type { EffectRow } from '../src/services/workflows/runner/effects';
 import type { WorkflowExecutors } from '../src/services/workflows/executors';
 import {
-  answerGates, caller, FakeSteps, makeService, OWNER, readFixture, runOf, setupDb, THREAD_NODE, until, type StepCall,
+  caller, FakeSteps, makeService, OWNER, readFixture, runOf, setupDb, THREAD_NODE, until, type StepCall,
 } from './helpers/scriptWorkflows';
 
 const REVIEW_LOOP = readFixture('reviewLoop.js');

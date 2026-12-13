@@ -21,7 +21,7 @@ import {
 import { findTaskDatabaseId, openTaskDatabase } from '../services/pages/taskDatabase';
 import { taskActivity, taskOrigin } from '../services/pages/taskActivity';
 import { checkinSourceResolver, presentChange, presentPage } from '../services/pages/checkinSources';
-import { parsePageDatabaseOps, PAGE_TEMPLATES } from 'michi-shared';
+import { pageChangeUndoUntil, parsePageDatabaseOps, PAGE_TEMPLATES } from 'michi-shared';
 import type { PageActivitySeenRequest, PageChangeDto, PageDatabase, PageWriteResult } from 'michi-shared';
 import { pageBody as body, pageErrors, pageId as id, pageQuery as query, route, type Obj } from './pageRouteKit';
 
@@ -140,7 +140,7 @@ export function setupPagesRoutes(): Router {
   }));
 
   router.get('/pages/:pageId/changes', route((req, res) => {
-    query(req, ['afterSeq', 'beforeSeq', 'direction', 'limit', 'proposalState', 'applicationState']);
+    query(req, ['afterSeq', 'beforeSeq', 'direction', 'limit', 'proposalState', 'applicationState', 'includePendingMaintenance']);
     const afterSeq = req.query.afterSeq === undefined ? undefined : integer(req.query.afterSeq, 'afterSeq');
     const beforeSeq = req.query.beforeSeq === undefined ? undefined : integer(req.query.beforeSeq, 'beforeSeq');
     const direction = req.query.direction;
@@ -151,7 +151,7 @@ export function setupPagesRoutes(): Router {
     const applicationState = req.query.applicationState;
     if (applicationState !== undefined && !['applied', 'reverted', 'null'].includes(String(applicationState))) throw new PageWriteError(400, 'invalid', 'Invalid applicationState');
     const result = listRelevantChanges(id(req.params.pageId, 'pageId'), owner(req), {
-      afterSeq, beforeSeq, direction: direction as 'forward' | 'backward' | undefined, limit, proposalState: proposalState === undefined ? undefined : proposalState === 'null' ? null : proposalState as 'pending' | 'accepted' | 'dismissed',
+      includePendingMaintenance: req.query.includePendingMaintenance === 'true', afterSeq, beforeSeq, direction: direction as 'forward' | 'backward' | undefined, limit, proposalState: proposalState === undefined ? undefined : proposalState === 'null' ? null : proposalState as 'pending' | 'accepted' | 'dismissed',
       applicationState: applicationState === undefined ? undefined : applicationState === 'null' ? null : applicationState as 'applied' | 'reverted',
     });
     res.json({ ...result, nextAfter: direction === 'backward' || !result.hasMore ? null : result.nextAfter,
@@ -280,6 +280,7 @@ export function setupPagesRoutes(): Router {
     const { batchId, records } = batchWorkspace(req, false);
     res.json({
       batchId,
+      undoUntil: Math.min(...records.map(pageChangeUndoUntil)),
       applied: records.filter((record) => record.applicationState === 'applied').length,
       reverted: records.filter((record) => record.applicationState === 'reverted').length,
     });

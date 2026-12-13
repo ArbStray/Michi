@@ -138,7 +138,10 @@
    takes the hover fill with the ring inside it. */
 .michi-menu button.ui-menu-item { width: 100%; text-align: left; }
 .michi-menu button.ui-menu-item:focus-visible { background: var(--term-hover-bg, var(--term-alt)); outline-offset: -2px; }
-@media (pointer: coarse) { .michi-menu button.ui-menu-item { min-height: 44px; } }
+@media (pointer: coarse) {
+  :is(.michi-menu, .michi-menu-scope) .ui-menu-item { min-height: 44px; }
+  .michi-menu[data-menu='workspace'] { --m-maxHeight: calc(5 * 44px); }
+}
 .michi-menu-list { list-style: none; padding: 0; margin: 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
 /* In a scope (the command palette) the container scrolls and its group lists
    are plain blocks. As scrollers of their own, a wheel over a group found a
@@ -213,17 +216,14 @@
 .michi-menu-search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .michi-menu-autocomplete { display: flex; flex-direction: column; overflow: hidden; }
 .michi-menu-autocomplete .michi-menu-list { max-height: var(--m-maxHeight); }
-/* Hold the list's content height during filtering. The scrollbox itself
-   can still shrink to leave its footer visible when the viewport gets shorter. */
-.michi-menu-autocomplete .michi-menu-list::before {
-  content: '';
-  float: left;
-  width: 0;
-  height: var(--held-list-height);
-}
 .michi-menu-badge { flex-shrink: 0; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-muted); font-size: var(--m-captionSize); border: 1px solid var(--term-line); padding: 0 4px; border-radius: var(--m-itemRadius); }
 .michi-menu-command { flex-shrink: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.michi-menu-footer { flex-shrink: 0; margin-top: 4px; padding: 4px var(--m-rowX); border-top: 1px solid var(--term-line); color: var(--term-muted); font-size: var(--m-captionSize); font-weight: 400; }
+/* The key-hint row that ends a keyboard-driven list (KeyHints.tsx): boxed key
+   caps, each group followed by its verb. Its caller places it. */
+.ui-key-hints { display: flex; align-items: center; gap: 16px; flex-shrink: 0; color: var(--term-muted); font-family: var(--ui-font); font-size: var(--fs-sm); }
+.ui-key-hints kbd { display: inline-block; min-width: 16px; margin-right: 5px; padding: 0 4px; border: 1px solid var(--term-line); border-radius: var(--ui-radius-sm); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 16px; text-align: center; color: var(--term-mid); }
+/* The palette has no title bar: its keys sit in a hint row under the list. */
+.palette-hints { padding: 8px 14px; border-top: 1px solid var(--term-line); }
 /* The / menu: `/name` rows, and the highlighted row's detail beside them
    (under them on a narrow window). The typed part of each name stands out.
    A list with no detail beside it (the /agent picker, a touch screen) fills
@@ -270,7 +270,11 @@
   /* A fixed height: the rows above it stay put while the highlight moves. */
   .michi-slash-detail { flex: 0 0 auto; height: 96px; max-height: none; margin: 4px 0 0; border-left: 0; border-top: 1px solid var(--term-line); }
   .michi-menu[data-menu='slash'] .ui-menu-item { min-height: 44px; }
-  .michi-menu[data-menu='slash'] .michi-menu-footer { display: none; }
+  /* A phone has no keys to press: no key-hint row (the palette's, the New pane
+     chooser's, the New workspace dialog's), and in the palette no shortcut at
+     a row's end; a result's time stays. */
+  .ui-key-hints { display: none; }
+  .michi-menu-scope[data-menu='palette'] .michi-menu-keys:not(.palette-time) { display: none; }
 }
 /* The context-usage hover reads as a label, not a menu column: hug the content
    and keep the row inset small so it does not double the surface padding. */

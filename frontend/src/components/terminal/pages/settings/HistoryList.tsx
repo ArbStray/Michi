@@ -2,14 +2,17 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon, LockIcon, MoreIcon, SearchIcon, type IconComponent } from '../../icons';
 import { Button } from '../../../ui/controls';
 import { fetchTreeMessagePage, fetchWorkspaceStructure } from '../../../../services/api';
+import { LabelSwap } from '../../agentBlockMotion';
+import { useSwapReset } from './SettingsMotion';
 import { useCachedRead } from '../../../../state/cachedRead';
 import { findTreeIdForNode } from '../../../../state/tree';
 import { buildMessagesByNode } from '../../../../state/chatHydration';
 import { visibleMessageText } from '../../../../state/assistantBlocks';
 import type { ChatMessage, ChatNodeState, Project } from '../../../../state/chatTypes';
 import { SearchHighlight } from '../../../ui/SearchHighlight';
+import { HistoryCount } from './HistoryCount';
 import { plural } from 'michi-shared';
-import { useSettingsBack, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
+import { useSettingsEntrance, useSettingsBack, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { isImeComposing } from '../../../../lib/ime';
 import { listPageTrash, type PageTrashEntry } from '../../../../services/api/pages';
 import { loadResource, readResource, resourceKey, subscribeResource, writeResource } from '../../../../state/pages/resourceCache';
@@ -55,7 +58,7 @@ export function HistoryFilter<T extends string>({ label, value, options, onChang
 }) {
   return <div className="settings-history__filter" role="group" aria-label={label}>
     {options.map(option => <button key={option.value} type="button" aria-pressed={value === option.value} onClick={() => onChange(option.value)}>
-      {option.label} <em>{option.count}</em>
+      {option.label} <em><HistoryCount value={option.count} /></em>
     </button>)}
   </div>;
 }
@@ -90,24 +93,29 @@ export function SelectionBar({ count, total, onToggleAll, onCancel, cancelRef, c
  * scroll, and Escape clears a selection before it closes anything else.
  */
 export function HistoryToolbar({ selecting = false, onClearSelection, children }: { selecting?: boolean; onClearSelection?: () => void; children: React.ReactNode }) {
+  const swapKey = useSwapReset(String(selecting));
   return <div className="settings-history__toolbar" data-selecting={selecting || undefined}
     onKeyDown={event => { if (event.key === 'Escape' && selecting && onClearSelection) { event.stopPropagation(); onClearSelection(); } }}>
-    {children}
+    {onClearSelection ? <LabelSwap key={swapKey} k={String(selecting)} as="div" style={{ width: '100%' }}>
+      <div className="settings-history__tools" data-selecting={selecting || undefined}>{children}</div>
+    </LabelSwap> : children}
   </div>;
 }
 
-export function HistoryGroup({ title, badge, count, footer, children }: {
+export function HistoryGroup({ title, badge, count, countScope, population, footer, children }: {
   title: string;
   badge?: React.ReactNode;
   /** Absent when the number would mislead: a source that couldn't say what it holds. */
   count?: number;
+  countScope?: string;
+  population?: number;
   /** Under the rows: notes about the group. */
   footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const id = useId();
   return <section className="settings-history__group" aria-labelledby={id}>
-    <h3 id={id} className="settings-history__group-title">{badge}{title}{count !== undefined && <> <em aria-label={plural(count, 'item')}>{count}</em></>}</h3>
+    <h3 id={id} className="settings-history__group-title">{badge}{title}{count !== undefined && <> <em aria-label={plural(count, 'item')}>{countScope === undefined ? count : <HistoryCount key={countScope} value={count} population={population} />}</em></>}</h3>
     {React.Children.toArray(children).length > 0 && <ul className="settings-history__card">{children}</ul>}
     {footer}
   </section>;
@@ -191,7 +199,8 @@ export function HistoryLoading({ label }: { label: string }) {
  * over Settings. Back (the link, Escape, or the phone's header Back)
  * returns to the list; the actions stay at the bottom of the page.
  */
-export function HistoryDetail({ backLabel, onBack, icon: Icon, kind, title, details, actions, note, readOnly = true, pageTitle = false, lead, children }: {
+export function HistoryDetail({ entrance = true, backLabel, onBack, icon: Icon, kind, title, details, actions, note, readOnly = true, pageTitle = false, lead, children }: {
+  entrance?: boolean;
   backLabel: string;
   onBack: () => void;
   icon: IconComponent;
@@ -209,12 +218,13 @@ export function HistoryDetail({ backLabel, onBack, icon: Icon, kind, title, deta
   lead?: React.ReactNode;
   children?: React.ReactNode;
 }) {
+  const enter = useSettingsEntrance(entrance);
   const phone = useSettingsPhone();
   const heading = useRef<HTMLHeadingElement>(null);
   useSettingsBack(onBack);
   useSettingsPageTitle(pageTitle);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
-  return <div className="settings-history__detail"
+  return <div className="settings-history__detail" data-entrance={enter || undefined}
     onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
     {!phone && <button type="button" className="settings-history__back" onClick={onBack}><ChevronLeftIcon aria-hidden="true" />{backLabel}</button>}
     {pageTitle

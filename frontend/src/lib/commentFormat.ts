@@ -24,14 +24,27 @@ export function truncateQuotePreview(
   text: string,
   max: number = QUOTE_PREVIEW_MAX,
 ): string {
+  const { head, tail } = splitQuotePreview(text, max);
+  return tail === undefined ? head : `${head} ... ${tail}`;
+}
+
+/**
+ * The two ends truncateQuotePreview keeps, for a reader that draws its own
+ * gap between them. `tail` is absent when the passage fits.
+ */
+export function splitQuotePreview(
+  text: string,
+  max: number = QUOTE_PREVIEW_MAX,
+): { head: string; tail?: string } {
   const glyphs = Array.from(text);
-  if (glyphs.length <= max) return text;
+  if (glyphs.length <= max) return { head: text };
   const budget = max - 3; // reserve ` ... ` — counted generously.
   const headLen = Math.ceil(budget / 2);
   const tailLen = budget - headLen;
-  const head = glyphs.slice(0, headLen).join('').trimEnd();
-  const tail = glyphs.slice(glyphs.length - tailLen).join('').trimStart();
-  return `${head} ... ${tail}`;
+  return {
+    head: glyphs.slice(0, headLen).join('').trimEnd(),
+    tail: glyphs.slice(glyphs.length - tailLen).join('').trimStart(),
+  };
 }
 
 /**

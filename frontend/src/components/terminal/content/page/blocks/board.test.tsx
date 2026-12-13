@@ -45,7 +45,7 @@ describe('topic-map', () => {
     const tiles = container.querySelectorAll('.michi-doc-topic__body');
     expect(tiles).toHaveLength(2);
     expect(tiles[0]!.getAttribute('data-tone')).toBe('warn');
-    expect(screen.getByLabelText('2 waiting on you')).toBeTruthy();
+    expect(screen.getByLabelText('2 need you')).toBeTruthy();
     const strip = tiles[0]!.querySelectorAll('.michi-doc-topic__strip i');
     expect(strip).toHaveLength(14);
     // Today and four days ago are on; the October day is outside the strip.

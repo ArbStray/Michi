@@ -78,8 +78,6 @@ export type AttentionTargetV1 =
   | { type: 'agent'; ref: string; open: CompanionTarget; workspaceId: string }
   | { type: 'scheduled_run'; runId: string; jobId: string; nodeId: string | null; workspaceId: string };
 
-export type AttentionTargetType = AttentionTargetV1['type'];
-
 export interface AttentionNotificationV1 {
   id: string;
   key: string;
@@ -298,12 +296,16 @@ export interface AttentionCopy {
   body: string;
 }
 
-export function approvalAttentionCopy(toolTitle: string | null | undefined): AttentionCopy {
-  return { title: 'Tool approval needed', body: toolTitle || 'A tool is waiting for your approval' };
+export function approvalAttentionCopy(threadTitle: string | null | undefined, toolTitle: string | null | undefined): AttentionCopy {
+  const title = threadTitle?.trim();
+  const body = toolTitle || 'A tool is waiting for your approval';
+  return title ? { title, body: `Approve: ${body}` } : { title: 'Tool approval needed', body };
 }
 
-export function questionAttentionCopy(question: string | null | undefined): AttentionCopy {
-  return { title: 'Agent needs your input', body: question || 'Please answer' };
+export function questionAttentionCopy(threadTitle: string | null | undefined, question: string | null | undefined): AttentionCopy {
+  const title = threadTitle?.trim();
+  const body = question || 'Please answer';
+  return title ? { title, body: `Question: ${body}` } : { title: 'Agent needs your input', body };
 }
 
 /**

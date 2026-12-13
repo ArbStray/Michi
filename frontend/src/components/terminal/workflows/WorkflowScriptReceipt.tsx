@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { parseWorkflowScriptToolResult, type WorkflowScriptToolResult } from 'michi-shared';
+import { isWorkflowRunTerminal, parseWorkflowScriptToolResult, type WorkflowScriptToolResult } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
 import { useOptionalWorkflowDomain, useRefetchPartialWorkflowRun, useWorkflowRun, workflowRunKey } from '../../../state/workflowDomain';
@@ -7,10 +7,10 @@ import { useWorkflowScriptsAvailability } from '../../../state/workflowScriptsAv
 import { michiToolNamed, normalizeToolResultEnvelope } from '../../../lib/turnPageReceipt';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { openWorkflowRunDrawer, type WorkflowRunFocus } from '../backgroundWork/backgroundWorkEvents';
-import { WorkflowIcon } from '../icons';
 import { CompareRunCard } from '../multiModel/CompareRunCard';
 import { isCompareScriptRun } from '../multiModel/compareRun';
-import { WorkflowPlanCard } from './WorkflowPlanCard';
+import { FinishedRunLine } from './MessageWorkflowRuns';
+import { PlanKindIcon, WorkflowPlanCard } from './WorkflowPlanCard';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { useWorkflowPlanCommands } from './useWorkflowPlanCommands';
 import './WorkflowRunCard.css';
@@ -20,7 +20,8 @@ import './WorkflowPlanCard.css';
  * Under a reply: the card of each script workflow its propose_workflow or
  * run_workflow calls made. A proposal shows the plan card until Start, then
  * the run card in its place; a trusted recipe run_workflow started shows the
- * run card at once. A plan the agent revised in place since is one line
+ * run card at once. A run that has ended is one line (FinishedRunLine) in
+ * the card's place. A plan the agent revised in place since is one line
  * here; the reply that proposed the revision has the card. A Compare that
  * runs on the workflow engine (its plan's card 'compare') shows the compare
  * skin in every phase instead. Known by the call's output (JSON first), as
@@ -47,7 +48,7 @@ function scriptResults(tools: readonly ToolCallState[]): WorkflowScriptToolResul
 function RevisedPlanLine({ name, revision }: { name: string; revision: number }) {
   return (
     <article className="workflow-run-card wf-plan-card wf-plan-card--gone" data-testid="workflow-plan-revised" aria-label={`Workflow plan ${name}, revised below`}>
-      <span className="workflow-run-card__eyebrow"><WorkflowIcon size="sm" className="workflow-run-card__icon" />Workflow plan</span>
+      <PlanKindIcon />
       <span className="wf-plan-title-inline">{name}</span>
       <span className="wf-plan-gone">Plan revised below (version {revision})</span>
     </article>
@@ -82,6 +83,8 @@ const ConnectedScriptRunCard = React.memo(function ConnectedScriptRunCard({ iden
   if (revision !== undefined && revision < plan.planRevision) card = <RevisedPlanLine name={run.name} revision={plan.planRevision} />;
   else if (isCompareScriptRun(run)) card = <CompareRunCard run={run} identity={identity} pending={pending} error={error} readOnly={readOnly} onOpenDrawer={onOpenRow} />;
   else if (plan.phase !== 'started') card = <WorkflowPlanCard run={run} identity={identity} commands={commands} pending={pending} error={error} readOnly={readOnly} onRefresh={refresh} />;
+  // A finished run is one line; a failed command keeps the card, which shows the alert.
+  else if (isWorkflowRunTerminal(run.status) && !error) card = <FinishedRunLine run={run} onOpen={onOpen} />;
   else {
     card = (
       <WorkflowRunCard

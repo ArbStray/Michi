@@ -10,8 +10,7 @@ import { buildPreamble } from '../src/agents/preamble';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 import { chatOwner, runOwner } from './helpers/owners';
 
-const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const model = { id: 'pi-model', provider: 'deepseek', contextWindow: 1000 };
 const QUESTIONS = [
   { question: 'Which color?', header: 'Color', options: [{ label: 'Blue', description: 'Calm' }, { label: 'Red' }] },

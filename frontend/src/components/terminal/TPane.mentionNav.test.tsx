@@ -15,7 +15,6 @@ vi.mock('../../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChatAndObserve: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),

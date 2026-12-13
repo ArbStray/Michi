@@ -143,7 +143,7 @@ export function buildTranscriptMarkdown(
 ): string {
   const payload = buildExportPayload(project, rootNodeId, nodes);
   const nodeList = selectedPayloadNodes(payload, nodeIds);
-  if (nodeList.length === 0) throw new Error('No nodes to export.');
+  if (nodeList.length === 0) throw new Error('No chats to export.');
 
   const rootTitle = payload.rootTitle || project.name;
   const lines: string[] = [

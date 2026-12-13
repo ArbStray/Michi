@@ -1362,10 +1362,6 @@ button.michi-db-thread:hover {
   color: var(--term-waiting-text);
   font-weight: 500;
 }
-.michi-card__none {
-  color: var(--term-faint);
-  font-size: var(--fs-sm);
-}
 .michi-task-status[data-status='todo'] { color: var(--term-muted); }
 .michi-task-status[data-status='doing'] { color: var(--term-mid); }
 .michi-task-status[data-status='waiting'] { color: var(--term-waiting); }

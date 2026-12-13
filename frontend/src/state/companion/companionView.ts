@@ -90,14 +90,16 @@ export function companionPipelineWatchLine(includeFavorites: boolean, named: num
 
 /**
  * A watch in a few words: "CRs by caseylee · ExampleCatalogService*",
- * "Pipeline Foo". From a watch, a card's entry, or a bare id
+ * "CRs posted in #demo-dev", "Pipeline Foo". From a watch, a card's entry, or a bare id
  * (`<kind>:<subject>`; subjects never hold a colon).
  */
-export function companionWatchLabel(watch: Pick<CompanionWatch, 'kind' | 'subject'> & { packages?: readonly string[]; authors?: readonly string[]; reviewers?: readonly string[] } | string): string {
+export function companionWatchLabel(watch: Pick<CompanionWatch, 'kind' | 'subject' | 'name'> & { packages?: readonly string[]; authors?: readonly string[]; reviewers?: readonly string[] } | string): string {
   const entry = typeof watch === 'string'
     ? { kind: watch.slice(0, watch.indexOf(':')) as CompanionWatchKind, subject: watch.slice(watch.indexOf(':') + 1), packages: [] as readonly string[] }
     : watch;
+  if (entry.kind === 'cr.script' && typeof watch !== 'string') return watch.name ?? watch.subject;
   if (entry.kind === 'pipeline') return `Pipeline ${entry.subject}`;
+  if (entry.kind === 'cr.channel') return `CRs posted in #${entry.subject}`;
   if (entry.kind === 'cr.author') return [`CRs by ${entry.subject}`, ...(entry.packages?.length ? [entry.packages.join(', ')] : [])].join(' · ');
   if (entry.kind === 'cr.rule' && typeof watch !== 'string') return companionCrRuleText(watch);
   return typeof watch === 'string' ? watch : entry.subject;

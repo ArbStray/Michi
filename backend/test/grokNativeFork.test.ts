@@ -10,8 +10,8 @@ import type { ForkAgentSessionOptions } from '../src/agents/types';
 
 const bridge: AgentToolBridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 function runtime(): GrokRuntime {

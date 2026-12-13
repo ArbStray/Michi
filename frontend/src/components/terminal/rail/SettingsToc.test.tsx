@@ -6,16 +6,16 @@ import { SettingsToc } from './SettingsToc';
 // jsdom lays nothing out: each test says how tall the page is and where its groups sit.
 const layout = vi.hoisted(() => ({ scrollHeight: 3800, clientHeight: 700, tops: {} as Record<string, number> }));
 
-function Page({ titles }: { titles: string[] }) {
+function Page({ titles, page = "first" }: { titles: string[]; page?: string }) {
   const ref = useRef<HTMLElement>(null);
   return (
     <div>
-      <section ref={ref} data-testid="page">
+      <section key={page} ref={ref} data-testid="page">
         {titles.map((title) => (
           <section key={title} data-title={title}><h2 className="settings-section__title">{title}</h2></section>
         ))}
       </section>
-      <SettingsToc contentRef={ref} />
+      <SettingsToc pageKey={page} contentRef={ref} />
     </div>
   );
 }
@@ -71,4 +71,20 @@ describe('SettingsToc', () => {
     await frame();
     expect(screen.queryByRole('navigation', { name: 'On this page' })).toBeNull();
   });
+});
+
+it('keeps the directory across long pages and replaces its targets before paint', () => {
+  const view = render(<Page titles={['Name', 'Watching', 'Writing']} />);
+  const nav = screen.getByRole('navigation');
+  view.rerender(<Page page="next" titles={['Model', 'Watching', 'Writing']} />);
+  expect(screen.getByRole('navigation')).toBe(nav);
+  expect(screen.getByRole('button', { name: 'Model' })).toBeTruthy();
+  expect(nav.hasAttribute('data-late')).toBe(false);
+});
+
+it('fades the directory only when the visible page gains enough groups', async () => {
+  const view = render(<Page titles={['Name']} />);
+  view.rerender(<Page titles={['Name', 'Watching', 'Writing']} />);
+  await screen.findByRole('navigation');
+  expect(screen.getByRole('navigation').hasAttribute('data-late')).toBe(true);
 });

@@ -54,7 +54,7 @@ for (const engine of ['v2', 'v3'] as const) {
     let runtime: AcpAgentRuntime | undefined;
     try {
       runtime = new (require('michi-runtime/internal/adapters/kiro/AcpAgentRuntime').AcpAgentRuntime)({
-        bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+        bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
         defaultCwd: directory, ...kiroEnvOptions(), host: michiTestHost(), engine,
       }) as AcpAgentRuntime;
       const nodeId = randomUUID();

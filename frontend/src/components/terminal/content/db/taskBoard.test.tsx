@@ -1,3 +1,5 @@
+import { MotionConfig } from 'motion/react';
+import { TaskStatusGlyph } from './TaskStatusGlyph';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -48,7 +50,7 @@ describe('the task board', () => {
     expect(within(first).getAllByRole('button').map((button) => button.textContent)).toEqual(['Schema naming', 'Tests', 'Docs pass']);
     expect(within(first).getByText('+1')).toBeTruthy();
     expect(cardOf('Ship docs').textContent).not.toContain('Next:');
-    expect(within(screen.getByRole('region', { name: 'To do' })).getByText('No conversations yet')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'To do' })).queryByText('No conversations yet')).toBeNull();
     // Status heads draw the task status glyph, apart from conversation dots.
     expect(screen.getByRole('region', { name: 'Waiting on you' }).querySelector('.michi-task-status[data-status="waiting"]')).not.toBeNull();
   });
@@ -56,7 +58,7 @@ describe('the task board', () => {
   it('marks a card whose conversation waits on you, unless the task already waits on you', () => {
     render(<Harness initial={taskDatabase(rows)} states={states} />);
     expect(cardOf('Pick a schema naming rule').getAttribute('data-attention')).toBe('true');
-    expect(cardOf('Pick a schema naming rule').textContent).toContain('Waiting on you');
+    expect(cardOf('Pick a schema naming rule').textContent).toContain('Needs you');
     expect(cardOf('Write the migration').getAttribute('data-attention')).toBeNull();
   });
 
@@ -111,4 +113,13 @@ describe('a task database’s core columns', () => {
     expect(within(menu).getByRole('menuitem', { name: /^Type/ })).toBeTruthy();
     expect(within(menu).getByRole('menuitem', { name: 'Delete column' })).toBeTruthy();
   });
+});
+
+it('fades the Done check at full size when motion is reduced', () => {
+  const glyph = (status: string) => <MotionConfig reducedMotion="always"><TaskStatusGlyph status={status} /></MotionConfig>;
+  const { container, rerender } = render(glyph('doing'));
+  rerender(glyph('done'));
+  const layer = container.querySelector('[data-status="done"]')!.parentElement!;
+  expect(layer.style.transform).not.toContain('scale(');
+  expect(layer.style.opacity).toBe('0');
 });

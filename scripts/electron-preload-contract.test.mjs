@@ -96,6 +96,23 @@ test('backdrop capture forwards the rect and returns the image unchanged', async
   assert.deepEqual(calls, [['app:captureBackdrop', rect]]);
 });
 
+test('Copy sends the exact text and returns the native write result', async () => {
+  const { bridge, calls, responses } = loadPreload();
+  responses.set('app:writeClipboardText', true);
+  assert.equal(await bridge.writeClipboardText('First line\n第二行'), true);
+  responses.set('app:writeClipboardText', false);
+  assert.equal(await bridge.writeClipboardText(''), false);
+  assert.deepEqual(calls, [['app:writeClipboardText', 'First line\n第二行'], ['app:writeClipboardText', '']]);
+});
+
+test('Copy image forwards PNG bytes to the native writer', async () => {
+  const { bridge, calls, responses } = loadPreload();
+  const bytes = Uint8Array.from([137, 80, 78, 71]).buffer;
+  responses.set('app:writeClipboardImage', true);
+  assert.equal(await bridge.writeClipboardImage(bytes), true);
+  assert.deepEqual(calls, [['app:writeClipboardImage', bytes]]);
+});
+
 test('the UI token comes from main on its own channel, null included', async () => {
   const { bridge, calls, responses } = loadPreload();
   responses.set('desktop:uiToken', 'token-1');

@@ -11,10 +11,13 @@ test('scopes Workflows to the selected runtime and hides unavailable runtimes in
   await bootWithWorkspace(page, 'Runtime visibility');
   await openSettings(page, 'Runtime (global)');
   await expect(page.getByRole('switch', { name: 'Workflows for Kiro' })).toHaveAttribute('aria-checked', 'true');
-  const runtime = page.getByRole('combobox', { name: 'Runtime', exact: true });
-  await expect(runtime.locator('option[value="crew"]')).toHaveCount(0);
-  await runtime.selectOption('claude');
+  await page.getByRole('button', { name: /^New chats/ }).click();
+  const defaults = page.getByRole('dialog', { name: 'Model settings' });
+  await defaults.getByRole('button', { name: /Select runtime:/ }).click();
+  await expect(defaults.getByRole('menuitemradio', { name: /Kiro Crew/ })).toHaveCount(0);
+  await defaults.getByRole('menuitemradio', { name: 'Claude', exact: true }).click();
   await expect(page.getByRole('switch', { name: /Workflows/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await leaveSettings(page);
   await page.getByRole('button', { name: /^Model settings:/ }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });

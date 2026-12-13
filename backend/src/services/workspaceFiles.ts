@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Request } from 'express';
+import { artifactNameFromText } from 'michi-shared';
 import { isWithinRoot, PathSandboxError } from '../agents/tools/pathSandbox';
 import { deriveVerifiedSandboxCwd, NotFoundError } from './workspaceSandbox';
 import { getWorkspace } from './dbRepository';
@@ -66,11 +67,15 @@ export type WorkspaceFilePlacement =
   | { status: number; error: string };
 
 /** Sanitise originalName and pick the first free name for it in cwd/subdir,
- * creating the directory. The caller writes the bytes to target. */
+ * creating the directory. The caller writes the bytes to target. The file on
+ * disk gets an ASCII name; `name`, which an Artifact made from it goes by,
+ * follows the shared @name rule (artifactNameFromText), so `札幌.pdf` is
+ * @札幌, with the file's collision suffix. */
 export function placeWorkspaceFile(cwd: string, subdir: string, originalName: string): WorkspaceFilePlacement {
   const base = path.basename(originalName);
   const ext = path.extname(base);
   const stem = base.slice(0, base.length - ext.length).replace(/[^a-zA-Z0-9_-]/g, '_') || 'file';
+  const artifactName = artifactNameFromText(base.slice(0, base.length - ext.length)) || stem;
   const safeExt = ext.replace(/[^a-zA-Z0-9.]/g, '');
   const dir = path.join(cwd, subdir);
   try {
@@ -78,14 +83,14 @@ export function placeWorkspaceFile(cwd: string, subdir: string, originalName: st
   } catch (err) {
     return { status: 500, error: `mkdir ${subdir} failed: ${(err as Error).message}` };
   }
-  let name = stem;
+  let name = artifactName;
   let filename = `${stem}${safeExt}`;
   let attempt = 0;
   // lstat, not existsSync: a dangling link keeps its name, so no write follows it.
   while (fs.lstatSync(path.join(dir, filename), { throwIfNoEntry: false })) {
     attempt += 1;
-    name = `${stem}-${attempt}`;
-    filename = `${name}${safeExt}`;
+    name = `${artifactName}-${attempt}`;
+    filename = `${stem}-${attempt}${safeExt}`;
     if (attempt > 9999) return { status: 500, error: 'could not allocate unique filename' };
   }
   const target = path.join(dir, filename);

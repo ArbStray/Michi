@@ -6,9 +6,7 @@ const actorFor = (source: ChangeSource): 'user' | 'agent' => source.kind === 'us
 
 function validateComponentProps(workspaceId: string, ownerUserId: string, componentId: string, pinnedVersion: number | undefined, props: unknown): number {
   const version = pageComponents.read(workspaceId, ownerUserId, componentId, pinnedVersion).version;
-  if (pageComponents.validateProps(workspaceId, ownerUserId, componentId, version, props) === null) {
-    throw new PageWriteError(400, 'invalid', 'Invalid component props');
-  }
+  pageComponents.validateProps(workspaceId, ownerUserId, componentId, version, props);
   return version;
 }
 

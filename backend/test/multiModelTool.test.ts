@@ -168,8 +168,9 @@ describe('catalog entries', () => {
   test('the tool is today\'s, byte for byte (workflow plans, which changed it, were retired); the kill switch removes it', () => {
     const propose = () => listEnabledBuiltinTools().find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL);
     const today = BUILTIN_TOOLS.find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL)!;
-    // Pinned so a change to what an agent sees of the tool is deliberate (2026-11-26: branches answer independently, a synthesis compares them).
-    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), '6b48c9d65b9f58bdf6ac087a704ebd27c472e18f1c0de3224ecbe2c4151adb92');
+    // Pinned so a change to what an agent sees of the tool is deliberate (2026-11-26: branches answer independently, a synthesis compares them;
+    // 2026-12-10: answering branches inherit chat permissions and the synthesis reads only).
+    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), '452da7211da78c0f3e9173b00fc52c2f4ef362c4dfce3a5c75007162b0037e95');
     assert.equal(propose(), today);
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     assert.equal(propose(), undefined);
@@ -240,7 +241,7 @@ describe('tool surfaces', () => {
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
-  const slotCallbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null, onAskUser: async () => null };
+  const slotCallbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); }, onAskUser: async () => null };
 
   async function mcpTools(t: any, binding: { nodeId: string | null; workspaceId: string | null }, extra: Record<string, unknown> = {}, sessionId = 'n-a') {
     const slot = new McpSlotRegistry().create(sessionId, '/tmp', null, { ...slotCallbacks, ...extra } as never, binding);

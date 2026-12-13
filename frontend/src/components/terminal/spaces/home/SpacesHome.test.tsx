@@ -9,6 +9,8 @@ import type { MetaAgentUpdateState } from '../../../../state/metaAgent/metaAgent
 import type { MetaAgentOverviewLoad } from '../../../../state/metaAgent/useMetaAgentOverview';
 
 const mocks = vi.hoisted(() => ({
+  homePending: false,
+  homeStale: false,
   page: null as unknown as PageDto,
   changes: [] as unknown[],
   activity: [] as unknown[],
@@ -45,7 +47,7 @@ const resource = (data: unknown) => {
 };
 
 vi.mock('../../../../state/pages/useSpacesHome', () => ({
-  useSpacesHome: () => resource({ role: 'spaces-home', page: mocks.page, layoutRules: [] }),
+  useSpacesHome: () => ({ ...resource({ role: 'spaces-home', page: mocks.page, layoutRules: [] }), status: mocks.homePending ? 'loading' : 'ready', stale: mocks.homeStale }),
   useSpacesHomeWorkspaces: () => resource([{ workspaceId: 'ws-1', workspaceName: 'sample-project', homePageId: 'wh', hiddenAt: null, firstRun: null }]),
   useSpaceActivity: () => resource(mocks.activity),
   useProgressCards: () => resource([]),
@@ -193,7 +195,7 @@ const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) 
 describe('Spaces Home', () => {
   it('reads top to bottom: lead, the line to Today, longer blocks, activity, workspaces, the rest', () => {
     render(<SpacesHomeView now={new Date(2026, 9, 23)} />);
-    expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Pages' })).toBeTruthy();
     expect(document.querySelector('.spaces-home-status')).toBeNull();
     const text = (value: string) => screen.getByText(value);
     const order = [text('Block a'), screen.getByRole('button', { name: 'Open Today' }),
@@ -205,7 +207,7 @@ describe('Spaces Home', () => {
     const updatedAt = Date.now() - 5 * 60_000;
     mocks.page = { ...homePage([block('a')]), updatedAt };
     render(<SpacesHomeView />);
-    const title = screen.getByRole('heading', { level: 1, name: 'Home' });
+    const title = screen.getByRole('heading', { level: 1, name: 'Pages' });
     const updated = screen.getByText('Updated 5m ago');
     expect(title.closest('header')?.contains(updated)).toBe(true);
     expect(before(title, updated)).toBe(true);
@@ -454,13 +456,35 @@ describe('Spaces Home', () => {
       recentRuns: [] } as unknown as MetaAgentOverview };
     render(<SpacesHomeView />);
     const line = document.querySelector('.spaces-home-status[data-mode="stopped"]')!;
-    expect(line.textContent).toBe('Pages upkeep stopped: Codex is not installed on this computer·Retry·Change runtime·Details');
+    // Retry reserves its busy label in the same cell, aria-hidden; read what a reader sees.
+    const shown = line.cloneNode(true) as Element; shown.querySelectorAll('.ui-busy-label > [aria-hidden="true"]').forEach((n) => n.remove());
+    expect(shown.textContent).toBe('Pages upkeep stopped: Codex is not installed on this computer·Retry·Change runtime·Details');
     expect(screen.queryByText(/checks new conversations/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(within(screen.getByRole('list', { name: 'Pages upkeep per workspace' })).getByText('Stopped: Codex is not installed on this computer')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Change runtime' }));
     expect(mocks.openSettings).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(mocks.retryStopped).toHaveBeenCalledWith('local'));
+  });
+
+  it('keeps the usual line when one workspace stopped while another keeps updating: the stop and its Retry are in that row', async () => {
+    mocks.retryStopped.mockResolvedValue(undefined);
+    mocks.overview = { kind: 'ready', at: 0, overview: { state: 'error', error: 'Claude is not installed on this computer',
+      stopped: { reason: 'runtime-missing', message: 'Claude is not installed on this computer', workspaceIds: ['ws-1'] },
+      cursors: [
+        { workspaceId: 'ws-1', workspaceName: 'sample-project', cursor: 3, unread: 2, lastRunAt: null, state: 'error',
+          problem: { reason: 'runtime-missing', message: 'Claude is not installed on this computer', stopped: true } },
+        { workspaceId: 'ws-2', workspaceName: 'michi', cursor: 9, unread: 0, lastRunAt: null, state: 'synced' }],
+      recentRuns: [] } as unknown as MetaAgentOverview };
+    render(<SpacesHomeView />);
+    expect(document.querySelector('.spaces-home-status[data-mode="normal"]')).toBeTruthy();
+    expect(screen.queryByText(/Pages upkeep stopped/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const row = within(screen.getByRole('list', { name: 'Pages upkeep per workspace' })).getByText('Stopped: Claude is not installed on this computer').closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Change runtime for sample-project' }));
+    expect(mocks.openSettings).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(row).getByRole('button', { name: 'Retry sample-project' }));
     await waitFor(() => expect(mocks.retryStopped).toHaveBeenCalledWith('local'));
   });
 
@@ -480,7 +504,7 @@ describe('Spaces Home', () => {
     mocks.agent = { status: 'ready', info: { ...INFO, resolved: { ...INFO.resolved, runtimeId: 'crew' }, availability: { available: false, reason: 'Pages upkeep does not run on Kiro Crew yet.' } }, error: null };
     render(<SpacesHomeView />);
     expect(screen.getByText('Pages upkeep isn’t running · Pages upkeep does not run on Kiro Crew yet.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Settings › Michi › Background work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Settings › Michi › Check-ins and Pages upkeep' }));
     expect(mocks.openSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -489,7 +513,7 @@ describe('Spaces Home', () => {
     render(<SpacesHomeView />);
     expect(screen.getByText('Pages upkeep isn’t running · Scheduled jobs are off on this backend')).toBeTruthy();
     // Settings cannot turn scheduled jobs on.
-    expect(screen.queryByRole('button', { name: 'Settings › Michi › Background work' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Settings › Michi › Check-ins and Pages upkeep' })).toBeNull();
   });
 
   it('says not running when the overview reports scheduled jobs off, though the first-run start never answered 409', () => {
@@ -544,4 +568,25 @@ describe('Spaces Home', () => {
     view.rerender(<SpacesHomeView />);
     expect(linked().getAttribute('data-home-tone')).toBe('pending');
   });
+});
+
+it('arrives over the watched skeleton and fades a later stale note in place', () => {
+  const page = mocks.page;
+  mocks.page = null as unknown as PageDto;
+  mocks.homePending = true;
+  try {
+    const view = render(<SpacesHomeView />);
+    expect(screen.getByText('Loading Pages…')).toBeTruthy();
+    mocks.homePending = false;
+    mocks.page = page;
+    view.rerender(<SpacesHomeView />);
+    expect(view.container.querySelector('main[data-arriving] .spaces-arrival-ghost[inert]')).toBeTruthy();
+    mocks.homeStale = true;
+    view.rerender(<SpacesHomeView />);
+    expect(screen.getByText(/Showing the last saved Home\. Reconnect/).hasAttribute('data-fade-in')).toBe(true);
+  } finally {
+    mocks.homePending = false;
+    mocks.homeStale = false;
+    mocks.page = page;
+  }
 });

@@ -94,7 +94,7 @@ export interface RuntimeRunExecutorDeps {
     readOnlyReach: ReadOnlyRunReach | null;
   }) => RuntimePermissionBroker;
   /** Works out a read-only Run's reach when its Attempt opens; tests give their own home and Michi folders. */
-  readOnlyReach?: (cwd: string) => ReadOnlyRunReach;
+  readOnlyReach?: (cwd: string, options?: { secretFiles?: boolean }) => ReadOnlyRunReach;
 }
 
 /**
@@ -121,11 +121,37 @@ function profileFor(spec: AgentRunSpec): RuntimeProfileV1 {
   return spec.effectiveDefinition.runtimeProfile;
 }
 
+/**
+ * What the Run's own environment means for its work, which a task written
+ * by another agent tends to get wrong: in its own worktree, Michi commits
+ * the changes when the Run ends completed (gitHandoff) and a partial result
+ * gets no commit; a spawn_agent Run's request to leave its sandbox or
+ * permissions is refused at once (denyRuntimePermission), so retrying it
+ * only spends the Run. A check the sandbox stops is named in the result,
+ * not a reason to stop short of completed.
+ */
+function environmentNotes(spec: AgentRunSpec): string | null {
+  const notes: string[] = [];
+  if (spec.executionEnvironment?.kind === 'git_worktree') {
+    notes.push('You work in a Git worktree of your own. Leave Git to Michi: do not stage, commit, reset or switch branches. '
+      + 'When you finish with status completed, Michi turns your changes into a commit for whoever delegated the task; a partial result gets no commit.');
+  }
+  if (spec.inheritedPermissions && !spec.workflowRunId) {
+    notes.push('Michi refuses at once any request to leave your sandbox or permissions; do not retry one or look for a way around it.');
+  }
+  if (notes.length === 0) return null;
+  notes.push('When a check cannot run here (a test the sandbox stops, a site it cannot reach), name it in unresolvedIssues '
+    + 'and still finish with status completed if the work itself is done.');
+  return `Your environment:\n${notes.join('\n')}`;
+}
+
 function bootstrap(spec: AgentRunSpec, structured: { schema: Record<string, unknown>; mode: 'native' | 'tool' } | null): string {
+  const environment = environmentNotes(spec);
   return [
     'You are executing a durable Michi Agent Run. Do not assume any Parent conversation history.',
     `Agent instructions:\n${spec.effectiveDefinition.instructions}`,
     `Task:\n${spec.task}`,
+    ...(environment ? [environment] : []),
     `Context manifest (immutable snapshots and inline context):\n${JSON.stringify(spec.contextManifest)}`,
     `Expected result contract:\n${JSON.stringify(spec.expectedResult)}`,
     `Recovery envelope:\n${JSON.stringify(spec.recoveryEnvelope)}`,
@@ -280,14 +306,14 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
   private readonly resolveRuntime: (runtimeId: string) => AgentRuntime | undefined;
   private readonly registry: RuntimeRunAdapterRegistry;
   private readonly createPermissionBroker: NonNullable<RuntimeRunExecutorDeps['createPermissionBroker']>;
-  private readonly readOnlyReach: (cwd: string) => ReadOnlyRunReach;
+  private readonly readOnlyReach: (cwd: string, options?: { secretFiles?: boolean }) => ReadOnlyRunReach;
 
   constructor(deps: RuntimeRunExecutorDeps = {}) {
     this.platform = deps.platform ?? process.platform;
     this.resolveRuntime = deps.resolveRuntime ?? getRuntime;
     this.registry = deps.registry
       ?? new RuntimeRunAdapterRegistry(deps.adapters);
-    this.readOnlyReach = deps.readOnlyReach ?? ((cwd) => readOnlyRunReach(cwd));
+    this.readOnlyReach = deps.readOnlyReach ?? ((cwd, options) => readOnlyRunReach(cwd, undefined, options));
     this.createPermissionBroker = deps.createPermissionBroker ?? (({ spec, readOnlyReach }) => {
       // A bare name on an allowlisted Claude or Pi Run identifies its own registered tool.
       // A runtime with its own tool catalog must preserve Michi's qualified identity.
@@ -357,11 +383,16 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       json(spec.effectiveDefinition.capabilitySnapshot));
     // What a read-only Run never reads, and where it reads without asking (A2): its broker and, for Codex, its sandbox.
     // A Run that writes in place, or only its folders, never touches those locations either.
+    const wantsInternet = this.runReachesInternet(spec, adapter);
     let readOnlyReach: ReadOnlyRunReach | null = null;
-    if (readOnly || spec.executionEnvironment.writable || runWritesInPlace(spec.executionEnvironment)) {
-      try { readOnlyReach = this.readOnlyReach(spec.executionEnvironment.cwd); }
+    // A Run that reaches the internet never reads them either: with the network, a credential is a way to act as the user.
+    // Its sandbox denies paths, not names, so the secret-named files of its cwd are found and named first.
+    if (readOnly || wantsInternet || spec.executionEnvironment.writable || runWritesInPlace(spec.executionEnvironment)) {
+      try { readOnlyReach = this.readOnlyReach(spec.executionEnvironment.cwd, wantsInternet ? { secretFiles: true } : undefined); }
       catch (error) { return this.failedHandle(classifyError(error), spec.recoveryEnvelope); }
     }
+    // A scan that stopped short could have missed one: that Run stays offline.
+    const internet = wantsInternet && readOnlyReach?.secretFilesComplete === true;
     const writableRoots = readOnly ? undefined : spec.executionEnvironment.writable?.map((folder) => path.resolve(spec.executionEnvironment.cwd, folder));
     if (writableRoots && readOnlyReach && writableRoots.some((root) => resolveExistingPrefix(root) !== root
       || readOnlyCallReach(readOnlyReach, 'write', { path: root }).reach === 'denied')) {
@@ -407,8 +438,11 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       workspaceAccess: readOnly ? 'read_only' as const : 'read_write' as const,
       ...(writableRoots && { workspaceWritableRoots: writableRoots }),
       // On Linux a Run that writes can start local servers for its tests on a loopback of its own (Codex's network
-      // proxy and namespace); this machine's services and the internet stay closed. Elsewhere its shell stays offline.
+      // proxy and namespace); this machine's services stay closed. Elsewhere its shell stays offline.
       ...(!readOnly && this.platform === 'linux' ? { workspacePrivateLoopback: true } : {}),
+      // And with Browse allowed and nothing asking for approval, any Run's commands reach the internet through Codex's
+      // proxy; this machine's services and private addresses stay closed, and so do its credential stores (above).
+      ...(internet ? { workspaceInternet: true } : {}),
       // and keeps a read-only Run from the locations its broker refuses (RuntimeRunAdapter.readOnlyIsolation).
       ...(readOnlyReach && adapter.readOnlyIsolation === 'runtime_sandbox' ? { readOnlyDeniedPaths: readOnlyReach.deniedPaths } : {}),
       ...(decisionFor(spec, AgentPolicyCategory.ShellExec) === AgentPolicyDecision.Deny ? { nativeShell: false as const } : {}),
@@ -545,6 +579,17 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
     };
   }
 
+  /**
+   * On Linux, Codex can give a Run internet access when Browse is allowed and its caller granted unguarded
+   * Trust or YOLO. Anchored workflow steps inherit that choice too. Manually started Runs stay offline.
+   */
+  private runReachesInternet(spec: AgentRunSpec, adapter: RuntimeRunAdapter): boolean {
+    if (this.platform !== 'linux' || adapter.readOnlyIsolation !== 'runtime_sandbox') return false;
+    if (decisionFor(spec, AgentPolicyCategory.Browse) !== AgentPolicyDecision.Allow) return false;
+    const inherited = spec.inheritedPermissions;
+    return !!inherited && inherited.mode !== 'ask' && !inherited.guarded;
+  }
+
   private failedHandle(error: StructuredRunErrorV1, recoveryEnvelope: AgentRunSpec['recoveryEnvelope']): AgentRunHandle {
     return {
       completion: Promise.resolve({ status: 'failed', error, recoveryEnvelope }),
@@ -559,6 +604,9 @@ export { classifyError as classifyRuntimeRunError };
 function decisionFor(spec: AgentRunSpec, category: AgentPolicyCategory): AgentPolicyDecision {
   return spec.effectiveDefinition.permissionPolicy.categories[category] ?? AgentPolicyDecision.Deny;
 }
+
+/** The web tools a Run's Browse policy governs. */
+const BROWSE_TOOLS = new Set(['web_search', 'fetch_content', 'WebSearch', 'WebFetch', 'web_fetch']);
 
 /**
  * Adapters send canonical tool names (bash, edit, write, read, ...). A
@@ -589,8 +637,8 @@ function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input:
     if (['bash'].includes(canonical)) return AgentPolicyCategory.ShellExec;
     if (['write', 'edit'].includes(canonical)) return AgentPolicyCategory.FilesystemWrite;
     if (['save_artifact', 'update_artifact', 'spawn_branches'].includes(canonical)) return AgentPolicyCategory.ArtifactWrite;
-    // Claude's own WebSearch and WebFetch are Browse too: its Runs have no other web tool.
-    if (canonical === 'web_search' || canonical === 'fetch_content' || canonical === 'WebSearch' || canonical === 'WebFetch') return AgentPolicyCategory.Browse;
+    // Claude's WebSearch and WebFetch and Kiro's web_fetch are Browse too: their Runs have no other web tool.
+    if (BROWSE_TOOLS.has(canonical)) return AgentPolicyCategory.Browse;
     // `glob`: Kiro's name search.
     if (['grep', 'find', 'glob', 'search_messages', 'search_artifacts'].includes(canonical)) return AgentPolicyCategory.Search;
     if (['read', 'ls', 'read_node', 'read_node_overview', 'read_conversation_updates', 'list_threads', 'list_artifacts', 'show_image', 'list_agents', 'check_agent', 'wait_agent',
@@ -606,8 +654,8 @@ function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input:
   if (decision === AgentPolicyDecision.Deny) return 'deny';
   if ((spec.executionEnvironment.writable || runWritesInPlace(spec.executionEnvironment)) && readOnlyReach
     && readOnlyCallReach(readOnlyReach, canonical, input).reach === 'denied') return 'deny';
-  // Claude's WebFetch has no address guard of its own: loopback, link-local and metadata hosts are Pi's refusals too.
-  if (canonical === 'WebFetch' && !fetchesPublicUrl(fields)) {
+  // Claude's WebFetch and Kiro's web_fetch have no address guard of their own: loopback, link-local and metadata hosts are Pi's refusals too.
+  if ((canonical === 'WebFetch' || canonical === 'web_fetch') && !fetchesPublicUrl(fields)) {
     return runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy) ? 'deny' : 'ask';
   }
   if (runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy)) {
@@ -644,14 +692,17 @@ function fetchesPublicUrl(input: Record<string, unknown> | null): boolean {
  * that is outside the cwd once its symlinks resolve, and a call that reads
  * a credential, reaches the network or is what Michi cannot read
  * (callConsequence). Its Browse tools keep their policy. Claude, Kiro and Pi
- * have no sandbox: their commands are judged by the command line alone.
+ * have no sandbox: their commands are judged by the command line alone. A
+ * Run limited to its writable folders runs a command that only reads
+ * (CallVerdict.readsOnly), as a read-only Run does; any other local command
+ * must name its targets inside those folders.
  */
 function keepsToRoots({ cwd, writable }: AgentRunSpec['executionEnvironment'], canonical: string, category: AgentPolicyCategory, input: unknown, outsideSandbox: boolean): boolean {
   if (outsideSandbox) return false;
   if (category === AgentPolicyCategory.Browse) return true;
-  const { consequence } = callConsequence({ toolName: canonical, input });
+  const { consequence, readsOnly } = callConsequence({ toolName: canonical, input });
   if (consequence !== 'read' && consequence !== 'local') return false;
-  const scopedShellWrite = writable && category === AgentPolicyCategory.ShellExec && consequence === 'local';
+  const scopedShellWrite = writable && category === AgentPolicyCategory.ShellExec && consequence === 'local' && !readsOnly;
   if (category !== AgentPolicyCategory.FilesystemWrite && !scopedShellWrite) return true;
   const targets = pathsOf(input);
   if (scopedShellWrite && !shellWritesNamedTargets(input, targets, cwd)) return false;

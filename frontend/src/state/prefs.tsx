@@ -1,4 +1,5 @@
 import React, { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_DICTATION_SHORTCUT, parseDictationShortcut, type DictationShortcut } from '../lib/dictationShortcut';
 import { PALETTES, type TerminalPalette } from '../components/terminal/tokens';
 import { fetchPrefs, savePrefs, type PrefsSave } from '../services/api';
 // The level PUT lives with the other prefs calls (W3-F3-review #2): tests that keep a provider
@@ -17,12 +18,9 @@ import {
   type ChatPermissionSettings,
   type ChatPermissionMode,
   type PrefsWrite,
-  type ServerPrefKey,
-} from 'michi-shared';
-import { SIDEBAR_ROW_STYLES, type SidebarRowStyle } from '../components/terminal/sidebarRowStyle';
+  type ServerPrefKey, isDictationLanguage, type DictationLanguage } from 'michi-shared';
 import { normalizePaneWidthMode, type PaneWidthMode } from './paneLayout';
 
-export type { SidebarRowStyle };
 export type { PaneWidthMode };
 export type { TerminalPalette };
 
@@ -34,13 +32,6 @@ export type SidebarDensity = 'compact' | 'comfortable' | 'airy';
 /** Sidebar lens mode: hierarchical tree ('structure') or time-grouped
  *  activity feed ('activity'). */
 export type SidebarView = 'structure' | 'activity';
-
-/** Assistant code-block chrome. Two design variants:
- *  - 'hairline' (01): no header bar - language sits as a faint mono overline,
- *    copy reveals on hover, recessed paper fill. Quietest.
- *  - 'header'   (02): classic terminal - divider bar with a lowercase
- *    language label. */
-export type CodeBlockStyle = 'hairline' | 'header';
 
 /** UI font presets the user can A/B test. Each preset sets `--ui-face`,
  *  from which index.css builds the sans stacks, and `--font-mono`. Order
@@ -70,6 +61,7 @@ const PHONE_TEXT_SIZE_OPTS: readonly PhoneTextSize[] = ['s', 'm', 'l'] as const;
 export type DiffLayout = 'unified' | 'split';
 
 export interface Prefs {
+  dictationShortcut?: DictationShortcut;
   /** Show Pages recommendations and custom content on Home. */
   homeRecommendations: boolean;
   linkOpenTarget: 'internal' | 'external';
@@ -93,14 +85,6 @@ export interface Prefs {
   composerFontSize: number;
   /** Phone-only text size preset; independent of the desktop sizes above. */
   phoneTextSize: PhoneTextSize;
-  /** Assistant code-block chrome. Drives the `data-code-block` attribute on
-   *  <html>; the visual treatment lives in index.css (`.michi-code-*`). */
-  codeBlockStyle: CodeBlockStyle;
-  /** When true, long lines inside assistant code/text blocks wrap at the
-   *  container edge instead of horizontally scrolling. Drives the
-   *  `data-code-wrap` attribute on <html>; the wrap CSS lives in index.css.
-   *  Default off (preserves the scroll behaviour). */
-  codeWrap: boolean;
   /** When true, draw a 1px hairline between panes (and between caption-row
    *  cells in the topbar). Off = panes butt up against each other with no
    *  visible seam. */
@@ -115,11 +99,6 @@ export interface Prefs {
    *  font size, workspace group gap, timestamp size; Sidebar.tsx) and, through
    *  messageDensity (state/density.ts), each pane's `data-density`. */
   sidebarDensity: SidebarDensity;
-  /** Shape of the sidebar's thread/branch rows. `classic` is the historical
-   *  full-bleed row with a left accent bar; the other three are the "direction
-   *  B" card treatment (state lives on the container, not the text) and differ
-   *  only in corner radius + fill width. See sidebarRowStyle.ts. */
-  sidebarRowStyle: SidebarRowStyle;
   /** When true, show the relative "last active" timestamp (e.g. "3h", "2d")
    *  on each thread row in the sidebar. Default off to keep rows uncluttered. */
   showSidebarTimestamps: boolean;
@@ -128,11 +107,6 @@ export interface Prefs {
    *  through; without vibrancy it just controls the CSS-glass tint. Drives
    *  --term-sidebar-translucency (a 0..1 alpha) on <html>. */
   sidebarTranslucency: number;
-  /** Corner radius in px (0–12, default 4) for floating surfaces (menus,
-   *  modals, popovers, toasts) and controls. Drives --ui-radius, plus
-   *  --ui-radius-sm (half, for rows/buttons/tooltips inside those surfaces)
-   *  and --ui-radius-lg (double, for cards, tables and tab pills). */
-  cornerRadius: number;
   /** Window glass (Electron+macOS only): native vibrancy shows the desktop
    *  through the sidebar. Off makes the window opaque, which stops drawers, ⌘K
    *  and Settings from vanishing for a frame while agents run. Applied via
@@ -186,13 +160,13 @@ export interface Prefs {
   enableAgentRuns: boolean;
   /** Settings › Experimental: script workflows; on only with Agent Runs. Only the Michi app changes it (UI_ONLY_SERVER_PREFS). */
   enableScriptWorkflows: boolean;
-  /** Settings › Experimental: Artifacts become pages (docs/features/unified-pages.md). */
-  enableUnifiedPages: boolean;
   /** Michi reads a new revision of a CR waiting on the user's review by itself (off by default). */
   reviewAutoRead: boolean;
   /** Settings › Runtime & model › Your instructions: how agents should work with
    *  the user, given to new chats on every runtime. Empty: none. */
   userInstructions: string;
+  /** Composer dictation: 'auto' (identify among five) or one language, which is faster. */
+  dictationLanguage: DictationLanguage;
   /** Settings › Runtime & model › Prompt cache: how long a Claude chat stays
    *  cached between replies, asked for when its Claude process starts. */
   claudePromptCacheTtl: '1h' | '5m';
@@ -201,6 +175,8 @@ export interface Prefs {
    *  Empty: the CLI's default (the chat's model and effort). */
   claudeSubagentModel: string;
   claudeSubagentEffort: string;
+  /** Settings › Experimental › Claude Code Mode: whether a new Claude chat starts in Code Mode. */
+  claudeCodeMode: boolean;
   /** When true, suppress all UI motion (drawer slide-ins, pane animations,
    *  scroll-to-view). Acts as an app-level override on top of the OS-level
    *  `prefers-reduced-motion` media query. Default false. */
@@ -242,6 +218,7 @@ export interface Prefs {
 
 export const DEFAULT_PREFS: Prefs = {
   ...SERVER_PREF_DEFAULTS,
+  dictationShortcut: DEFAULT_DICTATION_SHORTCUT,
   showThoughts: true,
   terminalSidebarWidth: 252,
   panelWidths: {},
@@ -277,6 +254,7 @@ export const PREF_STORAGE = {
   homeRecommendations: 'server',
   linkOpenTarget: 'server',
   showThoughts: 'local',
+  dictationShortcut: 'local',
   terminalPalette: 'server',
   terminalAccentOverrides: 'server',
   uiFont: 'server',
@@ -284,16 +262,12 @@ export const PREF_STORAGE = {
   messageFontSize: 'server',
   composerFontSize: 'server',
   phoneTextSize: 'server',
-  codeBlockStyle: 'server',
-  codeWrap: 'server',
   paneRules: 'server',
   terminalSidebarWidth: 'local',
   panelWidths: 'local',
   sidebarDensity: 'server',
-  sidebarRowStyle: 'server',
   showSidebarTimestamps: 'server',
   sidebarTranslucency: 'local',
-  cornerRadius: 'server',
   // Applied to this machine's macOS window; main also keeps it in userData.
   windowGlass: 'local',
   sidebarCollapsed: 'local',
@@ -316,12 +290,13 @@ export const PREF_STORAGE = {
   expandFollowUpsOnPhone: 'server',
   enableAgentRuns: 'server',
   enableScriptWorkflows: 'server',
-  enableUnifiedPages: 'server',
   reviewAutoRead: 'server',
   userInstructions: 'server',
+  dictationLanguage: 'server',
   claudePromptCacheTtl: 'server',
   claudeSubagentModel: 'server',
   claudeSubagentEffort: 'server',
+  claudeCodeMode: 'server',
   // Per device, like the OS reduced-motion setting it adds to.
   reduceMotion: 'local',
   globalPermissions: 'permissions',
@@ -339,24 +314,6 @@ export const PREF_STORAGE = {
 
 export function normalizeKiroSidecarTitlesPreference(value: unknown): boolean {
   return typeof value === 'boolean' ? value : DEFAULT_PREFS.enableKiroSidecarTitles;
-}
-
-export const CORNER_RADIUS_MAX = 12;
-
-export function normalizeCornerRadius(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_PREFS.cornerRadius;
-  return Math.min(CORNER_RADIUS_MAX, Math.max(0, Math.round(value)));
-}
-
-/** Pref → the three radius tokens. Inner shapes use half the outer radius so
- *  rows and buttons stay visibly nested inside their surface at any setting;
- *  larger containers use double. Pills and dots use --ui-radius-pill and
- *  never follow this pref. */
-export function cornerRadiusVars(
-  radius: number,
-): { '--ui-radius': string; '--ui-radius-sm': string; '--ui-radius-lg': string } {
-  const r = normalizeCornerRadius(radius);
-  return { '--ui-radius': `${r}px`, '--ui-radius-sm': `${Math.round(r / 2)}px`, '--ui-radius-lg': `${r * 2}px` };
 }
 
 // Every dragged panel clamps to more than 160px; anything outside this range is not a drag.
@@ -407,6 +364,9 @@ function normalizePermissionPrefs(raw: Record<string, unknown>): PermissionPrefs
  */
 function normalizePrefs(parsed: Record<string, any>): Prefs {
   const merged = { ...DEFAULT_PREFS, ...parsed, ...normalizePermissionPrefs(parsed) };
+  const shortcut = parsed.dictationShortcut;
+  merged.dictationShortcut = typeof shortcut?.key === 'string' && parseDictationShortcut(shortcut.key)
+    && (shortcut.mode === 'hold' || shortcut.mode === 'toggle') ? shortcut : DEFAULT_DICTATION_SHORTCUT;
   merged.homeRecommendations = typeof parsed.homeRecommendations === 'boolean' ? parsed.homeRecommendations : DEFAULT_PREFS.homeRecommendations;
   delete (merged as { bypassPermissions?: unknown }).bypassPermissions;
   merged.linkOpenTarget = merged.linkOpenTarget === 'external' ? 'external' : 'internal';
@@ -465,6 +425,15 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   // Drop the retired message font family and top fade height (no Settings row since 2026-04 / 2026-09).
   delete (merged as { fontFamily?: unknown }).fontFamily;
   delete (merged as { paneTopFadeHeight?: unknown }).paneTopFadeHeight;
+  // Drop the retired Unified pages switch: a backend that has them keeps them on (since 2026-11-30).
+  delete (merged as { enableUnifiedPages?: unknown }).enableUnifiedPages;
+  // Drop the retired Code blocks, Code wrap, Corner radius and Sidebar row style settings
+  // (2026-12-09): code blocks keep the header bar and scroll sideways, radii stay 4px
+  // (index.css :root), and sidebar rows stay full-width square rows.
+  delete (merged as { codeBlockStyle?: unknown }).codeBlockStyle;
+  delete (merged as { codeWrap?: unknown }).codeWrap;
+  delete (merged as { cornerRadius?: unknown }).cornerRadius;
+  delete (merged as { sidebarRowStyle?: unknown }).sidebarRowStyle;
   if (!UI_FONT_OPTS.includes(merged.uiFont as UiFont)) merged.uiFont = DEFAULT_PREFS.uiFont;
   if (!MESSAGE_FONT_OPTS.includes(merged.messageFont)) merged.messageFont = DEFAULT_PREFS.messageFont;
   if (!NOTIFICATION_LEVELS.includes(merged.notifications)) merged.notifications = DEFAULT_PREFS.notifications;
@@ -477,19 +446,12 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (!PHONE_TEXT_SIZE_OPTS.includes(merged.phoneTextSize as PhoneTextSize)) {
     merged.phoneTextSize = DEFAULT_PREFS.phoneTextSize;
   }
-  if (merged.codeBlockStyle !== 'hairline' && merged.codeBlockStyle !== 'header') {
-    merged.codeBlockStyle = DEFAULT_PREFS.codeBlockStyle;
-  }
-  if (typeof merged.codeWrap !== 'boolean') {
-    merged.codeWrap = DEFAULT_PREFS.codeWrap;
-  }
   merged.enableKiroSidecarTitles = normalizeKiroSidecarTitlesPreference(
     merged.enableKiroSidecarTitles,
   );
   if (typeof merged.sidebarTranslucency !== 'number' || merged.sidebarTranslucency < 0 || merged.sidebarTranslucency > 100) {
     merged.sidebarTranslucency = DEFAULT_PREFS.sidebarTranslucency;
   }
-  merged.cornerRadius = normalizeCornerRadius(merged.cornerRadius);
   if (typeof merged.windowGlass !== 'boolean') merged.windowGlass = DEFAULT_PREFS.windowGlass;
   if (
     merged.sidebarDensity !== 'compact' &&
@@ -501,9 +463,6 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   merged.panelWidths = normalizePanelWidths(merged.panelWidths);
   // Drop the floating ⌘J card's size: the docked Companion panel keeps its own width.
   delete (merged as { assistantPanelSize?: unknown }).assistantPanelSize;
-  if (!SIDEBAR_ROW_STYLES.includes(merged.sidebarRowStyle)) {
-    merged.sidebarRowStyle = DEFAULT_PREFS.sidebarRowStyle;
-  }
   if (typeof merged.showSidebarTimestamps !== 'boolean') {
     merged.showSidebarTimestamps = DEFAULT_PREFS.showSidebarTimestamps;
   }
@@ -519,14 +478,15 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.digestEnabled !== 'boolean') merged.digestEnabled = DEFAULT_PREFS.digestEnabled;
   if (typeof merged.enableAgentRuns !== 'boolean') merged.enableAgentRuns = DEFAULT_PREFS.enableAgentRuns;
   if (typeof merged.enableScriptWorkflows !== 'boolean') merged.enableScriptWorkflows = DEFAULT_PREFS.enableScriptWorkflows;
-  if (typeof merged.enableUnifiedPages !== 'boolean') merged.enableUnifiedPages = DEFAULT_PREFS.enableUnifiedPages;
   if (typeof merged.reviewAutoRead !== 'boolean') merged.reviewAutoRead = DEFAULT_PREFS.reviewAutoRead;
   if (typeof merged.userInstructions !== 'string') merged.userInstructions = DEFAULT_PREFS.userInstructions;
+  if (!isDictationLanguage(merged.dictationLanguage)) merged.dictationLanguage = DEFAULT_PREFS.dictationLanguage;
   if (merged.claudePromptCacheTtl !== '1h' && merged.claudePromptCacheTtl !== '5m') {
     merged.claudePromptCacheTtl = DEFAULT_PREFS.claudePromptCacheTtl;
   }
   if (typeof merged.claudeSubagentModel !== 'string') merged.claudeSubagentModel = DEFAULT_PREFS.claudeSubagentModel;
   if (typeof merged.claudeSubagentEffort !== 'string') merged.claudeSubagentEffort = DEFAULT_PREFS.claudeSubagentEffort;
+  if (typeof merged.claudeCodeMode !== 'boolean') merged.claudeCodeMode = DEFAULT_PREFS.claudeCodeMode;
   if (
     merged.singlePaneContentWidth !== null &&
     merged.singlePaneContentWidth !== undefined &&
@@ -683,9 +643,6 @@ interface PrefsContextValue {
   saveServerText<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<'saved' | 'changed' | 'failed'>;
   /** saveServerPref of a pref only the Michi app may change (UI_ONLY_SERVER_PREFS), saying whether the backend refused it as not the app's. */
   saveUiOnlyServerPref<K extends ServerPrefKey>(key: K, value: Prefs[K]): Promise<UiOnlyPrefsWrite>;
-  reset(): void;
-  /** Reset only the terminal appearance fields to defaults. */
-  resetTerminal(): void;
 }
 
 const PrefsContext = createContext<PrefsContextValue | null>(null);
@@ -694,7 +651,7 @@ const PrefsContext = createContext<PrefsContextValue | null>(null);
 const SidebarContentPrefsContext = createContext<PrefsContextValue | null>(null);
 
 /** Inside the sidebar shield, rows never subscribe to the outer prefs context. */
-function usePrefsContext(): PrefsContextValue | null {
+export function usePrefsContext(): PrefsContextValue | null {
   return use(SidebarContentPrefsContext) ?? use(PrefsContext);
 }
 
@@ -831,7 +788,16 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
           && prev.permissionApproveForMe === next.permissionApproveForMe ? prev : { ...prev, ...next });
       });
     };
-    const onStorage = (event: StorageEvent) => { if (event.key === PREFS_KEY) refresh(); };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== PREFS_KEY) return;
+      try {
+        const before = normalizePrefs(JSON.parse(event.oldValue ?? '{}')).dictationShortcut;
+        const after = normalizePrefs(JSON.parse(event.newValue ?? '{}')).dictationShortcut;
+        if (!samePref(before, after)) setPrefs(prev => samePref(prev.dictationShortcut, before)
+          ? { ...prev, dictationShortcut: after } : prev);
+      } catch { /* Ignore malformed storage writes. */ }
+      refresh();
+    };
     window.addEventListener('focus', refresh);
     window.addEventListener(CHAT_SETTINGS_CHANGED_EVENT, refresh);
     window.addEventListener('storage', onStorage);
@@ -970,22 +936,6 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const s = document.documentElement.style;
-    for (const [name, value] of Object.entries(cornerRadiusVars(prefs.cornerRadius))) s.setProperty(name, value);
-  }, [prefs.cornerRadius]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    document.documentElement.setAttribute('data-code-block', prefs.codeBlockStyle);
-  }, [prefs.codeBlockStyle]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    document.documentElement.setAttribute('data-code-wrap', prefs.codeWrap ? 'on' : 'off');
-  }, [prefs.codeWrap]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
     // Resolve preset → its face. index.css builds the sans stacks from
     // --ui-face, with the CJK tail of the nearest lang, so only the Latin
     // glyphs change between presets. Mono preset has no CJK tail —
@@ -1067,39 +1017,9 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     await saveServerText(key, value) === 'saved'
   ), [saveServerText]);
 
-  const reset = useCallback(() => {
-    setPrefs((prev) => ({ ...DEFAULT_PREFS, globalPermissions: prev.globalPermissions, permissionMode: prev.permissionMode, permissionApproveForMe: prev.permissionApproveForMe }));
-    // The user reset everything: the default level is now theirs.
-    setLevelKnown(true);
-  }, []);
-
-  const resetTerminal = useCallback(() => {
-    setPrefs((prev) => ({
-      ...prev,
-      terminalPalette: DEFAULT_PREFS.terminalPalette,
-      terminalAccentOverrides: { ...DEFAULT_PREFS.terminalAccentOverrides },
-      uiFont: DEFAULT_PREFS.uiFont,
-      messageFont: DEFAULT_PREFS.messageFont,
-      messageFontSize: DEFAULT_PREFS.messageFontSize,
-      composerFontSize: DEFAULT_PREFS.composerFontSize,
-      phoneTextSize: DEFAULT_PREFS.phoneTextSize,
-      codeBlockStyle: DEFAULT_PREFS.codeBlockStyle,
-      codeWrap: DEFAULT_PREFS.codeWrap,
-      paneRules: DEFAULT_PREFS.paneRules,
-      paneWidthMode: DEFAULT_PREFS.paneWidthMode,
-      defaultPaneWidth: DEFAULT_PREFS.defaultPaneWidth,
-      terminalSidebarWidth: DEFAULT_PREFS.terminalSidebarWidth,
-      panelWidths: {},
-      sidebarDensity: DEFAULT_PREFS.sidebarDensity,
-      sidebarRowStyle: DEFAULT_PREFS.sidebarRowStyle,
-      cornerRadius: DEFAULT_PREFS.cornerRadius,
-      reduceMotion: DEFAULT_PREFS.reduceMotion,
-    }));
-  }, []);
-
   const value = useMemo(
-    () => ({ prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref, reset, resetTerminal }),
-    [prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref, reset, resetTerminal],
+    () => ({ prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref }),
+    [prefs, setPref, setPermissionSettings, saveServerPref, saveServerText, saveUiOnlyServerPref],
   );
 
   return (
@@ -1130,8 +1050,6 @@ const SidebarContentPrefs = React.memo(function SidebarContentPrefs({
 }, (previous, next) => (
   previous.children === next.children &&
   previous.value.setPref === next.value.setPref &&
-  previous.value.reset === next.value.reset &&
-  previous.value.resetTerminal === next.value.resetTerminal &&
   (Object.keys(next.value.prefs) as (keyof Prefs)[]).every(
     (key) => key === 'sidebarCollapsed' || Object.is(previous.value.prefs[key], next.value.prefs[key]),
   )

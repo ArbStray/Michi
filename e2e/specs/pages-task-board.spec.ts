@@ -86,7 +86,7 @@ test('adds a task board from + and a task at the foot of a column', async ({ pag
   await todo.getByRole('textbox', { name: 'New task in To do' }).fill('Pick a schema naming rule');
   await page.keyboard.press('Enter');
   await expect(taskCard(todo, 'Pick a schema naming rule')).toBeVisible();
-  await expect(taskCard(todo, 'Pick a schema naming rule')).toContainText('No conversations yet');
+  await expect(taskCard(todo, 'Pick a schema naming rule')).not.toContainText('No conversations yet');
   expect(errors).toEqual([]);
 });
 

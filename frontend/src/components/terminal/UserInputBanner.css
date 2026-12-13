@@ -15,7 +15,7 @@
   gap: 12px;
   border: 1px solid var(--term-line);
   border-radius: 0;
-  background: var(--term-surface);
+  background: transparent;
   font-family: var(--ui-font);
   font-size: var(--fs-md);
   line-height: 1.45;
@@ -262,20 +262,19 @@ span.ask-card-qtitle { white-space: pre-wrap; }
    cardTiles.ts gives where two, three and four fit (--cb-at2/3/4, Other
    counted), so rows come out even. Short options keep their own width in a
    wrapping row instead (data-flow), never stretched across a wide card. Past
-   a width the columns change in one frame (TR-41). */
+   a width the columns change in one frame (TR-41). Wrapping flex rows, not a
+   grid, as .t-cb-tiles (ChatBlocksView.css) says why. */
 .ask-card-options {
   --ask-cols: 1;
-  display: grid;
-  grid-template-columns: repeat(var(--ask-cols), minmax(0, 1fr));
-  gap: 8px;
+  --ask-gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ask-gap);
 }
+.ask-card-options:not([data-flow]) > * { flex: 0 0 calc((100% - (var(--ask-cols) - 1) * var(--ask-gap)) / var(--ask-cols)); }
 @container chat-card (width >= 600px) { .ask-card-options { --ask-cols: var(--cb-at2); } }
 @container chat-card (width >= 840px) { .ask-card-options { --ask-cols: var(--cb-at3); } }
 @container chat-card (width >= 1040px) { .ask-card-options { --ask-cols: var(--cb-at4); } }
-.ask-card-options[data-flow] {
-  display: flex;
-  flex-wrap: wrap;
-}
 .ask-card-opt {
   display: flex;
   align-items: flex-start;

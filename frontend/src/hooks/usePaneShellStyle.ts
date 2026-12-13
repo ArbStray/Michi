@@ -1,5 +1,4 @@
-import { createElement, useMemo, useRef, type ReactElement } from 'react';
-import { usePaneIsExiting, usePresentedPaneFocus } from '../components/terminal/PanePresentation';
+import { createElement, useMemo, type ReactElement } from 'react';
 import { useChatStore } from '../state/chatStore';
 import { usePrefs } from '../state/prefs';
 
@@ -70,9 +69,7 @@ export interface PaneShell {
 export function usePaneShellStyle(nodeId: string, { dim = true }: { dim?: boolean } = {}): PaneShell {
   const { focusedPane } = useChatStore();
   const { prefs } = usePrefs();
-  const { focusedPane: visualFocus } = usePresentedPaneFocus(focusedPane);
-  const isFocused = visualFocus === nodeId || visualFocus == null;
-  const exiting = usePaneIsExiting(nodeId);
+  const isFocused = focusedPane === nodeId || focusedPane == null;
   const recedeOpacity = dim && !isFocused ? paneRecedeOpacity(prefs.focusDim) : 0;
 
   const style = useMemo<React.CSSProperties>(
@@ -107,8 +104,5 @@ export function usePaneShellStyle(nodeId: string, { dim = true }: { dim?: boolea
   );
   const surface = useMemo(() => paneSurface(recedeOpacity), [recedeOpacity]);
   const receded = recedeOpacity > 0;
-  const shell = useMemo<PaneShell>(() => ({ style, recede, surface, receded }), [style, recede, surface, receded]);
-  const retained = useRef(shell);
-  if (!exiting) retained.current = shell;
-  return retained.current;
+  return useMemo<PaneShell>(() => ({ style, recede, surface, receded }), [style, recede, surface, receded]);
 }

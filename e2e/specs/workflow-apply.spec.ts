@@ -4,8 +4,8 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 
 /**
  * A script workflow once it ended (mock page 6): what its writing steps
- * changed in their worktrees, listed on the chat card in a line and in
- * Background work and the run's pane as a box (U12), with a step that
+ * changed in their worktrees, counted on the run's one line in the chat and
+ * listed in Background work and the run's pane as a box (U12), with a step that
  * conflicted listed by itself. Apply to this checkout sends
  * POST /workflow-scripts/:runId/apply and shows what went in and what was
  * left out; Discard sends .../discard; Review diff opens the Review pane on
@@ -27,9 +27,12 @@ for (const layout of LAYOUTS) {
 
     test('a finished run lists its worktrees\' changes, not applied yet (U12)', async ({ page }, info) => {
       const { message, errors } = await openScriptChat(page, migrateRun(true), ended);
-      const chat = message.getByTestId('workflow-run-card');
-      await expect(chat.locator('.run-chip')).toContainText('Done');
+      // Ended, the run is one line under the reply, not a card; the line keeps the changes count.
+      const chat = message.getByTestId('workflow-run-line');
+      await expect(chat).toHaveAttribute('data-status', 'completed');
+      await expect(chat.locator('.workflow-fold__status')).toContainText('Done');
       await expect(chat.getByTestId('workflow-changes-line')).toHaveText('14 files changed in 14 worktrees · not applied yet');
+      await expect(message.getByTestId('workflow-run-card')).toHaveCount(0);
       await chat.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath(`${layout}-end-chat-card.png`), animations: 'disabled' });
 
@@ -93,7 +96,13 @@ for (const layout of LAYOUTS) {
       });
       const { card } = await openDrawerCard(page, message);
       const changes = card.getByTestId('workflow-changes');
-      await changes.getByRole('button', { name: 'Discard' }).click();
+      await changes.getByRole('button', { name: 'Discard…' }).click();
+      const confirmation = page.getByRole('dialog', { name: 'Discard the changes?' });
+      await expect(confirmation).toContainText('Deletes the 14 worktrees and their changes. This can’t be undone.');
+      expect(requests.filter((entry) => entry.command === 'discard')).toEqual([]);
+      const discard = confirmation.getByRole('button', { name: 'Discard 14 files' });
+      await expect(discard).not.toBeFocused();
+      await discard.click();
       await expect.poll(() => requests.filter((entry) => entry.command === 'discard').map((entry) => entry.path)).toEqual([`/workflow-scripts/${RUN_ID}/discard`]);
       await expect(changes).toContainText('Discarded · 14 files in 14 worktrees');
       await expect(message.getByTestId('workflow-changes-line')).toHaveText('Discarded the changes in 14 worktrees');

@@ -9,11 +9,12 @@
  * Also the availability rules every multi-model check uses: the caller must
  * still be a live chat of the run's workspace, and a branch a live chat.
  */
-import type { MultiModelContext, MultiModelPermissionMode } from 'michi-shared';
+import type { MultiModelContext, MultiModelPermissionMode, WorkflowRoleIsolation } from 'michi-shared';
 import { getRuntime } from '../../agents/registry';
 import type { AgentReasoning, AgentSession } from '../../agents/types';
 import { resolveBranchBoundary, toBranchContext } from '../branchBoundary';
 import { chatNodeUnavailable, chatTargetUnavailable } from '../chatTarget';
+import { writeNodeServiceTier } from '../chatServiceTier';
 import { writeNodePermissionMode } from '../chatPermissions';
 import { insertChildThreadNode, openChildThreadSession } from '../childThreadSession';
 import { getDb } from '../db';
@@ -64,11 +65,15 @@ export interface CreateChildInput {
   permissionMode: MultiModelPermissionMode;
   approveForMe: boolean;
   choice: MultiModelModelChoice;
+  serviceTier?: string | null;
   context: MultiModelContext;
   /** The fork cut: the user's message that asked. */
   askMessageId: string | null;
   /** `${runtimeLabel} · ${modelLabel}`. */
   title: string;
+  /** A workflow role's access: a read-only role's session keeps none of the user's own MCP servers (hostMcpOnly). */
+  access?: 'read-only' | 'write';
+  isolation?: WorkflowRoleIsolation;
 }
 
 export interface OpenedChild {
@@ -120,11 +125,14 @@ export async function createChildThread(input: CreateChildInput, deps: ChildThre
       const node = getNode(childNodeId);
       priorPermission = { mode: node?.permission_mode ?? null, approveForMe: node?.permission_approve_for_me === 1 };
       writeNodePermissionMode(childNodeId, input.permissionMode, permUser, false, input.approveForMe);
+      if (input.serviceTier !== undefined) writeNodeServiceTier(childNodeId, input.serviceTier, permUser);
       if (!fresh) setEdgeForkProvenance(edgeId, { forkBoundaryMessageId: input.askMessageId });
     },
-    open: async () => {
+    worktree: input.access === 'write' && input.isolation === 'worktree'
+      ? { workspaceCwd: workspace.cwd ?? null, title: input.title } : undefined,
+    open: async (worktreeCwd) => {
       const opts = {
-        cwd: workspaceSessionCwd(workspace, input.ownerUserId, deps.defaultCwd),
+        cwd: worktreeCwd ?? workspaceSessionCwd(workspace, input.ownerUserId, deps.defaultCwd),
         sessionId: childNodeId,
         workspaceId: workspace.id,
         ownerUserId: owner,
@@ -132,6 +140,7 @@ export async function createChildThread(input: CreateChildInput, deps: ChildThre
         provider: profile.providerId,
         reasoning: profile.reasoning,
         enableFollowUps: true,
+        ...(input.access === 'read-only' ? { hostMcpOnly: true } : {}),
       };
       // An empty BranchContext suppresses the ancestor chain and renders nothing.
       if (fresh) return runtime.newSession({ ...opts, branchContext: { parentNodeId: caller.id, kind: 'exact', messages: [] } });

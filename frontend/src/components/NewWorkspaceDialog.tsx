@@ -1,3 +1,4 @@
+import { DisclosureChevron, timeDisclosureTurn } from './terminal/primitives';
 import type { RemoteConnectionDiagnostic } from 'michi-shared';
 import { RemoteDiagnostics } from './RemoteDiagnostics';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -7,6 +8,7 @@ import type { FolderEntry } from '../state/chatTypes';
 import { ModalShell } from './ui/ModalShell';
 import { CheckIcon, ChevronDownIcon, CloseIcon, FolderPlusIcon, PlusIcon } from './terminal/icons';
 import { Button } from './ui/controls';
+import { KeyHints, type KeyHint } from './ui/KeyHints';
 import { remoteRuntimeNames, RemoteRuntimeSummary } from './RemoteRuntimeSummary';
 import { ActionMenu, type ActionMenuEntry } from './ui/ActionMenu';
 import { MenuPresence } from './ContextMenu';
@@ -36,6 +38,7 @@ const ROW = 'new-workspace-row';
 // The frame draws the focus ring for the row's own field (.t-field-frame).
 const FRAME = 't-field-frame t-field-frame--row';
 const ADD_REMOTE = '__add_remote__';
+const FOOTER_HINTS: KeyHint[] = [[['↵'], 'create'], [['esc'], 'close']];
 
 export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorkspaceDialogProps) {
   const [name, setName] = useState<string>('');
@@ -284,14 +287,14 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       <div className="new-workspace-body term-scrollbar">
       <div className={`${ROW} ${FRAME}`}>
         <span className="new-workspace-glyph" aria-hidden>›_</span>
-        <label className="new-workspace-label" htmlFor={nameId}>name</label>
+        <label className="new-workspace-label" htmlFor={nameId}>Name</label>
         <input
           id={nameId}
           type="text"
           className="new-workspace-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={primaryFolder ? pathBasename(primaryFolder.path) : 'untitled workspace'}
+          placeholder={primaryFolder ? pathBasename(primaryFolder.path) : 'Untitled workspace'}
           aria-describedby={!trimmedName && primaryFolder ? fromFolderId : undefined}
           autoFocus
           onKeyDown={createOnEnter}
@@ -301,7 +304,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
 
       <div className={ROW}>
         <span className="new-workspace-glyph" aria-hidden>›_</span>
-        <span className="new-workspace-label" id={machineLabelId}>machine</span>
+        <span className="new-workspace-label" id={machineLabelId}>Machine</span>
         <button
           type="button"
           className="new-workspace-machine"
@@ -345,7 +348,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       {!addingRemote && (isRemote ? (<>
         <div className={`${ROW} ${FRAME}`}>
           <span className="new-workspace-glyph" aria-hidden>›_</span>
-          <label className="new-workspace-label" htmlFor={remoteCwdId}>folder</label>
+          <label className="new-workspace-label" htmlFor={remoteCwdId}>Folder</label>
           <input
             id={remoteCwdId}
             ref={remoteCwdRef}
@@ -359,7 +362,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
             aria-describedby={error ? errorId : undefined}
           />
           {connections.find(c => c.id === connectionId)?.transport === 'ssh' && <Button variant="ghost" size="sm"
-            aria-expanded={browsingRemote} onClick={() => setBrowsingRemote(value => !value)}>browse</Button>}
+            aria-expanded={browsingRemote} onClickCapture={timeDisclosureTurn} onClick={() => setBrowsingRemote(value => !value)}><DisclosureChevron open={browsingRemote} />browse</Button>}
         </div>
         {browsingRemote && <div className="new-workspace-picker">
           <RemoteFolderPicker key={connectionId} connectionId={connectionId}
@@ -367,7 +370,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
         </div>}
       </>) : <div className={`${ROW} new-workspace-row--top`}>
         <span className="new-workspace-glyph" aria-hidden>›_</span>
-        <span className="new-workspace-label" id={foldersLabelId}>folders</span>
+        <span className="new-workspace-label" id={foldersLabelId}>Folders</span>
         <div className="new-workspace-value">
           {!hasFolders ? (<>
             <button
@@ -419,9 +422,9 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       </div>
 
       <div className="new-workspace-footer">
-        <span className="new-workspace-keys" aria-hidden>⏎ create · esc cancel</span>
-        <Button variant="ghost" onClick={onClose}>cancel</Button>
-        <Button variant="primary" disabled={addingRemote} onClick={handleCreate}>create</Button>
+        <KeyHints aria-hidden className="new-workspace-keys" hints={FOOTER_HINTS} />
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={addingRemote} onClick={handleCreate}>Create workspace</Button>
       </div>
     </ModalShell>
   );

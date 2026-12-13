@@ -509,8 +509,8 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
         agent_name_snapshot, handoff_search_text, context_manifest, expected_result,
         execution_environment, status, waiting_reason, active_attempt_id, result_bundle,
         latest_event_seq, next_attempt_index, created_at, updated_at, started_at,
-        completed_at, archived_at, expires_at, title
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, -1, 0, ?, ?, ?, ?, ?, ?, ?)`)
+        completed_at, archived_at, expires_at, title, events_cleared_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, -1, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(importedRunId, options.ownerUserId, workspaceId, definitionId,
           definitionId ? run.definitionRevision : null, JSON.stringify(effective), run.invocationMode,
           run.completionMode, null, parentNodeId,
@@ -520,7 +520,7 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
           JSON.stringify(contextManifest),
           expectedResult ? JSON.stringify(expectedResult) : null, JSON.stringify(environment), status,
           result ? JSON.stringify(result) : null, run.createdAt, now, run.startedAt, completedAt, archivedAt, run.expiresAt,
-          run.title ? portableText(run.title) : null);
+          run.title ? portableText(run.title) : null, run.eventsClearedAt ?? null);
     }
 
     const attemptsByRun = new Map<string, number>();
@@ -589,8 +589,10 @@ export function importAgentRunBackup(options: ImportAgentRunBackupOptions): Impo
       maxSeq.set(sourceRunId, seq);
     }
     for (const [sourceRunId, runId] of runIds) {
+      const source = sourceRuns.get(sourceRunId)!;
+      const latestSeq = source.eventsClearedAt === undefined ? maxSeq.get(sourceRunId) ?? -1 : source.latestEventSeq;
       db.prepare('UPDATE agent_runs SET latest_event_seq = ?, next_attempt_index = ? WHERE id = ?')
-        .run(maxSeq.get(sourceRunId) ?? -1, attemptsByRun.get(sourceRunId) ?? 0, runId);
+        .run(latestSeq, attemptsByRun.get(sourceRunId) ?? 0, runId);
     }
 
     for (const raw of fragment.interactions) {

@@ -76,8 +76,9 @@ export function buildAgentItems(
  * library skills, then the runtime's).
  */
 export function buildSlashItems(entries: readonly SlashEntry[] | undefined, query: string): SlashItem[] {
-  const all = (entries ?? LOCAL_ONLY).filter((entry) => entry.menu !== false);
   const q = query.toLowerCase();
+  // An alias takes a row only while the typed name starts it.
+  const all = (entries ?? LOCAL_ONLY).filter((entry) => entry.menu !== false && (!entry.alias || (!!q && entry.name.toLowerCase().startsWith(q))));
   if (!q) return all;
   const exact: SlashItem[] = [];
   const groups = { command: { prefix: [] as SlashItem[], rest: [] as SlashItem[] }, skill: { prefix: [] as SlashItem[], rest: [] as SlashItem[] } };

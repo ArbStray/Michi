@@ -1,6 +1,6 @@
 import { setImmediate as yieldToRequests } from 'node:timers/promises';
 import { michiPause } from '../michiPause';
-import { META_AGENT_FIRST_RUN_DAYS, PAGE_LIMITS, type FirstRunProgressDto, type SpacesFirstRunStatus, type WorkspaceHomeSummaryDto } from 'michi-shared';
+import { META_AGENT_FIRST_RUN_DAYS, PAGE_LIMITS, type FirstRunProgressDto, type SpacesFirstRunStatus } from 'michi-shared';
 import type { ScheduledJobScheduler } from '../scheduledJobs/scheduler';
 import { getAiGlobalContext } from '../dbRepository';
 import { conversationCompletionCounter } from '../conversationUpdates';
@@ -20,7 +20,7 @@ import {
   FIRST_RUN_MAX_CONVERSATIONS, firstRunWindowDays, firstRunWorkspaceIds, listHistoryConversations, setFirstRunWindowDays,
 } from './firstRunHistory';
 import { changedSummaryHomes, homeSummaryDue, homeSummaryInput, homeSummaryPrompt, type HomeSummaryInput } from './globalSummary';
-import { HOME_WRITE_ORDER_NOTE } from './firstRunWriter';
+import { HOME_WRITE_ORDER_NOTE, SHORT_SENTENCE } from './firstRunWriter';
 import { resolveMetaAgentBehaviour, type MetaAgentBehaviour } from './settings';
 import { narrateFirstRunStart } from './firstRunNarration';
 import { firstRunClosed, firstRunOver, noteFirstRunProgress, noteFirstRunSummary, sweepFirstRunWindow } from './firstRunHold';
@@ -208,7 +208,7 @@ function firstRunPrompt(input: { runId: string; workspaceName: string; workspace
     '1. Page through list_threads until nextOffset is null. Read the conversations that matter with read_node_overview and read_node; you need not read every message, but read the messages behind each fact you will write.',
     '2. Read the home page with maintenance_read_page.',
     `3. Make one maintenance_write_page call with every operation (at most ${PAGE_LIMITS.opsPerEdit}; a page holds at most ${PAGE_LIMITS.blocks} blocks).`,
-    '   Open with a callout of at most two sentences on where things stand: for work, how far it got; for thinking still in motion, what the person is still torn about.',
+    `   Open with a callout of at most two sentences (each ${SHORT_SENTENCE}) on where things stand: for work, how far it got; for thinking still in motion, what the person is still torn about.`,
     '   Then add 2 to 5 blocks chosen by the shape of what you read. There is no fixed set and no template: workspaces doing different work should get different blocks, and one page may hold different shapes where the work does (an open question can sit above settled steps). Where the conversations are thinking rather than building, center the page on the person\'s own thinking, not a digest of the assistant\'s answers: what they have not settled, how their view shifted, and which ideas are still growing. Keep whose thinking is whose: count a view or a change of mind as the person\'s only when they said it, and mark the assistant\'s proposals as proposals, saying whether the person answered them. Use a type only when the content has its shape; any other block the tool accepts is allowed when it fits better:',
     '   - thinking that diverges, hesitates or argues with itself: conflict with each version and the conversation it came from, leaving resolution unset while the question stays open; compare or pros-cons for options still being weighed; quote for the user\'s own words where they collide;',
     '   - how concepts relate, a mechanism or a chain of causes: mermaid, a small flowchart or graph of the concepts; diff for a belief that was overturned (before: the old view, after: the new one); timeline for how the thinking turned, newest first, at most 8 entries, each with its real date in at and a detail of at most one sentence;',

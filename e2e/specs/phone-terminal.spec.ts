@@ -1,35 +1,40 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
-import { installTerminalFixture, terminalInputs } from '../fixtures/terminalFixtures';
+import { installTerminalFixture, terminalInputs, terminalLists } from '../fixtures/terminalFixtures';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-async function openChooser(page: Page) {
+/** The title menu, which offers Terminal among its tiles. */
+async function openMenu(page: Page) {
   await installMockApi(page);
   await bootWithWorkspace(page);
   await page.locator(COMPOSER_EDITOR).first().fill('phone terminal');
   await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
-  // A phone keeps New pane in the topbar's overflow menu.
-  await page.getByRole('button', { name: 'Workspace views', exact: true }).click();
-  await page.getByRole('button', { name: 'New pane', exact: true }).click();
-  return page.locator('[data-pane-kind="launcher"]');
+  await page.getByRole('button', { name: /^Switch pane or view,/ }).click();
+  return page.getByRole('dialog', { name: 'Branches and panes' });
 }
 
-test('with Terminal off for phones, the chooser says why instead of opening a dead pane', async ({ page }) => {
+test('with Terminal off for phones, the title menu says why instead of opening a dead pane', async ({ page }, testInfo) => {
   await installTerminalFixture(page, { allowed: false });
-  const launcher = await openChooser(page);
-  const terminal = launcher.getByRole('button', { name: 'Terminal' });
-  await expect(terminal).toContainText('Off on this phone');
-  await terminal.click();
-  await expect(launcher.getByRole('note')).toContainText('Settings › Phone access › Terminal');
-  await expect(page.locator('[data-pane-kind="terminal"]')).toHaveCount(0);
+  const menu = await openMenu(page);
+  const terminal = menu.getByRole('button', { name: 'Terminal', exact: true });
+  await expect(terminal).toHaveAccessibleDescription('Off');
+  await expect(terminal).toHaveAttribute('aria-disabled', 'true');
+  // Disabled, the tile still answers a tap with why; Playwright clicks a disabled control only when forced.
+  await terminal.click({ force: true });
+  await expect(menu.getByRole('note')).toContainText('Settings › Phone access › Terminal');
+  await expect(terminal).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[data-pane-kind="terminal"], [data-pane-kind="launcher"]')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('phone-terminal-off.png'), animations: 'disabled' });
 });
 
 test('a phone types into the shell, with the keys its keyboard lacks above it', async ({ page }, testInfo) => {
   await installTerminalFixture(page, { allowed: true });
-  const launcher = await openChooser(page);
-  await launcher.getByRole('button', { name: 'Terminal' }).click();
+  const menu = await openMenu(page);
+  // Before the backend answers, Terminal opens the chooser; this tap is the one after.
+  await expect.poll(() => terminalLists(page)).toBeGreaterThan(0);
+  await menu.getByRole('button', { name: 'Terminal', exact: true }).click();
   const pane = page.locator('[data-pane-kind="terminal"][data-terminal-status="ready"]');
   await expect(pane).toBeVisible();
   await expect(pane.locator('.xterm-rows')).toContainText('~/Michi $');

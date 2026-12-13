@@ -24,7 +24,8 @@ test('show_blocks gives every block an id of its own and builds the fallback tex
   assert.deepEqual(shown.payload.blocks.map(({ id: _id, ...content }: any) => content), [poll, { type: 'stat', label: 'Open', value: '3' }]);
   assert.equal(shown.payload.title, 'Plan');
   assert.equal(shown.payload.fallbackText, 'Plan\n\nWhich day?\n- Mon\n- Tue\n\nOpen: 3');
-  assert.equal(shown.text, 'Showed 2 blocks to the user. Their answer arrives as their next message; end your turn and wait for it.');
+  assert.equal(shown.text, "Showed 2 blocks to the user below your text, which they already see. If your reply does not yet give what this turn found or made, with its links, write that now in the user's language; "
+    + 'otherwise add only one short sentence saying what you are waiting for, without repeating your answer, then end your turn; their answer arrives as their next message.');
 });
 
 test('blocks with nothing to answer only report that they were shown', () => {
@@ -86,6 +87,11 @@ test('the MCP and Pi tools each hold a turn to one block to answer', async (t) =
     imageQuota: { usedBytes: 0, limitBytes: 1 } as any, seenPaths: new Set<string>(), Type,
     owner: chatOwner('n'), emitImage: () => {}, getActivePageTurnAttribution,
   }).find((tool: any) => tool.name === 'show_blocks');
+
+  // A link that sits only in folded tool output goes unseen, so every runtime is told to write it before the blocks.
+  for (const [name, description] of Object.entries({ mcp: mcpTool.description, pi: piTool.description })) {
+    assert.match(description, /Before the call, write the answer the blocks rest on: what this turn found or made, with every link it produced/, name);
+  }
 
   const calls = { mcp: (args: unknown) => mcpTool.handler(args, {}), pi: (args: unknown) => piTool.execute('call', args) };
   for (const [name, call] of Object.entries(calls)) {

@@ -1,13 +1,15 @@
+import { GrowIn } from './sidebar/sidebarRowMotion';
+import { LabelSwap } from './agentBlockMotion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { DUR, EASE } from '../../motion/tokens';
+import { motion, useReducedMotionConfig } from 'motion/react';
+import { DUR } from '../../motion/tokens';
 import { isFresh } from '../../motion/useFresh';
 import { useChatProjects, useStructuralSelector } from '../../state/chatStore';
 import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 import { usePrefs } from '../../state/prefs';
 import { Row, RowKebab } from './primitives';
 import { CardCaret, Chevron, CARD_FILL, CARD_FILL_SELECT, PIN_MARK_LEAD, PinMark, sameRowFields } from './ThreadRow';
-import { rowGeom, rowPadding, caretKebabClearance } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, rowPadding, caretKebabClearance } from './sidebarRowStyle';
 import type { TreeNode } from '../../state/tree';
 import { branchSubtreeHasUnread, hiddenBranchAttention, isNodeUnread, maxAttention, nodeAttention, type OpenState, type RowAttention } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
@@ -24,6 +26,8 @@ import { PROVISIONAL_LABEL_STYLE, rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
 import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { CheckIcon } from './icons';
+
+const BRANCH_WASH_DWELL = 0.08;
 
 interface Props {
   /** This branch node and its descendants. */
@@ -88,31 +92,6 @@ function branchBornAt(edges: readonly ProjectEdge[] | undefined, nodeId: string)
   return births.get(nodeId);
 }
 
-/**
- * Opens room for a new row: its height grows from 0 as it fades in. Only the
- * vertical axis clips while it grows, so the row's full-bleed fill and edge
- * indicator (negative side margins) stay visible. Settled rows render bare.
- */
-function GrowIn({ active, grown, onGrown, children }: {
-  active: boolean;
-  grown: boolean;
-  onGrown: () => void;
-  children: React.ReactNode;
-}) {
-  if (!active) return <>{children}</>;
-  return (
-    <motion.div
-      initial={{ height: 0, opacity: 0 }}
-      animate={{ height: 'auto', opacity: 1 }}
-      transition={{ duration: DUR.enter, ease: EASE.out }}
-      onAnimationComplete={onGrown}
-      style={grown ? undefined : { overflowX: 'visible', overflowY: 'clip' }}
-    >
-      {children}
-    </motion.div>
-  );
-}
-
 export default function BranchRow({
   node,
   depth,
@@ -152,12 +131,13 @@ export default function BranchRow({
     return {
       title: text,
       provisional,
+      durable: !!(n?.title?.trim()),
       unread: !!n && isNodeUnread(n, focusedNodeId),
       pinnedAt: n?.pinnedAt,
       updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? 0,
     };
   }, [nodeId, focusedNodeId]);
-  const { title, provisional, unread, pinnedAt, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);
+  const { title, provisional, durable, unread, pinnedAt, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);
   // A collapsed branch hides its sub-branches, so an unread one below it shows
   // here as a ring. Expanded, each sub-branch shows its own dot.
   const hiddenUnreadSelector = useCallback(
@@ -186,9 +166,9 @@ export default function BranchRow({
     const fresh = projects?.some((project) => isFresh(branchBornAt(project.edges, node.nodeId)));
     return fresh ? { rail: openState !== 'none' } : null;
   });
-  const [grown, setGrown] = useState(false);
-  const [washed, setWashed] = useState(false);
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const reduced = useReducedMotionConfig();
+  const [washed, setWashed] = useState(!!reduced);
+  const geom = SIDEBAR_ROW_GEOM;
   const cardPaddingLeft = rowPadding(geom, baseIndent + depth * geom.indentStep).paddingLeft;
   // The current or menu-open row keeps its ⋯ showing, so its right padding
   // keeps the title and state chip from running under it. (A caret, when there
@@ -240,7 +220,7 @@ export default function BranchRow({
 
   return (
     <>
-      <GrowIn active={!!entrance} grown={grown} onGrown={() => setGrown(true)}>
+      <GrowIn active={!!entrance}>
       <Row
         {...prefetchIntent}
         data-context-target=""
@@ -313,18 +293,18 @@ export default function BranchRow({
           // Same as ThreadRow: focus/selection changes colour and fill, not
           // weight. Only an unread branch changes weight, alongside its dot.
           color: focused || selected || menuOpen || unread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: unread ? UNREAD_TITLE_WEIGHT : 450,
+          fontWeight: unread ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
         }}
       >
-        {entrance && !washed && (
+        {entrance && !reduced && !washed && (
           // The new row's accent wash: 14% over whatever fill the row has, fading out.
           <motion.span
             aria-hidden
             initial={{ opacity: 1 }}
             animate={{ opacity: 0 }}
-            transition={{ duration: DUR.slow, delay: 0.08, ease: 'easeOut' }}
+            transition={{ duration: DUR.slow, delay: BRANCH_WASH_DWELL, ease: 'easeOut' }}
             onAnimationComplete={() => setWashed(true)}
             style={{
               position: 'absolute',
@@ -366,7 +346,7 @@ export default function BranchRow({
               fontSize: 'var(--fs-xl)',
               fontFamily: 'var(--ui-font)',
               // Matches the row title so entering rename doesn't change weight.
-              fontWeight: 450,
+              fontWeight: 400,
               background: 'var(--term-surface)',
               border: '1px solid var(--term-accent)',
               borderRadius: 'var(--ui-radius-sm)',
@@ -386,13 +366,13 @@ export default function BranchRow({
               ...(geom.isCard ? { minWidth: 0 } : {}),
               overflow: 'hidden',
               whiteSpace: 'nowrap',
+              ...(provisional ? PROVISIONAL_LABEL_STYLE : {}),
               maskImage: `linear-gradient(to right, black calc(100% - ${geom.isCard ? 26 : 14}px), transparent)`,
               WebkitMaskImage: `linear-gradient(to right, black calc(100% - ${geom.isCard ? 26 : 14}px), transparent)`,
-              ...(provisional ? PROVISIONAL_LABEL_STYLE : {}),
             }}
             data-provisional={provisional || undefined}
           >
-            {title}
+            <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{title}</LabelSwap>
           </span>
         )}
         <RowAttentionChip attention={attention} yields={!(geom.isCard && hasChildren) && !paddingClearsKebab} />

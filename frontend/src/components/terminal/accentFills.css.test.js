@@ -41,9 +41,7 @@ describe('accent fills that carry ink', () => {
   it.each([
     [`${T}/companion/companion.css`, '.companion-tab__count'],
     [`${T}/companion/companion.css`, '.companion-topbar-btn__badge'],
-    [`${T}/rail/rail.css`, '.area-rail__count'],
     [`${T}/spaces/pageChanges.css`, '.page-change-prop__actions > .page-change-primary'],
-    [`${T}/content/michi.css`, '.michi-continue__main, .michi-continue__caret'],
     [`${T}/backendTerminal.css`, '.terminal-keybar__key--armed'],
     [`${T}/pages/Profile.tsx`, '.phero__avatar--initials'],
     [`${T}/mobile.css`, '.mobile-branch-flight'],

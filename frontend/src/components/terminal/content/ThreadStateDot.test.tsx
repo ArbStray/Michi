@@ -17,7 +17,7 @@ describe('ThreadStateDot', () => {
   it('draws waiting as a filled amber dot, the waiting-on-you colour', () => {
     render(<ThreadStateDot state="waiting" />);
     expect(dot().getAttribute('data-state')).toBe('waiting');
-    expect(screen.getByRole('img', { name: 'Waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Needs you' })).toBeTruthy();
     const circle = dot().querySelector('circle')!;
     expect(circle.getAttribute('fill')).toBe('var(--term-waiting)');
     expect(circle.getAttribute('r')).toBe('3.5');

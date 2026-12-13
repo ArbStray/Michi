@@ -119,6 +119,38 @@ async function sessionOptions(environment: Partial<AgentRunSpec['executionEnviro
 
 const WRITES = { [AgentPolicyCategory.FilesystemWrite]: AgentPolicyDecision.Allow, [AgentPolicyCategory.ShellExec]: AgentPolicyDecision.Allow };
 
+test('a Run is told what its environment means: Michi commits its worktree, its sandbox refusals are final, a check it cannot run goes in the result', async () => {
+  const instructions = async (patch: (run: AgentRunSpec) => void) => {
+    const runtime = runtimeOf('pi');
+    const run = spec('pi');
+    patch(run);
+    await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry() }).start(run, async () => {})).completion;
+    return runtime.options!.bootstrapInstructions ?? '';
+  };
+  const delegatedWorktree = await instructions((run) => {
+    run.executionEnvironment = { ...run.executionEnvironment, kind: 'git_worktree', access: 'read_write' };
+    run.inheritedPermissions = { mode: 'yolo', guarded: false, decide: () => ({ decision: 'allow', forced: false }) };
+  });
+  assert.match(delegatedWorktree, /Leave Git to Michi: do not stage, commit, reset or switch branches/);
+  assert.match(delegatedWorktree, /a partial result gets no commit/);
+  assert.match(delegatedWorktree, /refuses at once any request to leave your sandbox/);
+  assert.match(delegatedWorktree, /name it in unresolvedIssues and still finish with status completed if the work itself is done/);
+  // The task comes first; the environment follows it.
+  assert.ok(delegatedWorktree.indexOf('Task:\nDo the work') < delegatedWorktree.indexOf('Your environment:'));
+  const delegatedShared = await instructions((run) => {
+    run.inheritedPermissions = { mode: 'trust', guarded: false, decide: () => ({ decision: 'allow', forced: false }) };
+  });
+  assert.doesNotMatch(delegatedShared, /Leave Git to Michi/);
+  assert.match(delegatedShared, /refuses at once/);
+  const workflow = await instructions((run) => {
+    run.workflowRunId = 'workflow';
+    run.inheritedPermissions = { mode: 'trust', guarded: false, decide: () => ({ decision: 'allow', forced: false }) };
+  });
+  assert.doesNotMatch(workflow, /refuses at once/);
+  // A Run the user started on a shared workspace gets no such note: its requests can still ask the user.
+  assert.doesNotMatch(await instructions(() => {}), /Your environment:/);
+});
+
 test('on Linux a Run that writes gets a loopback of its own; a read-only Run, and any Run elsewhere, stays offline', async (t) => {
   const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'loopback-scope-')));
   await mkdir(path.join(cwd, 'docs'));
@@ -129,6 +161,49 @@ test('on Linux a Run that writes gets a loopback of its own; a read-only Run, an
   assert.equal(await loopback('read_write', 'linux', ['docs']), true);
   assert.equal(await loopback('read_only', 'linux'), undefined);
   assert.equal(await loopback('read_write', 'darwin'), undefined);
+});
+
+test('on Linux a Codex Run with Browse allowed reaches the internet unless its parent would ask, and then hides the credential stores', async () => {
+  const BROWSE = { ...WRITES, [AgentPolicyCategory.Browse]: AgentPolicyDecision.Allow };
+  let complete = true;
+  const asked: Array<{ secretFiles?: boolean } | undefined> = [];
+  const reach = () => ({ cwd: '/tmp/worktree', home: '/home/u', deniedPaths: ['/home/u/.aws', '/home/u/.auth'], freeRoots: [], workspaceRoot: null, secretFilesComplete: complete });
+  const options = async (opts: { access?: 'read_only' | 'read_write'; kind?: 'git_worktree' | 'shared_workspace'; categories?: AgentRunSpec['effectiveDefinition']['permissionPolicy']['categories'];
+    inherited?: { mode: 'ask' | 'trust' | 'yolo'; guarded?: boolean }; runtimeId?: string; platform?: NodeJS.Platform }) => {
+    const runtimeId = opts.runtimeId ?? 'codex';
+    const runtime = runtimeOf(runtimeId);
+    const run = spec(runtimeId);
+    run.executionEnvironment = { ...run.executionEnvironment, kind: opts.kind ?? 'git_worktree', access: opts.access ?? 'read_write' };
+    run.effectiveDefinition = { ...run.effectiveDefinition, permissionPolicy: { ...run.effectiveDefinition.permissionPolicy, categories: opts.categories ?? BROWSE } };
+    if (opts.inherited) run.inheritedPermissions = { mode: opts.inherited.mode, guarded: opts.inherited.guarded ?? false, decide: () => ({ decision: 'allow', forced: false }) };
+    await (await new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(), platform: opts.platform ?? 'linux',
+      readOnlyReach: (_cwd, options) => { asked.push(options); return reach(); } }).start(run, async () => {})).completion;
+    return runtime.options!;
+  };
+  // A delegated worktree Run under YOLO or Trust goes online, and its sandbox hides what a credential would let it do.
+  for (const mode of ['yolo', 'trust'] as const) {
+    const online = await options({ inherited: { mode } });
+    assert.equal(online.workspaceInternet, true, mode);
+    assert.equal(online.workspacePrivateLoopback, true);
+    assert.deepEqual(online.readOnlyDeniedPaths, ['/home/u/.aws', '/home/u/.auth']);
+  }
+  assert.deepEqual(asked.at(-1), { secretFiles: true }, 'an online Run has its secret-named files found first');
+  // So does a read-only research Run.
+  assert.equal((await options({ access: 'read_only', kind: 'shared_workspace', inherited: { mode: 'yolo' } })).workspaceInternet, true);
+  // A manually started Run has no inherited mode.
+  assert.equal((await options({})).workspaceInternet, undefined);
+  // A secret scan that stopped short keeps the Run offline.
+  complete = false;
+  assert.equal((await options({ inherited: { mode: 'yolo' } })).workspaceInternet, undefined);
+  complete = true;
+  // Offline where someone would have to be asked, where Browse is not allowed, off Linux, and outside Codex's sandbox.
+  const offline = await options({ inherited: { mode: 'ask' } });
+  assert.equal(offline.workspaceInternet, undefined);
+  assert.equal(offline.readOnlyDeniedPaths, undefined, 'an offline worktree Run keeps its reach as before');
+  assert.equal((await options({ inherited: { mode: 'yolo', guarded: true } })).workspaceInternet, undefined);
+  assert.equal((await options({ categories: WRITES, inherited: { mode: 'yolo' } })).workspaceInternet, undefined);
+  assert.equal((await options({ inherited: { mode: 'yolo' }, platform: 'darwin' })).workspaceInternet, undefined);
+  assert.equal((await options({ inherited: { mode: 'yolo' }, runtimeId: 'claude' })).workspaceInternet, undefined);
 });
 
 test('a writable parent brokers an exact child permission reply once, preserving policy and workflow boundaries', async () => {
@@ -219,11 +294,44 @@ test('a scoped Run brokers edits and shell writes against its writable roots', a
       assert.equal(await decide('bash', { command: `touch ${file}`, path: file }), decision);
     }
     assert.equal(await decide('bash', { command: 'touch docs/index' }), 'ask');
-    assert.equal(await decide('bash', { command: 'git log -1' }), 'ask');
+    assert.equal(await decide('bash', { command: 'git log -1' }), 'allow_once');
     assert.equal(await decide('bash', { command: 'external-command --help' }), 'ask');
     assert.equal(await decide('bash', { command: 'touch outside', path: 'docs/index' }), 'ask');
     assert.equal(await decide('bash', { command: 'git push', path: 'docs/index' }), 'ask');
     assert.equal(await decide('bash', { command: 'cat ~/.aws/credentials' }), 'deny');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('a scoped Run runs the shell reads a read-only Run runs, and still asks before a shell write it cannot place', async () => {
+  const cwd = await realpath(await mkdtemp(path.join(os.tmpdir(), 'run-scoped-reads-')));
+  try {
+    await mkdir(path.join(cwd, 'docs'));
+    for (const runtimeId of ['claude', 'kiro', 'pi']) {
+      const broker = async (environment: Partial<AgentRunSpec['executionEnvironment']>) => {
+        const options = await sessionOptions({ cwd, ...environment }, WRITES, undefined, runtimeId);
+        return (command: string) => options.permissionBroker!.requestPermission({
+          owner: options.owner!, ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName: 'bash', input: { command },
+        });
+      };
+      const readOnly = await broker({ access: 'read_only' });
+      const scoped = await broker({ access: 'read_write', writable: ['docs'] });
+      for (const command of ['wc -l AGENTS.md', 'git log --oneline -3', 'ls docs', "sed -n '1,5p' AGENTS.md", 'node -v', 'python3 --version']) {
+        assert.equal(await readOnly(command), 'allow_once', `${runtimeId}, read-only: ${command}`);
+        assert.equal(await scoped(command), 'allow_once', `${runtimeId}, scoped: ${command}`);
+      }
+      for (const command of ['node scripts/render.mjs page.json', 'cat AGENTS.md > docs/copy', 'git commit -m x']) {
+        assert.equal(await scoped(command), 'ask', `${runtimeId}, scoped: ${command}`);
+      }
+      // Kiro's str_replace reaches the broker as edit, with its own field names.
+      const options = await sessionOptions({ cwd, access: 'read_write', writable: ['docs'] }, WRITES, undefined, runtimeId);
+      const edit = (file: string) => options.permissionBroker!.requestPermission({
+        owner: options.owner!, ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName: 'edit', input: { path: file, oldStr: 'a', newStr: 'b' },
+      });
+      assert.equal(await edit('docs/index.html'), 'allow_once', `${runtimeId}, scoped edit in its folder`);
+      assert.equal(await edit('AGENTS.md'), 'ask', `${runtimeId}, scoped edit outside its folder`);
+    }
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

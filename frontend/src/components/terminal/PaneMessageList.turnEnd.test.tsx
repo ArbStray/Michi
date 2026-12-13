@@ -13,7 +13,7 @@ function nodeWith(messages: ChatMessage[], over: Partial<ChatNodeState> = {}): C
 function list(value: ChatNodeState, onContinueTurn = vi.fn(), readOnly = false) {
   return <PaneMessageList node={value} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={value.status === 'streaming'}
     onRetryTurn={vi.fn()} onContinueTurn={onContinueTurn} readOnly={readOnly}
-    onEditUserMessage={vi.fn()} onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />;
+    onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />;
 }
 
 const user = (id: string, text: string): ChatMessage => ({ id, role: 'user', text, toolCalls: [] });

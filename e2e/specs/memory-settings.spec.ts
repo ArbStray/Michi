@@ -310,7 +310,7 @@ test('a temporary chat starts from Home: the ghost changes Home, the first messa
   await expect(page.getByRole('button', { name: 'Temporary chat', exact: true, pressed: true })).toBeVisible();
   await expect(home.locator('.michi-home-eyebrow')).toHaveText('Temporary chat');
   await expect(home.getByRole('heading', { level: 1 })).toHaveText('_ Nothing here goes into memory.');
-  await expect(home.getByText('Michi won’t use your memories, and other chats can’t read this one. It stays in your history. This can’t be changed after you send.')).toBeVisible();
+  await expect(home.getByText('Memory is off here, and other chats can’t read it. This can’t be changed after you send.')).toBeVisible();
   const homeComposer = home.locator(CONVERSATION_COMPOSER);
   await expect(homeComposer).toHaveCSS('border-top-style', 'dashed');
   await expect(homeComposer.locator('.mention-editor-placeholder')).toHaveText('Ask in a temporary chat');

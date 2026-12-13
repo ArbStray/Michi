@@ -4,7 +4,6 @@ import { describe, test } from 'node:test';
 import { PaneInspectionRing, type AuthorizationScope, type RingEvent } from '../src/services/paneInspectionRing';
 
 const SCOPE_A: AuthorizationScope = { ownerUserId: 'user-a', workspaceId: 'ws-1' };
-const SCOPE_B: AuthorizationScope = { ownerUserId: 'user-b', workspaceId: 'ws-1' };
 const SCOPE_RUN: AuthorizationScope = { ownerUserId: 'user-a', workspaceId: 'ws-1', runOwnerId: 'run-1' };
 
 function makeClock(start = 0) {

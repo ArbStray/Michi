@@ -31,35 +31,14 @@ export function useScheduledRoute(): ScheduledRoute {
 
 export function openScheduledHome(): void { setScheduledRoute(SCHEDULED_HOME); }
 
-export const OPEN_SCHEDULED_JOB_EVENT = 'michi:open-scheduled-job';
-
 /** Retained even before the Scheduled page mounts, including notification opens. */
 export function requestScheduledJobDetail(jobId: string): void {
   setScheduledRoute({ kind: 'job', jobId });
-  window.dispatchEvent(new CustomEvent(OPEN_SCHEDULED_JOB_EVENT, { detail: { jobId } }));
 }
 
 /** Show one run's thread on the Scheduled page (a Scheduled-only job's runs open there). */
 export function requestScheduledRun(jobId: string, runId: string): void {
   setScheduledRoute({ kind: 'job', jobId, runId });
-  window.dispatchEvent(new CustomEvent(OPEN_SCHEDULED_JOB_EVENT, { detail: { jobId, runId } }));
-}
-
-export const NEW_SCHEDULED_JOB_EVENT = 'michi:new-scheduled-job';
-let newJobRequested = false;
-
-/** New job, asked for outside the page (the sidebar's empty list): the page opens its editor, now or once it shows. */
-export function requestNewScheduledJob(): void {
-  setScheduledRoute(SCHEDULED_HOME);
-  newJobRequested = true;
-  window.dispatchEvent(new CustomEvent(NEW_SCHEDULED_JOB_EVENT));
-}
-
-/** Whether New job was asked for since the page last took the request. */
-export function takeNewScheduledJobRequest(): boolean {
-  const requested = newJobRequested;
-  newJobRequested = false;
-  return requested;
 }
 
 /** The top bar's title for a page inside Scheduled (a run's conversation); null: none. */

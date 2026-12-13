@@ -5,6 +5,51 @@ import { ComposerPermissionControl } from './ComposerPermissionControl';
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('ComposerPermissionControl runtime ownership', () => {
+  it('explains the streaming lock while remaining focusable and refusing activation', async () => {
+    const onChange = vi.fn();
+    render(<ComposerPermissionControl mode="ask" runtimeIds={['claude']} onChange={onChange}
+      disabled disabledReason="Available when the reply ends" />);
+    const chip = screen.getByRole('button', { name: 'Permissions: Ask' });
+    expect(chip.getAttribute('aria-disabled')).toBe('true');
+    expect(chip.hasAttribute('disabled')).toBe(false);
+    chip.focus();
+    expect(document.activeElement).toBe(chip);
+    fireEvent.click(chip);
+    fireEvent.keyDown(chip, { key: 'ArrowDown' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.mouseEnter(chip);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Available when the reply ends');
+  });
+
+  it.each([
+    ['claude', 'Claude', false, true],
+    ['codex', 'Codex', false, true],
+    ['kiro', 'Kiro', true, false],
+    ['pi', 'Pi', true, false],
+    ['crew', 'Kiro Crew', false, false],
+    ['antigravity', 'Antigravity', false, false],
+  ])('keeps every mode on %s and separates YOLO from ordinary modes', async (runtime, label, approve, yolo) => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ approvals: true, mcpDeclared: true, mcpRouted: true }) })));
+    const onChange = vi.fn();
+    render(<ComposerPermissionControl mode="ask" runtimeIds={[runtime]} approveForMeRuntimeIds={approve ? [runtime] : []} onChange={onChange} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Permissions: Ask' }));
+    const items = await screen.findAllByRole('menuitem');
+    expect(items.map((item) => item.querySelector('.michi-menu-label > span')?.textContent)).toEqual(['Ask', 'Approve for me', 'Trust', 'YOLO']);
+    const approveItem = items[1];
+    const yoloItem = items[3];
+    expect(approveItem.getAttribute('aria-disabled') === 'true').toBe(!approve);
+    expect(yoloItem.getAttribute('aria-disabled') === 'true').toBe(!yolo);
+    if (!approve) {
+      expect(approveItem.textContent).toContain(`Not on ${label}`);
+      fireEvent.click(approveItem);
+      expect(onChange).not.toHaveBeenCalled();
+    }
+    if (!yolo) expect(yoloItem.textContent).toContain(`Not on ${label}`);
+    expect(yoloItem.getAttribute('data-danger')).toBe('true');
+    expect(yoloItem.previousElementSibling?.classList.contains('michi-menu-divider')).toBe(true);
+  });
+
   it('requires setup when the approval grant is missing', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ approvals: false }) })));
     render(<ComposerPermissionControl mode="ask" runtimeIds={['crew']} onChange={vi.fn()} />);
@@ -79,8 +124,8 @@ describe('ComposerPermissionControl runtime ownership', () => {
     const chip = screen.getByRole('button', { name: 'Permissions: Ask' });
     expect(chip.title).toContain(hint);
     fireEvent.click(chip);
-    expect((await screen.findByText(/full access where the runtime supports it/)).textContent).toContain(hint);
-    expect(screen.getByText(/Keep the runtime’s existing sandbox/).textContent).not.toContain(hint);
+    expect((await screen.findByText(/full access where supported/)).textContent).toContain(hint);
+    expect(screen.getByText(/keeps the runtime’s sandbox/).textContent).not.toContain(hint);
   });
 
   it('keeps the global selector for other registered runtimes alongside Crew', () => {
@@ -108,6 +153,8 @@ describe('ComposerPermissionControl runtime ownership', () => {
     await vi.waitFor(() => expect(chip.getAttribute('aria-disabled')).toBe('true'));
     expect(chip.hasAttribute('disabled')).toBe(false);
     expect(chip.getAttribute('aria-busy')).toBe('true');
+    expect(chip.textContent).toBe('Ask');
+    await vi.waitFor(() => expect(chip.querySelector('.ui-busy-label > span:not([aria-hidden])')?.textContent).toBe('Saving…'));
     fireEvent.click(chip);
     expect(screen.queryByRole('menu')).toBeNull();
     await act(async () => { finish(); });
@@ -119,11 +166,13 @@ describe('ComposerPermissionControl runtime ownership', () => {
     expect(screen.getByRole('button', { name: 'Permissions: Approve for me' })).toBeTruthy();
   });
 
-  it('shows and offers only Ask on a runtime without Approve for me', async () => {
+  it('shows Ask and explains why Approve for me is unavailable on an unsupported runtime', async () => {
     render(<ComposerPermissionControl mode="approve" runtimeIds={['claude']} approveForMeRuntimeIds={['kiro']} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Permissions: Ask' }));
     await screen.findAllByRole('menuitem');
-    expect(screen.queryByText('Approve for me')).toBeNull();
+    const item = screen.getByText('Approve for me').closest('[role="menuitem"]');
+    expect(item?.getAttribute('aria-disabled')).toBe('true');
+    expect(item?.textContent).toContain('Not on Claude');
   });
 
   it('offers Approve for me on Pi, and its copy no longer names only Kiro', async () => {
@@ -156,4 +205,14 @@ describe('ComposerPermissionControl marks', () => {
     expect(marks.map((m) => m.mode)).toEqual(['ask', 'approve', 'trust', 'yolo']);
     expect(new Set(marks.map((m) => m.svg)).size).toBe(4);
   });
+});
+
+it('cross-fades the saved mode while exposing just its new name', () => {
+  const props = { runtimeIds: ['claude'], onChange: vi.fn() };
+  fireEvent.pointerDown(document.body);
+  const { rerender } = render(<ComposerPermissionControl {...props} mode="ask" />);
+  rerender(<ComposerPermissionControl {...props} mode="trust" />);
+  const chip = screen.getByRole('button', { name: 'Permissions: Trust' });
+  expect(chip.querySelector('[data-leaving]')?.textContent).toBe('Ask');
+  expect(chip.querySelector('[aria-hidden="true"] > svg')).toBeTruthy();
 });

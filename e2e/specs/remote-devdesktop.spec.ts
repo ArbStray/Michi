@@ -60,13 +60,13 @@ for (const runtimes of [['codex', 'claude'], []]) {
     expect(calls).toEqual([{ host: 'build+', install: false }]);
     await dialog.getByRole('button', { name: 'Install and connect' }).click();
     // Detected runtimes are the machine row's status; none found is a sentence asking for setup.
-    await expect(runtimes.length ? dialog.getByRole('status').filter({ hasText: 'Codex, Claude Code' }) : dialog.getByText(/No agent runtimes detected. Your machine is connected/)).toBeVisible();
+    await expect(runtimes.length ? dialog.getByRole('status').filter({ hasText: 'Codex, Claude' }) : dialog.getByText(/No agent runtimes detected. Your machine is connected/)).toBeVisible();
     await expect(dialog.getByRole('combobox')).toHaveCount(0); // Runtime selection stays in the composer.
     await dialog.getByRole('button', { name: 'project /' }).click();
     await expect(dialog.getByLabel('Browse remote folder')).toHaveValue('/home/u/project');
     await dialog.getByRole('button', { name: 'Use this folder' }).click();
     await expect(dialog.getByPlaceholder('/home/you/project')).toHaveValue('/home/u/project');
-    await dialog.getByRole('button', { name: 'create', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Create workspace', exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(pageErrors).toEqual([]);
     await expect(page.getByRole('button', { name: 'project', exact: true }).first()).toBeVisible();

@@ -81,14 +81,12 @@ export interface StreamHandlers {
   onContextUsage?: (data: ChatStreamPayloads['context_usage']) => void;
   onUsageSummary?: (data: ChatStreamPayloads['usage_summary']) => void;
   onCancelPhase?: (data: ChatStreamPayloads['cancel_phase']) => void;
-  onQueueUpdate?: (data: ChatStreamPayloads['queue_update']) => void;
   onSteerAccepted?: (data: ChatStreamPayloads['steer_accepted'] & ChatStreamEnvelope) => void;
   onSteeringReport?: (data: ChatStreamPayloads['steering_report'] & ChatStreamEnvelope) => void;
   onCompactionStart?: (data: ChatStreamPayloads['compaction_start']) => void;
   onCompactionEnd?: (data: ChatStreamPayloads['compaction_end']) => void;
   onRetryStart?: (data: ChatStreamPayloads['retry_start']) => void;
   onRetryEnd?: (data: ChatStreamPayloads['retry_end']) => void;
-  onHarnessLifecycle?: (data: ChatStreamPayloads['harness_lifecycle']) => void;
   onWarning?: (data: ChatStreamPayloads['warning']) => void;
   /** Complete wire error; preferred over the legacy positional callback. */
   onErrorPayload?: (data: ChatStreamPayloads['error'] & ChatStreamEnvelope) => void;
@@ -220,7 +218,6 @@ export function dispatchChatStreamEvent(
       handlers.onCancelPhase?.(streamEvent.data);
       return;
     case CHAT_STREAM_EVENTS.queueUpdate:
-      handlers.onQueueUpdate?.(streamEvent.data);
       return;
     case CHAT_STREAM_EVENTS.steerAccepted:
       handlers.onSteerAccepted?.(streamEvent.data);
@@ -241,7 +238,6 @@ export function dispatchChatStreamEvent(
       handlers.onRetryEnd?.(streamEvent.data);
       return;
     case CHAT_STREAM_EVENTS.harnessLifecycle:
-      handlers.onHarnessLifecycle?.(streamEvent.data);
       return;
     case CHAT_STREAM_EVENTS.warning:
       handlers.onWarning?.(streamEvent.data);

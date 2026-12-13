@@ -7,7 +7,7 @@ const ON_SCREEN_SHARE = 0.6;
 
 /**
  * How the Dashboard strip paints a pane: 'hidden' when it hides the pane
- * (phone layout, exiting) or keeps it scrolled out of view; 'unmeasured' when
+ * (phone layout, behind a zoom) or keeps it scrolled out of view; 'unmeasured' when
  * it is painted without a layout to measure (jsdom, first frame).
  */
 function panePaint(paneId: string): 'shown' | 'hidden' | 'unmeasured' | 'unpainted' {
@@ -17,8 +17,7 @@ function panePaint(paneId: string): 'shown' | 'hidden' | 'unmeasured' | 'unpaint
   const pane = Array.from(strip.children).find((child): child is HTMLElement =>
     child instanceof HTMLElement && child.dataset.nodeId === paneId);
   if (!pane) return 'unpainted';
-  if (pane.hasAttribute('data-pane-exiting') || pane.getAttribute('aria-hidden') === 'true'
-    || pane.style.visibility === 'hidden') return 'hidden';
+  if (pane.getAttribute('aria-hidden') === 'true' || pane.style.visibility === 'hidden') return 'hidden';
   const paneBox = pane.getBoundingClientRect();
   const stripBox = strip.getBoundingClientRect();
   if (paneBox.width <= 0 || stripBox.width <= 0) return 'unmeasured';

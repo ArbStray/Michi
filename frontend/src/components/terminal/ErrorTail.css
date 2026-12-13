@@ -1,0 +1,125 @@
+/* A failed turn's line (MessageBlock.tsx ErrorTail): what failed, where, and
+   one action (UX-CT-03). Red is the words' and their mark's (ST-16); the
+   action is the shared Button, the other ways to recover open from the ▾
+   joined to it, and the raw text folds under Details. */
+.error-tail {
+  margin-top: 8px;
+  font-family: var(--ui-font);
+  font-size: var(--fs-sm);
+}
+.error-tail__line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.error-tail__words {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  letter-spacing: var(--ls-wide);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+/* The × sits on the words' first line: a 12px mark centred in its 1.45 line. */
+.error-tail__mark {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 0.22em;
+  color: var(--term-danger-text);
+}
+.error-tail__what { color: var(--term-danger-text); }
+.error-tail__rest { color: var(--term-muted); }
+
+/* The action and its ▾ read as one control: the ▾ takes the action's border. */
+.error-tail__action { display: inline-flex; align-items: stretch; }
+.error-tail__action > .ui-btn { font-weight: 500; }
+.error-tail__action > .ui-btn:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.error-tail__action > .ui-btn + .ui-btn {
+  margin-inline-start: -1px;
+  padding-inline: 5px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  color: var(--term-mid);
+}
+/* The ring of the one with the keyboard is not cut by its neighbour. */
+.error-tail__action > .ui-btn:focus-visible { position: relative; z-index: 1; }
+
+/* Details: the whole label toggles and its › turns 90° (UX-PD-02). 16px line
+   + 4px above and below is a 24px target (ST-21) that takes no extra room. */
+.error-tail__details {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  margin-block: -4px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--term-muted);
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+.error-tail__details:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+@media (hover: hover) {
+  .error-tail__details:hover { color: var(--term-fg); }
+}
+.error-tail__chev { transform-box: fill-box; transform-origin: center; transition: transform var(--t-soft) var(--t-ease); }
+.error-tail__details[aria-expanded='true'] .error-tail__chev { transform: rotate(90deg); }
+
+/* Under the line, in step with its words (past the 12px mark and its 6px gap):
+   what Details holds, and what an action answered. */
+.error-tail__body,
+.error-tail__status,
+.error-tail__raw,
+.error-tail__confirm {
+  margin-inline-start: 18px;
+}
+.error-tail__body,
+.error-tail__status,
+.error-tail__raw {
+  max-width: 720px;
+  margin-top: 6px;
+  margin-bottom: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.error-tail__body { color: var(--term-muted); }
+.error-tail__body > p { margin: 0; }
+.error-tail__body > p + pre { margin-top: 6px; }
+.error-tail__body > pre {
+  max-height: 160px;
+  margin: 0;
+  overflow: auto;
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.error-tail__status { color: var(--term-mid); }
+.error-tail__status[data-tone='ok'] { color: var(--term-digest); }
+.error-tail__status[data-tone='danger'],
+.error-tail__raw { color: var(--term-danger-text); }
+.error-tail__confirm { margin-top: 8px; color: var(--term-fg); }
+.error-tail__confirm > p { margin: 0 0 8px; max-width: 720px; line-height: 1.45; }
+.error-tail__confirm > .ui-btn + .ui-btn { margin-inline-start: 8px; }
+
+/* The phone layout: the words take the row, the action and Details the next.
+   A line with no action (a refused request) keeps Details beside its words. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .error-tail__line:has(.error-tail__action) .error-tail__words { flex-basis: 100%; }
+}
+/* Touch: ST-21's 40px button, as the notice corner's (mobile.css). */
+@media (hover: none) and (pointer: coarse) {
+  .error-tail .ui-btn { min-height: 40px; padding-inline: 14px; }
+  .error-tail__action > .ui-btn + .ui-btn { min-width: 40px; padding-inline: 10px; }
+  .error-tail__details { min-height: 40px; margin-block: 0; padding-inline: 4px; }
+}

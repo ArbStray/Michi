@@ -27,6 +27,7 @@ import type { AgentRunSpec, SpawnCoordinatedRunInput } from '../src/agents/runs/
 import { McpSlotRegistry, buildMcpServerForSlot, type McpSlot } from '../src/services/mcpServer';
 import { closeDb, getDb } from '../src/services/db';
 import { turnGuard } from '../src/services/turnGuard';
+import { writeChatPermissionSettings } from '../src/services/chatPermissions';
 import { scriptWorkflowsFeature } from '../src/services/workflows/featureGate';
 import { AGENT_RUNS_PREF } from '../src/services/customAgentsFeatureGate';
 import type { WorkflowEffectContext, WorkflowEffectProgress, WorkflowRunRef } from '../src/services/workflows/executors';
@@ -545,6 +546,8 @@ function threadHarness(onTurn: (call: StartedTurnCall) => void = () => {}) {
   let shutDown!: () => void;
   const shutdown = new Promise<'shutdown'>((resolve) => { shutDown = () => { shuttingDown = true; resolve('shutdown'); }; });
   const deps: ThreadExecutorDeps = {
+    threadRefusal: () => null,
+    worktreeCwd: () => null,
     createChild: async (input) => {
       children.push(input as unknown as Record<string, unknown>);
       return { childNodeId: input.childNodeId, session, forkKind: 'fresh', release: () => {} };
@@ -607,13 +610,21 @@ function threadHarness(onTurn: (call: StartedTurnCall) => void = () => {}) {
 }
 
 describe('say() as a turn in the role\'s branch thread', () => {
-  test('the first say() makes the role\'s branch, the next one speaks in it; each turn is a recorded step turn', async () => {
+  test('a workflow role without a tier requests standard for its child', async () => {
     const h = threadHarness();
-    const author = { runtime: 'kiro', model: 'claude-sonnet-5', executor: 'thread', context: 'fork' };
+    await h.executor.say(context({ runtime: 'codex', executor: 'thread' }).ctx, { prompt: 'Read it', schema: null, timeoutMin: null });
+    assert.equal(h.children[0].serviceTier, null);
+  });
+
+  test('the first say() makes the role\'s branch, the next one speaks in it; each turn is a recorded step turn', async (t) => {
+    const h = threadHarness();
+    const ensure = t.mock.method(h.deps.turnDeps, 'ensureSession');
+    const author = { runtime: 'kiro', model: 'claude-sonnet-5', tier: 'ultrafast', executor: 'thread', context: 'fork' };
     const first = await h.executor.say(context(author, { roleName: 'author', key: 'say|author|1|0' }).ctx, { prompt: 'Draft it', schema: null, timeoutMin: null });
     assert.deepEqual(first, { status: 'completed', value: `answer of ${h.turns[0].turnId}`, usage: { totalTokens: 7 } });
     assert.equal(h.children.length, 1);
     const child = h.children[0];
+    assert.equal(child.serviceTier, 'ultrafast');
     assert.equal(child.callerNodeId, CALLER);
     assert.equal(child.runId, RUN.runId);
     assert.equal(child.permissionMode, 'trust');
@@ -621,9 +632,11 @@ describe('say() as a turn in the role\'s branch thread', () => {
     assert.equal(child.askMessageId, 'm-ask');
     assert.equal((child.choice as { runtimeId: string }).runtimeId, 'kiro');
     assert.equal(child.title, 'author · Kiro');
+    assert.equal(child.access, 'read-only', 'a read-only role\'s branch keeps only Michi\'s MCP server');
     const { ctx: second, progress } = context(author, { roleName: 'author', key: 'say|author|2|0' });
     await h.executor.say(second, { prompt: 'Revise it', schema: null, timeoutMin: null });
     assert.equal(h.children.length, 1, 'the same thread');
+    assert.deepEqual(ensure.mock.calls.map(call => call.arguments[0].hostMcpOnly), [true]);
     assert.deepEqual(h.turns.map((turn) => turn.nodeId), [child.childNodeId, child.childNodeId]);
     assert.ok(progress.some((update) => update.threadNodeId === child.childNodeId));
     assert.ok(h.turns.every((turn) => turn.turnId.startsWith('mm-wf-')), 'turnGuard reads only mm- turns');
@@ -649,6 +662,30 @@ describe('say() as a turn in the role\'s branch thread', () => {
     assert.match((failed as { error: string }).error, /after 2 retries/);
     assert.equal(never.turns.length, 1 + STRUCTURED_RESULT_RETRIES);
     assert.match(never.turns[1].text, /You did not call submit_result/);
+  });
+
+  test('isolated writers overlap while two writers falling back to the checkout take turns', async () => {
+    const h = threadHarness();
+    h.deps.worktreeCwd = (nodeId) => h.children.some((child) => child.childNodeId === nodeId
+      && child.isolation === 'worktree' && String(child.title).startsWith('isolated')) ? `/worktrees/${nodeId}` : null;
+    let finish!: () => void;
+    h.hold(new Promise<void>((resolve) => { finish = resolve; }));
+    const abort = new AbortController();
+    const writes = ['isolated1', 'isolated2', 'fallback1', 'stopped', 'fallback2'].map((roleName) =>
+      h.executor.say(context({ runtime: 'codex', executor: 'thread', access: 'write', isolation: 'worktree' },
+        { roleName, signal: roleName === 'stopped' ? abort.signal : undefined }).ctx,
+        { prompt: roleName, schema: null, timeoutMin: null }));
+    try {
+      await until(() => h.turns.length >= 3, 'two isolated writers and the first fallback');
+      await tick();
+      assert.deepEqual(h.turns.map((turn) => turn.text).sort(), ['fallback1', 'isolated1', 'isolated2']);
+      abort.abort();
+      assert.equal((await writes[3]).status, 'cancelled');
+    } finally {
+      finish();
+      await Promise.all(writes);
+    }
+    assert.equal(h.turns.at(-1)?.text, 'fallback2');
   });
 
   test('says of one role wait for each other, a writing role waits for the checkout, and stopping the step stops its turn', async () => {
@@ -820,6 +857,20 @@ describe('submit_result exists only inside a workflow step', () => {
     assert.equal(turnGuard(THREAD_NODE).workflowStep?.access, 'read-only');
     startWorkflowStep(THREAD_NODE, WORKSPACE, { planJson: JSON.stringify({ version: 3, kind: 'script', roles: {} }), stateJson: '{"version":3}' });
     assert.equal(turnGuard(THREAD_NODE).workflowStep?.access, 'read-only', 'a role it cannot read only reads');
+  });
+
+  test('a script thread step asks only where its chat would: the global setting, when on, is its autonomy', () => {
+    const plan = JSON.stringify({ version: 3, kind: 'script', roles: { check: { access: 'read-only' } } });
+    getDb().prepare("UPDATE nodes SET permission_mode = 'ask' WHERE id = ?").run(THREAD_NODE);
+    try {
+      writeChatPermissionSettings({ global: true, mode: 'yolo' });
+      startWorkflowStep(THREAD_NODE, WORKSPACE, { planJson: plan, stateJson: '{"version":3}' });
+      assert.equal(turnGuard(THREAD_NODE).workflowStep?.autonomy, 'yolo', 'global YOLO: the branch seeded with Ask runs as its chat does');
+      writeChatPermissionSettings({ global: false, mode: 'yolo' });
+      assert.equal(turnGuard(THREAD_NODE).workflowStep?.autonomy, 'ask', 'global off: the branch\'s own setting');
+    } finally {
+      writeChatPermissionSettings({ global: false, mode: 'ask' });
+    }
   });
 
   test('a nested workflow()\'s thread step runs under its template role\'s lane (state.nestedRoles)', () => {

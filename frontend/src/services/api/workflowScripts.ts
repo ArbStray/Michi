@@ -2,9 +2,14 @@ import {
   parseWorkflowRunDto,
   readApiError,
   WORKFLOW_SCRIPT_SOURCES,
+  WORKFLOW_SCRIPT_USES,
   type MultiModelModelPick,
   type WorkflowRunDtoV1,
   type WorkflowScriptSource,
+  type WorkflowScriptLimitsV1,
+  type WorkflowScriptUse,
+  type WorkflowTemplateLastRunV1,
+  type WorkflowTemplateShapeV1,
   type WorkflowTemplateSummaryV1,
   type WorkflowTemplateV1,
 } from 'michi-shared';
@@ -57,6 +62,71 @@ function text(value: unknown, max: number): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value.slice(0, max) : undefined;
 }
 
+const USES: ReadonlySet<string> = new Set(WORKFLOW_SCRIPT_USES);
+const RUN_ENDS: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled']);
+const STEP_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'skipped', 'pending']);
+/** As many steps and roles as meta may have (WORKFLOW_META_LIMITS), and as many arguments. */
+const MAX_PARTS = 20;
+
+function strings(value: unknown, max: number): string[] {
+  return Array.isArray(value) ? value.flatMap((item) => text(item, 64) ?? []).slice(0, max) : [];
+}
+
+/** The steps and roles drawn in Settings › Workflows; null when malformed. */
+function parseShape(value: unknown): WorkflowTemplateShapeV1 | null {
+  const raw = record(value);
+  if (!raw || !Array.isArray(raw.phases)) return null;
+  const phases = raw.phases.slice(0, MAX_PARTS).flatMap((item) => {
+    const phase = record(item);
+    const title = text(phase?.title, 120);
+    if (!phase || !title) return [];
+    const detail = text(phase.detail, 400);
+    return [{ title, ...(detail ? { detail } : {}), agents: strings(phase.agents, MAX_PARTS) }];
+  });
+  const roles: WorkflowTemplateShapeV1['roles'] = {};
+  for (const [name, item] of Object.entries(record(raw.roles) ?? {}).slice(0, MAX_PARTS)) {
+    const role = record(item);
+    if (!role) continue;
+    const runtime = text(role.runtime, 64);
+    roles[name] = { ...(runtime ? { runtime } : {}), ...(role.writes === true ? { writes: true as const } : {}) };
+  }
+  const limitsRaw = record(raw.limits);
+  const limits: WorkflowScriptLimitsV1 = {};
+  for (const key of ['tokens', 'wallMin', 'agents'] as const) {
+    const n = limitsRaw?.[key];
+    if (typeof n === 'number' && Number.isFinite(n) && n > 0) limits[key] = n;
+  }
+  return {
+    phases,
+    roles,
+    uses: strings(raw.uses, USES.size).filter((use): use is WorkflowScriptUse => USES.has(use)),
+    ...(Object.keys(limits).length > 0 ? { limits } : {}),
+    args: strings(raw.args, MAX_PARTS),
+  };
+}
+
+/** The latest ended run of a template; null when malformed. */
+function parseLastRun(value: unknown): WorkflowTemplateLastRunV1 | null {
+  const raw = record(value);
+  const runId = text(raw?.runId, 200);
+  if (!raw || !runId || !RUN_ENDS.has(raw.status as string) || typeof raw.startedAt !== 'number' || typeof raw.endedAt !== 'number') return null;
+  const phases = (Array.isArray(raw.phases) ? raw.phases : []).slice(0, MAX_PARTS).flatMap((item) => {
+    const phase = record(item);
+    const title = text(phase?.title, 120);
+    if (!phase || !title || !STEP_STATUSES.has(phase.status as string)) return [];
+    return [{ title, status: phase.status as WorkflowTemplateLastRunV1['phases'][number]['status'], agents: typeof phase.agents === 'number' && phase.agents >= 0 ? Math.floor(phase.agents) : 0 }];
+  });
+  return {
+    runId,
+    workspaceId: text(raw.workspaceId, 200) ?? null,
+    nodeId: text(raw.nodeId, 200) ?? null,
+    status: raw.status as WorkflowTemplateLastRunV1['status'],
+    startedAt: raw.startedAt,
+    endedAt: raw.endedAt,
+    phases,
+  };
+}
+
 /** One library entry as the backend wrote it; null when malformed. */
 function parseSummary(value: unknown): WorkflowTemplateSummaryV1 | null {
   const raw = record(value);
@@ -67,6 +137,8 @@ function parseSummary(value: unknown): WorkflowTemplateSummaryV1 | null {
   const trustId = text(trust?.id, 200);
   const description = text(raw.description, 400);
   const whenToUse = text(raw.whenToUse, 400);
+  const shape = parseShape(raw.shape);
+  const lastRun = parseLastRun(raw.lastRun);
   return {
     name,
     source: raw.source as WorkflowScriptSource,
@@ -78,6 +150,8 @@ function parseSummary(value: unknown): WorkflowTemplateSummaryV1 | null {
     trusted: raw.trusted === true,
     ...(trust && trustId && typeof trust.trustedAt === 'number' ? { trust: { id: trustId, trustedAt: trust.trustedAt } } : {}),
     ...(SOURCES.has(raw.shadowedBy as string) ? { shadowedBy: raw.shadowedBy as WorkflowScriptSource } : {}),
+    ...(shape ? { shape } : {}),
+    ...(lastRun ? { lastRun } : {}),
   };
 }
 

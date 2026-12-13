@@ -3,7 +3,7 @@ import { bindPaneCaptionScroll, captionCellPane, paneCaptionStrips } from './pan
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-function setup(native = false, moving = false) {
+function setup(native = false, scripted = false) {
   const strip = document.createElement('div');
   // As the top bar has them: the fills beneath, the titles in a layer of their own.
   const viewport = document.createElement('div');
@@ -39,7 +39,7 @@ function setup(native = false, moving = false) {
   for (const element of [captions, fills]) {
     element.animate = vi.fn(() => ({ cancel, effect: { setKeyframes } }) as unknown as Animation);
   }
-  const dispose = bindPaneCaptionScroll(strip, paneCaptionStrips(viewport), moving);
+  const dispose = bindPaneCaptionScroll(strip, paneCaptionStrips(viewport), scripted);
   return { strip, captions, fills, layer, viewport, width, resize: () => resize([], {} as ResizeObserver),
     disconnect, observe, Timeline, timeline, cancel, setKeyframes, dispose };
 }
@@ -95,6 +95,19 @@ describe('pane caption scrolling', () => {
     dispose();
     expect(cancel).toHaveBeenCalledTimes(2);
     expect([captions.style.transform, fills.style.transform]).toEqual(['', '']);
+  });
+
+  it('leaves the captions to a scripted scroll: no native timeline reads the strip while it writes them', () => {
+    const { strip, captions, fills, Timeline, resize, dispose } = setup(true, true);
+    expect(Timeline).not.toHaveBeenCalled();
+    expect(captions.animate).not.toHaveBeenCalled();
+    expect([captions.style.transform, fills.style.transform]).toEqual(['translateX(-320px)', 'translateX(-320px)']);
+    strip.scrollLeft = 500;
+    strip.dispatchEvent(new Event('scroll'));
+    expect([captions.style.transform, fills.style.transform]).toEqual(['translateX(-500px)', 'translateX(-500px)']);
+    resize();
+    expect(Timeline).not.toHaveBeenCalled();
+    dispose();
   });
 
   it.each([

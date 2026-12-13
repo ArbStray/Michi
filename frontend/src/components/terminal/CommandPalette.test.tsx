@@ -32,7 +32,6 @@ vi.mock('../../state/chatStore', () => ({
     unarchiveTree: vi.fn(),
     selectProject,
     revealNode,
-    setSearchHighlightTerm: vi.fn(),
   }),
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [

@@ -47,7 +47,7 @@ test('real Codex: MCP isolation in ordinary chats and no sub-agents in restricte
   const router = express.Router(); mountMcp(router, registry); app.use('/api', router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
-  const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+  const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
   const options = () => ({ ...codexAdapterOptions({ host: michiTestHost() }), bridge, mcpSlots: registry });
   const runtime = new CodexRuntime(options());
   // The same adapter without the restricted sub-agent limit: only the session's guard is left.

@@ -12,6 +12,9 @@ import {
   thumbCenter,
 } from '../../lib/transcriptScrubber';
 import { GripChevronsIcon } from './icons';
+import { usePaneVisibilityTransition } from './paneStatusMotion';
+import { DUR } from '../../motion/tokens';
+import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import './TranscriptScrubber.css';
 
 /** Height of the visible grip; its centre travels the track minus this. */
@@ -54,6 +57,8 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
   const [available, setAvailable] = useState(false);
   const [shown, setShown] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const animateGrip = usePaneVisibilityTransition(available && shown);
+  const animateDrag = usePaneVisibilityTransition(dragging);
   const [label, setLabel] = useState<Label | null>(null);
 
   // Scrub between the person's questions. A card answer is shown at its card.
@@ -212,6 +217,7 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
     d.active = true;
     d.index = -1;
     d.questions = collect();
+    setTarget(null);
     window.clearTimeout(targetTimer.current);
     show();
     setDragging(true);
@@ -230,12 +236,19 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
     d.questions = [];
     setDragging(false);
     scheduleHide();
-    targetTimer.current = window.setTimeout(() => setTarget(null), TARGET_LINGER_MS);
+    targetTimer.current = window.setTimeout(() => {
+      if (prefersReducedMotion()) {
+        setTarget(null);
+        return;
+      }
+      targetRef.current?.setAttribute('data-scrub-target', 'decaying');
+      targetTimer.current = window.setTimeout(() => setTarget(null), DUR.slow * 1000);
+    }, TARGET_LINGER_MS);
   };
 
   return (
     <div ref={trackRef} className="transcript-scrubber" style={{ top, bottom }} aria-hidden="true">
-      <div ref={bubbleRef} className="transcript-scrubber__bubble" data-shown={dragging && label ? '' : undefined}>
+      <div ref={bubbleRef} className="transcript-scrubber__bubble" data-instant={!animateDrag || undefined} data-shown={dragging && label ? '' : undefined}>
         {label && (
           <>
             <div className="transcript-scrubber__meta">
@@ -250,6 +263,8 @@ export function TranscriptScrubber({ scrollRef, messages, hasOlder, top, bottom,
         ref={handleRef}
         className="transcript-scrubber__handle"
         data-shown={available && shown ? '' : undefined}
+        data-slide-instant={!animateGrip || undefined}
+        data-width-instant={!animateDrag || undefined}
         data-dragging={dragging ? '' : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

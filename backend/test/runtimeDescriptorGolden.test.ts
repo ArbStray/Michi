@@ -8,6 +8,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
+import { workflowThreadRefusal } from 'michi-shared';
 import { staticRuntimeDescriptor } from '../src/agents/runtimeStaticDescriptors';
 import { AcpAgentRuntime, type KiroAdapterOptions } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
 import { ClaudeRuntime } from 'michi-runtime/internal/adapters/claude/ClaudeRuntime';
@@ -47,8 +48,8 @@ delete process.env.MICHI_CLOUD;
 
 const bridge: AgentToolBridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 const mcpRegistry = {
   create: () => ({ slotId: 'slot-golden' }),
@@ -108,6 +109,15 @@ function crew(): AgentRuntime {
 function claude(): ClaudeRuntime {
   return track(new ClaudeRuntime({ ...claudeTestOptions(), bridge, mcpSlots: mcpRegistry }));
 }
+
+test('Claude thread-role eligibility follows its chat CLI bare setting', () => {
+  const options = claudeTestOptions();
+  let bare = false;
+  const runtime = track(new ClaudeRuntime({ ...options, cli: () => ({ ...options.cli(), bare }), bridge, mcpSlots: mcpRegistry }));
+  assert.equal(workflowThreadRefusal(runtime.id, runtime.capabilities), null);
+  bare = true;
+  assert.match(workflowThreadRefusal(runtime.id, runtime.capabilities) ?? '', /cannot run a thread role/);
+});
 
 function codex(): CodexRuntime {
   return track(new CodexRuntime({ ...codexTestOptions(), bridge, mcpSlots: mcpRegistry }, { client: codexClient }));

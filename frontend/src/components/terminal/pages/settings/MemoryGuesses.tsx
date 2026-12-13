@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronRightIcon } from '../../icons';
 import type { MemoryGuess } from 'michi-shared';
 import { onMemoryChanged, runSelfCreate } from '../../../../state/memory/memoryNotifications';

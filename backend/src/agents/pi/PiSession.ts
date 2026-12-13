@@ -13,7 +13,7 @@ import { expandSkillPrompt } from 'michi-runtime';
 import { skillHistoryText } from 'michi-runtime/internal/core/skills';
 import { turnContextPrefix } from 'michi-runtime/internal/core/turnText';
 import { permissionDetail } from 'michi-runtime/internal/core/permissionPrompt';
-import { assertPermissionAnswer, nextInteractionRequestId } from 'michi-runtime/internal/core/pendingInteractions';
+import { nextInteractionRequestId, PendingPermissions } from 'michi-runtime/internal/core/pendingInteractions';
 import { bindMaintenanceTurn, pageAttributionFor } from 'michi-runtime/internal/core/maintenanceTurn';
 import { LOCAL_AGENT_OWNER_ID } from '../../services/agentOwner';
 import type {
@@ -29,7 +29,7 @@ import type {
     MaintenanceExecutionContext,
     SteerResult,
 } from "../types";
-import { imageMimeType, prepareAttachments, type ResolvedAttachment } from "../attachments";
+import { prepareAttachments, readInlineImages, type ResolvedAttachment } from "../attachments";
 import type { NormalizedEvent, PermissionOption } from "../../services/chatEvents";
 import type { AgentSessionState, PlanEntry } from "michi-shared";
 import { resolvePiRequestTarget } from './piRequestTarget';
@@ -49,6 +49,7 @@ import { PI_ASK_USER_INSTRUCTION, PI_ASK_USER_TOOL } from "./piAskUser";
 import { interruptedToolResult } from "./piToolInterruption";
 import type { PiExtensionUiHost } from "./piExtensionUi";
 import { formatPiTurnFailure, mapAgentEvent, type MapperContext } from "./eventMapper";
+import { providerBoundaryErrorCode } from "michi-runtime/internal/core/providerTurnError";
 import { streamSimpleWithFallback } from "./piStreamFallback";
 import type { MinimalAgentMessage } from "./historyAdapter";
 import { makeTurnImageQuota, type TurnImageQuota } from "../tools/read";
@@ -77,26 +78,11 @@ import type { PiSdkFeatures } from "./piSdkHarness";
 import { librarySkillDirs } from "../../services/skills/mounts";
 import { skillLibraryRoot, skillsAvailable } from "../../services/skills/paths";
 
-/**
- * pi-agent-core accepts images as `prompt(text, ImageContent[])` with
- * base64 payloads. Unreadable files are skipped rather than failing the turn;
- * partitionAttachments has already stat-checked them, so this only guards
- * against a file disappearing between the two calls.
- */
-function buildPiImageBlocks(
+async function buildPiImageBlocks(
     images: ResolvedAttachment[],
-): Array<{ type: "image"; data: string; mimeType: string }> {
-    const blocks: Array<{ type: "image"; data: string; mimeType: string }> = [];
-    for (const img of images) {
-        const mimeType = imageMimeType(img.absPath);
-        if (!mimeType) continue;
-        try {
-            blocks.push({ type: "image", data: fs.readFileSync(img.absPath).toString("base64"), mimeType });
-        } catch {
-            /* unreadable at send time — skip rather than fail the turn */
-        }
-    }
-    return blocks;
+    signal: AbortSignal,
+): Promise<Array<{ type: "image"; data: string; mimeType: string }>> {
+    return (await readInlineImages(images, { signal })).map(({ data, mimeType }) => ({ type: "image", data, mimeType }));
 }
 
 /**
@@ -318,16 +304,7 @@ export class PiSession implements AgentSession {
      * respondToPermission/cancelPermission, rejected on session destroy
      * or approveTimeoutMs().
      */
-    private readonly pendingPermissions = new Map<
-        number,
-        {
-            resolve: (optionId: string | null) => void;
-            timer: NodeJS.Timeout;
-            toolName?: string;
-            /** Michi's consequence rules forced this ask: another card's answer never covers it. */
-            forced?: boolean;
-        }
-    >();
+    private readonly pendingPermissions = new PendingPermissions();
     /** Outstanding ask_user questions keyed by requestId; answered, skipped or cancelled, with no time limit. */
     private readonly pendingUserInputs = new Map<number, {
         resolve: (answers: UserInputAnswer[] | null) => void;
@@ -890,7 +867,11 @@ export class PiSession implements AgentSession {
 
 
         const ctx: MapperContext = {
-            cumulative: { inputTokens: 0, outputTokens: 0, totalCost: 0 },
+            cumulative: { inputTokens: 0, outputTokens: 0 },
+            pricingKnown: (id) => {
+                const priced = (attempt: any) => !!attempt.cost && attempt.pricingKnown !== false;
+                return id ? modelAttempts.some(attempt => attempt.id === id && priced(attempt)) : modelAttempts.every(priced);
+            },
             contextWindow: (model as any).contextWindow,
             runStartMs: Date.now(),
         };
@@ -957,7 +938,7 @@ export class PiSession implements AgentSession {
         const anyAttemptSeesImages = modelAttempts.some(attemptSeesImages);
         const primarySeesImages = attemptSeesImages(model);
         const imagesUnseen = images.length > 0 && !anyAttemptSeesImages;
-        const imageBlocks = buildPiImageBlocks(images);
+        const imageBlocks = await buildPiImageBlocks(images, signal);
         if (images.length > 0 && !primarySeesImages) {
             const modelName = (model as any).name ?? (model as any).id;
             const count = `${images.length} attached image${images.length === 1 ? '' : 's'}`;
@@ -992,7 +973,9 @@ export class PiSession implements AgentSession {
                 finish();
                 return;
             }
-            const code = (err as { code?: unknown } | null)?.code;
+            const code = providerBoundaryErrorCode(err)
+                ?? providerBoundaryErrorCode(ctx.terminalError ?? formatPiTurnFailure(err))
+                ?? (err as { code?: unknown } | null)?.code;
             push({
                 kind: "runtime_error",
                 error: ctx.terminalError ?? formatPiTurnFailure(err),
@@ -1135,54 +1118,28 @@ export class PiSession implements AgentSession {
         const formatted = review ? review.detail : permissionDetail(toolName, args);
         const detail = forcedReason !== undefined ? [forcedReason, formatted].filter(Boolean).join("\n\n") : formatted;
 
-        return new Promise<string | null>((resolve) => {
-            const timer = setTimeout(() => {
-                this.pendingPermissions.delete(requestId);
-                // Unanswered: the tool is denied. Say so, as Codex and Claude do, so the
-                // host clears the pending request and no late answer is offered.
-                push({ kind: "permission_resolved", requestId });
-                resolve(null);
-            }, approveTimeoutMs());
-            this.pendingPermissions.set(requestId, { resolve, timer, toolName, ...(forcedReason !== undefined || review ? { forced: true } : {}) });
-
-            signal?.addEventListener(
-                "abort",
-                () => {
-                    const entry = this.pendingPermissions.get(requestId);
-                    if (!entry) return;
-                    clearTimeout(entry.timer);
-                    this.pendingPermissions.delete(requestId);
-                    resolve(null);
-                },
-                { once: true },
-            );
-
-            push({
-                kind: "permission_request",
-                requestId,
-                title,
-                ...(detail ? { detail } : {}),
-                options,
-                source: "michi_policy",
-            });
+        const answer = this.pendingPermissions.register(requestId, {
+            toolName, signal, forced: forcedReason !== undefined || !!review,
+            timeoutMs: approveTimeoutMs(),
+            onTimeout: () => push({ kind: "permission_resolved", requestId }),
         });
+        push({
+            kind: "permission_request",
+            requestId,
+            title,
+            ...(detail ? { detail } : {}),
+            options,
+            source: "michi_policy",
+        });
+        return answer;
     }
 
     respondToPermission(requestId: number, optionId: string): void {
-        assertPermissionAnswer(this.owner, optionId);
-        const entry = this.pendingPermissions.get(requestId);
-        if (!entry) return;
-        clearTimeout(entry.timer);
-        this.pendingPermissions.delete(requestId);
-        entry.resolve(optionId);
+        this.pendingPermissions.answer(this.owner, requestId, optionId);
     }
 
     cancelPermission(requestId: number): void {
-        const entry = this.pendingPermissions.get(requestId);
-        if (!entry) return;
-        clearTimeout(entry.timer);
-        this.pendingPermissions.delete(requestId);
-        entry.resolve(null);
+        this.pendingPermissions.cancel(requestId);
     }
 
     /**
@@ -1263,7 +1220,9 @@ export class PiSession implements AgentSession {
             for (let step = await setup.next(); !step.done; step = await setup.next()) this.mcpWarnings.push(step.value);
             controller.signal.throwIfAborted();
             if (typeof this.agent?.compact !== 'function') throw new Error('This Pi engine cannot compact.');
-            return this.agent.compact(instructions?.trim() || undefined);
+            const result = await this.agent.compact(instructions?.trim() || undefined);
+            await this.onTurnSettled();
+            return result;
         })();
         this.compaction = { controller, work };
         try {
@@ -1371,11 +1330,7 @@ export class PiSession implements AgentSession {
     async dispose(): Promise<void> {
         this.destroyed = true;
         this.cancel();
-        for (const [, entry] of this.pendingPermissions) {
-            clearTimeout(entry.timer);
-            entry.resolve(null);
-        }
-        this.pendingPermissions.clear();
+        this.pendingPermissions.cancelAll();
         for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
         this.pendingUserInputs.clear();
         try {

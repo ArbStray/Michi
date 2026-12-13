@@ -28,8 +28,6 @@
   /* secondary roles — only used inside the chain viz */
   --landing-digest: #2f6b4e;
   --landing-digest-f: #d7e7df;
-  --landing-mauve: #6d4aa8;
-  --landing-mauve-f: #ebe4f6;
 
   --landing-ui: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
   --landing-serif: 'Source Serif 4', 'Source Serif Pro', Georgia, 'Times New Roman', serif;
@@ -220,41 +218,6 @@
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--landing-bg) 88%, white) 0%, var(--landing-bg) 100%);
 }
-.landing-chain__title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 32px 10px;
-  max-width: 1280px;
-  margin: 0 auto;
-}
-.landing-chain__title {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--landing-ui);
-  font-size: var(--fs-md);
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
-  color: var(--landing-fg-muted);
-}
-.landing-chain__title::before {
-  content: '';
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  background: var(--landing-accent);
-  border-radius: var(--ui-radius-sm);
-  transform: rotate(45deg);
-}
-.landing-chain__hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--landing-ui);
-  font-size: var(--fs-md);
-  color: var(--landing-fg-subtle);
-}
 
 .landing-chain__canvas {
   position: relative;
@@ -316,7 +279,6 @@
 .landing-nc__role--user   { color: var(--landing-fg); }
 .landing-nc__role--michi  { color: var(--landing-accent); }
 .landing-nc__role--digest { color: var(--landing-digest); }
-.landing-nc__role--tool   { color: var(--landing-mauve); }
 .landing-nc__id {
   font-family: var(--landing-ui);
   font-size: var(--fs-sm);
@@ -371,18 +333,6 @@
 .landing-nc--digest .landing-nc__body {
   color: color-mix(in srgb, var(--landing-digest) 70%, var(--landing-fg));
 }
-
-.landing-nc--tool {
-  background: var(--landing-mauve-f);
-  border-color: color-mix(in srgb, var(--landing-mauve) 28%, var(--landing-mauve-f));
-}
-.landing-nc--tool .landing-nc__body {
-  font-family: var(--landing-ui);
-  font-size: var(--fs-md);
-  color: color-mix(in srgb, var(--landing-mauve) 75%, var(--landing-fg));
-}
-
-.landing-nc--ghost { opacity: 0.32; box-shadow: none; }
 
 .landing-nc__chip {
   display: inline-flex;

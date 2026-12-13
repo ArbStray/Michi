@@ -39,12 +39,7 @@ export interface McpTextResult {
     isError?: true;
 }
 
-/** A failure the model reads as `CODE: message`. */
-export class CodedToolError extends Error {
-    constructor(readonly code: string, message: string) {
-        super(message);
-    }
-}
+export { CodedToolError } from 'michi-shared';
 
 export function codedErrorResult(code: string, message: string): McpTextResult {
     return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };

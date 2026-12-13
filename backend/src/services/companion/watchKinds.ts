@@ -4,7 +4,7 @@
  * how many there may be. Settings (settings.ts) validate watches with these
  * rules, the agent's companion_edit_watch and the watches.update card build
  * them with watchFromInput, and the sources read their own kinds
- * (sources/cr.ts `cr.author` and `cr.rule`, sources/pipeline.ts `pipeline`).
+ * (sources/cr.ts `cr.author`, `cr.rule`, `cr.channel` and `cr.script`, sources/pipeline.ts `pipeline`).
  *
  * Adding a kind: its name in shared COMPANION_WATCH_KINDS and
  * COMPANION_WATCH_SOURCE, its rules here, its reads and drafts in the source
@@ -24,6 +24,8 @@ import {
   type CompanionWatch,
   type CompanionWatchInput,
   type CompanionWatchKind,
+  type CompanionWatchRelation,
+  COMPANION_WATCH_RELATIONS,
   companionCrRuleText,
   companionRuleEntryKind,
 } from 'michi-shared';
@@ -54,7 +56,7 @@ const PIPELINE_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
 const PACKAGE_PATTERN = /^[A-Za-z0-9*][A-Za-z0-9._*+-]{0,127}$/;
 /** A whole package name (an `owners:` entry, a package a rule can read by itself). */
 const PACKAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
-/** An directory team name: it becomes part of a permissions.amazon.com path (encoded). */
+/** An directory team name: it becomes part of a directory lookup path (encoded). */
 const TEAM_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,63}$/;
 const NOTIFY: readonly CompanionSeverity[] = ['now', 'digest', 'silent'];
 
@@ -79,6 +81,26 @@ export const COMPANION_WATCH_KIND_SPECS: Readonly<Record<CompanionWatchKind, Com
     notify: true,
     max: COMPANION_LIMITS.maxCrRuleWatches,
   },
+  'cr.channel': {
+    kind: 'cr.channel',
+    source: COMPANION_WATCH_SOURCE['cr.channel'],
+    subjectIs: 'a Slack channel name',
+    subject: (value) => asChannel(value),
+    packages: false,
+    rule: false,
+    notify: true,
+    max: COMPANION_LIMITS.maxCrChannelWatches,
+  },
+  'cr.script': {
+    kind: 'cr.script',
+    source: COMPANION_WATCH_SOURCE['cr.script'],
+    subjectIs: 's-<hash> of its name',
+    subject: (value) => (/^s-[0-9a-f]{8}$/.test(value.trim()) ? value.trim() : null),
+    packages: false,
+    rule: false,
+    notify: true,
+    max: COMPANION_LIMITS.maxCrScriptWatches,
+  },
   pipeline: {
     kind: 'pipeline',
     source: COMPANION_WATCH_SOURCE.pipeline,
@@ -93,6 +115,17 @@ export const COMPANION_WATCH_KIND_SPECS: Readonly<Record<CompanionWatchKind, Com
     max: COMPANION_LIMITS.maxPipelineWatch,
   },
 });
+
+/**
+ * A Slack channel name as Slack allows it (lower case letters, digits, `-`
+ * and `_`, at most 80): it reaches a search query (`in:#<name>`), so nothing
+ * else gets in. `#demo-dev` and `demo-dev` are the same channel; null when it is none.
+ */
+const CHANNEL = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+export function asChannel(value: string): string | null {
+  const name = value.trim().toLowerCase().replace(/^#/, '');
+  return CHANNEL.test(name) ? name : null;
+}
 
 /** `@caseylee` and `caseylee@example.org` are the same person; null when it is no alias. */
 function asAlias(value: string): string | null {
@@ -147,7 +180,24 @@ export type CompanionWatchDraft = Omit<CompanionWatch, 'origin' | 'addedAt'> & {
   addedAt: number | null;
 };
 
-const WATCH_FIELDS = new Set(['id', 'kind', 'subject', 'packages', 'authors', 'reviewers', 'notify', 'note', 'origin', 'addedAt']);
+const WATCH_FIELDS = new Set(['id', 'kind', 'subject', 'packages', 'authors', 'reviewers', 'name', 'script', 'relation', 'notify', 'note', 'origin', 'addedAt']);
+
+/** A script's subject: a hash of its name, so the same name is one watch and a script told again replaces it. */
+export function scriptSubject(name: string): string {
+  return `s-${createHash('sha256').update(name.trim().toLowerCase()).digest('hex').slice(0, 8)}`;
+}
+
+/** A `cr.script` watch's own fields: a one-line name, the script, how its CRs relate to the user. */
+function parseScriptFields(value: Record<string, unknown>, path: string): { name: string; script: string; relation: CompanionWatchRelation } {
+  const name = typeof value.name === 'string' ? value.name.replace(/[\p{Cc}\s]+/gu, ' ').trim() : '';
+  if (!name || Array.from(name).length > COMPANION_LIMITS.maxCrScriptNameChars) throw invalid(`${path}.name must be 1 to ${COMPANION_LIMITS.maxCrScriptNameChars} characters`);
+  const script = typeof value.script === 'string' ? value.script.replace(/\r\n?/g, '\n') : '';
+  if (!script.trim() || script.length > COMPANION_LIMITS.maxCrScriptChars) throw invalid(`${path}.script must be 1 to ${COMPANION_LIMITS.maxCrScriptChars} characters`);
+  if (/\u0000/.test(script)) throw invalid(`${path}.script holds a NUL character`);
+  const relation = value.relation ?? 'watching';
+  if (!(COMPANION_WATCH_RELATIONS as readonly unknown[]).includes(relation)) throw invalid(`${path}.relation must be one of: ${COMPANION_WATCH_RELATIONS.join(', ')}`);
+  return { name, script, relation: relation as CompanionWatchRelation };
+}
 
 /** One author or reviewer of a rule (CompanionRuleEntry), as stored: `me`, an alias, `team:`, `reports:` or `owners:`; null when it is none. */
 export function parseRuleEntry(value: unknown): string | null {
@@ -203,7 +253,18 @@ function parseWatchEntry(value: unknown, path: string): CompanionWatchDraft {
   if (!spec.packages && packages.length > 0) throw invalid(`${path}.packages: a ${spec.kind} watch takes no packages`);
   let subject: string | null;
   let rule: { authors: string[]; reviewers: string[] } | null = null;
-  if (spec.rule) {
+  let scripted: { name: string; script: string; relation: CompanionWatchRelation } | null = null;
+  if (spec.kind !== 'cr.script' && (value.name !== undefined || value.script !== undefined || value.relation !== undefined)) {
+    throw invalid(`${path}: a ${spec.kind} watch takes no name, script or relation (a cr.script does)`);
+  }
+  if (spec.kind === 'cr.script') {
+    if ((Array.isArray(value.authors) && value.authors.length > 0) || (Array.isArray(value.reviewers) && value.reviewers.length > 0)) {
+      throw invalid(`${path}: a cr.script watch takes no authors or reviewers`);
+    }
+    scripted = parseScriptFields(value, path);
+    subject = scriptSubject(scripted.name);
+    if (value.subject !== undefined && value.subject !== subject) throw invalid(`${path}.subject must be ${subject} (what its name makes)`);
+  } else if (spec.rule) {
     const authors = parseRuleEntries(value.authors, `${path}.authors`);
     const reviewers = parseRuleEntries(value.reviewers, `${path}.reviewers`);
     if (!ruleHasAnchor({ authors, reviewers, packages })) {
@@ -239,6 +300,7 @@ function parseWatchEntry(value: unknown, path: string): CompanionWatchDraft {
     subject,
     packages,
     ...(rule ?? {}),
+    ...(scripted ?? {}),
     notify: (value.notify as CompanionSeverity | undefined) ?? 'digest',
     note: parseNote(value.note, `${path}.note`),
     origin: (value.origin as CompanionWatch['origin'] | undefined) ?? null,
@@ -295,14 +357,18 @@ export function settleWatch(draft: CompanionWatchDraft, previous: readonly Compa
 /** A watch the agent or a card asks for (CompanionWatchInput), checked as a settings entry would be. */
 export function parseWatchInput(value: unknown, path: string): CompanionWatchDraft {
   if (!isRecord(value)) throw invalid(`${path} must be an object`);
-  const { kind, subject, packages, authors, reviewers, notify, note } = value as Partial<CompanionWatchInput> & Record<string, unknown>;
+  const { kind, subject, packages, authors, reviewers, name, script, relation, notify, note } = value as Partial<CompanionWatchInput> & Record<string, unknown>;
   for (const key of Object.keys(value)) {
-    if (!['kind', 'subject', 'packages', 'authors', 'reviewers', 'notify', 'note'].includes(key)) throw invalid(`unknown field: ${path}.${key}`);
+    if (!['kind', 'subject', 'packages', 'authors', 'reviewers', 'name', 'script', 'relation', 'notify', 'note'].includes(key)) throw invalid(`unknown field: ${path}.${key}`);
   }
-  // A rule's subject is what its parts make: one the caller sends is left out, so a one-person rule can become their cr.author watch.
+  // A rule's subject is what its parts make, a script's what its name makes: one the caller sends is left out,
+  // so a one-person rule can become their cr.author watch.
   return parseWatchEntry({
     kind,
-    ...(kind === 'cr.rule' ? {} : { subject }),
+    ...(kind === 'cr.rule' || kind === 'cr.script' ? {} : { subject }),
+    ...(name !== undefined ? { name } : {}),
+    ...(script !== undefined ? { script } : {}),
+    ...(relation !== undefined ? { relation } : {}),
     ...(packages !== undefined ? { packages } : {}),
     ...(authors !== undefined ? { authors } : {}),
     ...(reviewers !== undefined ? { reviewers } : {}),
@@ -334,8 +400,10 @@ function packageRegex(pattern: string): RegExp {
 }
 
 /** What a watch is, in Michi's words: "CRs by caseylee in ExampleCatalogService*", "the pipeline Foo". */
-export function describeWatch(watch: Pick<CompanionWatch, 'kind' | 'subject' | 'packages' | 'authors' | 'reviewers'>): string {
+export function describeWatch(watch: Pick<CompanionWatch, 'kind' | 'subject' | 'packages' | 'authors' | 'reviewers' | 'name'>): string {
   if (watch.kind === 'pipeline') return `the pipeline ${watch.subject}`;
+  if (watch.kind === 'cr.channel') return `CRs posted in #${watch.subject}`;
+  if (watch.kind === 'cr.script') return `CRs the script “${watch.name ?? watch.subject}” finds`;
   if (watch.kind === 'cr.rule') return companionCrRuleText(watch);
   return watch.packages.length > 0 ? `CRs by ${watch.subject} in ${watch.packages.join(', ')}` : `CRs by ${watch.subject}`;
 }

@@ -70,3 +70,48 @@ export function limitShowing<K extends string, T>(
   }
   return 0;
 }
+
+/** Job rows Recent's Scheduled section shows when it opens (owner 2026-12-08). */
+export const SCHEDULED_PREVIEW_LIMIT = 5;
+/** Job rows each "Show N more" brings in. */
+export const SCHEDULED_PAGE_SIZE = 10;
+
+export interface CappedRows<T> {
+  /** The rows to render, in their order. */
+  shown: T[];
+  /** Rows behind "Show more". */
+  hidden: number;
+}
+
+/**
+ * The rows a capped list renders, in order: every row `exempt` accepts (it
+ * waits on the user or the agent, never hidden, as Recent's Unread and Now
+ * buckets are not), the first `limit` of the others, and the row `kept`
+ * accepts (the open conversation's) wherever it falls. One row over the cap
+ * is rendered instead of a "Show 1 more" in its place, as By workspace does.
+ */
+export function capRows<T>(
+  items: readonly T[],
+  limit: number,
+  exempt: (item: T) => boolean,
+  kept: (item: T) => boolean,
+): CappedRows<T> {
+  const countable = items.reduce((n, item) => (exempt(item) ? n : n + 1), 0);
+  const room = countable - limit === 1 ? limit + 1 : limit;
+  const shown: T[] = [];
+  let counted = 0;
+  let hidden = 0;
+  for (const item of items) {
+    if (exempt(item)) {
+      shown.push(item);
+    } else if (counted < room) {
+      counted += 1;
+      shown.push(item);
+    } else if (kept(item)) {
+      shown.push(item);
+    } else {
+      hidden += 1;
+    }
+  }
+  return { shown, hidden };
+}

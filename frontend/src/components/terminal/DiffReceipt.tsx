@@ -4,6 +4,7 @@ import type { ChatMessage } from '../../state/chatTypes';
 import { deriveDiffReceipt } from '../../lib/turnDiffReceipt';
 import { EASE } from '../../motion/tokens';
 import { Reveal } from './agentBlockMotion';
+import { TurningChevronRightIcon } from './icons';
 import { DiffModal } from './DiffModal';
 import { ReviewChatContext, useBoundReviewOpener } from './review/reviewChat';
 
@@ -76,7 +77,7 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
         type="button"
         data-testid="diff-receipt-header"
         onClick={() => { openedByClickRef.current = !expanded; setExpanded(!expanded); }}
-        className="t-hover-fg"
+        className="t-hover-fg diff-receipt__head"
         aria-expanded={expanded}
         style={{
           display: 'flex',
@@ -101,8 +102,9 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
             </>
           )}
         </span>
-        <span style={{ color: 'var(--term-muted)', flexShrink: 0, marginLeft: 8 }}>
-          {expanded ? '⌃' : '›'}
+        {/* One › that turns 90° while open (UX-PD-02). */}
+        <span style={{ display: 'inline-flex', color: 'var(--term-muted)', flexShrink: 0, marginLeft: 8 }}>
+          <TurningChevronRightIcon size="sm" groupClassName="diff-receipt__chev" />
         </span>
       </button>
 

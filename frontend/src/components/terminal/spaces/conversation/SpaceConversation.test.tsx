@@ -1,3 +1,4 @@
+import { MotionConfig } from 'motion/react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProgressCardDto } from 'michi-shared';
@@ -297,4 +298,15 @@ describe('Progress cards', () => {
     render(<SpaceProgressCardList scope={homeScope} cards={mocks.cards as ProgressCardDto[]} everyPage />);
     expect(screen.getAllByRole('article')).toHaveLength(2);
   });
+});
+
+it('keeps the arriving status icon at full size under reduced motion', () => {
+  const progress = (status: ProgressCardDto['status']) => <MotionConfig reducedMotion="always">
+    <SpaceProgressCardList scope={pageScope} cards={[card({ status })]} />
+  </MotionConfig>;
+  const { container, rerender } = render(progress('running'));
+  rerender(progress('done'));
+  const layer = container.querySelector('.space-live-card__done')!.parentElement!;
+  expect(layer.style.transform).not.toContain('scale(');
+  expect(layer.style.opacity).toBe('0');
 });

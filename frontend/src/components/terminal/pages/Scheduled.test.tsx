@@ -1,16 +1,18 @@
-import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MetaAgentOverview, ScheduledJobBlockedExecution, ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
+import { ScheduledRunPage } from '../scheduled/ScheduledRunPage';
+import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
 import TerminalScheduled from './Scheduled';
-import { openScheduledHome, requestNewScheduledJob, requestScheduledJobDetail, requestScheduledRun } from '../scheduled/scheduledNav';
+import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun } from '../scheduled/scheduledNav';
 import { getCompanionPanelState, resetCompanionPanelForTests } from '../../../state/companion/companionPanel';
 import { resetCompanionStoreForTests } from '../../../state/companion/companionStore';
 import { companionScheduleWorkspace, resetCompanionScreenForTests } from '../../../state/companion/companionScreen';
 import { resetScheduledJobsStore } from '../scheduled/useScheduledJobs';
 import { setKnownBackendConnections } from '../../../config/backendConnections';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
+import { ScheduledSidebar } from '../rail/AreaSidebars';
 
 const state = vi.hoisted(() => ({
   projects: [] as Project[],
@@ -187,6 +189,101 @@ describe('Scheduled page: Pages upkeep is not listed (Q8)', () => {
 });
 
 describe('Scheduled page', () => {
+  it('drops the previous job’s records while the selected job loads and if it errors', async () => {
+    let reject!: (reason: Error) => void;
+    state.listRuns.mockImplementation((id: string) => id === 'job-1' ? Promise.resolve(state.runs) : new Promise((_resolve, fail) => { reject = fail; }));
+    render(<TerminalScheduled />);
+    act(() => requestScheduledJobDetail('job-1'));
+    await screen.findByText('Nothing unusual overnight.');
+    act(() => requestScheduledJobDetail('job-2'));
+    expect(screen.queryByText('Nothing unusual overnight.')).toBeNull();
+    expect(screen.getByLabelText('Loading runs')).toBeTruthy();
+    await act(async () => { reject(new Error('History unavailable')); });
+    expect(screen.getByRole('alert').textContent).toBe('History unavailable');
+    expect(screen.queryByText('Nothing unusual overnight.')).toBeNull();
+  });
+
+  it('keeps a completed run when an older poll returns running', async () => {
+    const completed = state.runs[0];
+    const running = { ...completed, status: 'running' as const, finishedAt: null };
+    let resolvePoll!: (run: ScheduledJobRunDto) => void;
+    state.getRun.mockResolvedValueOnce(running).mockImplementationOnce(() => new Promise(resolve => { resolvePoll = resolve; })).mockResolvedValueOnce(completed);
+    render(<ScheduledRunPage job={job()} now={now} runId={completed.id} onOpenJob={vi.fn()} />);
+    await screen.findByText('Running');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(state.getRun).toHaveBeenCalledTimes(2);
+    act(() => { window.dispatchEvent(new CustomEvent(SCHEDULED_JOB_RUN_WINDOW_EVENT, { detail: { jobId: completed.jobId } })); });
+    await screen.findByText('Succeeded');
+    await act(async () => { resolvePoll(running); });
+    expect(screen.getByText('Succeeded')).toBeTruthy();
+  });
+
+  it('names the scheduled runtime in job details', async () => {
+    state.jobs = [job({ runtimeId: 'crew' })];
+    render(<TerminalScheduled />);
+    act(() => requestScheduledJobDetail('job-1'));
+    const dialog = await screen.findByRole('dialog');
+    // The settings wait under Details, below the runs.
+    expect(within(dialog).queryByText('Kiro Crew')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
+    expect(await within(dialog).findByText('Kiro Crew')).toBeTruthy();
+  });
+
+  it('keeps the selected run when a lifecycle refresh for the previous run returns late', async () => {
+    const previous = state.runs[0];
+    const next = { ...previous, id: 'run-2', status: 'failed', nodeId: null, error: 'Second run failed' };
+    let finishRefresh!: (run: ScheduledJobRunDto) => void;
+    const pending = new Promise<ScheduledJobRunDto>((resolve) => { finishRefresh = resolve; });
+    state.getRun.mockResolvedValueOnce(previous).mockReturnValueOnce(pending).mockResolvedValueOnce(next);
+    const props = { job: job(), now, onOpenJob: vi.fn() };
+    const view = render(<ScheduledRunPage {...props} runId={previous.id} />);
+    await screen.findByTestId('run-thread');
+    act(() => { window.dispatchEvent(new CustomEvent(SCHEDULED_JOB_RUN_WINDOW_EVENT, { detail: { jobId: previous.jobId } })); });
+    expect(state.getRun).toHaveBeenCalledTimes(2);
+    view.rerender(<ScheduledRunPage {...props} runId={next.id} />);
+    await screen.findByText(next.error);
+    await act(async () => { finishRefresh(previous); });
+    expect(screen.queryByText(next.error)).toBeTruthy();
+    expect(state.getRun.mock.calls[1][1]?.aborted).toBe(true);
+  });
+
+  it('sorts jobs by name within each workspace like the sidebar', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [
+      job({ id: 'weekly', name: 'Weekly review', createdAt: 3 }),
+      job({ id: 'morning', name: 'Morning digest', createdAt: 2 }),
+      job({ id: 'nightly', name: 'Nightly validate', createdAt: 1 }),
+    ];
+    render(<><TerminalScheduled /><ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} /></>);
+    await screen.findByRole('button', { name: 'Open Weekly review' });
+    expect(screen.getAllByRole('button', { name: /^Open / }).map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Open Morning digest', 'Open Nightly validate', 'Open Weekly review']);
+    const sidebar = screen.getByLabelText('Scheduled jobs');
+    expect(within(sidebar).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Morning digest', 'Nightly validate', 'Weekly review']);
+  });
+
+  it.each([
+    { lastStatus: 'timed_out' as const, consecutiveFailures: 2, expected: 'Timed out ×2' },
+    { lastStatus: 'failed' as const, consecutiveFailures: 3, expected: 'Failed ×3' },
+    { lastStatus: 'failed' as const, consecutiveFailures: 1, expected: 'Failed' },
+    { lastStatus: 'succeeded' as const, consecutiveFailures: 0, expected: 'Succeeded' },
+  ])('shows $expected for $consecutiveFailures consecutive failures', async ({ expected, ...overrides }) => {
+    resetScheduledJobsStore();
+    state.jobs = [job(overrides)];
+    render(<TerminalScheduled />);
+    const row = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
+    expect(row.querySelector('.sched-last-status')?.textContent).toBe(expected);
+  });
+
+  it('keeps an active run separate from its previous failure streak', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [job({ activeRunId: 'active-run', lastStatus: 'failed', consecutiveFailures: 2 })];
+    render(<TerminalScheduled />);
+    const row = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
+    expect(row.querySelector('.sched-last-status')?.textContent).toBe('Running');
+  });
+
   it('shows global recovery for a deleted job and keeps it visible while searching', async () => {
     state.blockedExecutions = [{ runId: 'old-run', jobId: 'deleted-job', workspaceId: 'ws-1', reason: 'unconfirmed_executor', since: now - 60_000 }];
     render(<TerminalScheduled />);
@@ -228,7 +325,7 @@ describe('Scheduled page', () => {
     await waitFor(() => expect(screen.queryByRole('alert', { name: 'Scheduled runs need attention' })).toBeNull());
     expect(state.confirmStopped).toHaveBeenCalledTimes(2);
     expect(state.list).toHaveBeenCalledTimes(3);
-    expect(screen.getByRole('heading', { name: 'No scheduled jobs' })).toBeTruthy();
+    expect(screen.getByText('Run a prompt on a schedule.')).toBeTruthy();
   });
 
   it('lists jobs grouped by workspace with schedule, next run and last result', async () => {
@@ -237,11 +334,33 @@ describe('Scheduled page', () => {
     expect(screen.getByRole('heading', { name: /michi/ })).toBeTruthy();
     expect(screen.getByRole('heading', { name: /research/ })).toBeTruthy();
     expect(screen.getAllByText('Weekdays at 09:00')).toHaveLength(2);
-    expect(screen.getByText('Next in 3 h')).toBeTruthy();
+    expect(screen.getByText('Next in 3h')).toBeTruthy();
     expect(screen.getByText('Succeeded')).toBeTruthy();
     expect(screen.getByText('Paused')).toBeTruthy();
     expect(screen.getByText('Never run')).toBeTruthy();
     expect(screen.getByText('Runs while the Michi server is running')).toBeTruthy();
+  });
+
+  it('swaps the run icon and the last run in place when a run starts, leaving one status word and one time behind', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [job({ lastStatus: 'succeeded', lastRunAt: now - 3_600_000 })];
+    render(<TerminalScheduled />);
+    const row = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
+    expect(row.querySelector('.sched-last-status')?.textContent).toBe('Succeeded');
+    expect(row.querySelector('.sched-last-time')?.textContent).toBe('1h ago');
+    expect(row.querySelector('.sched-spin')).toBeNull();
+    // Run now refreshes the list, which now holds the active run.
+    state.jobs = [job({ lastStatus: 'succeeded', lastRunAt: now, activeRunId: 'run-9' })];
+    fireEvent.click(screen.getByRole('button', { name: 'Run Morning digest now' }));
+    await waitFor(() => expect(row.querySelector('.sched-last-status:not([aria-hidden] *)')?.textContent).toBe('Running'));
+    expect(row.querySelector('.sched-spin')).toBeTruthy();
+    // The old value turned aria-hidden as it left (setupTests skips animations, so it has gone), and the new one stands alone.
+    const layers = () => [...row.querySelectorAll('.trash-row-icon > span > span, .sched-last-status, .sched-last-time')]
+      .map((el) => (el.classList.contains('sched-last-status') || el.classList.contains('sched-last-time') ? el.parentElement! : el));
+    await waitFor(() => expect(layers()).toHaveLength(3));
+    expect(layers().filter((el) => el.hasAttribute('aria-hidden') || el.hasAttribute('data-leaving'))).toHaveLength(0);
+    expect(row.querySelector('.sched-last-time')?.textContent).toBe('just now');
+    expect(row.querySelectorAll('.trash-row-icon svg')).toHaveLength(1);
   });
 
   it('shows an active run in the last-run column instead of the previous result', async () => {
@@ -278,21 +397,8 @@ describe('Scheduled page', () => {
   it('shows the empty state with a single primary create action', async () => {
     state.jobs = [];
     render(<TerminalScheduled />);
-    expect(await screen.findByText('No scheduled jobs')).toBeTruthy();
+    expect(await screen.findByText('Run a prompt on a schedule.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /New job/ })).toHaveLength(1);
-  });
-
-  it('opens New job once for each request from the sidebar, made before or while it shows', async () => {
-    state.jobs = [];
-    requestNewScheduledJob();
-    const first = render(<TerminalScheduled />);
-    expect(await screen.findByRole('dialog')).toBeTruthy();
-    first.unmount();
-    render(<TerminalScheduled />);
-    expect(await screen.findByText('No scheduled jobs')).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    act(() => requestNewScheduledJob());
-    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('offers Create with agent where New job is, telling the panel the workspace New job preselects', async () => {
@@ -309,7 +415,7 @@ describe('Scheduled page', () => {
     state.projects = [{ ...project('ws-assistant', 'Michi assistant'), system: 'assistant' }];
     state.jobs = [];
     render(<TerminalScheduled />);
-    expect(await screen.findByText('No scheduled jobs')).toBeTruthy();
+    expect(await screen.findByText('Run a prompt on a schedule.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Create with agent/ })).toBeNull();
     expect(companionScheduleWorkspace()).toBeNull();
   });
@@ -463,6 +569,7 @@ describe('Scheduled page', () => {
     render(<TerminalScheduled />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open Morning digest' }));
     const detail = await screen.findByRole('dialog');
+    fireEvent.click(within(detail).getByRole('button', { name: 'Details' }));
     expect(within(detail).getByText('Only in Scheduled')).toBeTruthy();
     fireEvent.click(await within(detail).findByRole('button', { name: /Succeeded run from .*open run/ }));
 

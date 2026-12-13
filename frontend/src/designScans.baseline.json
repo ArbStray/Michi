@@ -1,0 +1,163 @@
+{
+  "css": {
+    "MO-11 layout transition": {
+      "components/terminal/AgentLineBlocks.css": 1,
+      "components/terminal/TranscriptScrubber.css": 1,
+      "components/terminal/UserInputBanner.css": 1,
+      "components/terminal/companion/companion.css": 1,
+      "components/terminal/companion/workingNotes.css": 1,
+      "components/terminal/pages/settings/backup.css": 1,
+      "index.css": 4
+    },
+    "MO-14 reduced motion for both triggers": {
+      "index.css": 8
+    },
+    "ST-07 focus ring offset": {
+      "components/terminal/content/page/mantine/michiMantine.css": 2,
+      "components/terminal/pages/Settings.css": 2,
+      "components/terminal/pages/settings/memory.css": 1,
+      "components/terminal/pageview/pageview.css": 1,
+      "index.css": 2
+    },
+    "ST-09 row lit by :focus-within": {
+      "components/terminal/pageview/pageview.css": 1,
+      "components/terminal/spaces/nativeMarkdownSegments.css": 1
+    },
+    "ST-11 disabled look": {
+      "components/terminal/companion/companion.css": 1,
+      "components/terminal/content/page/michiPage.css": 1,
+      "components/terminal/content/page/pageViews.css": 1,
+      "components/terminal/pageview/pageview.css": 1
+    },
+    "ST-22 cursor": {
+      "components/terminal/review/overview/reviewOverview.css": 1,
+      "components/terminal/review/review.css": 1
+    },
+    "TK-01 literal token fallback": {
+      "components/terminal/content/page/michiPage.css": 2,
+      "components/terminal/sidebar.css": 1,
+      "components/terminal/spaces/nativeMarkdownSegments.css": 2,
+      "components/terminal/spaces/pageChanges.css": 1,
+      "index.css": 9
+    },
+    "TK-02 legacy alias": {
+      "index.css": 40
+    },
+    "TK-10 font-size literal": {
+      "components/terminal/ReceiptLedger.css": 1,
+      "components/terminal/assistant/assistant.css": 3,
+      "components/terminal/backendTerminal.css": 1,
+      "components/terminal/companion/companion.css": 3,
+      "components/terminal/content/michi.css": 2,
+      "components/terminal/content/page/michiPage.css": 3,
+      "components/terminal/pages/settings/delegationSettings.css": 1,
+      "components/terminal/pages/settings/history.css": 1,
+      "components/terminal/pageview/pageview.css": 1,
+      "components/terminal/review/review.css": 1,
+      "components/terminal/spaces/components/components.css": 9,
+      "components/terminal/spaces/pageChanges.css": 12,
+      "components/terminal/spaces/spaces.css": 1,
+      "index.css": 1
+    },
+    "TK-20 radius literal": {
+      "components/terminal/ComposerModelPicker.css": 1,
+      "components/terminal/companion/companion.css": 3,
+      "components/terminal/content/page/michiPage.css": 2,
+      "components/terminal/manage/ManageComposer.css": 1,
+      "components/terminal/pages/Scheduled.css": 1,
+      "components/terminal/pages/Settings.css": 1,
+      "components/terminal/pages/settings/delegationSettings.css": 2,
+      "components/terminal/pages/settings/skills.css": 1,
+      "components/terminal/pages/settings/workflowsSettings.css": 1,
+      "components/terminal/pageview/pageview.css": 3,
+      "components/terminal/workflows/WorkflowRunCard.css": 1,
+      "components/terminal/workflows/workflowScript.css": 2,
+      "components/ui/PhoneContextMenu.css": 1,
+      "index.css": 2
+    },
+    "TK-24 shadow literal": {
+      "components/terminal/Lightbox.css": 1,
+      "index.css": 5,
+      "lib/backSwipe.css": 1
+    },
+    "TK-29 duration literal": {
+      "index.css": 1
+    },
+    "TK-30 curve outside the tokens": {
+      "index.css": 4
+    }
+  },
+  "tsx": {
+    "ST-02 ungated hover in a CSS string": {
+      "components/SelectionActions.tsx": 3,
+      "components/terminal/PaneFind.tsx": 3,
+      "components/terminal/pages/Profile.tsx": 13,
+      "components/terminal/pages/docLayout.ts": 1
+    },
+    "ST-08 inline outline none": {
+      "components/MoveThreadDialog.tsx": 1,
+      "components/terminal/BranchRow.tsx": 1,
+      "components/terminal/CommandPalette.tsx": 1,
+      "components/terminal/ThreadRow.tsx": 1,
+      "components/terminal/WorkspaceRow.tsx": 1,
+      "components/terminal/manage/FolderList.tsx": 1,
+      "components/terminal/pages/Workspaces.tsx": 1
+    },
+    "ST-20 button without a type": {
+      "components/terminal/MergeBanner.tsx": 1,
+      "components/terminal/MessageBlock.tsx": 2,
+      "components/terminal/pages/Profile.tsx": 1
+    },
+    "TK-01 literal token fallback": {
+      "components/terminal/ThreadRow.tsx": 2,
+      "components/terminal/pages/Digest.tsx": 15,
+      "components/terminal/pages/Workspaces.tsx": 5,
+      "lib/mermaidDiagram.ts": 1
+    },
+    "TK-01 undefined custom property": {
+      "components/terminal/ComposerShell.tsx": 1,
+      "components/terminal/spaces/spacesSidebar.css": 1,
+      "index.css": 3
+    },
+    "TK-24 shadow literal": {
+      "components/terminal/PaneDragOverlays.tsx": 1,
+      "components/terminal/Sidebar.tsx": 1
+    },
+    "TK-29 duration literal": {
+      "components/MentionEditor.tsx": 1,
+      "components/terminal/BranchAnchorRow.tsx": 1,
+      "components/terminal/DiffReceipt.tsx": 2,
+      "components/terminal/DigestGenerationStatus.tsx": 1,
+      "components/terminal/MessageBlock.tsx": 1,
+      "components/terminal/PaneComposerPreBlocks.tsx": 1,
+      "components/terminal/RollingCount.tsx": 1,
+      "components/terminal/TPane.tsx": 1,
+      "components/terminal/agentBlockMotion.tsx": 3,
+      "components/terminal/content/db/views/BoardView.tsx": 1,
+      "components/terminal/sendScroll.ts": 1,
+      "components/terminal/spaces/conversation/SpaceProgressCard.tsx": 2,
+      "components/ui/BottomSheet.tsx": 1,
+      "components/ui/ModalShell.tsx": 1,
+      "components/ui/Popover.tsx": 1
+    },
+    "TK-30 curve typed out": {
+      "components/terminal/MessageBlock.tsx": 1,
+      "components/terminal/PaneCaption.tsx": 1,
+      "components/terminal/Sidebar.tsx": 2,
+      "components/terminal/Topbar.tsx": 8,
+      "components/terminal/pages/Map.tsx": 1,
+      "components/terminal/sendScroll.ts": 1,
+      "components/ui/PhoneContextMenu.tsx": 1,
+      "lib/touchContextMenu.ts": 1
+    },
+    "TR-14 literal tip dwell": {
+      "components/terminal/content/page/BlockFrame.tsx": 2,
+      "components/terminal/rail/AreaRail.tsx": 1,
+      "components/terminal/spaces/NativeMarkdownSegments.tsx": 1,
+      "components/ui/InfoTip.tsx": 1
+    },
+    "TR-27 scripted smooth scroll": {
+      "components/terminal/pageview/useNoteSpots.ts": 2
+    }
+  }
+}

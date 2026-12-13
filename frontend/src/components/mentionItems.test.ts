@@ -4,8 +4,8 @@ import type { CrossTreeGroup } from './mentionItems';
 import type { ArtifactEntry, ChatNodeState } from '../state/chatTypes';
 import { backendEntityId } from '../config/backendIdentity';
 
-const mkCtx = (id: string, name: string): ArtifactEntry => ({
-  id, name, filePath: `docs/${name}.md`, source: 'user', createdAt: 1000, updatedAt: 1000,
+const mkCtx = (id: string, name: string, pageId: string | undefined = `pg-ctx-${id}`): ArtifactEntry => ({
+  id, name, filePath: `docs/${name}.md`, source: 'user', createdAt: 1000, updatedAt: 1000, ...(pageId ? { pageId } : {}),
 });
 
 const mkNode = (nodeId: string, title: string, msgCount: number): ChatNodeState => ({
@@ -56,7 +56,7 @@ describe('buildAtMentionItems', () => {
   it('orders same-tree nodes before artifacts before cross-tree nodes', () => {
     const cross: CrossTreeGroup[] = [{ treeTitle: 'Other', nodes: [mkNode('x1', 'Remote', 2)] }];
     const items = buildAtMentionItems('', contexts, nodes, 'other', cross);
-    expect(items.map(i => i.id)).toEqual(['node-n1', 'node-n2', 'ctx-c1', 'ctx-c2', 'node-x1']);
+    expect(items.map(i => i.id)).toEqual(['node-n1', 'node-n2', 'page-pg-ctx-c1', 'page-pg-ctx-c2', 'node-x1']);
   });
 });
 
@@ -79,10 +79,10 @@ describe('buildAtMentionItems — cross-tree nodes', () => {
     expect(items.filter(i => i.kind === 'node')).toHaveLength(4);
     // Same-tree first
     expect(items[0].label).toBe('Local node');
-    expect(items[0].description).toBe('node · 1 msg');
+    expect(items[0].description).toBe('1 message');
     // Cross-tree shows thread title
     expect(items[1].label).toBe('Auth flow');
-    expect(items[1].description).toBe('API Research · 4 msgs');
+    expect(items[1].description).toBe('API Research · 4 messages');
   });
 
   it('filters cross-tree nodes by query on node title', () => {
@@ -95,7 +95,7 @@ describe('buildAtMentionItems — cross-tree nodes', () => {
     const items = buildAtMentionItems('deploy', [], [], 'other', crossTreeNodes);
     expect(items).toHaveLength(1);
     expect(items[0].label).toBe('CDK setup');
-    expect(items[0].description).toBe('Deployment · 5 msgs');
+    expect(items[0].description).toBe('Deployment · 5 messages');
   });
 
   it('excludes current node from cross-tree results', () => {
@@ -118,13 +118,37 @@ describe('buildAtMentionItems — cross-tree nodes', () => {
     expect(items[0].token).toBe('node:x3');
   });
 
+  it('replaces a repeated tree title with the root chat’s message count and compact age', () => {
+    vi.useFakeTimers();
+    try {
+      const now = new Date('2026-11-29T12:00:00Z').getTime();
+      vi.setSystemTime(now);
+      const root = { ...mkNode('root', 'API Research', 2), lastAssistantAt: now - 45 * 60_000 };
+      const [item] = buildAtMentionItems('', [], [], 'other', [{ treeTitle: 'API Research', nodes: [root] }]);
+      expect(item).toMatchObject({
+        label: 'API Research', description: '2 messages · 45m', token: 'node:root', kind: 'node',
+      });
+      const latestMessage = { ...mkNode('latest', 'Deployment', 1), messages: [{ ...root.messages[0], createdAt: now - 3 * 3_600_000 }] };
+      expect(buildAtMentionItems('', [], [], 'other', [{ treeTitle: 'Deployment', nodes: [latestMessage] }])[0].description)
+        .toBe('1 message · 3h');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the stored message count and omits an unknown age for an unopened root chat', () => {
+    const root = { ...mkNode('root', 'Unopened', 0), messagesLoaded: false, messageCount: 4 };
+    expect(buildAtMentionItems('', [], [], 'other', [{ treeTitle: 'Unopened', nodes: [root] }])[0].description)
+      .toBe('4 messages');
+  });
+
   it('lists a not-yet-loaded node with its stored message count, and still leaves out a blank one', () => {
     const placeholder = { ...mkNode('p1', 'Unopened thread', 0), messagesLoaded: false, messageCount: 4 };
     const blank = { ...mkNode('p2', 'Blank chat', 0), messagesLoaded: true, messageCount: 0 };
     const sameTree = buildAtMentionItems('', [], [placeholder, blank], 'other');
-    expect(sameTree.map(i => [i.id, i.description])).toEqual([['node-p1', 'node · 4 msgs']]);
+    expect(sameTree.map(i => [i.id, i.description])).toEqual([['node-p1', '4 messages']]);
     const cross = buildAtMentionItems('Unopened', [], [], 'other', [{ treeTitle: 'Elsewhere', nodes: [placeholder, blank] }]);
-    expect(cross.map(i => [i.id, i.description])).toEqual([['node-p1', 'Elsewhere · 4 msgs']]);
+    expect(cross.map(i => [i.id, i.description])).toEqual([['node-p1', 'Elsewhere · 4 messages']]);
   });
 });
 
@@ -135,14 +159,13 @@ describe('buildAtMentionItems with pages (unified pages)', () => {
   const report = page({ id: 'pg-ctx-c1', title: 'Launch review', kind: 'html', collection: 'saved', path: 'reports/q4.html', aliases: ['launch_v2'] });
   const plan = page({ id: 'page-2', title: 'Roadmap' });
   const saved = { ...mkCtx('c1', 'launch_v2'), pageId: 'pg-ctx-c1' };
-  const plain = mkCtx('c2', 'conventions');
+  const plain = mkCtx('c2', 'conventions', '');
 
-  it('lists pages by title with what they are, in place of the Artifacts that are pages', () => {
+  it('lists pages by title with what they are, in place of the Artifacts that are pages, and not an Artifact without one', () => {
     const items = buildAtMentionItems('', [saved, plain], [], 'other', undefined, [report, plan]);
     expect(items.map(({ kind, label, description, token }) => ({ kind, label, description, token }))).toEqual([
       { kind: 'page', label: 'Launch review', description: 'HTML · @launch_v2', token: 'page:pg-ctx-c1' },
       { kind: 'page', label: 'Roadmap', description: 'Page', token: 'page:page-2' },
-      { kind: 'context', label: 'conventions', description: 'doc', token: 'conventions' },
     ]);
   });
 
@@ -159,8 +182,10 @@ describe('buildAtMentionItems with pages (unified pages)', () => {
     ]);
   });
 
-  it('keeps today\'s list without the directory, and caps the pages', () => {
-    expect(buildAtMentionItems('', [saved, plain], [], 'other').map((item) => item.kind)).toEqual(['context', 'context']);
+  it('mentions an Artifact that has a page as that page before the directory arrives, and caps the pages', () => {
+    expect(buildAtMentionItems('', [saved, plain], [], 'other').map(({ kind, token }) => ({ kind, token }))).toEqual([
+      { kind: 'page', token: 'page:pg-ctx-c1' },
+    ]);
     const many = Array.from({ length: PAGE_MENTION_CAP + 10 }, (_, index) => page({ id: `p${index}`, title: `Page ${index}` }));
     expect(buildAtMentionItems('', [], [], 'other', undefined, many)).toHaveLength(PAGE_MENTION_CAP);
   });

@@ -177,7 +177,7 @@ export class TerminalLink {
           if (event.type === 'reset') this.instance = event.instance;
           if (event.type === 'closed') {
             closed = event.reason === 'phone-off'
-              ? new TerminalApiError(403, TERMINAL_ERROR_CODES['phone-off'], 'Terminals were turned off for phones on this machine.')
+              ? new TerminalApiError(403, TERMINAL_ERROR_CODES['phone-off'], 'Terminals were turned off for phone access on this machine.')
               : new TerminalApiError(404, TERMINAL_ERROR_CODES.notFound, 'This terminal was closed.');
           }
           this.handlers.onEvent(event);

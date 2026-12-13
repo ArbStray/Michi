@@ -325,22 +325,6 @@ export interface ListPanesRequestV1 {
   cursor?: string | null;
 }
 
-export interface InspectPaneRequestV1 {
-  version: 1;
-  locator: PaneLocator;
-  executionRef?: ExecutionRef;
-}
-
-export interface ReadPaneOutputRequestV1 {
-  version: 1;
-  locator: PaneLocator;
-  selection: ExecutionSelection;
-  executionRef?: ExecutionRef;
-  outputId?: string;
-  pageCursor?: string;
-  limitBytes: number;
-}
-
 export interface WaitPaneRequestV1 {
   version: 1;
   locator: PaneLocator;
@@ -468,13 +452,6 @@ function clampInt(value: unknown, path: string, fallback: number, max: number, m
   return Math.min(n as number, max);
 }
 
-/** Rejects non-integers outright (does not clamp them away) but clamps an in-range integer that
- *  exceeds max down to max, per the P1-1 brief's "clamp ... rather than trusting the caller, and
- *  reject non-integers". */
-export function parseClampedInt(value: unknown, path: string, fallback: number, max: number, min = 0): number {
-  return clampInt(value, path, fallback, max, min);
-}
-
 /** Exactly one of paneId | nodeId | runId must be present; two or zero is INVALID_ARGUMENT. */
 export function parsePaneLocator(value: unknown, path = 'locator'): PaneLocator {
   const raw = obj(value, path);
@@ -581,32 +558,6 @@ export function parseListPanesRequestV1(value: unknown, path = 'request'): ListP
   if (raw.kind !== undefined) out.kind = parsePaneKind(raw.kind, `${path}.kind`);
   if (raw.parentNodeId !== undefined) out.parentNodeId = str(raw.parentNodeId, `${path}.parentNodeId`);
   if (raw.cursor !== undefined) out.cursor = raw.cursor === null ? null : str(raw.cursor, `${path}.cursor`);
-  return out;
-}
-
-export function parseInspectPaneRequestV1(value: unknown, path = 'request'): InspectPaneRequestV1 {
-  const { locator, executionRef } = parsePaneTargetArgs(value, path);
-  const out: InspectPaneRequestV1 = { version: 1, locator };
-  if (executionRef) out.executionRef = executionRef;
-  return out;
-}
-
-export function parseReadPaneOutputRequestV1(value: unknown, path = 'request'): ReadPaneOutputRequestV1 {
-  const raw = obj(value, path);
-  const selection = parseExecutionSelection(raw.selection, `${path}.selection`);
-  if (selection === 'execution' && raw.executionRef == null) {
-    fail('INVALID_ARGUMENT', `${path}.executionRef`, 'is required when selection is "execution"');
-  }
-  const { locator, executionRef } = parsePaneTargetArgs(raw, path);
-  const out: ReadPaneOutputRequestV1 = {
-    version: 1,
-    locator,
-    selection,
-    limitBytes: parseReadOutputLimitBytes(raw.limitBytes, `${path}.limitBytes`),
-  };
-  if (executionRef) out.executionRef = executionRef;
-  if (raw.outputId !== undefined) out.outputId = str(raw.outputId, `${path}.outputId`);
-  if (raw.pageCursor !== undefined) out.pageCursor = str(raw.pageCursor, `${path}.pageCursor`);
   return out;
 }
 

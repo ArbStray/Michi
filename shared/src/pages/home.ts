@@ -77,12 +77,6 @@ export interface PageLayoutRule {
   sectionLimit?: LayoutRuleSectionLimit;
 }
 
-export interface LayoutRuleCreateRequest {
-  text: string;
-  sourceMessage?: LayoutRuleSourceMessage | null;
-  sectionLimit?: LayoutRuleSectionLimit | null;
-}
-
 export interface SpacesHomeDto {
   role: 'spaces-home';
   page: PageDto;
@@ -122,10 +116,6 @@ export interface WorkspaceHomeDto {
    * this page. Null before maintenance is set up; absent from older backends.
    */
   incremental?: { readThrough: number; tidiedAt: number | null } | null;
-}
-
-export interface WorkspaceHomePatchRequest {
-  hidden: boolean;
 }
 
 /** One live, unarchived workspace of the user's, whether or not its home page exists yet. */
@@ -522,9 +512,4 @@ export function progressReplyConclusion(text: string, max = PROGRESS_SUMMARY_MAX
   const before = paragraphs[paragraphs.length - 2];
   const conclusion = before && SIGN_OFF.test(last) ? `${before} ${last}` : last;
   return cut(conclusion, max);
-}
-
-export interface ProgressCardCreateRequest {
-  threadNodeId: string;
-  startedFromPageId: string;
 }

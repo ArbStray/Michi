@@ -16,8 +16,6 @@ import { mcpSlotProviderInternals } from 'michi-runtime/internal/mcp-host/slotPr
 import * as dbRepository from '../src/services/dbRepository';
 import { McpSlotRegistry, mountMcp } from '../src/services/mcpServer';
 import { JSON_BODY_LIMIT_BYTES } from '../src/services/requestBodyLimit';
-import { kiroToolResultForDisplay } from '../src/agents/hostText/kiro';
-import { KIRO_METADATA_DONE_SENTINEL } from 'michi-runtime/internal/adapters/kiro/kiroProtocol';
 
 type CallResult = { content: Array<{ type: string; text?: string }>; isError?: boolean };
 const textOf = (result: CallResult) => result.content.map((part) => part.text ?? '').join('');
@@ -63,7 +61,7 @@ test('mountMcp serves slot and session-group tool calls through the package host
             saved.push({ name, size: body.length });
             return { name, filePath: `/tmp/${name}`, size: body.length };
         },
-        onUpdateArtifact: () => null,
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     }, { nodeId: 'node-a' });
     const group = registry.createSessionGroup(slot);
     registry.bindSession(group, 'chat-a', slot.slotId);
@@ -145,7 +143,7 @@ test('mountMcp serves slot and session-group tool calls through the package host
 test('a tool catalog that fails to build fails tools/list instead of serving an empty catalog', async (t) => {
     const registry = new McpSlotRegistry();
     const slot = registry.create('chat-b', '/tmp', null, {
-        onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+        onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     }, { nodeId: 'node-b' });
     // The catalog reads the slot's node binding from SQLite on every request.
     t.mock.method(dbRepository, 'getNodeSessionBinding', () => { throw new Error('SQLITE_BUSY: database is locked'); });
@@ -163,22 +161,4 @@ test('a tool catalog that fails to build fails tools/list instead of serving an 
     const call = await client.callTool({ name: 'save_artifact', arguments: { name: 'x', body: 'y' } }) as CallResult;
     assert.equal(call.isError, true);
     assert.equal(textOf(call), 'tool catalog unavailable');
-});
-
-test("a Kiro slot's set_branch_overview result is the one its tool chip trims", async (t) => {
-    const registry = new McpSlotRegistry();
-    const overviews: string[] = [];
-    const slot = registry.create('chat-k', '/tmp', null, {
-        onSpawnBranches: async () => [],
-        onSaveArtifact: () => null,
-        onUpdateArtifact: () => null,
-        onSetBranchOverview: (overview) => { overviews.push(overview); },
-        metadataDoneSentinel: KIRO_METADATA_DONE_SENTINEL,
-    }, { nodeId: 'node-k' });
-    const { connect } = await startMcpApp(t, registry);
-    const client = await connect(`/mcp/${slot.slotId}`);
-    const result = await client.callTool({ name: 'set_branch_overview', arguments: { overview: ' Done. ' } }) as CallResult;
-    assert.deepEqual(overviews, ['Done.']);
-    assert.match(textOf(result), new RegExp(`emit ${KIRO_METADATA_DONE_SENTINEL.replace(/[[\]]/g, '\\$&')} as`));
-    assert.equal(kiroToolResultForDisplay(textOf(result)), 'Branch overview recorded.');
 });

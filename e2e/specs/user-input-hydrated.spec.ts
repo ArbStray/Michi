@@ -12,7 +12,7 @@ const nodeId = 'ask-node';
 const treeId = 'ask-tree';
 const question = { id: 'q1', question: 'Ship the status email now?', multiSelect: false, options: [{ label: 'Yes, send it' }, { label: 'Not yet' }] };
 
-test('a question saved before this window opened can be answered from a phone', async ({ browser, baseURL }) => {
+test('a question saved before this window opened can be answered from a phone', async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   const responses: Array<Record<string, unknown>> = [];
@@ -62,12 +62,18 @@ test('a question saved before this window opened can be answered from a phone', 
     await alert.getByRole('button', { name: /answer the agent's question/ }).tap();
 
     const card = page.locator('.ask-card').filter({ hasText: 'Ship the status email now?' });
+    const activity = page.locator('.t-stream-activity');
+    await expect(activity).toHaveText('Waiting for you');
+    await expect(activity.locator('.typing-dot')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: testInfo.outputPath('m-ask-waiting.png') });
     const yes = card.getByRole('radio', { name: 'Yes, send it' });
     await expect(yes).toBeEnabled();
     await yes.tap();
     await expect(yes).toHaveAttribute('aria-checked', 'true');
     await card.getByRole('button', { name: 'Send', exact: true }).tap();
     await expect.poll(() => responses.length).toBe(1);
+    await expect(activity).not.toHaveText('Waiting for you');
     expect(responses[0]).toMatchObject({ requestId: 3, interactionId: 'turn-1:input:3', answers: [{ id: 'q1', answer: 'Yes, send it' }] });
   } finally {
     await context.close();

@@ -44,6 +44,20 @@ test("returns a safe OpenRouter descriptor when the live catalog is unavailable"
   assert.equal(model.id, "vendor/new-model");
   assert.equal(model.contextWindow, 128_000);
   assert.equal(model.maxTokens, 16_384);
+  assert.equal(model.pricingKnown, false);
+});
+
+test('OpenRouter distinguishes missing or invalid catalog prices from an explicit zero', async () => {
+  piAiModule.loadPiAi = async () => ({ getModel: () => undefined });
+  global.fetch = async () => Response.json({ data: [
+    { id: 'unknown', pricing: { prompt: '0' } },
+    { id: 'invalid', pricing: { prompt: '', completion: '1' } },
+    { id: 'free', pricing: { prompt: '0', completion: '0' } },
+  ] });
+  const { resolvePiModel } = await import('../src/agents/pi/piProviders');
+  for (const [id, known] of [['unknown', false], ['invalid', false], ['free', true]] as const) {
+    assert.equal((await resolvePiModel('openrouter', id)).pricingKnown, known, id);
+  }
 });
 
 test('OpenRouter Argon has only its supported effort levels and retains live limits and pricing', async () => {

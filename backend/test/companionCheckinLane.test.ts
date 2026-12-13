@@ -22,7 +22,6 @@ import { CHECKIN_IDENTITY, checkinIdentityJobId, isCheckinIdentityJob, sweepChec
 import { reconcileCheckinShadow, recordCheckinShadowStart } from '../src/services/companion/checkinShadow';
 import { startCompanion, type CompanionCoordinator, type CompanionCoordinatorDeps } from '../src/services/companion/coordinator';
 import { CompanionEventBus } from '../src/services/companion/delivery';
-import { patchCompanionSettings } from '../src/services/companion/settings';
 import {
   getCompanionMetaNumber, latestEventSeq, markCompanionWelcomeDone, recordDelegation, recordRun, setCompanionMetaNumber,
 } from '../src/services/companion/repository';

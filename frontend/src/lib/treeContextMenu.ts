@@ -344,7 +344,7 @@ export function buildTreeContextMenu({
           // its children up. Always allowed — the tree-root case promotes
           // the oldest live child and stays a single-rooted tree (Option A).
           id: 'trim',
-          label: 'Trim node',
+          label: 'Trim chat',
           keys: 'T',
           run: () => actions.trimNode(targetId),
         },

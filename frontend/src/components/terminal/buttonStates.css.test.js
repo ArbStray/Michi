@@ -23,13 +23,22 @@ describe('button states', () => {
     expect(rule(drawer, '.mm-dlink:disabled')).toBe(rule(card, '.mm-card .linkbtn:disabled'));
   });
 
+  it('leaves the Button primitive its own ink and size inside the chat card: the card\'s button reset skips .ui-btn', () => {
+    const sheet = css('multiModel/MultiModelRunCard.css');
+    // `.mm-card button` (0,1,1) outranks `.ui-btn--primary` (0,1,0): Save rules and Start drew the card's light ink on the accent fill.
+    expect(sheet).not.toMatch(/(?:^|\n)\s*\.mm-card button \{/);
+    expect(rule(sheet, '.mm-card button:not(.ui-btn)')).toContain('color: inherit;');
+  });
+
   it('rounds the chat card\'s buttons by the Corner radius setting, like every other button', () => {
     expect(rule(css('multiModel/MultiModelRunCard.css'), '.mm-card .qbtn')).toContain('border-radius: var(--ui-radius);');
   });
 
-  it('dims the hand-rolled ⋯, bordered and danger-outlined buttons while disabled, and stops their hover', () => {
+  it('dims the hand-rolled ⋯ and bordered buttons while disabled, and stops their hover', () => {
     const index = css('../../index.css');
-    for (const cls of ['.ws-action-btn', '.t-border-btn', '.t-danger-outline-btn']) {
+    // A failed turn's actions are the shared Button now (ErrorTail.css): no danger-outlined copy is left to dim.
+    expect(index).not.toContain('.t-danger-outline-btn');
+    for (const cls of ['.ws-action-btn', '.t-border-btn']) {
       const escaped = cls.replace(/[.-]/g, '\\$&');
       const disabled = new RegExp(`${escaped}:disabled[^{]*\\{([^}]*)\\}`).exec(index)?.[1] ?? '';
       expect(disabled, cls).toMatch(/opacity: 0\.5;[\s\S]*cursor: not-allowed;/);
@@ -55,6 +64,9 @@ describe('button states', () => {
     const hovered = new RegExp(`\\.ui-btn--primary:hover${able},\\n\\s*\\.t-action-btn\\.is-primary:hover \\{([^}]*)\\}`).exec(index)?.[1];
     const pressed = new RegExp(`\\.ui-btn--primary${able}:active,\\n\\.t-action-btn\\.is-primary${able}:active \\{([^}]*)\\}`).exec(index)?.[1];
     for (const fill of [hovered, pressed]) expect(fill?.trim()).toBe('background-color: var(--term-accent-btn-hover);');
+    // Stop is the same plate with the Stop pair (running's on White and Black, tokens.ts stopButtonFor).
+    expect(rule(index, '.t-action-btn.is-primary.is-stop')).toBe('background-color: var(--term-stop-btn-bg);\n  color: var(--term-stop-btn-fg);');
+    expect(rule(index, '.t-action-btn.is-primary.is-stop:hover')).toBe('background-color: var(--term-stop-btn-hover);');
     // Settings' preview of Send wears the same recipe, so the preview shows the ink a picked accent gets.
     expect(rule(css('pages/Settings.css'), '.appearance-preview__send')).toMatch(
       /background: var\(--term-accent-btn-bg\); color: var\(--term-accent-btn-fg\);/,

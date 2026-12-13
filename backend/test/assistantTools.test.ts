@@ -54,8 +54,8 @@ type AskUser = NonNullable<McpSlot['onAskUser']>;
 function slotFor(nodeId: string, workspaceId: string, extra: Record<string, unknown> = {}, onAskUser?: AskUser): McpSlot {
   return new McpSlotRegistry().create(nodeId, '/tmp', null, {
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unsupported in test' }),
     ...(onAskUser ? { onAskUser } : {}),
     ...extra,

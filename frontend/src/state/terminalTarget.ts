@@ -34,5 +34,24 @@ export function terminalPaneFields(target: TerminalTarget): Pick<TerminalPaneIte
   return target.transport === 'backend' ? { transport: 'backend', backendConnectionId: target.connectionId } : {};
 }
 
+/**
+ * What a new terminal pane in this workspace holds, from New pane › Terminal
+ * or ⌃`: a shell in the workspace's folder, on the machine that runs it.
+ * Terminals are window-scoped, so the item names no tree.
+ */
+export function newTerminalPaneContent(
+  workspace: { cwd?: string; folders?: ReadonlyArray<{ path: string }>; backendConnectionId?: string },
+  surfaceId: string,
+): Pick<TerminalPaneItem, 'kind' | 'title' | 'treeId' | 'surfaceId' | 'cwd' | 'transport' | 'backendConnectionId'> {
+  return {
+    kind: 'terminal',
+    title: 'Terminal',
+    treeId: null,
+    surfaceId,
+    cwd: workspace.cwd ?? workspace.folders?.[0]?.path ?? '',
+    ...terminalPaneFields(terminalTargetForWorkspace(workspace)),
+  };
+}
+
 /** This window, as the terminal backend counts its viewers. Stable across reloads. */
 export const TERMINAL_CLIENT_ID = WINDOW_ID.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'window';

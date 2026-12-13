@@ -2,7 +2,7 @@
 // three follow-up questions, which several prompts state: the system prompt
 // (preamble.ts), each runtime's per-turn reminder (hostText/kiro.ts,
 // hostText/codex.ts, followUpsExperiment.ts) and the metadata tools' MCP
-// descriptions and results (mcpServer.ts). Claude's warm pool and prompt cache
+// descriptions (mcpServer.ts). A tool's result is plain data and states no rule. Claude's warm pool and prompt cache
 // need these texts byte-identical, so a change here is a prompt change for
 // every runtime; the adapter and tool catalog goldens show it.
 // crew-app/agents/michi.json is static and restates the Crew lines; a test
@@ -37,8 +37,3 @@ export const SET_FOLLOW_UPS_DESCRIPTION =
 
 export const SET_BRANCH_OVERVIEW_DESCRIPTION =
     `Append this turn's entry to the branch's durable journal. Summarize ${OVERVIEW_SUBJECT} — in ${OVERVIEW_LENGTH}, matching the user's language. ${sentence(OVERVIEW_NO_RESTATE)} Call near the end of every reply.`;
-
-/** The set_branch_overview result Michi's MCP server gives a slot with a metadataDoneSentinel (Kiro's). */
-export function metadataDoneToolResult(sentinel: string): string {
-    return `Branch overview recorded. This turn's user-facing response is already complete; emit ${sentinel} as the runtime end-of-turn marker (auto-stripped before display).`;
-}

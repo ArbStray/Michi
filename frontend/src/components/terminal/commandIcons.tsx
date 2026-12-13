@@ -22,6 +22,8 @@ import {
   ShieldIcon,
   ShieldOffIcon,
   SkillIcon,
+  StopIcon,
+  TerminalIcon,
   ThreadIcon,
   TrashIcon,
   UserIcon,
@@ -50,12 +52,14 @@ const COMMAND_ICONS: Record<CommandIcon, (props: { size?: number }) => React.Rea
   weave: WeaveIcon,
   export: ExportIcon,
   close: CloseIcon,
+  stop: StopIcon,
   pause: PauseIcon,
   play: PlayIcon,
   chat: ChatIcon,
   threads: AllThreadsIcon,
   clock: ClockIcon,
   skill: SkillIcon,
+  terminal: TerminalIcon,
   ghost: TemporaryChatGlyph,
 };
 

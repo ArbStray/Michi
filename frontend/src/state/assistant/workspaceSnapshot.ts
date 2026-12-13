@@ -1,6 +1,7 @@
 import { hydrateBackendWorkspaces } from '../chatHydration';
 import type { ChatNodeState, Project, ProjectEdge } from '../chatTypes';
 import { pickLandingTreeId } from '../conversationVisibility';
+import { SERVER_OWNED_NODE_FIELDS } from '../structureMerge';
 import { serializedEdgeId, type BackendInstalledEntities, type PendingBackendDeletes } from '../workspacePersistence';
 
 export interface WorkspaceSnapshotMerge {
@@ -75,9 +76,12 @@ export function mergeWorkspaceSnapshot(
       // workspace snapshot; preserve every local runtime/message field.
       if (node.pageId !== undefined && node.pageId !== held.pageId) patch.pageId = node.pageId;
       if (node.maintenanceJobId && node.maintenanceJobId !== held.maintenanceJobId) patch.maintenanceJobId = node.maintenanceJobId;
-      // Moving a Scheduled-only run to its workspace clears it: take both directions.
-      if (node.scheduledOnlyJobId !== undefined && (node.scheduledOnlyJobId ?? null) !== (held.scheduledOnlyJobId ?? null)) {
-        patch.scheduledOnlyJobId = node.scheduledOnlyJobId;
+      // Moving a Scheduled-only run to its workspace clears it, and the person
+      // claiming a run or Michi's conversation sets claimedAt: take both directions.
+      for (const field of SERVER_OWNED_NODE_FIELDS) {
+        if (node[field] !== undefined && (node[field] ?? null) !== (held[field] ?? null)) {
+          (patch as Record<string, unknown>)[field] = node[field];
+        }
       }
       if (node.deletedAt != null && held.deletedAt == null) patch.deletedAt = node.deletedAt;
       if (Object.keys(patch).length > 0) next = { ...held, ...patch };

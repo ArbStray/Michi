@@ -33,7 +33,7 @@ vi.mock('../../state/chatStore', async () => {
   const actions = () => ({
     createContext: noop, focusPane: noop, closePane: noop, reorderPane: noop, sendMessage: noop, retryLastTurn: noop,
     cancelStream: noop, createChildChat: () => Promise.resolve(), fanoutBranches: () => Promise.resolve(), setFocusedNodeId: noop,
-    switchAgent: () => Promise.resolve(), resolvePermission: noop, denyPermission: noop, addPendingComment: noop,
+    switchAgent: () => Promise.resolve(), resolvePermission: noop, addPendingComment: noop,
     removePendingComment: noop, clearPendingComments: noop, queueMessage: noop, steerMessage: async () => false,
     dequeueMessage: noop, setComposerDraft: noop, deleteContext: noop, setChatPermissionMode: noop,
   });
@@ -67,8 +67,6 @@ vi.mock('../../state/prefs', async () => {
 });
 
 vi.mock('../SelectionActions', () => ({ default: () => null }));
-vi.mock('../SlashPopup', () => ({ default: () => null }));
-vi.mock('../AtMentionPopup', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef((_props: unknown, _ref: unknown) => <textarea data-testid="composer" />),
 }));

@@ -1,7 +1,6 @@
 export { SourcePopoverHost } from './SourceNav';
 export { SourceReferenceMark } from './SourceReferenceMark';
-export { SourcePopover, runtimeLabel } from './SourcePopover';
+export { SourcePopover } from './SourcePopover';
 export {
-  openConversationFromSpaces, openExactSourcePopover, openSourcePopover, closeSourcePopover,
-  type SourceOrigin, type SourcePage, type SourceTarget,
+  openConversationFromSpaces, openExactSourcePopover, openSourcePopover,
 } from '../../../state/sourceNav/sourceNav';

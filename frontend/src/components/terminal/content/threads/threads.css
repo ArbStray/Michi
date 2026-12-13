@@ -2,19 +2,6 @@
    database views add db.css). Palette tokens only (--term-*, --sel-bar-*), so
    Monokai, Bone, Slate and Gruvbox all read. */
 
-.michi-threads {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--term-fg);
-  font-family: var(--ui-font);
-  font-size: var(--fs-md);
-}
-
 .michi-threads__mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -33,12 +20,6 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-.michi-threads__failed {
-  margin: 0;
-  padding: 16px 20px;
-  color: var(--term-muted);
-  font-size: var(--fs-md);
 }
 /* Screen-reader-only live text (the selection count). */
 .michi-threads__sr {

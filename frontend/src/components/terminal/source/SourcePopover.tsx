@@ -7,6 +7,7 @@ import { useBackLayer } from '../../../lib/backStack';
 import { formatMichiAgo } from '../content/michiFormat';
 import { ChatIcon, ChevronRightIcon, CloseIcon } from '../icons';
 import { fetchSourcePreview, type SourcePreview } from '../../../state/sourceNav/sourceApi';
+import { runtimeLabel as workspaceRuntimeLabel } from '../../../state/skillCatalog';
 import type { SourcePopoverState } from '../../../state/sourceNav/sourceNav';
 import './source.css';
 
@@ -16,11 +17,8 @@ const PAD = 8;
 /** The popover starts a little left of the link, so the link reads as its source. */
 const LEAD = 40;
 
-const RUNTIME_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', kiro: 'Kiro', pi: 'Pi', crew: 'Crew', antigravity: 'Antigravity' };
-
-export function runtimeLabel(runtimeId: string | null | undefined): string | null {
-  if (!runtimeId) return null;
-  return RUNTIME_LABELS[runtimeId] ?? runtimeId;
+export function runtimeLabel(runtimeId: string | null | undefined, workspaceId?: string): string | null {
+  return runtimeId ? workspaceRuntimeLabel(workspaceId, runtimeId) : null;
 }
 
 type Loaded = { status: 'loading' } | { status: 'ready'; preview: SourcePreview } | { status: 'missing' } | { status: 'error' };
@@ -104,7 +102,7 @@ export function SourcePopover({ popover, onClose, onGo }: SourcePopoverProps) {
   const gone = loaded.status === 'missing' || preview?.state === 'deleted';
   const archived = preview?.state === 'archived';
   const closed = gone || archived;
-  const runtime = runtimeLabel(preview?.runtimeId);
+  const runtime = runtimeLabel(preview?.runtimeId, preview?.workspaceId);
   const meta = [preview?.workspaceName, formatMichiAgo(preview?.message?.at)].filter(Boolean).join(' · ');
   const title = preview?.title || (loaded.status === 'loading' ? '' : 'Conversation');
   const text = gone ? '' : preview?.message?.text ?? '';

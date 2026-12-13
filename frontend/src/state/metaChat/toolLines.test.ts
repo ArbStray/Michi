@@ -87,7 +87,7 @@ describe('metaAgentToolLine', () => {
     expect(metaAgentToolLine(tool('open_task_database', { workspaceId: 'ws-r' }, { kind: 'taskDatabase', created: false, databaseId: 'db-t' }), names))
       .toBe('Open the task database · sample-project');
     expect(metaAgentToolLine(tool('mcp__michi-tools__list_tasks', { workspaceIds: ['ws-r', 'ws-x'], needsYou: true }, { items: [{}, {}, {}], nextCursor: null, skippedWorkspaces: [] }), names))
-      .toBe('List tasks · 2 workspaces · waiting on you · 3 tasks');
+      .toBe('List tasks · 2 workspaces · needs you · 3 tasks');
     expect(metaAgentToolLine(tool('list_tasks', { workspaceIds: ['ws-r'], statuses: ['todo', 'doing'], query: 'release' }, undefined, 'in_progress'), names))
       .toBe('List tasks · sample-project · To do, In progress · “release”');
     const write = {

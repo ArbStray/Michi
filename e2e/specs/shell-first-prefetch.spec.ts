@@ -87,7 +87,7 @@ for (const width of [1280, 390]) {
     try {
       await page.goto('/');
       await expect(page.locator('.terminal-topbar')).toBeVisible();
-      await expect(page.getByRole('status', { name: 'Loading workspaces' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: /^Loading workspaces/ })).toBeVisible();
       // A phone's topbar leaves Search out (mobile.css).
       if (width > 700) await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeDisabled();
       await expect(page.getByPlaceholder('Untitled workspace')).toHaveCount(0);
@@ -111,7 +111,7 @@ for (const width of [1280, 390]) {
     } finally {
       release();
     }
-    await expect(page.getByRole('status', { name: 'Loading workspaces' })).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: /^Loading workspaces/ })).toHaveCount(0);
     await expect(page.locator(COMPOSER_EDITOR).first()).toBeVisible();
     expect(errors).toEqual([]);
   });
@@ -208,6 +208,6 @@ test('local conversations open while connection discovery is stalled', async ({ 
     await expect.poll(() => discoveryStarted).toBe(true);
     await page.locator('.terminal-sidebar [data-sidebar-row="a"]').click();
     await expect(page.locator('.terminal-dashboard').getByText('Conversation A is ready', { exact: true })).toBeVisible();
-    await expect(page.getByRole('status', { name: 'Loading workspaces' })).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: /^Loading workspaces/ })).toHaveCount(0);
   } finally { release(); }
 });

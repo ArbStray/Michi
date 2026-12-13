@@ -99,3 +99,57 @@ for (const palette of ['monokai', 'bone']) {
     await expect(card).toHaveCount(0);
   });
 }
+
+test('the branch’s quote goes back to the passage in its parent', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const root = await boot(page, 'monokai');
+  await root.getByRole('button', { name: 'Open branch: Control messages in the stream' }).click();
+  const child = page.locator('.terminal-pane[data-node-id="child"]');
+  const row = child.locator('[data-msg-id="child-question"] .t-ctx.is-quote');
+  await expect(row).toBeVisible();
+  const back = row.getByRole('button', { name: 'Go to the passage in Tool output' });
+
+  // Hovering the quote shows where it is: the passage among the reply's words.
+  await row.locator('.t-ctx-excerpt').hover();
+  const card = page.getByRole('group', { name: 'Quoted from Tool output' });
+  await expect(card).toBeVisible();
+  await expect(back).toHaveCSS('opacity', '1');
+  await expect(card.locator('.t-quote-origin-passage')).toHaveText('from runtime control messages. Check');
+  await expect(card).toContainText('Keep tool output separate from runtime control messages. Check the tool definition');
+  const [rowBox, cardBox] = await Promise.all([row.boundingBox(), card.boundingBox()]);
+  await page.screenshot({ path: info.outputPath('quote-origin-card.png'), clip: { x: cardBox!.x - 40, y: rowBox!.y - 60, width: 520, height: cardBox!.y + cardBox!.height - rowBox!.y + 90 } });
+
+  // The card goes there: the parent's pane, its passage lit. Asked for from
+  // another pane, the tint holds before it decays (MO-24).
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await card.getByRole('button', { name: 'Go to the passage in Tool output' }).click();
+  await expect(card).toHaveCount(0);
+  const underline = root.locator('[data-msg-id="root-answer"] .t-branch-anchor-underline');
+  await expect(underline).toHaveClass(/t-quote-flash/);
+  await expect(underline).toHaveCSS('animation-name', 't-quote-held-flash-anim');
+  await expect(underline).toBeInViewport();
+  const mark = (await underline.boundingBox())!;
+  await page.screenshot({ path: info.outputPath('quote-origin-landed.png'), clip: { x: mark.x - 220, y: mark.y - 40, width: 900, height: 110 } });
+  await expect(underline).not.toHaveClass(/t-quote-flash/, { timeout: 3_000 });
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('the quote’s ↰ shows without hover and a tap goes back to the passage', async ({ page }, info) => {
+    const root = await boot(page, 'monokai');
+    await root.getByRole('button', { name: 'Open branch: Control messages in the stream' }).tap();
+    const child = page.locator('.terminal-pane[data-node-id="child"]');
+    const back = child.getByRole('button', { name: 'Go to the passage in Tool output' });
+    await expect(back).toBeVisible();
+    await expect(back).toHaveCSS('opacity', '1');
+    await page.screenshot({ path: info.outputPath('quote-origin-phone-branch.png') });
+    await back.tap();
+    // No card on touch: the tap goes straight there.
+    await expect(page.getByRole('group', { name: 'Quoted from Tool output' })).toHaveCount(0);
+    const underline = page.locator('.terminal-pane[data-node-id="root"] [data-msg-id="root-answer"] .t-branch-anchor-underline');
+    await expect(underline).toHaveClass(/t-quote-flash/);
+    await expect(underline).toBeInViewport();
+    await page.screenshot({ path: info.outputPath('quote-origin-phone-landed.png') });
+  });
+});

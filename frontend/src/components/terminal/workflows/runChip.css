@@ -22,5 +22,13 @@
   font-size: var(--fs-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
 }
+
+.run-chip[data-chip] {
+  box-sizing: border-box;
+  overflow: clip;
+  transition: background-color var(--t-brief) var(--t-ease), color var(--t-brief) var(--t-ease);
+}
+.run-chip__glyph { display: inline-grid; place-items: center; width: var(--fs-sm); flex: none; }
+.run-chip[data-chip] > span { position: relative; }
+.run-chip [data-leaving] { position: absolute; inset-inline-start: 0; }

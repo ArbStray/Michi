@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { createCodePlugin } from './shikiCodePlugin';
+import { cachedHighlight, createCodePlugin } from './shikiCodePlugin';
 import type { CodeHighlighterPlugin, HighlightResult } from './shikiCodePlugin';
-import CodeBlockPlainLines, { codeLineLinks } from './CodeBlockPlainLines';
+import CodeBlockPlainLines, { codeLineLinks, linkifyLine } from './CodeBlockPlainLines';
 
 type HighlightOptions = Parameters<CodeHighlighterPlugin['highlight']>[0];
 type HighlightToken = HighlightResult['tokens'][number][number];
@@ -28,12 +28,15 @@ export function tokenStyle(token: HighlightToken): CSSVars | undefined {
   return Object.keys(style).length > 0 ? style : undefined;
 }
 
-function useShikiHighlight(source: string, language: string) {
-  const [result, setResult] = useState<HighlightResult | null>(null);
+export function cachedCode(source: string, language: string) {
+  return cachedHighlight(source, language, CODE_THEMES);
+}
 
+function useShikiHighlight(source: string, language: string) {
+  const [previous, setPrevious] = useState(() => ({ language, result: cachedHighlight(source, language, CODE_THEMES) }));
+  const cached = cachedCode(source, language);
   useEffect(() => {
     let active = true;
-    setResult(null);
 
     const next = codeHighlighter.highlight(
       {
@@ -42,17 +45,17 @@ function useShikiHighlight(source: string, language: string) {
         themes: CODE_THEMES,
       },
       (asyncResult) => {
-        if (active) setResult(asyncResult);
+        if (active) setPrevious({ language, result: asyncResult });
       },
     );
-    if (next) setResult(next);
+    if (next) setPrevious(prev => prev.result === next && prev.language === language ? prev : { language, result: next });
 
     return () => {
       active = false;
     };
   }, [source, language]);
 
-  return result;
+  return cached ?? (previous.language === language ? previous.result : undefined);
 }
 
 /** A line's tokens, cut where links start and end so each link holds the token pieces it covers. */
@@ -105,27 +108,34 @@ function lineTokens(line: HighlightToken[], lineIndex: number, httpsLinksOnly: b
 
 function HighlightedCodeLines({
   result,
+  source,
   tail,
   lineNumbers,
   httpsLinksOnly,
 }: {
   result: HighlightResult;
+  source: string;
   tail?: React.ReactNode;
   lineNumbers?: boolean;
   httpsLinksOnly: boolean;
 }) {
+  const lines = source.split('\n');
   return (
     <>
-      {result.tokens.map((line, lineIndex) => (
-        <span
-          className="michi-code-line"
-          data-line-number={lineNumbers ? lineIndex + 1 : undefined}
-          key={lineIndex}
-        >
-          {lineTokens(line, lineIndex, httpsLinksOnly)}
-          {lineIndex === result.tokens.length - 1 ? tail : null}
-        </span>
-      ))}
+      {lines.map((text, lineIndex) => {
+        const line = result.tokens[lineIndex];
+        return (
+          <span
+            className="michi-code-line"
+            data-line-number={lineNumbers ? lineIndex + 1 : undefined}
+            key={lineIndex}
+          >
+            {line && line.map(token => token.content).join('') === text
+              ? lineTokens(line, lineIndex, httpsLinksOnly) : linkifyLine(text, httpsLinksOnly)}
+            {lineIndex === lines.length - 1 ? tail : null}
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -145,6 +155,6 @@ export default function LegacyHighlightedCode({
 }) {
   const result = useShikiHighlight(source, language);
   return result
-    ? <HighlightedCodeLines result={result} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />
+    ? <HighlightedCodeLines source={source} result={result} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />
     : <CodeBlockPlainLines source={source} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />;
 }

@@ -39,8 +39,8 @@ import { chatOwner, runOwner } from './helpers/owners';
 
 const bridge: AgentToolBridge = {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 function makeOwner(runId: string, attemptId: string): RuntimeSessionOwner {
@@ -165,6 +165,18 @@ describe('AcpAgentRuntime.rebindRunSession', () => {
         );
     });
 
+    for (const path of ['load', 'rebind']) test(`${path} allocates no Run slot when the client cannot start`, async () => {
+        const registry = makeRegistry();
+        const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry as any, defaultCwd: '/tmp', host: michiTestHost() });
+        runtime.ensureClient = async () => { throw new Error('start refused'); };
+        const owner = makeOwner('run', 'attempt');
+        await assert.rejects(path === 'load'
+            ? runtime.loadSession({ owner, sessionId: 'attempt', nativeResumeToken: 'saved', cwd: '/tmp' })
+            : runtime.rebindRunSession({ owner, publicSessionId: 'attempt', nativeSessionId: 'saved', cwd: '/tmp',
+                workspaceId: null, ownerUserId: null, runtimeProfileHash: null }), /start refused/);
+        assert.equal(registry.slots.size, 0);
+    });
+
     test('cleans up MCP slot when loadSession fails', async () => {
         const registry = makeRegistry();
         const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry as any, defaultCwd: '/tmp/default', host: michiTestHost() });
@@ -195,8 +207,8 @@ describe('AcpAgentRuntime.rebindRunSession', () => {
 // ---------------------------------------------------------------------------
 
 describe('AcpAgentRuntime process cap', () => {
-    test('session cap reports KiroConcurrencyError (distinct from process cap)', async () => {
-        const runtime = new AcpAgentRuntime({ bridge, defaultCwd: '/tmp/default', host: michiTestHost() });
+    for (const [id, label] of [['kiro', 'Kiro'], ['crew', 'Crew']]) test(`${label} session cap identifies its runtime`, async () => {
+        const runtime = new AcpAgentRuntime({ id, label, bridge, defaultCwd: '/tmp/default', host: michiTestHost() });
         const rt = runtime as any;
 
         // Set low session cap.
@@ -208,6 +220,8 @@ describe('AcpAgentRuntime process cap', () => {
             () => runtime.newSession({ cwd: '/tmp/a', owner: makeOwner('r', 'a-new') }),
             (err: any) => {
                 assert.ok(err instanceof KiroConcurrencyError);
+                assert.equal(err.runtimeId, id);
+                assert.match(err.message, new RegExp(`^${label} concurrency cap`));
                 return true;
             },
         );

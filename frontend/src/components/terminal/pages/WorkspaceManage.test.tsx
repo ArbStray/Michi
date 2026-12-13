@@ -135,7 +135,8 @@ describe('WorkspaceManage', () => {
     drag('dragleave');
     expect(screen.getByText('drop 1 file · add as context')).toBeTruthy();
     drag('dragleave');
-    expect(screen.queryByText(/add as context/)).toBeNull();
+    // The drop zone stays mounted to fade out; once the drag leaves it is aria-hidden.
+    expect(screen.queryByText(/add as context/, { ignore: 'script, style, [aria-hidden="true"], [aria-hidden="true"] *' })).toBeNull();
   });
 
   it('activates the managed workspace before its composer can create a thread', () => {

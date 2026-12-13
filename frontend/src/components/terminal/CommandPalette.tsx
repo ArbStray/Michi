@@ -13,6 +13,7 @@ import { requestDigest } from '../../lib/digestPrompt';
 import { usePrefs } from '../../state/prefs';
 import { ModalShell } from '../ui/ModalShell';
 import { MenuItem } from '../ui/Popover';
+import { KeyHints, type KeyHint } from '../ui/KeyHints';
 import { kbd } from '../../lib/platform';
 import { TreePrefetchContext, TREE_PREFETCH_INTENT_MS } from '../../state/treePrefetch';
 import { CommandIconGlyph } from './commandIcons';
@@ -28,9 +29,10 @@ import { requestAllTasks } from '../../state/pages/allTasksNav';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
 import { workspaceRemoteNote } from '../WorkspaceLocation';
-import { exportPanelEvent } from '../../state/appEvents';
+import { exportPanelEvent, revealWorkspaceEvent } from '../../state/appEvents';
 import { setTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import { isImeComposing } from '../../lib/ime';
+import { openTerminal } from './openTerminal';
 
 /** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
 const MATCH_INK = { background: 'var(--term-accent-btn-bg)', color: 'var(--term-accent-btn-fg)' } as const;
@@ -101,34 +103,8 @@ const PROMPT_INPUT: React.CSSProperties = {
   padding: 0,
 };
 
-// The palette has no title bar: its keys sit in a hint row under the list.
-const HINT_ROW: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 16,
-  padding: '8px 14px',
-  borderTop: '1px solid var(--term-line)',
-  flexShrink: 0,
-  color: 'var(--term-muted)',
-  fontFamily: 'var(--ui-font)',
-  fontSize: 'var(--fs-sm)',
-};
-
-const HINT_KEY: React.CSSProperties = {
-  display: 'inline-block',
-  minWidth: 16,
-  marginRight: 5,
-  padding: '0 4px',
-  border: '1px solid var(--term-line)',
-  borderRadius: 'var(--ui-radius-sm)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--fs-xs)',
-  lineHeight: '16px',
-  textAlign: 'center',
-  color: 'var(--term-mid)',
-};
-
-const PALETTE_HINTS: Array<[keys: string[], label: string]> = [
+// Its keys sit in a hint row under the list: the palette has no title bar.
+const PALETTE_HINTS: KeyHint[] = [
   [['↑', '↓'], 'move'],
   [['↵'], 'open'],
   [['esc'], 'close'],
@@ -139,6 +115,7 @@ const PALETTE_HINTS: Array<[keys: string[], label: string]> = [
 // Actions; typing shows the rest and hides Recent. Words that match nothing
 // get the last section alone.
 const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
+  ['this-chat', 'This chat'],
   ['recent', 'Recent'],
   ['nav', 'Navigate'],
   ['action', 'Actions'],
@@ -211,6 +188,8 @@ export function openWorkspaceFromPalette(
   },
 ) {
   actions.selectProject(projectId);
+  // Home has no row of its own in the sidebar: the list shows the workspace from its header.
+  revealWorkspaceEvent.dispatch({ projectId });
   actions.setPage('home');
   actions.onClose();
 }
@@ -240,7 +219,9 @@ export default function CommandPalette({
     unarchiveTree,
     selectProject,
     revealNode,
-    setSearchHighlightTerm,
+    focusedPane,
+    cancelStream,
+    openTerminalPane,
   } = useChatStore();
   const nodesSnapshot = useChatNodesSnapshot();
   const digestEnabled = usePrefs().prefs.digestEnabled === true;
@@ -300,10 +281,9 @@ export default function CommandPalette({
 
   /** Navigate to a node-grouped search result: its node, or one message in it. */
   const navigateToNodeResult = useCallback((r: NodeGroupedResult, messageId?: string) => {
-    if (query.trim()) setSearchHighlightTerm({ term: query.trim(), nodeId: r.nodeId });
     revealNode(r.nodeId, { workspaceId: r.workspaceId, messageId });
     onClose();
-  }, [revealNode, onClose, query, setSearchHighlightTerm]);
+  }, [revealNode, onClose]);
 
   const allChats = useMemo(() => selectAllChats({ projects: userProjects, nodes: nodesSnapshot }), [userProjects, nodesSnapshot]);
 
@@ -405,6 +385,8 @@ export default function CommandPalette({
     () =>
       buildCommands({
         activePage,
+        focusedChat: activePage === 'dashboard' && focusedPane ? nodesSnapshot[focusedPane] : undefined,
+        cancelStream,
         selection,
         allChats,
         switchProject: selectProject,
@@ -440,6 +422,7 @@ export default function CommandPalette({
         },
         createThread: () => { setPage('home'); onClose(); },
         createTemporaryChat: () => { setTemporaryChatDraft(true); setPage('home'); onClose(); },
+        openTerminal: threadProject ? () => { onClose(); openTerminal(openTerminalPane); } : undefined,
         recentThreads,
         openThread,
         activateTree: (treeId) => { activateTree(treeId); onClose(); },
@@ -451,7 +434,7 @@ export default function CommandPalette({
         openAllTasks: () => { requestAllTasks(); onClose(); },
         companion,
       }),
-    [activePage, selection, nodesSnapshot, allChats, revealNode, selectProject, activeProject, threadProject?.activeTreeId, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion],
+    [activePage, focusedPane, cancelStream, selection, nodesSnapshot, allChats, revealNode, selectProject, activeProject, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion, threadProject, openTerminalPane],
   );
   // In the order the rows show, section by section: the highlight, ↑/↓, the
   // ⌘1–9 numbers and Enter all index this list.
@@ -772,14 +755,7 @@ export default function CommandPalette({
             </ul>
           </>}
         </div>
-        <div className="palette-hints" style={HINT_ROW}>
-          {PALETTE_HINTS.map(([keys, label]) => (
-            <span key={label}>
-              {keys.map((k) => <kbd key={k} style={HINT_KEY}>{k}</kbd>)}
-              {label}
-            </span>
-          ))}
-        </div>
+        <KeyHints className="palette-hints" hints={PALETTE_HINTS} />
     </ModalShell>
   );
 }

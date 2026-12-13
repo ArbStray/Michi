@@ -37,3 +37,12 @@ describe('AssistantAttachmentsPreBlock', () => {
     expect(screen.queryByText('Block · Plan vs actual')).toBeNull();
   });
 });
+
+it('fades only the attachment added to the open composer', () => {
+  const first = { kind: 'thread' as const, id: '1', title: 'First' };
+  act(() => addAssistantAttachments('a', [first]));
+  const view = render(<AssistantAttachmentsPreBlock nodeId="a" />);
+  expect(view.container.querySelector('[data-fade-in]')).toBeNull();
+  act(() => addAssistantAttachments('a', [{ ...first, id: '2', title: 'Second' }]));
+  expect(view.container.querySelector('[data-fade-in]')?.textContent).toContain('Second');
+});

@@ -47,6 +47,7 @@ import {
   type CompanionSourceKind,
   type CompanionTarget,
   type CompanionTextOrigin,
+  michiNodeLink,
 } from 'michi-shared';
 import PROMPTS from './companionPrompts.json';
 import { localClockText, localDateKey, localIsoMinuteText } from './clock';
@@ -272,7 +273,7 @@ function sourceWord(item: CompanionItemDto): string {
 /** Where an item's link points, when it has one the Companion may give. */
 export function targetLink(target: CompanionTarget | null): string | null {
   if (!target) return null;
-  if (target.kind === 'node') return `michi://node/${target.nodeId}`;
+  if (target.kind === 'node') return michiNodeLink(target.nodeId);
   if (target.kind === 'url') return target.url;
   return null;
 }
@@ -355,7 +356,7 @@ export function eventLine(event: CompanionEventRecord, item: CompanionItemDto | 
 
 function focusLine(entry: CompanionFocusEntry, now: number): string {
   return `- "${materialLine(entry.title, 120)}" in ${materialLine(entry.workspaceName, 80) || 'a workspace'} · ${entry.state}`
-    + ` · last active ${whenText(now, entry.lastActiveAt)} · michi://node/${entry.nodeId}`;
+    + ` · last active ${whenText(now, entry.lastActiveAt)} · ${michiNodeLink(entry.nodeId)}`;
 }
 
 function reminderLine(reminder: CompanionReminderDto, now: number): string {
@@ -570,7 +571,7 @@ function followingSection(view: CompanionTurnView): string[] {
   const lines = (view.material.following ?? []).map((delegation) => {
     const workspace = view.workspaceNames?.get(delegation.workspaceId);
     const parts = [`"${materialLine(delegation.title, 120) || 'Conversation'}"`, ...(workspace ? [`in "${materialLine(workspace, 80)}"`] : []),
-      `michi://node/${delegation.nodeId}`, `started ${stampText(now, delegation.createdAt)}`];
+      michiNodeLink(delegation.nodeId), `started ${stampText(now, delegation.createdAt)}`];
     if (delegation.lastReportedAt !== null) parts.push(`last reported ${stampText(now, delegation.lastReportedAt)}`);
     return `- ${parts.join(' · ')}`;
   });
@@ -582,7 +583,7 @@ function workerReportBlock(report: CompanionWorkerReport, view: CompanionTurnVie
   return fill('block.workerReply', {
     title: materialLine(report.delegation.title, 120) || 'Conversation',
     workspace: workspace ? `"${materialLine(workspace, 80)}"` : 'one of the user\'s workspaces',
-    link: `michi://node/${report.delegation.nodeId}`,
+    link: michiNodeLink(report.delegation.nodeId),
     status: materialLine(report.status, 80) || 'completed',
     excerpt: materialBlock(report.excerpt, COMPANION_LIMITS.maxReportChars) || '(no text)',
   });

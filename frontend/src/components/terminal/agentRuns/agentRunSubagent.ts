@@ -1,4 +1,4 @@
-import { AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial, michiBareToolName } from 'michi-shared';
 import type { AgentRunDtoV1, AgentRunEventV1, AgentRunInteractionDtoV1, JsonValue, SubagentActivity, SubagentInfo, SubagentSource } from 'michi-shared';
 import { backendEntityId, serverEntityId } from '../../../config/backendIdentity';
 import { agentResourceKey, type AgentResourceIdentity } from '../../../state/agentIdentity';
@@ -12,14 +12,19 @@ import { runDisplayName, type LocatedAgentRun } from './agentRunSelectors';
  * roster entry (projectAgentRunSubagent) carries the Run's task, steps and
  * result in SubagentInfo's words, so the spawn_agent call shows as the same
  * subagent line a Claude Task does, and the Background work drawer lists it
- * among the conversation's subagents. Its session id names the Run, so the
- * line and the drawer find the Run back (agentRunIdentityOfSession) for what
- * only a Run has: its approvals, its changes and Stop.
+ * among the conversation's subagents. A Run its parent did not wait for
+ * (spawned to wake, notify or detach) is a background subagent: it outlives
+ * the turn that started it, as a Claude `run_in_background` agent does.
+ * Its session id names the Run, so the line and the drawer find the Run
+ * back (agentRunIdentityOfSession) for what only a Run has: its approvals,
+ * its changes and Stop.
  */
 
 const PREFIX = 'agent-run:';
 const ACTIVITY_LIMIT = 60;
 const SOURCES = new Set<SubagentSource>(['claude', 'kiro', 'codex', 'crew', 'pi']);
+/** The parent's turn goes on without it: Michi wakes or notifies, or nobody hears. */
+const DETACHED = new Set<AgentRunCompletionMode>([AgentRunCompletionMode.Wake, AgentRunCompletionMode.Notify, AgentRunCompletionMode.Detach]);
 
 export function agentRunSessionId(identity: AgentResourceIdentity): string {
   return `${PREFIX}${encodeURIComponent(identity.backendConnectionId)}:${identity.id}`;
@@ -142,7 +147,8 @@ export function projectAgentRunSubagent(resource: LocatedAgentRun, events: reado
   const run = resource.value;
   const terminal = isAgentRunTerminal(run.status);
   const title = agentRunTitle(run);
-  const tools = runToolCalls(events);
+  const history = run.eventsClearedAt === undefined ? events : [];
+  const tools = runToolCalls(history);
   // Its paths read from the folder it ran in: a worktree's apart from the checkout's.
   const cwd = run.executionEnvironment?.cwd;
   const roots = cwd ? [cwd] : [];
@@ -153,7 +159,7 @@ export function projectAgentRunSubagent(resource: LocatedAgentRun, events: reado
   const result = [handoff?.conclusion, handoff?.artifactsOrChanges].map((part) => part?.trim()).filter(Boolean).join('\n\n');
   const failed = run.status === AgentRunStatus.Failed;
   const runtimeId = run.effectiveDefinition.runtimeProfile.runtimeId;
-  const tokens = totalTokens(events);
+  const tokens = totalTokens(history);
   const statusMessage = run.waitingReason === AgentRunWaitingReason.Permission && isDelegatedSubagentRun(run)
     ? undefined : run.waitingReason && WAITING[run.waitingReason];
   return {
@@ -175,6 +181,7 @@ export function projectAgentRunSubagent(resource: LocatedAgentRun, events: reado
     dependsOn: [],
     ...(run.parentToolCallId ? { parentToolCallId: run.parentToolCallId } : {}),
     ...(run.effectiveDefinition.runtimeProfile.modelId ? { model: run.effectiveDefinition.runtimeProfile.modelId } : {}),
+    ...(run.eventsClearedAt !== undefined ? { eventsClearedAt: run.eventsClearedAt } : {}),
     startedAt: run.startedAt ?? run.createdAt,
     ...(run.completedAt !== null ? { endedAt: run.completedAt } : {}),
     usage: { toolUses: tools.length, ...(tokens !== undefined ? { totalTokens: tokens } : {}) },
@@ -182,6 +189,7 @@ export function projectAgentRunSubagent(resource: LocatedAgentRun, events: reado
     ...(shown.length ? { activity: shown } : {}),
     ...(activity.length > shown.length ? { activityDropped: activity.length - shown.length } : {}),
     ...(SOURCES.has(runtimeId as SubagentSource) ? { source: runtimeId as SubagentSource } : {}),
+    ...(DETACHED.has(run.completionMode) ? { background: true } : {}),
   };
 }
 
@@ -234,7 +242,7 @@ export function selectConversationAgentRuns(
       subagent: projectAgentRunSubagent(resource, events), messageId: run.parentMessageId,
       workflowStep: !!run.workflowRunId, needsYou: agentRunNeedsYou(run), permissionDenial, run: resource,
       // The workspace list contains neither events nor historical interactions.
-      needsHistory: isDelegatedSubagentRun(run) && !run.resultBundle?.permissionDenial
+      needsHistory: run.eventsClearedAt === undefined && isDelegatedSubagentRun(run) && !run.resultBundle?.permissionDenial
         && ((!interactions && !permissionDenial) || (events?.at(-1)?.seq ?? -1) < run.latestEventSeq),
     };
     projected.set(resource, { events, interactions, entry });
@@ -253,6 +261,44 @@ export function agentRunRosterByMessage(entries: readonly ConversationAgentRun[]
     else byMessage.set(entry.messageId, [entry.subagent]);
   }
   return byMessage;
+}
+
+/**
+ * spawn_agent's result opens with the Run it started: {"version":1,"run":{"id":"run-…",
+ * as JSON or inside a result envelope's text, its quotes escaped. Read from the
+ * head, which the tool output's retention cut keeps.
+ */
+const SPAWNED_RUN_ID = /\\*"run\\*"\s*:\s*\{\s*\\*"id\\*"\s*:\s*\\*"([^"\\]+)/;
+
+function spawnedRunId(tool: ToolCallState): string | undefined {
+  if (!tool.output || michiBareToolName(tool.title) !== 'spawn_agent') return undefined;
+  return SPAWNED_RUN_ID.exec(tool.output)?.[1];
+}
+
+/**
+ * A message's Runs, each on the spawn_agent call that started it. A runtime
+ * whose MCP client sends no call id (Codex) leaves the Run unlinked; the
+ * call's result names the Run, and that links them, so the Run shows on its
+ * call like one whose call id came with it (Claude). Unchanged entries keep
+ * their identity, and an unchanged list is returned as-is.
+ */
+export function linkRunsToSpawnCalls(runs: readonly SubagentInfo[], toolCalls: readonly ToolCallState[]): readonly SubagentInfo[] {
+  if (runs.every((entry) => entry.parentToolCallId)) return runs;
+  const callByRun = new Map<string, string>();
+  for (const tool of toolCalls) {
+    const runId = spawnedRunId(tool);
+    if (runId) callByRun.set(runId, tool.id);
+  }
+  if (callByRun.size === 0) return runs;
+  let changed = false;
+  const linked = runs.map((entry) => {
+    const runId = entry.parentToolCallId ? undefined : agentRunIdentityOfSession(entry.sessionId)?.id;
+    const toolCallId = runId ? callByRun.get(runId) : undefined;
+    if (!toolCallId) return entry;
+    changed = true;
+    return { ...entry, parentToolCallId: toolCallId };
+  });
+  return changed ? linked : runs;
 }
 
 /**

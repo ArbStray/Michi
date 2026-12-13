@@ -1,3 +1,4 @@
+import type { CompanionCheckDto } from './companionCheck';
 import type { MichiAssistantInfo } from './assistant';
 import { isChatPermissionChoice, type ChatPermissionChoice } from './chatPermissions';
 import { DEFAULT_COMPANION_NAME } from './companionConstants';
@@ -109,7 +110,7 @@ export type CompanionItemSubtype =
   // CRs waiting on the user's review
   | 'cr_review_requested'
   | 'cr_review_stale'
-  // CRs by people the user watches (`cr.author` watches)
+  // CRs the user watches (`cr.author`, `cr.rule` and `cr.channel` watches)
   | 'cr_watched'
   // Pipelines
   | 'pipeline_blocked'
@@ -164,9 +165,47 @@ export interface CompanionTriage {
   choice: typeof COMPANION_TRIAGE_CHOICES[number];
   reason: string;
   ask: string;
-  by: 'model' | 'filter';
+  /** `rule`: one of the user's email rules (CompanionEmailRule) hid it; `rule` names which. */
+  by: 'model' | 'filter' | 'rule';
+  rule?: string;
   /** A deadline the mail itself states, as short as it states it ("11/24 18:00"); Today shows it as a tag. Absent when the mail gives none, and on older judgements. */
   due?: string;
+}
+
+/**
+ * One of the user's email rules (Settings › Watching › Email rules): mail
+ * from `senderAddress` whose subject contains `subjectHas` is hidden before
+ * Michi judges it. Michi drafts one only when the user chooses "Don't show
+ * emails like this" on a mail (owner, 2026-12-02); a check-in never adds one.
+ * Rules run in order and the first that matches decides.
+ */
+export interface CompanionEmailRule {
+  id: string;
+  name: string;
+  /** The name the sender showed on the mail the rule came from: shown, never matched. */
+  sender: string;
+  /** The sender's address in lower case. The rule matches it, not the name: anyone can send under a name. */
+  senderAddress: string;
+  /** A part of the subject of the mail the rule came from, matched without regard to case or spacing. */
+  subjectHas: string;
+  action: 'hide';
+  paused: boolean;
+  createdAt: number;
+  /** The Today item whose "Don't show emails like this" made it. */
+  fromItemId: string | null;
+}
+
+export interface CompanionEmailRuleDto extends CompanionEmailRule {
+  /** Mail it hid in the last seven days, and per day, oldest day first (7 entries). */
+  hits: number;
+  hitsByDay: number[];
+  lastHitAt: number | null;
+}
+
+/** POST /companion/email-rules/draft: the rule Michi wrote for a muted mail, and how many other open mails it hid. */
+export interface CompanionEmailRuleDraftDto {
+  rule: CompanionEmailRuleDto | null;
+  hidden: number;
 }
 
 export interface CompanionItemDto {
@@ -295,19 +334,37 @@ export function michiPauseEnd(pauseFor: MichiPauseFor, now: number): number {
  *   packages, each part optional and each a list (CompanionRuleEntry): the
  *   CR source reads whichever part is the fewest lists and filters by the
  *   rest. One author and no reviewers is a `cr.author` watch instead.
+ * - `cr.channel`: the CRs linked in one Slack channel's recent messages
+ *   (owner, 2026-12-01); the CR source searches the channel and reads each
+ *   CR's details, never the messages' words.
+ * - `cr.script`: the CRs a short script the user approved prints, one id a
+ *   line (owner, 2026-12-01); it reaches tools only through `michi tool
+ *   call` and the Companion's whitelist. Only the user saves one (Settings,
+ *   or Apply on a watches.update card); the agent's own edits never do.
  * - `pipeline`: one pipeline's health; the pipeline source reads it
  *   (sources/pipeline.ts). `sources.pipeline.watch` mirrors these.
  * A new kind is a name here, its rules in watchKinds.ts and its reads in a
  * source.
  */
-export type CompanionWatchKind = 'cr.author' | 'cr.rule' | 'pipeline';
+export type CompanionWatchKind = 'cr.author' | 'cr.rule' | 'cr.channel' | 'cr.script' | 'pipeline';
 
-export const COMPANION_WATCH_KINDS: readonly CompanionWatchKind[] = Object.freeze(['cr.author', 'cr.rule', 'pipeline']);
+export const COMPANION_WATCH_KINDS: readonly CompanionWatchKind[] = Object.freeze(['cr.author', 'cr.rule', 'cr.channel', 'cr.script', 'pipeline']);
+
+/**
+ * How a `cr.script` watch's CRs relate to the user (owner, 2026-12-01):
+ * `watching`, worth a look like a person's CRs; `asks`, waiting on them like
+ * a review asked of them (Today's Waiting on you, the asked share of
+ * Michi's reviews).
+ */
+export type CompanionWatchRelation = 'watching' | 'asks';
+export const COMPANION_WATCH_RELATIONS: readonly CompanionWatchRelation[] = Object.freeze(['watching', 'asks']);
 
 /** The source whose polls read a kind. */
 export const COMPANION_WATCH_SOURCE: Readonly<Record<CompanionWatchKind, CompanionConfigurableSource>> = Object.freeze({
   'cr.author': 'cr',
   'cr.rule': 'cr',
+  'cr.channel': 'cr',
+  'cr.script': 'cr',
   pipeline: 'pipeline',
 });
 
@@ -315,7 +372,7 @@ export interface CompanionWatch {
   /** `<kind>:<subject>`: one watch per subject. */
   id: string;
   kind: CompanionWatchKind;
-  /** What it watches: an alias (`cr.author`), a pipeline name (`pipeline`), `r-<hash>` of its parts (`cr.rule`). */
+  /** What it watches: an alias (`cr.author`), a pipeline name (`pipeline`), `r-<hash>` of its parts (`cr.rule`), a Slack channel name without `#` (`cr.channel`), `s-<hash>` of its name (`cr.script`). */
   subject: string;
   /** `cr.author` and `cr.rule`: package names (`*` matches any run of characters, case-insensitive); empty: every CR. */
   packages: string[];
@@ -323,7 +380,13 @@ export interface CompanionWatch {
   authors?: string[];
   /** `cr.rule` only: whose review they wait on (CompanionRuleEntry); empty: anyone's. */
   reviewers?: string[];
-  /** `cr.author` and `cr.rule`: how its news reaches the user (pipelines keep their own: blocked in prod interrupts). */
+  /** `cr.script` only: what it finds, in a few words ("CRs in my ticket emails"). */
+  name?: string;
+  /** `cr.script` only: the bash script, as the user approved it. */
+  script?: string;
+  /** `cr.script` only: how its CRs relate to the user. */
+  relation?: CompanionWatchRelation;
+  /** The CR watches: how its news reaches the user (pipelines keep their own: blocked in prod interrupts). */
   notify: CompanionSeverity;
   /** Who added it: the user (Settings) or the agent (its tool, or a card the user applied). */
   origin: 'user' | 'agent';
@@ -414,6 +477,21 @@ export interface CompanionWatchTeamDto {
 export interface CompanionWatchParseDto {
   watch: CompanionWatch;
   teams: CompanionWatchTeamDto[];
+  /** A `cr.script` draft: what its test run found just now (nothing is saved until the user approves it). */
+  found?: { count: number } | null;
+}
+
+/**
+ * The last read of a rule whose list is not a review site page
+ * (`cr.channel`, `cr.script`; GET /companion/watches/reads): when, how many
+ * CRs, or why it could not be read ("exit 2", "took over 60s"), in which
+ * case the CRs it found before are kept.
+ */
+export interface CompanionRuleReadDto {
+  watchId: string;
+  at: number | null;
+  count: number | null;
+  error: string | null;
 }
 
 export interface CompanionWatchInput {
@@ -422,6 +500,9 @@ export interface CompanionWatchInput {
   packages?: string[];
   authors?: string[];
   reviewers?: string[];
+  name?: string;
+  script?: string;
+  relation?: CompanionWatchRelation;
   notify?: CompanionSeverity;
   note?: string | null;
 }
@@ -554,7 +635,7 @@ export interface CompanionSourceStatus {
   detail: string | null;
 }
 
-export type CompanionState = 'off' | 'paused' | 'quiet_hours' | 'ok' | 'degraded';
+export type CompanionState = 'off' | 'paused' | 'ok' | 'degraded';
 
 export interface CompanionStatusDto {
   state: CompanionState;
@@ -577,6 +658,11 @@ export interface CompanionStatusDto {
    * absent from older backends, which read as before ("Working…").
    */
   firstLook?: boolean;
+  /**
+   * The Check now running, or the last one this process ran (companionCheck.ts);
+   * null or absent before any, and from older backends.
+   */
+  check?: CompanionCheckDto | null;
 }
 
 export type CompanionCardKind =

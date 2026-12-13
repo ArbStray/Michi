@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import TerminalShell from './components/terminal/TerminalShell';
 import { TOPBAR_HEIGHT } from './components/terminal/Topbar';
-import { phoneToastClearance } from './components/toastPlacement';
+import { followPhoneToast } from './components/toastPlacement';
 import { usePhoneLayout } from './hooks/usePhoneLayout';
 import { MichiLinkScope } from './components/terminal/assistant/AssistantLinks';
 import ApiKeyGate from './components/ApiKeyGate';
@@ -141,6 +141,7 @@ function ExportPanelManager() {
 
       const rootId = detail?.treeId
         ? project.trees.find((tree) => tree.id === detail.treeId)?.rootNodeId
+        // eslint-disable-next-line michi/no-first-chat-id -- export still has a root when no thread is active
         : activeTreeRootNodeId(project) ?? project.chatIds[0];
       if (!rootId) return;
 
@@ -205,22 +206,8 @@ function AppToaster() {
   const isDark = DARK_PALETTES.has(prefs.terminalPalette);
   const phone = usePhoneLayout();
   const host = useRef<HTMLDivElement>(null);
-  // A phone toast stands clear of a docked Composer. Measured as a toast is
-  // added: the observer runs after sonner inserts it and before that frame
-  // is painted.
   useEffect(() => {
-    const node = host.current;
-    if (!phone || !node) return;
-    const place = () => node.style.setProperty('--app-toast-clear', `${phoneToastClearance()}px`);
-    const observer = new MutationObserver(place);
-    observer.observe(node, { childList: true, subtree: true });
-    window.addEventListener('resize', place);
-    place();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', place);
-      node.style.removeProperty('--app-toast-clear');
-    };
+    if (phone && host.current) return followPhoneToast(host.current);
   }, [phone]);
   // Desktop: top-right, docked to the window's right edge just below the
   // topbar's icon cluster (index.css shapes it as a tab that slides in from

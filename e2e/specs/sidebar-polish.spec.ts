@@ -209,7 +209,7 @@ test('a workspace header stays under the pointer while it opens and folds', asyn
     }));
     localStorage.setItem('michi:v1:prefs', JSON.stringify({
       sidebarView: 'structure', sidebarCollapsed: false, onboardingCompletedAt: 1,
-      sidebarRowStyle: 'rounded-inset', sidebarDensity: 'comfortable',
+      sidebarDensity: 'comfortable',
       sidebarExpanded: { workspaces: { 'ws-a': false, 'ws-b': false, 'ws-c': false }, threads: {}, branches: {} },
     }));
   });

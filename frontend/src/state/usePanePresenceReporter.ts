@@ -2,10 +2,7 @@
  *  `backend/src/services/panePresence.ts`, owned by P2-1).
  *
  *  This hook tells the backend which panes THIS window currently has open. It is a pure client
- *  for that backend contract — no animation, no DOM lifecycle. Do NOT confuse it with
- *  `components/terminal/usePanePresence.ts`, which despite the near-identical name is a pure
- *  exit-animation/DOM-lifecycle hook with zero network code and is not prior art for this module
- *  (confirmed in `.worktrees/briefs/research/R5-transport-frontend.md` §8).
+ *  for that backend contract — no animation, no DOM lifecycle.
  *
  *  The network call is fully injectable via `PanePresenceTransport` so this hook's tests run
  *  against the seam, never a server. The real implementation is

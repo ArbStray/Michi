@@ -664,6 +664,61 @@ export interface BackgroundWorkIndicator {
   sourceTitle?: string;
 }
 
+/** One conversation's work as the indicator states it, with what choosing among panes needs. */
+export interface PaneWorkSummary {
+  indicator: BackgroundWorkIndicator;
+  /** When its last finished durable Run ended; -1 when none did. */
+  lastRunEndedAt: number;
+  /** It lists only durable Runs that ended in earlier replies. */
+  earlierRunsOnly: boolean;
+}
+
+/**
+ * The work of one chat conversation, as the Background work drawer lists it
+ * (selectBackgroundWork), summed for an indicator. Null when the drawer would
+ * list nothing for it, or the node is not a live chat of `workspaceId`.
+ */
+export function selectPaneWorkSummary(
+  node: ChatNodeState | undefined,
+  runs: readonly LocatedWorkflowRun[],
+  liveness?: (workspaceId: string, nodeId: string) => LiveBackgroundSubagents,
+  tasks?: BackgroundTaskLookup,
+  /** The conversation's Agent Runs (agentRuns/agentRunSubagent.ts selectConversationAgentRuns). */
+  agentRuns?: (node: ChatNodeState) => readonly BackgroundAgentRun[],
+  workspaceId?: string,
+): PaneWorkSummary | null {
+  if (node?.kind !== 'chat' || node.deletedAt || (workspaceId && node.projectId !== workspaceId)) return null;
+  const runsOfNode = agentRuns?.(node);
+  const work = selectBackgroundWork(node, runs, {}, liveness?.(node.projectId, node.nodeId), tasks?.(node.projectId, node.nodeId), runsOfNode);
+  const total = backgroundWorkCount(work);
+  if (total === 0) return null;
+  const commands = work.commands.filter((item) => item.active).length;
+  const running: RunningWorkCounts = {
+    subagents: work.subagents.filter((item) => item.active).length,
+    workflows: work.workflows.filter((item) => item.active).length,
+    ...(commands > 0 ? { commands } : {}),
+  };
+  const busy = runningWorkTotal(running) > 0;
+  const needsYouCount = backgroundWorkNeedsYouCount(work);
+  const indicator: BackgroundWorkIndicator = { nodeId: node.nodeId, running, total, waiting: busy && (!!node.pendingPermission || needsYouCount > 0) };
+  const denials = work.subagents.flatMap((item) => item.permissionDenial ?? []);
+  if (denials.length) {
+    indicator.restrictedCount = denials.length;
+    if (denials.length === 1) indicator.restriction = `${denials[0].tool} · ${denials[0].reason}`;
+  }
+  const missing = work.subagents.filter((item) => item.needsHistory).map((item) => item.subagent.sessionId);
+  if (missing.length) indicator.historySessions = missing;
+  const statuses = work.subagents.flatMap((item) => item.runStatus && (!busy || item.active) ? [item.runStatus] : []);
+  if (statuses.length) {
+    const uniform = statuses.length === (busy ? runningWorkTotal(running) : total) && statuses.every((status) => status === statuses[0]);
+    indicator.needsYouCount = needsYouCount;
+    indicator.runStatus = uniform ? statuses[0] : busy ? 'active' : 'finished';
+  }
+  const lastRunEndedAt = work.subagents.reduce((latest, item) =>
+    item.runStatus && !item.active ? Math.max(latest, item.subagent.endedAt ?? 0) : latest, -1);
+  return { indicator, lastRunEndedAt, earlierRunsOnly: !busy && statuses.length === total && work.subagents.every((item) => !item.latestTurn) };
+}
+
 /**
  * The conversation the top-bar button speaks for, among open chat panes:
  * the focused one when the drawer has anything to list for it (work that
@@ -685,43 +740,11 @@ export function selectBackgroundWorkIndicator(
   agentRuns?: (node: ChatNodeState) => readonly BackgroundAgentRun[],
   workspaceId?: string,
 ): BackgroundWorkIndicator | null {
-  const summarize = (id: string) => {
-    const node = nodes[id];
-    if (node?.kind !== 'chat' || node.deletedAt || (workspaceId && node.projectId !== workspaceId)) return null;
-    const runsOfNode = agentRuns?.(node);
-    const work = selectBackgroundWork(node, runs, {}, liveness?.(node.projectId, node.nodeId), tasks?.(node.projectId, node.nodeId), runsOfNode);
-    const total = backgroundWorkCount(work);
-    if (total === 0) return null;
-    const commands = work.commands.filter((item) => item.active).length;
-    const running: RunningWorkCounts = {
-      subagents: work.subagents.filter((item) => item.active).length,
-      workflows: work.workflows.filter((item) => item.active).length,
-      ...(commands > 0 ? { commands } : {}),
-    };
-    const busy = runningWorkTotal(running) > 0;
-    const needsYouCount = backgroundWorkNeedsYouCount(work);
-    const indicator: BackgroundWorkIndicator = { nodeId: id, running, total, waiting: busy && (!!node.pendingPermission || needsYouCount > 0) };
-    const denials = work.subagents.flatMap((item) => item.permissionDenial ?? []);
-    if (denials.length) {
-      indicator.restrictedCount = denials.length;
-      if (denials.length === 1) indicator.restriction = `${denials[0].tool} · ${denials[0].reason}`;
-    }
-    const missing = work.subagents.filter((item) => item.needsHistory).map((item) => item.subagent.sessionId);
-    if (missing.length) indicator.historySessions = missing;
-    const statuses = work.subagents.flatMap((item) => item.runStatus && (!busy || item.active) ? [item.runStatus] : []);
-    if (statuses.length) {
-      const uniform = statuses.length === (busy ? runningWorkTotal(running) : total) && statuses.every((status) => status === statuses[0]);
-      indicator.needsYouCount = needsYouCount;
-      indicator.runStatus = uniform ? statuses[0] : busy ? 'active' : 'finished';
-    }
-    const lastRunEndedAt = work.subagents.reduce((latest, item) =>
-      item.runStatus && !item.active ? Math.max(latest, item.subagent.endedAt ?? 0) : latest, -1);
-    return { indicator, lastRunEndedAt, earlierRunsOnly: !busy && statuses.length === total && work.subagents.every((item) => !item.latestTurn) };
-  };
+  const summarize = (id: string) => selectPaneWorkSummary(nodes[id], runs, liveness, tasks, agentRuns, workspaceId);
   const focused = focusedId && paneIds.includes(focusedId) ? summarize(focusedId) : null;
   // Recent history from older replies must not hide live work in another open chat.
   if (focused && !focused.earlierRunsOnly) return focused.indicator;
-  let lastFinished: ReturnType<typeof summarize> = null;
+  let lastFinished: PaneWorkSummary | null = null;
   for (const id of paneIds) {
     if (id === focusedId) continue;
     const other = summarize(id);

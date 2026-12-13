@@ -42,3 +42,13 @@ export function resolveComposerReasoning(
     known: caps != null,
   };
 }
+
+/**
+ * Where `value` sits among a model's effort levels, on the scale the picker's
+ * slider fills: 0 for the lowest, 1 for the highest. Undefined when it is not
+ * one of them, or there is nothing to choose between.
+ */
+export function effortFraction(levels: readonly string[], value: string | null | undefined): number | undefined {
+  const index = value == null ? -1 : levels.indexOf(value);
+  return index < 0 || levels.length < 2 ? undefined : index / (levels.length - 1);
+}

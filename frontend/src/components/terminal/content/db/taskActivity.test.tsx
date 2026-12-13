@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MichiDatabase, MichiDbEditOp, MichiDbRow, PageChangeDto } from 'michi-shared';
@@ -99,21 +99,19 @@ describe('what the agent’s Pages upkeep changed, on a task board', () => {
     expect(seen).toHaveBeenCalledWith('t3');
   });
 
-  it("notes the latest update above the board, with Undo while any of it was written", () => {
-    const onUndo = vi.fn();
+  it("notes the latest update above the board, with its source and time", () => {
     const onOpenSource = vi.fn();
     const upkeep = { batchId: 'b1', at: NOW - 300_000, added: 1, updated: 1, removed: 0, suggested: 0,
       source: { nodeId: 'n1', turnId: 't1', assistantId: 'a1', title: 'Release check' } };
-    const { rerender } = render(<TaskUpkeepLine upkeep={upkeep} now={NOW} onUndo={onUndo} onOpenSource={onOpenSource} />);
+    const { rerender } = render(<TaskUpkeepLine upkeep={upkeep} now={NOW} onOpenSource={onOpenSource} />);
     // Only the summary is announced; the age beside it changes every minute and stays out of the live region.
     expect(screen.getByRole('status').textContent).toBe('Michi · Pages upkeep added 1 task and updated 1');
     const line = screen.getByRole('status').closest('.michi-task-upkeep') as HTMLElement;
     expect(line.textContent).toContain('5m ago');
     fireEvent.click(within(line).getByRole('button', { name: '“Release check”' }));
     expect(onOpenSource).toHaveBeenCalledWith(upkeep.source);
-    fireEvent.click(within(line).getByRole('button', { name: 'Undo' }));
-    expect(onUndo).toHaveBeenCalledOnce();
-    rerender(<TaskUpkeepLine upkeep={{ ...upkeep, added: 0, updated: 0, suggested: 2, source: null }} now={NOW} onUndo={onUndo} />);
+    expect(within(line).queryByRole('button', { name: 'Undo' })).toBeNull();
+    rerender(<TaskUpkeepLine upkeep={{ ...upkeep, added: 0, updated: 0, suggested: 2, source: null }} now={NOW} />);
     expect(screen.getByRole('status').textContent).toBe('Michi · Pages upkeep suggested 2 changes');
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     // A name the user gives it shows at once.

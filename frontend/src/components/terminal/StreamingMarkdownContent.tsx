@@ -73,8 +73,7 @@ const MarkdownBlock = React.memo(MarkdownBlockInner, (prev, next) =>
   prev.leading === next.leading &&
   prev.className === next.className &&
   prev.style === next.style &&
-  prev.features === next.features &&
-  prev.highlightTerm === next.highlightTerm,
+  prev.features === next.features,
 );
 
 const ADAPTIVE_PENDING_TEXT_LIMIT = 4_096;

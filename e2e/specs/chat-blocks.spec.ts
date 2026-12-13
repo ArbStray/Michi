@@ -190,7 +190,25 @@ test.describe('chat blocks', () => {
     // The whole row is the radio's: Tab, the arrow keys and a tap anywhere on it pick.
     await pollCard(page).locator('.t-cb-opt', { hasText: 'Saturday' }).click();
     await expect(pollCard(page).getByRole('radio', { name: 'Saturday' })).toBeChecked();
+    // Record the actual height tween in the answering commit; a delayed poll can miss it.
+    const collapse = await pollCard(page).evaluateHandle(el => {
+      const heights: number[] = [];
+      const observer = new MutationObserver(() => {
+        for (const animation of el.getAnimations({ subtree: true })) {
+          if (!(animation.effect instanceof KeyframeEffect)) continue;
+          const frames = animation.effect.getKeyframes();
+          if (!frames.every(frame => typeof frame.height === 'string') || !frames.length) continue;
+          heights.push(...frames.map(frame => parseFloat(String(frame.height))));
+          observer.disconnect();
+          return;
+        }
+      });
+      observer.observe(el, { attributes: true, subtree: true, childList: true });
+      return heights;
+    });
     await pollCard(page).getByRole('button', { name: 'Vote' }).click();
+    await expect.poll(() => collapse.evaluate(heights => heights.length === 2 && heights[0] > heights[1])).toBe(true);
+    await collapse.dispose();
     await expect.poll(() => mock.sent.length).toBe(2);
     expect(mock.sent[1]).toEqual({ path: mock.sent[0].path, displayText: 'For “Which day should we leave?” I pick: Saturday',
       blockAnswer: { messageId: 'a-blocks-1', blockId: 'cb-poll', title: 'Which day should we leave?' } });
@@ -201,9 +219,10 @@ test.describe('chat blocks', () => {
     const answerLine = page.locator('.t-block-answer');
     await expect(answerLine.getByText('Answered “Which day should we leave?”', { exact: true })).toBeVisible();
     await expect(page.locator('.terminal-message-user').getByText('For “Which day should we leave?” I pick: Saturday', { exact: true })).toHaveCount(0);
-    await answerLine.getByRole('button', { name: 'Show' }).click();
+    const answerToggle = answerLine.getByRole('button', { name: 'Answered “Which day should we leave?”' });
+    await answerToggle.click();
     await expect(answerLine.locator('.terminal-message-user').getByText('For “Which day should we leave?” I pick: Saturday', { exact: true })).toBeVisible();
-    await answerLine.getByRole('button', { name: 'Hide' }).click();
+    await answerToggle.click();
     await expect(page.getByText('Noted, thanks.', { exact: true })).toBeVisible();
     // Answered: the pick as text, at full contrast, with no control to send it again.
     await expect(pollCard(page).getByText(/^Submitted ·/)).toBeVisible();

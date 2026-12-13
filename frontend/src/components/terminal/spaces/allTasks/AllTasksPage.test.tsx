@@ -73,7 +73,7 @@ describe('All tasks', () => {
   it("shows every workspace's tasks, and writes a change to the task's own database", async () => {
     render(<AllTasksPage />);
     expect(await screen.findByRole('heading', { level: 1, name: 'All tasks' })).toBeTruthy();
-    expect(await screen.findByText('2 tasks')).toBeTruthy();
+    expect(await screen.findByText('2 rows')).toBeTruthy();
     expect(cardOf('Ship the release').querySelector('.michi-card__workspace')?.textContent).toBe('Alpha');
     expect(cardOf('Plan the launch').querySelector('.michi-card__workspace')?.textContent).toBe('Beta');
 
@@ -103,7 +103,7 @@ describe('All tasks', () => {
       changes: { applied: [{ batchId: 'b-r' }] },
     } as never);
     render(<AllTasksPage />);
-    expect(await screen.findByText('3 tasks')).toBeTruthy();
+    expect(await screen.findByText('3 rows')).toBeTruthy();
     expect(fetchAllTasks).toHaveBeenCalledWith('box', expect.anything());
     expect(cardOf('Check the devbox build').querySelector('.michi-card__workspace')?.textContent).toBe('Far · Devbox');
 
@@ -140,10 +140,11 @@ describe('All tasks', () => {
     expect(editPageDatabase).not.toHaveBeenCalled();
   });
 
-  it('says one task in the singular', async () => {
+  it('counts its tasks once, in the toolbar, and says one in the singular', async () => {
     vi.mocked(fetchAllTasks).mockResolvedValue({ ...allTasks(), rows: allTasks().rows.slice(0, 1) });
     render(<AllTasksPage />);
-    expect(await screen.findByText('1 task')).toBeTruthy();
+    expect(await screen.findByText('1 row')).toBeTruthy();
+    expect(document.querySelector('.spaces-home__title-row')?.textContent).toBe('All tasks');
   });
 
   it('does not let a read that started before a view save bring the old views back', async () => {

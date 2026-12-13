@@ -105,7 +105,7 @@ export function TopicMapBlock({ block, ctx }: BlockProps) {
                   <span className="michi-doc-topic__head">
                     <span className="michi-doc-dot" aria-hidden="true" />
                     <span className="michi-doc-topic__title">{str(topic.title)}</span>
-                    {open > 0 && <span className="michi-doc-topic__open" aria-label={`${open} waiting on you`}>{open}</span>}
+                    {open > 0 && <span className="michi-doc-topic__open" aria-label={`${open} need you`}>{open}</span>}
                   </span>
                   {str(topic.state).trim() && <span className="michi-doc-topic__state">{str(topic.state)}</span>}
                   {str(topic.line).trim() && <span className="michi-doc-topic__line">{str(topic.line)}</span>}

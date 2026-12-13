@@ -49,10 +49,18 @@ export interface SourceReference {
 export interface SourceFocusRequest { nodeId: string; token: number }
 
 /** A jump to a message from outside its pane (search, the ask bar, a page's source link): no back bar, no "Referenced by" mark. */
-export interface MessageJumpRequest { nodeId: string; messageId: string; token: number }
+export interface MessageJumpRequest {
+  nodeId: string;
+  messageId: string;
+  token: number;
+  /** A passage's mark key in that message (BranchQuoteMarks): the jump lands on the passage and flashes it. */
+  quote?: string;
+  /** Asked from another pane: the passage's tint holds before it decays, as it may still be arriving (MO-24). */
+  held?: boolean;
+}
 
-/** What a conversation's pane still has to do: scroll to the message, flash it, and what gets focus (null leaves it). */
-export interface PendingSourceJump { token: number; messageId: string | null; focus: 'composer' | 'message' | null; flash: boolean }
+/** What a conversation's pane still has to do: scroll to the message, flash it (or its passage `quote`), and what gets focus (null leaves it). */
+export interface PendingSourceJump { token: number; messageId: string | null; focus: 'composer' | 'message' | null; flash: boolean; quote?: string; held?: boolean }
 
 /** What the shell does for the store: it alone knows what Spaces shows and how to get there. */
 export interface SourceNavigator {
@@ -121,7 +129,7 @@ export function useSourceJump(nodeId: string): PendingSourceJump | null {
   return useMemo(() => {
     const requests: PendingSourceJump[] = [
       ...(reference ? [{ token: reference.token, messageId: reference.messageId, focus: reference.focus, flash: false }] : []),
-      ...(jump ? [{ token: jump.token, messageId: jump.messageId, focus: null, flash: true }] : []),
+      ...(jump ? [{ token: jump.token, messageId: jump.messageId, focus: null, flash: true, ...(jump.quote ? { quote: jump.quote } : {}), ...(jump.held ? { held: true } : {}) }] : []),
       ...(focus ? [{ token: focus.token, messageId: null, focus: 'composer' as const, flash: false }] : []),
     ];
     const latest = requests.reduce<PendingSourceJump | null>((newest, request) => (!newest || request.token > newest.token ? request : newest), null);
@@ -132,11 +140,14 @@ export function useSourceJump(nodeId: string): PendingSourceJump | null {
 /**
  * Scroll a conversation to one of its messages and flash it, as soon as its
  * pane shows it. `nodeId` is the renderer's id (namespaced for a remote backend).
+ * With `quote`, the mark key of a passage in it, the passage is what lands and
+ * flashes; the message does when the passage is not marked there. `held`
+ * holds the passage's tint first, for a jump asked from another pane.
  */
-export function requestMessageJump(nodeId: string, messageId: string): void {
+export function requestMessageJump(nodeId: string, messageId: string, opts: { quote?: string; held?: boolean } = {}): void {
   const jump = ++token;
   supersede(nodeId, jump);
-  set({ jump: { nodeId, messageId, token: jump } });
+  set({ jump: { nodeId, messageId, token: jump, ...(opts.quote ? { quote: opts.quote } : {}), ...(opts.quote && opts.held ? { held: true } : {}) } });
 }
 
 /**

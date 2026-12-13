@@ -58,7 +58,9 @@ for (const recovery of ['unavailable', 'saved'] as const) {
     await mkdir('/tmp/michi-improvements-2026-10-24', { recursive: true });
     await page.screenshot({ path: `/tmp/michi-improvements-2026-10-24/recovery-${recovery}.png` });
     if (recovery === 'unavailable') {
-      await page.getByRole('button', { name: 'Run again', exact: true }).click();
+      // Run again waits behind the ▾ beside Check original turn.
+      await page.getByRole('button', { name: 'More recovery actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Run again…', exact: true }).click();
       await expect(page.getByText(/may repeat file changes/)).toBeVisible();
       expect(posts).toHaveLength(1);
       await page.getByRole('button', { name: 'Run again anyway' }).click();
@@ -150,7 +152,8 @@ test('a hydrated unclassified error preserves output until an explicitly confirm
   await mkdir('/tmp/michi-improvements-2026-10-24', { recursive: true });
   await page.screenshot({ path: '/tmp/michi-improvements-2026-10-24/recovery-hydrated-unknown.png' });
 
-  await pane.getByRole('button', { name: 'Run again', exact: true }).click();
+  await pane.getByRole('button', { name: 'More recovery actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Run again…', exact: true }).click();
   await expect(page.getByText(/may repeat file changes/)).toBeVisible();
   expect(posts).toHaveLength(0);
   await page.getByRole('button', { name: 'Run again anyway' }).click();

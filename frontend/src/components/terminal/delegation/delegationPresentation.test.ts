@@ -6,6 +6,12 @@ describe('modelIdLabel', () => {
     expect(modelIdLabel('openai.gpt-6.2-astra')).toBe('GPT-6.2 Astra');
     expect(modelIdLabel('claude-sonnet-5-5')).toBe('Claude Sonnet 5 5');
   });
+
+  it('drops every dotted prefix of a regional id and keeps a bare id\'s version', () => {
+    expect(modelIdLabel('global.openai.gpt-6.2-astra')).toBe('GPT-6.2 Astra');
+    expect(modelIdLabel('us.anthropic.claude-sonnet-5-5')).toBe('Claude Sonnet 5 5');
+    expect(modelIdLabel('gpt-6.2-astra')).toBe('GPT-6.2 Astra');
+  });
 });
 
 it('labels the three delegation access tiers', () => {

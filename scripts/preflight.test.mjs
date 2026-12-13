@@ -33,15 +33,21 @@ function writeJson(path, value) {
   writeFileSync(path, JSON.stringify(value));
 }
 
+// Workspace -> the workspace packages its package.json declares, as in the real checkout.
+const WORKSPACES = { frontend: ['review', 'shared'], backend: ['review', 'runtime', 'shared'], shared: [], runtime: ['shared'], review: ['shared'] };
+
 // A checkout whose install matches LOCK; `installed` overrides versions (undefined leaves a package out).
 function checkout(t, installed = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'michi-preflight-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeJson(join(root, 'package-lock.json'), LOCK);
-  for (const workspace of ['frontend', 'backend', 'shared', 'runtime']) writeJson(join(root, workspace, 'package.json'), {});
+  writeJson(join(root, 'package.json'), { workspaces: Object.keys(WORKSPACES), dependencies: { 'michi-shared': 'file:shared' } });
   mkdirSync(join(root, 'node_modules'), { recursive: true });
-  symlinkSync('../runtime', join(root, 'node_modules', 'michi-runtime'));
-  symlinkSync('../shared', join(root, 'node_modules', 'michi-shared'));
+  for (const [workspace, uses] of Object.entries(WORKSPACES)) {
+    const dependencies = Object.fromEntries(uses.map((name) => [`michi-${name}`, `file:../${name}`]));
+    writeJson(join(root, workspace, 'package.json'), { name: `michi-${workspace}`, dependencies });
+    symlinkSync(`../${workspace}`, join(root, 'node_modules', `michi-${workspace}`));
+  }
   const versions = { 'node_modules/pi': '1.5.0', 'node_modules/pi/node_modules/glob': '1.0.3', 'node_modules/ws': '8.0.0',
     'node_modules/zod': '3.25.0', 'node_modules/tool': '1.0.0', ...installed };
   for (const [key, version] of Object.entries(versions)) {
@@ -58,26 +64,59 @@ test('passes when workspace packages resolve inside the checkout and the install
   assert.match(formatReport(report), /ok {4}installed versions match package-lock\.json/);
 });
 
-test('fails when a workspace package resolves into another checkout', (t) => {
+test('fails when a workspace package resolves into another checkout, with the command for a worktree', (t) => {
   const root = checkout(t);
   const other = checkout(t);
   rmSync(join(root, 'node_modules', 'michi-runtime'));
   symlinkSync(join(other, 'runtime'), join(root, 'node_modules', 'michi-runtime'));
+  writeFileSync(join(root, '.git'), `gitdir: ${other}/.git/worktrees/wt\n`);
   const report = preflight({ root, env: {} });
-  assert.deepEqual(report.failures, [
-    `michi-runtime from backend/ resolves to ${join(other, 'runtime')}, outside this checkout`,
-    `michi-runtime from frontend/ resolves to ${join(other, 'runtime')}, outside this checkout`,
-  ]);
-  assert.match(formatReport(report), /worktree-setup\.mjs/);
+  assert.deepEqual(report.failures, [`michi-runtime from backend/ resolves to ${join(other, 'runtime')}, outside this checkout`]);
+  assert.ok(formatReport(report).includes(`Fix: node scripts/worktree-setup.mjs ${root} --main ${other}  (never npm install in a worktree)`));
 });
 
-test('fails when a workspace package does not resolve at all', (t) => {
+test('checks every workspace package from each package.json that declares it, michi-review included', (t) => {
+  const root = checkout(t);
+  const other = checkout(t);
+  rmSync(join(root, 'node_modules', 'michi-review'));
+  symlinkSync(join(other, 'review'), join(root, 'node_modules', 'michi-review'));
+  assert.deepEqual(preflight({ root, env: {} }).failures, [
+    `michi-review from frontend/ resolves to ${join(other, 'review')}, outside this checkout`,
+    `michi-review from backend/ resolves to ${join(other, 'review')}, outside this checkout`,
+  ]);
+});
+
+test('fails when a workspace package does not resolve at all, with the install for a main checkout', (t) => {
   const root = checkout(t);
   rmSync(join(root, 'node_modules', 'michi-shared'));
-  assert.deepEqual(preflight({ root, env: {} }).failures, [
-    'michi-shared does not resolve from backend/ (node_modules missing?)',
+  const report = preflight({ root, env: {} });
+  assert.deepEqual(report.failures, [
+    'michi-shared does not resolve from the checkout root (node_modules missing?)',
     'michi-shared does not resolve from frontend/ (node_modules missing?)',
+    'michi-shared does not resolve from backend/ (node_modules missing?)',
+    'michi-shared does not resolve from runtime/ (node_modules missing?)',
+    'michi-shared does not resolve from review/ (node_modules missing?)',
   ]);
+  assert.ok(formatReport(report).includes(`Fix: npm install  (in ${root})`));
+});
+
+test('fails when a package was installed in a linked worktree', (t) => {
+  const root = checkout(t);
+  writeJson(join(root, MARKER), { main: '/checkouts/main' });
+  // What worktree-setup leaves: links, a scope directory of links, and the caches tools make.
+  for (const name of ['pi', 'ws', 'zod', 'tool']) {
+    rmSync(join(root, 'node_modules', name), { recursive: true });
+    symlinkSync(join(root, 'shared'), join(root, 'node_modules', name));
+  }
+  writeJson(join(root, 'node_modules', '.vite', 'deps.json'), {});
+  assert.deepEqual(preflight({ root, env: {} }).failures, []);
+
+  writeJson(join(root, 'node_modules', 'left-pad', 'package.json'), { version: '1.0.0' });
+  writeJson(join(root, 'node_modules', '@example', 'real', 'package.json'), { version: '1.0.0' });
+  const [failure] = preflight({ root, env: {} }).failures;
+  assert.match(failure, /^Packages were installed in this linked worktree: node_modules\/@example\/real, node_modules\/left-pad are real, not a link into \/checkouts\/main\./);
+  assert.ok(failure.includes(`Fix: rm -r node_modules; node scripts/worktree-setup.mjs ${root} --main /checkouts/main`), failure);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8', env: { ...process.env, NODE_ENV: 'test' } }).status, 1);
 });
 
 test('fails under NODE_ENV=production with the unset hint', (t) => {

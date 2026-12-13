@@ -8,54 +8,27 @@
  *
  * Every Artifact write reaches saveContext / deleteContext
  * (repository/contexts.ts), which call syncSavedPage and retireSavedPage in
- * the same transaction while Settings › Experimental › Unified pages is on.
- * Pages are written with SQL of their own, not createPage: a saved page counts
- * toward no page limit, and an archived or trashed workspace keeps its
- * Artifacts' pages too. reconcileSavedPages repairs whatever a write missed
- * (the switch was off, or a sync failed) and is idempotent.
+ * the same transaction. Pages are written with SQL of their own, not
+ * createPage: a saved page counts toward no page limit, and an archived or
+ * trashed workspace keeps its Artifacts' pages too. reconcileSavedPages
+ * repairs whatever a write missed (a failed sync, or an older backend with
+ * Settings › Experimental › Unified pages off) and is idempotent.
  */
 import { randomUUID } from 'node:crypto';
 import {
-  artifactNameKey, artifactTypeForPath, isCheckinBlockSource, isSystemWorkspaceSettings, PAGE_LIMITS, parsePageBlock, SAVED_COLLECTION, savedPageIdFor,
-  type PageBlock, type ServerPrefKey,
+  artifactNameFromText, artifactNameKey, artifactTypeForPath, isCheckinBlockSource, isSystemWorkspaceSettings, PAGE_LIMITS, parsePageBlock, SAVED_COLLECTION, savedPageIdFor,
+  type PageBlock,
 } from 'michi-shared';
 import type { ContextSnapshot } from '../repository/contexts';
 import { getDb, runInTransaction } from '../db';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 
-/** The server pref behind Settings › Experimental › Unified pages. */
-export const UNIFIED_PAGES_PREF: ServerPrefKey = 'enableUnifiedPages';
-
 /** The id of a saved page's first block, the file or link its Artifact names. */
 import { SAVED_SOURCE_BLOCK_ID } from 'michi-shared';
 
 /** Saved page ids, as savedPageIdFor makes them: the context id follows this prefix. */
 const SAVED_PAGE_ID_PREFIX = savedPageIdFor('');
-
-/**
- * Settings › Experimental turns unified pages on and off without a restart,
- * as Agent Runs (services/customAgentsFeatureGate.ts). Off until the server
- * pref is exactly true; server.ts applies the prefs at boot and on every
- * prefs write.
- */
-export class UnifiedPagesGate {
-  private enabled = false;
-
-  isEnabled(): boolean {
-    return this.enabled;
-  }
-
-  /** Reads the switch from the server prefs; true when it turned on, the moment to reconcile. */
-  apply(prefs: Record<string, unknown> | null): boolean {
-    const on = prefs?.[UNIFIED_PAGES_PREF] === true;
-    const turnedOn = on && !this.enabled;
-    this.enabled = on;
-    return turnedOn;
-  }
-}
-
-export const unifiedPagesFeature = new UnifiedPagesGate();
 
 interface SyncRow {
   id: string;
@@ -222,8 +195,7 @@ function parseSnapshot(raw: string | null | undefined): ContextSnapshot | null {
 /** An @name for an Artifact whose snapshot is gone (deleted before 0108, or its tombstone aged out): its file name, else its page title. */
 function nameFromPage(title: string, path: string | null): string {
   const base = path ? (path.split('/').pop() ?? '').replace(/\.[^.]+$/, '') : '';
-  const cleaned = (base || title).normalize('NFKC').replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-  return (cleaned || 'page').slice(0, 100);
+  return artifactNameFromText(base || title) || 'page';
 }
 
 /** `wanted`, or the first `wanted-2`, `wanted-3`… no Artifact of the workspace holds; names that differ only by case are one name. */
@@ -249,7 +221,6 @@ function freeArtifactName(workspaceId: string, wanted: string): string {
  * `ownerUserId`, is left as it is. Callers own the transaction.
  */
 export function restoreSavedPageArtifacts(pageIds: readonly string[], ownerUserId: string, now = Date.now()): RestoredSavedArtifact[] {
-  if (!unifiedPagesFeature.isEnabled()) return [];
   const db = getDb();
   const restored: RestoredSavedArtifact[] = [];
   for (const pageId of pageIds) {
@@ -271,15 +242,15 @@ export function restoreSavedPageArtifacts(pageIds: readonly string[], ownerUserI
     const previousName = snapshot?.name ?? nameFromPage(page.title, sourcePath);
     const name = freeArtifactName(page.workspace_id, previousName);
     const row: RestoredSavedArtifact['row'] = {
-      id: contextId, workspace_id: page.workspace_id, name, file_path: filePath, size: snapshot?.size ?? null, auto_inject: 0,
+      id: contextId, workspace_id: page.workspace_id, name, file_path: filePath, size: snapshot?.size ?? null,
       source: snapshot?.source ?? 'user', type: snapshot?.type ?? (url ? 'link' : artifactTypeForPath(filePath)), url,
       origin_node_id: snapshot?.origin_node_id ?? null, origin_message_id: snapshot?.origin_message_id ?? null,
       kind: snapshot?.kind ?? 'embedded', pinned_at: snapshot?.pinned_at ?? null,
       created_at: snapshot?.created_at ?? now, updated_at: now, page_id: pageId,
     };
     db.prepare('DELETE FROM context_tombstones WHERE id=?').run(contextId);
-    db.prepare(`INSERT INTO contexts (id, workspace_id, name, file_path, size, auto_inject, source, type, url, origin_node_id, origin_message_id, kind, pinned_at, created_at, updated_at, page_id)
-      VALUES (@id, @workspace_id, @name, @file_path, @size, @auto_inject, @source, @type, @url, @origin_node_id, @origin_message_id, @kind, @pinned_at, @created_at, @updated_at, @page_id)`).run(row);
+    db.prepare(`INSERT INTO contexts (id, workspace_id, name, file_path, size, source, type, url, origin_node_id, origin_message_id, kind, pinned_at, created_at, updated_at, page_id)
+      VALUES (@id, @workspace_id, @name, @file_path, @size, @source, @type, @url, @origin_node_id, @origin_message_id, @kind, @pinned_at, @created_at, @updated_at, @page_id)`).run(row);
     restored.push({ row, previousName, renamed: name !== previousName });
   }
   return restored;
@@ -349,7 +320,7 @@ export function reconcileSavedPages(workspaceId?: string): SavedPagesReconcile {
   return result;
 }
 
-/** reconcileSavedPages for a trigger (boot, the switch turning on): logged, never thrown. */
+/** reconcileSavedPages for a trigger (boot): logged, never thrown. */
 export function reconcileSavedPagesQuietly(trigger: string): void {
   try {
     const result = reconcileSavedPages();
@@ -456,9 +427,8 @@ export function savedPageNotesForBackup(workspaceId: string, contextIds: readonl
 /**
  * Puts a backup's notes on the page of the Artifact `contextId` an import
  * just restored, after what the page holds, as many as it has room for. The
- * page is made now when the Artifact has none yet (unified pages off): notes
- * are the user's, whatever the switch says. Returns how many were added.
- * Callers own the transaction.
+ * page is made now when the Artifact has none yet (its sync failed). Returns
+ * how many were added. Callers own the transaction.
  */
 export function restoreSavedPageNotes(contextId: string, notes: readonly unknown[]): number {
   const synced = syncSavedPage(contextId);

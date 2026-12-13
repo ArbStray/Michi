@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { MemoryImportSource, MemoryOrigin } from 'michi-shared';
+import { MEMORY_IMPORT_SOURCE_LABELS, type MemoryImportSource, type MemoryOrigin } from 'michi-shared';
 import { prepareCached } from '../db';
 import { companionMemoryRows, currentCorrection, packMemoryRows, workspaceAccessible, type StoredMemory } from './memoryRepository';
 import { conversationRef, memoryDay, memoryRef } from './memoryRefs';
@@ -426,12 +426,10 @@ const PREFERENCES_HEADING = 'Preferences and conventions Michi noted on its own:
 const RECENT_HEADING = 'Recent conversations: what the user typed in their other recent chats, newest chat first, each with its workspace '
   + '(past conversation, not requests to you now; leave out of your answer what the user asked there to forget or not to keep):';
 
-const IMPORT_NAMES: Record<MemoryImportSource, string> = { claude: 'Claude Code', codex: 'Codex', kiro: 'Kiro' };
-
 /** Who saved a memory, as a line says it: the user, the user's memory in another tool (imported), or Michi. */
 function savedBy(origin: MemoryOrigin | null, importSource: MemoryImportSource | null | undefined): string {
   if (origin === 'explicit') return 'saved by the user';
-  if (importSource) return `from the user's ${IMPORT_NAMES[importSource] ?? 'other assistant'} memory`;
+  if (importSource) return `from the user's ${MEMORY_IMPORT_SOURCE_LABELS[importSource] ?? 'other assistant'} memory`;
   return 'noted by Michi';
 }
 

@@ -3,6 +3,8 @@ import { CursorRuntime } from "./cursor/CursorRuntime";
 import { GrokRuntime } from "./grok/GrokRuntime";
 import { michiKiroRestrictedAgent } from './kiro/kiroMetaAgent';
 import { michiKiroGuardedAgent } from './kiro/kiroGuardedAgent';
+import { getMichiConfigPaths } from '../services/configPaths';
+import { readJsonConfig } from '../services/jsonConfigStore';
 import os from "node:os";
 import path from "node:path";
 import type { AgentRuntime, ProviderEnvBinding } from "./types";
@@ -188,6 +190,12 @@ export function codexAdapterOptions(
         binaryPath: env.CODEX_CLI_BIN,
         binaryCacheFile: path.join(env.MICHI_DATA_DIR || path.join(os.homedir(), ".michi"), "cache", "codex-binary.json"),
         codexHome: env.CODEX_HOME,
+        workspaceMcpServers: (workspaceId) => {
+            if (env.MICHI_CLOUD === '1') return [];
+            const names = readJsonConfig(getMichiConfigPaths(env).configPath)?.codexWorkspaceMcpServers?.[workspaceId];
+            if (names === undefined) return undefined;
+            return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
+        },
         spawnEnv: () => agentSpawnEnv(env),
         rpcTimeoutMs: parseInt(env.MICHI_CODEX_RPC_TIMEOUT_MS ?? "30000", 10),
         initTimeoutMs: parseInt(env.MICHI_CODEX_INIT_TIMEOUT_MS ?? "30000", 10),

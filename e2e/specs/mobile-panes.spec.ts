@@ -52,7 +52,7 @@ async function assertOnePane(page: Page, id: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe((await page.viewportSize())!.width);
 }
 
-test('phone uses the top-right indented title list and keeps pane drafts and scroll through switching and resize', async ({ page }, info) => {
+test('phone uses the title menu and keeps pane drafts and scroll through switching and resize', async ({ page }, info) => {
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 390, height: 844 });
   await boot(page);
@@ -64,7 +64,7 @@ test('phone uses the top-right indented title list and keeps pane drafts and scr
   const trigger = page.getByRole('button', { name: 'Switch pane' });
   const triggerBox = (await trigger.boundingBox())!;
   expect(triggerBox.width).toBeGreaterThanOrEqual(44);
-  expect(triggerBox.x + triggerBox.width).toBeGreaterThan(365);
+  expect(triggerBox.height).toBe(34);
   await trigger.click();
   const list = page.getByRole('navigation', { name: 'Branches and panes' });
   await expect(list.locator('.mobile-pane-row')).toHaveText(['Root note', 'Alternative plan', 'Implementation details']);
@@ -109,11 +109,12 @@ test('phone list supports Escape, outside dismissal, and active-tree isolation',
   const trigger = page.getByRole('button', { name: 'Switch pane' });
   await trigger.click(); await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused(); await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await trigger.click(); await page.locator('.mobile-pane-title').click();
+  await trigger.click(); await page.mouse.click(4, 500);
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await openThreadFromSidebar(page, 'Separate tree');
   await assertOnePane(page, 'other');
-  await expect(trigger).toHaveCount(0);
+  await trigger.click();
+  await expect(page.locator('.mobile-pane-row')).toHaveText(['Separate tree']);
 });
 
 for (const width of [320, 390, 430]) test(`${width}px touch screens keep the full runtime toolbar inside the current pane`, async ({ browser, baseURL }) => {
@@ -144,4 +145,59 @@ test('phone transcript uses narrower sides and wider user cards than desktop', a
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect.poll(side).toBeGreaterThan(phone.side);
   await expect.poll(cardShare).toBeLessThan(phone.card);
+});
+
+for (const width of [390, 440]) test(`conversation title menu at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await boot(page);
+  const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
+  const menu = page.getByRole('dialog', { name: 'Branches and panes' });
+  await trigger.click();
+  await menu.getByRole('button', { name: 'Close Alternative plan' }).click();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toHaveText('Root note');
+  for (const title of ['Alternative plan', 'Implementation details']) {
+    await trigger.click();
+    await menu.getByRole('button', { name: title, exact: true }).click();
+  }
+  await trigger.click();
+  await expect(trigger).toHaveText('Implementation details3');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  // Map left the menu; ⌘M and Search still open it, and the title names it.
+  await page.keyboard.press('ControlOrMeta+m');
+  await expect(trigger).toHaveAccessibleName('Switch pane or view, Map · Root note');
+  await expect(page.locator('.t-sidebar-toggle')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Go back' }).click();
+  await expect(trigger).toHaveAccessibleName('Switch pane or view, Implementation details');
+});
+
+test('the title menu opens Review and a blank branch at once, with no Map or New pane', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
+  const menu = page.getByRole('dialog', { name: 'Branches and panes' });
+  await trigger.click();
+  const tiles = menu.locator('.mobile-pane-tiles button');
+  // Digest is off by default; Browser needs the desktop app.
+  await expect(tiles).toHaveText(['Review', 'Terminal', 'Artifacts']);
+  for (const tile of await tiles.all()) expect((await tile.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expect(menu.getByRole('button', { name: 'Map', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('button', { name: 'New pane', exact: true })).toHaveCount(0);
+  await menu.getByRole('button', { name: 'Review', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.terminal-dashboard [data-pane-kind="review"]')).toBeVisible();
+  await expect(page.locator('[data-pane-kind="launcher"]')).toHaveCount(0);
+
+  await trigger.click();
+  await menu.getByRole('button', { name: 'Blank branch', exact: true }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(4);
+  await expect(page.locator('[data-pane-kind="launcher"]')).toHaveCount(0);
+  await trigger.click();
+  // The branch is the root's, one level in, and it is the pane on screen.
+  await expect(menu.locator('.mobile-pane-row')).toHaveCount(5);
+  await expect(menu.locator('.mobile-pane-row[aria-current="page"]')).toHaveCSS('padding-left', '34px');
+  expect(errors).toEqual([]);
 });

@@ -4,7 +4,9 @@
  * - CompanionEventBus: in-process fan-out. emitChanged(reason) bumps the
  *   snapshot revision and tells every `GET /companion/events` stream (the
  *   windows) and Electron main's desktop feed (routes/attention.ts), whose
- *   tray fetches its menu again (DESIGN-v2 §5.1).
+ *   tray fetches its menu again (DESIGN-v2 §5.1). emitCheck(check) sends
+ *   where a Check now stands to the same streams, without a revision: no
+ *   window reads the snapshot again for it (companionCheck.ts).
  * - companionTrayDto: what the tray menu shows (`GET /companion/tray`).
  *
  * Notices are not sent from here any more: what Michi has to tell the user
@@ -14,10 +16,12 @@
  */
 
 import {
+  COMPANION_CHECK_SSE_EVENT,
   companionBadgeCount,
   companionStatusLine,
   isOpenCompanionItem,
   type CompanionChangedEvent,
+  type CompanionCheckDto,
   type CompanionSnapshotDto,
   type CompanionTrayDto,
   type CompanionTrayItem,
@@ -34,9 +38,15 @@ export function encodeCompanionChangedEvent(event: CompanionChangedEvent): strin
   return `event: ${COMPANION_CHANGED_SSE_EVENT}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
+export function encodeCompanionCheckEvent(check: CompanionCheckDto): string {
+  return `event: ${COMPANION_CHECK_SSE_EVENT}\ndata: ${JSON.stringify(check)}\n\n`;
+}
+
 export interface CompanionEventSubscriber {
   /** Snapshot changes (renderer feeds, and the desktop feed's tray). */
   changed(event: CompanionChangedEvent): void;
+  /** Where a Check now stands (the renderer feeds; the tray has no use for it). */
+  check?(check: CompanionCheckDto): void;
 }
 
 /** Where the bus keeps the revision; the repository's `meta` counter by default. */
@@ -72,6 +82,17 @@ export class CompanionEventBus {
       }
     }
     return event;
+  }
+
+  /** Tells every subscriber where a Check now stands; bumps no revision. */
+  emitCheck(check: CompanionCheckDto): void {
+    for (const subscriber of [...this.subscribers]) {
+      try {
+        subscriber.check?.(check);
+      } catch {
+        // One broken stream must not stop the others.
+      }
+    }
   }
 }
 

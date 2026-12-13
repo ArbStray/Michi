@@ -120,7 +120,7 @@ test('a topic naming a delegation policy taskClass runs its child on that rule\'
   const ruleRuntime = fakeRuntime('claude');
   registerRuntime(parentRuntime);
   registerRuntime(ruleRuntime);
-  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec' } }) ?? '', /this chat has no delegation policy/);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec' } })?.message ?? '', /this chat has no delegation policy/);
   const written = writeDelegationPolicy(LOCAL_AGENT_OWNER_ID, { scope: 'chat', nodeId: 'parent' }, {
     nativeSubagents: 'prompt',
     profiles: { fast: { runtimeId: 'claude', modelId: 'rule-model', serviceTier: 'ultrafast' } },
@@ -128,8 +128,8 @@ test('a topic naming a delegation policy taskClass runs its child on that rule\'
   }, null);
   assert.equal(written.ok, true);
   assert.equal(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec' } }), null);
-  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'review' } }) ?? '', /no taskClass "review".*Use one of: exec/);
-  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec', profile: 'fast' } }) ?? '', /both taskClass and profile/);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'review' } })?.message ?? '', /no taskClass "review".*Fix: Use one of: exec/);
+  assert.match(branchRoleRefusal({ parentChatId: 'parent', role: { taskClass: 'exec', profile: 'fast' } })?.message ?? '', /both taskClass and profile/);
 
   const child = await createSpawnChild(parentRuntime, spawnArgs({ role: { taskClass: 'exec' } }), turnDeps());
   // Another runtime cannot fork the parent's native session: a new one, named for its parent.

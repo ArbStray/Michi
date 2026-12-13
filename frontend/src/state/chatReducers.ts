@@ -1,6 +1,6 @@
 import { isUnreadCandidate } from './sidebarSelectors';
 import { uniqueContextName } from '../lib/sanitizeContextName';
-import type { ChatAction, ChatMessage, ChatNodeState, ArtifactEntry, PermissionRequest, Project, ProjectAction, Tree, UserInputRequest } from './chatTypes';
+import type { ChatAction, ChatMessage, ChatNodeState, ArtifactChange, ArtifactEntry, PermissionRequest, Project, ProjectAction, Tree, UserInputRequest } from './chatTypes';
 import { parseCompanionTurnMetadata, turnEndMarkOf } from 'michi-shared';
 import { applyTreeMessages, mapMessageRow, settleDeferredNodeFields } from './chatHydration';
 import { deriveTitleFromUserText } from './assistantParsing';
@@ -106,6 +106,38 @@ export function newArtifactId(now = Date.now()): string {
   return `ctx-${now}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function mergeArtifactChange(entry: ArtifactEntry, change: ArtifactChange, now: number): ArtifactEntry {
+  return {
+    ...entry,
+    name: change.name,
+    filePath: change.filePath,
+    url: change.url ?? entry.url,
+    type: change.type ?? entry.type,
+    size: change.size ?? entry.size,
+    origin: change.origin ?? entry.origin,
+    kind: change.kind ?? entry.kind,
+    ...(change.pageId ? { pageId: change.pageId } : {}),
+    updatedAt: now,
+  };
+}
+
+function newArtifactEntry(change: ArtifactChange, id: string, name: string, source: ArtifactEntry['source'], now: number): ArtifactEntry {
+  return {
+    id,
+    name,
+    filePath: change.filePath,
+    url: change.url,
+    type: change.type ?? (change.url ? 'link' : 'doc'),
+    size: change.size,
+    origin: change.origin,
+    source: change.source ?? source,
+    kind: change.kind,
+    ...(change.pageId ? { pageId: change.pageId } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 export function reduceProject(p: Project, a: ProjectAction): Project {
   switch (a.type) {
     case 'create-tree': {
@@ -180,18 +212,7 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
         if (idx >= 0) {
           const updated = artifacts.map((c, i) =>
             i === idx
-              ? {
-                  ...c,
-                  name: a.context.name,
-                  filePath: a.context.filePath,
-                  url: a.context.url ?? c.url,
-                  type: a.context.type ?? c.type,
-                  size: a.context.size ?? c.size,
-                  origin: a.context.origin ?? c.origin,
-                  kind: a.context.kind ?? c.kind,
-                  ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
-                  updatedAt: now,
-                }
+              ? mergeArtifactChange(c, a.context, now)
               : c,
           );
           return { ...p, artifacts: updated };
@@ -200,27 +221,8 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
       }
       // A new artifact of this window takes a free name; one the backend
       // reported keeps its own (renaming it here would rename it there).
-      let name = a.context.name;
-      const names = new Set(artifacts.map((c) => c.name.toLowerCase()));
-      if (!a.context.id && names.has(name.toLowerCase())) {
-        let suffix = 2;
-        while (names.has(`${a.context.name}-${suffix}`.toLowerCase())) suffix++;
-        name = `${a.context.name}-${suffix}`;
-      }
-      const entry: ArtifactEntry = {
-        id: a.context.id ?? a.newId ?? newArtifactId(now),
-        name,
-        filePath: a.context.filePath,
-        url: a.context.url,
-        type: a.context.type ?? (a.context.url ? 'link' : 'doc'),
-        size: a.context.size,
-        origin: a.context.origin,
-        source: a.context.source ?? 'user',
-        kind: a.context.kind,
-        ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
-        createdAt: now,
-        updatedAt: now,
-      };
+      const name = a.context.id ? a.context.name : uniqueContextName(a.context.name, artifacts.map((c) => c.name));
+      const entry = newArtifactEntry(a.context, a.context.id ?? a.newId ?? newArtifactId(now), name, 'user', now);
       return { ...p, artifacts: [...artifacts, entry] };
     }
     case 'update-context-by-name': {
@@ -230,43 +232,19 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
       // older backend's, which has none.
       const idx = a.context.id
         ? artifacts.findIndex((c) => c.id === a.context.id)
-        : artifacts.findIndex((c) => c.name.toLowerCase() === a.context.name.toLowerCase());
+        : artifacts.findIndex((c) => artifactNameKey(c.name) === artifactNameKey(a.context.name));
       if (idx < 0 && a.context.id && nameHeldByAnother(artifacts, a.context.name)) return p;
       if (idx >= 0) {
         return {
           ...p,
           artifacts: artifacts.map((c, i) =>
             i === idx
-              ? {
-                  ...c,
-                  name: a.context.name,
-                  filePath: a.context.filePath,
-                  url: a.context.url ?? c.url,
-                  type: a.context.type ?? c.type,
-                  size: a.context.size ?? c.size,
-                  origin: a.context.origin ?? c.origin,
-                  kind: a.context.kind ?? c.kind,
-                  ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
-                  updatedAt: now,
-                }
+              ? mergeArtifactChange(c, a.context, now)
               : c,
           ),
         };
       }
-      const entry: ArtifactEntry = {
-        id: a.context.id ?? newArtifactId(now),
-        name: a.context.name,
-        filePath: a.context.filePath,
-        url: a.context.url,
-        type: a.context.type ?? (a.context.url ? 'link' : 'doc'),
-        size: a.context.size,
-        origin: a.context.origin,
-        source: a.context.source ?? 'agent',
-        kind: a.context.kind,
-        ...(a.context.pageId ? { pageId: a.context.pageId } : {}),
-        createdAt: now,
-        updatedAt: now,
-      };
+      const entry = newArtifactEntry(a.context, a.context.id ?? newArtifactId(now), a.context.name, 'agent', now);
       return { ...p, artifacts: [...artifacts, entry] };
     }
     case 'delete-context': {
@@ -285,20 +263,6 @@ export function reduceProject(p: Project, a: ProjectAction): Project {
         return { ...rest, updatedAt: Date.now() } as ArtifactEntry;
       });
       return { ...p, artifacts };
-    }
-    case 'rename-context': {
-      if (!/^[\p{L}\p{N}_-]+$/u.test(a.newName)) return p;
-      const artifacts = p.artifacts ?? [];
-      const collision = artifacts.some(
-        (c) => c.id !== a.contextId && artifactNameKey(c.name) === artifactNameKey(a.newName),
-      );
-      if (collision) return p;
-      return {
-        ...p,
-        artifacts: artifacts.map((c) =>
-          c.id === a.contextId ? { ...c, name: a.newName, updatedAt: Date.now() } : c,
-        ),
-      };
     }
   }
 }
@@ -433,11 +397,6 @@ export function reduceNodes(
           currentModeId: action.currentModeId ?? n.currentModeId,
         },
       };
-    }
-    case 'unbind-chat': {
-      const n = nodes[action.nodeId];
-      if (!n) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, chatId: null } };
     }
     case 'user-send': {
       const n = nodes[action.nodeId];
@@ -656,25 +615,6 @@ export function reduceNodes(
         },
       };
     }
-    case 'block-reset': {
-      const n = nodes[action.nodeId];
-      if (!n) return nodes;
-      const msgs = n.messages.map((m) =>
-        m.id === action.assistantId
-          ? { ...m, text: '', blocks: [], toolCalls: [], steeringReports: undefined, streaming: true }
-          : m,
-      );
-      return {
-        ...nodes,
-        [action.nodeId]: {
-          ...n,
-          visibleResponseComplete: false,
-          messages: msgs,
-          lastAppliedTurnId: undefined,
-          lastAppliedSeq: undefined,
-        },
-      };
-    }
     case 'chunk': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
@@ -857,6 +797,7 @@ export function reduceNodes(
         [action.nodeId]: {
           ...n,
           ...completion,
+          ...(!hasTitle && lockedTitle ? { automaticTitle: lockedTitle } : {}),
           // Persist a derived fallback title so it survives reload (the
           // sentinel/structured title is extracted backend-side; a derived one
           // is not, so the frontend must flag it for persistence).
@@ -1145,31 +1086,6 @@ export function reduceNodes(
       return { ...nodes, [action.nodeId]: { ...n, messages: msgs,
         pendingUserInput: matches && !preserveAnswers ? { ...pending, resolved: true, answers } : pending } };
     }
-    case 'set-minimized': {
-      const n = nodes[action.nodeId];
-      if (!n) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, minimized: action.minimized } };
-    }
-    case 'set-position': {
-      const n = nodes[action.nodeId];
-      if (!n) return nodes;
-      const cur = n.position;
-      if (cur && cur.x === action.position.x && cur.y === action.position.y) {
-        return nodes;
-      }
-      return { ...nodes, [action.nodeId]: { ...n, position: action.position } };
-    }
-    case 'clear-positions': {
-      const copy = { ...nodes };
-      for (const id of action.nodeIds) {
-        const n = copy[id];
-        if (n && n.position) {
-          const { position, ...rest } = n;
-          copy[id] = rest;
-        }
-      }
-      return copy;
-    }
     case 'consume-links': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
@@ -1177,13 +1093,6 @@ export function reduceNodes(
       const merged = Array.from(new Set([...prev, ...action.peerIds]));
       if (merged.length === prev.length) return nodes;
       return { ...nodes, [action.nodeId]: { ...n, consumedLinks: merged } };
-    }
-    case 'forget-consumed-link': {
-      const n = nodes[action.nodeId];
-      if (!n || !n.consumedLinks) return nodes;
-      const next = n.consumedLinks.filter((id) => id !== action.peerId);
-      if (next.length === n.consumedLinks.length) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, consumedLinks: next } };
     }
     case 'create-digest': {
       return {
@@ -1368,6 +1277,7 @@ export function reduceNodes(
         [action.nodeId]: {
           ...n,
           title: next,
+          automaticTitle: next,
           ...(n.kind === 'digest' ? { titleNeedsPersistence: true } : {}),
         },
       };
@@ -1399,7 +1309,7 @@ export function reduceNodes(
       if (!n) return nodes;
       const next = action.title.trim();
       if (!next || n.title === next) return nodes;
-      return { ...nodes, [action.nodeId]: { ...n, title: next, titleNeedsPersistence: true } };
+      return { ...nodes, [action.nodeId]: { ...n, title: next, automaticTitle: undefined, titleNeedsPersistence: true } };
     }
     case 'pin-node': {
       const n = nodes[action.nodeId];
@@ -1564,16 +1474,6 @@ export function reduceNodes(
       // The pause ends with the queue it paused.
       if (next.length === 0) { delete updated.pendingQueued; delete updated.queueErrored; delete updated.queueStopped; }
       else updated.pendingQueued = next;
-      return { ...nodes, [action.nodeId]: updated };
-    }
-    case 'flush-queue': {
-      const n = nodes[action.nodeId];
-      if (!n) return nodes;
-      if (!n.pendingQueued && !n.queueErrored) return nodes;
-      const updated = { ...n };
-      delete updated.pendingQueued;
-      delete updated.queueErrored;
-      delete updated.queueStopped;
       return { ...nodes, [action.nodeId]: updated };
     }
     case 'resume-queue': {

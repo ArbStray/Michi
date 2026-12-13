@@ -4,7 +4,7 @@ import type { CrewEvent } from './gatewayTypes';
 /** Slot-scoped events a turn consumes. The gateway already limits an App's
  *  socket to its own slots' subagents (`ws_event_scope._subagent_visible`). */
 const FORWARDED_EVENTS = new Set([
-    'tool_call', 'tool_result', 'slot_title', 'context_usage', 'todo_update',
+    'chat_thinking', 'tool_call', 'tool_result', 'slot_title', 'context_usage', 'todo_update',
     'subagent_spawn', 'subagent_snapshot', 'subagent_tool', 'subagent_chunk', 'subagent_done',
 ]);
 

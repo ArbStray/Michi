@@ -1,18 +1,17 @@
 import { fileKindForPath, type PageDirectoryEntry, type PageKind } from 'michi-shared';
 import type { ArtifactEntry, ChatNodeState } from '../state/chatStore';
 import { PAGE_KIND_LABEL, pageMatchesQuery } from '../state/pages/pageDirectory';
+import { relativeTime } from '../lib/relativeTime';
 
 export interface AtMentionItem {
   /** Unique key for dedup / rendering. */
   id: string;
   /** Display label shown in the popup. */
   label: string;
-  /** Short description (e.g. "context · auto" or "node · 3 msgs"). */
+  /** Short description (e.g. "context · auto" or "3 messages"). */
   description?: string;
-  /** What kind of mention this is. */
-  kind: 'context' | 'node' | 'page';
-  /** Artifact type for `context` items (drives the popup glyph). */
-  artifactType?: 'doc' | 'file' | 'image' | 'link';
+  /** What kind of mention this is: a chat, or a page (an Artifact is mentioned as its page). */
+  kind: 'node' | 'page';
   /** What a `page` item is (drives the popup glyph). */
   pageKind?: PageKind;
   /** The token inserted into the input (without the leading @). */
@@ -63,10 +62,12 @@ function pageItem(id: string, label: string, kind: PageKind, alias: string | und
 }
 
 /**
- * The pages an @ menu lists on a backend with unified pages: the directory's,
- * found by title, old @name or file name, and an Artifact's page the
- * directory does not list yet (by its @name). Artifacts without a page stay
- * context mentions.
+ * The pages an @ menu lists: the directory's (a backend with unified pages,
+ * once read), found by title, old @name or file name, and every Artifact's
+ * page the directory does not list, by its @name. An Artifact that has a page
+ * is always mentioned as that page, before the directory arrives too; one
+ * without a page (a system workspace's, a link that is not https) is not
+ * offered.
  */
 function pageMentionItems(q: string, pages: readonly PageDirectoryEntry[], artifacts: readonly ArtifactEntry[]): AtMentionItem[] {
   const items: AtMentionItem[] = [];
@@ -96,8 +97,8 @@ function pageMentionItems(q: string, pages: readonly PageDirectoryEntry[], artif
  * longest segment (capped at ~50) and would otherwise bury the handful of
  * deliberately saved documents.
  *
- * `pages` (a backend with unified pages, its directory once read): pages take
- * the artifacts' place, inserted as `@page:` mentions (pageMentionItems).
+ * Artifacts with a page, and `pages` (a backend with unified pages, its
+ * directory once read), are inserted as `@page:` mentions (pageMentionItems).
  */
 export function buildAtMentionItems(
   query: string,
@@ -120,28 +121,13 @@ export function buildAtMentionItems(
     items.push({
       id: `node-${node.nodeId}`,
       label: title,
-      description: `node · ${msgCount} msg${msgCount !== 1 ? 's' : ''}`,
+      description: `${msgCount} message${msgCount !== 1 ? 's' : ''}`,
       kind: 'node',
       token,
     });
   }
 
-  if (pages) items.push(...pageMentionItems(q, pages, artifacts));
-  for (const ctx of artifacts) {
-    if (pages && ctx.pageId) continue;
-    const label = ctx.name;
-    if (q && !label.toLowerCase().includes(q)) continue;
-    // Legacy rows have no `type`; infer it the way ArtifactEntry documents (url → link, else doc).
-    const artifactType = ctx.type ?? (ctx.url ? 'link' : 'doc');
-    items.push({
-      id: `ctx-${ctx.id}`,
-      label,
-      description: `${artifactType}${ctx.pinnedAt ? ' · pinned' : ''}`,
-      kind: 'context',
-      artifactType,
-      token: ctx.name,
-    });
-  }
+  items.push(...pageMentionItems(q, pages ?? [], artifacts));
 
   // Cross-thread nodes — shown after artifacts, grouped by thread title
   if (crossTreeNodes) {
@@ -152,10 +138,14 @@ export function buildAtMentionItems(
         const title = node.title || node.messages.find(m => m.role === 'user')?.text.slice(0, 50) || node.nodeId;
         if (q && !title.toLowerCase().includes(q) && !treeTitle.toLowerCase().includes(q)) continue;
         const msgCount = mentionMessageCount(node);
+        const updatedAt = node.lastAssistantAt ?? node.messages[node.messages.length - 1]?.createdAt;
+        const messageCount = `${msgCount} message${msgCount !== 1 ? 's' : ''}`;
         items.push({
           id: `node-${node.nodeId}`,
           label: title,
-          description: `${treeTitle} · ${msgCount} msg${msgCount !== 1 ? 's' : ''}`,
+          description: title === treeTitle
+            ? `${messageCount}${updatedAt ? ` · ${relativeTime(updatedAt)}` : ''}`
+            : `${treeTitle} · ${messageCount}`,
           kind: 'node',
           token: `node:${node.nodeId}`,
         });

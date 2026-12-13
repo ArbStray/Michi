@@ -303,12 +303,16 @@ export function pruneWakes(settledBefore: number): number {
   return removed;
 }
 
-/** A pending, not-begun wake of a Watch that has `runId` as a member holds the Run (retention guard). */
-export function runHeldByPendingWake(runId: string): boolean {
-  return !!getDb().prepare(`SELECT 1 FROM agent_run_watch_members m
+/** The Run id expression is a SQL column name or a bound parameter. */
+export function pendingRunWakeSql(runId: 'agent_runs.id' | '?'): string {
+  return `EXISTS (SELECT 1 FROM agent_run_watch_members m
     JOIN agent_run_watches w ON w.id = m.watch_id
     JOIN wakes ON wakes.id = w.requested_turn_id AND wakes.source_kind = 'run_end'
-    WHERE m.run_id = ? AND ${PENDING} LIMIT 1`).get(runId);
+    WHERE m.run_id = ${runId} AND ${PENDING})`;
+}
+
+export function runHeldByPendingWake(runId: string): boolean {
+  return !!getDb().prepare(`SELECT 1 WHERE ${pendingRunWakeSql('?')}`).get(runId);
 }
 
 /**

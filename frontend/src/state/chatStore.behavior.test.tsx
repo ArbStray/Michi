@@ -13,6 +13,7 @@
  * historical workaround preserved during the vitest migration; it can be
  * simplified in a follow-up commit since vitest has no equivalent quirk.
  */
+import * as connectionState from '../config/backendConnectionState';
 import React from 'react';
 import { vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
@@ -30,10 +31,8 @@ vi.mock('../services/api', () => ({
   deleteWorkspace: () => Promise.resolve({ ok: true }),
   setChatMode: () => Promise.resolve('fake-chat'),
   respondToPermission: () => Promise.resolve({ ok: true }),
-  cancelPermission: () => Promise.resolve({ ok: true }),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   reattachTurnReplay: vi.fn(() => () => {}),
   cancelChat: () => Promise.resolve(),
@@ -41,7 +40,6 @@ vi.mock('../services/api', () => ({
   getSavedTurn: vi.fn(async () => null),
   postArtifactWatchPaths: async () => ({ ok: true }),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
-  fetchWorkspace: vi.fn(),
   fetchWorkspaceStructure: vi.fn(),
   fetchTreeMessagePage: vi.fn(),
   fetchTreeMessageSnapshot: vi.fn(),
@@ -85,8 +83,10 @@ import { ChatProvider, useChatActions, useChatStore, useChatNode, useChatNodeRea
 import { useSendPreview } from './sendPreview';
 import { PrefsProvider } from './prefs';
 import type { ChatNodeState } from './chatTypes';
+import { onRerun, type RerunReplacement } from './branchAnchors';
 import { dispatchChatStreamEvent } from '../services/chatStreamEvents';
-import { ensureSession as ensureSessionRequest, executeChatCommand } from '../services/api/sessions';
+import { NodeChangeTracker } from './nodeChanges';
+import { bindPendingPrimaryAgent, ensureSession as ensureSessionRequest, executeChatCommand } from '../services/api/sessions';
 import { turnErrorAction } from './turnErrorRecovery';
 import { receiveServerAttentionFrame, resetServerAttentionStore } from '../services/serverAttentionStore';
 import { onOpenCompanionTargetRequest, onOpenScheduledRunRequest } from './attentionOpenRequests';
@@ -108,6 +108,16 @@ function useStoreAndNodes() {
   const store = useChatStore();
   const nodes = useChatNodesSnapshot();
   return { store, nodes };
+}
+
+/**
+ * useStoreAndNodes with `watch` shown, as a pane shows it: its streamed
+ * writes render in the next animation frame (the others wait for
+ * UNWATCHED_STREAM_RENDER_MS, chatStore.streamedWrites.test.tsx).
+ */
+function useStoreAndWatchedNode({ watch }: { watch: string }) {
+  useChatNode(watch);
+  return useStoreAndNodes();
 }
 
 const mockEnsureSession = api.ensureSession as ReturnType<typeof vi.fn>;
@@ -172,13 +182,12 @@ describe('auto-branch behavior (real provider)', () => {
     vi.mocked(api.reattachTurnReplay).mockReset().mockImplementation(() => () => {});
     vi.mocked(api.subscribeBackground).mockReset().mockImplementation(() => () => {});
     vi.mocked(api.fetchAllWorkspacesMeta).mockReset().mockResolvedValue([]);
-    vi.mocked(api.fetchWorkspace).mockReset();
     vi.mocked(api.fetchWorkspaceStructure).mockReset().mockResolvedValue(null);
     vi.mocked(api.fetchTreeMessagePage).mockReset().mockResolvedValue({ messages: [] });
     vi.mocked(api.fetchTreeMessageSnapshot).mockReset().mockRejectedValue(new Error('No tree snapshot in this test'));
     vi.mocked(api.fetchNodeWorkspace).mockReset().mockResolvedValue(null);
     vi.mocked(api.fetchTreeMessages).mockReset().mockResolvedValue([]);
-    vi.mocked(api.bindPendingPrimaryAgent).mockReset();
+    vi.mocked(api.bindPendingPrimaryAgent).mockReset().mockImplementation(bindPendingPrimaryAgent);
     vi.mocked(executeChatCommand).mockReset().mockResolvedValue({ success: true, message: 'Claude is connected.' });
     mockEnsureSession.mockImplementation(() => Promise.resolve({ chatId: 'fake-chat', currentModeId: null, resumeStrategy: 'fresh' }));
     // Real streamMessage returns a cancel fn AND starts an async stream. For
@@ -915,6 +924,11 @@ describe('auto-branch behavior (real provider)', () => {
   });
 
   function hydratedCancellationNode(status: 'idle' | 'streaming', bound = true) {
+    serveCancellationNode(status, bound);
+    return renderHook(() => ({ store: useChatStore(), node: useChatNode('cancel-node'), nodes: useChatNodesSnapshot() }), { wrapper });
+  }
+
+  function serveCancellationNode(status: 'idle' | 'streaming', bound = true) {
     vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
       workspace: { id: 'cancel-ws', name: 'Cancellation', created_at: 1, active_tree_id: 'cancel-tree' },
       trees: [{ id: 'cancel-tree', root_node_id: 'cancel-node', created_at: 1, last_active_at: 1 }],
@@ -927,7 +941,6 @@ describe('auto-branch behavior (real provider)', () => {
         { id: 'old-a', node_id: 'cancel-node', role: 'assistant', content: 'partial', seq: 1 },
       ],
     }]);
-    return renderHook(() => ({ store: useChatStore(), node: useChatNode('cancel-node'), nodes: useChatNodesSnapshot() }), { wrapper });
   }
 
   it.each([true, false])('renders another device’s user turn once (already bound: %s)', async (bound) => {
@@ -945,6 +958,61 @@ describe('auto-branch behavior (real provider)', () => {
     act(() => { dispatchChatStreamEvent({ event: 'done', data: { ...envelope, seq: 2, stopReason: 'end_turn', persisted: true } }, handlers); });
     expect(result.current.node?.status).toBe('idle');
     expect(mockStreamMessage).not.toHaveBeenCalled();
+  });
+
+  // A reply streaming in a thread nobody has open: each frame is checked
+  // against the node's cursor and handed to its binding, as stream.ts's
+  // subscribeBackground does. A read of the whole map there copies every node
+  // of every workspace (heldNodeWrites.ts), once per frame.
+  it('takes another device’s streamed frames without copying the nodes map per frame', async () => {
+    serveCancellationNode('idle');
+    const { result } = renderHook(() => useChatNodeReader(), { wrapper });
+    await waitFor(() => expect(result.current('cancel-node')?.messages.length).toBe(2));
+    const [handlersForChat, options] = vi.mocked(api.subscribeBackground).mock.calls.at(-1)!;
+    const deliver = (event: Parameters<typeof dispatchChatStreamEvent>[0]) => {
+      expect(options?.resyncFor?.(event.data)).toBe(false);
+      dispatchChatStreamEvent(event, handlersForChat('cancel-node', 'cancel-node'));
+    };
+    const envelope = { chatId: 'cancel-node', nodeId: 'cancel-node', turnId: 'phone-turn', assistantId: 'phone-a' };
+    act(() => { deliver({ event: 'turn_start', data: { ...envelope, seq: 0, userText: 'sent on phone' } }); });
+    const note = vi.spyOn(NodeChangeTracker.prototype, 'note');
+
+    act(() => { for (let seq = 1; seq <= 5; seq += 1) deliver({ event: 'chunk', data: { ...envelope, seq, text: `${seq}` } }); });
+    expect(note).not.toHaveBeenCalled();
+    expect(result.current('cancel-node')?.lastAppliedBackgroundSeq).toBe(5);
+
+    await waitFor(() => expect(note).toHaveBeenCalled());
+    expect(note.mock.calls.map(([, , ids]) => ids)).toEqual([['cancel-node'], ['cancel-node']]);
+    note.mockRestore();
+  });
+
+  // Invariant: a rerun never cancels or trims a turn that runs on the
+  // conversation, wherever it started (here, another device's).
+  it.each([
+    ['Edit-and-resend', (store: ReturnType<typeof useChatStore>) => store.editAndResend('cancel-node', 0, 'edited prompt')],
+    ['Retry', (store: ReturnType<typeof useChatStore>) => store.retryLastTurn('cancel-node', 0)],
+    ['Run again', (store: ReturnType<typeof useChatStore>) => store.rerunLastTurn('cancel-node', 0)],
+    ['Continue', (store: ReturnType<typeof useChatStore>) => store.resumeLastTurn('cancel-node')],
+  ])('%s while another device’s turn runs leaves that turn alone', async (_entry, rerun) => {
+    const { result } = hydratedCancellationNode('idle');
+    await waitFor(() => expect(result.current.node?.messages.length).toBe(2));
+    const handlers = backgroundForCancellationNode();
+    const envelope = { chatId: 'cancel-node', nodeId: 'cancel-node', turnId: 'phone-turn', assistantId: 'phone-a' };
+    act(() => {
+      dispatchChatStreamEvent({ event: 'turn_start', data: { ...envelope, seq: 0, userText: 'sent on phone' } }, handlers);
+      dispatchChatStreamEvent({ event: 'chunk', data: { ...envelope, seq: 1, text: 'phone answer' } }, handlers);
+    });
+    expect(result.current.node?.status).toBe('streaming');
+    const before = result.current.node!.messages.map(message => message.id);
+    let returned: unknown;
+    act(() => { returned = rerun(result.current.store); });
+    await act(async () => {});
+    if (_entry === 'Edit-and-resend') expect(returned).toBe(false);
+    expect(result.current.node?.status).toBe('streaming');
+    expect(result.current.node?.messages.map(message => message.id)).toEqual(before);
+    expect(result.current.node?.messages.map(message => message.id)).toContain('phone-a');
+    expect(mockStreamMessage).not.toHaveBeenCalled();
+    expect(api.cancelChatAndObserve).not.toHaveBeenCalled();
   });
 
   function backgroundForCancellationNode() {
@@ -1020,7 +1088,6 @@ describe('auto-branch behavior (real provider)', () => {
     expect(pageCalls).toHaveLength(2);
     expect(pageCalls[0][3]?.aborted).toBe(true);
     expect(api.fetchTreeMessagePage).toHaveBeenCalledWith('cancel-ws', 'scheduled-tree', undefined, expect.any(AbortSignal), { nodeId: 'scheduled-node', limit: 50 });
-    expect(api.fetchWorkspace).not.toHaveBeenCalled();
   });
 
   it('cancels a scheduled run\'s read once its finish supersedes it, or the window goes', async () => {
@@ -1205,7 +1272,6 @@ describe('auto-branch behavior (real provider)', () => {
       expect(nodePageCalls('cancel-node')).toHaveLength(1);
       expect(api.fetchTreeMessagePage).toHaveBeenCalledWith('cancel-ws', 'cancel-tree', undefined, controller.signal,
         { nodeId: 'cancel-node', limit: 50 });
-      expect(api.fetchWorkspace).not.toHaveBeenCalled();
       expect(assistantAnswerRaw(result.current.node)).toBe('durable answer');
       expect(result.current.node).toMatchObject({ status: 'idle', lastAppliedBackgroundTurnId: 'gap-turn', lastAppliedBackgroundSeq: 9 });
       expect(result.current.nodes['sibling-node'].status).toBe('streaming');
@@ -1318,6 +1384,26 @@ describe('auto-branch behavior (real provider)', () => {
     expect(result.current.node?.messages).toHaveLength(2);
   });
 
+  it('ends an edit replacement when its delayed catalog lookup selects a command', async () => {
+    const { result } = hydratedCancellationNode('idle');
+    await waitFor(() => expect(result.current.node?.messages).toHaveLength(2));
+    let respond!: (value: SkillCatalogResponse) => void;
+    vi.mocked(fetchSkillCatalog).mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+    const heard: RerunReplacement[] = [];
+    const stop = onRerun(replacement => heard.push(replacement));
+    try {
+      act(() => { void result.current.store.editAndResend('cancel-node', 0, '/status'); });
+      expect(result.current.node?.messages).toHaveLength(0);
+      expect(heard[0].signal.aborted).toBe(false);
+      await act(async () => { respond({ skills: [], errors: [], libraryAvailable: true, commands: CLAUDE_COMMANDS, pending: ['claude'] }); });
+      await waitFor(() => expect(executeChatCommand).toHaveBeenCalledWith('cancel-node', 'status', undefined));
+      expect(heard[0].signal.aborted).toBe(true);
+      expect(mockStreamMessage).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it('sends a /word in the assistant’s conversation at once while its runtime is still listing skills, which run nowhere there', async () => {
     vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
       workspace: { id: 'cancel-ws', name: 'Assistant', created_at: 1, active_tree_id: 'cancel-tree', settings: JSON.stringify({ system: 'assistant' }) },
@@ -1388,6 +1474,48 @@ describe('auto-branch behavior (real provider)', () => {
         });
         expect(result.current.node?.messages[0]).toMatchObject({ text: 'compare it with @Other thread', quotedText: 'the quoted passage' });
       });
+      it('a retry and an edit announce the rerun with the rows still in place, and change no persisted id', async () => {
+        vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
+          workspace: { id: 'rerun-ws', name: 'Reruns', created_at: 1, active_tree_id: 'rerun-tree' },
+          trees: [{ id: 'rerun-tree', root_node_id: 'rerun-node', created_at: 1, last_active_at: 1 }],
+          nodes: [{ id: 'rerun-node', status: 'idle', acp_session_id: 'native-session', runtime_id: 'kiro' }],
+          messages: [
+            { id: 'q1', node_id: 'rerun-node', role: 'user', content: 'first', seq: 0 },
+            { id: 'a1', node_id: 'rerun-node', role: 'assistant', content: 'first answer', seq: 1 },
+            { id: 'q2', node_id: 'rerun-node', role: 'user', content: 'second', seq: 2 },
+            { id: 'a2', node_id: 'rerun-node', role: 'assistant', content: 'second answer', seq: 3 },
+          ],
+        }]);
+        mockEnsureSession.mockImplementation(() => Promise.resolve({ chatId: 'rerun-node', currentModeId: null, resumeStrategy: 'fresh', runtimeId: 'kiro' }));
+        const { result } = renderHook(() => ({ store: useChatStore(), node: useChatNode('rerun-node') }), { wrapper });
+        await waitFor(() => expect(result.current.node?.messages).toHaveLength(4));
+        const heard: Array<{ rerun: RerunReplacement; rowsThen: string[] }> = [];
+        const stop = onRerun((rerun) => heard.push({ rerun, rowsThen: result.current.node!.messages.map((m) => m.id) }));
+        try {
+          await act(async () => { await result.current.store.retryLastTurn('rerun-node'); });
+          await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+          expect(heard).toHaveLength(1);
+          expect(heard[0].rowsThen).toEqual(['q1', 'a1', 'q2', 'a2']);
+          expect(heard[0].rerun).toMatchObject({ nodeId: 'rerun-node', rowKey: 'q2', replacedId: 'q2', at: 2 });
+          // The resend's rows carry the ids a plain send would: nothing about the kept row is stored.
+          const [, , resentUser, resentReply] = result.current.node!.messages;
+          expect(resentUser).toMatchObject({ role: 'user', text: 'second' });
+          expect(heard[0].rerun.userMessageId).toBe(resentUser.id);
+          expect(resentUser.clientKey).toBeUndefined();
+          expect(resentUser.id).toBe(`u-${resentReply.id}`);
+
+          act(() => { mockStreamMessage.mock.calls[0][2].onDone?.(); });
+          await act(async () => { await result.current.store.editAndResend('rerun-node', 0, 'first, edited'); });
+          await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+          expect(heard).toHaveLength(2);
+          expect(heard[1].rerun).toMatchObject({ rowKey: 'q1', replacedId: 'q1', at: 0 });
+          expect(heard[1].rerun.userMessageId).toBe(result.current.node!.messages[0].id);
+          expect(result.current.node?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+        } finally {
+          stop();
+        }
+      });
+
   });
 
   describe('a message that names a skill', () => {
@@ -2146,11 +2274,64 @@ describe('auto-branch behavior (real provider)', () => {
     };
     expect(await ensuredFor()).toMatchObject({ runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-x', reasoning: 'high' });
     expect(await ensuredFor({ displayText: 'branch off' })).toMatchObject({ runtimeId: 'codex', modelId: 'gpt-x' });
+    expect(await ensuredFor({ modelId: 'other-model' })).toMatchObject({ runtimeId: 'codex', modelId: 'other-model' });
     const named = await ensuredFor({ runtimeId: 'claude' });
     expect(named).toMatchObject({ runtimeId: 'claude' });
     expect(named.modelId).toBeUndefined();
     const agent = await ensuredFor(undefined, { primaryAgent: { backendConnectionId: 'local', definitionId: 'implementer' } });
     expect(agent.runtimeId).toBeUndefined();
+  });
+
+  it('inherits the confirmed parent binding after a provisional send waits', async () => {
+    const { result } = renderHook(() => ({ ...useStoreAndNodes(), dispatch: useChatActions().dispatch }), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let parent = '';
+    act(() => { parent = result.current.store.createThread()!; });
+    act(() => result.current.dispatch({ type: 'bind-chat', nodeId: parent, runtimeId: 'codex', modelId: 'cached' }));
+    let child = '';
+    await act(async () => { child = await result.current.store.createBlankChild(parent); });
+    let confirm!: (ready: boolean) => void;
+    const provisional = vi.spyOn(connectionState, 'backendConnectionProvisional').mockReturnValueOnce(true);
+    const waiting = vi.spyOn(connectionState, 'whenBackendConnectionConfirmed').mockImplementationOnce(() => new Promise(resolve => { confirm = resolve; }));
+    try {
+      act(() => { result.current.store.sendMessage(child, 'branch'); });
+      expect(waiting).toHaveBeenCalledOnce();
+      act(() => result.current.dispatch({ type: 'bind-chat', nodeId: parent, runtimeId: 'claude', modelId: 'confirmed' }));
+      await act(async () => { confirm(true); });
+      expect(mockEnsureSession).toHaveBeenCalledWith(expect.objectContaining({ nodeId: child, runtimeId: 'claude', modelId: 'confirmed' }));
+    } finally {
+      waiting.mockRestore();
+      provisional.mockRestore();
+    }
+  });
+
+  it('starts every fan-out branch and a deferred blank branch on the resolved parent profile', async () => {
+    mockEnsureSession.mockResolvedValue({ chatId: 'fake-chat', currentModeId: null, resumeStrategy: 'fresh', runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-x', reasoning: 'high' });
+    const { result } = renderHook(() => useStoreAndNodes(), { wrapper });
+    await act(async () => { await result.current.store.createProject('test', undefined); });
+    let rootId = '';
+    await act(async () => { rootId = result.current.store.createThread()!; });
+    await act(async () => { result.current.store.sendMessage(rootId, 'parent turn'); });
+    let digestId = '';
+    await act(async () => { digestId = await result.current.store.createDigest(result.current.store.activeProject!.id, [rootId]); });
+    await waitFor(() => expect(result.current.nodes[digestId].digest?.status).toBe('idle'));
+    mockEnsureSession.mockClear();
+    let children: string[] = [];
+    await act(async () => { children = await result.current.store.fanoutBranches(digestId, ['first', 'second'], { anchorMessageId: 'anchor' }); });
+    expect(children).toHaveLength(2);
+    for (const id of children) {
+      expect(result.current.store.activeProject!.edges).toContainEqual(expect.objectContaining({ source: rootId, target: id, anchorMessageId: 'anchor' }));
+    }
+    let blankId = '';
+    await act(async () => { blankId = await result.current.store.createBlankChild(digestId); });
+    expect(mockEnsureSession).toHaveBeenCalledTimes(2);
+    await act(async () => { result.current.store.sendMessage(blankId, 'later'); });
+    for (const nodeId of [...children, blankId]) {
+      expect(mockEnsureSession).toHaveBeenCalledWith(expect.objectContaining({
+        nodeId, runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-x', reasoning: 'high',
+        mergeContexts: [expect.stringContaining('Keep the source thread context.')],
+      }));
+    }
   });
 
   it.each(['mode', 'primary'] as const)('starts a digest follow-up with its selected %s Agent and source context', async (selection) => {
@@ -2336,12 +2517,13 @@ describe('auto-branch behavior (real provider)', () => {
     const { result, ids: [approvingId] } = await threadsInFocusedWindow(2);
     const handlers = await streamingHandlers(result, approvingId, 'background work');
     act(() => {
+      result.current.store.renameNode(approvingId, 'Build checks');
       handlers.onPermissionRequest?.({ requestId: 7, title: 'Run npm test', options: [] });
     });
 
     // Pre-fix this was gated on `!document.hasFocus()`: silent in a focused window.
     const [approval] = attentionIntents('needs_input');
-    expect(approval).toMatchObject({ key: `node:${approvingId}`, title: 'Tool approval needed', body: 'Run npm test' });
+    expect(approval).toMatchObject({ key: `node:${approvingId}`, title: 'Build checks', body: 'Approve: Run npm test' });
     expect(visibleOnDashboard(approval)).toBe(false);
     expect(approval.isStillCurrent!()).toBe(true);
     // The Needs you notice shows it: a tone and the OS notification, no toast saying it again.
@@ -2359,6 +2541,7 @@ describe('auto-branch behavior (real provider)', () => {
     const { result, ids: [askingId] } = await threadsInFocusedWindow(2);
     const handlers = await streamingHandlers(result, askingId, 'background work');
     act(() => {
+      result.current.store.renameNode(askingId, 'Database setup');
       handlers.onUserInputRequest?.({
         requestId: 3,
         questions: [{ question: 'Which database?', options: [], multiSelect: false }],
@@ -2366,7 +2549,7 @@ describe('auto-branch behavior (real provider)', () => {
     });
 
     const [ask] = attentionIntents('needs_input');
-    expect(ask).toMatchObject({ key: `node:${askingId}`, title: 'Agent needs your input', body: 'Which database?' });
+    expect(ask).toMatchObject({ key: `node:${askingId}`, title: 'Database setup', body: 'Question: Which database?' });
     expect(visibleOnDashboard(ask)).toBe(false);
     expect(ask.isStillCurrent!()).toBe(true);
     expect(result.current.nodes[askingId].pendingUserInput?.requestId).toBe(3);
@@ -2411,7 +2594,7 @@ describe('auto-branch behavior (real provider)', () => {
     (globalThis as any).requestAnimationFrame = fakeRaf;
 
     try {
-      const { result, rerender } = renderHook(() => useStoreAndNodes(), { wrapper });
+      const { result, rerender } = renderHook(useStoreAndWatchedNode, { wrapper, initialProps: { watch: '' } });
 
       await act(async () => {
         await result.current.store.createProject('test', undefined);
@@ -2422,6 +2605,7 @@ describe('auto-branch behavior (real provider)', () => {
       await act(async () => {
         rootId = (await result.current.store.createThread()) ?? '';
       });
+      rerender({ watch: rootId });
 
       await act(async () => {
         result.current.store.sendMessage(rootId, 'hello');
@@ -2453,7 +2637,7 @@ describe('auto-branch behavior (real provider)', () => {
         }
       });
 
-      rerender();
+      rerender({ watch: rootId });
       expect(assistantAnswerRaw(result.current.nodes[rootId])).toBe('abc');
     } finally {
       Object.defineProperty(window, 'requestAnimationFrame', {
@@ -2481,7 +2665,7 @@ describe('auto-branch behavior (real provider)', () => {
     (globalThis as any).requestAnimationFrame = fakeRaf;
 
     try {
-      const { result, rerender } = renderHook(() => useStoreAndNodes(), { wrapper });
+      const { result, rerender } = renderHook(useStoreAndWatchedNode, { wrapper, initialProps: { watch: '' } });
       await act(async () => {
         await result.current.store.createProject('test', undefined);
       });
@@ -2491,6 +2675,7 @@ describe('auto-branch behavior (real provider)', () => {
       await act(async () => {
         rootId = await result.current.store.createThread() ?? '';
       });
+      rerender({ watch: rootId });
 
       act(() => {
         result.current.store.setComposerDraft(rootId, {
@@ -2507,7 +2692,7 @@ describe('auto-branch behavior (real provider)', () => {
           rafCallbacks.shift()?.(performance.now());
         }
       });
-      rerender();
+      rerender({ watch: rootId });
 
       expect(result.current.nodes[rootId].composerDraft).toBeUndefined();
     } finally {
@@ -2775,8 +2960,9 @@ describe('auto-branch behavior (real provider)', () => {
       await waitFor(() => expect(api.subscribeBackground).toHaveBeenCalled());
       let answer!: () => void;
       vi.mocked(persistence.fetchTreeMessagePage).mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(olderPage); }));
-      let edit!: Promise<void>;
-      act(() => { edit = Promise.resolve(result.current.store.editAndResend('part-node', 0, 'edited')); });
+      let accepted: boolean | undefined;
+      act(() => { accepted = result.current.store.editAndResend('part-node', 0, 'edited'); });
+      // Idle when clicked, so the edit is taken; it waits for the older page.
       await waitFor(() => expect(persistence.fetchTreeMessagePage).toHaveBeenCalled());
       act(() => {
         const handlers = vi.mocked(api.subscribeBackground).mock.calls.at(-1)![0]('part-node', 'part-node');
@@ -2785,7 +2971,9 @@ describe('auto-branch behavior (real provider)', () => {
         } }, handlers);
       });
       expect(result.current.node?.status).toBe('streaming');
-      await act(async () => { answer(); await edit; });
+      expect(accepted).toBe(true);
+      // The read lands, and the edit then finds the new turn running.
+      await act(async () => { answer(); await new Promise((resolve) => setTimeout(resolve, 0)); });
       expect(mockStreamMessage).not.toHaveBeenCalled();
       expect(result.current.node?.status).toBe('streaming');
     });

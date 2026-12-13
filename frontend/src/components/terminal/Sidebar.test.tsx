@@ -19,7 +19,7 @@ function wrap(ui: React.ReactElement) {
 }
 
 describe('TerminalSidebar narrow drawer entry points', () => {
-  it('closes the drawer before its Search opens the palette and leaves New chat to the Topbar', () => {
+  it('closes the drawer before Search opens the palette', () => {
     const calls: string[] = [];
     render(
       wrap(
@@ -34,39 +34,47 @@ describe('TerminalSidebar narrow drawer entry points', () => {
         />,
       ),
     );
-    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(calls).toEqual(['close', 'palette']);
+  });
+
+  it('shows New thread only in the phone drawer and closes it before starting the thread', () => {
+    const calls: string[] = [];
+    function Shell({ narrow, ready }: { narrow: boolean; ready: boolean }) {
+      const [open, setOpen] = React.useState(true);
+      return <TerminalSidebar
+        activePage="dashboard"
+        onNav={() => {}}
+        narrowMode={narrow}
+        narrowOverlayOpen={open}
+        workspaceReady={ready}
+        onOpenPalette={() => {}}
+        onNewThread={() => calls.push('new thread')}
+        onCloseOverlay={() => { calls.push('close'); setOpen(false); }}
+      />;
+    }
+    const { rerender, container } = render(wrap(<Shell narrow={false} ready />));
+    expect(screen.queryByRole('button', { name: 'New thread' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+
+    rerender(wrap(<Shell narrow ready={false} />));
+    const button = screen.getByRole('button', { name: 'New thread' });
+    expect(button.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(button);
+    expect(calls).toEqual([]);
+
+    rerender(wrap(<Shell narrow ready />));
+    fireEvent.click(screen.getByRole('button', { name: 'New thread' }));
+    expect(calls).toEqual(['close', 'new thread']);
+    expect(container.querySelector('aside')).toBeNull();
   });
 });
 
 describe('TerminalSidebar BottomNav', () => {
-  it('leaves Search to the Topbar in a wide window, and tucks it beside the view tabs in the narrow drawer', () => {
-    const onOpenPalette = vi.fn();
-    const ui = (narrow: boolean) => wrap(
-      <TerminalSidebar
-        activePage="dashboard"
-        onNav={() => {}}
-        onOpenPalette={onOpenPalette}
-        narrowMode={narrow}
-        narrowOverlayOpen={narrow}
-      />,
-    );
-    const { rerender } = render(ui(false));
-    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
-
-    // The narrow drawer leaves New chat to the Topbar above it and carries Search beside the view tabs.
-    rerender(ui(true));
-    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-    expect(onOpenPalette).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([false, true])('switches between By project and Recent with the view tabs (narrow: %s)', (narrow) => {
+  it.each([false, true])('switches between By workspace and Recent with the view tabs (narrow: %s)', (narrow) => {
     render(wrap(<TerminalSidebar activePage="dashboard" onNav={() => {}} narrowMode={narrow} narrowOverlayOpen={narrow} />));
     const tablist = screen.getByRole('tablist', { name: 'Sidebar view' });
-    const byProject = within(tablist).getByRole('tab', { name: 'By project' });
+    const byProject = within(tablist).getByRole('tab', { name: 'By workspace' });
     const recent = within(tablist).getByRole('tab', { name: 'Recent' });
     const panel = screen.getByRole('tabpanel');
     expect(byProject.getAttribute('aria-selected')).toBe('true');
@@ -76,13 +84,15 @@ describe('TerminalSidebar BottomNav', () => {
     expect(byProject.tabIndex).toBe(0);
     expect(recent.tabIndex).toBe(-1);
 
-    fireEvent.click(recent);
+    fireEvent.click(recent, { detail: 1 });
+    expect(tablist.hasAttribute('data-fade')).toBe(true);
     expect(recent.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(recent.id);
     // Recent is the Activity view.
     expect(document.querySelector('.activity-view')).not.toBeNull();
 
     fireEvent.keyDown(recent, { key: 'ArrowRight' });
+    expect(tablist.hasAttribute('data-fade')).toBe(false);
     expect(byProject.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(byProject);
     expect(document.querySelector('.activity-view')).toBeNull();
@@ -171,7 +181,7 @@ describe('TerminalSidebar BottomNav', () => {
     // Switching views is not a destination: the drawer stays.
     fireEvent.click(screen.getByRole('tab', { name: 'Recent' }));
     expect(container.querySelector('aside')?.getAttribute('aria-hidden')).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: 'By project' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'By workspace' }));
 
     // A tap on a destination: no ghost, so the page it opens is the only copy.
     fireEvent.click(screen.getByText('Profile'));

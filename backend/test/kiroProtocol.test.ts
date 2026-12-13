@@ -40,6 +40,26 @@ test('v3 usage preserves unknowns, sums credits only, and never settles a turn f
     assert.deepEqual(info({ kind: 'turn_end', turnEnd: { stopReason: 'end_turn' } }), []);
 });
 
+test('a v3 model fallback of the chat itself is one provider warning', () => {
+    const info = (kiro: unknown) => v3InfoUpdates({ sessionUpdate: 'session_info_update', _meta: { kiro } });
+    const warning = (message: string) => [{ sessionUpdate: 'warning', source: 'kiro', category: 'provider', code: 'model_fallback', message }];
+    assert.deepEqual(info({ kind: 'model_fallback', from: 'claude-fable-5.2', to: 'claude-opus-5.5', scope: 'turn', trigger: 'availability' }),
+        warning('Switched to claude-opus-5.5 because claude-fable-5.2 is not available'));
+    assert.deepEqual(info({ kind: 'model_fallback', from: 'claude-fable-5.2', to: 'claude-opus-5.5', scope: 'session', trigger: 'refusal' }),
+        warning('Switched to claude-opus-5.5 because claude-fable-5.2 declined the request'));
+    assert.deepEqual(info({ kind: 'model_fallback', from: 'claude-fable-5.2', trigger: 'availability', reason: 'chainExhausted' }), []);
+    assert.deepEqual(info({ kind: 'model_fallback', from: 'claude-fable-5.2', to: 'claude-opus-5.5', trigger: 'availability', agentSubtaskId: 'sub-1' }), []);
+});
+
+test('a v3 display error keeps the retry class that names a throttle', () => {
+    const info = (kiro: unknown) => v3InfoUpdates({ sessionUpdate: 'session_info_update', _meta: { kiro } });
+    assert.deepEqual(info({ kind: 'display_error', message: 'claude-fable-5.2 is experiencing high traffic.',
+        errorType: 'ModelThrottleError', retryErrorType: 'THROTTLING' }),
+    [{ sessionUpdate: 'runtime_error', error: 'claude-fable-5.2 is experiencing high traffic.', retryErrorType: 'THROTTLING' }]);
+    assert.deepEqual(info({ kind: 'display_error', message: 'boom', errorType: 'unknown' }),
+        [{ sessionUpdate: 'runtime_error', error: 'boom' }]);
+});
+
 test('legacy Kiro bindings are v2, and an engine change never claims native resume', () => {
     const signature = { runtimeId: 'kiro', providerId: null, modelId: 'model', reasoning: null };
     const input = { existingChatId: 'node', liveSessionMatches: true, nativeResumeAvailable: true,

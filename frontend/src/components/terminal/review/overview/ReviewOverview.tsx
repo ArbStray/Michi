@@ -141,7 +141,7 @@ function ReadingOrder({ read, source, viewed, threads, onOpenFile }: {
         <span className="rvo-mono rvo-fname">{baseName(entry.path)}</span>
         {entry.note && <span className="rvo-muted rvo-ell"><ReadText text={entry.note} /></span>}
         <span className="rvo-sp" />
-        {count?.you ? <span className="rvo-cnt" data-who="you" title="Waiting on you">{count.you}</span> : null}
+        {count?.you ? <span className="rvo-cnt" data-who="you" title="Needs you">{count.you}</span> : null}
         {count?.ai ? <span className="rvo-cnt" data-who="michi" title="Michi found">{count.ai}</span> : null}
         {file && !file.binary && !file.countsUnknown && <span className="rvo-mono rvo-stat"><span className="rvo-plus">+{file.additions}</span> <span className="rvo-minus">−{file.deletions}</span></span>}
         <span className="rvo-viewed" aria-label={isViewed ? 'Viewed' : undefined}>{isViewed ? '✓' : ''}</span>

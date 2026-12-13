@@ -1,3 +1,4 @@
+import { useChoiceEntrance, ChoiceRows } from './SettingsMotion';
 import { useId } from 'react';
 import { usePrefs } from '../../../../state/prefs';
 import { useCompanionName } from '../../../../state/companion/companionName';
@@ -24,6 +25,7 @@ export const NOTIFICATION_OPTIONS: Array<{ value: 'all' | 'approval-only' | 'off
 export function NotificationsPane() {
   const { prefs, setPref } = usePrefs();
   const name = useCompanionName();
+  const choice = useChoiceEntrance();
   const levelId = useId();
   return (
     <>
@@ -33,13 +35,13 @@ export function NotificationsPane() {
             + NOTIFICATION_OPTIONS.filter((option) => option.value !== 'off').map((option) => `${option.label}: ${option.description}`).join(' ')}
           control={(
             <select id={levelId} className="ui-select settings-row__select" value={prefs.notifications}
-              onChange={(event) => setPref('notifications', event.target.value as typeof prefs.notifications)}>
+              onChange={(event) => { choice.mark(); setPref('notifications', event.target.value as typeof prefs.notifications); }}>
               {NOTIFICATION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           )} />
         <SettingsRow
-          label="Sounds" disabled={prefs.notifications === 'off'} reason={prefs.notifications === 'off' && 'Needs notifications'}
-          tip="A short tone when a notification appears: one when an agent needs you, another when it finishes."
+          label="Sounds" disabled={prefs.notifications === 'off'} reason={<ChoiceRows pointer={choice.pointer}>{prefs.notifications === 'off' && 'Needs notifications'}</ChoiceRows>}
+          tip="A short tone when an agent needs you or a task fails. Finished tasks sound only while this window is unfocused or hidden."
           control={(
             <Switch
               on={prefs.notificationSounds}
@@ -80,19 +82,19 @@ function TraySection({ name }: { name: string }) {
             tip={residency.tray.supported ? `Closing the last window keeps Michi running there, with ${name}’s status and what needs you.` : undefined}
             description={!residency.tray.supported && (residency.reason ?? 'Not available on this install.')}
             control={residency.tray.supported && (
-              <Switch on={residency.tray.enabled} busy={control.busy} aria-label={TRAY_LABEL}
-                onChange={(on) => { void control.set({ tray: on }); }} />
+              <Switch on={residency.tray.enabled} busy={control.pending.has('tray')} aria-label={TRAY_LABEL}
+                onChange={(on) => { void control.set('tray', on); }} />
             )} />
           {residency.hideDock.supported && (
             <SettingsRow label={HIDE_DOCK_LABEL}
-              disabled={!residency.tray.enabled} description={`Needs “${TRAY_LABEL}”.`}
-              control={<Switch on={residency.hideDock.enabled} disabled={!residency.tray.enabled} busy={control.busy} aria-label={HIDE_DOCK_LABEL}
-                onChange={(on) => { void control.set({ hideDock: on }); }} />} />
+              disabled={!residency.tray.enabled} reason={!residency.tray.enabled && `Needs ${TRAY_LABEL}`}
+              control={<Switch on={residency.hideDock.enabled} disabled={!residency.tray.enabled} busy={control.pending.has('hideDock')} aria-label={HIDE_DOCK_LABEL}
+                onChange={(on) => { void control.set('hideDock', on); }} />} />
           )}
           {residency.openAtLogin.supported && (
             <SettingsRow label={OPEN_AT_LOGIN_LABEL}
-              control={<Switch on={residency.openAtLogin.enabled} busy={control.busy} aria-label={OPEN_AT_LOGIN_LABEL}
-                onChange={(on) => { void control.set({ openAtLogin: on }); }} />} />
+              control={<Switch on={residency.openAtLogin.enabled} busy={control.pending.has('openAtLogin')} aria-label={OPEN_AT_LOGIN_LABEL}
+                onChange={(on) => { void control.set('openAtLogin', on); }} />} />
           )}
         </>
       )}

@@ -1,5 +1,4 @@
-import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageChangeDto, SpaceSummaryDto } from 'michi-shared';
 
@@ -10,6 +9,8 @@ const state = vi.hoisted(() => ({
   tree: [] as unknown[],
   changes: [] as unknown[],
   databaseProps: [] as Array<Record<string, unknown>>,
+  edit: vi.fn(),
+  listDatabases: vi.fn(),
 }));
 
 vi.mock('../../../state/chatStore', () => ({
@@ -31,20 +32,20 @@ vi.mock('../../../state/pages/usePage', () => ({ usePage: () => ({
     ],
   },
   changes: state.changes, lastSeenChangeSeq: 0, status: 'ready', error: null, stale: false,
-  refresh: vi.fn(), edit: vi.fn(), accept: vi.fn(), dismiss: vi.fn(), reopen: vi.fn(), revert: vi.fn(), redo: vi.fn(), revertBatch: vi.fn(),
+  refresh: vi.fn(), edit: state.edit, accept: vi.fn(), dismiss: vi.fn(), reopen: vi.fn(), revert: vi.fn(), redo: vi.fn(), revertBatch: vi.fn(),
 }) }));
 vi.mock('../../../state/pages/revealSource', () => ({ revealPageSource: vi.fn() }));
 vi.mock('../../../state/pages/pageEvents', () => ({ notifyPageChanged: vi.fn(), subscribePageChanges: vi.fn(() => () => {}) }));
 vi.mock('../../../services/api/pages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/pages')>()),
-  createWorkspaceDatabase: vi.fn(), listWorkspaceDatabases: vi.fn(), createPage: vi.fn(), deletePage: vi.fn(), fetchPage: vi.fn(), patchPage: vi.fn(),
+  createWorkspaceDatabase: vi.fn(), listWorkspaceDatabases: state.listDatabases, createPage: vi.fn(), deletePage: vi.fn(), fetchPage: vi.fn(), patchPage: vi.fn(),
 }));
 vi.mock('../../../services/api/spacesHome', () => ({ fetchLayoutRules: vi.fn().mockResolvedValue([]), deleteLayoutRule: vi.fn() }));
 vi.mock('./NativeDatabase', () => ({ default: (props: Record<string, unknown>) => { state.databaseProps.push(props); return <div data-testid="database" />; } }));
 vi.mock('./MaintenanceStatus', () => ({ MaintenanceStatus: () => null }));
 vi.mock('./conversation/SpaceConversationSlot', () => ({ NewChatSheetSlot: () => null, PageProgressCards: () => null }));
 
-import SpaceView, { spaceCaption, spaceMetaLine } from './SpaceView';
+import SpaceView, { spaceMetaLine } from './SpaceView';
 
 const route = { type: 'space' as const, pageId: 'page-1', workspaceId: 'workspace-1', backendConnectionId: 'local' };
 const summary = (extra: Partial<SpaceSummaryDto>): SpaceSummaryDto => ({
@@ -87,7 +88,7 @@ describe('A Space page laid out like the workspace homes', () => {
     expect(screen.getByRole('navigation', { name: 'Page outline' })).toBeTruthy();
   });
 
-  it('says who made the Space and reads the line under the title like the mock', () => {
+  it('shows no eyebrow above the title and reads the line under it like the mock', () => {
     state.spaces = [summary({ createdBy: { kind: 'companion', via: 'conversation' } })];
     state.tree = [
       { id: 'page-1', workspaceId: 'workspace-1', parentId: null, position: 0, title: 'Michi 0.9' },
@@ -95,24 +96,16 @@ describe('A Space page laid out like the workspace homes', () => {
       { id: 'child-2', workspaceId: 'workspace-1', parentId: 'page-1', position: 1, title: 'Risks' },
     ];
     show();
-    expect(screen.getByText('Page · rabbitholes · created by Michi')).toBeTruthy();
+    // The top bar's breadcrumb already names the workspace: the title is the first thing in the header.
+    expect(screen.queryByText(/^Page · /)).toBeNull();
+    expect(document.querySelector('.spaces-home__head')?.firstElementChild?.querySelector('h1')?.textContent).toBe('Michi 0.9');
     expect(document.querySelector('.space-doc__source')?.textContent).toBe('2 pages inside · 2 conversations wrote here · updated 5m ago');
   });
 
-  it('leaves the page count out when there is no page inside, and words the creator for a person or a conversation', () => {
-    expect(spaceCaption('个人', 'user', 'Robin')).toBe('Page · 个人 · created by you');
-    expect(spaceCaption('个人', 'agent', 'Robin')).toBe('Page · 个人 · created by an agent');
-    expect(spaceCaption('个人', undefined, 'Robin')).toBe('Page · 个人');
+  it('leaves the page count out when there is no page inside', () => {
     expect(spaceMetaLine({ pagesInside: 0, parentTitle: null, conversations: 1, updatedAt: NOW - 50 * MIN, state: null, now: NOW })).toBe('1 conversation wrote here · updated 50m ago');
     expect(spaceMetaLine({ pagesInside: 0, parentTitle: null, conversations: 0, updatedAt: NOW, state: null, now: NOW })).toBe('Updated just now');
     expect(spaceMetaLine({ pagesInside: null, parentTitle: 'Release', conversations: null, updatedAt: NOW, state: 'saving…', now: NOW })).toBe('In Release · updated just now · saving…');
-  });
-
-  // DESIGN-v2 §8 F1b: the agent is "<name>" wherever it made a Space, its upkeep "<name> · Pages upkeep".
-  it('names the agent that made a Space by the name the user gave it', () => {
-    expect(spaceCaption('个人', { kind: 'companion', via: 'checkin' }, 'Robin')).toBe('Page · 个人 · created by Robin');
-    expect(spaceCaption('个人', { kind: 'companion', via: 'conversation' }, 'Robin')).toBe('Page · 个人 · created by Robin');
-    expect(spaceCaption('个人', { kind: 'companion', via: 'upkeep' }, 'Robin')).toBe('Page · 个人 · created by Robin · Pages upkeep');
   });
 
   it('keeps source in the block toolbar and undo in Activity without repeating metadata under the block', () => {
@@ -135,6 +128,28 @@ describe('A Space page laid out like the workspace homes', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Activity/ }));
     const activity = screen.getByRole('region', { name: 'Activity' });
     expect(within(activity).getByRole('button', { name: 'Undo' })).toBeTruthy();
+  });
+
+  it('hangs the database menu from the block Add below was open under, and links the database picked after it', async () => {
+    state.edit.mockReset().mockResolvedValue(undefined);
+    state.listDatabases.mockReset().mockResolvedValue([{ id: 'database-2', title: 'Roadmap' }]);
+    show();
+    const goal = document.querySelector<HTMLElement>('.michi-doc-block[data-block-id="goal"]')!;
+    fireEvent.click(within(goal).getByRole('button', { name: 'Add block below' }));
+    fireEvent.click(within(goal).getByRole('button', { name: 'Other blocks' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Database/ }));
+    const menu = await screen.findByRole('menu', { name: 'Add database' });
+    // Add below's editor closed with the pick; Esc gives focus back to the block the menu hangs from.
+    expect(within(goal).queryByRole('button', { name: 'Other blocks' })).toBeNull();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu', { name: 'Add database' })).toBeNull());
+    expect(document.activeElement).toBe(goal);
+
+    fireEvent.click(within(goal).getByRole('button', { name: 'Add block below' }));
+    fireEvent.click(within(goal).getByRole('button', { name: 'Other blocks' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Database/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Roadmap' }));
+    await waitFor(() => expect(state.edit).toHaveBeenCalledWith([{ op: 'insert', block: { type: 'database-ref', databaseId: 'database-2' }, after: 'goal' }]));
   });
 
   it('shows its databases in the page presentation', () => {

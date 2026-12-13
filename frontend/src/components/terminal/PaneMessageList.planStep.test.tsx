@@ -27,7 +27,7 @@ const branch: ChatNodeState = {
 function list(node: ChatNodeState, planStep: MultiModelBranchControls | undefined, onRetryTurn = vi.fn(), readOnly = false) {
   return <PaneMessageList node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
     onRetryTurn={onRetryTurn} onRunAgain={vi.fn()} planStep={planStep} readOnly={readOnly}
-    onEditUserMessage={vi.fn()} onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />;
+    onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />;
 }
 
 const controls = (patch: Partial<MultiModelBranchControls> = {}): MultiModelBranchControls => ({
@@ -35,13 +35,16 @@ const controls = (patch: Partial<MultiModelBranchControls> = {}): MultiModelBran
 });
 
 describe('PaneMessageList: a failed plan step', () => {
-  it('retries the step through the run from the tail and from either message', () => {
+  it('retries the step through the run from the tail and from the prompt, and not a second time under the failed reply', () => {
     const onRetryTurn = vi.fn();
     const planStep = controls({ retry: vi.fn() });
     render(list(branch, planStep, onRetryTurn));
     fireEvent.click(screen.getByTestId('error-tail-retry'));
-    for (const button of screen.getAllByRole('button', { name: /^Retry this turn:/ })) fireEvent.click(button);
-    expect(planStep.retry).toHaveBeenCalledTimes(3);
+    // The prompt keeps its Retry; the failed reply's meta line leaves the action to the tail.
+    const retries = screen.getAllByRole('button', { name: /^Retry this turn:/ });
+    expect(retries).toHaveLength(1);
+    fireEvent.click(retries[0]);
+    expect(planStep.retry).toHaveBeenCalledTimes(2);
     expect(onRetryTurn).not.toHaveBeenCalled();
   });
 

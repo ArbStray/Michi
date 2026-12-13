@@ -84,8 +84,6 @@ export function createSpacesHomeMock(options: SpacesHomeMockOptions = {}): Space
     byWorkspace: options.sections?.byWorkspace ?? {},
     conversationTotal: options.sections?.conversationTotal ?? (options.conversations ?? []).length,
   };
-  const originalWaiting = sections.waiting;
-  let lookedAt: number | null = null;
   const spacesHome: SpacesHomeDto = { role: 'spaces-home', page: page('spaces-home', 'spaces-system', 'Home', options.homeBlocks ?? [{ id: 'waiting', rev: 1, type: 'home-section', section: 'waiting' }]), layoutRules: [] };
   const cards: HomeCardsDto = { greeting: null, sets: [], generatedAt: null, inputFingerprint: null };
   const jobs: ScheduledJobsListResponse = { jobs: [], scheduler: { active: true, serviceMode: false, timezone: 'UTC' } };
@@ -104,13 +102,6 @@ export function createSpacesHomeMock(options: SpacesHomeMockOptions = {}): Space
       if (method === 'GET' && path === '/scheduled-jobs') return answer(jobs);
       if (method === 'GET' && path === '/home/cards') return answer(cards);
       if (path === '/spaces-home/first-run' && (method === 'GET' || method === 'POST')) return answer(firstRun);
-      if (method === 'POST' && path === '/spaces-home/reminders') {
-        const { itemId, action } = request.postDataJSON();
-        sections.waiting = action === 'restore' ? originalWaiting : { items: sections.waiting.items.filter(item => item.id !== itemId), total: sections.waiting.total - 1 };
-        const workspaceId = originalWaiting.items.find(item => item.id === itemId)?.workspaceId;
-        if (workspaceId && sections.byWorkspace?.[workspaceId]) sections.byWorkspace[workspaceId].waiting = sections.waiting.total;
-        return answer({ ok: true });
-      }
       if (method === 'GET' && path === '/spaces-home') return answer(spacesHome);
       if (method === 'GET' && path === '/spaces-home/workspaces') return answer({ items: summaries });
       if (method === 'GET' && path === '/spaces-home/sections') return answer(sections);
@@ -121,10 +112,6 @@ export function createSpacesHomeMock(options: SpacesHomeMockOptions = {}): Space
         requests.push(`${method} ${path}${search}`);
         await json(route, { items, total: items.length });
         return true;
-      }
-      if (path === '/spaces-home/look' && (method === 'GET' || method === 'POST')) {
-        if (method === 'POST') lookedAt = now;
-        return answer({ lookedAt });
       }
       if (method === 'GET' && (path === '/spaces-home/activity' || path === '/spaces-home/progress-cards')) return answer({ items: [] });
       const workspaceHome = path.match(/^\/workspaces\/([^/]+)\/home$/);

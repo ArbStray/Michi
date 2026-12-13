@@ -175,11 +175,12 @@ test('a back swipe steps out of a Settings page with the edge arrow, then drags 
   }
 });
 
-test('Home is a root: opened with the topbar +, the edge swipe opens the drawer', async ({ browser, baseURL }) => {
+test('Home is a root: opened from the drawer, the edge swipe opens the drawer', async ({ browser, baseURL }) => {
   const { context, page, cdp } = await phone(browser, baseURL);
   try {
     await boot(page);
-    await page.getByRole('button', { name: 'New thread', exact: true }).click();
+    await page.getByRole('button', { name: 'Open sidebar' }).click();
+    await page.getByRole('button', { name: 'New thread in this workspace', exact: true }).click();
     await expect(page.locator('.mobile-pane-title')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
 
@@ -193,7 +194,7 @@ test('Home is a root: opened with the topbar +, the edge swipe opens the drawer'
   }
 });
 
-test('Back returns to the conversation a branch was opened from, by swipe, ‹ and the system Back', async ({ browser, baseURL }) => {
+test('Back returns to the conversation a branch was opened from, by swipe and the system Back', async ({ browser, baseURL }) => {
   const { context, page, cdp } = await phone(browser, baseURL);
   const goTo = async (title: string) => {
     await page.getByRole('button', { name: 'Switch pane' }).click();
@@ -204,28 +205,8 @@ test('Back returns to the conversation a branch was opened from, by swipe, ‹ a
     await boot(page);
     await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
     await goTo('Alternative plan');
-    await expect(page.getByRole('button', { name: 'Go back' })).toBeVisible();
-    const controls = page.locator('.terminal-topbar-controls');
-    const [sidebar, back, plus] = await Promise.all([
-      '.t-sidebar-toggle path', '[aria-label="Go back"] path', '.topbar-new-chat path',
-    ].map(selector => controls.locator(selector).boundingBox()));
-    expect(sidebar && back && plus).toBeTruthy();
-    const leftGap = back!.x - (sidebar!.x + sidebar!.width);
-    const rightGap = plus!.x - (back!.x + back!.width);
-    expect(Math.abs(leftGap - rightGap)).toBeLessThan(1);
-
-    for (const size of ['s', 'm', 'l']) {
-      await page.evaluate(size => { document.documentElement.dataset.phoneText = size; }, size);
-      for (const name of ['Go back', 'New thread']) {
-        const button = controls.getByRole('button', { name, exact: true });
-        const target = (await button.boundingBox())!;
-        const glyph = (await button.locator('path').boundingBox())!;
-        expect(target.width).toBeGreaterThanOrEqual(40);
-        expect(target.height).toBeGreaterThanOrEqual(44);
-        expect(Math.abs(glyph.x + glyph.width / 2 - target.x - target.width / 2)).toBeLessThan(0.1);
-        expect(Math.abs(glyph.y + glyph.height / 2 - target.y - target.height / 2)).toBeLessThan(0.1);
-      }
-    }
+    await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
+    await expect(page.locator('.terminal-topbar-controls button:visible')).toHaveCount(1);
 
     const touch = finger(cdp, page);
     await touch.down(4, 420);
@@ -237,10 +218,6 @@ test('Back returns to the conversation a branch was opened from, by swipe, ‹ a
     await expect(page.locator('.mobile-pane-title')).toHaveText('Root note');
     await expect(page.getByRole('button', { name: 'Go back' })).toHaveCount(0);
     await expect.poll(() => left(page, '.terminal-content-col')).toBe(0);
-
-    await goTo('Alternative plan');
-    await page.getByRole('button', { name: 'Go back' }).click();
-    await expect(page.locator('.mobile-pane-title')).toHaveText('Root note');
 
     await goTo('Alternative plan');
     await page.goBack();

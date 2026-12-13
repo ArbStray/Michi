@@ -99,17 +99,18 @@ test.describe('pane width modes', () => {
       await setMode(page, mode);
       await assertWidths(page, mode, 1);
 
-      // Text takes its final width once; WAAPI owns the pane reveal clock.
+      // Every track and its text take their final width in the first frame; only the new pane's content fades in.
       const frames = await page.evaluate(async () => {
         (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
         await new Promise(requestAnimationFrame);
         const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
         const children = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
         const paragraph = children[0].querySelector<HTMLElement>('.prose p')!;
-        const clock = children.flatMap(el => el.getAnimations()).find(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame));
+        const trackMotion = [...children, ...document.querySelectorAll('[data-pane-caption-id], [data-pane-caption-fill]')]
+          .flatMap(el => el.getAnimations()).filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'clipPath' in frame || 'opacity' in frame)).length;
         const entrance = children.at(-1)!.querySelector('.pane-entry-surface')!.getAnimations();
         const durations = entrance.map(animation => animation.effect?.getTiming().duration);
-        const samples: Array<{ body: number[]; captions: number[]; widths: number[]; textWidth: number; error: number; progress: number | null }> = [];
+        const samples: Array<{ body: number[]; captions: number[]; widths: number[]; textWidth: number; error: number }> = [];
         for (let i = 0; i < 24; i++) {
           await new Promise(requestAnimationFrame);
           samples.push({
@@ -119,16 +120,15 @@ test.describe('pane width modes', () => {
             textWidth: paragraph.getBoundingClientRect().width,
             error: Math.max(...children.map(el => Math.abs(el.getBoundingClientRect().left
               - document.querySelector(`[data-pane-caption-id="${el.dataset.nodeId}"]`)!.getBoundingClientRect().left))),
-            progress: clock?.effect?.getComputedTiming().progress ?? null,
           });
         }
-        return { samples, durations };
+        return { samples, durations, trackMotion };
       });
       await assertWidths(page, mode, 2);
       const after = await measurements(page);
       await info.attach('layout-frames', { body: JSON.stringify(frames, null, 2), contentType: 'application/json' });
-      expect(frames.durations).toHaveLength(1);
-      expect(frames.samples.some(frame => frame.progress !== null && frame.progress > 0 && frame.progress < 1)).toBe(true);
+      expect(frames.durations).toEqual([120]);
+      expect(frames.trackMotion).toBe(0);
       expect(frames.samples.every(frame => frame.widths.every((width, i) => Math.abs(width - after.widths[i]) < 1)), JSON.stringify(frames)).toBe(true);
       expect(frames.samples[0].textWidth).toBeGreaterThan(0);
       expect(frames.samples.every(frame => Math.abs(frame.textWidth - frames.samples[0].textWidth) < 1)).toBe(true);
@@ -144,7 +144,10 @@ test.describe('pane width modes', () => {
           (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
           await new Promise(requestAnimationFrame);
           const children = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-          const clock = children.flatMap(el => el.getAnimations()).find(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame));
+          // The strip's own 220ms clock scrolls to the new pane; no track animates.
+          const clock = strip.getAnimations()[0];
+          const trackMotion = children.flatMap(el => el.getAnimations())
+            .filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'clipPath' in frame || 'opacity' in frame)).length;
           const last = children.at(-1)!;
           const samples: Array<{ scroll: number; captionScroll: number; progress: number | null; width: number; visible: number; error: number }> = [];
           for (let i = 0; i < 30; i++) {
@@ -161,11 +164,13 @@ test.describe('pane width modes', () => {
                 - document.querySelector(`[data-pane-caption-id="${el.dataset.nodeId}"]`)!.getBoundingClientRect().left))),
             });
           }
-          return { start, samples };
+          return { start, samples, trackMotion, duration: clock?.effect?.getTiming().duration ?? null };
         });
         await assertWidths(page, mode, count);
         await info.attach(`reveal-${count}-frames`, { body: JSON.stringify(reveal, null, 2), contentType: 'application/json' });
         const final = reveal.samples.at(-1)!;
+        expect(reveal.trackMotion).toBe(0);
+        expect(reveal.duration).toBe(220);
         expect(reveal.samples.some(s => s.progress !== null && s.progress > 0 && s.progress < 0.95
           && s.scroll > reveal.start + 10 && s.visible > 0 && s.visible < final.visible - 10), JSON.stringify(reveal)).toBe(true);
         expect(reveal.samples.every(s => Math.abs(s.width - final.width) < 1), JSON.stringify(reveal)).toBe(true);
@@ -226,19 +231,36 @@ test.describe('pane width modes', () => {
     await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
     await expect(page.locator('.terminal-dashboard')).toBeVisible();
     await setMode(page, 'fixed');
-    await page.getByRole('button', { name: 'New pane', exact: true }).click();
+    // Layout and scroll land at once; the new pane's content still fades in (owner, 2026-12-08).
+    const opened = await page.evaluate(async () => {
+      (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
+      await new Promise(requestAnimationFrame);
+      const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
+      const children = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
+      const scroll = strip.scrollLeft;
+      const first = {
+        // Reduced motion leaves 0.01ms colour transitions on the captions: nothing that moves, clips or fades a track.
+        trackMotion: [...children, ...document.querySelectorAll('[data-pane-caption-id], [data-pane-caption-fill]')].flatMap(el => el.getAnimations())
+          .filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'clipPath' in frame || 'opacity' in frame)).length,
+        clocks: strip.getAnimations().filter(animation => !(animation instanceof CSSTransition)).length,
+        fades: children.at(-1)!.querySelector('.pane-entry-surface')!.getAnimations().map(animation => animation.effect?.getTiming().duration),
+      };
+      const scrolls: number[] = [];
+      for (let i = 0; i < 12; i++) { await new Promise(requestAnimationFrame); scrolls.push(strip.scrollLeft); }
+      return { ...first, moved: scrolls.some(left => left !== scroll) };
+    });
+    expect(opened).toEqual({ trackMotion: 0, clocks: 0, fades: [120], moved: false });
     await assertWidths(page, 'fixed', 2);
-    expect(await motionCount(page)).toBe(0);
+    await expect.poll(() => motionCount(page)).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });
     // Phones (≤700px) switch panes from a top-right list instead of the caption strip.
     await expect(page.getByRole('button', { name: 'Switch pane' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await closeFocused(page);
-    await expect(page.locator('[data-pane-exiting]')).toHaveCount(0);
     await expect(panes(page)).toHaveCount(1);
   });
 
-  test('opening existing chats reveals them while they expand, including a reopened chat', async ({ page }, info) => {
+  test('opening existing chats scrolls the strip to them, including a reopened chat', async ({ page }, info) => {
     await installLayoutApi(page);
     await page.addInitScript(() => {
       localStorage.clear();
@@ -278,8 +300,8 @@ test.describe('pane width modes', () => {
         const start = strip.scrollLeft;
         (element as HTMLElement).click();
         await new Promise(requestAnimationFrame);
-        const clock = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')]
-          .flatMap(el => el.getAnimations()).find(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame));
+        // The strip's own clock: its panes are already in place.
+        const clock = strip.getAnimations()[0];
         const samples: Array<{ left: number; progress: number | null }> = [];
         for (let i = 0; i < 30; i++) {
           await new Promise(requestAnimationFrame);
@@ -297,14 +319,13 @@ test.describe('pane width modes', () => {
         await assertWidths(page, 'adaptive', 3);
       }
     }
-    // Reopen while the same visual slot is still retiring; its old timer must not remove it.
+    // Closed and reopened at once: the pane is back, and stays.
     await page.getByRole('complementary').getByText('fourth conversation', { exact: true }).first().click();
     await page.waitForTimeout(50);
     await closeFocused(page);
     await page.getByRole('complementary').getByText('fourth conversation', { exact: true }).first().click();
     await assertWidths(page, 'adaptive', 4);
     await page.waitForTimeout(250);
-    await expect(page.locator('[data-pane-exiting]')).toHaveCount(0);
     await expect(panes(page)).toHaveCount(4);
   });
 
@@ -321,13 +342,13 @@ test.describe('pane width modes', () => {
       const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
       const open = () => (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
       const children = () => [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-      const layoutClocks = (elements: HTMLElement[]) => elements.flatMap(element => element.getAnimations().filter(animation => {
+      // The reveal's clock runs on the strip itself; its panes never animate.
+      const revealClocks = () => strip.getAnimations().filter(animation => {
         const effect = animation.effect;
-        return effect instanceof KeyframeEffect && effect.target === element
-          && effect.getKeyframes().some(frame => 'transform' in frame);
-      }));
+        return effect instanceof KeyframeEffect && effect.target === strip;
+      });
       const priorPaneIds = children().map(element => element.dataset.nodeId!);
-      const priorClocks = new Set(layoutClocks(children()));
+      const priorClocks = new Set(revealClocks());
       const startScroll = strip.scrollLeft;
       const startedAt = performance.now();
       let clock: Animation | undefined;
@@ -335,14 +356,13 @@ test.describe('pane width modes', () => {
       const snapshot = () => {
         const panes = children();
         const paneIds = panes.map(element => element.dataset.nodeId!);
-        clock ??= layoutClocks(panes).find(animation => !priorClocks.has(animation));
-        const target = clock?.effect instanceof KeyframeEffect ? clock.effect.target : null;
+        clock ??= revealClocks().find(animation => !priorClocks.has(animation));
         return {
           paneIds,
           newPaneIds: paneIds.filter(id => !priorPaneIds.includes(id)),
-          newLayoutClock: !!clock && !priorClocks.has(clock),
-          clockTargetId: target instanceof HTMLElement ? target.dataset.nodeId : null,
-          clockTargetIsDirectPane: target instanceof HTMLElement && panes.includes(target),
+          newRevealClock: !!clock && !priorClocks.has(clock),
+          trackMotion: panes.flatMap(element => element.getAnimations())
+            .filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame || 'clipPath' in frame || 'opacity' in frame)).length,
           playState: clock?.playState ?? null,
           progress: clock?.effect?.getComputedTiming().progress ?? null,
           currentTime: clock?.currentTime ?? null,
@@ -375,13 +395,13 @@ test.describe('pane width modes', () => {
             return;
           }
           if (current.playState === 'finished' || current.playState === 'idle' || (current.progress !== null && current.progress >= 0.95)) {
-            fail('new layout clock passed the unfinished observation window');
+            fail('new reveal clock passed the unfinished observation window');
             return;
           }
           if (current.paneIds.length === expectedCount && current.newPaneIds.length === 1
-            && current.newLayoutClock && current.clockTargetIsDirectPane && current.playState === 'running'
+            && current.newRevealClock && current.trackMotion === 0 && current.playState === 'running'
             && current.progress !== null && current.progress > 0 && current.progress < 0.95 && current.scrollDelta > 20) {
-            // Act in this same frame, while the observed new layout clock is unfinished.
+            // Act in this same frame, while the observed reveal clock is unfinished.
             if (action === 'retarget') open();
             else {
               strip.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX: -40 }));
@@ -419,8 +439,9 @@ test.describe('pane width modes', () => {
       const diagnostic = JSON.stringify(proof);
       expect(proof.paneIds, diagnostic).toHaveLength(expectedCount);
       expect(proof.newPaneIds, diagnostic).toHaveLength(1);
-      expect(proof.newLayoutClock, diagnostic).toBe(true);
-      expect(proof.clockTargetIsDirectPane, diagnostic).toBe(true);
+      expect(proof.newRevealClock, diagnostic).toBe(true);
+      expect(proof.trackMotion, diagnostic).toBe(0);
+      expect(proof.duration, diagnostic).toBe(220);
       expect(proof.playState, diagnostic).toBe('running');
       expect(proof.progress, diagnostic).toBeGreaterThan(0);
       expect(proof.progress, diagnostic).toBeLessThan(0.95);
@@ -438,108 +459,70 @@ test.describe('pane width modes', () => {
     expect(Math.abs(interrupted.final - interrupted.stoppedAt), JSON.stringify(interrupted)).toBeLessThan(2);
   });
 
-  for (const [label, suffix, entryX, entryY] of [['Phosphor Bloom', '', 0, 4]] as const) {
-    test(`${label}: faster entrance and matching retained exit`, async ({ page }, info) => {
-      await installLayoutApi(page);
-      await bootWithWorkspace(page);
-      await page.locator(COMPOSER_EDITOR).first().fill('Inspect pane animation');
-      await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
-      await expect(page.locator('.terminal-dashboard')).toBeVisible();
-      await setMode(page, 'adaptive');
-      const entrance = await page.evaluate(async () => {
-        (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
+  test('a new pane fades its content in place, and closing down to one fills the strip in that frame', async ({ page }, info) => {
+    await installLayoutApi(page);
+    await bootWithWorkspace(page);
+    await page.locator(COMPOSER_EDITOR).first().fill('Inspect pane animation');
+    await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
+    await expect(page.locator('.terminal-dashboard')).toBeVisible();
+    await setMode(page, 'adaptive');
+    const entrance = await page.evaluate(async () => {
+      (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
+      await new Promise(requestAnimationFrame);
+      const el = [...document.querySelectorAll<HTMLElement>('.terminal-dashboard > [data-node-id]')].at(-1)!;
+      const surface = el.querySelector<HTMLElement>('.pane-entry-surface')!;
+      const animations = surface.getAnimations().map(animation => ({
+        duration: animation.effect?.getTiming().duration,
+        easing: animation.effect?.getTiming().easing,
+        frames: animation.effect!.getKeyframes().map(frame => ({ opacity: Number(frame.opacity), transform: frame.transform ?? null, filter: frame.filter ?? null })),
+      }));
+      const samples: Array<{ transform: string; width: number; opacity: number; wrapperOpacity: string; wrapperMotion: number }> = [];
+      for (let i = 0; i < 20; i++) {
         await new Promise(requestAnimationFrame);
-        const el = document.querySelector<HTMLElement>('.terminal-dashboard > [data-node-id]:last-of-type')!;
-        const surface = el.querySelector<HTMLElement>('.pane-entry-surface')!;
-        const animations = surface.getAnimations().map(animation => ({
-          duration: animation.effect?.getTiming().duration,
-          frames: animation.effect!.getKeyframes().map(frame => {
-            const matrix = new DOMMatrixReadOnly(String(frame.transform));
-            return { x: matrix.e, y: matrix.f, scale: matrix.a, opacity: Number(frame.opacity), filter: frame.filter ?? null };
-          }),
-        }));
-        const samples: Array<{ scaleX: number; x: number; y: number; width: number; opacity: number }> = [];
-        for (let i = 0; i < 20; i++) {
-          await new Promise(requestAnimationFrame);
-          const style = getComputedStyle(surface);
-          const matrix = new DOMMatrixReadOnly(style.transform);
-          samples.push({ scaleX: matrix.a, x: matrix.e, y: matrix.f, width: el.getBoundingClientRect().width, opacity: Number(style.opacity) });
-        }
-        return { animations, samples };
-      });
-      expect(entrance.animations).toEqual([{ duration: 220, frames: [
-        { x: entryX, y: entryY, scale: 1, opacity: 1, filter: null },
-        { x: 0, y: 0, scale: 1, opacity: 1, filter: null },
-      ] }]);
-      expect(entrance.samples.every(s => s.scaleX === 1 && s.opacity === 1
-        && Math.abs(s.width - entrance.samples.at(-1)!.width) < 1)).toBe(true);
-      expect(entrance.samples.some(s => s.y > 0)).toBe(true);
-      await assertWidths(page, 'adaptive', 2);
-      await page.screenshot({ path: info.outputPath(`${suffix || 'Phosphor'}-open.png`) });
-      const exitingId = await panes(page).last().getAttribute('data-node-id');
-      const exit = await page.evaluate(async () => {
-        const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
-        const el = strip.querySelector<HTMLElement>(':scope > [data-node-id]:last-of-type')!;
-        const before = el.getBoundingClientRect().width;
-        (document.activeElement as HTMLElement | null)?.blur();
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-        await new Promise(requestAnimationFrame);
-        const clocks = [...document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')]
-          .flatMap(el => el.getAnimations()).filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame));
-        const animation = el.getAnimations().find(animation => animation.effect?.getKeyframes().some(frame => 'opacity' in frame));
-        const duration = Number(animation?.effect?.getTiming().duration ?? 0);
-        const keyframes = animation?.effect?.getKeyframes() ?? [];
-        for (const clock of clocks) { clock.pause(); clock.currentTime = 0; }
-        const samples = [];
-        for (const progress of [0, .25, .5, .75, .99]) {
-          for (const clock of clocks) clock.currentTime = duration * progress;
-          await new Promise(requestAnimationFrame);
-          samples.push({ opacity: Number(getComputedStyle(el).opacity), width: el.getBoundingClientRect().width, inert: el.inert, connected: el.isConnected,
-            body: getComputedStyle(strip).gridTemplateColumns.split(' ').map(parseFloat),
-            caption: getComputedStyle(document.querySelector('[data-pane-captions]')!).gridTemplateColumns.split(' ').map(parseFloat),
-            error: Math.max(...[...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')].map(pane =>
-              Math.abs(pane.getBoundingClientRect().left - document.querySelector(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!.getBoundingClientRect().left))),
-          });
-        }
-        for (const clock of clocks) clock.finish();
-        for (let i = 0; i < 10 && el.isConnected; i++) await new Promise(requestAnimationFrame);
-        const survivor = strip.querySelector<HTMLElement>(':scope > [data-node-id]')!;
-        const expansion = [...document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')]
-          .flatMap(el => el.getAnimations()).filter(animation => animation.effect?.getKeyframes().some(frame => 'clipPath' in frame));
-        const expansionDurations = expansion.map(clock => clock.effect?.getTiming().duration);
-        for (const clock of expansion) { clock.pause(); clock.currentTime = 0; }
-        const reveal = [];
-        for (const time of [0, 90, 180]) {
-          for (const clock of expansion) clock.currentTime = time;
-          await new Promise(requestAnimationFrame);
-          const rect = survivor.getBoundingClientRect();
-          const clip = getComputedStyle(survivor).clipPath.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [0, 0, 0, 0];
-          const caption = document.querySelector(`[data-pane-caption-id="${survivor.dataset.nodeId}"]`)!;
-          reveal.push({ width: rect.width, visible: rect.width - (clip[1] ?? 0) - (clip[3] ?? 0),
-            error: Math.abs(rect.left - caption.getBoundingClientRect().left), removed: !el.isConnected });
-        }
-        for (const clock of expansion) clock.finish();
-        return { before, duration, keyframes, samples, expansionDurations, reveal, available: strip.clientWidth };
-      });
-      expect(exit.duration).toBe(110);
-      expect(exit.keyframes.map(frame => Number(frame.opacity))).toEqual([1, 0]);
-      expect(exit.samples).toHaveLength(5);
-      expect(exit.samples.some(s => s.opacity > 0 && s.opacity < .8)).toBe(true);
-      expect(exit.samples.every(s => s.connected && s.inert && Math.abs(s.width - exit.before) < 1 && s.error < 2
-        && s.body.length === s.caption.length && s.body.every((w, i) => Math.abs(w - s.caption[i]) < 2))).toBe(true);
-      expect(exit.expansionDurations.length).toBeGreaterThan(0);
-      expect(exit.expansionDurations.every(duration => duration === 180)).toBe(true);
-      expect(exit.reveal.every(frame => frame.removed && frame.width === exit.available && frame.error < 2)).toBe(true);
-      expect(exit.reveal[0].visible).toBeCloseTo(exit.before, 1);
-      expect(exit.reveal[1].visible).toBeGreaterThan(exit.reveal[0].visible);
-      expect(exit.reveal[2].visible).toBe(exit.available);
-      await expect(page.locator(`[data-node-id="${exitingId}"]`)).toHaveCount(0);
-      await assertWidths(page, 'adaptive', 1);
-      await info.attach('exit-frames', { body: JSON.stringify(exit, null, 2), contentType: 'application/json' });
-      await closeFocused(page);
-      await expect(page.locator('.terminal-dashboard')).toHaveCount(0);
-      await expect(page.locator('[data-pane-exiting]')).toHaveCount(0);
-      await expect(page.getByRole('complementary').getByText('Mock turn', { exact: true }).first()).toBeVisible();
+        const style = getComputedStyle(surface);
+        samples.push({ transform: style.transform, width: el.getBoundingClientRect().width, opacity: Number(style.opacity),
+          wrapperOpacity: getComputedStyle(el).opacity, wrapperMotion: el.getAnimations().length });
+      }
+      return { animations, samples };
     });
-  }
+    expect(entrance.animations).toEqual([{ duration: 120, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', frames: [
+      { opacity: 0, transform: null, filter: null },
+      { opacity: 1, transform: null, filter: null },
+    ] }]);
+    // In place, at its final width, inside a wrapper that never fades.
+    expect(entrance.samples.every(s => s.transform === 'none' && s.wrapperOpacity === '1' && s.wrapperMotion === 0
+      && Math.abs(s.width - entrance.samples.at(-1)!.width) < 1)).toBe(true);
+    expect(entrance.samples[0].opacity).toBeLessThan(1);
+    expect(entrance.samples.at(-1)!.opacity).toBe(1);
+    await assertWidths(page, 'adaptive', 2);
+    await page.screenshot({ path: info.outputPath('open.png') });
+    const closedId = await panes(page).last().getAttribute('data-node-id');
+    const close = await page.evaluate(async () => {
+      const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
+      const el = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')].at(-1)!;
+      (document.activeElement as HTMLElement | null)?.blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+      const samples = [];
+      for (let i = 0; i < 12; i++) {
+        await new Promise(requestAnimationFrame);
+        const tracks = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
+        const survivor = tracks[0];
+        const caption = document.querySelector(`[data-pane-caption-id="${survivor.dataset.nodeId}"]`)!;
+        samples.push({ removed: !el.isConnected, tracks: tracks.length, width: survivor.getBoundingClientRect().width,
+          error: Math.abs(survivor.getBoundingClientRect().left - caption.getBoundingClientRect().left),
+          clip: getComputedStyle(survivor).clipPath, opacity: getComputedStyle(survivor).opacity,
+          motion: [...tracks, ...document.querySelectorAll('[data-pane-caption-id], [data-pane-caption-fill]')].flatMap(track => track.getAnimations()).length });
+      }
+      return { samples, available: strip.clientWidth };
+    });
+    await info.attach('close-frames', { body: JSON.stringify(close, null, 2), contentType: 'application/json' });
+    // No fade, then expansion: the closed pane is gone and the survivor is whole in the first frame.
+    expect(close.samples.every(s => s.removed && s.tracks === 1 && s.width === close.available && s.error < 2
+      && s.clip === 'none' && s.opacity === '1' && s.motion === 0), JSON.stringify(close)).toBe(true);
+    await expect(page.locator(`[data-node-id="${closedId}"]`)).toHaveCount(0);
+    await assertWidths(page, 'adaptive', 1);
+    await closeFocused(page);
+    await expect(page.locator('.terminal-dashboard')).toHaveCount(0);
+    await expect(page.getByRole('complementary').getByText('Mock turn', { exact: true }).first()).toBeVisible();
+  });
 });

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { ClaudeRuntime } from 'michi-runtime/internal/adapters/claude/ClaudeRuntime';
 import { getClaudeJsonlPath } from 'michi-runtime/internal/adapters/claude/claudeProjectsPath';
-import { saveClaudeForkAnchor } from '../src/services/claudeForkAnchors';
+import { saveForkAnchor } from '../src/services/nativeForkAnchors';
 import { NativeResumeUnavailableError } from '../src/services/nativeResume';
 import type { ForkAgentSessionOptions } from '../src/agents/types';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
@@ -35,7 +35,7 @@ beforeEach((context) => {
       ('answer-1','parent','assistant','First answer',1,1),
       ('answer-2','parent','assistant','Later answer',2,2);`);
   getDb().prepare("UPDATE workspaces SET cwd=? WHERE id='ws'").run(directory);
-  saveClaudeForkAnchor({ nodeId: 'parent', nativeSessionId: 'parent-native', assistantMessageId: 'answer-1', nativeMessageId: 'first-native' });
+  saveForkAnchor({ nodeId: 'parent', nativeSessionId: 'parent-native', assistantMessageId: 'answer-1', nativeMessageId: 'first-native' }, 'claude');
   forks = []; loads = []; creates = [];
   t.mock.method(require('michi-runtime/internal/adapters/claude/claudeSdkHistory'), 'forkClaudeHistory', async (_options: unknown, input: unknown) => {
     forks.push(input); return 'fork-native';
@@ -43,7 +43,8 @@ beforeEach((context) => {
   // Exercise Runtime's orchestration without starting a CLI or its warm pool.
   runtime = Object.create(ClaudeRuntime.prototype);
   const options = claudeTestOptions();
-  Object.assign(runtime, { host: options.host, options, backgroundTurns: options.host.backgroundTurns, manager: {
+  // Object.create skips class fields; the anchor store is keyed by the runtime id.
+  Object.assign(runtime, { id: 'claude', host: options.host, options, backgroundTurns: options.host.backgroundTurns, manager: {
     waitForRelease: async () => {},
     getCompatible: () => undefined,
     loadSession: async (input: unknown) => {

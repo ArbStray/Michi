@@ -1,6 +1,6 @@
 import type { ToolCallState, SubagentInfo } from '../../../state/chatTypes';
 import { compactWhitespace, detailField, parseDetailObject } from './toolInput';
-import { isFailedStatus, isRunningStatus } from './toolStatus';
+import { isFailedStatus } from './toolStatus';
 
 const SUBAGENT_TOOL_TITLES = new Set(['agent', 'task', 'subagent']);
 
@@ -81,16 +81,6 @@ export function delegationToolInfo(
   const info = subagentToolInfo(tool);
   if (info) return info;
   return roster?.some((entry) => entry.parentToolCallId === tool.id) ? {} : null;
-}
-
-export function subagentHeading(info: SubagentToolInfo): string {
-  return info.agentType ? `SubAgent · ${info.agentType}` : 'SubAgent';
-}
-
-export function subagentStatusLabel(status: string | undefined): string {
-  if (isFailedStatus(status)) return 'failed';
-  if (isRunningStatus(status)) return 'working';
-  return 'completed';
 }
 
 /**

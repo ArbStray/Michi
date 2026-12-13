@@ -188,17 +188,5 @@
   color: var(--term-muted);
   text-decoration: line-through;
 }
-.assistant-receipt__btn {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  font-size: 11px;
-}
-.assistant-receipt__btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-.assistant-receipt__error {
-  flex-shrink: 0;
-  color: var(--term-muted);
-  font-size: 11px;
-}
+
+.assistant-attach[data-fade-in] { animation: fadeIn var(--t-brief) var(--t-ease); }

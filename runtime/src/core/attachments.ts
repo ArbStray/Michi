@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTurnInput } from "../contract/types";
+import { fitImagesForModel, type FitImagesOptions } from "./imageFit";
 
 /**
  * Attachment fan-out shared by every runtime.
@@ -37,6 +38,24 @@ export function imageMimeType(absPath: string): string | undefined {
 export interface ResolvedAttachment {
   name: string;
   absPath: string;
+}
+
+/**
+ * Read images at send time, each fitted to MODEL_IMAGE_LIMITS, skipping
+ * attachments that have become unreadable since validation.
+ */
+export async function readInlineImages(images: ResolvedAttachment[], options?: FitImagesOptions): Promise<Array<{ mimeType: string; data: string }>> {
+  const payloads: Array<{ mimeType: string; data: string }> = [];
+  for (const { absPath } of await fitImagesForModel(images, options)) {
+    const mimeType = imageMimeType(absPath);
+    if (!mimeType) continue;
+    try {
+      payloads.push({ mimeType, data: fs.readFileSync(absPath, 'base64') });
+    } catch {
+      continue;
+    }
+  }
+  return payloads;
 }
 
 export interface PartitionedAttachments {

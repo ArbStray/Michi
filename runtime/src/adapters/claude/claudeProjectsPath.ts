@@ -81,6 +81,11 @@ async function isFile(file: string): Promise<boolean> {
  * CLAUDE_CONFIG_DIR, claudeChildEnv).
  */
 export async function claudeTranscriptFindable(options: ClaudeProfileOptions, cwd: string, claudeSessionId: string, userId?: string | null): Promise<boolean> {
+  return (await findClaudeTranscript(options, cwd, claudeSessionId, userId)) !== null;
+}
+
+/** The transcript `claude --resume <id>` from `cwd` would find (claudeTranscriptFindable), or null. */
+export async function findClaudeTranscript(options: ClaudeProfileOptions, cwd: string, claudeSessionId: string, userId?: string | null): Promise<string | null> {
   const file = `${claudeSessionId}.jsonl`;
   const cwds = new Set([cwd]);
   try {
@@ -89,7 +94,8 @@ export async function claudeTranscriptFindable(options: ClaudeProfileOptions, cw
   const roots = [...new Set([path.dirname(getClaudeProjectsDir(options, cwd, userId)), path.join(claudeConfigBase(options), 'projects')])];
   for (const root of roots) {
     for (const dir of cwds) {
-      if (await isFile(path.join(root, claudeProjectSlug(dir), file))) return true;
+      const candidate = path.join(root, claudeProjectSlug(dir), file);
+      if (await isFile(candidate)) return candidate;
     }
   }
   for (const root of roots) {
@@ -100,10 +106,11 @@ export async function claudeTranscriptFindable(options: ClaudeProfileOptions, cw
       continue;
     }
     for (const name of names) {
-      if (await isFile(path.join(root, name, file))) return true;
+      const candidate = path.join(root, name, file);
+      if (await isFile(candidate)) return candidate;
     }
   }
-  return false;
+  return null;
 }
 
 /** A native id the CLI mints (`system/init` session_id): a UUID, nothing that could name a path. */

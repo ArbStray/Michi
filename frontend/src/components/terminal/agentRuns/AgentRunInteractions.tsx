@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { AgentInteractionKind, AgentRunInteractionDtoV1, JsonValue } from 'michi-shared';
 import { useFocusAfterAction } from '../../../hooks/useFocusAfterAction';
@@ -93,7 +93,7 @@ export function AgentRunInteractionCard({ interaction, busy = false, onRespond }
         </div>
       )}
       {pending && onRespond && (interaction.kind === 'user_input' || interaction.kind === 'context') && (
-        <form className="agent-run-ask__actions" onSubmit={(event) => {
+        <form className="agent-run-ask__actions agent-run-ask__reply" onSubmit={(event) => {
           event.preventDefault();
           if (answer.trim()) respond(event.currentTarget, { text: answer.trim() });
         }}>

@@ -19,7 +19,7 @@ function list(messages: ChatMessage[]) {
   };
   return <PaneMessageList
     node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
-    onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
   />;
 }
 
@@ -104,7 +104,7 @@ describe('PaneMessageList answer meta lines', () => {
     };
     return <PaneMessageList
       node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={status === 'streaming'}
-      onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
+      onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop}
     />;
   }
 

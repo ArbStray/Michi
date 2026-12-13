@@ -131,11 +131,16 @@ describe('turn attention rule and wording, shared by the server and a window wit
     assert.equal(completionAttentionCopy('', '🔥'.repeat(81)).body, '🔥'.repeat(79) + '…');
   });
 
+  test('approvals and questions name their thread and the action', () => {
+    assert.deepEqual(approvalAttentionCopy('Release', 'Run ls'), { title: 'Release', body: 'Approve: Run ls' });
+    assert.deepEqual(questionAttentionCopy('Release', 'Which branch?'), { title: 'Release', body: 'Question: Which branch?' });
+  });
+
   test('empty text falls back to the default wording', () => {
-    assert.deepEqual(approvalAttentionCopy('Run ls'), { title: 'Tool approval needed', body: 'Run ls' });
-    assert.deepEqual(approvalAttentionCopy(''), { title: 'Tool approval needed', body: 'A tool is waiting for your approval' });
-    assert.deepEqual(questionAttentionCopy(''), { title: 'Agent needs your input', body: 'Please answer' });
-    assert.deepEqual(questionAttentionCopy(undefined), { title: 'Agent needs your input', body: 'Please answer' });
+    assert.deepEqual(approvalAttentionCopy(undefined, 'Run ls'), { title: 'Tool approval needed', body: 'Run ls' });
+    assert.deepEqual(approvalAttentionCopy('', ''), { title: 'Tool approval needed', body: 'A tool is waiting for your approval' });
+    assert.deepEqual(questionAttentionCopy(null, ''), { title: 'Agent needs your input', body: 'Please answer' });
+    assert.deepEqual(questionAttentionCopy('  ', undefined), { title: 'Agent needs your input', body: 'Please answer' });
     assert.deepEqual(completionAttentionCopy('Release'), { title: 'Release', body: 'Done' });
     assert.deepEqual(completionAttentionCopy(''), { title: 'Branch complete', body: 'Done' });
     assert.deepEqual(failureAttentionCopy(null, 'quota'), { title: 'Conversation', body: 'Failed: quota' });

@@ -12,6 +12,7 @@ import {
   type Transition,
 } from 'motion/react';
 import { lastInputWasKeyboard, lastInputWasTouch } from '../../lib/inputModality';
+import { LONG_PRESS_MS } from '../../lib/touchContextMenu';
 import { EASE } from '../../motion/tokens';
 import './Menu.css';
 
@@ -400,6 +401,13 @@ interface TooltipAnchorProps {
   onFocus?: React.FocusEventHandler<HTMLElement>;
   onBlur?: React.FocusEventHandler<HTMLElement>;
   onPointerDown?: React.PointerEventHandler<HTMLElement>;
+  onPointerUp?: React.PointerEventHandler<HTMLElement>;
+  onPointerCancel?: React.PointerEventHandler<HTMLElement>;
+  onPointerMove?: React.PointerEventHandler<HTMLElement>;
+  onPointerLeave?: React.PointerEventHandler<HTMLElement>;
+  onClickCapture?: React.MouseEventHandler<HTMLElement>;
+  onContextMenu?: React.MouseEventHandler<HTMLElement>;
+  'data-own-press'?: string;
   'aria-describedby'?: string;
 }
 
@@ -426,6 +434,7 @@ export function Tooltip({
   side = 'bottom',
   onMouseLeave,
   onMouseDown,
+  allowTouch = false,
 }: {
   anchorRef: React.RefObject<HTMLElement | null>;
   /** Receives the pill's element. */
@@ -442,9 +451,11 @@ export function Tooltip({
   side?: TooltipSide;
   onMouseLeave?: React.MouseEventHandler<HTMLDivElement>;
   onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
+  /** HoverTip owns its explicit long-press gesture; direct hover callers still suppress touch. */
+  allowTouch?: boolean;
 }) {
   const [pos, setPos] = React.useState<{ left: number; top: number } | null>(null);
-  const [fromTouch] = React.useState(lastInputWasTouch);
+  const [fromTouch] = React.useState(() => !allowTouch && lastInputWasTouch());
   const ownRef = React.useRef<HTMLDivElement>(null);
   const bubbleRef = tipRef ?? ownRef;
 
@@ -584,6 +595,8 @@ export function HoverTip({
   const anchorRef = React.useRef<HTMLElement | null>(null);
   const tipRef = React.useRef<HTMLDivElement | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchPress = React.useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const tipId = React.useId();
   const childRef = children.props.ref;
@@ -626,9 +639,12 @@ export function HoverTip({
   React.useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(); };
+    const onPress = () => hide();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPress, true);
     return () => {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPress, true);
       warmHoverTips();
     };
   }, [open, hide]);
@@ -649,6 +665,7 @@ export function HoverTip({
   const shown = open && !disabled;
   const anchor = React.cloneElement(children, {
     ref: setAnchor,
+    'data-own-press': children.props['data-own-press'] ?? '',
     'aria-describedby': shown ? tipId : children.props['aria-describedby'],
     onMouseEnter: (event: React.MouseEvent<HTMLElement>) => {
       children.props.onMouseEnter?.(event);
@@ -669,6 +686,59 @@ export function HoverTip({
     onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
       children.props.onPointerDown?.(event);
       hide();
+      suppressClick.current = false;
+      touchPress.current = null;
+      if (disabled || (event.pointerType !== 'touch' && event.pointerType !== 'pen')) return;
+      touchPress.current = { x: event.clientX, y: event.clientY };
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        suppressClick.current = true;
+        setOpen(true);
+      }, LONG_PRESS_MS);
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLElement>) => {
+      children.props.onPointerUp?.(event);
+      clearTimer();
+      touchPress.current = null;
+    },
+    onPointerCancel: (event: React.PointerEvent<HTMLElement>) => {
+      children.props.onPointerCancel?.(event);
+      touchPress.current = null;
+      suppressClick.current = false;
+      hide();
+    },
+    onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
+      children.props.onPointerMove?.(event);
+      const start = touchPress.current;
+      // A finger that has moved into a scroll no longer owns a held tooltip.
+      if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+        touchPress.current = null;
+        hide();
+      }
+    },
+    onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      children.props.onPointerLeave?.(event);
+      if (touchPress.current) {
+        touchPress.current = null;
+        hide();
+      }
+    },
+    onContextMenu: (event: React.MouseEvent<HTMLElement>) => {
+      if (touchPress.current || suppressClick.current) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      else children.props.onContextMenu?.(event);
+    },
+    onClickCapture: (event: React.MouseEvent<HTMLElement>) => {
+      const heldPointer = suppressClick.current;
+      suppressClick.current = false;
+      if (heldPointer && event.detail > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      children.props.onClickCapture?.(event);
     },
   });
 
@@ -681,7 +751,8 @@ export function HoverTip({
           tipRef={tipRef}
           id={tipId}
           label={label}
-          kbd={kbd}
+          kbd={touchPress.current || suppressClick.current ? undefined : kbd}
+          allowTouch
           offset={offset}
           zIndex={zIndex}
           side={side}

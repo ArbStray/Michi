@@ -1,3 +1,4 @@
+import { SettingsStatusLabel } from './terminal/pages/settings/SettingsMotion';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useIsPresent } from 'motion/react';
 import { randomUuid, redactRemoteLog, type RemoteConnectionDiagnostic } from 'michi-shared';
@@ -86,11 +87,11 @@ export function RemoteDesktopConnect({ onConnected }: {
         aria-invalid={error ? true : undefined}
         onChange={event => { setHost(event.target.value); setDiagnostic(null); setInstallHost(null); setMessage(''); setError(''); setWarnings([]); setRuntimes(null); }}
         onKeyDown={event => { if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); void connect(false); } }} />
-      <Button variant="primary" disabled={busy || sendingDiagnostic || !host.trim()} onClick={() => { void connect(false); }}>{busy ? 'Connecting…' : 'Connect'}</Button>
+      <Button busy={busy} busyLabel="Connecting…" variant="primary" disabled={sendingDiagnostic || !host.trim()} onClick={() => { void connect(false); }}>Connect</Button>
     </div>
     <p id={hostHintId} className="remote-connect__hint">Use the same host you connect to in Terminal.</p>
     {message && <p className="remote-connection-notice" role="status" aria-live="polite"
-      data-tone={runtimes ? 'success' : undefined}>{message}</p>}
+      data-tone={runtimes ? 'success' : undefined}><SettingsStatusLabel kind={runtimes ? 'ready' : stage.current}>{message}</SettingsStatusLabel></p>}
     {installHost === host && <div className="remote-connect__install">
       <p>Michi will prepare Node.js if needed, fetch its source and build here. It runs in the background. First setup may take a few minutes.</p>
       <Button variant="primary" disabled={busy} onClick={() => { void connect(true); }}>Install and connect</Button>

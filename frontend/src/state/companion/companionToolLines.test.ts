@@ -61,7 +61,7 @@ describe('the Companion’s tool calls in plain words', () => {
       [tool('@michi/companion_edit_watch', { action: 'list' }), 'Looked at what it watches'],
       [tool('@michi/companion_edit_watch', { action: 'add', kind: 'cr.author', subject: 'caseylee', packages: ['ExampleCatalog*'] }), 'Now watching CRs by caseylee · ExampleCatalog*'],
       [tool('@michi/companion_edit_watch', { action: 'remove', id: 'pipeline:Checkout' }), 'Stopped watching Pipeline Checkout'],
-      [tool('@michi/companion_edit_watch', { action: 'preset', id: 'cr.review', on: false }), 'Stopped watching reviews waiting on you'],
+      [tool('@michi/companion_edit_watch', { action: 'preset', id: 'cr.review', on: false }), 'Stopped watching reviews that need you'],
       [tool('@michi/companion_edit_watch', { action: 'add', kind: 'cr.author', subject: 'robinkay' }, 'failed'), 'Couldn’t change what it watches'],
       [tool('@michi/companion_propose', { kind: 'watches.update', payload: {} }), 'Suggested a change to what it watches'],
       [tool('@michi/companion_set_notifications', { level: 'off' }), 'Turned off notifications'],

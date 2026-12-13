@@ -11,42 +11,10 @@ import { useNow } from '../../../hooks/useNow';
 import { useEmbeddedChatNode } from '../../../state/useEmbeddedChatNode';
 import { getScheduledJobRun, moveScheduledRunToWorkspace } from '../../../services/api/scheduledJobs';
 import { openScheduledHome, setScheduledCrumb } from './scheduledNav';
-import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
+import { useScheduledJobRead } from '../../../state/scheduledRunNotice';
 import { StatusDot } from './ScheduledJobDetail';
 import { RUN_STATUS_LABELS, formatDateTime, formatDuration } from './scheduleModel';
 import { backendConnectionIdForWorkspace } from '../../../config/backendConnections';
-import { useVisiblePoll } from '../../../state/visiblePoll';
-
-/** The run, refreshed while it changes (its lifecycle frames, and a poll while it runs). */
-function useRun(runId: string, jobId: string) {
-  const [run, setRun] = React.useState<ScheduledJobRunDto | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  const load = React.useCallback((signal?: AbortSignal) => {
-    getScheduledJobRun(runId, signal)
-      .then((next) => { setRun(next); setError(null); })
-      .catch((reason: unknown) => {
-        if (signal?.aborted) return;
-        setError(reason instanceof Error ? reason.message : 'Could not load the run');
-      });
-  }, [runId]);
-  React.useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    const onRun = (event: Event) => {
-      const detail = (event as CustomEvent<{ jobId?: string }>).detail;
-      if (detail?.jobId === jobId) load();
-    };
-    window.addEventListener(SCHEDULED_JOB_RUN_WINDOW_EVENT, onRun);
-    return () => {
-      controller.abort();
-      window.removeEventListener(SCHEDULED_JOB_RUN_WINDOW_EVENT, onRun);
-    };
-  }, [jobId, load]);
-  const running = run?.status === 'running';
-  const poll = React.useCallback(() => load(), [load]);
-  useVisiblePoll(poll, { intervalMs: 10_000, enabled: running, focus: false });
-  return { run, setRun, error };
-}
 
 /**
  * One run of a job, on the Scheduled page, as a conversation reads anywhere
@@ -61,7 +29,9 @@ export function ScheduledRunPage({ job, runId, now: pageNow, onOpenJob }: {
   /** The job's details and run history. */
   onOpenJob: () => void;
 }) {
-  const { run, setRun, error } = useRun(runId, job.id);
+  const { data: run, setData: setRun, error } = useScheduledJobRead(job.id, runId, getScheduledJobRun, 'Could not load the run', {
+    pollWhile: (current) => current?.status === 'running',
+  });
   // A running run's duration counts up each second; the page's clock is coarser.
   const running = run?.status === 'running';
   const tick = useNow(1_000, running);

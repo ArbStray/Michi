@@ -11,7 +11,7 @@ import type { AgentRuntime, MaintenanceExecutionContext, StructuredCompletion, S
 import { memoryTool } from '../src/agents/memoryTools';
 import { registerRuntime } from '../src/agents/registry';
 import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
-import { pauseMichi, resumeMichi } from '../src/services/michiPause';
+import { pauseMichi } from '../src/services/michiPause';
 import { metaAgentUsageToday, startOfLocalDay } from '../src/services/metaAgent/todayUsage';
 import { beginTurn, deleteWorkspace, finalizeTurn, setAiGlobalContext } from '../src/services/dbRepository';
 import { closeDb, getDb, initDb } from '../src/services/db';

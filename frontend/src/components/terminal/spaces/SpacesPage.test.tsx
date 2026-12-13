@@ -9,7 +9,7 @@ vi.mock('../../../state/chatStore', () => ({ useChatProjects: () => ({ projects:
   { id: 'ws-local', name: 'Local workspace', backendConnectionId: 'local' },
   { id: 'remote-ws', name: 'Remote workspace', backendConnectionId: 'remote-1' },
 ], activeProject: null }) }));
-vi.mock('./home/SpacesHome', () => ({ default: () => <h1>Home</h1> }));
+vi.mock('./home/SpacesHome', () => ({ default: () => <h1>Pages</h1> }));
 vi.mock('./home/WorkspaceHome', () => ({ default: ({ workspaceId, backendConnectionId, onOpenPage }: { workspaceId: string; backendConnectionId: string; onOpenPage: (route: unknown) => void }) => (
   <button type="button" onClick={() => onOpenPage({ pageId: 'space-1', workspaceId, backendConnectionId })}>{`Home of ${workspaceId}`}</button>
 ) }));
@@ -47,7 +47,7 @@ describe('Spaces main area', () => {
 
   it('shows a workspace home nobody else answered for, until the shell’s own target changes', async () => {
     const view = render(<SpacesPage target={{ kind: 'home' }} onOpenPage={vi.fn()} />);
-    await screen.findByRole('heading', { level: 1, name: 'Home' });
+    await screen.findByRole('heading', { level: 1, name: 'Pages' });
     act(() => requestWorkspaceHome({ workspaceId: 'ws-local', backendConnectionId: 'local' }));
     expect(await screen.findByRole('button', { name: 'Home of ws-local' })).toBeTruthy();
     view.rerender(<SpacesPage target={{ kind: 'workspace', workspaceId: 'remote-ws', backendConnectionId: 'remote-1' }} onOpenPage={vi.fn()} />);
@@ -97,7 +97,7 @@ describe('Spaces main area', () => {
     const opener = screen.getByRole('button', { name: 'New page' });
     opener.focus();
     fireEvent.click(opener);
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Create a page' }).contains(document.activeElement)).toBe(true));
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'New page' }).contains(document.activeElement)).toBe(true));
     close();
     expect(document.activeElement).toBe(opener);
     expect(screen.queryByRole('dialog')).toBeNull();

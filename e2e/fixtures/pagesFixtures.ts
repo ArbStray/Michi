@@ -1,5 +1,5 @@
 import type { Route } from '@playwright/test';
-import type { AllTasksDto, HomeConversationItem, PageBlock, PageChangeDto, PageDatabase, PageDatabaseEditOp, PageDatabaseView, PageDto, PageLayoutPreferences, PageSummaryDto, SpaceSummaryDto, TaskActivity, TaskOrigin, ThreadCardItem } from 'michi-shared';
+import type { AllTasksDto, HomeConversationItem, PageBlock, PageChangeDto, PageDatabase, PageDatabaseEditOp, PageDatabaseView, PageDto, PageLayoutPreferences, SpaceSummaryDto, TaskActivity, TaskOrigin, ThreadCardItem } from 'michi-shared';
 import { allTasksColumns, applyPageDatabaseOps, applyPageOps, parseUserPageOps, TASK_DATABASE_TITLE, taskDatabaseColumns, taskDatabaseViews } from 'michi-shared';
 
 /** Small stateful native Pages API for browser-only acceptance. It models only

@@ -4,7 +4,6 @@
  * agent's link allow-list, while a reply to the user keeps the surrounding
  * renderer. Every other pane renders as before.
  */
-import React from 'react';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { MessageBlock } from './MessageBlock';

@@ -21,6 +21,7 @@ import {
   CodexBinaryNotFoundError,
   CodexAuthMissingError,
   codexHome,
+  codexBinaryIdentity,
 } from '../src/adapters/codex/codexBinary';
 
 // ─── env save/restore helpers ─────────────────────────────────────────────────
@@ -204,4 +205,49 @@ describe('codexBinary', () => {
     invalidateCodexBinaryCache();
     assert.equal(fs.existsSync(cacheFile), false);
   });
+});
+
+test('codexBinaryIdentity changes when an update relinks or replaces the CLI', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-identity-'));
+  try {
+    const v1 = path.join(dir, '0.174.0.1029', 'codex');
+    const v2 = path.join(dir, '0.174.0.1033', 'codex');
+    for (const file of [v1, v2]) {
+      fs.mkdirSync(path.dirname(file));
+      fs.writeFileSync(file, '#!/bin/sh\n', { mode: 0o755 });
+    }
+    const shim = path.join(dir, 'bin-codex');
+    fs.symlinkSync(v1, shim);
+    const started = codexBinaryIdentity(shim);
+    assert.equal(typeof started, 'string');
+    assert.equal(codexBinaryIdentity(shim), started);
+
+    // Homebrew and toolbox point the link at the new install.
+    fs.rmSync(shim);
+    fs.symlinkSync(v2, shim);
+    assert.notEqual(codexBinaryIdentity(shim), started);
+
+    // A link recreated to the same launcher at a later update (toolbox's shim);
+    // the filesystem may hand the new link the old one's inode.
+    const relinked = codexBinaryIdentity(shim);
+    fs.rmSync(shim);
+    fs.symlinkSync(v2, shim);
+    const later = new Date(Date.now() + 86_400_000);
+    fs.lutimesSync(shim, later, later);
+    assert.notEqual(codexBinaryIdentity(shim), relinked);
+
+    // A binary replaced in place.
+    const plain = path.join(dir, 'codex-plain');
+    fs.writeFileSync(plain, '#!/bin/sh\n', { mode: 0o755 });
+    const before = codexBinaryIdentity(plain);
+    fs.rmSync(plain);
+    fs.writeFileSync(plain, '#!/bin/sh\necho new\n', { mode: 0o755 });
+    assert.notEqual(codexBinaryIdentity(plain), before);
+
+    fs.rmSync(v2);
+    assert.equal(codexBinaryIdentity(shim), null);
+    assert.equal(codexBinaryIdentity(path.join(dir, 'missing')), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

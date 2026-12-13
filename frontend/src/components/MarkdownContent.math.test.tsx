@@ -5,6 +5,18 @@ import MarkdownContent from './MarkdownContent';
 // rehype-katex is loaded lazily (dynamic import in an effect), so assertions
 // about rendered math must waitFor the `.katex` output to appear.
 describe('MarkdownContent math', () => {
+  it('keeps cold math in its paragraph and remounts typeset math in the first frame', async () => {
+    const text = 'Mass is $m$. Then energy is $E$.';
+    const cold = render(<MarkdownContent text={text} />);
+    expect(cold.container.querySelector('p .math-pending')?.textContent).toBe('m');
+    expect(cold.container.querySelector('[data-michi-code-block]')).toBeNull();
+    await waitFor(() => expect(cold.container.querySelector('.katex.math-arriving')).not.toBeNull());
+    cold.unmount();
+    const warm = render(<MarkdownContent text={text} />);
+    expect(warm.container.querySelectorAll('.katex')).toHaveLength(2);
+    expect(warm.container.querySelector('.math-arriving')).toBeNull();
+  });
+
   it('reverts leaked ${…} template interpolations to text, not math', async () => {
     // Two `$` from a JS template literal pair up in remark-math; the trailing
     // $x^2$ guarantees katex loads, and the interpolation must survive as text.

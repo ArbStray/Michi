@@ -4,8 +4,8 @@
  * built-in edge routing, better crossing minimization and edge-node obstacle
  * avoidance.
  *
- * The hook returns the same shape as Map.tsx's synchronous dagre pass, which
- * stands in only until ELK's first asynchronous result lands.
+ * The current-input status lets Map measure and frame its first layout before
+ * showing it. Dagre remains available when the engine fails.
  */
 import { useState, useEffect, useRef } from 'react';
 import type { ELK, ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api';
@@ -52,24 +52,36 @@ interface UseElkLayoutParams {
   cardHeights: ReadonlyMap<string, number>;
 }
 
+type LayoutCompletion = {
+  ids: readonly string[];
+  edges: readonly ProjectEdge[];
+  cardHeights: ReadonlyMap<string, number>;
+  layout: ElkLayoutResult;
+};
+
 export function useElkLayout({
   enabled,
   ids,
   edges,
   cardHeights,
-}: UseElkLayoutParams): ElkLayoutResult {
-  const [result, setResult] = useState<ElkLayoutResult>(null);
+}: UseElkLayoutParams): {
+  layout: ElkLayoutResult;
+  status: 'idle' | 'pending' | 'ready' | 'failed';
+} {
+  const [completion, setCompletion] = useState<LayoutCompletion | null>(null);
   // Generation counter to discard stale async results.
   const genRef = useRef(0);
 
   useEffect(() => {
     if (!enabled) {
-      setResult(null);
       return;
     }
 
+    const complete = (layout: ElkLayoutResult) => {
+      setCompletion({ ids, edges, cardHeights, layout });
+    };
     if (ids.length === 0) {
-      setResult({
+      complete({
         ids: [],
         positions: new Map(),
         edgeRoutes: new Map(),
@@ -155,7 +167,7 @@ export function useElkLayout({
         }
       }
 
-      setResult({
+      complete({
         ids: [...ids],
         positions,
         edgeRoutes,
@@ -165,12 +177,18 @@ export function useElkLayout({
     }).catch((err) => {
       if (genRef.current !== gen) return;
       console.error('[ELK layout error]', err);
-      setResult(null);
+      complete(null);
     });
     return () => { genRef.current += 1; };
   }, [enabled, ids, edges, cardHeights]);
 
-  return result;
+  const current = completion?.ids === ids
+    && completion.edges === edges
+    && completion.cardHeights === cardHeights;
+  return {
+    layout: enabled ? completion?.layout ?? null : null,
+    status: !enabled ? 'idle' : !current ? 'pending' : completion.layout ? 'ready' : 'failed',
+  };
 }
 
 /**

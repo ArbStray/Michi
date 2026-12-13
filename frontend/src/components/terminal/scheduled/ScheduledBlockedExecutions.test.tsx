@@ -34,7 +34,7 @@ describe('Scheduled blocked execution confirmation', () => {
     const dialog = screen.getByRole('dialog', { name: 'Confirm the previous execution has stopped?' });
     expect(within(dialog).getByText(/Only continue after you have verified both have stopped/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => { const button = (screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement); expect(button.disabled).toBe(false); expect(button.getAttribute('aria-disabled')).toBeNull(); });
     expect(state.confirmStopped).not.toHaveBeenCalled();
   });
 
@@ -61,10 +61,11 @@ describe('Scheduled blocked execution confirmation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }));
     fireEvent.click(screen.getByRole('button', { name: 'Both have stopped' }));
     await waitFor(() => expect(state.confirmStopped).toHaveBeenCalledWith('old-run'));
-    expect((screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement).disabled).toBe(true);
+    // While it checks, the button is busy (aria-disabled, keeping focus), not disabled.
+    expect((screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement).getAttribute('aria-disabled')).toBe('true');
     expect(refresh).not.toHaveBeenCalled();
     release({ released: true });
     await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => { const button = (screen.getByRole('button', { name: 'Confirm stopped: Previous scheduled job' }) as HTMLButtonElement); expect(button.disabled).toBe(false); expect(button.getAttribute('aria-disabled')).toBeNull(); });
   });
 });

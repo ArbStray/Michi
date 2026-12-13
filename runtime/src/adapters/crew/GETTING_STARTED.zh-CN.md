@@ -1,6 +1,6 @@
 # 在 Michi 中使用 KiroCrew
 
-更新于 2026-11-18，适用于 Michi Crew App **0.6.1**。文末的真实验收记录基于官方 Crew **0.9.0-insider.6**。
+更新于 2026-12-03，适用于 Michi Crew App **0.6.2**。文末的真实验收记录基于官方 Crew **0.9.0-insider.6**。
 
 Crew 提供后端；一次接入后，聊天、审批、模型、Memory、恢复和分叉都在 **Michi** 操作。**Michi MCP 和 sessionApproval 必选，App 已默认包含。** 保持 Crew 运行。
 
@@ -8,7 +8,7 @@ Crew 提供后端；一次接入后，聊天、审批、模型、Memory、恢复
 
 公开安装器默认把代码放在 `~/Michi`；请按第 8 节从该目录运行兼容 helper，生成带明确安装路径的 Crew App，并将生成文件保存到专用持久目录，再完成第 3 节授权。不要把公开安装目录与 `~/.michi` 数据目录混淆。
 
-下方直接安装 `~/.michi/crew-app` 的流程仅适用于确实把源码和构建安装在 `~/.michi` 的用户。macOS 桌面 App 位于 `~/Applications/michi.app`。先更新到包含 Crew App 0.6.1 的版本：
+下方直接安装 `~/.michi/crew-app` 的流程仅适用于确实把源码和构建安装在 `~/.michi` 的用户。macOS 桌面 App 位于 `~/Applications/michi.app`。先更新到包含 Crew App 0.6.2 的版本。已安装的 App 较旧时，Michi 显示 **Sync Crew App** 并阻止新的 Crew 任务：
 
 ```sh
 michi update
@@ -132,6 +132,7 @@ Crew 自己的 allowlist、治理策略和全局 YOLO 仍先执行。
 | Reconnect Crew，或报 "token exchange failed (HTTP 403): invalid secret" | Kiro Crew 0.13 要求 owner 重新启用一次 App 才让 Michi 登录。在输入框旁点 Reconnect Crew，或在 Crew Apps 里把 michi-crew-runtime 关掉再打开。Michi 从 Kiro Crew 取回 App 密钥，只放内存。 |
 | Crew 不可用 / 无法建会话 | 检查官方 Gateway 正在运行、App 为 Enabled、Node 和 ACP 构建存在；自定义 Gateway 仅支持 loopback。 |
 | MCP 没有 caller identity / 找不到路由 | 确认官方 Stub / Routed 已开启且批准启动；重启 Gateway，新建测试对话。普通 stdio 配置不能替代官方 caller 路由。 |
+| Crew 0.14 上 Stub / Routed 已开，MCP 仍没有 caller identity | App 0.6.1 的启动程序会被 Crew 0.14 误判为读取对话文件夹，于是每个对话各起一份。把 App Sync 到 0.6.2，在 MCP Management 里对它那一行点 **Approve update**，再重启 Gateway。还在 0.6.1 时：`kirocrew config set mcp_gateway.cwd_use '{"michi-crew-runtime:michi": "not_used"}'`，再 `kirocrew restart --when-idle`。 |
 | 安装目录没有 Crew 文件或 Runtime | 升级到包含 Crew 支持的安装版；本地开发合并不会自动发布或更新安装版。 |
 | MCP 仍走旧代码 | 自定义安装请检查 MICHI_CREW_INSTALL_DIR；旧生成目录按第 8 节刷新来源。 |
 | Ask 不弹审批卡 | 确认 sessionApproval 已同意且 App Enabled；查看 Crew allowlist / 全局 YOLO 是否先自动批准；检查全局权限设置。 |

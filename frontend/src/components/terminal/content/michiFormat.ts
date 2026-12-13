@@ -2,7 +2,7 @@ import { timeOf, type MichiThreadState } from 'michi-shared';
 
 export function michiStateLabel(state: MichiThreadState, doneBy?: 'user' | 'agent'): string {
   switch (state) {
-    case 'waiting': return 'Waiting on you';
+    case 'waiting': return 'Needs you';
     case 'doing': return 'In progress';
     case 'stalled': return 'Stalled';
     case 'done': return doneBy === 'agent' ? 'Agent says done' : 'Done';

@@ -21,6 +21,7 @@ import {
   extractTurnMetadata,
   finalizeTurnContent,
   TURN_ERROR_CODES,
+  providerTurnErrorCode,
   selfTurnAssistantId,
   userTurnAssistantId,
   type UserInputAnswer,
@@ -32,9 +33,11 @@ import {
 import type { AgentSession, CompactResult, SteerResult, CancelAck, MaintenanceTurnContext, SkillTurnInvocation } from "./types";
 import { getRuntime } from "./registry";
 import type { NormalizedEvent } from "../services/chatEvents";
-import { chatStreamErrorCode, createChatStreamError, toChatStreamEvent, withStreamErrorCode } from "../routes/chatStreamEvents";
+import { chatStreamErrorCode, createChatStreamError, toChatStreamEvent } from "../routes/chatStreamEvents";
+import { TurnChangeCollector } from '../services/turnChangeCollector';
 import { decodeMichiHostEvent } from "./hostEvents";
 import { beginTurn, checkpointTurn, finalizeTurn, getNode } from "../services/dbRepository";
+import { announcingClaims, beginCanClaim, steerCanClaim } from "../services/conversationClaim";
 import { BACKEND_RESTARTED_ERROR, BACKEND_RESTARTED_MESSAGE } from "../services/turnPersistence.recipes";
 import { getDb } from "../services/db";
 import { log as appLog } from "../services/logger";
@@ -54,6 +57,7 @@ import { chatNodeOf, isRunOwner } from './ownerMapping';
 import { observeTurnTrust, recordUntrustedSource, type RecordSourceOptions, type TrustSource, type TurnRef } from '../services/turnTrust';
 import { recordTypedText, releaseTypedText } from '../services/memory/typedText';
 import { coreBeginAndFinalizeTurn } from '../services/turnPersistence.core';
+import { SCHEDULED_SUBAGENTS_OFF_CONTEXT, scheduledTurnAgentRunsForMessage } from '../services/scheduledJobs/agentRuns';
 import { mainThreadDb } from '../services/turnPersistence.mainAdapter';
 import { memoryInjector as defaultMemoryInjector, type MemoryInjector, type PreparedMemoryContext } from './memoryInjection';
 import { instructionsInjector as defaultInstructionsInjector, type InstructionsInjector, type PreparedInstructionsContext } from './instructionsInjection';
@@ -110,6 +114,8 @@ interface TurnLog {
   humanOrigin?: boolean;
   /** The runtime the turn ran on, for TurnFinalizedEvent. */
   runtimeId?: string | null;
+  /** What the turn's runtime reported it changed (file_change, turn_diff), recorded once the turn is saved. */
+  changes?: TurnChangeCollector;
   /** onTurnFinalized listeners have been told about this turn. */
   finalizedNotified?: boolean;
   /** See StartTurnArgs.skill. */
@@ -196,26 +202,28 @@ export interface TurnPersistence {
   beginAndFinalize?(snapshot: DurableTurnSnapshot): PostSelfMessageResult | Promise<PostSelfMessageResult>;
 }
 
+// A begin or a steer can claim a conversation the person did not start;
+// announcingClaims tells every window (services/conversationClaim.ts).
 const repositoryTurnPersistence: TurnPersistence = {
-  begin: (snapshot) => {
+  begin: announcingClaims((snapshot) => {
     if (isDbWorkerReady()) {
       return dbWorker.beginTurn(snapshot).then(() => {});
     }
     beginTurn(snapshot);
-  },
+  }, beginCanClaim),
   // Checkpoints are idempotent and non-critical: one lost to a process exit
   // leaves the previous one, and finalize persists the terminal state. The
   // scheduler calls this from its own timer, after the events were broadcast,
   // so without the worker the write runs here; the hub logs a failure.
-  checkpoint: (snapshot) => isDbWorkerReady()
+  checkpoint: announcingClaims((snapshot) => isDbWorkerReady()
     ? dbWorker.checkpointTurn(snapshot)
-    : { payloadBytes: checkpointTurn(snapshot).payloadBytes },
-  finalize: (snapshot) => {
+    : { payloadBytes: checkpointTurn(snapshot).payloadBytes }, steerCanClaim),
+  finalize: announcingClaims((snapshot) => {
     if (isDbWorkerReady()) {
       return dbWorker.finalizeTurn(snapshot).then(() => {});
     }
     finalizeTurn(snapshot);
-  },
+  }, steerCanClaim),
   // A read on this thread's connection sees what the worker committed.
   completionFacts: (nodeId) => {
     const node = getNode(nodeId);
@@ -437,6 +445,10 @@ export interface TurnFinalizedEvent {
   errorCode: string | null;
   runtimeId: string | null;
   completedAt: number;
+  /** The turn's assistant message, as saved. */
+  assistantMessageId: string;
+  /** What the turn's runtime reported it changed; absent when it reported nothing. */
+  changes?: TurnChangeCollector;
 }
 
 /**
@@ -867,6 +879,8 @@ export class ChatHub {
       outcome: persisted ? snapshot.status : 'error',
       persisted,
       stopReason: snapshot.stopReason ?? null,
+      assistantMessageId: log.assistantId,
+      ...(log.changes ? { changes: log.changes } : {}),
       error: snapshot.error ?? null,
       errorCode: terminal?.event === CHAT_STREAM_EVENTS.error ? terminal.data.code ?? null : null,
       runtimeId: log.runtimeId ?? null,
@@ -893,6 +907,14 @@ export class ChatHub {
 
   isActive(chatId: string): boolean {
     return this.turns.get(chatId)?.status === "active";
+  }
+
+  /** The node's active turn, including a chat keyed by runtime session id. */
+  activeTurnIdForNode(nodeId: string, turnId?: string): string | null {
+    for (const log of this.turns.values()) {
+      if (log.nodeId === nodeId && log.status === 'active' && (turnId === undefined || log.turnId === turnId)) return log.turnId;
+    }
+    return null;
   }
 
   isOwnerTurnActive(chatId: string): boolean {
@@ -1890,12 +1912,21 @@ export class ChatHub {
     });
   }
 
-  /** What a turn about to be sent carries of the chat's delegation policy (agents/delegationInjection), or null. */
+  /**
+   * What a turn about to be sent carries of the chat's delegation policy
+   * (agents/delegationInjection), or null. A scheduled job's turn whose
+   * subagents are refused (services/scheduledJobs/agentRuns.ts) carries a
+   * line saying so instead, for that turn only: the session keeps what it
+   * holds of the policy for the user's own turns.
+   */
   private prepareDelegation(session: AgentSession, log: TurnLog): PreparedDelegationContext | null {
     if (!this.delegationInjector) return null;
     if (this.leadsWithRuntimeCommand(log)) {
       this.delegationInjector.forget(session);
       return null;
+    }
+    if (scheduledTurnAgentRunsForMessage(log.nodeId, log.snapshot.userMessage?.metadata)?.decision === 'refuse') {
+      return { text: SCHEDULED_SUBAGENTS_OFF_CONTEXT, delivered: () => {} };
     }
     return this.delegationInjector.prepare({ session, ownerUserId: log.ownerUserId, nodeId: log.nodeId });
   }
@@ -2505,6 +2536,10 @@ export class ChatHub {
         await this.finishRuntimeTurn(chatId, log, injected, ev);
         break;
       }
+      if (ev.kind === 'file_change' || ev.kind === 'turn_diff') {
+        (log.changes ??= new TurnChangeCollector()).add(ev);
+        continue;
+      }
       const wire = toChatStreamEvent(ev);
       if (wire) this.append(chatId, log, wire);
     }
@@ -2815,7 +2850,8 @@ export class ChatHub {
     const reportedKind = err instanceof ReportedRuntimeError && err.code !== undefined && RUNTIME_ERROR_KINDS.has(err.code)
       ? err.code
       : undefined;
-    const code = interruptedByShutdown ? BACKEND_RESTARTED_ERROR : chatStreamErrorCode(err) ?? acpErrorKind ?? reportedKind;
+    const providerCode = providerTurnErrorCode(err) ?? providerTurnErrorCode(rpcData);
+    const code = interruptedByShutdown ? BACKEND_RESTARTED_ERROR : providerCode ?? chatStreamErrorCode(err) ?? acpErrorKind ?? reportedKind;
     if (err instanceof ReportedRuntimeError && err.category !== undefined) log.errorCategory = err.category;
     if (interruptedByShutdown) {
       message = BACKEND_RESTARTED_MESSAGE;

@@ -25,12 +25,16 @@ const painted = () => highlights.get('pane-find')?.ranges ?? [];
 const message = (id: string, role: 'user' | 'assistant', text: string): ChatMessage =>
   ({ id, role, text, toolCalls: [], streaming: false }) as ChatMessage;
 
-function Frame({ m }: { m: ChatMessage }) {
+/** How a turn failed: its message then ends the transcript with the failure line. */
+interface Failure { errorKind: string; errorMessage: string }
+
+function Frame({ m, failed }: { m: ChatMessage; failed?: Failure }) {
   return (
     <div data-msg-id={m.id}>
       <MessageBlock
         m={m} index={0} isDark={false} copyText={() => ''} onRetry={() => {}} showThoughts={false}
         density="comfortable" usageInfo={m.role === 'assistant' ? { durationMs: 1_000, totalTokens: 1_200 } : undefined}
+        isErrorTail={!!failed} errorKind={failed?.errorKind} errorMessage={failed?.errorMessage}
       />
     </div>
   );
@@ -50,14 +54,26 @@ function Pane({ messages, open = true, before, children, onVisitMatch }: {
   );
 }
 
+it('opens with a fade, closes immediately, and mounts an existing bar settled', () => {
+  const view = render(<Pane messages={[]} open={false} />);
+  view.rerender(<Pane messages={[]} />);
+  expect(view.container.querySelector('.t-pane-find')?.hasAttribute('data-enter')).toBe(true);
+  view.rerender(<Pane messages={[]} open={false} />);
+  expect(view.container.querySelector('.t-pane-find')).toBeNull();
+  view.unmount();
+  expect(render(<Pane messages={[]} />).container.querySelector('.t-pane-find')?.hasAttribute('data-enter')).toBe(false);
+});
+
 /** TPane's wiring: the transcript's shut blocks mount what may hold the query. */
-function FoldPane({ messages, open = true }: { messages: ChatMessage[]; open?: boolean }) {
+function FoldPane({ messages, open = true, failed }: { messages: ChatMessage[]; open?: boolean; failed?: Failure }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const folds = usePaneFindFolds(open);
   return (
     <>
       <div ref={rootRef}>
-        <FindQueryContext.Provider value={folds.query}>{messages.map((m) => <Frame key={m.id} m={m} />)}</FindQueryContext.Provider>
+        <FindQueryContext.Provider value={folds.query}>
+          {messages.map((m, i) => <Frame key={m.id} m={m} failed={i === messages.length - 1 ? failed : undefined} />)}
+        </FindQueryContext.Provider>
       </div>
       <PaneFind open={open} rootRef={rootRef} onClose={() => {}} onSearch={folds.onSearch} searched={folds.searched} />
     </>
@@ -316,19 +332,19 @@ describe('PaneFind', () => {
   });
 
   it('opens a shut disclosure that renders its body anew, at once, on the hit it visits', async () => {
-    // A multi-model plan's result: one line whose Show opens the body (Reveal).
+    // A multi-model plan's result: one line that opens the body (Reveal).
     const result = {
       ...message('u2', 'user', '### Codex (Fork)\nMove the HoverBar into the row.'),
       threadMessage: { fromNodeId: 'caller', fromTitle: 'Memory timing', hop: 2, plan: { runId: 'wfr_1', step: 'synthesis', branches: 3 } },
     } as ChatMessage;
     render(<FoldPane messages={[result]} />);
-    const show = screen.getByRole('button', { name: 'Show' });
+    const show = screen.getByRole('button', { name: 'Results from 3 branches' });
     await search('hoverbar');
     expect(counter()).toBe('1 / 1');
     expect(painted().map(isShut)).toEqual([true]);
 
     fireEvent.keyDown(input(), { key: 'Enter' });
-    expect(show.textContent).toBe('Hide');
+    expect(show.getAttribute('aria-expanded')).toBe('true');
     const visited = flashed.at(-1)!;
     expect(visited.toString()).toBe('HoverBar');
     expect(visited.startContainer.isConnected).toBe(true);
@@ -337,6 +353,23 @@ describe('PaneFind', () => {
     const body = visited.startContainer.parentElement!.closest<HTMLElement>('[data-reveal="disclosure"]')!;
     expect(body.style.height).not.toBe('1px');
     expect(painted()).toEqual([visited]);
+  });
+
+  it('finds what a failed turn\'s shut Details holds, and opens Details on the hit it visits', async () => {
+    render(<FoldPane messages={[answer]} failed={{ errorKind: 'provider_overloaded', errorMessage: 'API Error: 529 overloaded_error' }} />);
+    const details = screen.getByRole('button', { name: 'Details' });
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.textContent).not.toContain('overloaded_error');
+
+    await search('overloaded_error');
+    expect(counter()).toBe('1 / 1');
+    expect(painted().map(isShut)).toEqual([true]);
+    expect(details.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(details.getAttribute('aria-expanded')).toBe('true');
+    expect(flashed.at(-1)!.toString()).toBe('overloaded_error');
+    expect(isShut(flashed.at(-1)!)).toBe(false);
   });
 
   it('opens a long message whose clamp hides the hit it visits, not one whose hit shows', async () => {

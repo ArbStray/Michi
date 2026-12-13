@@ -13,6 +13,12 @@ interface State {
 export default class PaneErrorBoundary extends React.Component<Props, State> {
   state: State = { error: null };
 
+  private canFade = false;
+
+  componentDidMount() {
+    this.canFade = !this.state.error;
+  }
+
   static getDerivedStateFromError(error: Error): State {
     return { error };
   }
@@ -21,7 +27,8 @@ export default class PaneErrorBoundary extends React.Component<Props, State> {
     console.error(`[PaneErrorBoundary:${this.props.paneId}]`, error, info.componentStack);
   }
 
-  componentDidUpdate(prevProps: Props) {
+  componentDidUpdate(prevProps: Props, previous: State) {
+    if (previous.error && !this.state.error) this.canFade = false;
     if (prevProps.paneId !== this.props.paneId && this.state.error) {
       this.setState({ error: null });
     }
@@ -31,7 +38,7 @@ export default class PaneErrorBoundary extends React.Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     return (
-      <div
+      <div role="alert" data-pane-notice-arrived={this.canFade || undefined}
         style={{
           flex: 1,
           display: 'flex',

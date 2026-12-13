@@ -35,7 +35,9 @@
 /* Inline: one quiet line under a changed block, or a suggestion card */
 .page-change-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; color: var(--term-muted); font: var(--fs-sm)/1.5 var(--ui-font); }
 .page-change-line > svg { color: var(--term-accent); flex: none; }
-.page-change-line__lead { color: var(--term-accent-text); transition: color var(--t-brief) ease; }
+.page-change-line__lead { position: relative; max-width: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--term-accent-text); transition: color var(--t-brief) ease; }
+.page-change-line__lead [data-leaving] { position: absolute; inset-inline-start: 0; }
+.page-change-line__lead[data-width-settling] { overflow: clip; }
 .page-change-line > svg { transition: color var(--t-brief) ease; }
 .page-change-line[data-state='reverted'] .page-change-line__lead,
 .page-change-line[data-state='dismissed'] .page-change-line__lead { color: var(--term-muted); }
@@ -102,3 +104,10 @@
   .page-change-line[data-state='pending'] .page-change-link { transition: none; }
 }
 .page-change-prop__from { display: inline-flex; gap: 5px; margin-left: auto; color: var(--term-muted); font-size: var(--fs-sm); }
+
+.page-history-undo-limit {
+  border-top: 1px solid var(--term-line);
+  padding: 4px 11px;
+  color: var(--term-accent-text);
+  font-size: var(--fs-sm);
+}

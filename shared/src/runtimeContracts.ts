@@ -1,3 +1,4 @@
+import type { WorkflowRoleAccess } from './workflowScript';
 import { CAPABILITY_KEYS } from './harness';
 import type { CapabilityAvailability, CapabilityDescriptor, EventConfidence } from './harness';
 import { isReasoningLevel, sanitizeReasoningLevels } from './reasoning';
@@ -223,6 +224,12 @@ function entries<T>(value: unknown, normalize: (value: unknown) => T | undefined
   return Array.isArray(value) ? value.flatMap((item) => { const out = normalize(item); return out === undefined ? [] : [out]; }) : [];
 }
 
+export function workflowThreadRefusal(runtimeId: string, capabilities: Pick<AgentCapabilities, 'workflowLane'>, access: WorkflowRoleAccess = 'read-only'): string | null {
+  return access === 'read-only' && capabilities.workflowLane === false
+    ? `Runtime "${runtimeId}" cannot run a thread role with read-only access: nothing holds its steps to reading`
+    : null;
+}
+
 /** Missing legacy capabilities stay disabled; no provider support is inferred from an ID. */
 export function normalizeAgentCapabilities(value: unknown): AgentCapabilities | null {
   const raw = object(value);
@@ -238,6 +245,7 @@ export function normalizeAgentCapabilities(value: unknown): AgentCapabilities | 
     saveContext: raw.saveContext === true, spawnBranches: raw.spawnBranches === true,
     nativeResume: raw.nativeResume === true,
     ...(Array.isArray(raw.nativeResumeSettings) ? { nativeResumeSettings: [...new Set(raw.nativeResumeSettings.filter((setting): setting is 'model' | 'reasoning' => setting === 'model' || setting === 'reasoning'))] } : {}),
+    ...(raw.structuredOutput === 'native' || raw.structuredOutput === 'tool' ? { structuredOutput: raw.structuredOutput } : {}),
     ...(raw.ultracode === true ? { ultracode: true } : {}),
     ...(raw.workflowLane === false ? { workflowLane: false } : {}),
   };

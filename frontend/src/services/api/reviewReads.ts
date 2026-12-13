@@ -2,18 +2,13 @@ import {
   reviewSourceKey, type ReviewReadStartRequest, type ReviewReadStatusDto, type ReviewSourceRef,
 } from 'michi-shared';
 import { backendApiBase, workspaceBackendApiBase } from '../../config/backendConnections';
-import { connectionIdFromApiUrl, serverEntityId } from '../../config/backendIdentity';
+import { connectionIdFromApiUrl } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
+import { serverReviewRef } from './review';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/** A ref with its workspace (and node) ids as the backend names them. */
-function serverRef(ref: ReviewSourceRef, base: string): ReviewSourceRef {
-  if (ref.kind === 'cr') return ref;
-  const connectionId = connectionIdFromApiUrl(base);
-  const workspaceId = serverEntityId(ref.workspaceId, connectionId);
-  return ref.kind === 'turn' ? { ...ref, workspaceId, nodeId: serverEntityId(ref.nodeId, connectionId) } : { ...ref, workspaceId };
-}
+const serverRef = (ref: ReviewSourceRef, base: string): ReviewSourceRef => serverReviewRef(ref, connectionIdFromApiUrl(base));
 
 /** The backend that reads a source: this machine's for a CR (its review provider), the workspace's own for the rest, as services/api/review.ts. */
 function readBase(ref: ReviewSourceRef): string {

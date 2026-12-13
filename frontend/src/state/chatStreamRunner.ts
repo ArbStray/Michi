@@ -5,6 +5,7 @@ import { withMetaAgentTurnContext } from '../services/api/assistant';
 import { parseInlineFollowUpsSentinel } from './assistantParsing';
 import type { ChatAction } from './chatTypes';
 import { subagentActivityAction, subagentListAction } from './subagentStreamActions';
+import { usageSummaryAction } from './usageSummaryAction';
 import { createTurnStreamEffects, doneOutcome } from './turnStreamEffects';
 import { savedTurnResult } from './turnErrorRecovery';
 
@@ -53,6 +54,7 @@ interface RunChatStreamOptions {
     blockAnswer?: import('michi-shared').BlockAnswerSource;
     /** A retried Agent Run wake: the prompt stays Michi's (ChatMessage.agentRunWake). */
     agentRunWake?: import('michi-shared').AgentRunWakeSource;
+    redoes?: import('michi-shared').RedoneMessageSource;
     /** The chats and artifacts it @-mentioned, so an edit or retry after a reload still attaches them. */
     mentions?: Array<{ kind: import('../lib/mentions').MentionKind; refId: string; label: string }>;
   };
@@ -362,22 +364,7 @@ export function runChatStream({
     onSubagentToolActivity: (data) => dispatch(subagentActivityAction(nodeId, currentAssistantId, data)),
     onContextUsage: (data) =>
       dispatch({ type: 'context-usage', nodeId, contextUsagePercentage: data.contextUsagePercentage }),
-    onUsageSummary: (data) =>
-      dispatch({
-        type: 'usage-summary',
-        nodeId,
-        assistantId: currentAssistantId,
-        contextUsagePercentage: data.contextUsagePercentage,
-        totalCredits: data.totalCredits,
-        charge: data.charge,
-        turnDurationMs: data.turnDurationMs,
-        source: data.source,
-        totalTokens: data.totalTokens,
-        inputTokens: data.inputTokens,
-        cachedInputTokens: data.cachedInputTokens,
-        outputTokens: data.outputTokens,
-        reasoningOutputTokens: data.reasoningOutputTokens,
-      }),
+    onUsageSummary: (data) => dispatch(usageSummaryAction(nodeId, currentAssistantId, data)),
     onCancelPhase: (data) => dispatch({ type: 'cancel-phase', nodeId, phase: data.phase }),
     onCompactionStart: () => dispatch({ type: 'compaction', nodeId, active: true }),
     onCompactionEnd: () => dispatch({ type: 'compaction', nodeId, active: false }),

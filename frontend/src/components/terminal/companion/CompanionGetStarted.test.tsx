@@ -1,4 +1,3 @@
-import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_COMPANION_SETTINGS, type CompanionGetStartedDto, type CompanionSettings, type SpacesFirstRunStatus } from 'michi-shared';
 import { companionSnapshot } from '../../../test/companionFixtures';

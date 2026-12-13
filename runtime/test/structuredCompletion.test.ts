@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { claudeAdapterOptions } from '../src/adapters/claude/index';
 import { cheapClaudeModel, completeClaudeStructured } from '../src/adapters/claude/claudeStructured';
+import { CodexRuntime } from '../src/adapters/codex/CodexRuntime';
+import { generateCodexTitle } from '../src/adapters/codex/codexTitleGenerator';
 import { completeCodexStructured, strictOutputSchema } from '../src/adapters/codex/codexStructured';
 import { CODEX_STRUCTURED_BASE_INSTRUCTIONS, CODEX_STRUCTURED_CONFIG_OFF, CODEX_STRUCTURED_FEATURES_OFF } from '../src/adapters/codex/codexProtocol';
 import { createDefaultHost } from '../src/core/defaultHost';
@@ -121,17 +123,27 @@ describe('Claude: one isolated Agent SDK query', () => {
 });
 
 /** A codex app-server that answers a thread's one turn with these deltas and usage. */
-function fakeCodex(deltas: string[], status = 'completed') {
+function fakeCodex(deltas: string[], status = 'completed', options: { configError?: Error; statuses?: unknown; nextCursor?: unknown; finalText?: string; exit?: Error } = {}) {
   const requests: Array<{ method: string; params: any }> = [];
   let listener: ((method: string, params: any) => void) | null = null;
+  let exitListener: ((error: Error) => void) | undefined;
   const client = {
+    ensureStarted: async () => {}, onServerRequest() {}, shutdown: async () => {},
+    onExit(fn: (error: Error) => void) { exitListener = fn; return () => { exitListener = undefined; }; },
     async request(method: string, params: any) {
       requests.push({ method, params });
+      if (method === 'config/read') {
+        if (options.configError) throw options.configError;
+        return { config: {} };
+      }
+      if (method === 'mcpServerStatus/list') return { data: options.statuses ?? [], nextCursor: options.nextCursor };
       if (method === 'thread/start') return { thread: { id: 'thread-1' } };
       if (method === 'turn/start') {
         setImmediate(() => {
+          if (options.exit) { exitListener?.(options.exit); return; }
           listener?.('turn/started', { turn: { id: 'turn-1' } });
           for (const delta of deltas) listener?.('item/agentMessage/delta', { delta });
+          if (options.finalText) listener?.('item/completed', { item: { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: options.finalText } });
           listener?.('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: 2_000, cachedInputTokens: 500, outputTokens: 120 } } });
           listener?.('turn/completed', { turn: { id: 'turn-1', status } });
         });
@@ -145,7 +157,7 @@ function fakeCodex(deltas: string[], status = 'completed') {
       return () => { listener = null; };
     },
   };
-  return { client: client as never, requests };
+  return { client: client as never, requests, hasExitListener: () => !!exitListener };
 }
 
 describe('Codex: one turn on an ephemeral thread', () => {
@@ -181,6 +193,43 @@ describe('Codex: one turn on an ephemeral thread', () => {
       include_permissions_instructions: false, include_apps_instructions: false, include_collaboration_mode_instructions: false,
       include_environment_context: false, web_search: 'disabled',
     });
+  });
+
+  for (const [name, options, reason] of [
+    ['config unreadable', { configError: new Error('config unavailable') }, /config unavailable/],
+    ['status unavailable', { statuses: {} }, /list|status/i],
+    ['malformed pagination cursor', { nextCursor: 7 }, /list|status/i],
+    ['unexpected server', { statuses: [{ name: 'mail', runtimeStatus: 'connected' }] }, /mail/],
+  ] as const) {
+    it(`refuses a structured prompt with ${name}`, async (t) => {
+      const { client, requests } = fakeCodex([], 'completed', options);
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'structured-codex-'));
+      dataDirs.push(dataDir);
+      const host = createDefaultHost({ dataDir, logLevel: 'silent' });
+      const runtime = new CodexRuntime({ host, bridge: {} as never, mcpSlots: {} as never }, { client });
+      t.after(() => runtime.shutdown());
+      await assert.rejects(runtime.completeStructured({ system: 's', prompt: 'p', schema: SCHEMA, model: 'm' }), reason);
+      assert.equal(requests.some(r => r.method === 'turn/start'), false);
+    });
+  }
+
+  it('uses the completed final answer when commentary contains JSON', async () => {
+    const { client } = fakeCodex(['{"wrong":true}'], 'completed', { finalText: '{"result":1}' });
+    const result = await completeCodexStructured({ client, cwd: '/tmp', model: null, system: 's', prompt: 'p', schema: SCHEMA, effort: 'low', config: {} });
+    assert.deepEqual(result.value, { result: 1 });
+    assert.equal(result.text, '{"result":1}');
+  });
+
+  it('structured and title waiters reject with the exit after turn/start resolves', async () => {
+    for (const title of [false, true]) {
+      const exit = new Error('daemon exited (code 19)');
+      const { client, hasExitListener } = fakeCodex([], 'completed', { exit });
+      const common = { client, cwd: '/tmp', model: null, timeoutMs: 200 };
+      const answer = title ? generateCodexTitle({ ...common, instructions: 's', userText: 'p' })
+        : completeCodexStructured({ ...common, system: 's', prompt: 'p', schema: SCHEMA, effort: 'low', config: {} });
+      await assert.rejects(answer, err => err === exit);
+      assert.equal(hasExitListener(), false);
+    }
   });
 
   it('a failed turn fails the call', async () => {

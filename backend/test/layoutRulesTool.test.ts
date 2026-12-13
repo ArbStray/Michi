@@ -41,8 +41,8 @@ function slotFor(nodeId: string, workspaceId: string, extra: Record<string, unkn
   return new McpSlotRegistry().create(nodeId, '/tmp', null, {
     owner: { mode: 'interactive', key: nodeId },
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     ...extra,
   } as never, { nodeId, workspaceId });
 }

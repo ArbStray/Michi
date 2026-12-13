@@ -10,10 +10,10 @@
  */
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseWorkflowRunDto, parseWorkflowScriptPlanView, replaceWorkflowRole, type MultiModelProposalResult, type ReadyModelsDto } from 'michi-shared';
+import { workflowThreadRefusal, parseWorkflowRunDto, parseWorkflowScriptPlanView, replaceWorkflowRole, setWorkflowMetaValue, type MultiModelProposalResult, type ReadyModelsDto } from 'michi-shared';
 import type { AgentSession } from '../src/agents/types';
 import { closeDb, getDb } from '../src/services/db';
-import { proposeMultiModelPlanTool, type MultiModelToolCaller, type MultiModelToolPort } from '../src/agents/multiModelTool';
+import { listReadyModelsTool, proposeMultiModelPlanTool, type MultiModelToolCaller, type MultiModelToolPort } from '../src/agents/multiModelTool';
 import { CheckoutWriteLock } from '../src/services/workflows/executors/checkoutLock';
 import { ThreadExecutor } from '../src/services/workflows/executors/threadExecutor';
 import type { WorkflowScriptToolPort } from '../src/agents/workflowScriptTool';
@@ -27,6 +27,9 @@ import type { ScriptRunRecord } from '../src/services/workflows/store';
 import { getWake } from '../src/services/wakes/wakeStore';
 import { scriptRunEndWakeHarness } from './helpers/scriptRunEndWakes';
 import { caller, CALLER, FakeSteps, makeService, OWNER, runOf, setupDb, until, WORKSPACE, type StepCall } from './helpers/scriptWorkflows';
+import { ClaudeRuntime } from 'michi-runtime/internal/adapters/claude/ClaudeRuntime';
+import { fakeMcpRegistry } from './helpers/fakeMcpRegistry';
+import { claudeTestOptions } from './helpers/claudeTestOptions';
 
 const QUESTION = 'Which cache eviction policy suits a read-heavy API?';
 const BRANCHES = [
@@ -117,8 +120,8 @@ describe('compare.js (fake thread steps, both switches off)', () => {
       assert.equal(plan?.card, 'compare');
       assert.deepEqual(plan?.template, { name: 'compare', source: 'builtin', trusted: false });
       const roles = service.store.get(OWNER, proposal.runId)!.plan.roles;
-      assert.deepEqual(['t1', 't2', 't3', 'synth'].map((key) => [roles[key].profile.runtimeId, roles[key].executor, roles[key].access, roles[key].context]), [
-        ['codex', 'thread', 'read-only', 'fresh'], ['kiro', 'thread', 'read-only', 'fork'], ['pi', 'thread', 'read-only', 'fresh'], ['claude', 'thread', 'read-only', 'fresh'],
+      assert.deepEqual(['t1', 't2', 't3', 'synth'].map((key) => [roles[key].profile.runtimeId, roles[key].executor, roles[key].access, roles[key].context, roles[key].isolation]), [
+        ['codex', 'thread', 'write', 'fresh', 'worktree'], ['kiro', 'thread', 'write', 'fork', 'worktree'], ['pi', 'thread', 'write', 'fresh', 'worktree'], ['claude', 'thread', 'read-only', 'fresh', 'none'],
       ]);
 
       await service.start(OWNER, proposal.runId);
@@ -173,6 +176,20 @@ describe('compare.js (fake thread steps, both switches off)', () => {
       const titles = parseWorkflowRunDto(runOf(hub, proposal.runId))!.nodes.filter((node) => node.kind === 'agent').map((node) => node.title);
       for (const title of labels) assert.ok(titles.includes(title), `${title} in ${titles.join(' | ')}`);
       assert.ok(!titles.includes('Kiro · Sonnet 5'));
+    } finally {
+      await service.close();
+    }
+  });
+
+  test('the built-in synthesis stays read-only through run overrides and edits', async () => {
+    const { service } = makeService(new FakeSteps(answer));
+    try {
+      const refused = /synthesis must be read-only/;
+      await assert.rejects(service.runTemplate(caller(), { ...COMPARE, agents: { ...AGENTS, synth: { access: 'write' } } }), refused);
+      const { runId } = await service.runTemplate(caller(), COMPARE);
+      const script = service.store.get(OWNER, runId)!.plan.script;
+      await assert.rejects(service.edit(OWNER, runId, { script: setWorkflowMetaValue(script, ['agents', 'synth', 'access'], 'write')! }), refused);
+      await service.cancel(OWNER, runId);
     } finally {
       await service.close();
     }
@@ -242,6 +259,34 @@ describe('compare.js (fake thread steps, both switches off)', () => {
     }
   });
 
+  test('past its token limit the synthesis still writes from the answers in, while a branch retry waits on the limit', async () => {
+    const steps = new FakeSteps((call) => (call.role === 't2' ? undefined : answer(call)));
+    // The two branches that answer spend 18M of the 16M limit before the synthesis is asked for.
+    steps.tokens = 9_000_000;
+    const ended: ScriptRunRecord[] = [];
+    const { service, hub } = makeService(steps, { ...switchesOff(), roleLabels, endWake: { ready: (record) => ended.push(record) } });
+    try {
+      const proposal = await service.runTemplate(caller(), COMPARE);
+      await service.start(OWNER, proposal.runId);
+      await until(() => ended.length === 1, 'the run past its limit');
+      const run = runOf(hub, proposal.runId);
+      assert.equal(run.status, 'completed', run.statusDetail);
+      assert.deepEqual(steps.calls.filter((call) => call.role === 'synth').length, 1);
+      assert.match(String(ended[0].state.deliveredText), /No answer from Kiro · Sonnet 5\. Synthesis by Claude · Opus 5\.5\.$/);
+
+      const t2 = parseWorkflowRunDto(run)!.nodes.find((node) => node.agentName === 't2');
+      assert.ok(t2?.effectKey);
+      steps.answer = answer;
+      const before = steps.calls.length;
+      await service.retryStep(OWNER, proposal.runId, t2.effectKey);
+      await until(() => runOf(hub, proposal.runId).status === 'paused', 'the retry held by the limit');
+      assert.match(String(runOf(hub, proposal.runId).statusDetail), /16M tokens/);
+      assert.equal(steps.calls.length, before);
+    } finally {
+      await service.close();
+    }
+  });
+
   test('roles the args do not use cost nothing, and a role run_workflow moves is checked on its new runtime only', async () => {
     const steps = new FakeSteps(answer);
     const { service } = makeService(steps, {
@@ -275,9 +320,10 @@ describe('compare.js (fake thread steps, both switches off)', () => {
 return await agent('one', { role: 'reviewer' })`;
     const { service } = makeService(steps, { recipes: (_owner, _workspace, name) => (name === 'tiny' ? { name, source: 'repo', script: runRole, trusted: false } : null) });
     try {
-      const proposal = await service.runTemplate(caller(), { ...COMPARE, agents: { ...AGENTS, t1: { ...AGENTS.t1, context: 'fork' }, t2: { ...AGENTS.t2, context: 'fresh' } } });
+      const proposal = await service.runTemplate(caller(), { ...COMPARE, agents: { ...AGENTS, t1: { ...AGENTS.t1, context: 'fork', access: 'read-only' }, t2: { ...AGENTS.t2, context: 'fresh' } } });
       const roles = service.store.get(OWNER, proposal.runId)!.plan.roles;
       assert.deepEqual([roles.t1.context, roles.t2.context, roles.t3.context], ['fork', 'fresh', 'fresh']);
+      assert.deepEqual([roles.t1.access, roles.t1.isolation], ['read-only', 'none']);
       await assert.rejects(service.runTemplate(caller(), { ...COMPARE, agents: { t1: { context: 'forked' } } }), /agents\.t1\.context must be fresh or fork/);
       await assert.rejects(service.runTemplate(caller(), { name: 'tiny', agents: { reviewer: { context: 'fork' } } }), /context applies only to a thread role/);
       await service.cancel(OWNER, proposal.runId);
@@ -314,7 +360,7 @@ let branchIds = 0;
  * each turn answered by its role and its branch's model, or, for a role in
  * `hold`, running until its turn is cancelled.
  */
-function branchThreads(service: () => ScriptWorkflowService) {
+function branchThreads(service: () => ScriptWorkflowService, threadRefusal: (id: string) => string | null) {
   const children: Array<{ childNodeId: string; role: string; runtimeId: string; modelId: string | null }> = [];
   const turns: BranchTurn[] = [];
   const cancels: Array<[string, string]> = [];
@@ -333,7 +379,7 @@ function branchThreads(service: () => ScriptWorkflowService) {
       getDb().prepare("INSERT INTO nodes (id, workspace_id, parent_node_id, kind, created_at) VALUES (?, ?, ?, 'chat', ?)")
         .run(input.childNodeId, WORKSPACE, CALLER, Date.now());
       children.push({ childNodeId: input.childNodeId, role: input.title.split(' · ')[0], runtimeId: input.choice.runtimeId, modelId: input.choice.modelId });
-      return { childNodeId: input.childNodeId, session, forkKind: 'fresh', release: () => {} };
+      return { childNodeId: input.childNodeId, session: { ...session, runtimeId: input.choice.runtimeId }, forkKind: 'fresh', release: () => {} };
     },
     turnDeps: {
       startTurn: async (args) => {
@@ -362,10 +408,12 @@ function branchThreads(service: () => ScriptWorkflowService) {
     },
     cancelTurn: (nodeId, turnId) => { cancels.push([nodeId, turnId]); status.set(turnId, 'cancelled'); finish.get(turnId)?.(); },
     childAvailable: (nodeId) => children.some((child) => child.childNodeId === nodeId) && !service().retiredBranch(nodeId),
+    worktreeCwd: (nodeId) => `/worktrees/${nodeId}`,
     threadOf: (runId, role) => service().branchThreadOf(runId, role),
     permissionOf: () => ({ mode: 'ask', approveForMe: false }),
     titleOf: () => 'Caller chat',
     runtimeLabel: (id) => RUNTIME_NAMES[id] ?? id,
+    threadRefusal,
     writeLock: new CheckoutWriteLock(),
     newId: () => `cmp${++branchIds}`,
   });
@@ -373,12 +421,13 @@ function branchThreads(service: () => ScriptWorkflowService) {
 }
 
 /** A Compare service whose say() steps run in branch threads (branchThreads); `endWake` is the end wake's port, when given. */
-function compareWithBranches(ended: ScriptRunRecord[], endWake?: (service: () => ScriptWorkflowService) => ScriptRunEndWakePort) {
+function compareWithBranches(ended: ScriptRunRecord[], endWake?: (service: () => ScriptWorkflowService) => ScriptRunEndWakePort,
+  threadRefusal: (id: string) => string | null = () => null) {
   let service: ScriptWorkflowService | null = null;
-  const branches = branchThreads(() => service!);
+  const branches = branchThreads(() => service!, threadRefusal);
   const port = endWake?.(() => service!);
   const made = makeService(new FakeSteps(answer), {
-    ...switchesOff(), roleLabels, readyModels, executors: { thread: branches.executor },
+    ...switchesOff(), roleLabels, readyModels, runtimeCheck: threadRefusal, executors: { thread: branches.executor },
     endWake: { ...port, ready: (record) => { ended.push(record); port?.ready(record); } },
   });
   service = made.service;
@@ -390,6 +439,62 @@ function nodeOf(hub: Parameters<typeof runOf>[0], runId: string, role: string) {
 }
 
 describe('the Compare card: edits before Start, a stopped branch, another model after Start', () => {
+  test('Start during the proposing turn sends only the final question to the branches', async () => {
+    const turnId = 'turn-compare-proposal';
+    const steps = new FakeSteps(answer);
+    const { service, hub } = makeService(steps, { readyModels, activeCallerTurnId: () => turnId });
+    try {
+      const { runId } = await service.runTemplate(caller(), { ...COMPARE, args: { ...COMPARE.args, question: 'PLACEHOLDER' } });
+      await service.compareEdit(OWNER, runId, { op: 'replace', key: 't1', pick: { runtimeId: 'codex', modelId: 'gpt-6.2' } });
+      await assert.rejects(service.start(OWNER, runId, { expectedRevision: 2 }), { code: 'revision_mismatch' });
+      const waiting = await service.start(OWNER, runId, { expectedRevision: 1 });
+      assert.equal(waiting.scriptPlan?.phase, 'proposed');
+      assert.equal(parseWorkflowRunDto(waiting)?.scriptPlan?.startRequested, true);
+      const request = service.store.get(OWNER, runId)!.state.startRequest!;
+      assert.equal(request.userId, OWNER);
+      assert.ok(Number.isFinite(request.at));
+      const revised = await service.runTemplate({ ...caller(), turnId }, COMPARE);
+      assert.equal(revised.runId, runId);
+      assert.equal(runOf(hub, runId).scriptPlan?.planRevision, 2);
+      assert.equal((await service.start(OWNER, runId, { expectedRevision: 1 })).scriptPlan?.startRequested, true);
+      assert.deepEqual(service.store.get(OWNER, runId)!.state.startRequest, request);
+      assert.equal(service.store.get(OWNER, runId)!.plan.roles.t1.profile.modelId, 'gpt-6.1');
+      const end = { ownerUserId: OWNER, workspaceId: WORKSPACE, nodeId: CALLER, turnId, outcome: 'completed' } as const;
+      service.callerTurnFinalized({ ...end, turnId: 'earlier' });
+      assert.equal(service.store.get(OWNER, runId)!.startedAt, null);
+      assert.equal(steps.calls.length, 0);
+      service.callerTurnFinalized(end);
+      service.callerTurnFinalized(end);
+      await until(() => runOf(hub, runId).status === 'completed', 'the revised Compare');
+      assert.deepEqual(steps.calls.filter(call => call.role !== 'synth').map(call => call.prompt), [QUESTION, QUESTION, QUESTION]);
+      assert.deepEqual(runOf(hub, runId).startedBy, { by: 'user', recipe: 'compare' });
+      assert.deepEqual(service.store.get(OWNER, runId)!.state.startRequest, request);
+    } finally {
+      await service.close();
+    }
+  });
+
+  test('Start refuses a saved Claude role when bare mode is enabled after proposal', async () => {
+    const previous = process.env.MICHI_CLAUDE_BARE;
+    process.env.MICHI_CLAUDE_BARE = '0';
+    const claude = new ClaudeRuntime({ ...claudeTestOptions(), bridge: {}, mcpSlots: fakeMcpRegistry() });
+    const { service, hub, branches } = compareWithBranches([], undefined, (id) =>
+      id === claude.id ? workflowThreadRefusal(id, claude.capabilities) : null);
+    try {
+      const { runId } = await service.runTemplate(caller(), COMPARE);
+      process.env.MICHI_CLAUDE_BARE = '1';
+      await service.start(OWNER, runId);
+      await until(() => nodeOf(hub, runId, 'synth')?.status === 'failed', 'the Claude step refused');
+      assert.match(nodeOf(hub, runId, 'synth')!.error ?? '', /cannot run a thread role/);
+      assert.ok(branches.turns.every(turn => turn.role !== 'synth'));
+    } finally {
+      if (previous === undefined) delete process.env.MICHI_CLAUDE_BARE;
+      else process.env.MICHI_CLAUDE_BARE = previous;
+      await service.close();
+      await claude.shutdown();
+    }
+  });
+
   test('compare/edit adds, removes, swaps and re-contexts branches before Start, as propose_multi_model_plan checks its threads', async () => {
     const steps = new FakeSteps(answer);
     const ended: ScriptRunRecord[] = [];
@@ -405,6 +510,7 @@ describe('the Compare card: edits before Start, a stopped branch, another model 
       await edit({ expectedRevision: 1, op: 'add', pick: { runtimeId: 'codex', modelId: 'gpt-6.2' } });
       assert.deepEqual(keys(), ['t1', 't2', 't3', 't4']);
       assert.deepEqual([role('t4')?.runtimeId, role('t4')?.modelId, role('t4')?.modelLabel, role('t4')?.context], ['codex', 'gpt-6.2', 'GPT-6.2', 'fresh']);
+      assert.equal(role('t4')?.access, 'write');
       assert.deepEqual(plan().phases[0].agents, ['t1', 't2', 't3', 't4']);
       assert.equal(plan().planRevision, 1);
       // No model twice among the branches; a model must be ready.
@@ -714,7 +820,7 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
     version: 1,
     runtimes: [
       { runtimeId: 'kiro', label: 'Kiro', defaultModelId: 'claude-sonnet-5', defaultProviderId: null, models: [{ modelId: 'claude-sonnet-5', label: 'Sonnet 5', isDefault: true }] },
-      { runtimeId: 'crew', label: 'Crew', defaultModelId: null, defaultProviderId: null, models: [] },
+      { runtimeId: 'crew', label: 'Crew', workflowLane: false, defaultModelId: null, defaultProviderId: null, models: [] },
       { runtimeId: 'codex', label: 'Codex', defaultModelId: 'gpt-6.1', defaultProviderId: null, models: [{ modelId: 'gpt-6.1', label: 'GPT-6.1', isDefault: true }, { modelId: 'gpt-6.1-mini', label: 'GPT-6.1 mini' }] },
       { runtimeId: 'claude', label: 'Claude', defaultModelId: 'claude-opus-5-5', defaultProviderId: null, models: [{ modelId: 'claude-opus-5-5', label: 'Opus 5.5', isDefault: true }] },
     ],
@@ -749,7 +855,7 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
     // Crew cannot hold a thread role to reading (workflowLane false): the synthesis passes it over.
     service = makeService(new FakeSteps(answer), {
       ...switchesOff(),
-      runtimeCheck: (runtimeId, executor) => (runtimeId === 'crew' && executor === 'thread' ? 'Runtime "crew" cannot run a thread role' : null),
+      runtimeCheck: (runtimeId, executor, access) => (runtimeId === 'crew' && executor === 'thread' && access === 'read-only' ? 'Runtime "crew" cannot run a thread role' : null),
     }).service;
   });
   after(() => service.close());
@@ -757,6 +863,8 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
   test('=0, a multi-model run is proposed as before, and the library has no compare; unset, compare is the default', async () => {
     process.env.MICHI_COMPARE_ON_WORKFLOW = '0';
     try {
+      const ready = await listReadyModelsTool(MM_CALLER, multiModel, true);
+      assert.deepEqual(JSON.parse(ready.content[0].text), READY);
       const { isError, value } = await propose({ threads: THREADS, reviewRounds: 1 });
       assert.equal(isError, false);
       assert.deepEqual(value, V1);
@@ -771,6 +879,10 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
   });
 
   test('set, compare.js is proposed for the caller with a synthesis model that did not answer', async () => {
+    const catalog = await listReadyModelsTool(MM_CALLER, multiModel);
+    assert.deepEqual(JSON.parse(catalog.content[0].text), READY);
+    const eligible = await listReadyModelsTool(MM_CALLER, multiModel, true);
+    assert.deepEqual((JSON.parse(eligible.content[0].text) as ReadyModelsDto).runtimes.map((runtime) => runtime.runtimeId), ['kiro', 'crew', 'codex', 'claude']);
     v1Proposals = 0;
     const { isError, value } = await propose({ threads: THREADS, reviewRounds: 2 });
     assert.equal(isError, false, JSON.stringify(value));
@@ -779,6 +891,7 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
       status: 'proposed', engine: 'workflow', shape: 'script', runId: undefined, planRevision: undefined, next: undefined,
       threads: [{ key: 't1', label: 'Kiro · Sonnet 5', context: 'fork' }, { key: 't2', label: 'Codex · GPT-6.1', context: 'fresh' }],
     });
+    assert.equal(workflowRuns, 1, 'only the eligible synthesis model is proposed');
     assert.match(String(value.runId), /^wfr_/);
     assert.equal(value.planRevision, 1);
     const run = service.store.get(OWNER, String(value.runId))!;
@@ -805,14 +918,14 @@ describe('propose_multi_model_plan behind MICHI_COMPARE_ON_WORKFLOW (on unless =
     assert.deepEqual([twice.isError, twice.value.code], [true, 'duplicate_model']);
     const unknown = await propose({ threads: [{ runtime: 'gemini', prompt: QUESTION }] });
     assert.deepEqual([unknown.isError, unknown.value.code], [true, 'model_unavailable']);
-    assert.match(String(unknown.value.message), /Runtime "gemini" is not ready.*Ready: kiro \(claude-sonnet-5\) \| crew/);
+    assert.match(String(unknown.value.message), /Runtime "gemini" is not ready.*Ready: kiro \(claude-sonnet-5\) \| crew.*codex/);
     const model = await propose({ threads: [{ runtime: 'codex', model: 'gpt-0', prompt: QUESTION }] });
     assert.match(String(model.value.message), /Model "gpt-0" is not available on Codex/);
     const crew = await propose({ threads: [THREADS[0], { runtime: 'crew', prompt: QUESTION }] });
-    assert.deepEqual([crew.isError, crew.value.code], [true, 'model_unavailable']);
-    assert.match(String(crew.value.message), /^threads\[1\] \(Crew · Default model\): Runtime "crew" cannot run a thread role/);
+    assert.equal(crew.isError, false, String(crew.value.message));
+    await service.cancel(OWNER, String(crew.value.runId));
     const agentRun = await propose({ threads: THREADS }, { ...MM_CALLER, isAgentRun: true });
     assert.deepEqual([agentRun.isError, agentRun.value.code], [true, 'refused']);
-    assert.equal(service.store.proposedFor(CALLER), null);
+    assert.equal(service.store.proposedFor(caller()), null);
   });
 });

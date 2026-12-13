@@ -130,3 +130,15 @@ describe('PaneComposerToolbarLeft', () => {
     expect(screen.getByTitle(/^Switch agent/)).toBeTruthy();
   });
 });
+
+test('an agent change cross-fades its label without announcing both names', () => {
+  fireEvent.pointerDown(document.body);
+  const props = { agentStatus: STATUS, canAttach: true, availableModesCount: 2, toolbarTier: 0 as const,
+    onOpenAgentMenu: vi.fn(), onPickFile: vi.fn(), onInsertMentionTrigger: vi.fn() };
+  const { rerender } = render(<PaneComposerToolbarLeft {...props} currentModeId="dev" />);
+  rerender(<PaneComposerToolbarLeft {...props} currentModeId="reviewer" />);
+  expect(screen.getByRole('button', { name: 'reviewer' }).querySelector('[data-leaving]')?.textContent).toBe('dev');
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  rerender(<PaneComposerToolbarLeft {...props} currentModeId="dev" />);
+  expect(screen.getByRole('button', { name: 'dev' }).querySelector('[data-leaving]')).toBeNull();
+});

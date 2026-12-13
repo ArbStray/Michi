@@ -1,9 +1,10 @@
 /* The shell of every in-chat card (workflow, multi-model, delegation): square,
-   on --term-surface, a 1px --term-line border, 12px 14px of padding. The
+   unfilled on the surface it sits on, so it sinks with an unfocused pane
+   (--term-lift-bg), a 1px --term-line border, 12px 14px of padding. The
    header is [kind icon] Title … [status chip]; a card that needs you adds the
    waiting bar at its left edge (MultiModelRunCard.css .is-plan). */
 .workflow-run-card {
-  --workflow-card-bg: var(--term-surface);
+  --workflow-card-bg: transparent;
   min-width: 0;
   border: 1px solid var(--term-line);
   border-radius: 0;
@@ -37,17 +38,6 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-}
-.workflow-run-card__eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--term-muted);
-  font-size: var(--fs-xs);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  white-space: nowrap;
 }
 .workflow-run-card__icon-wrap {
   display: inline-flex;
@@ -215,8 +205,8 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
+button.workflow-fold__head { cursor: pointer; }
 .workflow-fold__summary {
   display: inline-flex;
   align-items: center;
@@ -242,7 +232,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--ui-radius-sm);
-  background: color-mix(in srgb, var(--term-mauve) 12%, var(--term-surface));
+  background: color-mix(in srgb, var(--term-mauve) 12%, transparent);
   color: var(--term-mauve);
 }
 .workflow-fold__title::after {
@@ -282,7 +272,7 @@
   transition: transform var(--t-soft) var(--t-ease);
 }
 .workflow-fold__head[aria-expanded='true'] .workflow-fold__chevron {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 .workflow-fold__list {
   max-width: 460px;
@@ -320,7 +310,7 @@
   text-align: left;
 }
 button.workflow-fold__row { cursor: pointer; }
-.workflow-fold__head:active .workflow-fold__summary,
+button.workflow-fold__head:active .workflow-fold__summary,
 button.workflow-fold__row:active {
   background: color-mix(in srgb, var(--term-hover-bg) 90%, var(--term-fg));
 }
@@ -347,7 +337,7 @@ button.workflow-fold__row:active {
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  .workflow-fold__head:hover .workflow-fold__summary,
+  button.workflow-fold__head:hover .workflow-fold__summary,
   button.workflow-fold__row:hover {
     background: var(--term-hover-bg);
   }
@@ -370,6 +360,37 @@ button.workflow-fold__row:active {
 }
 @media (pointer: coarse) {
   .workflow-fold__summary, .workflow-fold__row { min-height: 44px; }
+}
+
+/* One finished run's line (FinishedRunLine). The counts go under the name when
+   one line is too narrow for both, and the name ends in an ellipsis when it
+   is too long for a line of its own. › stays at the line's end, out of the
+   wrap, so it never takes a line to itself. */
+.workflow-fold__summary--run {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+button.workflow-fold__head > .workflow-fold__summary--run { padding-right: 28px; }
+.workflow-fold__summary--run .workflow-fold__title { min-width: 0; }
+.workflow-fold__run-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workflow-fold__changes {
+  color: var(--term-mid);
+  font-size: var(--fs-md);
+}
+.workflow-fold__summary--run .workflow-fold__open {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+}
+/* At phone width a line with changes wraps: no rule left hanging after the name. */
+@container (max-width: 400px) {
+  .workflow-fold__summary--run .workflow-fold__title::after { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

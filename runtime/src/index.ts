@@ -43,7 +43,15 @@ export {
   expandSkillPrompt, renderSkillBlock, scanSkillRoots, substituteSkillArguments, SKILL_FILE_MAX_BYTES, type SkillScanRoot,
 } from './core/skills';
 
-export type { TokenCounts } from './contract/events';
+// Message metadata and payload types exposed by the runtime event contract.
+export type {
+  AgentRunWakeKind, AgentRunWakeSource, ArtifactChangePayload, AutoContinueReason, AutoContinueSource,
+  BlockAnswerSource, ChatStreamPayloads, CompanionCheckinKind, CompanionPostChange, CompanionPostChangeAction,
+  CompanionPostChangeKind, CompanionPostMetadata, CompanionRunKind, CompanionSendSource, CompanionSendVia,
+  CompanionTaintDetail, CompanionTurnMetadata, DurableMessageMetadata, RedoneMessageSource, SkillMessageMetadata,
+  SkillOrigin, SpawnBranchTopic, StartedFromSource, ThreadMessagePlanSource, ThreadMessageSource, TokenCounts,
+  ToolCallStreamPayload, TurnEndMark, TurnStartAssistantMetadata, UserInputRequestPayload,
+} from 'michi-shared';
 
 // Types reachable through the session and workflow contracts.
 export { MULTI_MODEL_PHASES, MULTI_MODEL_STEP_STATUSES, MULTI_MODEL_SYNTHESIS_STATUSES } from 'michi-shared';

@@ -143,3 +143,25 @@ it('exposes saved runtime warning diagnostics and can hand them to the local age
     expect(sent.mock.calls[0][0].binding.runtimeId).toBe('codex');
   } finally { window.removeEventListener(REMOTE_DIAGNOSTIC_AGENT_EVENT, handle); }
 });
+
+it('retains the disabled folder listing and waits before dimming it', async () => {
+  let finish!: (value: unknown) => void;
+  mocks.browse.mockResolvedValueOnce({ path: '/home', entries: [{ name: 'docs', path: '/home/docs' }] })
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<RemoteFolderPicker connectionId="remote-c" onSelect={vi.fn()} />);
+  const docs = await screen.findByRole('button', { name: 'docs /' });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(docs);
+    expect(screen.getByRole('button', { name: 'docs /' })).toBe(docs);
+    expect(docs).toHaveProperty('disabled', true);
+    await act(() => vi.advanceTimersByTimeAsync(199));
+    expect(screen.queryByText('Loading remote folders…')).toBeNull();
+    expect(docs.parentElement?.hasAttribute('data-pending')).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText('Loading remote folders…')).toBeTruthy();
+    expect(docs.parentElement?.hasAttribute('data-pending')).toBe(true);
+    await act(async () => finish({ path: '/home/docs', entries: [] }));
+    expect(screen.getByText('No subfolders')).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});

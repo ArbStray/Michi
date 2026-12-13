@@ -3,11 +3,19 @@
 .workspace-toolbar, .workspace-toolbar__actions { display: contents; }
 .workspace-toolbar .workspace-toolbar__trigger { display: none; }
 .mention-editor-placeholder { display: none; }
-.mobile-pane-trigger { position: relative; min-width: 44px !important; min-height: 44px !important; }
-/* Its list open, the switcher stays pressed (ST-06). */
-.mobile-pane-trigger[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); color: var(--term-fg); }
-/* The landing ring; pulseBranchTarget animates it. */
-.mobile-pane-trigger::after { content: ''; position: absolute; inset: 4px; border: 2px solid var(--term-accent); border-radius: var(--ui-radius-pill); opacity: 0; pointer-events: none; }
+/* The two clusters are in flow on phones; the conversation button takes the remaining width. */
+.mobile-pane-trigger { position: relative; display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 34px; align-self: center; padding: 0 8px; border: 0; border-radius: var(--ui-radius); background: transparent; color: var(--term-mid); font: inherit; font-size: var(--fs-md); cursor: pointer; -webkit-app-region: no-drag; }
+.mobile-pane-trigger::before { content: ''; position: absolute; inset: -4px 0; }
+.mobile-pane-trigger[aria-expanded='true'], .mobile-pane-trigger:active { background: var(--term-hover-bg, var(--term-alt)); }
+@media (hover: hover) { .mobile-pane-trigger:hover { background: var(--term-hover-bg, var(--term-alt)); } }
+.mobile-pane-trigger:disabled { opacity: .5; cursor: not-allowed; }
+.mobile-pane-trigger:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+.mobile-pane-icon, .mobile-pane-chevron, .mobile-pane-tiles [data-unread] { position: relative; display: inline-flex; }
+.mobile-pane-trigger[aria-expanded='true'] .mobile-pane-chevron svg { transform: rotate(180deg); }
+.mobile-pane-chevron[data-unread]::after, .mobile-pane-tiles [data-unread]::after { content: ''; position: absolute; right: 0; top: 0; width: 5px; height: 5px; border-radius: var(--ui-radius-pill); background: var(--term-fg); }
+/* pulseBranchTarget animates the landing ring on whichever target is visible. */
+.mobile-pane-icon::after, .mobile-pane-trigger::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--term-accent); border-radius: inherit; opacity: 0; pointer-events: none; }
+.mobile-pane-icon { border-radius: var(--ui-radius-pill); }
 /* A branch it holds is working: the icon's short middle line turns accent and
    breathes (Michi's running glyph), after the landing ring, until the work is
    done. A corner dot would read as an unread badge. */
@@ -16,7 +24,29 @@
 /* Left-aligned after the left cluster; both clusters are in flow on a
    phone, so the title gets exactly the space between them. */
 .mobile-pane-title { min-width: 0; flex: 1; align-self: center; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; font-size: var(--pt-title, var(--fs-md)); font-weight: 600; letter-spacing: var(--ls-tight); color: var(--term-fg); }
-.mobile-pane-list { padding: 7px; overflow: auto; overscroll-behavior: contain; }
+.mobile-pane-list, .mobile-pane-menu { display: flex; flex-direction: column; min-height: 0; }
+.mobile-pane-list { padding: 8px; }
+.mobile-pane-rows { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.mobile-pane-views { flex: none; padding-bottom: 4px; border-bottom: 1px solid var(--term-line); }
+.mobile-pane-tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.mobile-pane-tiles button, .mobile-pane-action { display: flex; align-items: center; gap: 4px; min-height: 44px; border: 0; border-radius: var(--ui-radius-sm); background: transparent; color: var(--term-fg); font: inherit; cursor: pointer; }
+.mobile-pane-tiles button { flex-direction: column; justify-content: center; font-size: var(--fs-sm); }
+.mobile-pane-action { flex: none; gap: 8px; padding-inline: 12px; font-size: var(--fs-lg); }
+.mobile-pane-work { border-top: 1px solid var(--term-line); }
+.mobile-pane-work span { margin-right: auto; }
+.mobile-pane-tiles button[aria-current] { background: var(--term-accent-f); }
+.mobile-pane-tiles button:active, .mobile-pane-action:active { background: var(--term-hover-bg, var(--term-alt)); }
+@media (hover: hover) { .mobile-pane-tiles button:hover, .mobile-pane-action:hover { background: var(--term-hover-bg, var(--term-alt)); } }
+/* Terminal off here: a disabled chip (ST-11), faint, with no hover or press
+   fill (this rule follows them); a tap shows why under the tiles. Its Off sits
+   beside the glyph, out of the flow, so the tiles keep their height when the
+   backend's answer arrives. */
+.mobile-pane-tiles button[aria-disabled='true'] { color: var(--term-faint); background: transparent; cursor: not-allowed; }
+.mobile-pane-tile-icon { position: relative; display: inline-flex; }
+.mobile-pane-tile-off { position: absolute; left: 100%; top: 50%; margin-left: 4px; transform: translateY(-50%); font-size: var(--fs-xs); line-height: 1; color: var(--term-muted); }
+.mobile-pane-note { margin: 8px 4px 4px; padding: 8px 10px; border-left: 2px solid var(--term-line-s); color: var(--term-mid); font-size: var(--fs-sm); line-height: 1.5; }
+.mobile-pane-tiles button:focus-visible, .mobile-pane-action:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.mobile-pane-item:not([data-context-target]) .mobile-pane-row { color: var(--term-muted); }
 .mobile-pane-item { display: flex; align-items: center; border-radius: var(--ui-radius); }
 .mobile-pane-item[data-current] { background: var(--term-accent-f); }
 @media (hover: hover) { .mobile-pane-item:not([data-current]):hover { background: var(--term-hover-bg, var(--term-alt)); } }
@@ -33,11 +63,6 @@
 @media (prefers-reduced-motion: reduce) { .mobile-pane-status, .mobile-pane-trigger__live { animation: none !important; transition: none !important; } }
 /* Placed and moved by branchMotion.ts; invisible until its animation starts. */
 .mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
-
-@keyframes mobile-arrive {
-  from { opacity: 0; transform: translateY(9px); }
-  to { opacity: 1; transform: translateY(0); }
-}
 
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   /* In flow, like the right cluster. Laid over Zone 2's painted background,
@@ -71,20 +96,18 @@
   .terminal-topbar-controls > button svg,
   .terminal-topbar :is(.topbar-start-task, .topbar-temporary-chat, .companion-topbar-btn) svg,
   .workspace-toolbar .workspace-toolbar__trigger svg { width: var(--pt-icon); height: var(--pt-icon); }
-  /* The Companion's badge and new-dot keep their desktop place on the glyph's corner. */
+  /* The Companion's badge keeps its desktop place on the glyph's corner. */
   .terminal-topbar .companion-topbar-btn { --glyph-inset: calc((40px - var(--pt-icon)) / 2); }
   .terminal-topbar .companion-topbar-btn__badge { top: calc(var(--glyph-inset) - 6px); right: calc(var(--glyph-inset) - 8px); }
-  .terminal-topbar .companion-topbar-btn__new { top: calc(var(--glyph-inset) - 3px); right: calc(var(--glyph-inset) - 3px); }
   /* The bar sizes its glyphs in CSS, so strokes are drawn in screen px: at icons.tsx's STROKE_PX. */
   .terminal-topbar svg :is(path, line, rect, circle, ellipse, polyline, polygon) { vector-effect: non-scaling-stroke; stroke-width: var(--icon-stroke); }
   /* Match the space after + to the sidebar glyph’s inset so the title and
      neighbouring icons have balanced gaps around their centred touch targets. */
   .terminal-topbar-controls:has(.t-sidebar-toggle) .topbar-new-chat { margin-right: calc((40px - var(--pt-icon) * 13 / 16) / 2); }
   .terminal-topbar .workspace-toolbar__trigger { color: var(--term-mid); }
-  .mobile-pane-trigger { color: var(--term-mid); }
-  .mobile-pane-trigger svg { width: var(--pt-switch); height: var(--pt-switch); }
-  .terminal-topbar .topbar-background-work { min-height: 44px; min-width: 40px; font-size: var(--fs-md); }
-  .background-work-status { display: none; }
+  .mobile-pane-icon svg { width: var(--pt-switch); height: var(--pt-switch); }
+  .terminal-topbar .topbar-background-work { flex: 0 0 40px; width: 40px; min-width: 40px; height: 44px; padding: 0; font-size: var(--fs-md); }
+  .topbar-background-work__needs-you { display: inline-flex; align-items: center; gap: inherit; color: var(--term-waiting-text); }
 /* The composer, the workflow cards (chat and drawer, multi-model ones
    included), the drawer's subagent card,
    the shell notice and its tab, the branch anchors list, the interrupted-task
@@ -154,64 +177,32 @@
   /* The Workspaces page draws its own phone list at this width (WorkspacesPhone). */
 }
 
-@media (max-width: 600px) {
-  .michi-home {
-    --mobile-home-top: 36px;
-    --mobile-home-bottom: 32px;
-    --mobile-home-inset: 20px;
-    --mobile-home-width: 800px;
-    --mobile-home-gap: 0px;
-    --mobile-home-recents-gap: 32px;
-    --mobile-row-columns: 8px minmax(0, 1fr) 30px 32px;
-    --mobile-row-height: auto;
-    --mobile-row-padding: 10px 2px;
-    --mobile-row-border: 0;
-    container-type: inline-size;
-  }
-  .michi-home[data-desk] { --mobile-home-top: clamp(24px, 5vh, 48px); --mobile-home-gap: 26px; }
-  .michi-home__hero { padding-bottom: 26px; animation: mobile-arrive var(--t-decay) var(--t-ease) both; }
-  .michi-home__eyebrow { margin-bottom: 16px; color: var(--term-muted); font-size: var(--fs-sm); line-height: 1.6; letter-spacing: .07em; }
-  .michi-home__headline { margin: 0; font-family: var(--ui-font); font-size: clamp(28px, 6.5cqi, 38px); font-weight: 500; line-height: 1.18; letter-spacing: -.045em; text-wrap: balance; }
-  .michi-home__headline em { color: var(--term-accent); font-family: 'Source Serif 4', ui-serif, Georgia, serif; font-weight: 400; letter-spacing: -.025em; }
-  .michi-home__description { margin: 18px 0 0; max-width: 28ch; color: var(--term-muted); font-size: var(--fs-xl); line-height: 1.65; text-wrap: pretty; }
-  .michi-home .terminal-composer { --composer-input-padding: 16px 14px 8px; --composer-att-row-padding: 16px 14px 0; --composer-toolbar-padding: 6px 10px 10px; --term-composer-radius: calc(var(--ui-radius) * 3); }
-  .michi-home__section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 2px 12px; }
-  .michi-home__section-heading h2 { margin: 0; font-size: var(--fs-md); font-weight: 500; color: var(--term-muted); }
-  .michi-home__section-heading > span { color: var(--term-muted); font-size: var(--fs-xs); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  .home-continue-row { row-gap: 6px; min-height: 48px; border-top: 1px solid color-mix(in srgb, var(--term-line) 50%, transparent) !important; border-radius: var(--ui-radius); }
-  .home-continue-row__title { font-weight: 500; }
-  .home-continue-row__workspace { grid-column: 2; grid-row: 2; }
-  .home-continue-row__branches { grid-column: 3; grid-row: 1 / 3; }
-  .home-continue-row__age { grid-column: 4; grid-row: 1 / 3; }
-  .home-continue-row:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-  .michi-home .desk-home-headline { font-size: clamp(24px, 3.8cqi, 34px); line-height: 1.3; letter-spacing: -.025em; max-width: 30ch; }
-  .michi-home .desk-home-eyebrow { white-space: normal; line-height: 1.6; }
-  .michi-home .desk-home-row { padding-block: 13px; border-bottom-color: color-mix(in srgb, var(--term-line) 55%, transparent); }
-  .michi-home .desk-home-row__open { font-size: var(--fs-xl); font-weight: 500; }
-  .michi-home .desk-home-section { margin-top: 26px; }
-  .michi-home .desk-home-section__head { padding-bottom: 12px; border-bottom-color: color-mix(in srgb, var(--term-line) 65%, transparent); }
-}
 @media (max-width: 700px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
   .terminal-composer .t-toolbar-chip, .terminal-composer .t-action-btn { min-height: 40px; }
-  .terminal-composer .t-action-btn, .terminal-composer .t-toolbar-chip.is-icon-only { min-width: 40px; }
-  .terminal-composer .composer-steer { min-width: 40px; min-height: 40px; }
+  /* Icon-only chips (a narrow toolbar's agent and permission, the ring) are 40px squares like the buttons. */
+  .terminal-composer .t-action-btn, .terminal-composer .t-toolbar-chip:is(.is-icon-only, [data-icononly='true']) { min-width: 40px; }
   /* Send/Stop paint a 32px plate in their 40px hit square (index.css). */
   .terminal-composer .t-action-btn { --composer-send-inset: 4px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .michi-home__hero { animation: none; }
+
+/* The departing meter can fade in the space the toolbar has already reclaimed. */
+html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-context-ring) {
+  width: 0 !important;
+  margin-left: var(--context-ring-exit-gap, -4px) !important;
 }
-html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-glyph-slot][data-leaving]:has(> .composer-context-ring) {
+    width: 0 !important;
+    margin-left: var(--context-ring-exit-gap, -4px) !important;
+  }
+}
 
 /* Keep the full runtime toolbar, including permission/agent controls, inside
    the pane. Its model label yields space before the fixed action buttons. */
 @media (max-width: 600px) {
   .terminal-dashboard .terminal-composer {
     left: 12px !important; right: 12px !important;
-    --composer-toolbar-padding: 4px 8px 10px;
   }
-  /* Every control is its own 40px box (18px icons), so the boxes set the
-     rhythm: 22px between icons, 19px before the send plate. */
   .terminal-dashboard .terminal-composer__toolbar { gap: 0 !important; }
   .terminal-dashboard .composer-model-trigger.t-toolbar-chip { min-width: 40px; max-width: 100px; flex: 1 1 52px; padding-inline: 4px; }
   /* TPane sets the sides inline per density; phones use one inset just
@@ -234,7 +225,7 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
 }
 
 /* Phone composer at rest (ComposerShell data-collapsed): attach, the field and
-   send/stop share one row; the rest of the toolbar returns on engagement. */
+   dictation and send/stop share one row; the rest of the toolbar returns on engagement. */
 .terminal-composer[data-collapsed] {
   gap: 2px;
   padding: 4px 6px;
@@ -255,26 +246,13 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
 }
 .terminal-composer[data-collapsed] .terminal-composer__prompt,
 .terminal-composer[data-collapsed] .t-action-kbd,
-.terminal-composer[data-collapsed] .terminal-composer__toolbar .t-toolbar-chip:not(.composer-attach) { display: none !important; }
+.terminal-composer[data-collapsed] .terminal-composer__toolbar .t-toolbar-chip:not(.composer-attach, .composer-dictate) { display: none !important; }
 .terminal-composer[data-collapsed] .terminal-composer__toolbar > div:not(.composer-context-ring) { display: contents !important; }
 .terminal-composer[data-collapsed] .composer-attach { order: 0; }
-.terminal-composer[data-collapsed] .composer-steer-count {
-  display: block;
-  position: absolute;
-  top: -4px;
-  right: -2px;
-  padding-inline: 2px;
-  background: var(--term-surface);
-  color: var(--term-waiting-text);
-  border: 1px solid color-mix(in srgb, var(--term-waiting) 35%, var(--term-line));
-  border-radius: var(--ui-radius-sm);
-  font-size: var(--fs-xs);
-}
-.terminal-composer[data-collapsed] .composer-steer,
 .terminal-composer[data-collapsed] .terminal-composer__toolbar .t-action-btn { order: 2; }
 /* Context usage shows once the composer opens, beside send/stop: at rest it
    sat between + and the hint, and moved when the composer opened. */
-.terminal-composer[data-collapsed] .composer-context-ring { display: none !important; }
+.terminal-composer[data-collapsed] :is(.composer-context-ring, [data-glyph-slot]:has(> .composer-context-ring)) { display: none !important; }
 /* The hint covers the caret row's content box, so it sits where typed text
    starts: centred in the one-row field, on the first line once open. Its top
    is the row's own padding, which the queue's lines change (.t-queue). */
@@ -319,30 +297,41 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
 }
 
 /* Phone pane composer, after the ChatGPT app but in Michi's squarer frame:
-   at rest only attach and the hint; open, the field sits above one quiet row
-   of + on the left and agent, model and send on the right. Corners follow
+   at rest, attach, the reply hint, mic and send share one row. Open, the field
+   sits above the controls. Send, Stop or Retry always occupies the last cell. Corners follow
    the corner-radius setting. Typing @ still mentions.
-   Both states keep + and send/stop the same size and 6px inside the
-   frame's left, right and bottom edges, so opening only grows the frame
-   upward and moves the text; the first line also starts 14px below the top
-   in both. ComposerShell animates the change. */
+   Both states keep + and send/stop the same size and place: + 3px inside
+   the frame's left edge, so its glyph starts where the text does (16px less
+   the glyph's 13px edge in its 40px box), send 6px inside the right and
+   bottom edges. Opening only grows the frame upward and moves the text; the
+   first line also starts 14px below the top in both. ComposerShell animates
+   the change.
+   Every control is its own 40px box with no gap between, so glyphs sit 26px
+   apart (index.css, the toolbar rhythm); chips pad to the same 13px edge. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .terminal-dashboard .terminal-composer {
     --composer-input-padding: 14px 16px 4px;
     --composer-att-row-padding: 14px 16px 0;
-    --composer-toolbar-padding: 4px 6px 6px;
+    --composer-toolbar-padding: 4px 6px 6px 3px;
   }
-  .terminal-dashboard .terminal-composer__toolbar { gap: 0 !important; }
+  /* Every phone composer (pane, Home, Manage) keeps that rhythm. */
+  .terminal-composer { --context-ring-exit-gap: 0px; }
+  .terminal-composer .terminal-composer__toolbar, .terminal-composer .manage-composer-toolbar-left { gap: 0 !important; }
+  .terminal-composer .terminal-composer__toolbar .composer-agent-chip:not([data-icononly]) { padding: 0 11px; }
+  .terminal-composer .terminal-composer__toolbar .t-permission-chip:not([data-icononly]) { padding: 0 13px 0 12px; }
+  .terminal-composer .terminal-composer__toolbar .t-action-btn:not(.is-outline) { margin-left: 9px; }
   .terminal-dashboard .terminal-composer[data-collapsed] {
     gap: 4px;
-    padding: 6px;
+    padding: 6px 6px 6px 3px;
     /* 8px + one 24px line fills the 40px row, which puts the line 14px down. */
     --composer-input-padding: 8px 6px;
   }
   .terminal-dashboard .terminal-composer .composer-mention { display: none !important; }
   .terminal-dashboard .terminal-composer .composer-attach { min-width: 40px; }
-  /* Nothing to send at rest; Stop and Retry stay. */
-  .terminal-dashboard .terminal-composer[data-collapsed] .t-action-btn:disabled { display: none; }
+  /* 40px to tap; the mic is 0.3 of its height narrower than square, so its
+     box gives back 2.14px a side to keep the 13px glyph edge (index.css). */
+  .terminal-composer .terminal-composer__toolbar .composer-dictate { width: 40px; height: 40px; margin-inline: -2.14px; order: 3; }
+  .terminal-composer .terminal-composer__toolbar .t-action-btn:not(.is-outline) { order: 4; }
   /* Home's composer stays open but, like the pane, has no @ chip (typing @
      still mentions) and lets its placeholder stand in for ›_. */
   .home-compose .terminal-composer .composer-mention,
@@ -350,46 +339,50 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
 }
 
 /* Phone model picker: one icon, the maker's mark; the model's name and
-   effort stay in its accessible label, tooltip and menu. */
-.composer-model-trigger.is-icon { position: relative; flex: none !important; width: 40px; min-width: 40px !important; max-width: 40px !important; padding: 0 !important; justify-content: center; }
+   effort stay in its accessible label, tooltip and menu. A narrow desktop
+   pane's is the toolbar's own icon box (ComposerModelPicker.css). */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .composer-model-trigger.is-icon { position: relative; flex: none !important; width: 40px; min-width: 40px !important; max-width: 40px !important; padding: 0 !important; justify-content: center; }
+}
 
 /* Phone text size (Settings → Appearance → Text size: 小 / 中 / 大).
    prefs.tsx writes html[data-phone-text]; no attribute means 's', the
    default, so the first frame is already right. On a phone these replace the
-   desktop's Message size, Composer size and sidebar text sizes. 'm' and 'l'
-   also step up the chrome type scale, so every phone page grows with them. */
+   desktop's Message size, Composer size and sidebar text sizes. 's' and 'm'
+   keep the desktop chrome type scale; 'l' steps it up 1px, so every phone
+   page grows with it. The composer stays at 16px or more: iOS zooms into a
+   field set smaller. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   html {
+    --pt-body: 14px; --pt-composer: 16px; --pt-title: 14px; --pt-row: 14px;
+    --pt-sub: 10px; --pt-tab: 9px; --pt-icon: 16px; --pt-switch: 18px;
+  }
+  html[data-phone-text='m'] {
     --pt-body: 15px; --pt-composer: 16px; --pt-title: 15px; --pt-row: 15px;
     --pt-sub: 11px; --pt-tab: 10px; --pt-icon: 17px; --pt-switch: 19px;
   }
-  html[data-phone-text='m'] {
-    --pt-body: 16px; --pt-composer: 16px; --pt-title: 16px; --pt-row: 16px;
-    --pt-sub: 12px; --pt-tab: 11px; --pt-icon: 18px; --pt-switch: 20px;
+  html[data-phone-text='l'] {
+    --pt-body: 17px; --pt-composer: 17px; --pt-title: 16px; --pt-row: 16px;
+    --pt-sub: 12px; --pt-tab: 11px; --pt-icon: 19px; --pt-switch: 21px;
     --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px;
     --fs-lg: 14px; --fs-xl: 15px; --fs-2xl: 17px; --fs-3xl: 19px;
   }
-  html[data-phone-text='l'] {
-    --pt-body: 18px; --pt-composer: 18px; --pt-title: 17px; --pt-row: 17px;
-    --pt-sub: 13px; --pt-tab: 12px; --pt-icon: 20px; --pt-switch: 22px;
-    --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 14px;
-    --fs-lg: 15px; --fs-xl: 16px; --fs-2xl: 18px; --fs-3xl: 20px;
-  }
   /* A drawer fills the phone and is read at arm's length, so its body reads a
-     step above the preset: +2px for 2xs to sm, +3px for md to xl. 2xl and up
+     step above the preset: +2px for 2xs to sm, +3px for md to xl (+1px and
+     +2px at 's', whose chrome is the desktop's smallest). 2xl and up
      stay the preset's own. DrawerShell marks its panel data-phone. The header
      keeps the preset's sizes, so its title has room beside its badge and
      controls. So does a Pages view: it is a document with px headings of its
      own, and reads as the same page does inline. A custom property cannot
      refer to itself, hence one block per preset. */
   .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 16px; --fs-xl: 17px;
+    --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 14px; --fs-lg: 15px; --fs-xl: 16px;
   }
   html[data-phone-text='m'] .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 12px; --fs-xs: 13px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 17px; --fs-xl: 18px;
+    --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 16px; --fs-xl: 17px;
   }
   html[data-phone-text='l'] .drawer-shell-panel[data-phone] > :not(.ui-overlay-header, .page-view-content) {
-    --fs-2xs: 13px; --fs-xs: 14px; --fs-sm: 15px; --fs-md: 17px; --fs-lg: 18px; --fs-xl: 19px;
+    --fs-2xs: 12px; --fs-xs: 13px; --fs-sm: 14px; --fs-md: 16px; --fs-lg: 17px; --fs-xl: 18px;
   }
   /* <html> carries the desktop sizes inline (prefs.tsx), so the phone sizes
      go one level down; both message variables, because --message-body-size
@@ -441,3 +434,7 @@ html[data-reduce-motion='on'] .michi-home__hero { animation: none; }
      (its heading lets it out, index.css). */
   .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
 }
+
+.mobile-pane-item { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+.mobile-pane-item:active,
+.mobile-pane-item[data-current] { transition: none; }

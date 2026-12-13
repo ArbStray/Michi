@@ -78,8 +78,8 @@ function withNodes(nodes: Record<string, ChatNodeState>) {
   vi.mocked(chatStore.useNodesSelector).mockImplementation(select);
 }
 
-function focusPane(nodeId: string | null) {
-  vi.mocked(chatStore.useChatPanes).mockReturnValue({ focusedPane: nodeId } as never);
+function focusPane(nodeId: string | null, openPanes = nodeId ? [nodeId] : []) {
+  vi.mocked(chatStore.useChatPanes).mockReturnValue({ focusedPane: nodeId, openPanes } as never);
 }
 
 const card = () => screen.getByRole('region', { name: 'Needs you queue' });
@@ -93,6 +93,37 @@ describe('AskUserNotice', () => {
     vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
     focusPane(null);
     setPanePresenceDashboardVisible(false);
+  });
+
+  it('leaves out an unfocused visible pane and returns its approval when scrolled away or hidden', async () => {
+    withNodes({ right: approvingNode('right', 'Right chat', 1) });
+    focusPane('left', ['left', 'right']);
+    setPanePresenceDashboardVisible(true);
+    const strip = document.createElement('div');
+    strip.dataset.paneStrip = '';
+    const pane = document.createElement('div');
+    pane.dataset.nodeId = 'right';
+    strip.append(pane);
+    document.body.append(strip);
+    const box = (left: number) => ({ left, right: left + 500, width: 500, top: 0, bottom: 600, height: 600, x: left, y: 0, toJSON() {} });
+    strip.getBoundingClientRect = () => box(0);
+    pane.getBoundingClientRect = () => box(0);
+    const view = render(<AskUserNotice />);
+    try {
+      expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+      pane.getBoundingClientRect = () => box(700);
+      fireEvent(window, new Event('michi:dashboard-scroll'));
+      expect((await screen.findByRole('region', { name: 'Needs you queue' })).textContent).toContain('Right chat');
+      pane.getBoundingClientRect = () => box(0);
+      fireEvent(window, new Event('michi:dashboard-scroll'));
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull());
+      pane.setAttribute('aria-hidden', 'true');
+      fireEvent(window, new Event('michi:dashboard-scroll'));
+      expect((await screen.findByRole('region', { name: 'Needs you queue' })).textContent).toContain('Right chat');
+    } finally {
+      view.unmount();
+      strip.remove();
+    }
   });
 
   it('leaves out the conversation the user is in, and brings it back once they leave unanswered', async () => {
@@ -262,6 +293,19 @@ describe('AskUserNotice', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it.each([false, true])('keeps focus in its chosen place when a remote answer replaces Shrink (left card: %s)', (left) => {
+    const b = askingNode('b', 'B', 2, Date.now());
+    withNodes({ a: askingNode('a', 'A', 1, Date.now() - MINUTE), b });
+    const view = <><input aria-label="Message" /><AskUserNotice /></>;
+    const { rerender } = render(view);
+    const outside = screen.getByRole('textbox');
+    act(() => within(card()).getByRole('button', { name: 'Shrink Needs you' }).focus());
+    if (left) act(() => outside.focus());
+    withNodes({ b });
+    rerender(<><input aria-label="Message" /><AskUserNotice /></>);
+    expect(document.activeElement).toBe(left ? outside : within(card()).getByRole('heading', { name: 'B' }));
+  });
+
   it('puts the keyboard on the title when the row it is on moves up to the head', () => {
     const now = Date.now();
     withNodes({ a: askingNode('a', 'A', 1, now - 30 * MINUTE), b: askingNode('b', 'B', 2, now - 20 * MINUTE) });
@@ -317,8 +361,10 @@ describe('AskUserNotice', () => {
     focusPane('child');
     act(() => setPanePresenceDashboardVisible(true));
     const { rerender } = render(view(<AskUserNotice />));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Shrink Needs you' }), { pointerType: 'mouse' });
     fireEvent.click(screen.getByRole('button', { name: 'Shrink Needs you' }));
-    await screen.findByRole('button', { name: 'Needs you, 1' });
+    expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
+    expect(document.querySelector('.shell-notice-motion[inert]')).toBeTruthy();
 
     withNodes({ root: askingNode('root', 'Release', 2), child: approvingNode('child', 'Here', 4) });
     rerender(view(<AskUserNotice />));

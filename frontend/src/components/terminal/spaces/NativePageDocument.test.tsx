@@ -1,4 +1,3 @@
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { PAGE_BLOCK_CATALOG, blockSubmissionSignature, type PageDto, type PageEditOp } from 'michi-shared';
@@ -281,7 +280,8 @@ describe('NativePageDocument', () => {
   });
 
   it('adds what the host offers at the foot of a container’s section, saving the container', async () => {
-    const edit = vi.fn(async () => 'ok' as const);
+    let finishSave!: (result: 'ok') => void;
+    const edit = vi.fn(() => new Promise<'ok'>((resolve) => { finishSave = resolve; }));
     const slotAddEntries = (insert: (block: { type: string }) => void) => [{ id: 'task-board', label: 'Task board', onSelect: () => insert({ type: 'task-view' }) }];
     render(<NativePageDocument page={makePage(2, [{ id: 'layout', rev: 1, type: 'grid', regions: [{ id: 'main', span: 12, blocks: [{ type: 'markdown', text: 'Notes' }] }] }])}
       onEdit={edit} onOpenPage={vi.fn()} renderDatabaseRef={() => null} renderTaskView={() => <div data-testid="task-board" />} slotAddEntries={slotAddEntries} />);
@@ -292,6 +292,7 @@ describe('NativePageDocument', () => {
     } }], 2));
     // The section shows it at once, while it saves.
     expect(screen.getByTestId('task-board')).toBeTruthy();
+    await act(async () => finishSave('ok'));
   });
 
   it('offers no section + where the host offers nothing, or on a read-only page', () => {

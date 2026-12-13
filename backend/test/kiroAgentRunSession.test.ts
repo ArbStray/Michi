@@ -23,7 +23,7 @@ import { AgentPolicyCategory, AgentPolicyDecision } from 'michi-shared';
 import { RuntimeRunExecutor } from '../src/agents/runs/runtimeRunExecutor';
 import type { AgentRunSpec } from '../src/agents/runs/ports';
 import { michiTestHost } from './helpers/michiTestHost';
-import { chatOwner, runOwner } from './helpers/owners';
+import { runOwner } from './helpers/owners';
 
 // ---------------------------------------------------------------------------
 // Shared stubs
@@ -31,9 +31,7 @@ import { chatOwner, runOwner } from './helpers/owners';
 
 const RUN_OWNER: RuntimeSessionOwner = runOwner('run-1', 'attempt-1');
 
-const WRONG_OWNER: RuntimeSessionOwner = runOwner('run-2', 'attempt-2');
 
-const CHAT_OWNER: RuntimeSessionOwner = chatOwner('node-chat-1');
 
 // ---------------------------------------------------------------------------
 // AcpAgentSession permission brokering for agent_run

@@ -45,13 +45,24 @@ test('Model settings retain Native Resume and Native Fork independently for each
   await expect(codex).toHaveAttribute('aria-checked', 'true');
   await codex.click();
   await expect(codex).toHaveAttribute('aria-checked', 'false');
-  const picker = page.locator('select').filter({ has: page.locator('option[value="codex"]') });
-  await picker.selectOption('claude');
+  // New chats' runtime is picked in the composer's model picker, opened from the row's chip.
+  const chip = page.getByRole('button', { name: /^New chats/ });
+  const pickRuntime = async (name: string) => {
+    await chip.click();
+    const defaults = page.getByRole('dialog', { name: 'Model settings' });
+    await defaults.getByRole('button', { name: /^Select runtime:/ }).click();
+    await defaults.getByRole('menuitemradio', { name, exact: true }).click();
+    // The pick returns to the summary; Esc there closes the picker.
+    await expect(defaults.getByRole('button', { name: `Select runtime: ${name}` })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(defaults).toHaveCount(0);
+  };
+  await pickRuntime('Claude');
   const claude = page.getByRole('switch', { name: 'Native Resume for Claude' });
   const claudeFork = page.getByRole('switch', { name: 'Native Fork for Claude' });
   await expect(claude).toHaveAttribute('aria-checked', 'true');
   await expect(claudeFork).toHaveAttribute('aria-checked', 'true');
-  await picker.selectOption('codex');
+  await pickRuntime('Codex');
   await expect(codex).toHaveAttribute('aria-checked', 'false');
   await expect(codexFork).toHaveAttribute('aria-checked', 'false');
   await page.reload();
@@ -63,13 +74,14 @@ test('Model settings retain Native Resume and Native Fork independently for each
   await codex.scrollIntoViewIfNeeded();
   await expect(codex).toBeVisible();
   await expect(codexFork).toBeVisible();
-  const pickerBounds = await picker.boundingBox();
-  expect(pickerBounds!.x + pickerBounds!.width).toBeLessThanOrEqual(390);
+  const chipBounds = await chip.boundingBox();
+  expect(chipBounds!.x + chipBounds!.width).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath('native-resume-mobile.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await picker.selectOption('pi');
+  await pickRuntime('Pi');
   await expect(page.getByRole('switch', { name: /Native Resume/ })).toHaveCount(0);
-  await expect(page.getByRole('switch', { name: /Native Fork/ })).toHaveCount(0);
+  // Pi forks natively (its descriptor since ee83b5fe5), so its Native Fork switch shows.
+  await expect(page.getByRole('switch', { name: 'Native Fork for Pi' })).toHaveAttribute('aria-checked', 'true');
   expect(resumePreferences).toEqual({ codex: false });
   expect(forkPreferences).toEqual({ codex: false });
 });

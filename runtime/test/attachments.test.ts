@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describeLinkedImages, prepareAttachments } from '../src/core/attachments';
+import { describeLinkedImages, prepareAttachments, readInlineImages } from '../src/core/attachments';
 
 describe('prepareAttachments', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attachments-'));
@@ -13,6 +13,16 @@ describe('prepareAttachments', () => {
   fs.writeFileSync(image, 'png');
   const missing = path.join(dir, 'gone.pdf');
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('reads inline image data and skips unsupported or vanished attachments', async () => {
+    const vanished = { name: 'gone.jpg', absPath: path.join(dir, 'gone.jpg') };
+    fs.writeFileSync(vanished.absPath, 'jpg');
+    const { images } = prepareAttachments([vanished, { name: 'shot.png', absPath: image }]);
+    fs.unlinkSync(vanished.absPath);
+    assert.deepEqual(await readInlineImages([...images, { name: 'notes.txt', absPath: notes }]), [
+      { mimeType: 'image/png', data: 'cG5n' },
+    ]);
+  });
 
   it('names a file once: a file the text already names gets no note line, an unreadable one always does', () => {
     const listed = `fix it\n\n[Attached files: notes.txt — ${notes} | gone.pdf — ${missing}]`;

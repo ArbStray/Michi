@@ -16,7 +16,7 @@ interface Props {
 }
 
 export function AttachmentPills({ items, workspaceId }: Props) {
-  const [zoom, setZoom] = useState<{ src: string; filename: string } | null>(null);
+  const [zoom, setZoom] = useState<{ src: string; filename: string; origin: HTMLElement | null } | null>(null);
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
 
   if (items.length === 0) return null;
@@ -54,7 +54,7 @@ export function AttachmentPills({ items, workspaceId }: Props) {
                 data-testid="attachment-thumb"
                 className="t-att-thumb-btn"
                 title={a.name}
-                onClick={() => setZoom({ src, filename: a.name })}
+                onClick={(e) => setZoom({ src, filename: a.name, origin: e.currentTarget.querySelector('img') })}
                 style={{
                   border: 'none',
                   padding: 0,
@@ -104,6 +104,7 @@ export function AttachmentPills({ items, workspaceId }: Props) {
           src={zoom.src}
           alt={zoom.filename}
           filename={zoom.filename}
+          origin={zoom.origin}
           onClose={() => setZoom(null)}
         />
       )}

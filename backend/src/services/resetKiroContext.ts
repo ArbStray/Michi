@@ -40,6 +40,8 @@ export async function resetKiroContext(original: AgentSession, ownerUserId: stri
         const model = state?.modelId ?? original.currentModelId ?? node.model_id;
         const mode = state?.currentModeId ?? original.currentModeId;
         const reasoning = state?.reasoning !== undefined ? state.reasoning : normalizeReasoning(node.reasoning);
+        // Before the old session is retired: a workspace folder that is gone refuses the reset and keeps it.
+        const cwd = workConversationCwd(original.id) ?? workspaceSessionCwd(workspace, ownerUserId, process.cwd());
         // Retire by public ID before creating its replacement: releasing it
         // afterwards could accidentally terminate the new per-chat worker.
         await runtime.releaseSession(original.id);
@@ -47,7 +49,7 @@ export async function resetKiroContext(original: AgentSession, ownerUserId: stri
         let replacement: AgentSession | undefined;
         try {
             replacement = await runtime.newSession({ sessionId: original.id,
-                cwd: workConversationCwd(original.id) ?? workspaceSessionCwd(workspace, ownerUserId, process.cwd()),
+                cwd,
                 workspaceId: workspace.id, ownerUserId, model, reasoning,
                 owner: chatOwner(original.id),
                 ...bootstrap,

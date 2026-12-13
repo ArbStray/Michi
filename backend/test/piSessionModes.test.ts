@@ -18,7 +18,7 @@ import type { NormalizedEvent } from '../src/services/chatEvents';
 import { chatOwner, runOwner } from './helpers/owners';
 
 type ApprovalMode = 'ask' | 'trust' | 'yolo';
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const model = { id: 'pi-model', provider: 'deepseek', contextWindow: 1000 };
 
 interface StubAgent { options: any; state: any; controller: AbortController; emit(event: any): void }

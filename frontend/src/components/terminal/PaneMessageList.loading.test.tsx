@@ -17,7 +17,7 @@ function renderList(node: ChatNodeState, ensure: EnsureNodeMessages | null) {
   return render(
     <NodeMessagesContext.Provider value={ensure}>
       <PaneMessageList node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
-        onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop} />
+        onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop} />
     </NodeMessagesContext.Provider>,
   );
 }
@@ -74,7 +74,7 @@ describe('conversation loading skeleton', () => {
         <PaneMessageList node={{ ...placeholder, messagesLoaded: true,
           messages: [{ id: 'm', role: 'user', text: 'hello', toolCalls: [] }] }}
         prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
-        onRetryTurn={noop} onEditUserMessage={noop} onContinueFollowUp={noop} onBranchFollowUp={noop} />
+        onRetryTurn={noop} onContinueFollowUp={noop} onBranchFollowUp={noop} />
       </NodeMessagesContext.Provider>,
     );
     expect(screen.queryByTestId('messages-loading')).toBeNull();

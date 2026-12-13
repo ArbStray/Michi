@@ -11,6 +11,16 @@ describe('BranchAnchorRow', () => {
     onOpen: () => {},
   };
 
+  it('cross-fades an automatic title and drops both layers on a manual rename', () => {
+    const { container, rerender } = render(<BranchAnchorRow {...baseProps} />);
+    rerender(<BranchAnchorRow {...baseProps} title="Named by turn" automaticallyNamed />);
+    const name = container.querySelector('.t-branch-anchor-name')!;
+    expect(name.querySelector('[data-leaving]')?.textContent).toBe(baseProps.title);
+    rerender(<BranchAnchorRow {...baseProps} title="My title" />);
+    expect(name.textContent).toBe('My title');
+    expect(name.querySelector('[data-leaving]')).toBeNull();
+  });
+
   it('singularises "1 message"', () => {
     render(<BranchAnchorRow {...baseProps} messageCount={1} />);
     expect(screen.getByText('1 message')).toBeTruthy();

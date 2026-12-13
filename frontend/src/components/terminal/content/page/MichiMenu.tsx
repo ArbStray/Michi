@@ -3,7 +3,7 @@ import { useIsPresent } from 'motion/react';
 import { MenuItem, PopoverSurface } from '../../../ui/Popover';
 import { isImeComposing } from '../../../../lib/ime';
 import { useBackLayer } from '../../../../lib/backStack';
-import { placeBelowAnchor } from '../../../ui/useAnchoredPosition';
+import { placeBelowAnchor, useDismissWhenAnchorMoves } from '../../../ui/useAnchoredPosition';
 import './michiPage.css';
 
 const GAP = 4;
@@ -112,18 +112,14 @@ export function MichiMenu({
       if (target && (surfaceRef.current?.contains(target) || anchor.contains(target))) return;
       onCloseRef.current(false);
     };
-    const dismiss = () => onCloseRef.current(false);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onPointer, true);
-    window.addEventListener('resize', dismiss);
-    window.addEventListener('scroll', dismiss, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('pointerdown', onPointer, true);
-      window.removeEventListener('resize', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
     };
   }, [present, anchor]);
+  useDismissWhenAnchorMoves(present, anchor, () => onCloseRef.current(false));
 
   const itemDomId = (id: string) => `${baseId}-${id}`;
 

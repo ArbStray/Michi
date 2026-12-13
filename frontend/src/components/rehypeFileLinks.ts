@@ -1,3 +1,5 @@
+import { filePreviewKind } from '../lib/filePreviewKind';
+
 type Node = {
   type?: string;
   tagName?: string;
@@ -26,11 +28,14 @@ export function fileLinkPath(value: string, explicitLink = false): string | null
 /**
  * Inline code is often a command (`/review`, `/model`) or a shell argument
  * (`../`, `./...`), not a path. Require a file name with an extension or two
- * real segments; dot-only segments do not count.
+ * real segments; dot-only segments do not count. A name without a folder is
+ * as often a host (`example.org`), an address (`127.0.0.1`) or a member
+ * (`JSON.stringify`), so it links only when its file type is known.
  */
 export function inlineCodeFilePath(value: string): string | null {
   const path = fileLinkPath(value);
   if (!path) return null;
+  if (!path.includes('/')) return filePreviewKind(path.replace(/(?::\d+)*(?:#L\d+)?$/, '')) ? path : null;
   const segments = path.split('/').filter(segment => segment && !/^\.+$/.test(segment));
   const last = segments[segments.length - 1] ?? '';
   return segments.length >= 2 || /\.[a-z\d]{1,12}(?::\d+)*(?:#L\d+)?$/i.test(last) ? path : null;

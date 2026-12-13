@@ -281,18 +281,22 @@
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   padding: 14px 14px 16px;
 }
+/* The key hints (KeyHints) lead the row; the buttons keep its end, also on a
+   phone, where the hints are not drawn. */
 .new-workspace-keys {
   margin-right: auto;
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--term-muted);
 }
 /* No keyboard to press them with. */
 @media (pointer: coarse) {
   .new-workspace-keys {
     visibility: hidden;
   }
+}
+/* Touch: ST-21's 40px button. */
+@media (hover: none) and (pointer: coarse) {
+  .new-workspace-footer .ui-btn { min-height: 40px; padding-inline: 14px; }
 }

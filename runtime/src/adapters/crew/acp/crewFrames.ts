@@ -34,7 +34,7 @@ function isThinking(cls: unknown): boolean {
     return false;
 }
 
-function textChunk(kind: 'agent_message_chunk' | 'agent_thought_chunk', text: string): AcpUpdate {
+export function textChunk(kind: 'agent_message_chunk' | 'agent_thought_chunk', text: string): AcpUpdate {
     return { sessionUpdate: kind, content: { type: 'text', text } };
 }
 
@@ -67,7 +67,8 @@ export function translateFrame(frame: CrewChatFrame, dashboardUrl?: string): Acp
     switch (frame.type) {
         case 'chunk':
             if (!text) return null;
-            return textChunk(isThinking(frame.cls) ? 'agent_thought_chunk' : 'agent_message_chunk', text);
+            if (isThinking(frame.cls)) return typeof frame.content === 'string' ? textChunk('agent_thought_chunk', text) : null;
+            return textChunk('agent_message_chunk', text);
         case 'permission':
             return permissionNotice(frame, text, dashboardUrl);
         case 'compacting':
@@ -148,17 +149,18 @@ export type CrewCompaction =
 /**
  * What a `/compact` turn reported, from the rows after `boundary` (absolute
  * row index). The Gateway tags its notice `meta.kind: "compaction"`
- * (dashboard/chat_utils.py `_append_compaction_notice`): "✅ Conversation
- * compacted[: summary]" on success; failure, timeout and "nothing to compact"
- * notices otherwise. A backend that cannot compact answers an untagged reply.
+ * (dashboard/chat_utils.py `_append_compaction_notice`). Older gateways
+ * prefixed success notices with ✅. A backend that cannot compact answers
+ * an untagged reply.
  */
 export function compactionResult(rows: readonly HistoryRow[], offset: number, boundary: number): CrewCompaction {
     const fresh = rows.filter((_, index) => offset + index >= boundary);
     const tagged = [...fresh].reverse().find((row) => row.role === 'assistant' && row.meta?.kind === 'compaction');
     if (tagged) {
         const text = frameText(tagged.content).trim();
-        if (text.startsWith('✅')) {
-            return { compacted: true, summary: text.replace(/^✅\s*Conversation compacted\.?:?\s*/u, '').trim() };
+        const success = /^(?:✅\s*)?(?:Conversation compacted|Compacted)(?::(.*)|\.?)$/su.exec(text);
+        if (success) {
+            return { compacted: true, summary: success[1]?.trim() ?? '' };
         }
         return { compacted: false, message: text || 'Kiro Crew did not compact the conversation' };
     }

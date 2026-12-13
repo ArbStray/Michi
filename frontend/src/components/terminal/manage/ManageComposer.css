@@ -6,7 +6,8 @@
   flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  /* The toolbar's own gap, so its rhythm (index.css) runs through this group. */
+  gap: 4px;
   min-width: 0;
 }
 
@@ -29,16 +30,18 @@
   border-radius: 0 0 calc(var(--ui-radius) * 2) calc(var(--ui-radius) * 2);
 }
 /* Each half is as wide as its content and they share what is left. Short of
-   room the workspace name gives way first (3:1), keeping its folder and a
-   few letters, then the model name; the effort never shortens. */
+   room the workspace name gives way first, down to its folder and a few
+   letters (96px), and only then the model name; the dial never shortens.
+   The model half does not shrink, and stops 96px short of the tray, so only
+   the workspace half takes the cut until it is at its floor. */
 .composer-tray__start,
 .composer-tray__end {
   display: flex;
   align-items: center;
   min-width: 0;
 }
-.composer-tray__start { flex: 1 3 auto; min-width: 96px; }
-.composer-tray__end { flex: 1 1 auto; }
+.composer-tray__start { flex: 1 1 auto; min-width: 96px; }
+.composer-tray__end { flex: 1 0 auto; max-width: calc(100% - 96px); }
 .composer-tray__end::before {
   content: '';
   flex: none;
@@ -47,9 +50,8 @@
   background: var(--term-line);
 }
 .composer-tray__end > .t-toolbar-chip { flex: 1 1 auto; }
-/* The phone toolbar shows the model as an icon; here it keeps its name and effort. */
+/* The phone toolbar shows the model as an icon; here it keeps its name and dial. */
 .composer-tray .composer-model-trigger.t-toolbar-chip { min-width: 0; max-width: none; }
-.composer-tray .composer-model-trigger-effort { display: inline; }
 /* Up-down chevrons mark the chips that open a menu, at the end of their half. */
 .composer-tray button.t-toolbar-chip[aria-haspopup]::after {
   content: '';

@@ -156,6 +156,36 @@ test('daemon exit rejects pending requests and fires exit handlers', async () =>
   await client.shutdown();
 });
 
+test('reports the terminating signal after turn/start resolves', async () => {
+  const child = fakeChild();
+  autoInit(child);
+  const client = makeClient(child);
+  await client.ensureStarted();
+  const started = client.request('turn/start', {});
+  const request = JSON.parse(child.written.trim().split('\n').at(-1));
+  child.stdout.write(JSON.stringify({ id: request.id, result: { turn: { id: 'turn' } } }) + '\n');
+  await started;
+  const exited = new Promise<Error>(resolve => client.onExit(resolve));
+  child.emit('exit', null, 'SIGTERM');
+  assert.match((await exited)?.message ?? '', /SIGTERM/);
+});
+
+test('stdout EOF rejects pending work before reporting the actual exit code', async () => {
+  const child = fakeChild();
+  child.kill = () => true;
+  autoInit(child);
+  const client = makeClient(child);
+  await client.ensureStarted();
+  const exits: string[] = [];
+  client.onExit(error => exits.push(error.message));
+  const rejected = assert.rejects(client.request('turn/start', {}), /exited|closed/);
+  child.stdout.end();
+  await rejected;
+  child.emit('exit', 19);
+  assert.deepEqual(exits, ['codex app-server exited (code 19)']);
+  await client.shutdown();
+});
+
 test('stdout EOF rejects local work and late old-child callbacks cannot kill a replacement', async () => {
   const first = fakeChild(), second = fakeChild();
   autoInit(first); autoInit(second);
@@ -227,4 +257,38 @@ test('failed spawn without a PID or exit event does not permanently quarantine t
   await client.ensureStarted();
   assert.equal(client.isRunning(), true);
   await client.shutdown();
+});
+
+test('binaryReplaced compares the CLI a new app-server would run with the one this one started from', async () => {
+  let identity: string | null = 'codex@1029';
+  const child = fakeChild();
+  autoInit(child);
+  const client = makeClient(child, { binaryIdentity: () => identity });
+  assert.equal(client.binaryReplaced(), false, 'not running');
+  await client.ensureStarted();
+  assert.equal(client.binaryReplaced(), false);
+  identity = 'codex@1033';
+  assert.equal(client.binaryReplaced(), true);
+  identity = null;
+  assert.equal(client.binaryReplaced(), false, 'no CLI to start instead');
+  await client.shutdown();
+  identity = 'codex@1033';
+  assert.equal(client.binaryReplaced(), false, 'stopped');
+});
+
+test('binaryReplaced is false when the identity is unknown or reading it throws', async () => {
+  const child = fakeChild();
+  autoInit(child);
+  const unknown = makeClient(child);
+  await unknown.ensureStarted();
+  assert.equal(unknown.binaryReplaced(), false);
+  await unknown.shutdown();
+
+  let reads = 0;
+  const other = fakeChild();
+  autoInit(other);
+  const throwing = makeClient(other, { binaryIdentity: () => { if (++reads > 1) throw new Error('EACCES'); return 'codex@1'; } });
+  await throwing.ensureStarted();
+  assert.equal(throwing.binaryReplaced(), false);
+  await throwing.shutdown();
 });

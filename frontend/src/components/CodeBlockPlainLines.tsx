@@ -8,7 +8,7 @@ export function codeLineLinks(line: string, httpsLinksOnly: boolean) {
   return httpsLinksOnly ? matches.filter(entry => isLocalOnlyHref(entry.href)) : matches;
 }
 
-function linkifyLine(line: string, httpsLinksOnly: boolean): React.ReactNode {
+export function linkifyLine(line: string, httpsLinksOnly: boolean): React.ReactNode {
   const linked = codeLineLinks(line, httpsLinksOnly);
   if (!linked.length) return line;
 

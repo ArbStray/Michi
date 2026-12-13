@@ -1,6 +1,6 @@
 /* The parts of an Agent Run's Background work detail only a Run has
-   (approvals, runtime chips, changes, Stop). Its line in the transcript is
-   the subagent line (AgentLineBlocks.css); controls are Button. */
+   (approvals, changes, Stop). Its line in the transcript is the subagent
+   line (AgentLineBlocks.css); controls are Button. */
 
 .agent-run-approvals {
   display: grid;
@@ -10,7 +10,7 @@
 
 /* What the run asked for: the permission prompt's parts (PermissionBanner) as a card in the flow. */
 .agent-run-ask {
-  --workflow-card-bg: color-mix(in srgb, var(--term-alt) 32%, var(--term-surface));
+  --workflow-card-bg: var(--term-lift-bg);
   display: grid;
   gap: 8px;
   padding: 12px 14px;
@@ -66,6 +66,16 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+/* A question's reply and its button share a row. */
+.agent-run-ask__reply {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.agent-run-ask__reply > .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+.agent-run-ask__reply > .ui-btn { flex-shrink: 0; }
 
 /* ── A worktree Run's changes ───────────────────────────────────────────── */
 .agent-run-changes {
@@ -116,37 +126,16 @@
 }
 
 /* ── In the Background work detail ──────────────────────────────────────── */
+/* Its rows and its footer line are the detail's (subagents/subagentDetail.css);
+   these place what only a Run adds. Text stops 22px before the detail's edge,
+   where the fold rows' chevrons sit. */
 .agent-run-detail-head {
   display: grid;
   gap: 8px;
   min-width: 0;
-  margin: 4px 0 2px;
+  padding: 4px 22px 8px 0;
 }
-.agent-run-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.agent-run-chip {
-  padding: 0 6px;
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-alt);
-  color: var(--term-mid);
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  line-height: 18px;
-  white-space: nowrap;
-}
-.agent-run-detail-foot {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  margin-top: 12px;
-}
-.agent-run-detail-foot__bar {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.agent-run-detail-foot__bar:empty { display: none; }
+/* The changed files, opened under the "Changes" row. */
+.agent-run-detail-changes { padding-right: 22px; }
+/* A failure said in a row's place or under the footer line. */
+.agent-run-detail-alert { padding: 6px 22px 8px 0; }

@@ -151,13 +151,12 @@ describe('Settings window', () => {
     render(<Host />);
     expect(root().classList.contains('terminal-settings--window')).toBe(true);
     expect(within(sections()).getAllByRole('group').map((group) => group.getAttribute('aria-labelledby') && document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent))
-      .toEqual(['Agent', 'Workspace', 'App', 'Data']);
+      .toEqual(['Agent', 'App', 'Data']);
     const pagesIn = (name: string) => within(within(sections()).getByRole('group', { name })).getAllByRole('button').map((item) => item.querySelector('span')?.textContent);
-    expect(pagesIn('Agent')).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills']);
+    expect(pagesIn('Agent')).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Scheduled jobs']);
     // Links is the desktop app's: a browser tab has no browser pane to open them in.
-    expect(pagesIn('Workspace')).toEqual(['Machines', 'Scheduled jobs']);
-    expect(pagesIn('App')).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts', 'Update', 'Experimental']);
-    expect(pagesIn('Data')).toEqual(['Trash', 'Archived', 'Backup & restore']);
+    expect(pagesIn('App')).toEqual(['Machines', 'Appearance', 'Notifications', 'Keyboard shortcuts', 'Update', 'Experimental']);
+    expect(pagesIn('Data')).toEqual(['Trash', 'Archived', 'Backup & restore', 'Time']);
     // A deleted thread group plus a deleted workspace; the page helper is not a thread,
     // and the assistant's system workspace keeps its history out of both counts.
     expect(description(button('Trash'))).toBe('2');
@@ -178,8 +177,8 @@ describe('Settings window', () => {
     (window as unknown as { electron?: unknown }).electron = {};
     try {
       render(<Host />);
-      const workspace = within(within(sections()).getByRole('group', { name: 'Workspace' })).getAllByRole('button');
-      expect(workspace.map((item) => item.querySelector('span')?.textContent)).toEqual(['Machines', 'Scheduled jobs', 'Links']);
+      const app = within(within(sections()).getByRole('group', { name: 'App' })).getAllByRole('button');
+      expect(app.map((item) => item.querySelector('span')?.textContent)).toEqual(['Machines', 'Links', 'Appearance', 'Notifications', 'Keyboard shortcuts', 'Experimental']);
       expect(within(sections()).queryByRole('button', { name: 'Update' })).toBeNull();
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'check for updates' } });
       expect(within(screen.getByRole('region', { name: 'Search results' })).queryByText('App › Update')).toBeNull();
@@ -201,7 +200,7 @@ describe('Settings window', () => {
     unmount();
     store.agentStatus = { ...store.agentStatus!, customAgentsEnabled: true };
     render(<Host />);
-    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation']);
+    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation', 'Scheduled jobs']);
     expect(find('Claude subagents')).toContain('Agent › Delegation');
   });
 
@@ -218,7 +217,7 @@ describe('Settings window', () => {
     unmount();
     store.scriptWorkflows = true;
     render(<Host />);
-    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation', 'Workflows']);
+    expect(agentPages()).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Delegation', 'Workflows', 'Scheduled jobs']);
     expect(find('plan card')).toContain('Agent › Workflows');
   });
 
@@ -269,7 +268,7 @@ describe('Settings window', () => {
     const user = { email: 'someone@example.com', name: 'Someone' };
     render(<AuthSessionContext.Provider value={{ user } as never}><Host /></AuthSessionContext.Provider>);
     const app = within(sections()).getByRole('group', { name: 'App' });
-    expect(within(app).getAllByRole('button').map((item) => item.textContent)).toEqual(['Appearance', 'Notifications', 'Keyboard shortcuts', 'Update', 'Account', 'Experimental']);
+    expect(within(app).getAllByRole('button').map((item) => item.textContent)).toEqual(['Machines', 'Appearance', 'Notifications', 'Keyboard shortcuts', 'Update', 'Account', 'Experimental']);
   });
 
   it('searches names, descriptions and preference keys, and opens a result on its page', async () => {
@@ -285,8 +284,8 @@ describe('Settings window', () => {
     // While searching, no page is the current one.
     expect(button('Notifications').hasAttribute('aria-current')).toBe(false);
     // A preference key finds its setting too.
-    fireEvent.change(search, { target: { value: 'theme.codeWrap' } });
-    expect(within(screen.getByRole('region', { name: 'Search results' })).getByText('Code wrap')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'theme.sidebarTimestamps' } });
+    expect(within(screen.getByRole('region', { name: 'Search results' })).getByText('Sidebar timestamps')).toBeTruthy();
     fireEvent.change(search, { target: { value: 'motion' } });
     // Enter opens the first result: its page, with the query cleared.
     fireEvent.keyDown(search, { key: 'Enter' });
@@ -298,9 +297,9 @@ describe('Settings window', () => {
   it('opens Advanced for an advanced setting a result points at', async () => {
     render(<Host initial="notifications" />);
     const search = screen.getByRole('searchbox', { name: 'Search settings' });
-    fireEvent.change(search, { target: { value: 'corner radius' } });
+    fireEvent.change(search, { target: { value: 'composer size' } });
     fireEvent.click(within(screen.getByRole('region', { name: 'Search results' })).getByRole('button'));
-    expect(await screen.findByRole('slider', { name: 'Corner radius' })).toBeTruthy();
+    expect(await screen.findByRole('slider', { name: 'Composer size' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Advanced/i }).getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -411,7 +410,7 @@ describe('Settings list on a phone', () => {
     render(<Host stacked />);
     expect(root().getAttribute('data-view')).toBe('menu');
     const agent = within(sections()).getByRole('group', { name: 'Agent' });
-    expect(within(agent).getAllByRole('button').map((item) => item.getAttribute('aria-label'))).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills']);
+    expect(within(agent).getAllByRole('button').map((item) => item.getAttribute('aria-label'))).toEqual(['Runtime & model', 'Michi', 'Memory', 'Skills', 'Scheduled jobs']);
     expect(description(row('Runtime & model'))).toBe('Claude · Opus 5.5');
     expect(description(row('Appearance'))).toBe('Bone · Rust');
     expect(description(row('Notifications'))).toBe('Only when something needs me');
@@ -420,16 +419,14 @@ describe('Settings list on a phone', () => {
     // The library's skills, not the runtimes'.
     expect(await screen.findByText('2', { selector: '[data-row="skills"] .settings-phone__value' })).toBeTruthy();
     // Phone access is part of Machines, not a row of its own.
-    expect(within(within(sections()).getByRole('group', { name: 'Workspace' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
-      .toEqual(['Machines', 'Scheduled jobs']);
     expect(screen.queryByRole('button', { name: /shortcuts/i })).toBeNull();
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(within(within(sections()).getByRole('group', { name: 'App' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
-      .toEqual(['Appearance', 'Notifications', 'Update', 'Experimental']);
+      .toEqual(['Machines', 'Appearance', 'Notifications', 'Update', 'Experimental']);
     expect(within(within(sections()).getByRole('group', { name: 'Data' })).getAllByRole('button').map((item) => item.getAttribute('aria-label')))
-      .toEqual(['Trash', 'Archived', 'Backup & restore']);
+      .toEqual(['Trash', 'Archived', 'Backup & restore', 'Time']);
     expect(description(row('Archived'))).toBe('2');
-    expect(root().querySelectorAll('.settings-phone__chevron')).toHaveLength(13);
+    expect(root().querySelectorAll('.settings-phone__chevron')).toHaveLength(14);
   });
 
   it('names a machine with a connection issue, and the agent when its Pages upkeep needs attention', () => {
@@ -458,7 +455,7 @@ describe('Settings list on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Host request' }));
     expect(root().getAttribute('data-view')).toBe('section');
     expect(screen.getByRole('heading', { level: 1, name: 'Michi' })).toBeTruthy();
-    expect(await screen.findByText('Agent settings, pointing at Background work')).toBeTruthy();
+    expect(await screen.findByText('Agent settings, pointing at Check-ins and Pages upkeep')).toBeTruthy();
   });
 
   it('opens Trash in the drawer, and the header Back closes an item open in it before the page', async () => {
@@ -488,4 +485,21 @@ describe('Settings list on a phone', () => {
     render(<Host stacked workspaceReady={false} />);
     expect(row('Trash').hasAttribute('aria-describedby')).toBe(false);
   });
+});
+
+it('plays the phone entrance only on a pointer pick from the list', () => {
+  render(<Host stacked initialView="section" />);
+  const entering = () => !!root().querySelector('.terminal-settings-content[data-entrance]');
+  expect(entering()).toBe(false);
+  fireEvent.click(screen.getByText('Host back'));
+  fireEvent.click(button('Appearance'), { detail: 1 });
+  expect(entering()).toBe(true);
+  fireEvent.click(screen.getByText('Host request'));
+  expect(entering()).toBe(false);
+  act(() => requestSettings('appearance'));
+  expect(entering()).toBe(false);
+  fireEvent.click(screen.getByText('Host back'));
+  expect(entering()).toBe(false);
+  fireEvent.click(button('Appearance'), { detail: 0 });
+  expect(entering()).toBe(false);
 });

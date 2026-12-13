@@ -69,3 +69,32 @@ export async function drawMermaid(code: string): Promise<string> {
     throw error;
   }
 }
+
+// Markdown remounts a finished fence as it leaves the streaming tail. Keep
+// the drawing unscoped here so each inline and fullscreen copy can own its ids.
+const markdownDrawings = new Map<string, string>();
+const pendingDrawings = new Map<string, Promise<string>>();
+const MAX_DRAWINGS = 64;
+
+export function markdownDrawingKey(source: string): string {
+  const font = typeof document === 'undefined' ? '' : getComputedStyle(document.documentElement).getPropertyValue('--ui-font');
+  return `${font}\n${source}`;
+}
+
+export function cachedMarkdownDrawing(key: string): string | undefined {
+  return markdownDrawings.get(key);
+}
+
+export function drawMarkdownDiagram(source: string, key: string): Promise<string> {
+  const cached = cachedMarkdownDrawing(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = pendingDrawings.get(key);
+  if (pending) return pending;
+  const draw = drawMermaid(source).then(svg => {
+    markdownDrawings.set(key, svg);
+    if (markdownDrawings.size > MAX_DRAWINGS) markdownDrawings.delete(markdownDrawings.keys().next().value!);
+    return svg;
+  }).finally(() => pendingDrawings.delete(key));
+  pendingDrawings.set(key, draw);
+  return draw;
+}

@@ -153,18 +153,21 @@ test('every route that takes a desktop folder refuses an unusable one with the s
   assert.equal(fs.existsSync(path.join(directory, '.contexts')), false);
 });
 
-test('Test Connection probes the pane\'s own runtime, and falls back to the default for an unknown one', async () => {
+test('Test Connection probes the pane\'s own runtime, and probes the default only when no target is named', async () => {
   const probed: string[] = [];
   const stub = (id: string) => ({ id, capabilities: { warmSessions: false },
     checkHealth: async () => { probed.push(id); return { ok: id !== 'other', detail: `from ${id}` }; } });
-  const runtimes: Record<string, ReturnType<typeof stub>> = { kiro: stub('kiro'), other: stub('other') };
+  const runtimes: Record<string, Partial<ReturnType<typeof stub>> & { warm?: () => Promise<void> }> = {
+    kiro: stub('kiro'), other: stub('other'), untested: { id: 'untested', capabilities: { warmSessions: true }, warm: async () => { probed.push('warm'); } },
+  };
   (registry.getRuntime as unknown as { mock: { mockImplementation(fn: (id: string) => unknown): void } })
     .mock.mockImplementation((id: string) => runtimes[id]);
   const health = async (body: Record<string, unknown>) => (await post('/runtime/health', { cwd: directory, ...body })).json();
   assert.deepEqual(await health({ runtimeId: 'other' }), { ok: false, detail: 'from other' });
   assert.deepEqual(await health({}), { ok: true, detail: 'from kiro' });
-  assert.deepEqual(await health({ runtimeId: 'no-such-runtime' }), { ok: true, detail: 'from kiro' });
-  assert.deepEqual(probed, ['other', 'kiro', 'kiro']);
+  assert.deepEqual(await health({ runtimeId: 'no-such-runtime' }), { ok: false, code: 'not_registered', detail: 'Runtime no-such-runtime is not registered' });
+  assert.deepEqual(await health({ runtimeId: 'untested' }), { ok: false, code: 'unsupported', detail: 'This runtime has no connection test' });
+  assert.deepEqual(probed, ['other', 'kiro']);
 });
 
 test('a session that fails for a missing login answers with the login_required code', async () => {

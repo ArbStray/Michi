@@ -116,6 +116,8 @@ import {
   MEMORY_KINDS,
   isMemoryKind,
   isSystemWorkspaceSettings,
+  MEMORY_IMPORT_SOURCE_LABELS,
+  michiNodeMarkdownLink,
   type MemoryKind,
   type MemoryOrigin,
   type MemoryRecord,
@@ -495,11 +497,9 @@ function appliesToOf(scope: MemoryScope): AppliesTo {
   return scope.kind === "user" ? "everywhere" : "this_workspace";
 }
 
-const IMPORT_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", kiro: "Kiro" };
-
 /** The tool whose memory an imported note came from (the user's own words there), as a result names it. */
-function importedFrom(importSource: string | null | undefined): Record<string, unknown> {
-  return importSource ? { importedFrom: `the user's ${IMPORT_NAMES[importSource] ?? "other assistant"} memory` } : {};
+function importedFrom(importSource: MemoryRecord["importSource"] | null): Record<string, unknown> {
+  return importSource ? { importedFrom: `the user's ${MEMORY_IMPORT_SOURCE_LABELS[importSource] ?? "other assistant"} memory` } : {};
 }
 
 function memoryView(record: MemoryRecord, ref: string | null): Record<string, unknown> {
@@ -561,7 +561,7 @@ function hitView(s: MemorySession, hit: RecallHit, workspaceLabel: (id: string) 
     date: memoryDay(hit.at),
     conversation: hit.title ?? "(untitled)",
     // read_node opens no conversation of a hidden workspace: its c: ref reads it.
-    ...(label?.hidden ? {} : { nodeId: hit.nodeId }),
+    ...(label?.hidden ? {} : { nodeId: hit.nodeId, ...(hit.nodeId ? { link: michiNodeMarkdownLink(hit.title, hit.nodeId) } : {}) }),
     ...elsewhere,
     text: conversationText(hit),
   };

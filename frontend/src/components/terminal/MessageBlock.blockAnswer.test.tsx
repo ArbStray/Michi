@@ -24,18 +24,23 @@ describe('MessageBlock: an answer to a reply\'s block', () => {
     expect(screen.getByText('Answered “Trip details”')).toBeTruthy();
     expect(container.querySelector('.terminal-message-user')).toBeNull();
     expect(screen.queryByText(/"city":"Kyoto"/)).toBeNull();
-    const toggle = screen.getByRole('button', { name: 'Show' });
+    // The line is the button: named by what it says, its › the only mark that it opens.
+    const toggle = screen.getByRole('button', { name: 'Answered “Trip details”' });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toBe('');
     fireEvent.click(toggle);
-    expect(container.querySelector('.terminal-message-user')?.textContent).toContain('"city":"Kyoto"');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const body = container.querySelector('.terminal-message-user')!;
+    expect(body.textContent).toContain('"city":"Kyoto"');
+    expect(toggle.getAttribute('aria-controls')).toBe(body.id);
+    fireEvent.click(toggle);
     expect(container.querySelector('.terminal-message-user')).toBeNull();
   });
 
   it('stays English for a title the agent wrote in Chinese', () => {
     renderMessage({ text: '这是我下周出差的参数\n\n{"city":"上海"}', blockAnswer: { messageId: 'a-1', blockId: 'cb-form', title: '出差信息' } });
     expect(screen.getByText('Answered “出差信息”')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Show' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Answered “出差信息”' })).toBeTruthy();
   });
 
   it('says it answered a block when the block had no title', () => {

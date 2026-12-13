@@ -42,7 +42,10 @@ vi.mock('./spaces/SpaceView', async () => {
     },
   };
 });
-vi.mock('./scheduled/useScheduledJobs', () => ({ useScheduledJobs: () => ({ jobs: [], loading: false, unavailable: false }) }));
+vi.mock('./scheduled/useScheduledJobs', () => {
+  const snapshot = () => ({ jobs: [], loading: false, unavailable: false });
+  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
+});
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../state/chatStore');
@@ -51,7 +54,7 @@ vi.mock('../../state/chatStore', async () => {
     useChatProjects: () => ({
       activeProject: null, activeProjectId: null, projects: [], order: [], edges: [], theme: 'light', availableModes: [],
       agentStatus: null, warmFailedError: null, focusedNodeId: null, selection: new Set<string>(), hydrated: true,
-      treeSelection: new Set<string>(), searchHighlightTerm: null,
+      treeSelection: new Set<string>(),
     }),
     useChatPanes: () => ({ openPanes: [], focusedPane: null, focusNonce: 0, paneItems: {}, viewMode: 'single' as const }),
     useChatActions: () => ({
@@ -119,7 +122,7 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(getSourceNavState().back).not.toBeNull();
     fireEvent.click(rail('spaces'));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Pages' })).toBeTruthy();
     fireEvent.keyDown(window, { key: '1', metaKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(getSourceNavState().back).toBeNull();

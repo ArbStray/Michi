@@ -30,7 +30,7 @@ function LoadError({ retrying, onRetry }: { retrying: boolean; onRetry: () => vo
       <DelegationKindIcon />
       <h3 className="title ellip">Delegation</h3>
       <span className="gone">Couldn&apos;t load it</span>
-      <Button variant="ghost" size="sm" disabled={retrying} onClick={onRetry}>{retrying ? 'Loading…' : 'Retry'}</Button>
+      <Button busy={retrying} busyLabel="Loading…" variant="ghost" size="sm" onClick={onRetry}>Retry</Button>
     </article>
   );
 }

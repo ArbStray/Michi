@@ -20,7 +20,7 @@ import { RuntimeHostConfigError } from 'michi-runtime/internal/contract/host';
 import * as sessionRegistry from '../src/agents/sessionRegistry';
 import { runOwner } from './helpers/owners';
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 test('a v3 session worker shares its parent\'s host and slot provider', async (t) => {
   const previousCloud = process.env.MICHI_CLOUD;

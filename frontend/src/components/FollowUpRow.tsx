@@ -1,4 +1,5 @@
 import React, { useCallback } from 'react';
+import { GlyphSwap } from './terminal/agentBlockMotion';
 import { BranchIcon, CheckIcon, CornerDownRightIcon } from './terminal/icons';
 
 export interface FollowUpRowProps {
@@ -30,12 +31,14 @@ export function FollowUpRow({
   const ariaContinue = `Continue follow-up in current pane: ${question}. Press B to branch into a new pane.`;
   const ariaBranch = `Branch follow-up into new pane: ${question}`;
 
+  const pointerBranch = React.useRef(false);
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>) => {
       if (disabled) return;
       if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         e.stopPropagation();
+        pointerBranch.current = false;
         onBranch(question);
       }
     },
@@ -46,6 +49,7 @@ export function FollowUpRow({
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       if (disabled) return;
+      pointerBranch.current = e.detail > 0;
       onBranch(question);
     },
     [disabled, onBranch, question],
@@ -58,6 +62,7 @@ export function FollowUpRow({
       style={{ '--followup-delay': `${index * 90}ms` } as React.CSSProperties}
       data-disabled={disabled ? 'true' : undefined}
       data-branched={branched ? 'true' : undefined}
+      data-branch-tap={branched && pointerBranch.current ? '' : undefined}
       data-arriving={arriving ? '' : undefined}
       onAnimationEnd={onArrived ? (e) => { if (e.target === e.currentTarget) onArrived(); } : undefined}
     >
@@ -82,7 +87,9 @@ export function FollowUpRow({
         onClick={handleBranchClick}
       >
         <span className="t-followup-branch-glyph" aria-hidden>
-          {branched ? <CheckIcon /> : <BranchIcon />}
+          <GlyphSwap key={branched && !pointerBranch.current ? 'settled' : 'tap'} glyph={branched ? 'branched' : 'branch'} justify="center">
+            {branched ? <CheckIcon /> : <BranchIcon />}
+          </GlyphSwap>
         </span>
         <span className="t-followup-branch-label">{branched ? 'Branched' : 'Branch'}</span>
       </button>

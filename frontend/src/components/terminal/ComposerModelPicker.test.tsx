@@ -18,6 +18,15 @@ const baseProps: ComposerModelPickerProps = {
   onSwitchRuntime: vi.fn(), onSaveModel: vi.fn(), onSaveReasoning: vi.fn(), onRetryModels: vi.fn(), onClose: vi.fn(),
 };
 
+// jsdom has no PointerEvent, so fireEvent would drop pointerType.
+class TestPointerEvent extends MouseEvent {
+  pointerType: string;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerType = init.pointerType ?? '';
+  }
+}
+
 describe('ComposerModelPicker', () => {
 
   beforeEach(() => {
@@ -156,9 +165,14 @@ describe('ComposerModelPicker', () => {
     render(<ComposerModelPicker {...baseProps} onSaveReasoning={onSaveReasoning} />);
     const slider = screen.getByRole('slider');
     expect(slider.getAttribute('max')).toBe('3');
+    // The heading's dial sits where the slider does, and follows a drag before it saves.
+    const dial = () => Number(document.querySelector('.composer-picker-effort-title svg')?.getAttribute('data-effort'));
+    expect(dial()).toBeCloseTo(1 / 3);
     fireEvent.pointerDown(slider);
     fireEvent.change(slider, { target: { value: '2' } });
+    expect(dial()).toBeCloseTo(2 / 3);
     fireEvent.change(slider, { target: { value: '3' } });
+    expect(dial()).toBe(1);
     expect(onSaveReasoning).not.toHaveBeenCalled();
     fireEvent.pointerUp(slider);
     expect(onSaveReasoning).toHaveBeenCalledExactlyOnceWith('xhigh');
@@ -192,6 +206,7 @@ describe('ComposerModelPicker', () => {
     fireEvent.change(slider, { target: { value: '0' } });
     await act(async () => {});
     expect(slider.getAttribute('aria-valuetext')).toBe('Extra high');
+    expect(document.querySelector('.composer-picker-effort-title svg')?.getAttribute('data-effort')).toBe('1');
     expect(screen.getByRole('alert').textContent).toBe('Refused');
   });
 
@@ -264,7 +279,8 @@ describe('ComposerModelPicker', () => {
   it("keeps a phone's keyboard up while picking, and lowers it for a tap elsewhere", () => {
     vi.useFakeTimers();
     vi.stubGlobal('innerWidth', 390);
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 0, scale: 1 }) });
+    vi.stubGlobal('PointerEvent', TestPointerEvent);
+    // Opened by a finger while the field has focus; the viewport reports no keyboard.
     const composer = document.createElement('div');
     composer.className = 'terminal-composer';
     const field = document.createElement('textarea');
@@ -273,6 +289,7 @@ describe('ComposerModelPicker', () => {
     document.body.append(composer);
     try {
       field.focus();
+      fireEvent.pointerDown(send, { pointerType: 'touch' });
       const onSaveModel = vi.fn();
       render(<ComposerModelPicker {...baseProps} onSaveModel={onSaveModel} onClose={vi.fn()} />);
       expect(document.activeElement).toBe(field);
@@ -290,7 +307,6 @@ describe('ComposerModelPicker', () => {
       expect(document.activeElement).not.toBe(field);
     } finally {
       composer.remove();
-      delete (window as { visualViewport?: unknown }).visualViewport;
     }
   });
 
@@ -417,6 +433,8 @@ describe('ComposerModelPicker placement', () => {
       const toggle = screen.getByRole('switch', { name: /Ultracode/ });
       expect(toggle.getAttribute('aria-checked')).toBe('false');
       expect(toggle.textContent).toMatch(/multi-agent workflow for each task/);
+      // Ultracode's row has no glyph: on the model button it is the mark's dot.
+      expect(toggle.querySelector('.composer-picker-glyph')).toBeNull();
       await act(async () => { fireEvent.click(toggle); });
       expect(onSaveUltracode).toHaveBeenCalledExactlyOnceWith(true);
       expect(screen.queryByRole('alert')).toBeNull();
@@ -482,6 +500,11 @@ describe('ComposerModelPicker placement', () => {
       const toggle = screen.getByRole('switch', { name: /Ultrafast/ });
       expect(toggle.getAttribute('aria-checked')).toBe('false');
       expect(toggle.textContent).toMatch(/fastest available responses/);
+      // The bolt the model button shows for it leads the row, hidden from the switch's name.
+      const glyph = toggle.firstElementChild;
+      expect(glyph?.classList.contains('composer-picker-glyph')).toBe(true);
+      expect(glyph?.getAttribute('aria-hidden')).toBe('true');
+      expect(screen.getByRole('switch', { name: /^Ultrafast The fastest/ })).toBe(toggle);
       await act(async () => { fireEvent.click(toggle); });
       expect(onSaveServiceTier).toHaveBeenCalledExactlyOnceWith('ultrafast');
       expect(toggle.getAttribute('aria-checked')).toBe('true');

@@ -13,7 +13,7 @@ export const TERMINAL_ID_PATTERN = /^[a-zA-Z0-9-]{1,128}$/;
 
 /** Why this backend runs no terminals for the caller. */
 export type TerminalUnavailableReason =
-  /** A phone, and Settings › Phone access › Terminal is off on that machine. */
+  /** Phone access, and Settings › Phone access › Terminal is off on that machine. */
   | 'phone-off'
   /** A multi-user or signed-in deployment. */
   | 'hosted'
@@ -67,19 +67,6 @@ export interface TerminalCreateRequest {
   clientId: string;
 }
 
-/** POST /terminals/:id/input */
-export interface TerminalInputRequest {
-  clientId: string;
-  data: string;
-}
-
-/** POST /terminals/:id/resize. The size of the window that typed last wins. */
-export interface TerminalResizeRequest {
-  clientId: string;
-  cols: number;
-  rows: number;
-}
-
 /** Largest input one request may carry; clients split longer pastes. */
 export const TERMINAL_MAX_INPUT_CHARS = 16 * 1024;
 
@@ -99,8 +86,6 @@ export type TerminalStreamEvent =
   | { type: 'peers'; phone: number; desktop: number }
   /** The terminal was closed, or this phone's access was turned off. */
   | { type: 'closed'; reason?: 'closed' | 'phone-off' };
-
-export type TerminalStreamEventType = TerminalStreamEvent['type'];
 
 export function parseTerminalStreamEvent(event: string, data: string): TerminalStreamEvent | null {
   let value: unknown;

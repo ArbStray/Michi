@@ -12,7 +12,6 @@ vi.mock('../services/api', async (importOriginal) => ({
   fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
   fetchTreeMessages: vi.fn().mockResolvedValue([]),
   fetchWorkspaces: vi.fn().mockResolvedValue([]),
-  fetchWorkspace: vi.fn().mockResolvedValue(null),
   warmCwd: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -58,14 +57,15 @@ describe('useCloseOtherPanes', () => {
 
   it.each([
     [false, false], [false, true], [true, false], [true, true],
-  ])('closes every other pane but browsers, focuses and widens the kept one (single-page %s, browser %s)', async (singlePage, withBrowser) => {
+  ])('closes every other pane but browsers, focuses the kept one (single-page %s, browser %s)', async (singlePage, withBrowser) => {
     const { result } = await mount(singlePage, withBrowser);
     expect(slotPanes(result.current)).toEqual(withBrowser ? ['a', 'b', 'c', BROWSER] : ['a', 'b', 'c']);
     expect(result.current.canCloseOtherPanes('b')).toBe(true);
     act(() => result.current.closeOtherPanes('b'));
     expect(slotPanes(result.current)).toEqual(withBrowser ? ['b', BROWSER] : ['b']);
     expect(result.current.panes.focusedPane).toBe('b');
-    expect(result.current.nodes.b.paneWidth).toBeUndefined();
+    // Its width waits for the next pane; alone, it fills the strip (paneLayout.test.ts).
+    expect(result.current.nodes.b.paneWidth).toBe(480);
     expect(result.current.canCloseOtherPanes('b')).toBe(false);
   });
 });

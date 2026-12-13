@@ -21,7 +21,7 @@ export interface PlanTurnDeps {
   /** chatHub.startRequestedSelfTurn. */
   startTurn(args: StartRequestedSelfTurnArgs): Promise<StartedRequestedSelfTurn>;
   /** chatManager.ensureParentSession. */
-  ensureSession(input: { ownerUserId: string; workspaceId: string; nodeId: string }): Promise<AgentSession | null>;
+  ensureSession(input: { ownerUserId: string; workspaceId: string; nodeId: string; hostMcpOnly?: boolean }): Promise<AgentSession | null>;
   /** The orchestrator's open queue. ensureSession runs inside it when the node has no live session. */
   serialOpen<T>(fn: () => Promise<T>): Promise<T>;
   /** sessionRegistry lookup. */
@@ -59,6 +59,8 @@ export interface PlanTurnRequest {
   /** Already-open session (first child turn, lock held by the caller); else ensureSession is used. */
   opened?: { session: AgentSession; release(): void };
   shouldStart: () => boolean;
+  /** A workflow writer may wait for the checkout once its session has opened. */
+  waitToStart?: () => Promise<void>;
   /** Called holding the restore lock, right before the turn is started (trust carried onto it). */
   beforeStart?: (session: AgentSession) => void;
   /** Called synchronously right after the turn began (startRequestedSelfTurn resolved). */
@@ -109,7 +111,10 @@ function openFailed(error: unknown): PlanTurnOutcome {
  * interrupted, the request's signal as withdrawn.
  */
 async function openSession(deps: PlanTurnDeps, request: PlanTurnRequest): Promise<OpenedSession | PlanTurnOutcome> {
-  const input = { ownerUserId: request.ownerUserId, workspaceId: request.workspaceId, nodeId: request.nodeId };
+  const input = {
+    ownerUserId: request.ownerUserId, workspaceId: request.workspaceId, nodeId: request.nodeId,
+    ...(request.userMetadata.threadMessage?.plan?.access === 'read-only' ? { hostMcpOnly: true } : {}),
+  };
   // ensureParentSession takes the restore lock itself, which is not re-entrant.
   const open = () => deps.hasLiveSession(request.nodeId) ? deps.ensureSession(input) : deps.serialOpen(() => deps.ensureSession(input));
   let waited = false;
@@ -166,6 +171,14 @@ export function startPlanTurn(deps: PlanTurnDeps, request: PlanTurnRequest): Pla
       const current = opened;
       const { session } = current;
       opened = null;
+      if (request.waitToStart) {
+        try {
+          await request.waitToStart();
+        } catch (error) {
+          current.release();
+          return request.shouldStart() ? { kind: 'failed', error: clampError(errorText(error)) } : { kind: 'withdrawn' };
+        }
+      }
       let started: StartedRequestedSelfTurn;
       try {
         started = await startUnderRestoreLock(() => current.release(), session, deps.isLiveSession, () => {

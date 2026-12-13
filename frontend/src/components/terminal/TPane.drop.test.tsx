@@ -53,7 +53,6 @@ vi.mock('../../state/chatStore', async () => {
     setFocusedNodeId: () => {},
     switchAgent: () => Promise.resolve(),
     resolvePermission: () => {},
-    denyPermission: () => {},
     addPendingComment: addPendingCommentFn,
     removePendingComment: () => {},
     clearPendingComments: () => {},
@@ -118,8 +117,6 @@ vi.mock('../SelectionActions', () => ({
     </button>
   ),
 }));
-vi.mock('../SlashPopup', () => ({ default: () => null }));
-vi.mock('../AtMentionPopup', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef(function MentionEditorStub(props: any, ref: any) {
     React.useImperativeHandle(ref, () => ({ focus: () => {}, editor: null }));
@@ -203,7 +200,7 @@ describe('TPane drag-and-drop', () => {
     const ev = new Event('dragenter', { bubbles: true, cancelable: true }) as any;
     ev.dataTransfer = { types: ['text/plain'], items: [] };
     fireEvent(root, ev);
-    expect(container.textContent).not.toMatch(/drop \d+ file/);
+    expect(container.querySelector('.pane-file-drop[data-visible]')).toBeNull();
   });
 
   it('counter handles nested dragenter/leave without flicker', () => {
@@ -214,7 +211,7 @@ describe('TPane drag-and-drop', () => {
     fireEvent(root, dragEvent('dragleave', [new File(['x'], 'a.md')]));
     expect(container.textContent).toMatch(/drop \d+ file/);
     fireEvent(root, dragEvent('dragleave', [new File(['x'], 'a.md')]));
-    expect(container.textContent).not.toMatch(/drop \d+ file/);
+    expect(container.querySelector('.pane-file-drop[data-visible]')).toBeNull();
   });
 
   it('takes files the Dashboard forwards, and focuses itself', async () => {

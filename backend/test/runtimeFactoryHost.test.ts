@@ -16,7 +16,7 @@ import type { AgentRuntime, AgentSession } from '../src/agents/types';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import { michiTestHost } from './helpers/michiTestHost';
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const created: AgentRuntime[] = [];
 after(async () => { await Promise.all(created.map((runtime) => runtime.shutdown())); });
 

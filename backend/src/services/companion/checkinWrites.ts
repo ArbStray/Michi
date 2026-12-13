@@ -9,9 +9,10 @@
  * - Today items and goals: companion_update_item and companion_edit_goal
  *   (tools.ts), with what they did and the check-in's reason.
  * The register drives "wrote something, so it must post" (§3.4): a check-in
- * that changed anything cannot end with nothing_to_do (tools.ts), and W2-G1a
- * reads checkinWritesOf(turnId) when the turn ends (§3.1 step 7) to post the
- * reply or the deterministic receipt (prompts.ts companionPostReceipt).
+ * that changed something only a post shows (changesOnlyAPostShows) cannot
+ * end with nothing_to_do (tools.ts), and W2-G1a reads checkinWritesOf(turnId)
+ * when the turn ends (§3.1 step 7) to post the reply or the deterministic
+ * receipt (prompts.ts companionPostReceipt).
  *
  * In memory, per process: a crash loses it, and the boot cleanup (§3.7)
  * reads what a run changed from page_changes and companion_run_changes
@@ -114,6 +115,16 @@ export function noteCheckinWrite(turnId: string, write: CheckinWrite): void {
  */
 export function checkinWritesOf(turnId: string): CompanionPostChange[] {
   return [...(writesByTurn.get(turnId)?.values() ?? [])].map((change) => ({ ...change }));
+}
+
+/**
+ * The changes the user hears of only from a post: pages, databases, goals
+ * and follow-ups sent. A Today item's change shows on Today itself, with its
+ * reason and an Undo (CompanionToday's moved-off fold, restored and raised
+ * rows), so it needs no message of its own (owner, 2026-12-10).
+ */
+export function changesOnlyAPostShows<T extends Pick<CompanionPostChange, 'kind'>>(changes: readonly T[]): T[] {
+  return changes.filter((change) => change.kind !== 'item');
 }
 
 /** The check-in is over and its post is written: drop its register (W2-G1a, in the run's finally). */

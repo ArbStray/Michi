@@ -22,11 +22,9 @@
  *
  *  ## Revision semantics
  *
- *  `revision` only advances on a MEANINGFULLY different snapshot. Three sampling-only mutations
- *  must NOT advance it (design §8, brief acceptance list):
- *   - `recordObservedAtRefresh` — a plain `inspect` re-touching `observedAt`;
- *   - `recordPresenceKeepalive` — a presence keepalive renewing `lastSeenAt`;
- *   - `recordHeartbeat` — a feed heartbeat proving only that the connection is alive.
+ *  `revision` only advances on a MEANINGFULLY different snapshot. A sampling-only mutation
+ *  must NOT advance it (design §8, brief acceptance list): `recordObservedAtRefresh`, a plain
+ *  `inspect` re-touching `observedAt`.
  *  Everything else that changes the tracked "content snapshot" (view add/remove, a `visible`
  *  flip, a lease expiry, or any other caller-supplied content change) DOES advance it, via
  *  `recordContentChange`. See `ContentSnapshot` below for exactly what participates in the
@@ -290,12 +288,6 @@ export class PaneInspectionRing {
     ring.subscriberCount -= 1;
   }
 
-  /** True while at least one subscriber is registered — exposed for tests and for P3-2 to decide
-   *  whether it is the object's last subscriber before tearing down a domain listener. */
-  hasActiveSubscriber(paneId: string): boolean {
-    return (this.objects.get(paneId)?.subscriberCount ?? 0) > 0;
-  }
-
   // -------------------------------------------------------------------------
   // Recording — content changes (advance revision) vs. sampling-only touches (never do)
   // -------------------------------------------------------------------------
@@ -390,27 +382,6 @@ export class PaneInspectionRing {
     const now = this.now();
     ring.lastTouchedAt = now;
     return this.mintCursorForRing(ring, now, scope);
-  }
-
-  /** A presence keepalive renewing `lastSeenAt` for a view of this object. Same non-advancing
-   *  contract as `recordObservedAtRefresh` — kept as a separate method (rather than one shared
-   *  "touch" method) because design §8 enumerates these as three DISTINCT sampling cases and a
-   *  future revision-affecting refinement to one must not silently apply to the others. */
-  recordPresenceKeepalive(paneId: string, scope: AuthorizationScope): void {
-    const ring = this.objects.get(paneId);
-    if (!ring) return; // Nothing to touch yet — a keepalive for a pane with no ring is a no-op.
-    ring.lastTouchedAt = this.now();
-  }
-
-  /** A feed heartbeat proving only that the connection is alive, "not that runtime made progress"
-   *  (design §8). Never advances revision. Appends a lightweight ring event of its own accord is
-   *  deliberately NOT done here — a heartbeat is not something a resubscribing caller needs
-   *  replayed; it is transport liveness, not object content. Still updates `lastTouchedAt` so a
-   *  heartbeat also counts as "recently used" for LRU purposes, matching `recordObservedAtRefresh`. */
-  recordHeartbeat(paneId: string): void {
-    const ring = this.objects.get(paneId);
-    if (!ring) return;
-    ring.lastTouchedAt = this.now();
   }
 
   // -------------------------------------------------------------------------

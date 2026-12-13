@@ -3,7 +3,7 @@
  * input, finished, or failed. Callers describe what happened (an intent);
  * this module decides whether, when and how the user hears about it.
  *
- * - Quiet only while the user can see the target: it is visible in this
+ * - No notification while the user can see the target: it is visible in this
  *   window (the intent says), the window is focused and its document visible.
  * - One notification per target key. A newer intent replaces a pending or
  *   shown one, even when the newer one ends up not being shown.
@@ -16,7 +16,8 @@
  * - A toast per notification (at most MAX_SHOWN; none where the intent's
  *   showToast says a standing notice already shows it), an OS notification while
  *   the window is unfocused or hidden (its click returns to this window), and
- *   a tone per kind when prefs.notificationSounds is on; the OS notification
+ *   a tone per kind when prefs.notificationSounds is on (finished is silent
+ *   while the window is attended); the OS notification
  *   is silent unless the window cannot play the tone. Re-presenting the same
  *   kind for a target whose toast is still up refreshes it quietly.
  */
@@ -219,7 +220,8 @@ function deliver(key: string): void {
   const alreadySent = repeat && previous.osSent;
   closeShown(key);
   const toastId = `attention:${++toastSequence}`;
-  const sendOs = intent.osNotification !== 'never' && !windowAttended() && !alreadySent;
+  const attended = windowAttended();
+  const sendOs = intent.osNotification !== 'never' && !attended && !alreadySent;
   const onOpen = intent.onOpen;
   // The target takes the screen: overlays that would cover it leave first.
   const open = onOpen ? () => { leaveOverlaysEvent.dispatch({}); onOpen(); } : undefined;
@@ -239,7 +241,8 @@ function deliver(key: string): void {
       onClose: () => forget(key, toastId),
     });
   }
-  const tone = !repeat || sendOs ? chime(intent.kind) : 'quiet';
+  const shouldChime = (intent.kind !== 'finished' || !attended) && (!repeat || sendOs);
+  const tone = shouldChime ? chime(intent.kind) : 'quiet';
   if (sendOs) {
     showOsNotification({
       key,

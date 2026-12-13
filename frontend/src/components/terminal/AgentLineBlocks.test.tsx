@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import React, { Activity } from 'react';
+import { Activity } from 'react';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { ToolCallGroup } from './ToolCallGroup';
 import { MessageBlock, TermThoughtBlock } from './MessageBlock';
 import { AgentTurnContext, AWAITING_CURRENT_STEP, AwaitingApprovalContext, LineRun, LineWorkFold } from './AgentLineBlocks';
 import { deriveStreamActivity } from './StreamActivityIndicator';
 import { DeferredToolCallsContext, DeferredToolCallsScope, type DeferredToolCalls } from '../../state/deferredToolCalls';
-import type { ChatMessage, ChatNodeState, ToolCallState } from '../../state/chatTypes';
+import type { ChatMessage, ChatNodeState, SubagentInfo, ToolCallState } from '../../state/chatTypes';
 
 const NB = '\u00A0';
 const T0 = 1_000_000;
@@ -86,7 +86,7 @@ describe('line chrome · one call', () => {
     expect(well.textContent).toContain('0\t23');
     // No caps INPUT / OUTPUT section labels.
     expect([...well.querySelectorAll('*')].some((el) => /^(in|out|input|output)$/i.test(el.textContent?.trim() ?? ''))).toBe(false);
-    expect(well.querySelector('.agent-line-payload__foot')?.textContent).toContain('done');
+    expect(well.querySelector('.agent-line-payload__foot')?.textContent).toContain('Done');
 
     // The raw JSON input stays reachable behind its own disclosure.
     const raw = within(well).getByRole('button', { name: 'Raw input' });
@@ -100,6 +100,22 @@ describe('line chrome · one call', () => {
     fireEvent.click(button);
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(body.hidden).toBe(true);
+  });
+
+  it.each([
+    ['head\n… 41 KB cleared after 7 days …\ntail', '… 41 KB cleared after 7 days …'],
+    ['Output cleared 1 day after upkeep', 'Output cleared 1 day after upkeep'],
+    ['head\n… [4000 chars omitted] …\ntail', '… [4000 chars omitted] …'],
+    ['… [200 chars omitted] …\nhead\n… 41 KB cleared after 7 days …\ntail', '… 41 KB cleared after 7 days …'],
+  ])('highlights the marker in %s and preserves the surrounding output', (output, marker) => {
+    const { container } = render(<ToolCallGroup tools={[read('r', '/file', { output })]} />);
+    fireEvent.click(header(container));
+    const well = container.querySelector('.agent-line-payload__out')!;
+    expect(well.textContent).toBe(output);
+    expect([...well.querySelectorAll('.agent-line-payload__marker')].map(el => el.textContent)).toContain(marker);
+    const accented = [...well.querySelectorAll('.agent-line-payload__marker[data-cleared]')].map(el => el.textContent);
+    expect(accented).toEqual(marker.includes('omitted') ? [] : [marker]);
+    expect(within(container).queryByRole('button', { name: 'Show all' })).toBeNull();
   });
 
   it('reports the copy result honestly', async () => {
@@ -397,6 +413,8 @@ describe('line chrome · thinking', () => {
     fireEvent.click(button);
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(body.textContent).toContain('先确认 origin/dev。');
+    // Open, the body ends on the conclusion: the header does not repeat it.
+    expect(shownRest(container)).toBe('');
     unmount();
 
     const q = render(<TermThoughtBlock text="Merged cleanly. Should I push now?" durationMs={2_000} />);
@@ -580,7 +598,7 @@ describe('line chrome · subagents', () => {
     const line = within(card).getByTestId('subagent-summary');
     expect(line.textContent).toContain('Explore');
     expect(line.textContent).toContain('Find every caller of anchorComposer');
-    expect(line.textContent).toContain('working');
+    expect(line.textContent).toContain('Running');
   });
 
   // As the backend words it for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
@@ -628,7 +646,7 @@ describe('line chrome · subagents', () => {
     // The same call failing for any other reason is still a failure, in danger text.
     const failed = render(<ToolCallGroup tools={[task('Error: the agent crashed')]} />);
     const failedLine = within(failed.getByTestId('subagent-card')).getByTestId('subagent-summary');
-    expect(failedLine.textContent).toContain('failed');
+    expect(failedLine.textContent).toContain('Failed');
     expect(failedLine.textContent).not.toContain('redirected');
     expect(failedLine.querySelector<HTMLElement>('[data-subagent-name]')!.style.color).toBe('var(--term-danger-text)');
     failed.unmount();
@@ -637,6 +655,119 @@ describe('line chrome · subagents', () => {
     const frag = search.container.querySelector('.agent-line__frag')!;
     expect(frag.className).toContain('is-danger');
     expect(frag.textContent).not.toContain('redirected');
+  });
+});
+
+describe('line chrome · agents side by side', () => {
+  const agent = (id: string, status: string, extra: Partial<ToolCallState> = {}): ToolCallState => ({
+    id, title: 'Task', kind: 'tool', status, startedAt: T0, endedAt: status === 'running' ? undefined : T0 + 60_000,
+    inputJson: JSON.stringify({ subagent_type: 'Explore', description: `Search part ${id}` }),
+    ...(status === 'failed' ? { output: `Error: part ${id} crashed` } : {}),
+    ...extra,
+  });
+  const cards = (scope: HTMLElement) => scope.querySelectorAll('[data-testid="subagent-card"]');
+
+  it('keeps one agent on its own line', () => {
+    const { container, queryByTestId } = render(<ToolCallGroup tools={[agent('a', 'completed')]} />);
+    expect(queryByTestId('agent-stack')).toBeNull();
+    expect(cards(container)).toHaveLength(1);
+  });
+
+  it('stacks two agents into one line that opens on both', () => {
+    const { container, getByTestId } = render(<ToolCallGroup tools={[agent('a', 'completed'), agent('b', 'completed')]} />);
+    const stack = getByTestId('agent-stack');
+    expect(shownLead(stack)).toBe('2 agents finished');
+    expect(cards(container)).toHaveLength(0);
+    fireEvent.click(header(stack));
+    expect(cards(bodyOf(header(stack)))).toHaveLength(2);
+  });
+
+  it('counts the finished ones while others still run, with no failure shown', () => {
+    const { getByTestId } = render(<ToolCallGroup tools={[agent('a', 'running'), agent('b', 'completed'), agent('c', 'running')]} />);
+    const stack = getByTestId('agent-stack');
+    expect(shownLead(stack)).toBe('3 agents');
+    expect(shownRest(stack)).toBe(`2${NB}running · 1${NB}done`);
+    expect(stack.querySelector('.agent-line__frag')!.textContent).toBe('');
+  });
+
+  it('shows its failures under the line until it is opened or closed once, failed first when open', () => {
+    const tools = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => agent(id, id === 'b' || id === 'e' ? 'failed' : 'completed'));
+    const { getByTestId, queryByTestId } = render(<ToolCallGroup tools={tools} />);
+    const stack = getByTestId('agent-stack');
+    expect(shownLead(stack)).toBe('6 agents finished');
+    expect(stack.querySelector('.agent-line__frag')!.textContent).toBe(`2${NB}failed`);
+    const failed = getByTestId('agent-stack-failed');
+    expect([...cards(failed)].map((card) => card.textContent)).toEqual([
+      expect.stringContaining('part b'), expect.stringContaining('part e'),
+    ]);
+    expect(failed.textContent).toContain(`4${NB}more`);
+    fireEvent.click(header(stack));
+    expect(queryByTestId('agent-stack-failed')).toBeNull();
+    const open = [...cards(bodyOf(header(stack)))].map((card) => card.textContent);
+    expect(open).toHaveLength(6);
+    expect(open.slice(0, 2)).toEqual([expect.stringContaining('part b'), expect.stringContaining('part e')]);
+    fireEvent.click(header(stack));
+    expect(queryByTestId('agent-stack-failed')).toBeNull();
+  });
+
+  it('lists five before "N more", and six whole', () => {
+    const eight = render(<ToolCallGroup tools={'abcdefgh'.split('').map((id) => agent(id, 'completed'))} />);
+    const stack = eight.getByTestId('agent-stack');
+    fireEvent.click(header(stack));
+    const body = bodyOf(header(stack));
+    expect(cards(body)).toHaveLength(5);
+    fireEvent.click(within(body).getByRole('button', { name: `3${NB}more` }));
+    expect(cards(body)).toHaveLength(8);
+    eight.unmount();
+    const six = render(<ToolCallGroup tools={'abcdef'.split('').map((id) => agent(id, 'completed'))} />);
+    const sixStack = six.getByTestId('agent-stack');
+    fireEvent.click(header(sixStack));
+    expect(cards(bodyOf(header(sixStack)))).toHaveLength(6);
+  });
+
+  // Owner 2026-12-09: the turn did not wait for them, so the line records the launch and no later state changes it.
+  it('says the agents its turn did not wait for started, with no spinner, whatever they do since', () => {
+    const launched = (id: string, patch: Partial<SubagentInfo> = {}): SubagentInfo => ({
+      sessionId: `s-${id}`, sessionName: '', agentName: 'Explore', initialQuery: `Search part ${id}`, status: 'working',
+      group: '', dependsOn: [], parentToolCallId: id, background: true, ...patch,
+    });
+    const roster = [launched('a'), launched('b', { status: 'terminated', outcome: 'failed', error: 'crashed' })];
+    const both = render(<ToolCallGroup tools={[agent('a', 'completed'), agent('b', 'completed')]} subagents={roster} />);
+    const stack = both.getByTestId('agent-stack');
+    expect(shownLead(stack)).toBe('Started 2 agents');
+    expect(shownRest(stack)).toBe('');
+    expect(stack.hasAttribute('data-live')).toBe(false);
+    expect(spinners(stack)).toHaveLength(0);
+    expect(stack.querySelector('.agent-line__frag')!.textContent).toBe('');
+    expect(both.queryByTestId('agent-stack-failed')).toBeNull();
+    fireEvent.click(header(stack));
+    const open = [...cards(bodyOf(header(stack)))];
+    expect(open).toHaveLength(2);
+    for (const card of open) {
+      expect(card.textContent).toContain('started');
+      expect(card.textContent).not.toMatch(/Running|Failed|crashed/);
+    }
+    both.unmount();
+
+    // Beside one its turn waits for, they count as started.
+    const mixed = render(<ToolCallGroup tools={[agent('a', 'completed'), agent('b', 'completed'), agent('c', 'running')]} subagents={roster} />);
+    const mixedStack = mixed.getByTestId('agent-stack');
+    expect(shownLead(mixedStack)).toBe('3 agents');
+    expect(shownRest(mixedStack)).toBe(`1${NB}running · 2${NB}started`);
+  });
+
+  it('stacks agents started side by side among a run\'s other steps, as one step', () => {
+    const run = render(<LineRun kind="group" live={false} items={[
+      { kind: 'tool', key: 'r1', tool: read('r1', 'src/a.ts') },
+      { kind: 'tool', key: 'a', tool: agent('a', 'completed') },
+      { kind: 'text', key: 'gap', text: '\n' },
+      { kind: 'tool', key: 'b', tool: agent('b', 'completed') },
+      { kind: 'tool', key: 'r2', tool: read('r2', 'src/b.ts') },
+    ]} />);
+    fireEvent.click(header(run.container));
+    const steps = run.container.querySelectorAll('.agent-line-steps > li');
+    expect(steps).toHaveLength(3);
+    expect(shownLead(steps[1] as HTMLElement)).toBe('2 agents finished');
   });
 });
 
@@ -786,5 +917,22 @@ describe('a step held for your approval (UX-AG-03)', () => {
 
   it('holds the current step when the request names no call', () => {
     expect(visibleText(line(AWAITING_CURRENT_STEP))).toContain('Waiting for you');
+  });
+
+  it('holds a completed ask_user step while its question waits, then resumes after the answer', () => {
+    const completed = items.map((item) => ({ ...item, tool: { ...item.tool, status: 'completed' } }));
+    const renderLine = (awaiting: string | null) => (
+      <AwaitingApprovalContext.Provider value={awaiting}>
+        <LineRun kind="group" live items={completed} />
+      </AwaitingApprovalContext.Provider>
+    );
+    const { container, rerender } = render(renderLine(AWAITING_CURRENT_STEP));
+    const row = container.querySelector('.agent-line')!;
+    expect(visibleText(row)).toContain('Waiting for you');
+    expect(row.querySelector('[data-spinner]')).toBeNull();
+    expect(visibleText(row)).not.toMatch(/\d+m|\d+s/);
+    rerender(renderLine(null));
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(shownLead(container)).not.toContain('Waiting for you');
   });
 });

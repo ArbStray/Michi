@@ -76,9 +76,9 @@ export function ScheduledBlockedExecutions({ executions, jobs, workspaceName, no
                 <strong>{name}</strong>
                 <span>{workspaceName(execution.workspaceId)} · Blocked {relativePastTime(execution.since, now)}</span>
               </div>
-              <Button size="sm" disabled={waiting} aria-label={`${error ? 'Retry confirming' : 'Confirm'} stopped: ${name}`}
+              <Button busy={waiting} busyLabel="Checking…" size="sm" aria-label={`${error ? 'Retry confirming' : 'Confirm'} stopped: ${name}`}
                 onClick={(event) => { void confirmStopped(execution, name, event.currentTarget); }}>
-                {waiting ? 'Checking…' : error ? 'Retry' : 'Confirm stopped'}
+                {error ? 'Retry' : 'Confirm stopped'}
               </Button>
             </div>
             {error && <p className="sched-blocked-error">{error}</p>}

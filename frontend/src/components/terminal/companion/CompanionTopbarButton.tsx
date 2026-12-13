@@ -14,8 +14,8 @@ import './companion.css';
  * every area. It shows as soon as there is a conversation (`/assistant`),
  * without waiting for the Companion snapshot (§1.3); the badge counts what
  * needs the user and is new plus the agent's messages since they last
- * looked, and goes without while there is no snapshot. Before the first open
- * a dot says it is new. Nothing shows when this backend has no assistant,
+ * looked, and goes without while there is no snapshot.
+ * Nothing shows when this backend has no assistant,
  * or while the agent is off (Q29): Settings › <name> turns it on, and the
  * button is back at once.
  */
@@ -28,8 +28,7 @@ export function CompanionTopbarButton() {
   useEffect(() => { void loadCompanionAssistant(); }, []);
   if (!companionTopbarShown(companion, assistant)) return null;
   const count = companionTopbarCount(companion, assistant);
-  const fresh = !panel.openedBefore;
-  const label = count > 0 ? `${name}, ${count} new` : fresh ? `${name}, new` : name;
+  const label = count > 0 ? `${name}, ${count} new` : name;
   return (
     <HoverTip label={panel.open ? `Close ${name}` : name} kbd={kbd('mod', 'J')} delayMs={TOPBAR_TIP_DELAY_MS}>
       <button
@@ -52,9 +51,7 @@ export function CompanionTopbarButton() {
         } as React.CSSProperties}
       >
         <CompanionGlyph size={14} />
-        {count > 0
-          ? <span className="companion-topbar-btn__badge" aria-hidden="true">{count > 9 ? '9+' : count}</span>
-          : fresh ? <span className="companion-topbar-btn__new" aria-hidden="true" /> : null}
+        {count > 0 && <span className="companion-topbar-btn__badge" aria-hidden="true">{count > 9 ? '9+' : count}</span>}
       </button>
     </HoverTip>
   );

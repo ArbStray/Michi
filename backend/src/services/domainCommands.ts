@@ -451,7 +451,6 @@ export function applyWorkspaceCommands(
           name,
           file_path: String(payload.file_path ?? ''),
           size: optionalNumber(payload.size),
-          auto_inject: 0,
           source: optionalString(payload.source) ?? 'user',
           type: optionalString(payload.type),
           url: optionalString(payload.url),

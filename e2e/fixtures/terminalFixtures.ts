@@ -3,6 +3,8 @@ import type { Page } from '@playwright/test';
 export interface TerminalFixtureState {
   /** Whether the backend lets this window use terminals (a phone with Settings › Phone access › Terminal on). */
   allowed: boolean;
+  /** Terminal list requests: the title menu and the chooser make one as they open. */
+  lists: number;
   inputs: string[];
   resizes: Array<{ cols: number; rows: number }>;
 }
@@ -17,7 +19,7 @@ type TerminalWindow = Window & { __michiTerminal: TerminalFixtureState };
  */
 export async function installTerminalFixture(page: Page, options: { allowed: boolean }): Promise<void> {
   await page.addInitScript((allowed) => {
-    const state: TerminalFixtureState = { allowed, inputs: [], resizes: [] };
+    const state: TerminalFixtureState = { allowed, lists: 0, inputs: [], resizes: [] };
     (window as TerminalWindow).__michiTerminal = state;
     const encoder = new TextEncoder();
     const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -37,6 +39,7 @@ export async function installTerminalFixture(page: Page, options: { allowed: boo
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
       const [, id, action] = match;
       if (!id && method === 'GET') {
+        state.lists += 1;
         return json(state.allowed ? { available: true, terminals: [] }
           : { available: false, reason: 'phone-off', message: 'Terminals are off for phones on this machine.', terminals: [] });
       }
@@ -77,3 +80,4 @@ export async function installTerminalFixture(page: Page, options: { allowed: boo
 }
 
 export const terminalInputs = (page: Page) => page.evaluate(() => (window as TerminalWindow).__michiTerminal.inputs.slice());
+export const terminalLists = (page: Page) => page.evaluate(() => (window as TerminalWindow).__michiTerminal.lists);

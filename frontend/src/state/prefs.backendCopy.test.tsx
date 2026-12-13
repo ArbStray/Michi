@@ -35,10 +35,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("a browser without its own prefs (a new port, the phone's tunnel)", () => {
-  it("starts from the backend's Settings, trash retention included", async () => {
-    api.fetchPrefs.mockResolvedValue({ trashTTLDays: 0, paneWidthMode: 'fixed', cornerRadius: 8, homeRecommendations: false });
+  it('drops the retired Code blocks, Code wrap, Corner radius and Sidebar row style values a backend still holds', async () => {
+    api.fetchPrefs.mockResolvedValue({ codeBlockStyle: 'hairline', codeWrap: true, cornerRadius: 8, sidebarRowStyle: 'classic', trashTTLDays: 0 });
     await act(async () => { mount(); });
-    expect(current).toMatchObject({ trashTTLDays: 0, paneWidthMode: 'fixed', cornerRadius: 8, homeRecommendations: false });
+    expect(current).toMatchObject({ trashTTLDays: 0 });
+    for (const key of ['codeBlockStyle', 'codeWrap', 'cornerRadius', 'sidebarRowStyle']) expect(current).not.toHaveProperty(key);
+  });
+
+  it("starts from the backend's Settings, trash retention included", async () => {
+    api.fetchPrefs.mockResolvedValue({ trashTTLDays: 0, paneWidthMode: 'fixed', focusDim: 8, homeRecommendations: false });
+    await act(async () => { mount(); });
+    expect(current).toMatchObject({ trashTTLDays: 0, paneWidthMode: 'fixed', focusDim: 8, homeRecommendations: false });
   });
 
   it('saves nothing before the backend answers, so a slow answer is not overwritten with defaults', async () => {
@@ -67,9 +74,9 @@ describe("a browser without its own prefs (a new port, the phone's tunnel)", () 
     expect(JSON.parse(stored()!).trashTTLDays).toBe(90);
     expect(api.savePrefs).not.toHaveBeenCalled();
 
-    await act(async () => { answer({ trashTTLDays: 0, cornerRadius: 8, ...PERMISSIONS }); });
+    await act(async () => { answer({ trashTTLDays: 0, focusDim: 8, ...PERMISSIONS }); });
     await debounce();
-    expect(current).toMatchObject({ trashTTLDays: 90, cornerRadius: 8 });
+    expect(current).toMatchObject({ trashTTLDays: 90, focusDim: 8 });
     expect(api.savePrefs.mock.calls).toEqual([[{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 0 } }]]);
   });
 
@@ -179,11 +186,11 @@ describe('saving to the backend', () => {
     await answered();
     act(() => setPref('trashTTLDays', 90));
     await debounce();
-    act(() => setPref('cornerRadius', 8));
+    act(() => setPref('focusDim', 8));
     await debounce();
     expect(api.savePrefs.mock.calls).toEqual([
       [{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }],
-      [{ edits: { cornerRadius: 8 }, auto: { trashTTLDays: 90 }, base: { trashTTLDays: 30, cornerRadius: 4 } }],
+      [{ edits: { focusDim: 8 }, auto: { trashTTLDays: 90 }, base: { trashTTLDays: 30, focusDim: 20 } }],
     ]);
   });
 
@@ -198,12 +205,12 @@ describe('saving to the backend', () => {
     await debounce();
     // Meanwhile another window set both.
     api.savePrefs.mockResolvedValueOnce({ conflicts: { trashTTLDays: 7, paneWidthMode: 'half' } });
-    act(() => setPref('cornerRadius', 8));
+    act(() => setPref('focusDim', 8));
     await debounce();
     expect(api.savePrefs.mock.calls[1]).toEqual([
-      { edits: { cornerRadius: 8 }, auto: { trashTTLDays: 90 }, seeds: { paneWidthMode: 'fixed' }, base: { trashTTLDays: 30, cornerRadius: 4 } },
+      { edits: { focusDim: 8 }, auto: { trashTTLDays: 90 }, seeds: { paneWidthMode: 'fixed' }, base: { trashTTLDays: 30, focusDim: 20 } },
     ]);
-    expect(current).toMatchObject({ trashTTLDays: 7, paneWidthMode: 'half', cornerRadius: 8 });
+    expect(current).toMatchObject({ trashTTLDays: 7, paneWidthMode: 'half', focusDim: 8 });
     await debounce();
     expect(api.savePrefs).toHaveBeenCalledTimes(2);
   });
@@ -217,7 +224,7 @@ describe('saving to the backend', () => {
     await answered();
     act(() => setPref('trashTTLDays', 90));
     await debounce();
-    act(() => setPref('cornerRadius', 8));
+    act(() => setPref('focusDim', 8));
     await debounce();
     act(() => setPref('trashTTLDays', 60));
     await act(async () => { answer({ conflicts: { trashTTLDays: 7 } }); });
@@ -294,12 +301,12 @@ describe('server prefs changed outside this window (another machine\'s settings 
 
   it('takes every one this window has not changed, and sends none back', async () => {
     vi.useFakeTimers();
-    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'slate', userInstructions: 'Reply in Chinese.', cornerRadius: 8, ...PERMISSIONS });
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'slate', userInstructions: 'Reply in Chinese.', focusDim: 8, ...PERMISSIONS });
     mount();
     await answered();
-    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', cornerRadius: 8, ...PERMISSIONS });
+    api.fetchPrefs.mockResolvedValue({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', focusDim: 8, ...PERMISSIONS });
     await told();
-    expect(current).toMatchObject({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', cornerRadius: 8 });
+    expect(current).toMatchObject({ terminalPalette: 'bone', userInstructions: 'Lead with the conclusion.', focusDim: 8 });
     expect(document.documentElement.getAttribute('data-terminal-palette')).toBe('bone');
     await debounce();
     expect(api.savePrefs).not.toHaveBeenCalled();
@@ -320,15 +327,15 @@ describe('server prefs changed outside this window (another machine\'s settings 
 
   it('takes the held value over one whose save did not get through, and does not send that again', async () => {
     vi.useFakeTimers();
-    api.fetchPrefs.mockResolvedValue({ cornerRadius: 4, ...PERMISSIONS });
+    api.fetchPrefs.mockResolvedValue({ focusDim: 20, ...PERMISSIONS });
     api.savePrefs.mockResolvedValueOnce(null);
     mount();
     await answered();
-    act(() => setPref('cornerRadius', 8));
+    act(() => setPref('focusDim', 8));
     await debounce();
-    api.fetchPrefs.mockResolvedValue({ cornerRadius: 12, ...PERMISSIONS });
+    api.fetchPrefs.mockResolvedValue({ focusDim: 12, ...PERMISSIONS });
     await told();
-    expect(current?.cornerRadius).toBe(12);
+    expect(current?.focusDim).toBe(12);
     act(() => setPref('trashTTLDays', 90));
     await debounce();
     expect(api.savePrefs.mock.calls[1]).toEqual([{ edits: { trashTTLDays: 90 }, base: { trashTTLDays: 30 } }]);

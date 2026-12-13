@@ -40,7 +40,7 @@ for (const runtimeId of ['codex', 'claude']) {
     await new Promise<void>((resolve) => server.once('listening', resolve));
     let runtime: AgentRuntime | undefined;
     const timer = setTimeout(() => { void runtime?.shutdown(); }, 150_000);
-    const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+    const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
     const nodeId = `fork-smoke-${randomUUID()}`;
     const childId = `fork-smoke-${randomUUID()}`;
     const token = `FORKCHECK_${randomUUID().replace(/-/g, '')}`;
@@ -59,7 +59,6 @@ for (const runtimeId of ['codex', 'claude']) {
       for (const [id, parent] of [[nodeId, null], [childId, nodeId]]) {
         getDb().prepare("INSERT INTO nodes (id,workspace_id,parent_node_id,kind,status,created_at) VALUES (?,'smoke',?,'chat','idle',1)").run(id, parent);
       }
-      const port = (server.address() as AddressInfo).port;
       runtime = runtimeId === 'codex'
         // The factory's options: the real CLI needs this process's environment (PATH, HOME).
         ? new (require('michi-runtime/internal/adapters/codex/CodexRuntime').CodexRuntime)({

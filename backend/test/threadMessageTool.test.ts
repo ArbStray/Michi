@@ -639,7 +639,7 @@ describe('the assistant\'s send_to_thread targets', () => {
     try {
       seedWorkspace('ws-other');
       const slot = new McpSlotRegistry().create(assistant.nodeId, tmp, null, {
-        onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+        onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported in test' }), restricted: true,
       } as never, { nodeId: assistant.nodeId, workspaceId: assistant.workspaceId });
       const registered = (buildMcpServerForSlot(slot) as any)._registeredTools;
@@ -656,7 +656,7 @@ describe('the assistant\'s send_to_thread targets', () => {
   test('Agent Run slots never register send_to_thread, even assistant-marked and allow-listed', () => {
     const { assistant } = assistantAndTarget();
     const slot = new McpSlotRegistry().create('attempt-1', tmp, null, {
-      onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+      onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unsupported in test' }), onAskUser: async () => ({}),
       owner: runOwner('run-1', 'attempt-1'),
       exposedToolNames: new Set(['send_to_thread']), restricted: true,
@@ -688,8 +688,8 @@ describe('send_to_thread MCP registration', () => {
   function callbacks(onAskUser?: (questions: Array<{ question: string }>) => Promise<Record<string, string> | null>) {
     return {
       onSpawnBranches: async () => [],
-      onSaveArtifact: () => null,
-      onUpdateArtifact: () => null,
+      onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+      onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unsupported in test' }),
       ...(onAskUser ? { onAskUser } : {}),
     };

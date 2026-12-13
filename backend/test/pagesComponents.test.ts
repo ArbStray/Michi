@@ -41,15 +41,27 @@ test('migration creates workspace-scoped component/version/ref storage',()=>{
 });
 
 test('code, metadata, props schema and values are bounded and strictly validated',()=>{
-  assert.equal(parsePageComponentInput(definition('Bad Name')),null);
-  assert.equal(parsePageComponentInput(definition('valid-name','x'.repeat(200_001))),null);
-  assert.equal(parsePageComponentInput({...definition(),surprise:true}),null);
-  assert.equal(parsePageComponentInput(definition('widget','<p/>',{type:'object',properties:{count:{type:'integer',minimum:0}},required:['count'],additionalProperties:false}))?.name,'widget');
-  assert.equal(parsePageComponentInput(definition('widget','<p/>',{type:'object',patternProperties:{}})),null);
+  assert.equal(parsePageComponentInput(definition('Bad Name')).ok,false);
+  assert.equal(parsePageComponentInput(definition('valid-name','x'.repeat(200_001))).ok,false);
+  assert.equal(parsePageComponentInput({...definition(),surprise:true}).ok,false);
+  const valid = parsePageComponentInput(definition('widget','<p/>',{type:'object',properties:{count:{type:'integer',minimum:0}},required:['count'],additionalProperties:false}));
+  assert.equal(valid.ok && valid.value.name, 'widget');
+  assert.equal(parsePageComponentInput(definition('widget','<p/>',{type:'object',patternProperties:{}})).ok,false);
   const schema={type:'object' as const,properties:{count:{type:'integer' as const,minimum:0}},required:['count'],additionalProperties:false};
   assert.deepEqual(validatePageComponentProps(schema,{count:2}),{count:2});
   assert.equal(validatePageComponentProps(schema,{count:-1}),null);
   assert.equal(validatePageComponentProps(schema,{count:2,extra:true}),null);
+});
+
+test('component service carries the correction and tool code through PageWriteError', () => {
+  assert.throws(() => save(definition('Team progress board')), {
+    code: 'invalid', toolCode: 'INVALID_ARGUMENT',
+    message: 'component.name "Team progress board" must be 2–40 characters of lowercase a–z, digits and -, starting with a letter. Fix: e.g. team-progress-board',
+  });
+  const { component } = save(definition('title-card', '<p/>', { properties: { title: { type: 'string' } } }));
+  assert.throws(() => comps.validateProps('ws', 'alice', component.id, 1, { title: 3 }), {
+    code: 'invalid', toolCode: 'INVALID_ARGUMENT', message: 'props.title must be a string (got number). Fix: pass a string',
+  });
 });
 
 test('save creates immutable monotonic versions and uses workspace library CAS',()=>{

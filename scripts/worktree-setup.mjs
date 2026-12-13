@@ -26,7 +26,9 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkResolution, MARKER } from './preflight.mjs';
+import guards from './testGuards.cjs';
+
+const { MARKER, checkResolution, workspacePackages } = guards;
 
 const GIT = existsSync('/usr/bin/git') ? '/usr/bin/git' : 'git';
 const REAL_DIRS = ['backend', 'frontend'];
@@ -111,17 +113,6 @@ function pruneLinks(dir, source, wanted, prefix, changes) {
   }
 }
 
-// Package name -> workspace directory, for the root package.json's workspaces.
-function workspacePackages(root) {
-  const { workspaces = [] } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const dirs = new Map();
-  for (const dir of workspaces) {
-    const manifest = join(root, dir, 'package.json');
-    if (existsSync(manifest)) dirs.set(JSON.parse(readFileSync(manifest, 'utf8')).name, dir);
-  }
-  return dirs;
-}
-
 export function setupWorktree(worktreeArg, { main: mainArg } = {}) {
   const worktree = realpathSync(resolve(worktreeArg));
   const top = realpathSync(git(worktree, 'rev-parse', '--show-toplevel'));
@@ -163,7 +154,7 @@ export function setupWorktree(worktreeArg, { main: mainArg } = {}) {
   }
   const realDirs = [join(worktree, 'node_modules'), ...REAL_DIRS.map((dir) => join(worktree, dir, 'node_modules'))]
     .filter((path) => existsSync(path));
-  return { worktree, main: mainCheckout, changes, links, realDirs, failures: checkResolution(worktree, ['backend']) };
+  return { worktree, main: mainCheckout, changes, links, realDirs, failures: checkResolution(worktree) };
 }
 
 function main(argv) {
@@ -184,7 +175,7 @@ function main(argv) {
   console.log(`worktree-setup: ${worktree} -> ${mainCheckout}: ${changes.length ? `${changes.length} changes` : 'already set up'}`);
   for (const failure of failures) console.error(`  FAIL  ${failure}`);
   if (failures.length) return 1;
-  console.log('  ok    michi-runtime and michi-shared resolve inside the worktree from backend/');
+  console.log('  ok    workspace packages resolve inside the worktree from every package.json that declares them');
   console.log('  Never run npm install, npm ci or npx here; check with: npm run preflight');
   console.log('  To remove the worktree, delete the links first (rm does not follow them):');
   for (const link of links) console.log(`    rm ${link}`);

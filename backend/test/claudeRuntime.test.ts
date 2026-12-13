@@ -131,8 +131,8 @@ function makeMcpRegistry() {
 function makeBridge() {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 
@@ -186,7 +186,6 @@ describe('ClaudeRuntime', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   let ClaudeRuntimeMod: typeof import('michi-runtime/internal/adapters/claude/ClaudeRuntime');
   let ClaudeRuntime: typeof import('michi-runtime/internal/adapters/claude/ClaudeRuntime').ClaudeRuntime;
-  let ClaudeConcurrencyError: typeof import('michi-runtime/internal/adapters/claude/ClaudeRuntime').ClaudeConcurrencyError;
   let ClaudeSessionNotResumableError: typeof import('michi-runtime/internal/adapters/claude/ClaudeRuntime').ClaudeSessionNotResumableError;
 
   let mcpRegistry: ReturnType<typeof makeMcpRegistry>;
@@ -203,7 +202,6 @@ describe('ClaudeRuntime', () => {
 
     ClaudeRuntimeMod = require('michi-runtime/internal/adapters/claude/ClaudeRuntime');
     ClaudeRuntime = ClaudeRuntimeMod.ClaudeRuntime;
-    ClaudeConcurrencyError = ClaudeRuntimeMod.ClaudeConcurrencyError;
     ClaudeSessionNotResumableError = ClaudeRuntimeMod.ClaudeSessionNotResumableError;
 
     mcpRegistry = makeMcpRegistry();

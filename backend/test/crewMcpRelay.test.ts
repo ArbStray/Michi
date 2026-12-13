@@ -54,7 +54,7 @@ test('official caller metadata routes concurrent MCP calls to their exact endpoi
     const slotFor = (tag: string) => registry.create(`crew-${tag}`, dir, null, {
         exposedToolNames: new Set(['save_artifact']), onSpawnBranches: async () => [],
         onSaveArtifact: (name) => ({ name: `${tag}:${name}`, filePath: `${dir}/${name}`, size: 1 }),
-        onUpdateArtifact: () => null,
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     });
     const slots = { one: slotFor('one'), two: slotFor('two') };
     const { http, base } = await startMichiMcp(registry);
@@ -96,7 +96,7 @@ test('a Crew session relays to its slot on a backend listening on ::1', async t 
     const slot = registry.create('crew-ipv6', dir, null, {
         exposedToolNames: new Set(['save_artifact']), onSpawnBranches: async () => [],
         onSaveArtifact: (name) => ({ name: `ipv6:${name}`, filePath: `${dir}/${name}`, size: 1 }),
-        onUpdateArtifact: () => null,
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     });
     await bindings.bind('ipv6', serverConfig(registry.endpoint(slot.slotId).url));
     await relay.connect(a); await client.connect(b);
@@ -111,7 +111,7 @@ test('Crew discovers and reads real bundled Michi docs through the bound MCP rel
     const registry = new McpSlotRegistry();
     const slot = registry.create('crew-docs', dir, null, {
         exposedToolNames: new Set(['michi_docs']), onSpawnBranches: async () => [],
-        onSaveArtifact: () => null, onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unavailable' }),
     });
     const { http, base } = await startMichiMcp(registry);

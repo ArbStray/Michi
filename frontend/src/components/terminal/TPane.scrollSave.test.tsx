@@ -116,11 +116,9 @@ vi.mock('../../services/api', async () => ({
   ...await vi.importActual<any>('../../services/api'),
   // agentDomain (under the pane's Agent Run controls) builds its default API from these when it loads.
   listAgentRuns: vi.fn(async () => ({ runs: [] })),
-  spawnAgentRun: vi.fn(),
   getAgentRunDetail: vi.fn(),
   getAgentRunEvents: vi.fn(),
   subscribeAgentRuns: vi.fn(() => () => {}),
-  sendAgentRunInput: vi.fn(),
   cancelAgentRun: vi.fn(),
   listAgentModels: vi.fn(async () => []),
   saveAgentOptions: vi.fn(async () => {}),

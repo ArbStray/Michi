@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { closeDb, initDb } from '../src/services/db';
 import { saveNode, saveWorkspace, getNode } from '../src/services/dbRepository';
 import * as prefsConfig from '../src/services/prefsConfig';
-import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe, grantChatTool, hasChatToolGrant, chatPermissionResetToken } from '../src/services/chatPermissions';
+import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe, resolveChatPermissionSetting, readNodePermissionSetting, grantChatTool, hasChatToolGrant, chatPermissionResetToken } from '../src/services/chatPermissions';
 import { setupPersistenceRoutes } from '../src/routes/persistence';
 
 const originalReadPrefs = prefsConfig.readPrefs;
@@ -159,4 +159,14 @@ test('permission API saves Approve for me and rejects a non-boolean flag', async
     const prefs = await (await fetch(`${base}/prefs`)).json() as { prefs: Record<string, unknown> };
     assert.equal(prefs.prefs.permissionApproveForMe, true);
   } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
+
+test('a branch copies the chat\'s own setting; the card shows the one it runs under, global setting first', () => {
+  writeNodePermissionMode('a', 'ask');
+  writeChatPermissionSettings({ global: true, mode: 'yolo' });
+  assert.deepEqual(readNodePermissionSetting('a'), { mode: 'ask', approveForMe: false }, 'the seed');
+  assert.deepEqual(resolveChatPermissionSetting('a'), { mode: 'yolo', approveForMe: false }, 'what the card says');
+  writeChatPermissionSettings({ global: false, mode: 'yolo' });
+  writeNodePermissionMode('a', 'ask', null, false, true);
+  assert.deepEqual(resolveChatPermissionSetting('a'), { mode: 'ask', approveForMe: true });
 });

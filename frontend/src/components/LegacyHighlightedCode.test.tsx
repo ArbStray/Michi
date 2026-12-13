@@ -14,7 +14,8 @@ const TOKENS = [
 ];
 
 vi.mock('./shikiCodePlugin', () => ({
-  createCodePlugin: () => ({ highlight: () => ({ tokens: TOKENS }) }),
+  cachedHighlight: () => undefined,
+  createCodePlugin: () => ({ highlight: ({ code }: { code: string }) => code === SOURCE ? { tokens: TOKENS } : null }),
 }));
 
 function renderCode(httpsLinksOnly: boolean) {
@@ -50,4 +51,12 @@ describe('LegacyHighlightedCode links', () => {
     expect(Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['https://ok.example/a']);
     expect(container.querySelector('code')!.textContent).toBe('curl https://ok.example/a http://x.example/bls');
   });
+});
+
+it('retains tokens on unchanged lines while changed and appended lines show their current source', () => {
+  const view = render(<LegacyHighlightedCode language="bash" source={SOURCE} />);
+  const old = tokenColors(view.container);
+  view.rerender(<LegacyHighlightedCode language="bash" source={SOURCE.replace('ls', 'pwd') + '\necho done'} />);
+  expect(tokenColors(view.container)).toEqual(old.slice(0, -1));
+  expect(Array.from(view.container.querySelectorAll('.michi-code-line'), line => line.textContent)).toEqual([SOURCE.split('\n')[0], 'pwd', 'echo done']);
 });

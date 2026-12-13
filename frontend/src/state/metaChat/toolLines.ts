@@ -149,7 +149,7 @@ export function metaAgentToolLine(tool: ToolCallState, names: ToolLineNames): st
         : null;
       const query = str(input.query);
       const n = done ? count(tool, ['items']) : null;
-      return join('List tasks', where, input.needsYou === true && 'waiting on you', statuses, query && `“${clip(query, 24)}”`, n !== null && plural(n, 'task'));
+      return join('List tasks', where, input.needsYou === true && 'needs you', statuses, query && `“${clip(query, 24)}”`, n !== null && plural(n, 'task'));
     }
     case 'create_page': return join(`Create ${clip(str(input.title) ?? 'a page')}`, workspace());
     case 'list_page_components': return join('List components', workspace());

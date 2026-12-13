@@ -1,3 +1,5 @@
+import { Button } from '../../ui/controls';
+import { HoverTip } from '../../ui/Popover';
 import React, { useCallback, useId, useState } from 'react';
 import {
   joinAnd,
@@ -12,7 +14,10 @@ import type { WorkflowPendingKind } from '../../../state/workflowDomain';
 import { MenuPresence } from '../../ContextMenu';
 import { MultiModelModelPicker, useReadyModels } from '../multiModel/MultiModelModelPicker';
 import { WorkflowIcon } from '../icons';
+import { NeedsYouChip } from '../chatBlocks/NeedsYouChip';
+import { workflowDisplayName } from '../backgroundWork/workflowCardModel';
 import { RuntimeDot } from './RuntimeDot';
+import { WORKFLOW_START_REQUESTED_LABEL } from './workflowPresentation';
 import './runChip.css';
 import './WorkflowRunCard.css';
 import './WorkflowPlanCard.css';
@@ -173,12 +178,17 @@ function StepText({ step, chipFor }: { step: StepModel; chipFor: (role: Workflow
   return <span>{detail} <span className="wf-plan-by">· {joined}</span></span>;
 }
 
+/** The card's kind, as the run card names it: the icon, with its name on hover. */
+export function PlanKindIcon({ size = 'sm' }: { size?: 'sm' | 'lg' }) {
+  return <HoverTip label="Workflow plan"><span className="workflow-run-card__icon-wrap"><WorkflowIcon size={size} className="workflow-run-card__icon" /></span></HoverTip>;
+}
+
 /** A plan cancelled or replaced before Start: one line. */
 function CancelledPlan({ run }: { run: WorkflowRunDtoV1 }) {
   const replaced = run.statusDetail === 'Replaced by a newer plan';
   return (
     <article className="workflow-run-card wf-plan-card wf-plan-card--gone" data-testid="workflow-plan-card" data-phase="cancelled" aria-label={`Workflow plan ${run.name}, ${replaced ? 'replaced' : 'cancelled'}`}>
-      <span className="workflow-run-card__eyebrow"><WorkflowIcon size="sm" className="workflow-run-card__icon" />Workflow plan</span>
+      <PlanKindIcon />
       <span className="wf-plan-title-inline">{run.name}</span>
       <span className="wf-plan-gone">{replaced ? 'Replaced by a newer plan' : 'Plan cancelled'}</span>
     </article>
@@ -216,7 +226,7 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
   const unavailable = plan.roles.filter((role) => role.unavailable);
   const startBlocked = unavailable.length > 0;
   const start = () => {
-    if (!controls || startBlocked) return;
+    if (!controls || busy || startBlocked) return;
     void controls.start(plan.planRevision).then((result) => { if (result === 'revision_mismatch') onRefresh?.(); });
   };
   const pickerFor = (roleKey: string, anchor: HTMLElement) => {
@@ -255,14 +265,15 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
     />
   );
   return (
-    <article className="workflow-run-card wf-plan-card" data-testid="workflow-plan-card" data-phase="proposed" data-revision={plan.planRevision}
-      aria-label={`Workflow plan ${run.name}, needs your Start`}>
+    <article className="workflow-run-card wf-plan-card" data-testid="workflow-plan-card" data-phase="proposed" data-start-requested={plan.startRequested} data-revision={plan.planRevision}
+      aria-label={`Workflow plan ${run.name}${plan.startRequested ? '' : ', needs your Start'}`}>
       <div className="workflow-run-card__top">
-        <span className="workflow-run-card__eyebrow"><WorkflowIcon size="sm" className="workflow-run-card__icon" />Workflow plan</span>
-        <span className="wf-plan-origin" data-testid="workflow-plan-origin">{originLine(plan)}</span>
+        <PlanKindIcon size="lg" />
+        <h3 className="workflow-run-card__title">{workflowDisplayName(run.name)}</h3>
+        {!plan.startRequested && <NeedsYouChip />}
       </div>
-      <h3 className="workflow-run-card__title">{run.name}</h3>
-      {plan.needsStart && <p className="wf-plan-why" data-testid="workflow-plan-why">{plan.needsStart}</p>}
+      {plan.startRequested ? <p className="wf-plan-why" role="status">{WORKFLOW_START_REQUESTED_LABEL}</p>
+        : plan.needsStart && <p className="wf-plan-why" data-testid="workflow-plan-why">{plan.needsStart}</p>}
       <ol className="wf-plan-steps">
         {steps.map((step, index) => (
           <li key={`${index}:${step.phase.title}`} className="wf-plan-step" data-testid="workflow-plan-step">
@@ -274,7 +285,7 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
           </li>
         ))}
       </ol>
-      {startBlocked && (
+      {startBlocked && !plan.startRequested && (
         <p className="wf-plan-why" role="status">
           {joinAnd(unavailable.map((role) => role.modelLabel))} can&apos;t run now. Pick another model to start.
         </p>
@@ -286,16 +297,18 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
             {showScript ? 'Hide script' : 'View script'}
           </button>
         )}
+        <span className="wf-plan-origin" data-testid="workflow-plan-origin">{originLine(plan)}</span>
         <span className="wf-plan-spacer" />
         {controls && (
           <>
-            <button type="button" className="wf-plan-btn" disabled={busy} aria-busy={pending === 'cancel' || undefined} onClick={controls.cancel}>
-              {pending === 'cancel' ? 'Cancelling…' : 'Cancel'}
-            </button>
-            <button type="button" className="wf-plan-btn" data-variant="primary" disabled={busy || startBlocked} aria-busy={pending === 'start' || undefined}
+            <Button variant="ghost" busy={pending === 'cancel'} busyLabel="Cancelling…" disabled={busy && pending !== 'cancel'} aria-disabled={busy || undefined}
+              onClick={() => { if (!busy) controls.cancel(); }}>
+              Cancel
+            </Button>
+            {!plan.startRequested && <Button variant="primary" busy={pending === 'start'} busyLabel="Starting…" disabled={startBlocked || (busy && pending !== 'start')} aria-disabled={busy || startBlocked || undefined}
               title={startBlocked ? 'Pick another model for the one that can’t run now' : undefined} onClick={start}>
-              {pending === 'start' ? 'Starting…' : 'Start'}
-            </button>
+              Start
+            </Button>}
           </>
         )}
       </div>

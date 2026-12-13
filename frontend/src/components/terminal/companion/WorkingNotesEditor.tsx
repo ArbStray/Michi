@@ -1,6 +1,10 @@
+import { useFadeOnShow } from '../useFadeOnShow';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { COMPANION_LIMITS } from 'michi-shared';
+import { cssBezier, EASE } from '../../../motion/tokens';
+import { smoothScrollBehavior } from '../../../hooks/useReducedMotion';
+import { RollingCount } from '../content/db/views/RowBits';
 import { isImeComposing } from '../../../lib/ime';
 import { notesDayLabel, notesGroups, notesLines, withLineBody, withoutLines, type NotesGroup, type NotesLine } from '../../../state/companion/notesLines';
 import { Button } from '../../ui/controls';
@@ -13,6 +17,8 @@ import { useEditedText } from './useEditedText';
 // Its heading and status line are the settings page's (terminal-settings-heading, settings-section__status).
 import '../pages/Settings.css';
 import './workingNotes.css';
+
+const NOTES_LAYOUT_STYLE = { '--notes-layout-ease': cssBezier(EASE.drawer) } as React.CSSProperties;
 
 type View = 'list' | 'text';
 
@@ -42,7 +48,7 @@ function segmentStyle(groups: readonly NotesGroup[], group: NotesGroup, width: s
 }
 
 /** How much of the notes' room each day takes, with a mark where Michi starts condensing them. */
-export function WorkingNotesMeter({ notes }: { notes: string }) {
+export function WorkingNotesMeter({ notes, list = false }: { notes: string; list?: boolean }) {
   const groups = useMemo(() => notesGroups(notesLines(notes), new Date()), [notes]);
   if (!notes.length) return null;
   const max = COMPANION_LIMITS.maxNotesChars;
@@ -56,7 +62,7 @@ export function WorkingNotesMeter({ notes }: { notes: string }) {
         ))}
         <i className="notes-meter__soft" style={{ left: `${(100 * soft) / max}%` }} />
       </div>
-      <span className="notes-meter__count">{notes.length} / {max}</span>
+      <span className="notes-meter__count">{list ? <RollingCount value={notes.length} /> : notes.length} / {max}</span>
     </div>
   );
 }
@@ -112,6 +118,7 @@ function NotesEditor({ notes, byCheckin, name, onSave, layout }: WorkingNotesPro
   const [view, setView] = useState<View>('list');
   const [busy, setBusy] = useState(false);
   const draft = useEditedText(notes);
+  const noteFade = useFadeOnShow(view === 'text' && draft.changedElsewhere);
   const now = new Date();
   const groups = useMemo(() => notesGroups(notesLines(notes), new Date()), [notes]);
   const list = useRef<HTMLDivElement>(null);
@@ -159,13 +166,13 @@ function NotesEditor({ notes, byCheckin, name, onSave, layout }: WorkingNotesPro
   };
   useSettingsHeaderAction(layout === 'phone' && view === 'text' && textEdited ? 'Save' : null, () => { void saveText(); });
 
-  const jump = (key: string) => {
-    list.current?.querySelector(`[data-group="${key}"]`)?.scrollIntoView({ block: 'start' });
+  const jump = (key: string, pointer: boolean) => {
+    list.current?.querySelector(`[data-group="${key}"]`)?.scrollIntoView({ block: 'start', behavior: pointer ? smoothScrollBehavior() : 'auto' });
   };
   const empty = notes.trim() === '';
 
   return (
-    <div className="notes-editor" data-layout={layout} data-view={view}
+    <div className="notes-editor" data-layout={layout} data-view={view} style={NOTES_LAYOUT_STYLE}
       onKeyDown={(event) => {
         if (view === 'text' && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
           event.preventDefault();
@@ -182,7 +189,7 @@ function NotesEditor({ notes, byCheckin, name, onSave, layout }: WorkingNotesPro
           </span>
         )}
       </div>
-      <WorkingNotesMeter notes={view === 'text' ? draft.text : notes} />
+      <WorkingNotesMeter list={view === 'list'} notes={view === 'text' ? draft.text : notes} />
 
       {view === 'list' ? (
         <div className="notes-editor__body">
@@ -191,7 +198,7 @@ function NotesEditor({ notes, byCheckin, name, onSave, layout }: WorkingNotesPro
               {groups.map((group) => {
                 const most = Math.max(...groups.map((each) => each.chars));
                 return (
-                  <button key={group.key} type="button" className="notes-editor__day" onClick={() => jump(group.key)}>
+                  <button key={group.key} type="button" className="notes-editor__day" onClick={event => jump(group.key, event.detail > 0)}>
                     <span className="notes-editor__day-label">{notesDayLabel(group, now)}</span>
                     <span className="notes-editor__day-bar" aria-hidden="true">
                       <i data-kind={group.kind} style={segmentStyle(groups, group, `${(100 * group.chars) / most}%`)} />
@@ -238,7 +245,7 @@ function NotesEditor({ notes, byCheckin, name, onSave, layout }: WorkingNotesPro
           <textarea className="ui-input notes-editor__field term-scrollbar" value={draft.text} maxLength={COMPANION_LIMITS.maxNotesChars}
             aria-label="Working notes" placeholder="No notes yet." onChange={(event) => draft.change(event.target.value)} />
           {draft.changedElsewhere && (
-            <p className="settings-section__status" role="status">
+            <p data-fade-in={noteFade} className="settings-section__status" role="status">
               {`${name} updated these notes while you were editing. Save replaces them with your text; Discard loads the new version.`}
             </p>
           )}
@@ -267,13 +274,13 @@ export function WorkingNotesDialog({ open, onClose, ...props }: WorkingNotesProp
 }
 
 /** Phone: the notes as a level of Settings › <name>, the whole screen; the header's Back closes it. */
-export function WorkingNotesLevel({ onClose, ...props }: WorkingNotesProps & { onClose(): void }) {
+export function WorkingNotesLevel({ onClose, entrance, ...props }: WorkingNotesProps & { onClose(): void; entrance?: boolean }) {
   useSettingsBack(onClose);
   useSettingsPageTitle(true);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   return (
-    <div className="notes-level" onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); } }}>
+    <div className="notes-level" data-entrance={entrance || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); } }}>
       <h1 ref={heading} tabIndex={-1} className="terminal-settings-heading">Working notes</h1>
       <NotesEditor {...props} layout="phone" />
     </div>

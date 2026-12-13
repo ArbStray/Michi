@@ -1,5 +1,6 @@
 import React from 'react';
 import { WorkspaceLocation } from '../../WorkspaceLocation';
+import { RollingCount } from '../content/db/views/RowBits';
 import { FolderIcon } from '../icons';
 
 interface Props {
@@ -93,7 +94,7 @@ export default function ManageHeader({
         )}
         {cwd && dot}
         <span>
-          {chatsCount} chats · {contextsCount} artifacts
+          <RollingCount value={chatsCount} /> chats · <RollingCount value={contextsCount} /> artifacts
         </span>
         {dot}
         <span>active {relative(lastActiveAt)}</span>

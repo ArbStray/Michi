@@ -34,7 +34,7 @@ import { isMetaAgentProfile } from "../metaAgentGuard";
 import { createPiSession, parsePiRunResumeToken, piHostHistory, selectPiSessionKind, shouldNavigatePiTreeOnMichiBranch } from "./PiSdkSession";
 import {
     discardPiChatScopesById, discardPiRunScopes, discardPiSdkSessionDirectory, piRunScopeResumable, piSdkScopeOf,
-    piSdkSessionDirectory, seedPiForkTranscript, sweepPiSdkSessions,
+    seedPiForkTranscript, sweepPiSdkSessions,
     type PiEphemeralSessionDeps, type PiSdkSweepResult,
 } from "./piSdkHarness";
 import * as sessionRegistry from "../sessionRegistry";
@@ -248,7 +248,6 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             cwd: opts.cwd,
             contextManifest: opts.contextManifest,
             artifactCount: opts.artifactCount,
-            extraContexts: opts.extraContexts,
             ancestors,
             mergeContexts,
             ...(forkParent ? forkParentNote(forkParent) : {}),
@@ -327,7 +326,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
      * The systemPrompt is rebuilt here too — the preamble (role identity,
      * TITLE/FOLLOW-UP sentinel rules, ancestor chain) lives in pi-agent-core's
      * systemPrompt slot, so a reloaded session needs it reconstructed or every
-     * resumed turn loses that guidance. ContextManifest / extraContexts /
+     * resumed turn loses that guidance. ContextManifest /
      * mergeContexts aren't persisted; rehydrated user messages still carry
      * whatever the original turn had glued in.
      */

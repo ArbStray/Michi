@@ -4,7 +4,6 @@ import type { Project } from '../../../state/chatTypes';
 import type { BulkActions } from './ChatTreeList';
 import FolderList from './FolderList';
 import { Button } from '../../ui/controls';
-import { EditIcon } from '../icons';
 import { isLocalProject } from '../../../config/backendConnections';
 
 interface Props {
@@ -104,8 +103,6 @@ export default function ManageSidebar({
       <div style={panelStyle}>
         <div style={panelHeader}>
           <h3 style={panelTitle}>Instructions</h3>
-          <span style={{ flex: 1 }} />
-          <EditIcon style={{ color: 'var(--term-muted)' }} />
         </div>
         <textarea
           rows={9}
@@ -136,7 +133,7 @@ export default function ManageSidebar({
           }}
         >
           <span>
-            {instr.length} chars · ~{estimateTokens(instr)} tokens
+            {instr.length > 0 && <>{instr.length} chars · ~{estimateTokens(instr)} tokens</>}
             {dirty && (
               <span style={{ color: 'var(--term-accent-text)', marginLeft: 6 }}>· unsaved</span>
             )}
@@ -165,10 +162,7 @@ export default function ManageSidebar({
       </div>
       {/* Manage panel */}
       <div style={panelStyle}>
-        <div style={panelHeader}>
-          <h3 style={panelTitle}>Manage</h3>
-        </div>
-        <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {!manageMode ? (
             <Button onClick={onToggleManageMode} style={{ width: '100%', justifyContent: 'flex-start' }}>
               ☐ Select threads…

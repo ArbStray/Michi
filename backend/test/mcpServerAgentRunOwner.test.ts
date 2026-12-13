@@ -48,8 +48,8 @@ import { buildRunMcpSlotCallbacks } from 'michi-runtime/internal/core/runMcpSlot
 function makeChatCallbacks() {
   return {
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unsupported in test' as const }),
   };
 }
@@ -65,7 +65,6 @@ function getToolHandler(slot: McpSlot, toolName: string) {
 
 const CHAT_OWNER: RuntimeSessionOwner = chatOwner('n-chat-1');
 const RUN_OWNER: RuntimeSessionOwner = runOwner('run-1', 'att-1');
-const DIFFERENT_RUN_OWNER: RuntimeSessionOwner = runOwner('run-2', 'att-2');
 
 // ---------------------------------------------------------------------------
 // Suite: Run slot submit_agent_result registration

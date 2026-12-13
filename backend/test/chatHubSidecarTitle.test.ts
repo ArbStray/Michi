@@ -13,7 +13,7 @@ import { runOwner } from './helpers/owners';
 
 // Real Kiro and Crew instances: the hub reads whether a runtime's host
 // titles need the user's opt-in from its descriptor.
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const registered: AgentRuntime[] = [
   new AcpAgentRuntime({ bridge, defaultCwd: '/tmp/michi-title-gate', host: michiTestHost(), sidecarTitles: false }),
   RUNTIME_FACTORIES.find((factory) => factory.id === 'crew')!.create({ bridge, defaultCwd: '/tmp/michi-title-gate', host: michiTestHost() }),

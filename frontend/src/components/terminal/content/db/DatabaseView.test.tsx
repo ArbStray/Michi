@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { MichiDatabase, MichiDbEditOp, MichiDbView } from 'michi-shared';
@@ -564,7 +564,7 @@ describe('the row drawer', () => {
     fireEvent.click(screen.getByText('Book the hotel'));
     const notes = within(screen.getByRole('dialog', { name: /Row/ })).getByText('Ace').closest('.prose');
     const page = render(<MarkdownBlock block={{ type: 'markdown', id: 'm1', text: 'Kanra or **Ace**' }} ctx={{ depth: 0 }} />).container.querySelector('.prose');
-    expect(notes?.className).toContain('[&_h2]:text-(--term-fg)');
+    expect(notes?.classList.contains('prose')).toBe(true);
     expect(notes?.className).toBe(page?.className);
   });
 

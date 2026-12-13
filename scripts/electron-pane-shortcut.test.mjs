@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forwardedShellChord, isClosePaneShortcut } from '../electron/dist/paneShortcuts.js';
+import { forwardedShellChord, frameShellChord, isClosePaneShortcut } from '../electron/dist/paneShortcuts.js';
 
 function input(overrides = {}) {
   return {
@@ -67,4 +67,28 @@ test('forwards the shell chords a browser pane must not swallow', () => {
 test('leaves every other chord, and key-up, to the page', () => {
   for (const row of KEPT_BY_THE_PAGE) assert.equal(forwardedShellChord(input(row.input), row.platform), null, row.name);
   assert.equal(forwardedShellChord(input({ type: 'keyUp', key: 'j', meta: true }), 'darwin'), null);
+});
+
+test('passes on ⌘J, ⇧⌘J, ⌘K and ⌘, from an iframe of the window, and nothing else', () => {
+  const passed = [
+    { input: { key: 'j', meta: true }, platform: 'darwin' },
+    { input: { key: 'J', meta: true, shift: true }, platform: 'darwin' },
+    { input: { key: 'k', meta: true }, platform: 'darwin' },
+    { input: { key: ',', meta: true }, platform: 'darwin' },
+    { input: { key: 'k', control: true }, platform: 'linux' },
+  ];
+  for (const row of passed) {
+    const chord = input(row.input);
+    assert.deepEqual(frameShellChord(chord, row.platform), { key: chord.key, meta: chord.meta, control: chord.control, shift: chord.shift, alt: chord.alt }, `${chord.key} on ${row.platform}`);
+  }
+  const kept = [
+    { input: { key: 'k', meta: true, shift: true }, platform: 'darwin' },
+    { input: { key: 'j', meta: true, alt: true }, platform: 'darwin' },
+    { input: { key: 'j', meta: true, control: true }, platform: 'darwin' },
+    { input: { key: 'j', control: true }, platform: 'darwin' },
+    { input: { key: 'c', meta: true }, platform: 'darwin' },
+    { input: { key: 'w', meta: true }, platform: 'darwin' },
+    { input: { type: 'keyUp', key: 'j', meta: true }, platform: 'darwin' },
+  ];
+  for (const row of kept) assert.equal(frameShellChord(input(row.input), row.platform), null, JSON.stringify(row.input));
 });

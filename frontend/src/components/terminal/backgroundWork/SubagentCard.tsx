@@ -102,7 +102,8 @@ const SubagentWorkRow = React.memo(function SubagentWorkRow({ subagent, active, 
   const said = runStatus === 'waiting' && subagent.statusMessage
     ? { tone: 'status' as const, text: subagent.statusMessage }
     : subagentSummary(subagent, { running: tone === 'running', title });
-  const summary = said && ROW_SUMMARY.has(said.tone) ? said : undefined;
+  // Opened, its detail shows the whole error: the row does not say its first line too.
+  const summary = said && ROW_SUMMARY.has(said.tone) && !(expanded && said.tone === 'error' && subagent.error) ? said : undefined;
   const stacked = usePhoneLayout();
   const ended = tone === 'completed' || tone === 'ended' || tone === 'cancelled';
   // Only what differs from running gets a glyph: done, failed, stopped.
@@ -154,7 +155,8 @@ const SubagentWorkRow = React.memo(function SubagentWorkRow({ subagent, active, 
           <>{glyph}{nameText}<span style={{ display: 'flex', alignItems: 'baseline', gap: 6, flex: 1, minWidth: 0 }}>{what}</span>{state}{time}</>
         )}
       </button>
-      {expanded && <SubagentDetail subagent={subagent} active={active} style={{ margin: `0 ${BAND_ROW.detailInset}px 12px` }} />}
+      {/* From the name's edge to the band chevron's column, where the detail's fold rows put theirs. */}
+      {expanded && <SubagentDetail subagent={subagent} active={active} style={{ margin: `0 8px 8px ${BAND_ROW.detailInset}px` }} />}
     </div>
   );
 });

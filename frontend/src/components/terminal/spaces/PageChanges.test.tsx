@@ -160,7 +160,7 @@ describe('native page change presentation', () => {
 });
 
 /** A pending suggestion for row r1, recorded as the backend records every row change (op 'row'). */
-function rowChange(forward: PageChangeDto['forward']): PageChangeDto {
+function rowChange(forward: NonNullable<PageChangeDto['forward']>): PageChangeDto {
   const row = { id: 'r1', values: { task: 'Write the spec', status: 'doing' }, body: 'My own notes', position: 0, updatedAt: 1, rev: 1, edited: { status: 1 }, bodyEditedAt: 1 };
   const location = { position: 0, after: null };
   const removal = forward.kind === 'row' && forward.op === 'delete';
@@ -173,3 +173,25 @@ function rowChange(forward: PageChangeDto['forward']): PageChangeDto {
     inverse: removal ? { kind: 'row', op: 'upsert', row, location } : { kind: 'row', op: 'patch', id: 'r1', values: { status: 'doing' }, body: 'My own notes' },
   });
 }
+
+it('draws the Undo limit between recent and expired history batches', () => {
+  const recent = blockChange({ proposalState: null, applicationState: 'applied' });
+  const old = { ...recent, id: 'old', batchId: 'earlier', createdAt: recent.createdAt - 604800000 };
+  render(<PageChanges changes={[old, recent]} onAccept={vi.fn()} onDismiss={vi.fn()} onReopen={vi.fn()} onRevert={vi.fn()} onRedo={vi.fn()} onRevertBatch={vi.fn()} onOpenSource={vi.fn()} loading={false} error={null} />);
+  fireEvent.click(screen.getByText(/Activity ·/));
+  expect(screen.getByText('Undo lasts 7 days')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+});
+
+it('keeps the receipt action focused and fades the old lead on Undo', () => {
+  const props = { onAccept: vi.fn(), onDismiss: vi.fn(), onReopen: vi.fn(), onRevert: vi.fn(), onRedo: vi.fn(), onOpenSource: vi.fn() };
+  const receipt = (applicationState: 'applied' | 'reverted') => <ChangeCard variant="inline"
+    change={blockChange({ proposalState: null, applicationState })} {...props} />;
+  const { container, rerender } = render(receipt('applied'));
+  const action = screen.getByRole('button', { name: 'Undo' });
+  action.focus();
+  rerender(receipt('reverted'));
+  expect(screen.getByRole('button', { name: 'Restore' })).toBe(action);
+  expect(document.activeElement).toBe(action);
+  expect(container.querySelector('.page-change-line__lead [data-leaving]')?.textContent).toBe('Agent updated');
+});

@@ -13,10 +13,13 @@
  * Designed for session-scoped or workspace-scoped lifetime. Callers should
  * call dispose() when the owning session/workspace is destroyed.
  */
+import * as os from "node:os";
+import * as path from "node:path";
 import { log } from "./logger";
 import { JSON_BODY_LIMIT_BYTES } from "./requestBodyLimit";
 import { abortable, withDeadline } from '../agents/runtimeLifecycle';
 import { agentSpawnEnv, cloudSubprocessEnv } from '../agents/agentSpawnEnv';
+import { resolveNamedBinary } from '../agents/executableLookup';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import type { JsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js';
@@ -139,6 +142,23 @@ export function mcpSubprocessEnvironment(config: McpStdioServerConfig, options: 
     return { ...agentSpawnEnv(), ...config.env };
 }
 
+/**
+ * The executable a desktop stdio server's command runs. A bare name (AIM's
+ * `example-mcp`, a config's shorthand) is found the way Michi finds the
+ * runtimes' CLIs: PATH, then the user install folders (~/.toolbox/bin,
+ * ~/.local/bin, …) and ~/.mcp-broker/bin, where AIM puts its launchers.
+ * A backend started outside a login shell (a desktop launcher, the Electron
+ * app) has none of those on PATH, and its servers failed with ENOENT. A
+ * path is kept as written; a name found nowhere is kept too, so the spawn
+ * names it in its error. Cloud mode keeps the name: the server's own home
+ * holds no user's tools.
+ */
+export function resolveMcpCommand(command: string, ctx: { env?: NodeJS.ProcessEnv; home?: string } = {}): string {
+    if (process.env.MICHI_CLOUD === '1' || /[\\/]/.test(command)) return command;
+    const home = ctx.home ?? os.homedir();
+    return resolveNamedBinary(command, { ...ctx, home, extraDirs: [path.join(home, '.mcp-broker', 'bin')] }).found ?? command;
+}
+
 // Node's Headers rejects some values and echoes the value in its error text,
 // which would carry the credential into warnings and tool output. Check here
 // and name only the header (and variable).
@@ -245,7 +265,7 @@ export class McpClientManager {
             });
 
             const stdio = new StdioClientTransport({
-                command: config.command,
+                command: resolveMcpCommand(config.command),
                 args: config.args,
                 env: mcpSubprocessEnvironment(config, this.options),
                 cwd: config.cwd,

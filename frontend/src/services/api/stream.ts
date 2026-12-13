@@ -144,6 +144,7 @@ export function streamMessage(
       quoteSource?: import('../../lib/quoteSource').AnyQuoteSource;
       attachments?: Array<{ name: string; absPath: string }>;
       comments?: Array<Record<string, unknown>>;
+      redoes?: import('michi-shared').RedoneMessageSource;
     };
     /** Run this skill with the message (`text` is what the user wrote after the command, and may be empty). */
     skill?: import('michi-shared').SkillInvocationRequest;

@@ -123,6 +123,27 @@ describe('claudeBinary', () => {
     assert.equal(findClaudeBinary(second), second);
   });
 
+  // ── A cached path whose file is gone is looked up again ─────────────────────
+
+  test('findClaudeBinary looks again once the cached claude is moved or removed', { skip: process.platform === 'win32' }, () => {
+    const oldDir = path.join(tmpDir, 'old');
+    const newDir = path.join(tmpDir, 'new');
+    for (const dir of [oldDir, newDir]) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'claude'), '#!/bin/sh\necho "2.1.0 (Claude Code)"\n', { mode: 0o755 });
+    }
+    const origPath = process.env.PATH;
+    process.env.PATH = `${oldDir}${path.delimiter}${newDir}`;
+    try {
+      const { findClaudeBinary } = freshModule();
+      assert.equal(findClaudeBinary(), path.join(oldDir, 'claude'));
+      fs.rmSync(path.join(oldDir, 'claude'));
+      assert.equal(findClaudeBinary(), path.join(newDir, 'claude'));
+    } finally {
+      process.env.PATH = origPath;
+    }
+  });
+
   // ── A claude that exists but cannot run does not shadow a working one ──────
 
   test('findClaudeBinary skips a claude on PATH whose --version fails', { skip: process.platform === 'win32' }, () => {
@@ -140,21 +161,8 @@ describe('claudeBinary', () => {
     }
   });
 
-  // ── Case 5: preflightClaudeAuth throws for Bedrock without AWS creds ─────────
-
-  test('preflightClaudeAuth throws ClaudeAuthMissingError for Bedrock without AWS creds', () => {
-    process.env.CLAUDE_CODE_USE_BEDROCK = '1';
-    delete process.env.AWS_ACCESS_KEY_ID;
-    delete process.env.AWS_PROFILE;
-
-    const { preflightClaudeAuth, ClaudeAuthMissingError } = freshModule();
-    assert.throws(
-      () => preflightClaudeAuth(undefined, process.env),
-      (err: unknown) => {
-        assert.ok(err instanceof ClaudeAuthMissingError, `expected ClaudeAuthMissingError, got ${err}`);
-        return true;
-      },
-    );
+  test('Bedrock can resolve credentials outside the process environment', () => {
+    assert.doesNotThrow(() => claudeBinary.preflightClaudeAuth(tmpDir, { CLAUDE_CODE_USE_BEDROCK: '1' }));
   });
 
   // ── Case 6: preflightClaudeAuth accepts Bedrock with AWS_PROFILE ─────────────

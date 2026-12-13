@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ASSISTANT_THREAD_MESSAGE_TITLE, DEFAULT_COMPANION_SETTINGS } from 'michi-shared';

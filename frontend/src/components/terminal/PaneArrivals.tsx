@@ -1,7 +1,10 @@
+import { usePaneChromeChange } from './usePaneChromeChange';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { LabelSwap } from './agentBlockMotion';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { shallowArrayEqual, useStructuralSelector } from '../../state/chatStore';
-import { paneTitle } from '../../state/paneLabels';
+import { paneTitle, paneTitlePhase } from '../../state/paneLabels';
 import type { ProjectEdge } from '../../state/chatTypes';
 import { DUR, EASE, TRANSITION } from '../../motion/tokens';
 import { isFreshBranch } from './branchMotion';
@@ -59,58 +62,66 @@ export function usePaneArrivals({ scope, panes, focusedPane, edges, enabled, isO
  * hairline, with a straight accent tick like the sidebar's active row.
  */
 export function PaneArrivalTabs({ ids, onOpen }: { ids: readonly string[]; onOpen: (id: string) => void }) {
-  // Keep the last rows while the list slides out, so it leaves as it was.
-  const lastIds = useRef(ids);
-  if (ids.length) lastIds.current = ids;
-  const list = ids.length ? ids : lastIds.current;
-  const shown = list.slice(0, MAX_TABS);
-  const hidden = list.slice(MAX_TABS);
-  const titles = useStructuralSelector(nodes => shown.map(id => paneTitle(nodes[id], undefined) || 'Untitled'), shallowArrayEqual);
-  const statuses = useStructuralSelector(nodes => shown.map(id => nodes[id]?.status === 'error' ? 'error'
-    : nodes[id]?.status === 'streaming' && !nodes[id]?.visibleResponseComplete ? 'streaming' : 'idle'), shallowArrayEqual);
+  const previous = useRef(ids);
+  useLayoutEffect(() => { previous.current = ids; }, [ids]);
   return (
     <div className="pane-arrivals" role="group" aria-label="New branches">
       <AnimatePresence initial={false}>
-        {ids.length > 0 && (
-          <motion.div
-            key="list"
-            className="pane-arrivals__list"
-            inert={ids.length === 0}
-            initial={{ opacity: 0, x: '100%' }}
-            animate={{ opacity: 1, x: 0, transition: TAB_ENTER }}
-            exit={{ opacity: 0, x: '100%', transition: TRANSITION.exit }}
-          >
-            <div className="pane-arrivals__head" aria-hidden>
-              <span>{list.length === 1 ? 'New branch' : 'New branches'}</span>
-              {list.length > 1 && <span className="pane-arrivals__count">{list.length}</span>}
-            </div>
-            {shown.map((id, index) => (
-              <button key={id} type="button" className="pane-arrival" title={titles[index]} onClick={() => onOpen(id)}>
-                <Dot
-                  color={statuses[index] === 'error' ? 'var(--term-danger)' : statuses[index] === 'streaming' ? 'var(--term-run)' : 'var(--term-muted)'}
-                  pulse={statuses[index] === 'streaming'}
-                />
-                <span className="pane-arrival__title">{titles[index]}</span>
-                {statuses[index] !== 'idle' && (
-                  <span className={`pane-arrival__status${statuses[index] === 'error' ? ' pane-arrival__status--error' : ''}`}>
-                    {statuses[index] === 'error' ? 'error' : 'working'}
-                  </span>
-                )}
-              </button>
-            ))}
-            {hidden.length > 0 && (
-              <button
-                type="button"
-                className="pane-arrival pane-arrival--more"
-                aria-label={`${hidden.length} more new branch${hidden.length === 1 ? '' : 'es'}`}
-                onClick={() => onOpen(hidden[0])}
-              >
-                +{hidden.length} more
-              </button>
-            )}
-          </motion.div>
-        )}
+        {ids.length > 0 && <ArrivalList key="list" ids={ids} previous={previous.current} onOpen={onOpen} />}
       </AnimatePresence>
     </div>
+  );
+}
+
+function ArrivalList({ ids, previous, onOpen }: {
+  ids: readonly string[]; previous: readonly string[]; onOpen: (id: string) => void;
+}) {
+  const present = useIsPresent();
+  const reduced = useReducedMotion();
+  const shown = ids.slice(0, MAX_TABS);
+  const hidden = ids.slice(MAX_TABS);
+  const titles = useStructuralSelector(nodes => shown.map(id => paneTitle(nodes[id], undefined) || 'Untitled'), shallowArrayEqual);
+  const phases = useStructuralSelector(nodes => shown.map(id => paneTitlePhase(nodes[id])), shallowArrayEqual);
+  const statuses = useStructuralSelector(nodes => shown.map(id => nodes[id]?.status === 'error' ? 'error'
+    : nodes[id]?.status === 'streaming' && !nodes[id]?.visibleResponseComplete ? 'streaming' : 'idle'), shallowArrayEqual);
+  return (
+    <motion.div className="pane-arrivals__list" inert={!present} aria-hidden={!present || undefined}
+      initial={{ opacity: 0, x: reduced ? 0 : '100%' }}
+      animate={{ opacity: 1, x: 0, transition: TAB_ENTER }}
+      exit={{ opacity: 0, x: reduced ? 0 : '100%', transition: TRANSITION.exit }}>
+      <div className="pane-arrivals__head" aria-hidden>
+        <span>{ids.length === 1 ? 'New branch' : 'New branches'}</span>
+        {ids.length > 1 && <span className="pane-arrivals__count">{ids.length}</span>}
+      </div>
+      {shown.map((id, index) => (
+        <ArrivalRow key={id} fresh={!previous.includes(id)} title={titles[index]} phase={phases[index]}
+          status={statuses[index]} onOpen={() => onOpen(id)} />
+      ))}
+      {hidden.length > 0 && (
+        <button type="button" className="pane-arrival pane-arrival--more"
+          aria-label={`${hidden.length} more new branch${hidden.length === 1 ? '' : 'es'}`}
+          onClick={() => onOpen(hidden[0])}>+{hidden.length} more</button>
+      )}
+    </motion.div>
+  );
+}
+
+function ArrivalRow({ fresh, title, phase, status, onOpen }: {
+  fresh: boolean; title: string; phase: string; status: string; onOpen: () => void;
+}) {
+  const change = usePaneChromeChange(status);
+  const [arrived] = useState(fresh);
+  const reduced = useReducedMotion();
+  return (
+    <motion.div initial={arrived ? { opacity: 0, height: reduced ? 'auto' : 0 } : false}
+      animate={{ opacity: 1, height: 'auto' }} transition={{ duration: DUR.collapse, ease: EASE.out }} style={{ overflow: 'clip' }}>
+      <button type="button" className="pane-arrival" data-fresh={arrived || undefined} title={title} onClick={onOpen}>
+        <Dot color={status === 'error' ? 'var(--term-danger)' : status === 'streaming' ? 'var(--term-run)' : 'var(--term-muted)'} pulse={status === 'streaming'} />
+        <span className="pane-arrival__title"><LabelSwap k={phase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap></span>
+        <LabelSwap key={change.key} k={status}>
+          {status !== 'idle' && <span className={`pane-arrival__status${status === 'error' ? ' pane-arrival__status--error' : ''}`}>{status === 'error' ? 'error' : 'working'}</span>}
+        </LabelSwap>
+      </button>
+    </motion.div>
   );
 }

@@ -54,4 +54,3 @@
   font-size: var(--fs-sm);
 }
 .michi-task-upkeep svg { flex: none; color: var(--term-accent); }
-.michi-task-upkeep__undo { margin-left: auto; }

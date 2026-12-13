@@ -36,3 +36,25 @@ export function nodeLifecycleState(facts: NodeLifecycleFacts): NodeLifecycleStat
   if (facts.deletedAt != null || facts.status === 'archived' || facts.treeArchivedAt != null || facts.workspaceArchivedAt != null) return 'archived';
   return 'live';
 }
+
+/**
+ * Undo payload written to `nodes.trim_snapshot` at trim time. Captures
+ * everything `restoreTrimmedNode` needs to put the node back:
+ *
+ * - `parentId`     — the original parent of the trimmed node. If that
+ *                    node is itself trimmed or gone by restore time, the
+ *                    resolver walks the snapshot chain up to the nearest
+ *                    live ancestor.
+ * - `childrenIds`  — the ids that were the node's children at trim time.
+ *                    Restore re-steals those still alive (and still parented
+ *                    to the trim target) back under the node.
+ * - `wasTreeRoot`  — set when the trimmed node was a tree root, so restore
+ *                    can put the tree-root pointer back (or recreate the
+ *                    tree row if it was dropped because the node had no
+ *                    children at trim time).
+ */
+export interface TrimSnapshot {
+  parentId: string | null;
+  childrenIds: string[];
+  wasTreeRoot: { treeId: string } | null;
+}

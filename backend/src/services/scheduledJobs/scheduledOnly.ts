@@ -176,8 +176,9 @@ type MoveToWorkspaceResult =
 
 /**
  * Show a run's thread in its workspace from now on: clear the hidden mark on
- * the thread and its branches, and stop the job continuing it (its next run
- * starts a new hidden thread). Idempotent.
+ * the thread and its branches, claim it for the user (nodes.claimed_at), and
+ * stop the job continuing it (its next run starts a new hidden thread).
+ * Idempotent.
  */
 export function moveRunThreadToWorkspace(runId: string, now: number): MoveToWorkspaceResult {
   const db = getDb();
@@ -195,6 +196,8 @@ export function moveRunThreadToWorkspace(runId: string, now: number): MoveToWork
     db.prepare(`UPDATE nodes SET scheduled_only_job_id = NULL
       WHERE workspace_id = ? AND scheduled_only_job_id = ? AND (id = ? OR (tree_id IS NOT NULL AND tree_id = ?))`)
       .run(node.workspace_id, node.scheduled_only_job_id, node.id, node.tree_id);
+    // The user picked it out: it is theirs now (Recent lists it with their conversations).
+    db.prepare('UPDATE nodes SET claimed_at = ? WHERE id = ? AND origin IS NOT NULL AND claimed_at IS NULL').run(now, node.id);
     db.prepare('UPDATE scheduled_jobs SET persistent_node_id = NULL WHERE id = ? AND persistent_node_id = ?')
       .run(node.scheduled_only_job_id, node.id);
     // It was just picked out: list it with the workspace's recent threads.

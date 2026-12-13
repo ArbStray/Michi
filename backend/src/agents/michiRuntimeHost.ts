@@ -13,6 +13,7 @@ import * as backgroundTaskRegistry from '../services/backgroundTaskRegistry';
 import * as branchBoundary from '../services/branchBoundary';
 import * as chatServiceTier from '../services/chatServiceTier';
 import * as chatUltracode from '../services/chatUltracode';
+import * as nativeForkAnchors from '../services/nativeForkAnchors';
 import * as claudeForkAnchors from '../services/claudeForkAnchors';
 import * as crewMemory from '../services/crewMemory';
 import * as dataDir from '../services/dataDir';
@@ -128,7 +129,6 @@ export function createMichiRuntimeHost(): RuntimeHost {
       followUpsTurnReminder: (userTurnCount, overviewTool, _mode, enableFollowUps) =>
         followUpsExperiment.followUpsTurnReminder(userTurnCount, overviewTool, enableFollowUps),
       mcpSessionReminder: (nativeSessionId, turn) => kiroHostText.kiroMcpSessionReminder(nativeSessionId, turn?.skill === true),
-      toolResultForDisplay: (output) => kiroHostText.kiroToolResultForDisplay(output),
       renderBranchContext: (...args) => branchBoundary.renderBranchContext(...args),
       workspaceInstructions: (workspaceId) => dbRepository.getWorkspaceInstructions(workspaceId),
       turnMetadata: () => new turnMetadataState.TurnMetadataState(),
@@ -157,8 +157,8 @@ export function createMichiRuntimeHost(): RuntimeHost {
         saveKiroForkAnchor: (input) => kiroForkAnchors.saveKiroForkAnchor(input),
         readKiroForkAnchor: (nodeId, nativeSessionId, engine, messageId) =>
           kiroForkAnchors.readKiroForkAnchor(nodeId, nativeSessionId, engine, messageId),
-        saveClaudeForkAnchor: (input) => claudeForkAnchors.saveClaudeForkAnchor(input),
-        readClaudeForkAnchor: (input) => claudeForkAnchors.readClaudeForkAnchor(input),
+        saveForkAnchor: (input, runtimeId) => nativeForkAnchors.saveForkAnchor(input, runtimeId),
+        readForkAnchor: (input, runtimeId) => nativeForkAnchors.readForkAnchor(input, runtimeId),
         saveClaudeForkBoundary: (input) => claudeForkAnchors.saveClaudeForkBoundary(input),
         readClaudeForkBoundary: (nodeId, nativeSessionId) => claudeForkAnchors.readClaudeForkBoundary(nodeId, nativeSessionId),
       },

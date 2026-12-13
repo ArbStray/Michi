@@ -24,6 +24,13 @@ describe('reduceNodes main-response titles', () => {
     });
   }
 
+  it('attributes a turn title to the system until the user renames it', () => {
+    const named = reduceNodes(firstTurn(), { type: 'set-title', nodeId: 'n1', title: 'Generated title' });
+    expect(named.n1.automaticTitle).toBe('Generated title');
+    const renamed = reduceNodes(named, { type: 'rename-node', nodeId: 'n1', title: 'My title' });
+    expect(renamed.n1.automaticTitle).toBeUndefined();
+  });
+
   it('persists the user-message fallback only after a response omits title metadata', () => {
     const streaming = firstTurn();
     expect(streaming.n1.title).toBeUndefined();

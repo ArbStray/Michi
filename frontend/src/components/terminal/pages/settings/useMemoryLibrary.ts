@@ -1,3 +1,7 @@
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { API_BASE_URL } from '../../../../config/env';
+import { writeResource, readResource } from '../../../../state/pages/resourceCache';
+import { useCachedRead } from '../../../../state/cachedRead';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MemoryRecord, MemoryScope } from 'michi-shared';
 import type { PageId } from '../../../../state/commands';
@@ -62,43 +66,36 @@ export interface MemoryLibrary {
 
 /** `reloadKey` changes when every memory was deleted. */
 export function useMemoryLibrary(reloadKey: number, audience: 'all' | 'companion' = 'all'): MemoryLibrary {
-  const [state, setState] = useState<{ status: MemoryLibrary['status']; records: MemoryRecord[]; truncated: boolean; error: string | null }>(
-    { status: 'loading', records: [], truncated: false, error: null });
-  const generation = useRef(0);
-
-  const reload = useCallback(async () => {
-    const mine = ++generation.current;
-    try {
-      const records: MemoryRecord[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await listMemories({ ...(audience === 'companion' ? { audience } : {}), status: ['active'], limit: LIBRARY_PAGE, cursor });
-        if (mine !== generation.current) return;
-        records.push(...page.items);
-        cursor = page.nextCursor;
-      } while (cursor && records.length < LIBRARY_MAX);
-      const seen = new Set<string>();
-      setState({ status: 'ready', records: records.filter((record) => !seen.has(record.id) && !!seen.add(record.id)), truncated: !!cursor, error: null });
-    } catch (error) {
-      if (mine !== generation.current) return;
-      setState((current) => ({ ...current, status: current.status === 'ready' ? 'ready' : 'error', error: errorText(error) }));
-    }
-  }, [audience]);
-
-  useEffect(() => { void reload(); }, [reload, reloadKey]);
-  useMemoryChanges(() => { void reload(); }, audience);
-
+  const key = useSettingsResourceKey('memory-library', API_BASE_URL, audience);
+  type Inventory = { records: MemoryRecord[]; truncated: boolean };
+  const { data, status, error, refresh: reload } = useCachedRead<Inventory>(key, async () => {
+    const records: MemoryRecord[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await listMemories({ ...(audience === 'companion' ? { audience } : {}), status: ['active'], limit: LIBRARY_PAGE, cursor });
+      records.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor && records.length < LIBRARY_MAX);
+    const seen = new Set<string>();
+    return { records: records.filter(record => !seen.has(record.id) && !!seen.add(record.id)), truncated: !!cursor };
+  });
+  const previousReset = useRef(reloadKey);
+  useEffect(() => {
+    if (previousReset.current !== reloadKey) void reload();
+    previousReset.current = reloadKey;
+  }, [reload, reloadKey]);
+  useMemoryChanges(reload, audience);
   const edit = useCallback((change: (records: MemoryRecord[]) => MemoryRecord[]) => {
-    generation.current += 1;
-    setState((current) => ({ ...current, records: change(current.records) }));
-  }, []);
+    const current = readResource<Inventory>(key).data;
+    if (current) writeResource(key, { ...current, records: change(current.records) });
+  }, [key]);
   return useMemo(() => ({
-    ...state, records: state.records.filter((record) => (record.audience ?? 'all') === audience),
+    status, error, truncated: data?.truncated ?? false, records: (data?.records ?? []).filter((record) => (record.audience ?? 'all') === audience),
     reload,
     replace: (record) => edit((records) => records.map((item) => item.id === record.id ? record : item)),
     remove: (id) => edit((records) => records.filter((item) => item.id !== id)),
     add: (record) => edit((records) => [record, ...records.filter((item) => item.id !== record.id)]),
-  }), [state, reload, edit, audience]);
+  }), [status, error, data, reload, edit, audience]);
 }
 
 export interface MemoryProfile {

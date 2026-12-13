@@ -182,7 +182,7 @@ function importClosure(sharedDist, modules) {
 }
 
 const EXPORT_STAR_JS = /^__exportStar\(require\("\.\/([^"]+)"\), exports\);$/;
-const EXPORT_STAR_DTS = /^export \* from '\.\/([^']+)';$/;
+const EXPORT_STAR_DTS = /^export (?:type )?\* from '\.\/([^']+)';$/;
 const BARREL_NOTE = "// The modules of Michi's shared package that this package uses (scripts/build.mjs).";
 
 /**
@@ -197,7 +197,8 @@ function writeBarrels(sharedDist, modules) {
   }
   const listed = (lines, pattern) => lines.map((line) => pattern.exec(line)?.[1]).filter(Boolean);
   const all = listed(dts, EXPORT_STAR_DTS);
-  if (listed(js, EXPORT_STAR_JS).join() !== all.join()) fail('shared index.js and index.d.ts re-export different modules');
+  const values = listed(dts.filter((line) => !line.startsWith('export type *')), EXPORT_STAR_DTS);
+  if (listed(js, EXPORT_STAR_JS).join() !== values.join()) fail('shared index.js and index.d.ts re-export different modules');
   for (const module of modules) {
     if (!all.includes(module)) fail(`shared index does not re-export ${module}`);
   }

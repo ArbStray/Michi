@@ -1,11 +1,13 @@
 import React, { useId } from 'react';
 import type { SubagentInfo } from '../../../state/chatTypes';
-import { formatDurationMs, isFailedStatus, isRunningStatus, subagentStatusLabel } from '../toolCallGrouping';
+import { formatDurationMs, isFailedStatus, isRunningStatus } from '../toolCallGrouping';
 import { openBackgroundWork, useBackgroundWorkNodeId } from '../backgroundWork/backgroundWorkEvents';
 import { useConversationSubagent, useSubagentToneCounts } from '../backgroundWork/useConversationSubagent';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { FadeOnChange, GlyphSwap } from '../agentBlockMotion';
-import { ChevronRightIcon, CloseIcon, SubagentIcon } from '../icons';
+import { ClearedSteps } from './ClearedSteps';
+import { CloseIcon, PanelRightOpenIcon, SubagentIcon } from '../icons';
+import { HoverTip } from '../../ui/Popover';
 import { StateGlyph } from '../backgroundWork/workCardParts';
 import {
   SUBAGENT_TONE_COLOR,
@@ -24,6 +26,9 @@ import {
 import '../AgentLineBlocks.css';
 
 const MONO = 'var(--font-mono)';
+const OPENS_ASIDE_STYLE: React.CSSProperties = {
+  color: 'var(--term-muted)', flexShrink: 0, alignSelf: 'center', gridColumn: 5, justifySelf: 'end',
+};
 
 const ellipsis: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
@@ -117,8 +122,10 @@ const buttonReset: React.CSSProperties = {
  * longer unfolds task, activity or result.
  *
  * In a conversation the line shows the agent as the conversation knows it,
- * like the drawer: a background agent's launch message reads completed once
- * a later turn brought its completion.
+ * like the drawer. A background agent's line records its launch instead
+ * (`launched`): the turn did not wait for it, so the line is not a turn
+ * signal (UX-AG-03); the conversation's Subagents line (MessageSubagents)
+ * and the drawer say how it is doing (owner 2026-12-09).
  */
 export function SubagentSummaryLine({
   subagent: ownCopy,
@@ -126,6 +133,7 @@ export function SubagentSummaryLine({
   status: ownStatus,
   turnedAway,
   fallback,
+  launched = false,
   glyph,
   style,
   className,
@@ -142,6 +150,11 @@ export function SubagentSummaryLine({
   turnedAway?: string;
   /** Mission from the delegation input when the roster has none. */
   fallback?: string;
+  /**
+   * Its parent did not wait for it (SubagentInfo.background): the line names
+   * its task and, quietly, "started", and later turns leave it so.
+   */
+  launched?: boolean;
   /** Leading glyph naming the kind; the status dot sits beside the label. */
   glyph: React.ReactNode;
   style?: React.CSSProperties;
@@ -153,19 +166,21 @@ export function SubagentSummaryLine({
   // launch turn's steps): show the folded copy and its status. With one
   // copy only, the caller's status stands (it knows legacy rosters).
   const conversation = useConversationSubagent(nodeId, ownCopy?.sessionId);
-  const shown = shownSubagent(ownCopy, conversation);
+  const shown = launched ? shownSubagent(ownCopy, undefined) : shownSubagent(ownCopy, conversation);
   const { subagent, active } = shown;
   const status = shown.folded ? subagentToolStatus(shown.subagent, shown.active) : ownStatus;
-  const running = isRunningStatus(status);
-  const failed = !turnedAway && isFailedStatus(status);
+  // Shown in place of the status: how the call ended, not how the agent is doing.
+  const callWord = turnedAway ?? (launched ? 'started' : undefined);
+  const running = !launched && isRunningStatus(status);
+  const failed = !callWord && isFailedStatus(status);
   // The agent's own tone when the line shows it, else the status word alone.
   const tone = subagent && status === subagentToolStatus(subagent, active) ? subagentTone(subagent, active) : undefined;
   // While it runs the line names its task, not what it does now: Background work shows that.
-  const summary = running
+  const summary = running || launched
     ? subagentMissionSummary(subagent, { fallback, title: name })
     : subagentSummary(subagent, { running, fallback, title: name });
   const statusColor = failed ? 'var(--term-danger-text)' : running ? 'var(--term-run)' : 'var(--term-digest)';
-  const statusLabel = subagentStatusLabel(status);
+  const statusTone = failed ? 'failed' : running ? 'running' : 'completed';
   const statusSize = 'var(--fs-md)';
   const nameLook: React.CSSProperties = { fontSize: 'var(--fs-xl)', fontWeight: 500, color: failed ? 'var(--term-danger-text)' : 'var(--term-mid)' };
   const content = (
@@ -176,49 +191,51 @@ export function SubagentSummaryLine({
       </span>
       {summary ? <SubagentSummaryText summary={summary} /> : <span style={{ flex: 1 }} />}
       <span style={{ flexShrink: 0, paddingLeft: 8, display: 'inline-flex', alignItems: 'baseline', gap: 5 }}>
-        {turnedAway ? <span style={{ fontSize: statusSize, color: 'var(--term-muted)' }}>{turnedAway}</span> : <>
+        {callWord ? <span style={{ fontSize: statusSize, color: 'var(--term-muted)' }}>{callWord}</span> : <>
           {/* The leading glyph names the kind; the dot says the state. */}
           <SubagentStatusGlyph status={status} tone={tone} />
           {subagent && tone
             ? <SubagentToneLabel subagent={subagent} active={active} fontSize={statusSize} />
-            : <FadeOnChange k={statusLabel} style={{ fontSize: statusSize, color: statusColor }}>{statusLabel}</FadeOnChange>}
+            : <FadeOnChange k={statusTone} style={{ fontSize: statusSize, color: statusColor }}>{SUBAGENT_TONE_LABEL[statusTone]}</FadeOnChange>}
         </>}
       </span>
     </>
   );
-  if (!subagent || !nodeId) {
-    return <div data-testid="subagent-summary" className={className} style={{ ...lineStyle, ...style }}>{content}</div>;
-  }
-  return (
-    <button
-      type="button"
-      data-testid="subagent-summary"
-      data-subagent-id={subagent.sessionId}
-      aria-haspopup="dialog"
-      aria-describedby={hintId}
-      title="Show in background work"
-      className={className}
-      onClick={() => openBackgroundWork({ nodeId, focus: { kind: 'subagent', sessionId: subagent.sessionId } })}
-      style={{ ...buttonReset, ...lineStyle, ...style }}
-    >
-      {/* The line's content is its name (what the agent does or returned); the hint is its description. */}
-      {content}
-      <span id={hintId} hidden>Show in background work</span>
-    </button>
+  const line = !subagent || !nodeId ? (
+    <div data-testid="subagent-summary" className={className} style={{ ...lineStyle, ...style }}>{content}</div>
+  ) : (
+    <HoverTip label="Show in background work">
+      <button
+        type="button"
+        data-testid="subagent-summary"
+        data-subagent-id={subagent.sessionId}
+        aria-haspopup="dialog"
+        aria-describedby={hintId}
+        className={className}
+        onClick={() => openBackgroundWork({ nodeId, focus: { kind: 'subagent', sessionId: subagent.sessionId } })}
+        style={{ ...buttonReset, ...lineStyle, ...style }}
+      >
+        {/* The line's content is its name (what the agent does or returned); the hint is its description. */}
+        {content}
+        <PanelRightOpenIcon size={13} style={OPENS_ASIDE_STYLE} />
+        <span id={hintId} hidden>Show in background work</span>
+      </button>
+    </HoverTip>
   );
+  return subagent?.eventsClearedAt === undefined ? line : <>{line}<ClearedSteps /></>;
 }
 
 /** The count line's groups, in order: each tone the line counts under one word. */
 const COUNT_GROUPS: ReadonlyArray<{ label: string; tones: readonly SubagentTone[]; color?: string }> = [
   // `in background` still runs: its turn ended, its outcome has not landed.
-  { label: 'working', tones: ['running', 'background'], color: 'var(--term-run)' },
-  { label: 'done', tones: ['completed', 'ended'] },
-  { label: 'failed', tones: ['failed'], color: 'var(--term-danger-text)' },
+  { label: SUBAGENT_TONE_LABEL.running, tones: ['running', 'background'], color: 'var(--term-run)' },
+  { label: SUBAGENT_TONE_LABEL.completed, tones: ['completed', 'ended'] },
+  { label: SUBAGENT_TONE_LABEL.failed, tones: ['failed'], color: 'var(--term-danger-text)' },
   // Cancelled, or interrupted: no live process tracks it any more.
-  { label: 'stopped', tones: ['cancelled'] },
+  { label: SUBAGENT_TONE_LABEL.cancelled, tones: ['cancelled'] },
 ];
 
-/** "1 working", "6 done", "2 stopped": the groups that hold any agent. */
+/** "1 Running", "6 Done", "2 Stopped": the groups that hold any agent. */
 function subagentCountParts(counts: Readonly<Record<SubagentTone, number>>) {
   return COUNT_GROUPS
     .map((group) => ({ ...group, count: group.tones.reduce((sum, tone) => sum + counts[tone], 0) }))
@@ -227,7 +244,7 @@ function subagentCountParts(counts: Readonly<Record<SubagentTone, number>>) {
 
 /**
  * The conversation's inline roster (inlineSubagentRoster) as one line of
- * counts: "Subagents  1 working · 6 done · 2 stopped  Details ›". It takes
+ * counts: "Subagents  1 Running · 6 Done · 2 Stopped  Details". It takes
  * the line chrome's grid and type (AgentLineBlocks.css), so its words start
  * where a run's words do. The line opens the Background work drawer on
  * these agents, which lists each; the transcript does not repeat their
@@ -249,19 +266,17 @@ export function MessageSubagents({ subagents }: { subagents: readonly SubagentIn
       </span>
       <span className="agent-line__txt">
         <span className="agent-line__lead"><span className="agent-line__layer">Subagents</span></span>
-        {/* A count that changes fades to its new value. */}
         <span className="agent-line__rest">
           <span className="agent-line__layer">
             {parts.map((part, index) => (
               <React.Fragment key={part.label}>
                 {index > 0 && <span aria-hidden style={{ margin: '0 8px', color: 'var(--term-faint)' }}>·</span>}
-                <FadeOnChange
-                  k={`${part.label}:${part.count}`}
+                <span
                   style={{ display: 'inline-flex', alignItems: 'baseline', gap: 6, color: part.color }}
                 >
-                  {part.label === 'working' && <span aria-hidden className="term-dot-i term-dot-i--run" style={{ alignSelf: 'center' }} />}
+                  {part.tones.includes('running') && <span aria-hidden className="term-dot-i term-dot-i--run" style={{ alignSelf: 'center' }} />}
                   <span>{part.count}</span> {part.label}
-                </FadeOnChange>
+                </span>
               </React.Fragment>
             ))}
           </span>
@@ -278,20 +293,21 @@ export function MessageSubagents({ subagents }: { subagents: readonly SubagentIn
   }
   return (
     <section aria-label={`${subagents.length} subagents`} className="agent-line-run agent-line-run--roster">
-      <button
-        type="button"
-        data-testid="message-subagents"
-        aria-haspopup="dialog"
-        aria-describedby={hintId}
-        title="Show in background work"
-        className="agent-line"
-        onClick={() => openBackgroundWork({ nodeId, subagentIds: subagents.map((subagent) => subagent.sessionId) })}
-      >
-        {content}
-        <span aria-hidden className="agent-line__meta">{phone ? null : 'Details'}</span>
-        <ChevronRightIcon size="sm" className="agent-line__chev" />
-        <span id={hintId} hidden>Show in background work</span>
-      </button>
+      <HoverTip label="Show in background work">
+        <button
+          type="button"
+          data-testid="message-subagents"
+          aria-haspopup="dialog"
+          aria-describedby={hintId}
+          className="agent-line"
+          onClick={() => openBackgroundWork({ nodeId, subagentIds: subagents.map((subagent) => subagent.sessionId) })}
+        >
+          {content}
+          <span aria-hidden className="agent-line__meta">{phone ? null : 'Details'}</span>
+          <PanelRightOpenIcon size={13} style={OPENS_ASIDE_STYLE} />
+          <span id={hintId} hidden>Show in background work</span>
+        </button>
+      </HoverTip>
     </section>
   );
 }

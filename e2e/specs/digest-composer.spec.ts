@@ -102,7 +102,7 @@ test('Digest uses the Home editor, uploads files, selects an Agent/model and sen
   const effort = page.getByRole('slider', { name: 'Thinking effort' });
   await effort.focus();
   await effort.press('ArrowRight');
-  await expect(modelSettings).toContainText('High');
+  await expect(modelSettings).toHaveAttribute('aria-label', /High effort/);
   await page.keyboard.press('Escape');
 
   await page.screenshot({ path: process.env.DIGEST_SCREENSHOT ?? testInfo.outputPath('digest-composer-desktop.png'), fullPage: true });

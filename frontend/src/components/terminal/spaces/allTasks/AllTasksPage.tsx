@@ -187,12 +187,6 @@ export default function AllTasksPage() {
           <p className="area-settings__kicker">Every workspace</p>
           <div className="spaces-home__title-row">
             <h1 id="all-tasks-title" className="spaces-home__title">All tasks</h1>
-            {db && (
-              <span className="all-tasks__count michi-doc-mono">
-                <span aria-hidden="true">{db.rows.length}</span>
-                <span className="sr-only">{db.rows.length === 1 ? '1 task' : `${db.rows.length} tasks`}</span>
-              </span>
-            )}
           </div>
           <p className="spaces-home__updated">Each task stays in its own workspace's Tasks database; moving a card here changes it there.</p>
         </header>

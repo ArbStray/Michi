@@ -79,143 +79,185 @@ async function sample(page: Page, action: 'open' | 'close', count: number) {
 
 test.use({ viewport: { width: 1480, height: 1000 } });
 
-// Phones (≤700px) show one pane with no caption strip and no pane motion.
-for (const width of [1480]) for (const id of ['root', 'second']) {
-  test(`sequential 2->1 closes ${id} before fullscreen at ${width}px`, async ({ page }, info) => {
-    await page.setViewportSize({ width, height: 900 });
+// Opening or closing a pane lands the strip's layout in one frame (owner, 2026-12-08): no track or
+// caption slides, resizes, clips or fades. Only a new pane's content fades in, and the strip scrolls
+// to a pane that has just opened. Phones (≤700px) show one pane with no caption strip.
+
+/**
+ * Records every WAAPI animation started on an element with `className` that was left to run (not
+ * cancelled before it finished): its keyframes and timing. The fade of a new pane's or the panel's
+ * content is one of these, and a busy first frame can leave no painted frame of it to sample.
+ */
+async function recordAnimations(page: Page, className: string) {
+  await page.addInitScript((className) => {
+    const started: { owner: string | null; frames: unknown; duration: unknown; easing: unknown; cancelled: boolean }[] = [];
+    (window as unknown as { __started: typeof started }).__started = started;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
+      const animation = animate.call(this, frames, options);
+      if (this.classList.contains(className)) {
+        const timing = typeof options === 'object' ? options : {};
+        const entry = { owner: this.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? null, frames, duration: timing.duration, easing: timing.easing, cancelled: false };
+        started.push(entry);
+        let finished = false;
+        animation.addEventListener('finish', () => { finished = true; });
+        animation.addEventListener('cancel', () => { if (!finished) entry.cancelled = true; });
+      }
+      return animation;
+    };
+  }, className);
+  return () => page.evaluate(() => (window as unknown as { __started: { owner: string | null; frames: unknown; duration: unknown; easing: unknown; cancelled: boolean }[] }).__started
+    .filter((entry) => !entry.cancelled).map(({ cancelled: _cancelled, ...entry }) => entry));
+}
+
+/**
+ * What the strip paints in each frame after `act`: the tracks and their captions, what animates on
+ * them, and where the strip stands. `opened` adds the new pane's content and its wrapper.
+ */
+async function frames(page: Page, act: { close?: string; closeFocused?: boolean; open?: string }, opened?: string) {
+  return page.evaluate(async ({ act, opened }) => {
+    const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
+    if (act.open) {
+      [...document.querySelectorAll<HTMLElement>('aside *')].find(el => el.textContent === `${act.open} conversation`)!.click();
+    } else if (act.close) {
+      document.querySelector<HTMLElement>(`[aria-label="Close ${act.close} conversation"]`)!.click();
+    } else {
+      (document.activeElement as HTMLElement)?.blur();
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+    }
+    // What would move, clip, resize or fade its element (reduced motion leaves 0.01ms colour transitions, which do not).
+    // After the frame's own style and layout, so each sample is what that frame painted: a scroll timeline read
+    // inside requestAnimationFrame still holds the offset the frame began with.
+    const painted = () => new Promise<void>(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(null);
+    });
+    const moves = (animation: Animation) => !!animation.effect?.getKeyframes().some(frame => ['transform', 'translate', 'clipPath', 'opacity', 'width', 'left'].some(property => property in frame));
+    const frames = [];
+    for (let i = 0; i < 30; i++) {
+      await new Promise(requestAnimationFrame);
+      await painted();
+      const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
+      const cells = [...document.querySelectorAll<HTMLElement>('[data-pane-caption-id], [data-pane-caption-fill]')];
+      const surface = opened ? strip.querySelector<HTMLElement>(`:scope > [data-node-id="${opened}"] > .pane-entry-surface`) : null;
+      frames.push({
+        ids: panes.map(pane => pane.dataset.nodeId!),
+        // In the strip's own coordinates, so its scroll does not move them.
+        tracks: panes.map(pane => ({ left: pane.offsetLeft, width: pane.offsetWidth })),
+        captions: [...document.querySelectorAll<HTMLElement>('[data-pane-caption-id]')].map(cell => cell.dataset.paneCaptionId!),
+        // On a track or a caption cell itself, not inside it.
+        trackMotion: [...panes, ...cells].flatMap(el => el.getAnimations()).filter(moves).length,
+        restyled: [...panes, ...cells].filter(el => {
+          const style = getComputedStyle(el);
+          return style.transform !== 'none' || style.clipPath !== 'none' || style.opacity !== '1';
+        }).length,
+        captionError: Math.max(0, ...panes.flatMap(pane => [
+          document.querySelector<HTMLElement>(`[data-pane-caption-id="${pane.dataset.nodeId}"]`),
+          document.querySelector<HTMLElement>(`[data-pane-caption-fill="${pane.dataset.nodeId}"]`),
+        ].map(caption => (caption ? Math.abs(pane.getBoundingClientRect().left - caption.getBoundingClientRect().left) : Infinity)))),
+        scroll: strip.scrollLeft,
+        // The strip's own clock, not the 0.01ms CSS transitions reduced motion leaves on it.
+        clock: strip.getAnimations().filter(animation => !(animation instanceof CSSTransition)).map(animation => animation.effect?.getTiming().duration),
+        wrapper: surface ? { opacity: getComputedStyle(surface.parentElement!).opacity, background: getComputedStyle(surface.parentElement!).backgroundColor } : null,
+        content: surface ? { opacity: Number(getComputedStyle(surface).opacity), transform: getComputedStyle(surface).transform, animations: surface.getAnimations().length } : null,
+      });
+    }
+    return frames;
+  }, { act, opened });
+}
+
+type Frames = Awaited<ReturnType<typeof frames>>;
+
+/** Every frame, from the first, shows the final tracks, with nothing moving, clipping or fading on a track or a caption. */
+function expectOneFrame(sampled: Frames, ids: string[]) {
+  const last = sampled.at(-1)!;
+  expect(last.ids).toEqual(ids);
+  for (const frame of sampled) {
+    expect(frame.ids, JSON.stringify(sampled[0])).toEqual(ids);
+    expect(frame.captions).toEqual(ids);
+    expect(frame.tracks).toEqual(last.tracks);
+    expect(frame.trackMotion).toBe(0);
+    expect(frame.restyled).toBe(0);
+    expect(frame.captionError).toBeLessThan(2);
+  }
+}
+
+const THE_FADE = { owner: 'third', frames: [{ opacity: 0 }, { opacity: 1 }], duration: 120, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' };
+
+for (const id of ['root', 'second']) {
+  test(`closing ${id} down to one pane lands in one frame: no fade, no staged expansion`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1480, height: 900 });
     await boot(page, 2);
     await page.locator(`[data-pane-caption-id="${id}"]`).evaluate(el => (el as HTMLElement).click());
-    await page.waitForTimeout(300);
-    const scene = await page.evaluateHandle(async id => {
-      const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
-      const outgoing = strip.querySelector<HTMLElement>(`[data-node-id="${id}"]`)!;
-      const survivor = strip.querySelector<HTMLElement>(`[data-node-id="${id === 'root' ? 'second' : 'root'}"]`)!;
-      const paragraph = survivor.querySelector<HTMLElement>('.prose p')!;
-      const before = { left: survivor.getBoundingClientRect().left, width: survivor.offsetWidth,
-        textWidth: paragraph.offsetWidth, scroll: strip.scrollLeft };
-      document.querySelector<HTMLElement>(`[aria-label="Close ${id} conversation"]`)!.click();
-      await new Promise(requestAnimationFrame);
-      const animations = [...document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')]
-        .flatMap(el => el.getAnimations()).filter(a => a.effect?.getKeyframes().some(f => 'transform' in f));
-      for (const animation of animations) { animation.pause(); animation.currentTime = 0; }
-      return { strip, outgoing, survivor, paragraph, before, animations };
-    }, id);
-    for (const time of [0, 55, 110]) {
-      const frame = await scene.evaluate(async (scene, time) => {
-        for (const animation of scene.animations) animation.currentTime = time;
-        await new Promise(requestAnimationFrame);
-        return { connected: scene.outgoing.isConnected, opacity: Number(getComputedStyle(scene.outgoing).opacity),
-          left: scene.survivor.getBoundingClientRect().left, width: scene.survivor.offsetWidth,
-          textWidth: scene.paragraph.offsetWidth, scroll: scene.strip.scrollLeft, before: scene.before };
-      }, time);
-      expect(frame.connected).toBe(true);
-      expect(frame.width).toBe(frame.before.width);
-      expect(frame.textWidth).toBe(frame.before.textWidth);
-      expect(Math.abs(frame.left - frame.before.left)).toBeLessThan(1);
-      expect(frame.scroll).toBe(frame.before.scroll);
-      if (time === 110) expect(frame.opacity).toBe(0);
-    }
-    await page.screenshot({ path: info.outputPath('closed-before-expansion.png') });
-    await scene.evaluate(async scene => {
-      for (const animation of scene.animations) animation.finish();
-      for (let i = 0; i < 10 && scene.outgoing.isConnected; i++) await new Promise(requestAnimationFrame);
-      scene.animations = [...document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')]
-        .flatMap(el => el.getAnimations()).filter(a => a.effect?.getKeyframes().some(f => 'transform' in f));
-      for (const animation of scene.animations) { animation.pause(); animation.currentTime = 0; }
-    });
-    const widths = [];
-    for (const time of [0, 90, 180]) {
-      const frame = await scene.evaluate(async (scene, time) => {
-        for (const animation of scene.animations) animation.currentTime = time;
-        await new Promise(requestAnimationFrame);
-        const clip = getComputedStyle(scene.survivor).clipPath.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [0];
-        const caption = document.querySelector(`[data-pane-caption-id="${scene.survivor.dataset.nodeId}"]`)!;
-        return { connected: scene.outgoing.isConnected, width: scene.survivor.offsetWidth,
-          visible: scene.survivor.offsetWidth - (clip[1] ?? 0) - (clip[3] ?? 0), initial: scene.before.width,
-          error: Math.abs(scene.survivor.getBoundingClientRect().left - caption.getBoundingClientRect().left),
-          viewport: scene.strip.clientWidth };
-      }, time);
-      expect(frame.connected).toBe(false);
-      expect(frame.error).toBeLessThan(2);
-      expect(frame.width).toBe(frame.viewport);
-      if (time === 0) expect(frame.visible).toBe(frame.initial);
-      if (time === 180) expect(frame.visible).toBe(frame.viewport);
-      widths.push(frame.visible);
-      await page.screenshot({ path: info.outputPath(`expansion-${time}.png`) });
-    }
-    expect(widths[1]).toBeGreaterThan(widths[0]);
-    expect(widths[2]).toBeGreaterThan(widths[1]);
-    await scene.evaluate(scene => { for (const animation of scene.animations) animation.finish(); });
-    await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(1);
-    await scene.dispose();
+    await expect(page.locator(`[data-pane-caption-id="${id}"] .pane-caption`)).toHaveAttribute('data-focused', 'true');
+    const survivor = id === 'root' ? 'second' : 'root';
+    const sampled = await frames(page, { close: id });
+    await info.attach('close-to-one', { body: JSON.stringify(sampled, null, 2), contentType: 'application/json' });
+    expectOneFrame(sampled, [survivor]);
+    // The survivor fills the strip from that first frame, and the strip never moves.
+    const strip = await page.locator('.terminal-dashboard').evaluate(el => el.clientWidth);
+    expect(sampled.every(frame => frame.tracks[0].width === strip && frame.scroll === 0 && frame.clock.length === 0)).toBe(true);
+    await page.screenshot({ path: info.outputPath('closed.png') });
   });
 }
 
 for (const scenario of [
-  { count: 3, id: 'third', width: 1480 },
-  { count: 4, id: 'fourth', width: 1480 },
-  { count: 4, id: 'second', width: 1480 },
-]) test(`single cover ${scenario.count} panes closing ${scenario.id} at ${scenario.width}px has no removal edge`, async ({ page }, info) => {
-  await page.setViewportSize({ width: scenario.width, height: 900 });
+  { count: 3, id: 'third' },
+  { count: 4, id: 'fourth' },
+  { count: 4, id: 'second' },
+]) test(`closing ${scenario.id} among ${scenario.count} panes lands in one frame, with no covering slide`, async ({ page }, info) => {
+  await page.setViewportSize({ width: 1480, height: 900 });
   await boot(page, scenario.count);
   await page.locator(`[data-pane-caption-id="${scenario.id}"]`).evaluate(el => (el as HTMLElement).click());
-  await page.waitForTimeout(300);
-  const scene = await page.evaluateHandle(async id => {
-    const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
-    const outgoing = strip.querySelector<HTMLElement>(`:scope > [data-node-id="${id}"]`)!;
-    const body = outgoing.querySelector<HTMLElement>('.terminal-pane')!;
-    const caption = document.querySelector<HTMLElement>(`[data-pane-caption-id="${id}"]`)!;
-    const before = { width: outgoing.offsetWidth, opacity: getComputedStyle(body).opacity, filter: getComputedStyle(body).filter,
-      captionFilter: getComputedStyle(caption).filter };
-    (document.activeElement as HTMLElement)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-    await new Promise(requestAnimationFrame);
-    const animations = [...document.querySelectorAll<HTMLElement>('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')]
-      .flatMap(el => el.getAnimations({ subtree: true }));
-    for (const animation of animations) { animation.pause(); animation.currentTime = 0; }
-    return { strip, outgoing, body, before, animations };
-  }, scenario.id);
-  const frames = [];
-  for (const time of [0, 40, 80, 120, 159, 160]) {
-    frames.push(await scene.evaluate(async (scene, time) => {
-      for (const animation of scene.animations) animation.currentTime = time;
-      await new Promise(requestAnimationFrame);
-      await new Promise(requestAnimationFrame);
-      const style = getComputedStyle(scene.outgoing);
-      const clip = style.clipPath.match(/-?[\d.]+px/g)?.map(parseFloat) ?? [0];
-      const panes = [...scene.strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-      return { time, connected: scene.outgoing.isConnected, width: scene.outgoing.offsetWidth,
-        opacity: getComputedStyle(scene.outgoing.querySelector('.pane-entry-surface')!).opacity,
-        bodyOpacity: getComputedStyle(scene.body).opacity, bodyFilter: getComputedStyle(scene.body).filter,
-        before: scene.before, paintedWidth: Math.max(0, scene.outgoing.offsetWidth - (clip[1] ?? clip[0]) - (clip[3] ?? clip[1] ?? clip[0])),
-        captionOpacity: getComputedStyle(document.querySelector(`[data-pane-caption-id="${scene.outgoing.dataset.nodeId}"]`)!).opacity,
-        captionFilter: getComputedStyle(document.querySelector(`[data-pane-caption-id="${scene.outgoing.dataset.nodeId}"]`)!).filter,
-        error: Math.max(...panes.map(pane => Math.abs(pane.getBoundingClientRect().left - document.querySelector(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!.getBoundingClientRect().left))),
-        survivors: panes.filter(p => p !== scene.outgoing).map(p => ({ id: p.dataset.nodeId, left: p.getBoundingClientRect().left, width: p.offsetWidth })),
-      };
-    }, time));
-    if (time === 80 || time === 160) await page.screenshot({ path: info.outputPath(`cover-${time}.png`) });
-  }
-  await info.attach('cover-steps', { body: JSON.stringify(frames, null, 2), contentType: 'application/json' });
-  writeFileSync(info.outputPath('cover-steps.json'), JSON.stringify(frames, null, 2));
-  expect(frames.every(f => f.connected && f.width === f.before.width && f.opacity === '1' && f.captionOpacity === '1'
-    && f.bodyOpacity === f.before.opacity && f.bodyFilter === f.before.filter && f.captionFilter === f.before.captionFilter && f.error < 2), JSON.stringify(frames)).toBe(true);
-  expect(frames[0].paintedWidth).toBeGreaterThan(0);
-  expect(frames.at(-1)!.paintedWidth).toBe(0);
-  // A paused completed visual stays retained until the actual finish signal.
-  await page.waitForTimeout(250);
-  expect(await scene.evaluate(scene => scene.outgoing.isConnected)).toBe(true);
-  await scene.evaluate(scene => { for (const animation of scene.animations) animation.finish(); });
-  await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(scenario.count - 1);
-  await page.waitForTimeout(50);
-  const after = await page.locator('.terminal-dashboard > [data-node-id]').evaluateAll(panes => panes.map(p => ({
-    id: (p as HTMLElement).dataset.nodeId, left: p.getBoundingClientRect().left, width: (p as HTMLElement).offsetWidth,
-  })));
-  expect(after.map(p => p.id)).toEqual(frames.at(-1)!.survivors.map(p => p.id));
-  expect(after.every((p, i) => Math.abs(p.left - frames.at(-1)!.survivors[i].left) < 1 && p.width === frames.at(-1)!.survivors[i].width)).toBe(true);
-  await page.screenshot({ path: info.outputPath('cover-removed.png') });
-  await scene.dispose();
+  await expect(page.locator(`[data-pane-caption-id="${scenario.id}"] .pane-caption`)).toHaveAttribute('data-focused', 'true');
+  const before = await page.locator('.terminal-dashboard > [data-node-id]').evaluateAll((panes, id) => panes
+    .filter(pane => (pane as HTMLElement).dataset.nodeId !== id).map(pane => ({ id: (pane as HTMLElement).dataset.nodeId!, width: (pane as HTMLElement).offsetWidth })), scenario.id);
+  const sampled = await frames(page, { closeFocused: true });
+  await info.attach('close-among-several', { body: JSON.stringify(sampled, null, 2), contentType: 'application/json' });
+  expectOneFrame(sampled, before.map(pane => pane.id));
+  // Three panes left keep their 800px; two left are halves of the strip, from that first frame.
+  const strip = await page.locator('.terminal-dashboard').evaluate(el => el.clientWidth);
+  expect(sampled[0].tracks.map(track => track.width)).toEqual(before.map(pane => (before.length === 2 ? strip / 2 : pane.width)));
+  // The reveal of the pane that takes focus is a jump.
+  expect(sampled.every(frame => frame.scroll === sampled[0].scroll && frame.clock.length === 0)).toBe(true);
+  await page.screenshot({ path: info.outputPath('closed.png') });
 });
+
+for (const reduced of [false, true]) {
+  test(`opening a pane lands every track and caption in the first frame; only its content fades in${reduced ? ', and under reduced motion the strip jumps to it' : ', and the strip scrolls to it'}`, async ({ page }, info) => {
+    if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1480, height: 900 });
+    const fades = await recordAnimations(page, 'pane-entry-surface');
+    await boot(page, 2);
+    const sampled = await frames(page, { open: 'third' }, 'third');
+    await info.attach('open', { body: JSON.stringify(sampled, null, 2), contentType: 'application/json' });
+    expectOneFrame(sampled, ['root', 'second', 'third']);
+    // The new pane's wrapper is opaque from the first frame; what it holds goes from 0 to 1 over 120ms, in place.
+    expect(await fades()).toEqual([THE_FADE]);
+    for (const frame of sampled) {
+      expect(frame.wrapper!.opacity).toBe('1');
+      expect(frame.wrapper!.background).not.toBe('rgba(0, 0, 0, 0)');
+      expect(frame.content!.transform).toBe('none');
+    }
+    expect(sampled.at(-1)!.content).toMatchObject({ opacity: 1, animations: 0 });
+    const opacities = sampled.map(frame => frame.content!.opacity);
+    expect(opacities.every((opacity, i) => i === 0 || opacity >= opacities[i - 1])).toBe(true);
+    // Three 800px panes overflow the strip: the new one is scrolled to, over 220ms unless motion is reduced.
+    const scrolls = sampled.map(frame => frame.scroll);
+    expect(scrolls.at(-1)).toBeGreaterThan(100);
+    expect(scrolls.every((scroll, i) => i === 0 || scroll >= scrolls[i - 1] - 0.5)).toBe(true);
+    if (reduced) {
+      expect(new Set(scrolls).size).toBe(1);
+      expect(sampled.every(frame => frame.clock.length === 0)).toBe(true);
+    } else {
+      expect(sampled[0].clock).toEqual([220]);
+      expect(scrolls.filter(scroll => scroll > 20 && scroll < scrolls.at(-1)! - 20).length).toBeGreaterThan(1);
+      expect(sampled.at(-1)!.clock).toEqual([]);
+    }
+    await page.screenshot({ path: info.outputPath('opened.png') });
+  });
+}
 
 for (const count of [1, 2]) test(`long transcript ${count}->${count + 1} layout measurement and scrolled caption alignment`, async ({ page }, info) => {
   const errors: string[] = [];
@@ -272,42 +314,6 @@ for (const count of [1, 2]) test(`long transcript ${count}->${count + 1} layout 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-for (const interruption of ['close-again', 'reopen', 'resize', 'reduced-motion'] as const) {
-  test(`claimed close is released after ${interruption}`, async ({ page }) => {
-    await boot(page, 4);
-    await page.locator('[data-pane-caption-id="fourth"]').evaluate(el => (el as HTMLElement).click());
-    await page.evaluate(async () => {
-      (document.activeElement as HTMLElement)?.blur();
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-      await new Promise(requestAnimationFrame);
-      for (const el of document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')) {
-        for (const animation of el.getAnimations()) {
-          if (!animation.effect?.getKeyframes().some(frame => 'transform' in frame)) continue;
-          animation.pause(); animation.currentTime = 60;
-        }
-      }
-    });
-    await page.waitForTimeout(250);
-    await expect(page.locator('.terminal-dashboard > [data-pane-exiting]')).toHaveCount(1);
-    if (interruption === 'close-again') {
-      await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })));
-    } else if (interruption === 'reopen') {
-      await page.getByRole('complementary').getByText('fourth conversation', { exact: true }).first().click();
-    } else {
-      if (interruption === 'reduced-motion') await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.setViewportSize({ width: 1300, height: 850 });
-    }
-    const count = interruption === 'close-again' ? 2 : interruption === 'reopen' ? 4 : 3;
-    await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(count);
-    await expect(page.locator('[data-pane-exiting]')).toHaveCount(0);
-    await expect.poll(() => page.locator('.terminal-dashboard > [data-node-id], [data-pane-caption-id], .pane-entry-surface')
-      .evaluateAll(elements => elements.flatMap(el => el.getAnimations())
-        .filter(animation => animation.effect?.getKeyframes().some(frame => 'transform' in frame)).length)).toBe(0);
-    expect(await page.locator('.terminal-dashboard > [data-node-id]').evaluateAll(panes => panes.every(pane =>
-      getComputedStyle(pane).clipPath === 'none' && getComputedStyle(pane).transform === 'none'))).toBe(true);
-  });
-}
-
 for (const native of [true, false]) test(`scrolled middle close reveals its predecessor and retains vertical reading position (${native ? 'native' : 'fallback'})`, async ({ page }) => {
   if (!native) await page.addInitScript(() => Object.defineProperty(window, 'ScrollTimeline', { value: undefined }));
   await boot(page, 4);
@@ -328,12 +334,8 @@ for (const native of [true, false]) test(`scrolled middle close reveals its pred
     for (let i = 0; i < 24; i++) {
       await new Promise(requestAnimationFrame);
       const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-      const painted = panes.filter(pane => !pane.hasAttribute('data-pane-exiting')).map(pane => {
-        const rect = pane.getBoundingClientRect();
-        const clip = getComputedStyle(pane).clipPath.match(/-?[\d.]+px/g)?.map(parseFloat);
-        return { left: rect.left + (clip?.[3] ?? clip?.[1] ?? 0), right: rect.right - (clip?.[1] ?? 0) };
-      }).filter(rect => rect.right > rect.left);
-      frames.push({ left: strip.scrollLeft, top: scroller.scrollTop,
+      const painted = panes.map(pane => pane.getBoundingClientRect());
+      frames.push({ left: strip.scrollLeft, top: scroller.scrollTop, panes: panes.length,
         overlap: painted.some((rect, i) => i > 0 && painted[i - 1].right > rect.left + 1),
         error: Math.max(...panes.map(pane => Math.abs(pane.getBoundingClientRect().left
           - document.querySelector(`[data-pane-caption-id="${pane.dataset.nodeId}"]`)!.getBoundingClientRect().left))),
@@ -343,117 +345,30 @@ for (const native of [true, false]) test(`scrolled middle close reveals its pred
   });
   expect(result.before.top).toBeGreaterThan(0);
   expect(result.frames.every(f => !f.overlap && f.error < 2 && Math.abs(f.top - result.before.top) < 2), JSON.stringify(result)).toBe(true);
-  expect(result.frames.at(-1)!.left).toBeLessThan(result.before.left);
+  // The closed pane is gone and its predecessor shown in the first frame: the strip jumps there and stays.
+  expect(result.frames[0].panes).toBe(3);
+  expect(result.frames[0].left).toBeLessThan(result.before.left);
+  expect(result.frames.every(f => f.left === result.frames[0].left), JSON.stringify(result)).toBe(true);
   await page.getByRole('complementary').getByText('second conversation', { exact: true }).first().click();
   await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(4);
   await page.waitForTimeout(260);
   await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(4);
 });
 
-for (const count of [1, 2]) test(`closing ${count} panes preserves outgoing transcript geometry`, async ({ page }, info) => {
-  await boot(page, count);
-  const result = await page.evaluate(async () => {
-    const pane = document.querySelector<HTMLElement>('.terminal-dashboard > [data-node-id="root"]')!;
-    const surface = pane.querySelector<HTMLElement>('.pane-entry-surface')!;
-    const paragraph = pane.querySelector<HTMLElement>('[data-msg-id="root-a"] .prose p')!;
-    const sibling = document.querySelector<HTMLElement>('.terminal-dashboard > [data-node-id="second"]');
-    const siblingLeft = sibling?.getBoundingClientRect().left ?? 0;
-    const before = { width: pane.offsetWidth, paragraphWidth: paragraph.offsetWidth, paragraphHeight: paragraph.offsetHeight };
-    (document.activeElement as HTMLElement)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-    const frames = [];
-    for (let i = 0; i < 24; i++) {
-      await new Promise(requestAnimationFrame);
-      if (!pane.isConnected) continue;
-      frames.push({ opacity: Number(getComputedStyle(surface).opacity), inert: pane.inert,
-        clip: getComputedStyle(pane).clipPath,
-        siblingMovement: siblingLeft - (sibling?.getBoundingClientRect().left ?? 0),
-        width: pane.offsetWidth, paragraphWidth: paragraph.offsetWidth, paragraphHeight: paragraph.offsetHeight,
-        caption: !!document.querySelector('[data-pane-caption-id="root"]') });
-    }
-    return { before, frames };
-  });
-  await info.attach('exit-frames', { body: JSON.stringify(result), contentType: 'application/json' });
-  expect(result.frames.length).toBeGreaterThan(2);
-  expect(result.frames.every(frame => frame.opacity === 1)).toBe(true);
-  if (count === 1) expect(result.frames.some(frame => frame.clip !== 'none')).toBe(true);
-  if (count > 1) expect(result.frames.every(frame => Math.abs(frame.siblingMovement) < 1)).toBe(true);
-  expect(result.frames.every(frame => frame.inert && frame.caption && frame.width === result.before.width
-    && frame.paragraphWidth === result.before.paragraphWidth && frame.paragraphHeight === result.before.paragraphHeight)).toBe(true);
-  await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(count - 1);
-});
-
-for (const count of [4]) test(`closing the last of ${count} panes reveals its neighbour during the exit`, async ({ page }, info) => {
-  await boot(page, count);
-  const result = await page.evaluate(async count => {
-    const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
-    const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-    const outgoing = panes.at(-1)!;
-    const survivor = panes.at(-2)!;
-    document.querySelector<HTMLElement>(`[data-pane-caption-id="${outgoing.dataset.nodeId}"]`)!.click();
-    await new Promise(resolve => setTimeout(resolve, 260));
-    if (count > 2) strip.scrollLeft = strip.scrollWidth - strip.clientWidth;
+test('closing the last of 4 panes shows its neighbour in the first frame', async ({ page }, info) => {
+  await boot(page, 4);
+  await page.locator('[data-pane-caption-id="fourth"]').evaluate(el => (el as HTMLElement).click());
+  await expect(page.locator('[data-pane-caption-id="fourth"] .pane-caption')).toHaveAttribute('data-focused', 'true');
+  const before = await page.locator('.terminal-dashboard').evaluate(async strip => {
+    strip.scrollLeft = strip.scrollWidth - strip.clientWidth;
     await new Promise(requestAnimationFrame);
-    const before = { scroll: strip.scrollLeft, survivorWidth: survivor.offsetWidth, outgoingWidth: outgoing.offsetWidth };
-    const startedAt = performance.now();
-    (document.activeElement as HTMLElement)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-    const frames = [];
-    for (let i = 0; i < 24; i++) {
-      await new Promise(requestAnimationFrame);
-      const clip = getComputedStyle(survivor).clipPath.match(/-?[\d.]+px/g)?.map(parseFloat);
-      frames.push({ time: performance.now() - startedAt, connected: outgoing.isConnected, opacity: Number(getComputedStyle(outgoing.querySelector('.pane-entry-surface')!).opacity),
-        progress: outgoing.getAnimations()[0]?.effect?.getComputedTiming().progress ?? 1,
-        outgoingWidth: outgoing.offsetWidth, scroll: strip.scrollLeft,
-        paintedWidth: survivor.offsetWidth - (clip?.[1] ?? 0) - (clip?.[3] ?? clip?.[1] ?? 0),
-        animations: survivor.getAnimations().length,
-      });
-    }
-    return { before, frames };
-  }, count);
-  await info.attach('concurrent-last-close', { body: JSON.stringify(result), contentType: 'application/json' });
-  writeFileSync(info.outputPath('concurrent-last-close.json'), JSON.stringify(result, null, 2));
-  const during = result.frames.filter(frame => frame.connected && frame.progress > 0 && frame.progress < 1);
-  expect(during.length, JSON.stringify(result)).toBeGreaterThan(1);
-  expect(during.every(frame => frame.outgoingWidth === result.before.outgoingWidth)).toBe(true);
-  expect(during.every(frame => frame.opacity === 1)).toBe(true);
-  expect(during.some(frame => count === 2 ? frame.paintedWidth > result.before.survivorWidth + 10
-    : frame.scroll < result.before.scroll - 10)).toBe(true);
-  const distance = result.before.scroll - result.frames.at(-1)!.scroll;
-  expect(result.frames.filter(frame => frame.connected).every(frame =>
-    result.before.scroll - frame.scroll <= distance * frame.progress + 4), JSON.stringify(result)).toBe(true);
-  expect(result.frames.at(-1)?.animations).toBe(0);
-  await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(count - 1);
-});
-
-for (const width of [1480, 390]) test(`mid-motion surfaces remain disjoint at ${width}px`, async ({ page }, info) => {
-  await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-  await boot(page, 3);
-  const result = await page.evaluate(async () => {
-    const strip = document.querySelector<HTMLElement>('.terminal-dashboard')!;
-    // Close the first pane; the survivors must slide without scaling or overlap.
-    (document.activeElement as HTMLElement)?.blur();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
-    await new Promise(requestAnimationFrame);
-    const panes = [...strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')];
-    for (const pane of [...panes, ...document.querySelectorAll<HTMLElement>('[data-pane-caption-id]')]) {
-      for (const animation of pane.getAnimations({ subtree: true })) { animation.pause(); animation.currentTime = 65; }
-    }
-    return panes.filter(pane => !pane.hasAttribute('data-pane-exiting')).map(pane => {
-      const rect = pane.getBoundingClientRect();
-      const style = getComputedStyle(pane);
-      const clip = style.clipPath.match(/-?[\d.]+px/g)?.map(parseFloat);
-      return { left: rect.left + (clip?.[3] ?? clip?.[1] ?? 0), right: rect.right - (clip?.[1] ?? 0),
-        scale: new DOMMatrixReadOnly(style.transform).a };
-    }).filter(rect => rect.right > rect.left);
+    return strip.scrollLeft;
   });
-  expect(result.every((rect, i) => rect.scale === 1 && (i === 0 || result[i - 1].right <= rect.left + 1))).toBe(true);
-  await page.screenshot({ path: info.outputPath(`mid-motion-${width}.png`) });
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('.terminal-dashboard > [data-node-id], [data-pane-caption-id]')) {
-      for (const animation of el.getAnimations({ subtree: true })) animation.finish();
-    }
-  });
+  const sampled = await frames(page, { closeFocused: true });
+  await info.attach('close-last', { body: JSON.stringify(sampled, null, 2), contentType: 'application/json' });
+  expectOneFrame(sampled, ['root', 'second', 'third']);
+  expect(sampled[0].scroll).toBeLessThan(before - 10);
+  expect(sampled.every(frame => frame.scroll === sampled[0].scroll && frame.clock.length === 0)).toBe(true);
 });
 
 for (const mode of ['fixed', 'half', 'adaptive']) test(`${mode} sizing, immediate manual resize and custom width preservation`, async ({ page }) => {

@@ -33,8 +33,10 @@ export default function SidebarToggleButton({ collapsed, onToggle, style, filled
           cursor: 'pointer',
           padding: 0,
           flexShrink: 0,
+          // A control in the window's drag region opts out of it.
+          WebkitAppRegion: 'no-drag',
           ...style,
-        }}
+        } as React.CSSProperties}
         className="t-sidebar-toggle"
       >
         <SidebarIcon size="md" filled={filled} />

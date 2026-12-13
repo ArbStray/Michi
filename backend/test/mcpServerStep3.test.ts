@@ -30,8 +30,8 @@ import { runOwner } from './helpers/owners';
 function makeCallbacks() {
     return {
         onSpawnBranches: async () => [],
-        onSaveArtifact: () => null,
-        onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported in test' }),
     };
 }
@@ -152,7 +152,9 @@ test('save_artifact forwards a file path without requiring a Markdown body', asy
     const handler = getToolHandler(registry, slot.slotId, 'save_artifact');
     await handler({ name: 'shot', path: '.attachments/shot.png' });
     assert.deepEqual(received, ['shot', undefined, '.attachments/shot.png']);
-    await assert.rejects(() => handler({ name: 'shot', path: 'shot.png', body: 'text' }), /exactly one/);
+    assert.deepEqual(await handler({ name: 'shot', path: 'shot.png', body: 'text' }), { isError: true, content: [{ type: 'text',
+        text: 'INVALID_ARGUMENT: artifact @shot received both body and path. Fix: pass exactly one of body or path' }] });
+    assert.deepEqual(received, ['shot', undefined, '.attachments/shot.png']);
 });
 
 test('ask_user rejects blank questions and options as a tool error without asking, as Pi and the runtime builtin do', async () => {

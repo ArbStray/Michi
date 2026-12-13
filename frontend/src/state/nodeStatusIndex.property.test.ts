@@ -120,7 +120,6 @@ function randomAction(rand: () => number, world: World): ChatAction {
     () => ({ type: 'subagent-list-update', nodeId: id, subagents: [{ sessionId: 'sa', status: 'working', background: true, name: 'helper' }] }),
     () => ({ type: 'subagent-list-update', nodeId: id, subagents: [{ sessionId: 'sa', status: 'completed', outcome: 'completed' }] }),
     () => ({ type: 'agent-spawn', parentNodeId: id, projectId: node?.projectId ?? 'p0', nodes: [{ nodeId: pick(IDS), chatId: 'c', title: 'spawned' }] }),
-    () => ({ type: 'clear-positions', nodeIds: [id, pick(IDS)] }),
     () => ({ type: 'messages-loaded', nodeIds: [id], messagesByNode: { [id]: [
       { id: `${id}-u1`, role: 'user', text: 'q' } as ChatMessage,
       { id: `${id}-a1`, role: 'assistant', text: 'a', toolCalls: [], blocks: [] } as unknown as ChatMessage,

@@ -38,6 +38,14 @@ test('current status round trips without losing runtime resume settings or capab
   assert.deepEqual(normalizeAgentStatus(JSON.parse(JSON.stringify(status))), status);
 });
 
+test('status and catalog preserve supported structured output modes', () => {
+  for (const [value, expected] of [['native', 'native'], ['tool', 'tool'], ['unknown', undefined]]) {
+    const payload = { runtime: 'r', label: 'R', capabilities: { ...capabilities, structuredOutput: value } };
+    assert.equal(normalizeAgentStatus(payload).capabilities.structuredOutput, expected);
+    assert.equal(normalizeRuntimeCatalog(payload).capabilities?.structuredOutput, expected);
+  }
+});
+
 test('old gateway omissions normalize conservatively while optional feature flags stay absent', () => {
   const { models: _models, nativeResume: _resume, supportedReasoningLevels: _levels, nativeResumeSettings: _settings, ...legacy } = capabilities;
   const status = normalizeAgentStatus({ runtime: 'legacy', label: 'Legacy', capabilities: legacy, availableRuntimes: [], hasRequiredKey: true });

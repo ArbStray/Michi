@@ -711,7 +711,7 @@ describe('retention and revert', () => {
   test('runs and log rows older than 7 days are pruned; newer ones stay', () => {
     consumer('ws', 'job-a');
     lookedAtEverything();
-    const old = note('User lives in Meguro, Tokyo.', { observedAt: START - 60 * DAY });
+    note('User lives in Meguro, Tokyo.', { observedAt: START - 60 * DAY });
     note('User moved to Nakano, Tokyo.', { keywords: ['Meguro', 'Tokyo'], observedAt: START - DAY });
     const first = (() => {
       const { runId, planned: p } = plan('job-a');
@@ -724,7 +724,7 @@ describe('retention and revert', () => {
     assert.ok(getExtractionRun(first, ME));
     now += 8 * DAY;
     lookedAtEverything();
-    const a = note('The user\'s bike is a red Brompton.', { keywords: ['bike', 'Brompton'] });
+    note('The user\'s bike is a red Brompton.', { keywords: ['bike', 'Brompton'] });
     note('The user rides a red Brompton bike.', { keywords: ['bike', 'Brompton'] });
     const { planned: p } = plan('job-a');
     const second = (p as { id: string }).id;

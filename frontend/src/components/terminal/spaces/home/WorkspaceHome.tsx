@@ -8,7 +8,7 @@ import { threadDisplayTitle } from '../../../../state/displayTitle';
 import { isListedThread } from '../../../../state/conversationVisibility';
 import { useWorkspaceHome } from '../../../../state/pages/useSpacesHome';
 import { useSpaces } from '../../../../state/pages/useSpaces';
-import { markWorkspaceHomeOpened, newerFirstRun, retrySpacesFirstRunNow, useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
+import { newerFirstRun, retrySpacesFirstRunNow, useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
 import { useOfflineConnections } from '../../../../state/metaAgent/remoteSpaces';
 import { useBackendConnections } from '../../../../state/useBackendConnections';
 import { remoteMachineName } from '../../../WorkspaceLocation';
@@ -48,7 +48,7 @@ export interface RelatedConversation {
 }
 
 export const RELATED_CONVERSATION_STATE: Record<RelatedConversationState, string> = {
-  running: 'Running', waiting: 'Waiting on you', failed: 'Failed', stalled: 'Stalled', done: 'Done',
+  running: 'Running', waiting: 'Needs you', failed: 'Failed', stalled: 'Stalled', done: 'Done',
 };
 const STATE_RANK: Record<RelatedConversationState, number> = { running: 5, waiting: 4, failed: 3, stalled: 2, done: 1 };
 const SECTION_STATE: Record<HomeSectionKey, RelatedConversationState> = { waiting: 'waiting', stalled: 'stalled', done: 'done' };
@@ -203,8 +203,9 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
       </div>
     </section>
   );
+  const noConversations = project ? project.chatIds.length === 0 : false;
   // While Pages upkeep is writing the page, the empty-page editor would only race it.
-  const doc = useHomeDocument({ backendConnectionId, initial: home.data?.page ?? null, allowEmptyEditor: !firstRunActive, renderPagesSection: pagesSection });
+  const doc = useHomeDocument({ backendConnectionId, initial: home.data?.page ?? null, allowEmptyEditor: !firstRunActive && !noConversations, renderPagesSection: pagesSection });
   const nav = useHomeNavigation(backendConnectionId, doc.page?.id ?? null);
   const [allConversations, setAllConversations] = React.useState(false);
   const agentName = useCompanionName();
@@ -215,19 +216,15 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
   const pending = home.status === 'loading' && !page;
   const arriving = usePageArrival(pending, workspaceId);
   const blocks = page?.blocks ?? [];
+  const emptyWorkspace = page && !blocks.length && noConversations && !firstRunActive;
   const related = React.useMemo(() => workspaceConversations(project, nodes, sections.data), [nodes, project, sections.data]);
   const shownRelated = allConversations ? related : related.slice(0, RELATED_SHOWN);
   const runtimeName = (runtimeId: string) => agentStatus?.availableRuntimes?.find((runtime) => runtime.id === runtimeId)?.label || runtimeId;
-  const noConversations = project ? project.chatIds.length === 0 : false;
   // The first read found nothing in its range, though the workspace has older conversations.
   const nothingRecent = run?.state === 'done' && run.total === 0 && !noConversations;
   const firstRunDays = home.data?.firstRunDays ?? META_AGENT_DEFAULT_FIRST_RUN_DAYS;
   const source = sourceLine(home.data, run);
   const scope: SpaceConversationScope = { backendConnectionId, pageId: page?.id ?? null, workspaceId, workspaceName: name, pageTitle: name };
-  const writtenAt = run?.state === 'done' ? run.updatedAt : null;
-  React.useEffect(() => {
-    if (writtenAt !== null && page) markWorkspaceHomeOpened(backendConnectionId, workspaceId, writtenAt);
-  }, [backendConnectionId, workspaceId, writtenAt, page]);
 
   const newConversation = () => {
     selectProject(workspaceId);
@@ -263,13 +260,13 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
         </p>}
         {home.stale && <p className="spaces-home-muted" role="status">Showing the last saved page. Reconnect before editing.</p>}
 
-        {page && blocks.length === 0 && noConversations && !firstRunActive ? (
+        {doc.renderBlocks(blocks.slice(0, 1), 'lead')}
+        {emptyWorkspace ? (
           <div className="spaces-home-empty-ws">
             <p className="spaces-home-lead">No conversations yet. Start one and this page writes itself.</p>
             <div><Button size="sm" onClick={newConversation}><ChatIcon size="sm" aria-hidden="true" />New conversation</Button></div>
           </div>
         ) : <>
-          {doc.renderBlocks(blocks.slice(0, 1), 'lead')}
           {source && <div className="spaces-home-source"><CompanionGlyph size={12} /><span>{source}</span></div>}
           <PageProgressCards scope={scope} />
           {home.data && blocks.length === 0 && firstRunActive && <FirstRunPending run={run} name={name} onRetry={() => { void retrySpacesFirstRunNow(backendConnectionId, workspaceId); }} />}
@@ -279,9 +276,10 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
               When background updates are enabled, {agentName} can write this page after a new conversation finishes.
             </p>
             : <HomePlaceholder text={`${agentName} writes this page from the workspace’s conversations.`} />)}
-          {doc.renderBlocks(blocks.slice(1), 'rest')}
+        </>}
+        {doc.renderBlocks(blocks.slice(1), 'rest')}
 
-          {!reading && <>
+        {!emptyWorkspace && !reading && <>
           {/* The page places the list as a block (home-section pages); an older backend, or a home not yet given one, leaves it to the frame. */}
           {!home.data?.pagesBlock && pagesSection()}
 
@@ -310,7 +308,6 @@ function WorkspaceHomeContent({ workspaceId, backendConnectionId, onOpenPage }: 
             </div>}
 
           </section>
-          </>}
         </>}
       </div>
       {arriving && <div className="area-settings__doc spaces-home__doc spaces-arrival-ghost" aria-hidden="true" inert>

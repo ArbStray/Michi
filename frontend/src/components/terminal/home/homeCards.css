@@ -115,8 +115,9 @@
 .home-compose [data-composer-tray] .terminal-composer {
   /* The tray adds height below; open with two lines, not three. */
   --composer-min-rows: 2;
-  /* The chips' own 8px padding lines their content up with the input. */
-  --composer-toolbar-padding: 2px 8px 8px;
+  /* + leads the toolbar here, so its glyph starts where the text does: 3px
+     plus its glyph's edge in its box (8.75px of 30, 13px of a phone's 40). */
+  --composer-toolbar-padding: 2px 8px 8px 3px;
 }
 /* The workspace chip fills its half of the tray. */
 .composer-tray .home-workspace-chip,
@@ -224,6 +225,7 @@
 .home-card[data-tone='mauve'] .home-card__kind { color: var(--term-mauve); }
 .home-card[data-tone='select'] .home-card__kind { color: var(--term-waiting-text); }
 .home-card[data-tone='digest'] .home-card__kind { color: var(--term-digest); }
+.home-card--recent[data-tone='accent'] .home-card__kind { color: var(--term-muted); }
 .home-card__title {
   font-size: var(--fs-xl);
   font-weight: 600;
@@ -253,6 +255,7 @@
   min-width: 0;
 }
 .home-work {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px 18px;
@@ -318,6 +321,11 @@
   .home-work__open:hover { text-decoration: underline; }
 }
 .home-work__open:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+/* The whole strip opens Today: the button stretches over it (ST-20). */
+.home-work__open::after { content: ''; position: absolute; inset: 0; }
+@media (pointer: coarse) {
+  .home-work { min-height: 44px; }
+}
 .home-work__short { display: none; }
 /* A phone: the counts keep their numbers, the words get short and the name goes. */
 @container (max-width: 560px) {
@@ -346,6 +354,7 @@
   font-size: var(--fs-sm);
   line-height: 1.4;
 }
+.home-card--recent .home-card__status[data-state='running'] { color: var(--term-run); }
 .home-card__dot {
   width: 6px;
   height: 6px;
@@ -377,11 +386,11 @@
 .home-skeleton-bar { width: 72px; height: 10px; }
 /* The placeholders and what replaces them share one cell, so the grid's
    outline can fade out under the cards as they come in. */
-.home-below {
+.home-below, .home-below__content {
   display: grid;
   min-width: 0;
 }
-.home-below > * { grid-area: 1 / 1; min-width: 0; }
+.home-below > *, .home-below__content > * { grid-area: 1 / 1; min-width: 0; }
 .home-cards--skeleton[data-leaving] {
   pointer-events: none;
   animation: home-leave var(--t-decay) var(--t-ease) forwards;
@@ -406,13 +415,15 @@
 @keyframes home-arrive {
   from { opacity: 0; transform: translateY(6px); }
 }
+.home-greeting__swap { display: grid; }
+.home-greeting__swap > span { grid-area: 1 / 1; }
 @keyframes home-leave {
   to { opacity: 0; }
 }
-.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below > [role='status']) {
+.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-work, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below__content > [role='status']) {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
 }
-.home-page[data-arriving] .home-cards:not(.home-cards--skeleton) > .home-cards__head { animation-delay: 60ms; }
+.home-page[data-arriving] :is(.home-work, .home-cards:not(.home-cards--skeleton) > .home-cards__head) { animation-delay: var(--t-quick); }
 .home-page[data-arriving] .home-card {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
   animation-delay: calc(90ms + var(--home-card-index, 0) * 35ms);

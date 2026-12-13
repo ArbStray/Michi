@@ -36,7 +36,7 @@ export function UserInstructionsRow() {
   };
 
   return (
-    <LongTextSetting label="Your instructions"
+    <LongTextSetting disclosureChevron label="Your instructions"
       tip="How agents should work with you. Every new chat follows them, on every runtime; open chats keep the ones they started with."
       value={prefs.userInstructions} maxLength={USER_INSTRUCTIONS_MAX_LENGTH}
       placeholder="For example: Reply in Chinese. Lead with the conclusion. Ask before changing more than one file."

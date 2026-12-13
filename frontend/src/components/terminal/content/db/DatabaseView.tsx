@@ -11,7 +11,6 @@ import { databaseTitle } from './dbLabels';
 import { addRowOp, deleteRowsOps, rowContextItem } from './dbOps';
 import { pickView, readGroupPrefs, writeGroupPrefs, type GroupPrefs } from './dbPrefs';
 import { RowDrawer } from './RowDrawer';
-import { isEmbeddedDbKey } from './embeddedKeys';
 import { RowsBatchBar, type BatchAction } from './RowsBatchBar';
 import { conversationLookup, useLiveThreads } from './liveThreads';
 import { ViewTabs } from './ViewTabs';
@@ -70,10 +69,7 @@ export function shapeGroups(db: MichiDatabase, groups: DbGroup[], groupBy: strin
  * Filter · Sort · Group · count · New), the filter chips, the view itself, the batch
  * bar for picked rows and the row drawer. All threads' rows are threads:
  * they open the thread peek and keep its ↑/↓ order; rows of a database a
- * person made open the row drawer. `embedded`: drawn inside a page block,
- * where the page has keys of its own: it names no crumb, its Esc (picked
- * rows, the row drawer) comes before the page's for keys pressed in it, and
- * the assistant hears of it as part of that page (`assistantPage`).
+ * person made open the row drawer.
  */
 export function DatabaseView({
   db,
@@ -82,8 +78,6 @@ export function DatabaseView({
   onViewChange,
   threadOf,
   now,
-  embedded = false,
-  assistantPage = THREADS_PAGE,
   services,
   renderCustomView,
   onAddCustomView,
@@ -93,9 +87,6 @@ export function DatabaseView({
   edit: DbEdit;
   viewId: string | null;
   onViewChange: (viewId: string) => void;
-  embedded?: boolean;
-  /** Where Hand to agent says the rows were (All threads, unless shown on a project's page). */
-  assistantPage?: MichiAssistantPage;
   /** Services supplied by the native Page host. */
   services?: DatabaseViewServices;
   /** Native Pages can supply a workspace-scoped sandbox renderer. */
@@ -223,23 +214,21 @@ export function DatabaseView({
       // Not one pressed in the ⌘J panel, taken already, or meant for an open menu.
       if (!escapeIsForPage(event)) return;
       if (isEditableTarget(event.target) || dialogOf(event.target)) return;
-      if (embedded && !isEmbeddedDbKey(event, rootRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       clearSelection();
     };
-    // On a page, ahead of the page's own Esc (its block selection, then leaving the page).
-    document.addEventListener('keydown', onKey, embedded);
-    return () => document.removeEventListener('keydown', onKey, embedded);
-  }, [hasSelection, peekOpen, clearSelection, embedded]);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [hasSelection, peekOpen, clearSelection]);
 
   const handToAgent: BatchAction | null = services ? (services.handToAgent ? {
     label: 'Hand to agent…',
-    onClick: () => services.handToAgent?.(selectedRows.map((r) => ({ id: r.id, title: rowTitle(db, r) })), assistantPage),
+    onClick: () => services.handToAgent?.(selectedRows.map((r) => ({ id: r.id, title: rowTitle(db, r) })), THREADS_PAGE),
   } : null) : {
     label: 'Hand to agent…',
     onClick: () => {
-      openMichiAssistant({ attachments: selectedRows.map((r) => rowContextItem(db, r)), page: assistantPage });
+      openMichiAssistant({ attachments: selectedRows.map((r) => rowContextItem(db, r)), page: THREADS_PAGE });
     },
   };
   const after: BatchAction[] = [
@@ -271,7 +260,7 @@ export function DatabaseView({
   }
 
   return (
-    <div ref={rootRef} className="michi-db" data-kind={db.kind} data-embedded={embedded || undefined}>
+    <div ref={rootRef} className="michi-db" data-kind={db.kind}>
       <div className="michi-db__bar">
         {db.views.length > 0 ? (
           <ViewTabs db={db} view={view} edit={edit} onSelect={onViewChange} panelId={panelId} tabId={tabId} onAddCustomView={onAddCustomView} />
@@ -331,9 +320,8 @@ export function DatabaseView({
         notice={notice}
         onOpen={setRowPeek}
         onClose={closeRowPeek}
-        keysFirst={embedded ? rootRef : null}
-        assistantPage={assistantPage}
-        handToAgent={services ? (services.handToAgent ? (row) => services.handToAgent?.([{ id: row.id, title: rowTitle(db, row) }], assistantPage) : null) : undefined}
+        assistantPage={THREADS_PAGE}
+        handToAgent={services ? (services.handToAgent ? (row) => services.handToAgent?.([{ id: row.id, title: rowTitle(db, row) }], THREADS_PAGE) : null) : undefined}
         onAsk={services?.askRow ? (row) => services.askRow?.({ id: row.id, title: rowTitle(db, row) }) : undefined}
       />
     </div>

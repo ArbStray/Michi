@@ -59,7 +59,7 @@ function mount(nodes: Record<string, ChatNodeState>) {
 const nodes = {
   a: chat('a', { title: 'Fix login' }),
   // A branch just made: no title until its first reply.
-  b: chat('b'),
+  b: chat('b', { parentNodeId: 'a' }),
 };
 
 describe('Topbar pane names', () => {
@@ -68,7 +68,7 @@ describe('Topbar pane names', () => {
   it("titles the phone screen with the focused branch's own name, not another pane's", () => {
     H.phone = true;
     const { container } = mount(nodes);
-    expect(container.querySelector('.mobile-pane-title')?.textContent).toBe('New thread');
+    expect(container.querySelector('.mobile-pane-title')?.textContent).toBe('New branch');
   });
 
   it('names an untitled chat by its first message in its caption, as its tab does', () => {

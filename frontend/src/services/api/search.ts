@@ -1,32 +1,15 @@
+import type { NodeGroupedSearchResponse } from 'michi-shared';
 import { backendFetch } from './backendRequest';
 import { activeBackendApiBase, backendApiBase, workspaceBackendApiBase } from '../../config/backendConnections';
 
-// ── Node-grouped search types ──
-
-export interface NodeGroupedSnippet {
-  messageId: string;
-  role: 'user' | 'assistant';
-  snippet: string;
-}
-
-export interface NodeGroupedResult {
-  nodeId: string;
-  nodeTitle: string | null;
-  workspaceId: string;
-  workspaceName: string;
-  treeId: string | null;
-  lastMessageAt: number;
-  totalMatches: number;
-  breadcrumb: string[];
-  snippets: NodeGroupedSnippet[];
-}
+export type { NodeGroupedResult, NodeGroupedSnippet } from 'michi-shared';
 
 export async function searchNodesGrouped(
   query: string,
   workspaceId?: string,
   limit = 30,
   options?: { connectionId?: string; signal?: AbortSignal },
-): Promise<{ results: NodeGroupedResult[]; totalNodes: number }> {
+): Promise<NodeGroupedSearchResponse> {
   const params = new URLSearchParams({ q: query, mode: 'grouped', limit: String(limit) });
   if (workspaceId) params.set('workspaceId', workspaceId);
   const base = options?.connectionId !== undefined ? backendApiBase(options.connectionId)

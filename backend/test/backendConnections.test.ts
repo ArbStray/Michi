@@ -6,7 +6,6 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import {
-  type BackendConnectionRecord,
   deleteBackendConnection,
   getBackendConnection,
   listBackendConnections,
@@ -114,19 +113,6 @@ describe('backend connection persistence', () => {
     }), /already exists/);
   });
 });
-
-class StaticTunnelManager extends SshTunnelManager {
-  readonly resolved: BackendConnectionRecord[] = [];
-
-  constructor(private readonly targetApiUrl: string) {
-    super();
-  }
-
-  override async apiUrl(connection: BackendConnectionRecord): Promise<string> {
-    this.resolved.push(connection);
-    return this.targetApiUrl;
-  }
-}
 
 test('backend connection routes reject unapproved localhost origins', async () => {
   const gateway = express();

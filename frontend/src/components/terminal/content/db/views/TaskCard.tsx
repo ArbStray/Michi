@@ -25,9 +25,9 @@ export function TaskCardBody({ db, row, now, attention, titleId }: { db: MichiDa
     <>
       <span className="michi-card__title"><span id={titleId}><CjkWrap text={rowTitle(db, row)} /></span><TaskMarks rowId={row.id} id={`${titleId}-marks`} /></span>
       {cellOf(row, TASK_COLUMN.status) !== 'done' && next && <span className="michi-card__next"><CjkWrap text={`Next: ${next}`} /></span>}
-      {ids.length ? <ThreadChips nodeIds={ids} /> : <span className="michi-card__none">No conversations yet</span>}
+      {ids.length > 0 && <ThreadChips nodeIds={ids} />}
       <span className="michi-card__foot">
-        {attention && <span id={`${titleId}-attention`} className="michi-card__attention">Waiting on you</span>}
+        {attention && <span id={`${titleId}-attention`} className="michi-card__attention">Needs you</span>}
         {workspace && <span id={`${titleId}-workspace`} className="michi-card__workspace">{workspace}</span>}
         <span className="michi-threads__spacer" />
         <span className="michi-threads__mono">{formatMichiAge(taskLastActivity(row, live), now)}</span>

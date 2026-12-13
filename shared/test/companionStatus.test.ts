@@ -5,6 +5,7 @@ import {
   companionAgo,
   companionBadgeCount,
   companionCheckinRunning,
+  companionSourceTroubles,
   companionStatusLine,
   type CompanionItemDto,
   type CompanionRunDto,
@@ -28,8 +29,8 @@ const STATUS: CompanionStatusDto = {
   nextHeartbeatAt: null, turnsToday: 0, working: false,
 };
 
-function line(status: Partial<CompanionStatusDto> = {}, settings: Partial<CompanionSettings> = {}) {
-  return companionStatusLine({ settings: { ...TURNED_ON, ...settings }, status: { ...STATUS, ...status } }, NOW);
+function line(status: Partial<CompanionStatusDto> = {}, settings: Partial<CompanionSettings> = {}, items: CompanionItemDto[] = []) {
+  return companionStatusLine({ settings: { ...TURNED_ON, ...settings }, status: { ...STATUS, ...status }, items }, NOW);
 }
 
 function item(id: string, overrides: Partial<CompanionItemDto>): CompanionItemDto {
@@ -40,14 +41,20 @@ function item(id: string, overrides: Partial<CompanionItemDto>): CompanionItemDt
   };
 }
 
+/** What coordinator.ts raises after three failed polls of a source in a row. */
+function sourceError(id: string, source: string): CompanionItemDto {
+  return item(id, {
+    source: 'system', subtype: 'system_source_error', bucket: 'fyi', severity: 'silent', itemKey: `system:source:${source}`,
+    title: `Couldn't check your ${source}`, facts: { source, failures: 3, error: 'timeout' },
+  });
+}
+
 describe('the status line', () => {
   test('says what the agent is doing, in order of what matters', () => {
     assert.deepEqual(line({ lastCheckAt: NOW - 2 * MINUTE }), { text: 'Watching · checked 2m ago', tone: 'ok' });
     assert.equal(line({ lastCheckAt: NOW - 10_000 }).text, 'Watching · checked just now');
     assert.equal(line({ lastCheckAt: null }).text, 'Watching · not checked yet');
-    assert.equal(line({ state: 'degraded', lastCheckAt: NOW - MINUTE }).tone, 'warn');
     assert.deepEqual(line({ working: true }), { text: 'Working…', tone: 'working' });
-    assert.deepEqual(line({ state: 'quiet_hours' }), { text: `Quiet hours until ${DEFAULT_COMPANION_SETTINGS.quietHours.end}`, tone: 'quiet' });
     assert.deepEqual(line({ auth: { valid: false, expiresAt: null, checkedAt: null } }), { text: 'Auth expired — refresh your credentials', tone: 'warn' });
     assert.equal(line({ turnsToday: 500 }).text, 'Watching · not checked yet', 'no daily turn budget');
     assert.deepEqual(line({ working: true }, { paused: true }), { text: 'Off', tone: 'off' });
@@ -55,6 +62,24 @@ describe('the status line', () => {
     assert.deepEqual(line({ state: 'off' }), { text: 'Off', tone: 'off' });
     assert.deepEqual(line({}, { paused: true, pausedUntil: NOW + HOUR }), { text: 'Paused until 15:30', tone: 'off' });
     assert.deepEqual(line({}, { paused: true, pausedUntil: new Date(2026, 10, 6, 8, 0).getTime() }), { text: 'Paused until tomorrow 08:00', tone: 'off' });
+  });
+
+  test('names the sources Today says Michi can’t check, and opens Today for them', () => {
+    const mail = sourceError('mail', 'email');
+    const degraded: Partial<CompanionStatusDto> = { state: 'degraded', lastCheckAt: NOW - MINUTE };
+    assert.deepEqual(line(degraded, {}, [mail]), { text: 'Can’t check mail', tone: 'warn', opensToday: true });
+    assert.deepEqual(line(degraded, {}, [mail, sourceError('crs', 'cr')]), { text: 'Can’t check 2 sources', tone: 'warn', opensToday: true });
+    // One failed poll retries by itself and raises nothing on Today yet: the line has nothing to send the user to.
+    assert.deepEqual(line(degraded), { text: 'Watching · checked 1m ago', tone: 'ok' });
+    assert.equal(line({ ...degraded, auth: { valid: false, expiresAt: null, checkedAt: null } }, {}, [mail]).text, 'Auth expired — refresh your credentials');
+    assert.equal(line({ ...degraded, working: true }, {}, [mail]).text, 'Working…');
+    assert.deepEqual(line(degraded, { paused: true }, [mail]), { text: 'Off', tone: 'off' });
+  });
+
+  test('reads a trouble item the way Today does', () => {
+    assert.deepEqual(companionSourceTroubles([sourceError('a', 'pipeline'), item('b', {})]).map(({ kind, word }) => [kind, word]), [['pipeline', 'pipelines']]);
+    const unknown = sourceError('c', 'slack');
+    assert.deepEqual(companionSourceTroubles([{ ...unknown, title: 'Couldn’t check your Slack' }]).map(({ kind, word }) => [kind, word]), [[null, 'Slack']]);
   });
 
   test('words ages for people', () => {
@@ -71,7 +96,7 @@ describe('the status line', () => {
 describe('the status line while the agent works (DESIGN-v2 §3.8, W0 review #3)', () => {
   const running = (kind: CompanionRunKind): Pick<CompanionRunDto, 'kind' | 'outcome'> => ({ kind, outcome: 'running' });
   const working = (activity: Pick<CompanionRunDto, 'kind' | 'outcome'>[], status: Partial<CompanionStatusDto> = {}, settings: Partial<CompanionSettings> = {}) =>
-    companionStatusLine({ settings: { ...TURNED_ON, ...settings }, status: { ...STATUS, working: true, ...status }, activity }, NOW);
+    companionStatusLine({ settings: { ...TURNED_ON, ...settings }, status: { ...STATUS, working: true, ...status }, items: [], activity }, NOW);
 
   test('says Checking in…, with Stop, for every check-in but the welcome', () => {
     for (const kind of ['heartbeat', 'wake', 'brief', 'worker_report', 'catch_up'] as const) {

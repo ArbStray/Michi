@@ -33,18 +33,6 @@ export function backendConnectionIdFromApiBase(base: string): string {
   }
 }
 
-export function parentAgentIndexKey(
-  backendConnectionId: string,
-  parentMessageId: string,
-  parentToolCallId: string | null,
-): string {
-  return JSON.stringify([backendConnectionId, parentMessageId, parentToolCallId]);
-}
-
-export function parentTurnAgentIndexKey(backendConnectionId: string, parentTurnId: string): string {
-  return JSON.stringify([backendConnectionId, parentTurnId]);
-}
-
 export function workspaceAgentIndexKey(backendConnectionId: string, workspaceId: string): string {
   return JSON.stringify([backendConnectionId, workspaceId]);
 }

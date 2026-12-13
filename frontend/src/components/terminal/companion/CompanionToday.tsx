@@ -1,6 +1,8 @@
+import { useFadeOnShow, usePreviousIds } from '../useFadeOnShow';
 import { CardStrip } from './CompanionChatTab';
 import { rememberChoiceUndo } from '../../../state/companion/companionChoiceUndo';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
 import { isOpenCompanionItem, type CompanionCheckinChangeDto, type CompanionConfigurableSource, type CompanionItemDto } from 'michi-shared';
 import { Button } from '../../ui/controls';
@@ -17,7 +19,7 @@ import {
 } from '../../../state/companion/companionStore';
 import { takeCompanionFocusItem, useCompanionPanel } from '../../../state/companion/companionPanel';
 import { useCompanionName } from '../../../state/companion/companionName';
-import { companionAgo, companionClock } from '../../../state/companion/companionView';
+import { companionClock } from '../../../state/companion/companionView';
 import {
   companionTodayHeadline,
   companionTodayView,
@@ -26,7 +28,7 @@ import {
   type CompanionTodayHealth,
   type CompanionTodayView,
 } from '../../../state/companion/companionToday';
-import { CompanionItemLine, CompanionItemRow, companionLinesMix } from './CompanionItemRow';
+import { CompanionItemLine, CompanionItemRow, companionLinesMix, restoreCompanionRow } from './CompanionItemRow';
 import { CompanionWorkProvider, type CompanionWorkActions } from './CompanionItemWork';
 import { useOptionalChatProjects, useOptionalStructuralSelector } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
@@ -36,9 +38,10 @@ import { backendConnectionIdForWorkspace } from '../../../config/backendConnecti
 import { isLocalConnectionId } from '../../../config/backendIdentity';
 import { CompanionReminders } from './CompanionReminders';
 import { CompanionVisibleText } from './CompanionVisibleText';
+import { CheckMeta, CompanionCheckMarksProvider, CompanionCheckStrip, CompanionRefreshButton, useResolvedHold } from './CompanionCheck';
+import { companionCheckMarkOf, companionCheckMarks, shownCompanionCheck, useCompanionCheck, type CompanionCheckMark } from '../../../state/companion/companionCheck';
 
-/** How long the item a notice brought into view stays highlighted; then it fades (companion.css). */
-const COMPANION_FOCUS_HIGHLIGHT_MS = 2_000;
+import { REVEAL_FLASH_MS } from '../../../state/pages/revealPageTarget';
 
 /** How long an item a check-in dismissed is listed under "Moved by <name>", with its Undo; a snooze stays listed until it ends. */
 const COMPANION_MOVED_OFF_TODAY_MS = 24 * 3_600_000;
@@ -96,7 +99,7 @@ function MovedOffRow({ change, name, settings }: { change: CompanionCheckinChang
   const undo = async () => {
     setBusy(true);
     try {
-      const answer = await actOnCompanionItem(change.targetId, { action: 'restore' });
+      const answer = await restoreCompanionRow(change.targetId);
       if (companionItemShowsOnToday(answer, settings)) toast(`Put “${title}” back on Today`);
       else if (!isOpenCompanionItem(answer, Date.now())) toast(`“${title}” is no longer open, so it can’t go back on Today`);
       else toast(`Put “${title}” back, but its source is off in Settings, so Today doesn’t show it`);
@@ -137,8 +140,8 @@ function HealthLine({ line, onOpenSettings }: { line: CompanionTodayHealth; onOp
   const check = async (sources?: readonly CompanionConfigurableSource[]) => {
     setBusy(true);
     try {
+      // The strip under Today's header shows the check from here.
       await checkCompanionNow(sources);
-      toast('Checking now');
     } catch (error) {
       toast.error(error instanceof CompanionApiError && error.code === 'not_owner'
         ? 'Another Michi window is doing the checking'
@@ -163,11 +166,13 @@ function HealthLine({ line, onOpenSettings }: { line: CompanionTodayHealth; onOp
  * about, and how many on the right; its rows open under it in one frame
  * (TR-18).
  */
-function Fold({ id, summary, sub, meta, count, icon: Icon, open, onToggle, className, children }: {
+function Fold({ id, summary, sub, meta, mark = null, count, icon: Icon, open, onToggle, className, children }: {
   id: string;
   summary: string;
   sub?: string;
   meta?: string;
+  /** Where its items stand in the check shown (CompanionCheck.tsx), in the place of its meta. */
+  mark?: CompanionCheckMark | null;
   count?: number;
   icon?: IconComponent;
   open: boolean;
@@ -176,16 +181,19 @@ function Fold({ id, summary, sub, meta, count, icon: Icon, open, onToggle, class
   children: React.ReactNode;
 }) {
   return (
-    <div className={`companion-fold${className ? ` ${className}` : ''}`}>
+    <div className={`companion-fold${className ? ` ${className}` : ''}`} data-check={mark ?? undefined}>
       <button type="button" className="companion-fold__summary" aria-expanded={open} onClick={() => onToggle(id)}>
         {Icon && <span className="companion-fold__icon" aria-hidden="true"><Icon /></span>}
         <span className="companion-fold__words">
           <span className="companion-fold__label">{summary}</span>
           {sub && <span className="companion-fold__sub">{sub}</span>}
         </span>
-        {meta && <span className="companion-fold__meta">{meta}</span>}
-        {count !== undefined && <span className="companion-fold__count">{count}</span>}
-        <ChevronRightIcon size="sm" className="companion-fold__chev" />
+        {/* An item row's tail (companion.css): the time, the slot its ⋯ takes, the ›. */}
+        <span className="companion-fold__tail">
+          {(meta || mark) && <CheckMeta className="companion-fold__meta" meta={meta ?? ''} mark={mark} />}
+          <span className="companion-fold__slot">{count !== undefined && <span className="companion-fold__count">{count}</span>}</span>
+          <ChevronRightIcon size="sm" className="companion-fold__chev" />
+        </span>
       </button>
       {open && <div className="companion-fold__body">{children}</div>}
     </div>
@@ -254,6 +262,10 @@ function foldsTo(view: CompanionTodayView, id: string): string[] {
   return [];
 }
 
+function liveRowHosts(today: HTMLElement): HTMLElement[] {
+  return Array.from(today.querySelectorAll<HTMLElement>('.companion-row__host')).filter(host => !host.closest('[inert]'));
+}
+
 const NONE_ENDED = '';
 
 /**
@@ -296,7 +308,12 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
   const clock = useMinuteClock(true);
   const work = useWorkActions(snapshot, onOpenWork);
   const panel = useCompanionPanel();
-  const items = useItemsStillWaiting(snapshot.items);
+  // The Check now running, or the one that just finished (Today's refresh): its marks, its strip, and the rows it resolved held a moment.
+  const check = shownCompanionCheck(useCompanionCheck(), clock);
+  const resolvedKey = check ? check.sources.flatMap((source) => source.resolved).join(' ') : '';
+  const resolved = useMemo(() => (resolvedKey ? resolvedKey.split(' ') : []), [resolvedKey]);
+  const items = useResolvedHold(useItemsStillWaiting(snapshot.items), resolved);
+  const marks = useMemo(() => companionCheckMarks(check, items), [check, items]);
   const view = useMemo(
     () => companionTodayView({ items, groups: snapshot.groups, settings: snapshot.settings, activity: snapshot.activity }, clock),
     [items, snapshot.groups, snapshot.settings, snapshot.activity, clock],
@@ -337,16 +354,39 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
     // Once per request (seq), not on every snapshot.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId, focusSeq]);
-  // The highlighted row is on screen now: scroll to it, then let the highlight fade.
   const rootRef = useRef<HTMLDivElement>(null);
+  const focusedRow = useRef<{ host: HTMLElement; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const was = focusedRow.current;
+    if (!was || (was.host.isConnected && !was.host.closest('[inert]'))) return;
+    focusedRow.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !was.host.contains(active)) return;
+    const hosts = liveRowHosts(rootRef.current!);
+    const index = was.host.isConnected
+      ? hosts.filter(host => was.host.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_PRECEDING).length
+      : was.index;
+    const neighbor = hosts[Math.min(index, hosts.length - 1)];
+    const target = neighbor?.querySelector<HTMLElement>('.companion-hit:not(:disabled)')
+      ?? neighbor?.querySelector<HTMLElement>('.companion-finish:not(:disabled), .companion-more:not(:disabled)')
+      ?? rootRef.current!.querySelector<HTMLElement>('.companion-today__head');
+    target?.focus({ preventScroll: true });
+  }, [view]);
+  // The highlighted row is on screen now: scroll to it, then let the highlight fade.
   useEffect(() => {
     if (!highlight) return undefined;
     // Matched by dataset, not by a selector: an item's id is not a CSS identifier.
     const rows = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-item-ids]') ?? []);
     const row = rows.find((element) => element.dataset.itemId === highlight.id)
       ?? rows.find((element) => element.dataset.itemIds?.split(' ').includes(highlight.id));
+    // A second notice for the same visible row renews the tint along with its timer.
+    if (row?.hasAttribute('data-focused')) {
+      row.removeAttribute('data-focused');
+      void row.offsetWidth;
+      row.setAttribute('data-focused', '');
+    }
     row?.scrollIntoView?.({ block: 'center' });
-    const timer = setTimeout(() => setHighlight((current) => (current === highlight ? null : current)), COMPANION_FOCUS_HIGHLIGHT_MS);
+    const timer = setTimeout(() => setHighlight((current) => (current === highlight ? null : current)), REVEAL_FLASH_MS);
     return () => clearTimeout(timer);
   }, [highlight]);
 
@@ -367,13 +407,18 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
       focused={entry.items.some((item) => item.id === highlight?.id)}
       restored={restored} onOpen={onOpenItem} onAsk={onAsk} />
   );
-  // Lines from more than one source carry their icons (companionLinesMix).
+  // Lines from more than one source carry their icons (companionLinesMix). The rows and lines sit in an
+  // AnimatePresence, settled at mount, so a row the user acted on can collapse out (CompanionItemRow).
   const lines = (entries: readonly CompanionTodayEntry[]) => {
     const withIcon = companionLinesMix(entries);
-    return entries.map((entry) => (
-      <CompanionItemLine key={entry.key} entry={entry} clock={clock} open={open} onToggle={toggle} onOpen={onOpenItem} onAsk={onAsk}
-        focused={entry.items.some((item) => item.id === highlight?.id)} restored={restored} withIcon={withIcon} />
-    ));
+    return (
+      <AnimatePresence initial={false}>
+        {entries.map((entry) => (
+          <CompanionItemLine key={entry.key} entry={entry} clock={clock} open={open} onToggle={toggle} onOpen={onOpenItem} onAsk={onAsk}
+            focused={entry.items.some((item) => item.id === highlight?.id)} restored={restored} withIcon={withIcon} />
+        ))}
+      </AnimatePresence>
+    );
   };
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
   const disband = async (id: string, stop: boolean) => {
@@ -385,9 +430,12 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Couldn’t remove the group'); }
     finally { setBusyGroup(null); }
   };
+  const previousCards = usePreviousIds(snapshot.cards);
+  const healthFade = useFadeOnShow(view.health.length > 0);
   const proposals = snapshot.cards.filter((card) => card.kind === 'group.add' && card.status === 'pending' && card.expiresAt > clock);
+  const markOf = (entries: readonly CompanionTodayEntry[]) => companionCheckMarkOf(marks, entries.flatMap((entry) => entry.items.map((item) => item.id)));
   const foldOf = (fold: CompanionTodayFold) => (
-    <Fold key={fold.key} id={fold.key} summary={fold.summary} meta={fold.group ? undefined : fold.meta} count={fold.count}
+    <Fold key={fold.key} id={fold.key} summary={fold.summary} meta={fold.group ? undefined : fold.meta} mark={markOf(fold.entries)} count={fold.count}
       icon={fold.group ? FolderIcon : FOLD_ICON[fold.key]} open={open.has(fold.key)} onToggle={toggle}>
       {lines(fold.entries)}
       {fold.group && <div className="companion-card__actions">
@@ -397,20 +445,46 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
     </Fold>
   );
 
+  // A count in the check's summary points at its rows: the folds they sit in open, and they light up.
+  const point = (ids: readonly string[]) => {
+    const keys = ids.flatMap((id) => foldsTo(view, id));
+    if (keys.length > 0) setOpen((current) => new Set([...current, ...keys]));
+    requestAnimationFrame(() => {
+      const rows = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[data-item-ids]') ?? [])
+        .filter((element) => element.dataset.itemIds?.split(' ').some((id) => ids.includes(id)));
+      for (const row of rows) {
+        row.removeAttribute('data-focused');
+        void row.offsetWidth;
+        row.setAttribute('data-focused', '');
+        setTimeout(() => row.removeAttribute('data-focused'), REVEAL_FLASH_MS);
+      }
+      rows[0]?.scrollIntoView?.({ block: 'nearest' });
+    });
+  };
+
   return (
     <CompanionWorkProvider value={work}>
-    <div ref={rootRef} className="companion-today term-scrollbar" role="tabpanel" aria-label="Today">
+    <CompanionCheckMarksProvider value={marks}>
+    <div ref={rootRef} className="companion-today term-scrollbar" role="tabpanel" aria-label="Today"
+      onFocus={(event) => {
+        const host = event.target.closest<HTMLElement>('.companion-row__host');
+        focusedRow.current = host ? { host, index: liveRowHosts(event.currentTarget).indexOf(host) } : null;
+      }}
+      onBlur={(event) => {
+        if ((event.relatedTarget && event.relatedTarget !== document.body) || (event.target.isConnected && !event.target.closest('[inert], :disabled'))) focusedRow.current = null;
+      }}>
       {view.health.length > 0 && (
-        <div className="companion-health" aria-label={`What ${name} can’t do`}>
+        <div className="companion-health" data-fade-in={healthFade} aria-label={`What ${name} can’t do`}>
           {view.health.map((health) => <HealthLine key={health.key} line={health} onOpenSettings={onOpenSettings} />)}
         </div>
       )}
       <div className="companion-today__top">
-        <h3 className="companion-today__head">
+        <h3 className="companion-today__head" tabIndex={-1}>
           {view.waiting.count > 0
-            ? <><span className="companion-today__count">{view.waiting.count}</span> waiting on you</>
+            ? <><span className="companion-today__count">{view.waiting.count}</span> need you</>
             : companionTodayHeadline(0)}
         </h3>
+        <CompanionRefreshButton lastCheckAt={snapshot.status.lastCheckAt} running={!!check && check.finishedAt === null} clock={clock} />
         {foldable.length > 0 && (
           <button type="button" className="t-text-btn companion-fold-all" onClick={() => setOpen(allOpen ? new Set() : new Set(foldable))}>
             {allOpen ? <CollapseAllIcon size="sm" /> : <ExpandAllIcon size="sm" />}
@@ -418,31 +492,30 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
           </button>
         )}
       </div>
-      {view.waiting.rows.length > 0 && (
-        <section className="companion-section companion-group" aria-label="Needs you">
-          {view.waiting.rows.map(row)}
-          {view.waiting.spill.length > 0 && (
-            <Fold id={SPILL} className="companion-fold--spill" open={open.has(SPILL)} onToggle={toggle}
-              summary={`${view.waiting.spillCount} more need you`}
-              meta={view.waiting.spill.length === 1 ? '1 row' : `${view.waiting.spill.length} rows`}>
-              {view.waiting.spill.map(row)}
-            </Fold>
-          )}
-        </section>
-      )}
+      {check && <CompanionCheckStrip check={check} name={name} onPoint={point} />}
+      <section className="companion-section companion-group" aria-label={view.waiting.rows.length ? 'Needs you' : undefined}>
+        <AnimatePresence initial={false}>{view.waiting.rows.map(row)}</AnimatePresence>
+        {view.waiting.spill.length > 0 && (
+          <Fold id={SPILL} className="companion-fold--spill" open={open.has(SPILL)} onToggle={toggle} mark={markOf(view.waiting.spill)}
+            summary={`${view.waiting.spillCount} more need you`}
+            meta={view.waiting.spill.length === 1 ? '1 row' : `${view.waiting.spill.length} rows`}>
+            <AnimatePresence initial={false}>{view.waiting.spill.map(row)}</AnimatePresence>
+          </Fold>
+        )}
+      </section>
       {(view.mine.folds.length > 0 || proposals.length > 0) && (
         <section className="companion-section" aria-label="On your plate">
           <div className="companion-section__head">
             <MichiSectionLabel label="On your plate" count={view.mine.count} />
           </div>
-          {proposals.length > 0 && <CardStrip cards={proposals} snapshot={snapshot} />}
+          {proposals.length > 0 && <CardStrip previous={previousCards} cards={proposals} snapshot={snapshot} />}
           {view.mine.folds.length > 0 && <div className="companion-group">{view.mine.folds.map(foldOf)}</div>}
         </section>
       )}
       {(view.aside.entries.length > 0 || movedOff.length > 0) && (
         <section className="companion-section companion-group" aria-label="Everything else">
           {view.aside.entries.length > 0 && (
-            <Fold id={ASIDE} icon={DigestIcon} count={view.aside.count} open={open.has(ASIDE)} onToggle={toggle}
+            <Fold id={ASIDE} icon={DigestIcon} count={view.aside.count} open={open.has(ASIDE)} onToggle={toggle} mark={markOf(view.aside.entries)}
               summary={view.aside.entries.some(entry => entry.items.some(item => item.triage?.choice === 'digest')) ? 'Your digest' : 'Tucked away'}>
               {lines(view.aside.entries)}
             </Fold>
@@ -456,8 +529,9 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
         </section>
       )}
       <CompanionReminders reminders={snapshot.reminders} items={snapshot.items} clock={clock} />
-      <ActivityLine snapshot={snapshot} lastLookAt={view.lastLookAt} clock={clock} onOpenSettings={onOpenSettings} />
+      <ActivityLine lastLookAt={view.lastLookAt} />
     </div>
+    </CompanionCheckMarksProvider>
     </CompanionWorkProvider>
   );
 }
@@ -498,37 +572,20 @@ function useWorkActions(snapshot: CompanionSnapshot, onOpenWork: ((item: Compani
   }, [workspaces, fallback, activeProjectId, onOpenWork, name]);
 }
 
-function ActivityLine({ snapshot, lastLookAt, clock, onOpenSettings }: {
-  snapshot: CompanionSnapshot;
+/**
+ * When Michi last looked. When the sources were last checked, and Check now,
+ * are the ⟳ in Today's header (CompanionRefreshButton); Activity… and Settings
+ * are in the panel's ⋯ menu.
+ */
+function ActivityLine({ lastLookAt }: {
   /** When a check-in last really looked; the rows are only as fresh as the collectors and this. */
   lastLookAt: number | null;
-  clock: number;
-  onOpenSettings(): void;
 }) {
   const name = useCompanionName();
-  const [checking, setChecking] = useState(false);
-  const { status } = snapshot;
-  const check = async () => {
-    setChecking(true);
-    try {
-      await checkCompanionNow();
-      toast('Checking now');
-    } catch (error) {
-      toast.error(error instanceof CompanionApiError && error.code === 'not_owner'
-        ? 'Another Michi window is doing the checking'
-        : `Couldn’t check now: ${error instanceof Error ? error.message : 'unknown error'}`);
-    } finally {
-      setChecking(false);
-    }
-  };
+  if (lastLookAt === null) return null;
   return (
     <div className="companion-activity" aria-label="Activity">
-      <span>
-        {status.lastCheckAt === null ? 'Not checked yet' : `Last check ${companionAgo(status.lastCheckAt, clock)}`}
-        {lastLookAt !== null && ` · ${name} looked at ${companionClock(lastLookAt)}`}
-      </span>
-      <button type="button" className="companion-link-btn" disabled={checking} onClick={() => { void check(); }}>Check now</button>
-      <button type="button" className="companion-link-btn" onClick={onOpenSettings}>Activity & settings</button>
+      <span>{name} looked at {companionClock(lastLookAt)}</span>
     </div>
   );
 }

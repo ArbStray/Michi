@@ -112,12 +112,11 @@ const noAnswer = async () => null;
 function kiroChatCallbacks(): McpSlotCallbacks {
     return {
         onSpawnBranches: async () => [],
-        onSaveArtifact: () => null,
-        onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported in test' }),
         onSetFollowUps: () => {},
         onSetBranchOverview: () => {},
-        metadataDoneSentinel: '<michi-metadata-done/>',
         onAskUser: noAnswer,
     };
 }
@@ -129,8 +128,8 @@ function claudeChatCallbacks(): McpSlotCallbacks {
         // Claude Code's key for a tool it must load up front (runtime claudeMcpConfig.CLAUDE_UP_FRONT_TOOL_META): the memory tools carry it.
         upFrontToolMeta: { 'anthropic/alwaysLoad': true },
         onSpawnBranches: async () => [],
-        onSaveArtifact: () => null,
-        onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported in test' }),
         onAskUser: noAnswer,
         agentRunToolNames: [...AGENT_RUN_TOOL_NAMES],
@@ -147,8 +146,8 @@ async function snapshot(): Promise<Record<string, ServedCatalog>> {
             'read_pane_output', 'ask_user', ...AGENT_RUN_TOOL_NAMES, 'submit_agent_result',
         ]),
         onSpawnBranches: async () => [],
-        onSaveArtifact: () => null,
-        onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+        onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onAskUser: noAnswer,
         agentRuns: { invoke: async () => ({}) },
         agentRunToolNames: [...AGENT_RUN_TOOL_NAMES],

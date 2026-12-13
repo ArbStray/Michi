@@ -43,7 +43,7 @@ function fakeAppServer(label: string, opts: { config?: unknown; deleteError?: st
   const perThread = new Map<string, Set<Handler>>();
   let threads = 0;
   let shutdowns = 0;
-  const exitHandlers: Array<() => void> = [];
+  const exitHandlers: Array<(error: Error) => void> = [];
   const client = {
     ensureStarted: async () => {},
     request: async (method: string, params: Record<string, any>) => {
@@ -68,7 +68,7 @@ function fakeAppServer(label: string, opts: { config?: unknown; deleteError?: st
     },
     onGlobalNotification: () => () => {},
     onServerRequest: () => {},
-    onExit: (handler: () => void) => { exitHandlers.push(handler); return () => {}; },
+    onExit: (handler: (error: Error) => void) => { exitHandlers.push(handler); return () => {}; },
     shutdown: async () => { shutdowns += 1; },
     isRunning: () => true,
     hasPendingRequests: () => false,
@@ -76,7 +76,7 @@ function fakeAppServer(label: string, opts: { config?: unknown; deleteError?: st
   return {
     client: client as unknown as CodexAppServerClient, requests,
     get shutdowns() { return shutdowns; },
-    exit: () => { for (const handler of exitHandlers) handler(); },
+    exit: () => { for (const handler of exitHandlers) handler(new Error('codex app-server exited (code 1)')); },
     find: (method: string) => requests.find((r) => r.method === method),
   };
 }
@@ -94,7 +94,7 @@ function slotProvider(failCreate = false): McpSlotProvider {
   } as unknown as McpSlotProvider;
 }
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const restricted: RuntimeToolProfile = { allowedToolNames: ['read_node'], restricted: true };
 
 function tmp(t: TestContext, prefix: string): string {

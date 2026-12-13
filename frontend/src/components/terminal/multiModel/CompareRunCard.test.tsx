@@ -354,6 +354,38 @@ describe('CompareRunCard: progress', () => {
     await waitFor(() => expect(sent().at(-1)).toEqual([`${ROUTES}/compare/replace`, { key: 't1', pick: { runtimeId: 'claude', providerId: null, modelId: 'sonnet' } }]));
   });
 
+  it('a run paused on its budget says Needs you, not Running, and asks +50% or Stop on the card', async () => {
+    const base = startedCompareRun({ approvals: [], status: 'paused', statusDetail: 'Paused: this run used its 16M tokens' });
+    const nodes = base.nodes.map((node) => (node.agentName === 't3' ? { ...node, status: 'completed' as const, endedAt: COMPARE_NOW - 20_000, result: 'Batch when idle.' } : node));
+    const { api } = setup({
+      ...base,
+      nodes,
+      approvals: [{
+        id: 'appr_budget', kind: 'budget', title: 'This run used its 16M tokens', detail: '16.5M of 16M tokens',
+        options: [{ optionId: 'extend', name: '+50% and continue', kind: 'allow_once' }, { optionId: 'stop', name: 'Stop', kind: 'reject_once' }],
+        requestedAt: COMPARE_NOW,
+      }],
+    });
+    const paused = await card();
+    expect(within(paused).getByTestId('mm-chip').textContent).toContain('Needs you');
+    expect(within(paused).getByTestId('mm-chip').textContent).not.toContain('Running');
+    const ask = within(paused).getByTestId('workflow-approval');
+    expect(ask.getAttribute('data-kind')).toBe('budget');
+    expect(ask.textContent).toContain('This run used its 16M tokens');
+    // Its title says why: the status line does not say it again.
+    expect(paused.querySelector('.status')).toBeNull();
+    await act(async () => { fireEvent.click(within(ask).getByRole('button', { name: '+50% and continue' })); });
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('local', COMPARE_RUN_ID, 'appr_budget', 'extend'));
+  });
+
+  it('a run the user paused says Paused and why', async () => {
+    setup(startedCompareRun({ approvals: [], status: 'paused', statusDetail: 'Paused' }));
+    const paused = await card();
+    expect(within(paused).getByTestId('mm-chip').textContent).toContain('Paused');
+    expect(paused.querySelector('.status')?.textContent).toBe('Paused');
+    expect(within(paused).queryByTestId('workflow-approval')).toBeNull();
+  });
+
   it('marks the synthesis written without showing its text', async () => {
     const base = startedCompareRun({ approvals: [], status: 'completed', endedAt: COMPARE_NOW });
     const nodes = base.nodes.map((node) => (node.agentName === 't2' || node.agentName === 't3' ? { ...node, status: 'completed' as const, error: undefined } : node));

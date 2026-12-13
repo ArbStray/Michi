@@ -44,8 +44,12 @@ import {
   type WorkflowStartedByDto,
   type WorkflowUsage,
 } from 'michi-shared';
+import type { TurnFinalizedEvent } from '../../agents/chatHub';
+import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import { runInTransaction } from '../db';
+import { getSavedTurn } from '../repository/turns';
+import { threadTurnReceipt } from '../threadMessageWakeStore';
 import { workflowRunId, type WorkflowRunHub } from '../workflowRunHub';
 import { ScriptBudget, budgetStopText, type BudgetLimits, type BudgetStop } from './budget';
 import { directRunDecision, recipeOverrides, type NestedTemplate, type WorkflowTurnOrigin } from './directRun';
@@ -92,7 +96,7 @@ import type { EffectView, GuestEffectKind, WorkerEvent } from './runner/protocol
 import { SnapshotThrottle, SqliteSnapshotStore, usableSnapshot, type SnapshotStore } from './runner/snapshots';
 import { WorkerVmPool, runnerVersion, type VmPool, type VmSession } from './runner/vmPool';
 import { callsAgent, compileScript, usesAgentSteps, workflowCalls, type CompiledScript, type RuntimeCheck } from './scriptMeta';
-import { SqliteScriptRunStore, rowStatus, type ScriptRunPlanV3, type ScriptRunRecord, type ScriptRunStore } from './store';
+import { SqliteScriptRunStore, rowStatus, type ScriptProposalCaller, type ScriptRunPlanV3, type ScriptRunRecord, type ScriptRunStore } from './store';
 
 export type ScriptWorkflowErrorCode =
   | 'disabled' | 'not_found' | 'not_proposed' | 'not_running' | 'not_ended' | 'ended' | 'revision_mismatch' | 'refused' | 'invalid' | 'script_invalid'
@@ -132,6 +136,7 @@ export interface ScriptWorkflowServiceDeps {
   callerProfile: (nodeId: string) => DelegationProfileV1 | null;
   /** The chat's workspace, checked against the caller's. */
   workspaceOfNode: (nodeId: string) => string | null;
+  activeCallerTurnId: (nodeId: string, turnId?: string) => string | null;
   /**
    * Why a step with a schema cannot run on this role's runtime (no verified
    * structured result, structuredResult.ts structuredRefusal); null when it can.
@@ -162,9 +167,9 @@ export interface ScriptWorkflowServiceDeps {
   /** The runtimes and models ready now (multiModel/readyModels.ts), which the Compare card's picks are checked against; without it they are refused. */
   readyModels?: (ownerUserId: string) => Promise<ReadyModelsDto>;
   /**
-   * The chat's permission setting, which a branch thread of its runs starts
-   * with (readNodePermissionSetting, as executors/threadExecutor.ts seeds
-   * one): the plan and run cards' permission line.
+   * The mode the chat runs under, global setting first
+   * (resolveChatPermissionSetting), which its runs' branch steps ask by
+   * (turnGuard.ts): the plan and run cards' permission line.
    */
   permissionOf?: (callerNodeId: string, ownerUserId: string) => { mode: ChatPermissionMode; approveForMe: boolean };
 }
@@ -191,6 +196,12 @@ const LIMIT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(['tokens', 'wallMin', '
 export type RoleLabels = (runtimeId: string, providerId: string | null, modelId: string | null) => { runtimeLabel: string; modelLabel: string };
 
 const DEFAULT_ROLE = '';
+
+function checkSynthesisAccess(recipe: ScriptRunPlanV3['recipe'] | null, compiled: CompiledScript): void {
+  if (recipe?.source === 'builtin' && recipe.name === 'compare' && compiled.roles[COMPARE_SYNTH]?.access === 'write') {
+    throw new ScriptWorkflowError('invalid', 'The built-in Compare synthesis must be read-only', 400);
+  }
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -268,7 +279,9 @@ function overriddenScript(name: string, script: string, roles: Readonly<Record<s
         if (picked === null) throw bad(`The workflow "${name}" cannot take another model for "${key}" this way: its meta is not one Michi can edit`);
         out = picked;
       }
-      for (const [field, value] of [['access', access], ['context', context]] as const) {
+      // A saved read-only Compare branch keeps its access when a card edit rebuilds the template.
+      const isolation = current.executor === 'thread' && current.access === 'write' && access === 'read-only' ? 'none' : undefined;
+      for (const [field, value] of [['access', access], ['context', context], ['isolation', isolation]] as const) {
         if (value === undefined) continue;
         const set = setWorkflowMetaValue(out, ['agents', key, field], value);
         if (set === null) throw bad(`The workflow "${name}" cannot take another ${field} for "${key}" this way: its meta is not one Michi can edit`);
@@ -393,7 +406,7 @@ export class ScriptWorkflowService {
       const resolved = resolveRole(null, { runtime: own.runtimeId, ...(own.modelId ? { model: own.modelId } : {}), ...(own.providerId ? { provider: own.providerId } : {}) }, 'agent()');
       if (resolved.ok) {
         // A chat whose own runtime cannot run this kind of step has no default role: agent() must name one.
-        const why = this.deps.runtimeCheck(resolved.role.profile.runtimeId, resolved.role.executor);
+        const why = this.deps.runtimeCheck(resolved.role.profile.runtimeId, resolved.role.executor, resolved.role.access);
         if (!why) allRoles[DEFAULT_ROLE] = resolved.role;
         else if (Object.keys(result.script.meta.agents).length === 0 && callsAgent(result.script.body)) {
           const problem = {
@@ -409,12 +422,12 @@ export class ScriptWorkflowService {
   }
 
   /** The chat a proposal's card goes under, and its workspace; an Agent Run or a chat without one is refused. */
-  private proposingChat(caller: ScriptWorkflowCaller): { nodeId: string; workspaceId: string } {
+  private proposingChat(caller: ScriptWorkflowCaller): ScriptProposalCaller {
     if (caller.isAgentRun) throw new ScriptWorkflowError('refused', 'An Agent Run cannot propose a workflow: it has no user to start it', 409);
     if (!caller.nodeId) throw new ScriptWorkflowError('refused', 'Only a chat can propose a workflow', 409);
     const workspaceId = this.deps.workspaceOfNode(caller.nodeId);
     if (!workspaceId || (caller.workspaceId && caller.workspaceId !== workspaceId)) throw new ScriptWorkflowError('refused', 'This chat has no workspace', 409);
-    return { nodeId: caller.nodeId, workspaceId };
+    return { ownerUserId: caller.ownerUserId, nodeId: caller.nodeId, workspaceId, turnId: caller.turnId ?? this.deps.activeCallerTurnId(caller.nodeId) };
   }
 
   /** propose_workflow: a plan card for the script; the caller's proposed run is revised in place. */
@@ -514,7 +527,8 @@ export class ScriptWorkflowService {
     const startedBy: WorkflowStartedByDto = origin.kind === 'user' && origin.typed === recipe.name
       ? { by: 'user', recipe: recipe.name }
       : { by: 'agent', recipe: recipe.name, ...this.callerModel(chat.nodeId) };
-    await this.start(caller.ownerUserId, proposal.runId, { expectedRevision: proposal.planRevision, startedBy });
+    const run = await this.start(caller.ownerUserId, proposal.runId, { expectedRevision: proposal.planRevision, startedBy });
+    if (run.scriptPlan?.startRequested) return proposal;
     return {
       status: 'workflow_started', runId: proposal.runId, revision: proposal.planRevision, name: recipe.name,
       ...(decision.overrides.length > 0 ? { overrides: decision.overrides } : {}),
@@ -534,17 +548,18 @@ export class ScriptWorkflowService {
   }
 
   /** The proposed run of a checked script: a new plan card, or the caller's card revised in place (version + 1). */
-  private proposeCompiled(caller: ScriptWorkflowCaller, chat: { nodeId: string; workspaceId: string }, script: string,
+  private proposeCompiled(caller: ScriptWorkflowCaller, chat: ScriptProposalCaller, script: string,
     compiled: CompiledScript & { allRoles: Record<string, ResolvedRole> }, args: Record<string, unknown>,
     recipe: NonNullable<ScriptRunPlanV3['recipe']> | null,
     card: { proposedScript?: string; needsStart?: string; unavailable?: string[]; overrides?: string[]; nestedPins?: Record<string, string> } = {}): WorkflowScriptProposalV1 {
+    checkSynthesisAccess(recipe, compiled);
     const at = this.now();
     const needsAgents = usesAgentSteps(compiled.body, compiled.roles);
     if (!this.deps.allowsRun({ source: recipe?.source ?? null, usesAgentSteps: needsAgents })) throw DISABLED();
-    const existing = this.store.proposedFor(chat.nodeId);
+    const existing = this.store.proposedFor(chat);
     const overrides = card.overrides?.length ? { overrides: card.overrides } : {};
     let run: ScriptRunRecord;
-    if (existing && existing.ownerUserId === caller.ownerUserId) {
+    if (existing) {
       run = existing;
       // The new script is the plan now: Michi's edits of the old one, and the recipe it came from, go with it.
       const { proposedScript: _edited, recipe: _recipe, needsStart: _why, unavailable: _unavailable, nestedPins: _pins, ...plan } = run.plan;
@@ -556,14 +571,14 @@ export class ScriptWorkflowService {
       };
       const { overrides: _overrides, ...state } = run.state;
       run.state = { ...state, limits: limitsOf(compiled.meta), ...overrides };
-      run.callerTurnId = caller.turnId ?? run.callerTurnId;
+      run.callerTurnId = chat.turnId ?? run.callerTurnId;
       run.callerMessageId = caller.messageId ?? run.callerMessageId;
       this.store.save(run, at);
     } else {
       const nativeId = `wfs_${this.newId()}`;
       const fresh: Omit<ScriptRunRecord, 'revision' | 'updatedAt'> = {
         id: workflowRunId(caller.ownerUserId, 'michi', nativeId), nativeId, ownerUserId: caller.ownerUserId, workspaceId: chat.workspaceId,
-        callerNodeId: chat.nodeId, callerTurnId: caller.turnId ?? null, callerMessageId: caller.messageId ?? null, status: 'proposed',
+        callerNodeId: chat.nodeId, callerTurnId: chat.turnId, callerMessageId: caller.messageId ?? null, status: 'proposed',
         plan: {
           version: 3, kind: 'script', script, body: compiled.body, meta: compiled.meta, args, planRevision: 1, scriptRevision: 0, roles: compiled.allRoles, usesAgentSteps: needsAgents,
           ...(recipe ? { recipe } : {}), ...card.proposedScript !== undefined ? { proposedScript: card.proposedScript } : {},
@@ -577,6 +592,9 @@ export class ScriptWorkflowService {
       run = { ...fresh, revision: 0, updatedAt: at };
     }
     this.commitStored(run);
+    const startHint = run.state.startRequest
+      ? 'The user pressed Start. Your final revision runs when you finish your turn.'
+      : 'The user can press Start now. If they do, the latest plan runs when you finish your turn.';
     return {
       status: 'proposed', shape: 'script', runId: run.id, planRevision: run.plan.planRevision,
       name: compiled.meta.name, description: compiled.meta.description, phases: compiled.meta.phases,
@@ -584,11 +602,11 @@ export class ScriptWorkflowService {
         runtime: role.profile.runtimeId, ...(role.profile.modelId ? { model: role.profile.modelId } : {}), access: role.access, executor: role.executor,
       }])),
       next: recipe
-        ? `The plan card shows /${recipe.name}; it runs when the user presses Start there.${card.needsStart ? ` ${card.needsStart}` : ''}`
+        ? `The plan card shows /${recipe.name}. ${startHint}${card.needsStart && !run.state.startRequest ? ` ${card.needsStart}` : ''}`
           + `${card.unavailable?.length ? ` ${card.unavailable.join(', ')} cannot run now: the user picks another model on the card.` : ''}`
           + ' End your turn now. To change its arguments, models or limits, call run_workflow again; '
           + 'to change its steps, call propose_workflow with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.'
-        : 'The plan card shows this workflow; it runs when the user presses Start there. End your turn now. To change it, call propose_workflow again with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.',
+        : `The plan card shows this workflow. ${startHint} End your turn now. To change it, call propose_workflow again with the whole script: the same card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress.`,
     };
   }
 
@@ -596,17 +614,50 @@ export class ScriptWorkflowService {
   async start(ownerUserId: string, runId: string, opts: { expectedRevision?: number; startedBy?: WorkflowStartedByDto } = {}): Promise<WorkflowRunDtoV1> {
     const run = this.ownedRun(ownerUserId, runId);
     if (run.status !== 'proposed') throw new ScriptWorkflowError('not_proposed', 'This workflow already started or ended', 409);
+    if (run.state.startRequest) return this.commitStored(run);
     if (opts.expectedRevision !== undefined && opts.expectedRevision !== run.plan.planRevision) {
       throw new ScriptWorkflowError('revision_mismatch', `The plan changed (version ${run.plan.planRevision}); look at it again before Start`, 409);
     }
+    if (!opts.startedBy && run.callerTurnId && this.deps.activeCallerTurnId(run.callerNodeId, run.callerTurnId) === run.callerTurnId) {
+      const at = this.now();
+      run.state.startRequest = { userId: ownerUserId, at };
+      this.store.save(run, at);
+      return this.commitStored(run);
+    }
+    return this.startProposedRun(run, opts.startedBy);
+  }
+
+  private startProposedRun(run: ScriptRunRecord, startedBy?: WorkflowStartedByDto): WorkflowRunDtoV1 {
     const at = this.now();
+    // Chat tools may supply only the turn ID. Persist its reply once so every agent step and retry uses the same anchor.
+    if (run.callerTurnId && !run.callerMessageId) {
+      run.callerMessageId = getSavedTurn(run.callerNodeId, run.callerTurnId, run.ownerUserId)?.message?.id ?? null;
+    }
     run.status = 'running';
     run.startedAt = at;
-    run.state = { ...run.state, phase: 'running', startedBy: opts.startedBy ?? run.state.startedBy ?? { by: 'user', ...(run.plan.recipe ? { recipe: run.plan.recipe.name } : {}) } };
+    run.state = { ...run.state, phase: 'running', startedBy: startedBy ?? run.state.startedBy ?? { by: 'user', ...(run.plan.recipe ? { recipe: run.plan.recipe.name } : {}) } };
     this.store.save(run, at);
     const live = this.attach(run);
     live.begin({ through: 0, lenient: false });
     return live.commitNow();
+  }
+
+  callerTurnFinalized(turn: Pick<TurnFinalizedEvent, 'nodeId' | 'turnId' | 'ownerUserId' | 'workspaceId' | 'outcome'>): void {
+    const run = this.store.proposedFor({ ...turn, ownerUserId: turn.ownerUserId ?? LOCAL_AGENT_OWNER_ID });
+    if (run?.state.startRequest) this.resolveStartRequest(run, turn.outcome);
+  }
+
+  private resolveStartRequest(run: ScriptRunRecord, outcome: TurnFinalizedEvent['outcome'] | null): void {
+    if (outcome === 'completed' && this.allowsRecord(run)) {
+      this.startProposedRun(run);
+      return;
+    }
+    // A stopped or failed turn may have left a draft. Return the decision to the card.
+    if (outcome !== 'active') {
+      delete run.state.startRequest;
+      this.store.save(run, this.now());
+    }
+    this.commitStored(run);
   }
 
   /**
@@ -640,6 +691,7 @@ export class ScriptWorkflowService {
 
   /** The run's plan with this script in place of its own. */
   private editedPlan(current: ScriptRunRecord, script: string, compiled: CompiledRun): ScriptRunPlanV3 {
+    checkSynthesisAccess(current.plan.recipe, compiled);
     // The user's edit stands for the Start a card would have had: workflow() no longer holds to the versions of a start without one.
     const { nestedPins: _pins, ...kept } = current.plan;
     const needsAgents = usesAgentSteps(compiled.body, compiled.roles);
@@ -721,11 +773,11 @@ export class ScriptWorkflowService {
       const step = this.replaceableStep(run, input.key, label);
       const ready = await this.readyFor(ownerUserId);
       const picked = compareRefusal(() => {
-        const resolved = resolveComparePick(ready, input.pick);
+        const resolved = resolveComparePick(ready, input.pick, plan.roles[input.key].access);
         checkDistinct(plan, ready, input.key, resolved);
         return resolved;
       });
-      const agents = { [input.key]: compareRoleOverride({ ...picked.role, access: plan.roles[input.key].access }) };
+      const agents = { [input.key]: compareRoleOverride(picked.role) };
       const script = overriddenScript('compare', run.plan.script, run.plan.roles, agents, undefined);
       const compiled = await this.compile(ownerUserId, run.callerNodeId, script);
       // The run may have been edited, or the branch asked again, while the script compiled.
@@ -823,6 +875,7 @@ export class ScriptWorkflowService {
       const at = this.now();
       run.status = 'cancelled';
       run.endedAt = at;
+      delete run.state.startRequest;
       run.state = { ...run.state, phase: 'cancelled' };
       this.store.save(run, at);
       return this.commitStored(run);
@@ -983,7 +1036,12 @@ export class ScriptWorkflowService {
     for (const run of this.store.listOpen()) {
       try {
         if (run.status === 'proposed') {
-          this.commitStored(run);
+          if (run.state.startRequest) {
+            const turn = run.callerTurnId ? threadTurnReceipt(run.callerTurnId) : null;
+            this.resolveStartRequest(run, turn?.nodeId === run.callerNodeId ? turn.status : null);
+          } else {
+            this.commitStored(run);
+          }
           continue;
         }
         const live = this.attach(run);
@@ -1049,7 +1107,7 @@ function planRoleViews(run: ScriptRunRecord, labels: RoleLabels | undefined): Wo
   });
 }
 
-/** What a branch thread of the run starts with: the caller chat's permission setting; null for a run with no thread role, or one that ended. */
+/** The mode the run's branch threads ask by: the caller chat's, global setting first; null for a run with no thread role, or one that ended. */
 function planPermission(deps: Pick<ScriptWorkflowServiceDeps, 'permissionOf'>, run: ScriptRunRecord, ended: boolean): WorkflowScriptPermissionV1 | null {
   if (ended || !deps.permissionOf || !Object.values(run.plan.roles).some((role) => role.executor === 'thread')) return null;
   try {
@@ -1129,6 +1187,7 @@ function commitRun(deps: Pick<ScriptWorkflowServiceDeps, 'hub' | 'roleLabels' | 
     result: state.result, error: state.error, startedAt: run.startedAt ?? run.createdAt, ...(run.endedAt !== null ? { endedAt: run.endedAt } : {}),
     scriptPlan: scriptPlanView({
       phase: state.phase, started: run.startedAt !== null, planRevision: plan.planRevision, meta: plan.meta, script: plan.script,
+      startRequested: !!state.startRequest,
       ...(plan.proposedScript !== undefined ? { proposedScript: plan.proposedScript } : {}),
       ...(plan.recipe ? { template: { name: plan.recipe.name, source: plan.recipe.source, trusted: plan.recipe.trusted === true } } : {}),
       ...(plan.needsStart ? { needsStart: plan.needsStart } : {}),
@@ -1686,13 +1745,23 @@ class LiveRun {
       this.held.push(row);
       return;
     }
-    const stop = this.budget.stop(this.service.now());
+    const stop = this.finishesPastBudget(row) ? null : this.budget.stop(this.service.now());
     if (stop) {
       this.held.push(row);
       this.raiseBudget(stop);
       return;
     }
     this.run(row, null);
+  }
+
+  /**
+   * The built-in Compare's synthesis starts past the run's token or time limit: the answers it
+   * reads are already paid for, and holding it would hide them behind a pause (owner 2026-12-10).
+   * The limit still holds every branch and retry before it.
+   */
+  private finishesPastBudget(row: EffectRow): boolean {
+    const recipe = this.record.plan.recipe;
+    return recipe?.source === 'builtin' && recipe.name === 'compare' && row.kind === 'say' && row.role === COMPARE_SYNTH;
   }
 
   private startHeld(): void {

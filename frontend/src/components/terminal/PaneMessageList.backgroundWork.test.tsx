@@ -103,7 +103,6 @@ function renderList(initial: ChatNodeState = node) {
         contentStyle={{}}
         streaming={current.status === 'streaming'}
         onRetryTurn={noop}
-        onEditUserMessage={noop}
         onContinueFollowUp={noop}
         onBranchFollowUp={noop}
       />
@@ -157,7 +156,7 @@ describe('PaneMessageList background work links', () => {
     const block = document.querySelector('[data-msg-id="answer"]')!.firstElementChild as HTMLElement;
     const card = within(block).getByTestId('workflow-run-card');
     expect(card.closest('[data-tap-target]')).not.toBeNull();
-    fireEvent.click(within(block).getByText('read-probe'));
+    fireEvent.click(within(block).getByText('Read probe'));
     expect(requests).toHaveLength(1);
   });
 

@@ -39,6 +39,15 @@ export interface EnsureDurableGraphNodeInput {
   ownerUserId?: string | null;
 }
 
+/**
+ * Who started a root conversation when the person did not (nodes.origin,
+ * migration 0131): a scheduled job's run, or Michi on its own (a Today item's
+ * prework). Server-owned; a conversation without one is the person's.
+ */
+export type ConversationOrigin =
+  | { kind: 'scheduled'; jobId: string }
+  | { kind: 'michi' };
+
 /** What a tree upsert hands recordTreeRowChange: the stored row (null: none) and the row written. */
 export interface TreeRowChange {
   before: { workspace_id: string; name: string | null; archived_at: number | null } | null;

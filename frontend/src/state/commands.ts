@@ -1,6 +1,6 @@
 import { PROFILE_PAGE_ENABLED } from './featureFlags';
 import { kbd } from '../lib/platform';
-import { AssistantApiError, MICHI_ASSISTANT_RESET_EVENT, resetAssistant, type AssistantInfo } from '../services/api/assistant';
+import { AssistantApiError, resetAssistant } from '../services/api/assistant';
 import { adoptCompanionAssistant, scheduleCompanionRefresh } from './companion/companionStore';
 import { openCompanionPanel, setCompanionTarget } from './companion/companionPanel';
 import type { ChatNodeState, Project } from './chatTypes';
@@ -20,7 +20,6 @@ export async function startNewCompanionConversation(nodeId: string | undefined):
     const next = await resetAssistant(nodeId);
     adoptCompanionAssistant(next);
     setCompanionTarget(null);
-    window.dispatchEvent(new CustomEvent<AssistantInfo>(MICHI_ASSISTANT_RESET_EVENT, { detail: next }));
     scheduleCompanionRefresh();
   } catch (cause) {
     if (!(cause instanceof AssistantApiError && cause.current)) throw cause;
@@ -31,7 +30,7 @@ export async function startNewCompanionConversation(nodeId: string | undefined):
 }
 
 /** 'fallback': what the palette offers to do with words that matched nothing. */
-export type CommandGroup = 'recent' | 'nav' | 'action' | 'workspace' | 'chat' | 'search-result' | 'fallback';
+export type CommandGroup = 'this-chat' | 'recent' | 'nav' | 'action' | 'workspace' | 'chat' | 'search-result' | 'fallback';
 
 /** Leading icon for a palette row. Names map to the SVG set in
  *  components/terminal/icons.tsx (see commandIcons.tsx); this module stays
@@ -39,7 +38,7 @@ export type CommandGroup = 'recent' | 'nav' | 'action' | 'workspace' | 'chat' | 
 export type CommandIcon =
   | 'agent' | 'home' | 'branches' | 'map' | 'digest' | 'pages' | 'workspace' | 'folder' | 'trash'
   | 'archive' | 'settings' | 'profile' | 'plus' | 'shield' | 'shield-off'
-  | 'thread' | 'weave' | 'export' | 'close' | 'pause' | 'play' | 'chat' | 'threads' | 'clock' | 'skill' | 'ghost';
+  | 'thread' | 'weave' | 'export' | 'close' | 'stop' | 'pause' | 'play' | 'chat' | 'threads' | 'clock' | 'skill' | 'ghost' | 'terminal';
 
 export interface Command {
   id: string;
@@ -119,6 +118,9 @@ export type PageId =
 
 export interface CommandContext {
   activePage: PageId;
+  /** The pane on screen that has keyboard focus, if it is a chat. */
+  focusedChat?: Pick<ChatNodeState, 'nodeId' | 'title' | 'status'>;
+  cancelStream?: (nodeId: string) => void;
   selection: ReadonlySet<string>;
   /** Cross-project chat enumeration. Sourced from `selectAllChats` in chatStore. */
   allChats: Array<{ id: string; title: string; projectId: string; projectName: string }>;
@@ -146,6 +148,8 @@ export interface CommandContext {
   createThread: () => void;
   /** Home with its temporary-chat switch on; absent where nothing answers it. */
   createTemporaryChat?: () => void;
+  /** ⌃`: the active workspace's Terminal; absent where there is no user workspace to open it in. */
+  openTerminal?: () => void;
   /** The latest threads across workspaces, newest first (selectRecentThreads). */
   recentThreads?: readonly RecentThread[];
   /** Open a thread in its workspace, switching workspace when needed. */
@@ -199,6 +203,14 @@ function companionCommands(companion: CompanionCommands): Command[] {
 
 export function buildCommands(ctx: CommandContext): Command[] {
   const out: Command[] = [];
+  const { focusedChat, cancelStream } = ctx;
+  if (focusedChat?.status === 'streaming' && cancelStream) {
+    out.push({
+      id: 'chat.stop', group: 'this-chat', icon: 'stop', label: 'Stop reply',
+      meta: focusedChat.title,
+      run: () => cancelStream(focusedChat.nodeId),
+    });
+  }
   const openThread = ctx.openThread;
   if (openThread) {
     for (const t of ctx.recentThreads ?? []) {
@@ -216,28 +228,31 @@ export function buildCommands(ctx: CommandContext): Command[] {
   }
   if (ctx.companion) out.push(...companionCommands(ctx.companion));
   if (ctx.hasActiveProject) {
-    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Go to home', keys: kbd('shift', 'mod', 'H'), run: () => ctx.setPage('home') });
+    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Home', keys: kbd('shift', 'mod', 'H'), run: () => ctx.setPage('home') });
     out.push(
       // 'branches' is the retired Overview page; the shell opens Map › Doc for it.
-      { id: 'nav.branches',   group: 'nav', icon: 'branches', label: 'Open branch overview (Map › Doc)',  run: () => ctx.setPage('branches') },
-      { id: 'nav.map',        group: 'nav', icon: 'map', label: 'Open map',              keys: kbd('mod', 'M'), run: () => ctx.setPage('map') },
-      ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', icon: 'digest', label: 'Open thread digest', keys: kbd('mod', 'D'), run: () => ctx.setPage('digest') } satisfies Command] : []),
-      { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Switch workspace…',     keys: kbd('mod', 'O'), run: () => ctx.setPage('workspaces') },
-      { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Open Pages', run: () => ctx.setPage('spaces') },
-      ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'threads', label: 'Go to all tasks', run: ctx.openAllTasks } satisfies Command] : []),
-      { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Open scheduled jobs',   run: () => ctx.setPage('scheduled') },
-      { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Open Trash',            run: () => ctx.setPage('trash') },
-      { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Open archived',          run: () => ctx.setPage('archived') },
-      { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Open settings',         keys: kbd('mod', ','), run: () => ctx.setPage('settings') },
+      { id: 'nav.branches',   group: 'nav', icon: 'branches', label: 'Map as doc',  run: () => ctx.setPage('branches') },
+      { id: 'nav.map',        group: 'nav', icon: 'map', label: 'Map',              keys: kbd('mod', 'M'), run: () => ctx.setPage('map') },
+      ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', icon: 'digest', label: 'Thread digest', keys: kbd('mod', 'D'), run: () => ctx.setPage('digest') } satisfies Command] : []),
+      { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Workspaces',     keys: kbd('mod', 'O'), run: () => ctx.setPage('workspaces') },
+      { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Pages', run: () => ctx.setPage('spaces') },
+      ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'threads', label: 'All tasks', run: ctx.openAllTasks } satisfies Command] : []),
+      { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Scheduled jobs',   run: () => ctx.setPage('scheduled') },
+      { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Trash',            run: () => ctx.setPage('trash') },
+      { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Archived',          run: () => ctx.setPage('archived') },
+      { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Settings',         keys: kbd('mod', ','), run: () => ctx.setPage('settings') },
     );
     if (PROFILE_PAGE_ENABLED) {
       out.push(
-        { id: 'nav.profile', group: 'nav', icon: 'profile', label: 'Open profile', keys: kbd('mod', 'P'), run: () => ctx.setPage('profile') },
+        { id: 'nav.profile', group: 'nav', icon: 'profile', label: 'Profile', keys: kbd('mod', 'P'), run: () => ctx.setPage('profile') },
       );
     }
     out.push({ id: 'thread.new', group: 'action', icon: 'plus', label: 'New thread', keys: kbd('mod', 'T'), run: ctx.createThread });
     if (ctx.createTemporaryChat) {
       out.push({ id: 'thread.new-temporary', group: 'action', icon: 'ghost', label: 'New temporary chat', run: ctx.createTemporaryChat });
+    }
+    if (ctx.openTerminal) {
+      out.push({ id: 'action.terminal', group: 'action', icon: 'terminal', label: 'Open terminal', keys: kbd('ctrl', '`'), run: ctx.openTerminal });
     }
     out.push({
       id: 'action.permissions',
@@ -247,10 +262,10 @@ export function buildCommands(ctx: CommandContext): Command[] {
       run: () => ctx.setPage('settings'),
     });
     for (const t of ctx.liveTrees) {
-      out.push({ id: `thread.switch.${t.id}`, group: 'nav', icon: 'thread', label: `Switch to thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
+      out.push({ id: `thread.switch.${t.id}`, group: 'nav', icon: 'thread', label: `Thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
     }
     for (const t of ctx.archivedTrees) {
-      out.push({ id: `thread.switch.archived.${t.id}`, group: 'nav', icon: 'archive', label: `Switch to archived thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
+      out.push({ id: `thread.switch.archived.${t.id}`, group: 'nav', icon: 'archive', label: `Archived thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
     }
     if (ctx.activeTreeId) {
       out.push({ id: 'thread.archive', group: 'action', icon: 'archive', label: 'Archive current thread', run: () => ctx.archiveTree(ctx.activeTreeId!) });

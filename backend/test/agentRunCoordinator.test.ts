@@ -8,6 +8,7 @@ import path from 'node:path';
 import { AgentPolicyCategory, AgentPolicyDecision, AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1, type AgentRunEventV1, type AgentRunInteractionDtoV1, type EffectiveAgentDefinitionV1, type ResultBundleV1 } from 'michi-shared';
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
+import type { AgentRunExecutor } from '../src/agents/runs/ports';
 import { DefaultExecutionEnvironmentProvider } from '../src/agents/runs/executionEnvironment';
 import { GitWorktreeEnvironment } from '../src/agents/runs/gitWorktreeEnvironment';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
@@ -219,6 +220,19 @@ function spawnInput() {
 }
 
 describe('AgentRunCoordinator', () => {
+  test('a workflow step passes its caller’s permission snapshot to the executor', async (t) => {
+    const fixture = setup();
+    fixture.ports.repository.getInheritedPermissions = () => ({ mode: 'trust', guard: 'none', grants: [] });
+    const start = t.mock.method(fixture.ports.executor as AgentRunExecutor, 'start');
+    const coordinator = new AgentRunCoordinator(fixture.ports);
+    const run = await coordinator.spawn({ ...spawnInput(), invocationMode: 'delegated',
+      parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply', workflow: { runId: 'workflow', effectKey: 'step' } });
+    await coordinator.start('owner', run.id);
+    const [spec] = start.mock.calls[0].arguments;
+    assert.equal(spec.inheritedPermissions?.mode, 'trust');
+    assert.equal(spec.inheritedPermissions?.guarded, false);
+  });
+
   for (const scenario of ['submitted', 'inferred after restart', 'change set error'] as const) {
     test(`a finished worktree Run records its result (${scenario})`, async (t) => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'michi-run-result-'));
@@ -538,12 +552,23 @@ describe('AgentRunCoordinator', () => {
     assert.equal(fixture.starts, 0);
   });
 
+  test('input reports the missing Run and a recovery action', async () => {
+    const coordinator = new AgentRunCoordinator(setup('deferred').ports);
+    assert.deepEqual(await coordinator.inputResult('owner', 'missing-run', {
+      version: 1, text: 'continue', mode: 'queued', expectedAttemptId: null,
+    }, 'steer'), { accepted: false, reason: 'NOT_FOUND', message: 'Run missing-run was not found. Fix: use a Run ID returned by spawn_agent.' });
+  });
+
   test('steering and cancellation are scoped to the active Attempt', async () => {
     const fixture = setup('deferred'); const coordinator = new AgentRunCoordinator(fixture.ports);
     const queued = await coordinator.spawn(spawnInput()); const pending = coordinator.start('owner', queued.id);
     await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     const active = coordinator.check('owner', queued.id)?.activeAttemptId;
     assert.ok(active);
+    assert.deepEqual(await coordinator.inputResult('owner', queued.id, { version: 1, text: 'stale', mode: 'queued', expectedAttemptId: 'old-attempt' }, 'tool-stale'), {
+      accepted: false, reason: 'CONFLICT', activeAttemptId: 'attempt-1',
+      message: 'Run run-1 expected attempt old-attempt, active attempt attempt-1. Fix: check_agent and send input to the current attempt.',
+    });
     await assert.rejects(coordinator.input('owner', queued.id, { version: 1, text: 'stale', mode: 'queued', expectedAttemptId: 'old-attempt' }, 'input-stale'), /expected Attempt/);
     assert.equal(await coordinator.input('owner', queued.id, { version: 1, text: 'continue', mode: 'immediate', expectedAttemptId: active }, 'input-1'), true);
     assert.deepEqual(fixture.inputs, [{ text: 'continue', mode: 'immediate' }]);

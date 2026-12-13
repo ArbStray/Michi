@@ -1,10 +1,10 @@
+import { ChoiceRows, SettingsNote, SettingsEditor, SettingsStatusLabel, useChoiceEntrance } from './SettingsMotion';
 import { API_BASE_URL } from '../../../../config/env';
 import { CrewMemorySettings } from '../../CrewMemoryControl';
 import { useCrewIntegration } from '../../CrewIntegrationStatus';
 import { usePermissionPreferences } from '../../../../hooks/usePermissionPreferences';
 import { workspaceBackendApiBase } from '../../../../config/backendConnections';
 import { toast } from 'sonner';
-import { APPROVE_FOR_ME_CHOICE, PERMISSION_CHOICES } from '../../ComposerPermissionControl';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useChatStore } from '../../../../state/chatStore';
 import { usePrefs } from '../../../../state/prefs';
@@ -16,38 +16,37 @@ import {
   clearWebSearchKey,
   verifyProviderKey,
   type AgentProviderInfo,
-  type AgentReasoning,
   type AgentStatus,
   type WebSearchProviderInfo,
 } from '../../../../services/api';
 import { Button, Switch } from '../../../ui/controls';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import {
-  providerModelLocked,
-  providerOptionSuffix,
   providerRequiresUserKey,
-  shouldPromptForProviderKey,
   verifyModelFor,
 } from '../../../../lib/providerCapabilities';
-import { useAgentModelCatalog } from '../../../../hooks/useAgentModelCatalog';
-import { useWarmRuntimeCatalogs } from '../../../../hooks/useRuntimeCatalog';
+import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
+import { useDefaultBindingPicker } from '../../../../hooks/useDefaultBindingPicker';
+import { AnimatePresence } from 'motion/react';
+import { ComposerModelPicker } from '../../ComposerModelPicker';
+import { effortFraction, resolveComposerReasoning } from '../../composerReasoning';
+import { modelDisplayLabel } from '../../../../lib/modelLabel';
+import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
+import { RuntimeTargetButton, type RuntimeTarget } from './RuntimeTarget';
 import { useKeyEditor } from '../../../../hooks/useKeyEditor';
 import { filterVisibleRuntimes } from '../../../../lib/runtimeVisibility';
 import { CustomEndpointRows } from './CustomEndpointRows';
 import { BedrockConfigPanel } from './BedrockConfigPanel';
-import { approveForMeRuntimeIds, supportsChatYolo } from '../../../../lib/chatPermissionModes';
-import { resolveReasoningOptions, chatPermissionChoiceParts, type ChatPermissionChoice } from 'michi-shared';
+import { approveForMeRuntimeIds, displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo } from '../../../../lib/chatPermissionModes';
+import { chatPermissionChoiceParts, type ChatPermissionChoice, DICTATION_AUTO_LANGUAGES, DICTATION_LANGUAGES, isDictationLanguage } from 'michi-shared';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { UserInstructionsRow } from './UserInstructionsSection';
 import { ClaudeSubagentSection } from './ClaudeSubagentSection';
-import { ModelCombobox } from './ModelCombobox';
 import { useFocusAfterChange } from './useFocusAfterChange';
 import { isImeComposing } from '../../../../lib/ime';
 import { SettingsErrorRow, SettingsSkeleton } from './SettingsStatus';
-import { SEGMENTED_MAX, Segmented } from '../../../ui/Segmented';
+import { Segmented } from '../../../ui/Segmented';
 import type { RadioOption } from './controls';
-import { useSettingsLayout } from './settingsPhone';
-import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
 
 export function ModelPane({
   activeProjectId,
@@ -55,6 +54,9 @@ export function ModelPane({
   activeProjectId: string | null;
 }) {
   const { agentStatus, refreshAgentStatus } = useChatStore();
+  // The same provider id can now have a different private catalog, including
+  // after replacing only its key. Drop the row's previous catalog on save.
+  const [endpointRevision, setEndpointRevision] = useState(0);
 
   // Refetch agent status when this pane opens — `agentStatus` is fetched once
   // at chatStore mount, so without this the picker would show stale capabilities
@@ -63,6 +65,7 @@ export function ModelPane({
     refreshAgentStatus();
   }, [refreshAgentStatus]);
 
+  const choice = useChoiceEntrance();
   const caps = agentStatus?.capabilities;
   const visibleRuntimes = useMemo(
     () => filterVisibleRuntimes(agentStatus?.availableRuntimes ?? []),
@@ -80,16 +83,6 @@ export function ModelPane({
     || !!agentStatus?.availableRuntimes.some((runtime) => runtime.id === 'claude' && runtime.available);
 
   const provider = agentStatus?.providers?.find((item) => item.id === agentStatus.provider);
-  const catalog = useAgentModelCatalog({ enabled: showProviderModels, runtime: agentStatus?.runtime, provider: agentStatus?.provider });
-  // The other runtimes' catalogs, under the provider status will name once
-  // one is picked, so a switch shows its models and effort without loading.
-  useWarmRuntimeCatalogs({
-    enabled: showRuntimePicker,
-    targets: visibleRuntimes.filter(({ id, available }) => available && id !== agentStatus?.runtime).map(({ id, defaultProvider }) => ({
-      runtime: id, provider: defaultProvider ?? agentStatus?.providerByRuntime?.[id] ?? agentStatus?.provider,
-    })),
-  });
-  const reasoning = resolveReasoningOptions(caps, catalog.models.find((model) => model.id === agentStatus?.model), provider, agentStatus?.reasoning);
   const crew = agentStatus?.runtime === 'crew';
   const apiBase = activeProjectId ? workspaceBackendApiBase(activeProjectId) : API_BASE_URL;
   const crewStatus = useCrewIntegration(apiBase, crew);
@@ -106,69 +99,47 @@ export function ModelPane({
     <div className="model-pane">
       {!agentStatus && <SettingsSkeleton rows={1} />}
       {hasModelRows && <SettingsSection title="Model">
-        {showRuntimePicker && agentStatus && (
-          <RuntimePicker
-            status={agentStatus}
-            runtimes={visibleRuntimes}
-            onChanged={refreshAgentStatus}
-          />
+        {(showRuntimePicker || showProviderPicker || showProviderModels || showReasoning) && agentStatus && (
+          <NewChatsRow key={JSON.stringify([provider?.customEndpoint?.baseUrl, endpointRevision])}
+            onChoice={choice.mark} status={agentStatus} onChanged={refreshAgentStatus} />
         )}
 
         {crew && !showRuntimePicker && <SettingsRow label="Runtime" status={agentStatus.label} />}
-        {showProviderPicker && agentStatus && (
-          <ProviderPicker
-            status={agentStatus}
-            onChanged={refreshAgentStatus}
-          />
-        )}
 
-        {showProviderModels && agentStatus && (
-          <ProviderModelPicker catalog={catalog}
-            status={agentStatus}
-            onChanged={refreshAgentStatus}
-          />
-        )}
-
-        {showReasoning && agentStatus && (
-          <ReasoningPicker levels={reasoning.levels} value={reasoning.value}
-            status={agentStatus}
-            onChanged={refreshAgentStatus}
-          />
-        )}
-
-        {agentStatus?.capabilities.nativeResume && agentStatus.nativeResumeByRuntime && (
+        <ChoiceRows pointer={choice.pointer}>{agentStatus?.capabilities.nativeResume && agentStatus.nativeResumeByRuntime && (
           <NativeSessionToggle key={`${agentStatus.runtime}-resume`} status={agentStatus} preference="nativeResumeByRuntime" label="Native Resume" onChanged={refreshAgentStatus} />
-        )}
+        )}</ChoiceRows>
 
-        {agentStatus?.capabilityDescriptor?.sessionFork.availability === 'native' && agentStatus.nativeForkByRuntime && (
+        <ChoiceRows pointer={choice.pointer}>{agentStatus?.capabilityDescriptor?.sessionFork.availability === 'native' && agentStatus.nativeForkByRuntime && (
           <NativeSessionToggle key={`${agentStatus.runtime}-fork`} status={agentStatus} preference="nativeForkByRuntime" label="Native Fork" onChanged={refreshAgentStatus} />
-        )}
+        )}</ChoiceRows>
 
         {agentStatus && (agentStatus.workflowRuntimes ?? []).filter((runtimeId) => runtimeId === agentStatus.runtime).map((runtimeId) => (
           <WorkflowsToggle key={`${runtimeId}-workflows`} status={agentStatus} runtimeId={runtimeId} onChanged={refreshAgentStatus} />
         ))}
 
-        {showApiKeys && agentStatus && provider && providerRequiresUserKey(provider) && (
+        <ChoiceRows pointer={choice.pointer}>{showApiKeys && agentStatus && provider && providerRequiresUserKey(provider) && (
           provider.customEndpoint
             ? <CustomEndpointRows key={JSON.stringify([apiBase, provider.customEndpoint, agentStatus.model])}
               provider={provider} model={agentStatus.model} onChanged={() => {
-                catalog.retry();
+                setEndpointRevision(revision => revision + 1);
                 refreshAgentStatus();
               }} />
             : <ProviderKeyControls key={provider.id} provider={provider} status={agentStatus} onChanged={refreshAgentStatus} />
-        )}
+        )}</ChoiceRows>
 
-        {agentStatus?.runtime === 'claude' && <ClaudePromptCacheRow />}
-        {showKiroSidecarTitles && <KiroSidecarTitleToggle />}
+        <ChoiceRows pointer={choice.pointer}>{agentStatus?.runtime === 'claude' && <ClaudePromptCacheRow />}</ChoiceRows>
+        <ChoiceRows pointer={choice.pointer}>{showKiroSidecarTitles && <KiroSidecarTitleToggle />}</ChoiceRows>
       </SettingsSection>}
-      {showApiKeys && provider?.id === 'amazon-bedrock' && <BedrockConfigPanel provider={provider} onChanged={refreshAgentStatus} />}
-      {crew && <SettingsSection title="Crew">{crewApp}<CrewMemorySettings apiBase={apiBase} /></SettingsSection>}
+      <ChoiceRows pointer={choice.pointer}>{showApiKeys && provider?.id === 'amazon-bedrock' && <BedrockConfigPanel provider={provider} onChanged={refreshAgentStatus} />}</ChoiceRows>
+      <ChoiceRows pointer={choice.pointer}>{crew && <SettingsSection title="Crew">{crewApp}<CrewMemorySettings apiBase={apiBase} /></SettingsSection>}</ChoiceRows>
       {agentStatus && <WebSearchControls status={agentStatus} onChanged={refreshAgentStatus} />}
 
       {/* What every chat does: your instructions, follow-ups and its permissions. */}
       <SettingsSection title="Chats">
         <UserInstructionsRow />
         <FollowUpsRow />
+        <DictationLanguageRow />
         <PermissionRows apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : undefined}
           runtimeIds={[...(agentStatus ? [agentStatus.runtime] : []), ...visibleRuntimes.map((runtime) => runtime.id)]}
           approveRuntimeIds={approveForMeRuntimeIds(agentStatus)} />
@@ -177,6 +148,56 @@ export function ModelPane({
       {showClaudeSubagentSettings && <ClaudeSubagentSection />}
 
     </div>
+  );
+}
+
+/**
+ * What new chats start on: the runtime, provider, model and effort, in the
+ * chip Delegation's routes use, which opens the composer's model picker over
+ * the same defaults Home's composer saves (useDefaultBindingPicker).
+ */
+function NewChatsRow({ status, onChoice, onChanged }: {
+  status: AgentStatus;
+  onChoice: () => void;
+  onChanged: () => void;
+}) {
+  const labelId = useId();
+  const [menu, setMenu] = useState<PaneMenuAnchor | null>(null);
+  const caps = status.capabilities;
+  const catalog = useRuntimeCatalog({
+    enabled: !!(caps.models || caps.providerModels || caps.reasoning),
+    pickerOpen: !!menu,
+    runtime: status.runtime,
+    provider: status.provider,
+    revalidateKey: !!menu,
+  });
+  const { picker, switchRuntime, saveDefault } = useDefaultBindingPicker({
+    agentStatus: status, refreshAgentStatus: onChanged, connectionId: undefined, menuOpen: !!menu,
+    catalog: { models: catalog.models, loading: catalog.loading, error: catalog.error, retry: catalog.retry },
+  });
+  const { binding } = picker;
+  const shownCaps = picker.capabilities ?? (binding.runtime === status.runtime ? caps : null);
+  const hasModel = !!(shownCaps?.models || shownCaps?.providerModels || binding.model);
+  const effort = resolveComposerReasoning(binding, status, picker.capabilities, picker.models, picker.providers);
+  const target = {
+    runtimeId: binding.runtime, providerId: binding.provider, modelId: binding.model,
+    ...(effort.adjustable && effort.value && { reasoning: effort.value as RuntimeTarget['reasoning'] }),
+  };
+  return (
+    <SettingsRow label="New chats" labelId={labelId}
+      control={<RuntimeTargetButton target={target} model={hasModel ? modelDisplayLabel(binding.runtime, binding.model, picker.models) : ''}
+        effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
+        emptyLabel="Pick a runtime" align="end" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />}>
+      <AnimatePresence>{menu && (
+        <ComposerModelPicker anchor={menu} agentStatus={status} resolvedBinding={binding} catalogCapabilities={picker.capabilities}
+          providerModels={picker.models} providers={picker.providers} modelsLoading={picker.loading} modelsError={picker.error}
+          onRetryModels={picker.retry} onClose={() => setMenu(null)}
+          onSwitchRuntime={(runtime) => { onChoice(); switchRuntime(runtime); }}
+          onSaveProvider={(provider) => { onChoice(); return saveDefault({ provider }); }}
+          onSaveModel={(model) => saveDefault({ model })}
+          onSaveReasoning={(reasoning) => saveDefault({ reasoning })} />
+      )}</AnimatePresence>
+    </SettingsRow>
   );
 }
 
@@ -210,7 +231,7 @@ function NativeSessionToggle({ status, preference, label, onChanged }: {
   return (
     <SettingsRow label={`${label} (${status.label})`}
       control={<Switch on={enabled} busy={saving} onChange={(value) => void save(value)} aria-label={`${label} for ${status.label}`} />}>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
+      <SettingsNote failed>{error && <p role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
     </SettingsRow>
   );
 }
@@ -244,230 +265,7 @@ function WorkflowsToggle({ status, runtimeId, onChanged }: { status: AgentStatus
     <SettingsRow label={`Workflows (${label})`}
       description="Applies to new chats." tip="Progress appears under the message that launched the workflow."
       control={<Switch on={enabled} busy={saving} onChange={(value) => void save(value)} aria-label={`Workflows for ${label}`} />}>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
-    </SettingsRow>
-  );
-}
-
-function RuntimePicker({
-  status,
-  runtimes,
-  onChanged,
-}: {
-  status: AgentStatus;
-  runtimes: AgentStatus['availableRuntimes'];
-  onChanged: () => void;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The pick stays in the select while it saves and status reloads, rather
-  // than the select springing back to the old runtime. The status after the
-  // save is the saved state, whichever runtime it names.
-  const [pick, setPick] = useState<{ runtime: string; savedWith?: AgentStatus }>();
-  const statusRef = useRef(status);
-  statusRef.current = status;
-  const holdsPick = !!pick && (pick.savedWith === undefined || pick.savedWith === status);
-  useEffect(() => {
-    if (pick && !holdsPick) setPick(undefined);
-  }, [pick, holdsPick]);
-  const selectId = useId();
-  const selectedRuntime = runtimes.some((runtime) => runtime.id === status.runtime)
-    ? status.runtime
-    : '';
-  return (
-    <SettingsRow label="Runtime" labelFor={selectId}
-      description="Applies to new chats."
-      control={<select
-        id={selectId}
-        className="ui-select settings-row__select"
-        aria-label="Runtime"
-        value={holdsPick ? pick.runtime : selectedRuntime}
-        disabled={saving}
-        onChange={async (e) => {
-          const next = e.target.value;
-          setPick({ runtime: next });
-          setSaving(true);
-          setError(null);
-          const result = await saveAgentOptions({ runtime: next })
-            .catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : 'Unable to save runtime' }));
-          setSaving(false);
-          if (!result.ok) {
-            setError(result.error);
-            setPick(undefined);
-          } else setPick((current) => current?.runtime === next ? { ...current, savedWith: statusRef.current } : current);
-          onChanged();
-        }}
-      >
-        {selectedRuntime === '' && (
-          <option value="" disabled>Select an available runtime</option>
-        )}
-        {runtimes.map((r) => (
-          <option key={r.id} value={r.id} disabled={!r.available}>
-            {r.label}{!r.available ? ' (unavailable)' : ''}
-          </option>
-        ))}
-      </select>}>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
-    </SettingsRow>
-  );
-}
-
-function ProviderPicker({
-  status,
-  onChanged,
-}: {
-  status: AgentStatus;
-  onChanged: () => void;
-}) {
-  const providers = status.providers ?? [];
-  const provider = providers.find((item) => item.id === status.provider);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const selectId = useId();
-  return (
-    <SettingsRow label="Provider" labelFor={selectId}
-      tip="Switching provider also selects its default model."
-      status={provider && providerOptionSuffix(provider).slice(3)}
-      control={<select
-        id={selectId}
-        className="ui-select settings-row__select"
-        value={status.provider ?? ''}
-        disabled={saving}
-        onChange={async (e) => {
-          const nextId = e.target.value;
-          const provider = providers.find((p) => p.id === nextId);
-          if (!provider || provider.hasChatModels === false) return;
-          setSaving(true);
-          setError(null);
-          // Switching provider also resets the model to that provider's default.
-          const result = await saveAgentOptions({
-            provider: provider.id,
-            ...(provider.defaultModel && { model: provider.defaultModel }),
-            expectedRuntime: status.runtime,
-          });
-          setSaving(false);
-          if (!result.ok) setError(result.error);
-          // Missing-key providers reopen ApiKeyGate so the user gets the
-          // setup window. Providers that already have a key refresh silently
-          // so the modal does not cover Settings for a no-op switch.
-          if (typeof window !== 'undefined' && !shouldPromptForProviderKey(provider)) {
-            window.dispatchEvent(
-              new CustomEvent('michi:reload-agent-status', { detail: { silent: true } }),
-            );
-          } else {
-            onChanged();
-          }
-        }}
-      >
-        {providers.map((p) => (
-          <option key={p.id} value={p.id} disabled={p.hasChatModels === false}>
-            {p.label}{p.hasChatModels === false ? ' (no chat models)' : ''}
-          </option>
-        ))}
-      </select>}>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
-    </SettingsRow>
-  );
-}
-
-function ProviderModelPicker({
-  catalog,
-  status,
-  onChanged,
-}: {
-  catalog: ReturnType<typeof useAgentModelCatalog>;
-  status: AgentStatus;
-  onChanged: () => void;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const labelId = useId();
-  const triggerId = useId();
-  const activeProvider = (status.providers ?? []).find((p) => p.id === status.provider);
-  const locked = activeProvider ? providerModelLocked(activeProvider) : false;
-  const { models, loading, error: loadError, retry } = catalog;
-
-  const save = async (model: string) => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const result = await saveAgentOptions({ model, expectedRuntime: status.runtime });
-      if (!result.ok) setSaveError(result.error);
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'Unable to save model');
-    } finally {
-      setSaving(false);
-    }
-    onChanged();
-  };
-
-  return (
-    <SettingsRow label="Model" labelId={labelId}
-      description={locked ? 'Model is managed by this built-in provider.' : undefined}
-      control={locked ? <span className="settings-row__state">{models.find((model) => model.id === status.model)?.label ?? status.model ?? activeProvider?.defaultModel}</span> : <ModelCombobox
-        // A new catalog closes the list and drops its filter.
-        key={`${status.runtime}:${status.provider ?? ''}`}
-        id={triggerId}
-        labelId={labelId}
-        value={loading || loadError || !models.length ? undefined : status.model}
-        models={models}
-        // Pi lists every model its provider offers, often hundreds.
-        searchable={status.runtime === 'pi' || models.length > 7}
-        disabled={loading || !!loadError || !models.length}
-        busy={saving || (loading && !loadError)}
-        placeholder={loadError ? 'Unavailable' : loading ? 'Loading…' : 'No models available'}
-        onSelect={(model) => void save(model)}
-      />}>
-      {!locked && loadError && <SettingsErrorRow message={loading ? 'Couldn’t load models. Retrying…' : 'Couldn’t load models.'} onRetry={retry} />}
-      {saveError && <p role="alert" className="settings-row__note">{saveError}</p>}
-    </SettingsRow>
-  );
-}
-
-function ReasoningPicker({
-  levels, value,
-  status,
-  onChanged,
-}: {
-  levels: AgentReasoning[];
-  value?: AgentReasoning;
-  status: AgentStatus;
-  onChanged: () => void;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const selectId = useId();
-  const save = async (reasoning: AgentReasoning) => {
-    setSaving(true);
-    setError(null);
-    const result = await saveAgentOptions({ reasoning, expectedRuntime: status.runtime });
-    setSaving(false);
-    if (!result.ok) setError(result.error);
-    onChanged();
-  };
-  const phone = useSettingsLayout() === 'phone';
-  if (!levels.length) return <SettingsRow label="Reasoning effort" status="Set by the model" />;
-  // A few levels read side by side in the window; a phone, or a longer list, uses a select (five
-  // segments do not fit a phone's row).
-  const segmented = !phone && levels.length <= SEGMENTED_MAX;
-  return (
-    <SettingsRow label="Reasoning effort" labelFor={segmented ? undefined : selectId}
-      description="Some providers ignore it."
-      control={segmented
-        ? <Segmented label="Reasoning effort" value={value ?? levels[0]} disabled={saving} onChange={(level) => void save(level)}
-          opts={levels.map((level) => ({ value: level, label: REASONING_LABELS[level] ?? level }))} />
-        : <select
-          id={selectId}
-          className="ui-select settings-row__select"
-          value={value}
-          disabled={saving}
-          onChange={(e) => void save(e.target.value as AgentReasoning)}
-        >
-          {levels.map((level) => (
-            <option key={level} value={level}>{REASONING_LABELS[level] ?? level}</option>
-          ))}
-        </select>}>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
+      <SettingsNote failed>{error && <p role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
     </SettingsRow>
   );
 }
@@ -479,6 +277,7 @@ function WebSearchControls({
   status: AgentStatus;
   onChanged: () => void;
 }) {
+  const choice = useChoiceEntrance();
   const providers = status.webSearchProviders ?? [];
   const [savingProvider, setSavingProvider] = useState(false);
   const [providerError, setProviderError] = useState<string | null>(null);
@@ -492,6 +291,7 @@ function WebSearchControls({
 
   const updateProvider = async (value: string) => {
     if (savingProvider) return;
+    choice.mark();
     setSavingProvider(true);
     setProviderError(null);
     try {
@@ -513,7 +313,7 @@ function WebSearchControls({
           className="ui-select settings-row__select"
           aria-label="Web search provider"
           value={selectedId}
-          disabled={savingProvider}
+          disabled={savingProvider} aria-busy={savingProvider || undefined}
           onChange={(event) => void updateProvider(event.target.value)}
         >
           <option value="">Disabled</option>
@@ -523,9 +323,9 @@ function WebSearchControls({
             </option>
           ))}
         </select>}>
-        {providerError && <p role="alert" className="settings-row__note">{providerError}</p>}
+        <SettingsNote failed>{providerError && <p role="alert" className="settings-row__note">{providerError}</p>}</SettingsNote>
       </SettingsRow>
-      {selected && <WebSearchKeyControls key={selected.id} provider={selected} onChanged={onChanged} />}
+      <ChoiceRows pointer={choice.pointer} identity={selectedId}>{selected && <WebSearchKeyControls key={selected.id} provider={selected} onChanged={onChanged} />}</ChoiceRows>
     </SettingsSection>
   );
 }
@@ -561,20 +361,20 @@ function WebSearchKeyControls({
     <SettingsRow label={`${provider.label} API key`} description={provider.description}
       tip="Searches run from the backend using this key."
       control={<>
-        <span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
+        <SettingsStatusLabel kind={hasKey ? 'saved' : 'required'}><span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
           <span className="settings-key-status__dot" aria-hidden="true" />{hasKey ? 'Key saved' : 'Key required'}
-        </span>
+        </span></SettingsStatusLabel>
         {hasKey && !replacing && <><Button onClick={() => setReplacing(true)}>Replace…</Button>
           <Button variant="ghost" onClick={() => void clearKey()}>Clear</Button></>}
       </>}>
-      {(!hasKey || replacing) && <div className="settings-key-editor">
+      <SettingsEditor>{(!hasKey || replacing) && <div className="settings-key-editor">
         <KeyField aria-label={`${provider.label} API key`} value={keyDraft} placeholder={provider.keyLabel}
           onChange={(event) => editor.setDraft(event.target.value)} onSave={() => void save()} />
         <Button variant="primary" disabled={!keyDraft.trim()} busy={saving} onClick={() => void save()}>Save key</Button>
         {replacing && <Button variant="ghost" disabled={saving} onClick={() => { editor.reset(); setReplacing(false); }}>Cancel</Button>}
-      </div>}
+      </div>}</SettingsEditor>
       <a className="settings-row__link" href={provider.keyUrl} target="_blank" rel="noopener noreferrer">Open {provider.label} key console ↗</a>
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
+      <SettingsNote failed>{error && <p role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
     </SettingsRow>
   );
 }
@@ -657,10 +457,10 @@ function ProviderKeyControls({
       description={hasKey ? keyConsole : <>Add a key to use {provider.label}.{keyConsole && <> {keyConsole}</>}</>}
       control={<>
         {/* Same box as the buttons beside it: a status, not a control. */}
-        <span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
+        <SettingsStatusLabel kind={hasKey ? 'saved' : 'required'}><span className="settings-key-status" data-tone={hasKey ? 'ok' : 'warn'}>
           <span className="settings-key-status__dot" aria-hidden="true" />
           {hasKey ? 'Key saved' : 'Key required'}
-        </span>
+        </span></SettingsStatusLabel>
         {hasKey && !replacing && <>
           <Button disabled={editor.verifying} onClick={verifyKey}>{verifyLabel}</Button>
           <Button ref={replaceRef} onClick={() => { editor.reset(); setReplacing(true); }}>Replace…</Button>
@@ -668,7 +468,7 @@ function ProviderKeyControls({
         </>}
 
       </>}>
-      {editing && (
+      <SettingsEditor>{editing && (
         <div className="settings-key-editor">
           <KeyField
             ref={inputRef}
@@ -687,15 +487,15 @@ function ProviderKeyControls({
             onClick={() => { if (editor.saving) return; editor.reset(); setReplacing(false); }}>Cancel</Button>
         )}
         </div>
-      )}
-      {verifyResult && (
+      )}</SettingsEditor>
+      <SettingsNote failed={verifyResult?.ok === false}>{verifyResult && (
         <p role={verifyResult.ok ? 'status' : 'alert'} className="settings-row__note" data-tone={verifyResult.ok ? 'ok' : undefined}>
           {verifyResult.ok
             ? `Verified ${provider.label}${verifyResult.model ? ` / ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` in ${verifyResult.latencyMs}ms` : ''}.`
             : verifyResult.error ?? 'Verification failed.'}
         </p>
-      )}
-      {editor.error && <p role="alert" className="settings-row__note">{editor.error}</p>}
+      )}</SettingsNote>
+      <SettingsNote failed>{editor.error && <p role="alert" className="settings-row__note">{editor.error}</p>}</SettingsNote>
     </SettingsRow>
   );
 }
@@ -724,12 +524,38 @@ function FollowUpsRow() {
   };
   return (
     <>
-      <SettingsRow label="Follow-up questions"
-        control={<Segmented label="Follow-up questions" opts={FOLLOW_UP_COUNTS} value={String(count)} onChange={choose} />} />
+      <SettingsRow label="Explore further"
+        control={<Segmented label="Explore further" opts={FOLLOW_UP_COUNTS} value={String(count)} onChange={choose} />} />
       <SettingsRow disabled={count === 0} label="Expand on phone"
           control={<Switch disabled={count === 0} on={prefs.expandFollowUpsOnPhone} onChange={(v) => setPref('expandFollowUpsOnPhone', v)} aria-label="Expand follow-ups on phone" />} />
     </>
   );
+}
+
+/**
+ * Composer dictation's language (owner 2026-12-03): automatic by default, which
+ * identifies among five languages; one fixed language is faster.
+ */
+function DictationLanguageRow() {
+  const { prefs, setPref } = usePrefs();
+  return (
+    <SettingsRow label="Dictation language"
+      description={prefs.dictationLanguage === 'auto'
+        ? `Detects ${DICTATION_AUTO_LANGUAGES.map(dictationLanguageLabel).join(', ')}. One language is faster.`
+        : 'One language is fastest. Automatic detects which one you’re speaking.'}
+      control={<select className="ui-select settings-row__select" aria-label="Dictation language"
+        value={prefs.dictationLanguage}
+        onChange={(event) => { if (isDictationLanguage(event.target.value)) setPref('dictationLanguage', event.target.value); }}>
+        <option value="auto">Automatic</option>
+        {DICTATION_LANGUAGES.map((language) => (
+          <option key={language.code} value={language.code}>{'note' in language ? `${language.label} · ${language.note}` : language.label}</option>
+        ))}
+      </select>} />
+  );
+}
+
+function dictationLanguageLabel(code: string): string {
+  return DICTATION_LANGUAGES.find((language) => language.code === code)?.label ?? code;
 }
 
 const CLAUDE_PROMPT_CACHE_OPTIONS: ReadonlyArray<RadioOption<'1h' | '5m'>> = [
@@ -763,6 +589,7 @@ const CLAUDE_YOLO_RESTART_NOTE = 'Moving a Claude chat into or out of YOLO resta
  */
 function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: string; runtimeIds: readonly string[]; approveRuntimeIds: readonly string[] }) {
   const claudeAvailable = runtimeIds.includes('claude');
+  const choice = useChoiceEntrance();
   const permissions = usePermissionPreferences(apiBase);
   const supportsYolo = runtimeIds.some(supportsChatYolo);
   const [saving, setSaving] = useState(false);
@@ -778,9 +605,9 @@ function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: 
     : 'Changes apply to the next turn. Ask requests approval; Trust approves tools automatically. Agent Runs use their own permissions.'}${approveRuntimeIds.length > 0 ? ' Approve for me runs edits inside the workspace without asking (Kiro V3 and Pi; Kiro V3 also read-only shell and its classifier\'s picks); other runtimes use Ask.' : ''}`;
   return <>
     <SettingsRow label="Use global permissions"
-      description={permissions.global ? undefined : 'Choose permissions in each chat’s composer.'}
+      description={<ChoiceRows pointer={choice.pointer}>{!permissions.global && 'Choose permissions in each chat’s composer.'}</ChoiceRows>}
       control={<Switch on={permissions.global} busy={saving || permissions.loading}
-        onChange={(global) => { if (!saving && !permissions.loading) void save(global); }} aria-label="Use global permissions" />}>
+        onChange={(global) => { if (!saving && !permissions.loading) { choice.mark(); void save(global); } }} aria-label="Use global permissions" />}>
       {/* Turning global permissions on or off can also cross YOLO. */}
       {claudeAvailable && permissions.global && permissions.choice === 'yolo' && <p className="settings-row__note">{CLAUDE_YOLO_RESTART_NOTE}</p>}
       {permissions.error && <SettingsErrorRow message={permissions.error} onRetry={() => void permissions.retry()} />}
@@ -790,9 +617,6 @@ function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: 
       onChange={(choice) => { void save(true, choice); }} />
   </>;
 }
-
-/** The Composer chip's choices, in its order: Approve for me is a kind of Ask. */
-const GLOBAL_PERMISSION_CHOICES = [PERMISSION_CHOICES[0], APPROVE_FOR_ME_CHOICE, ...PERMISSION_CHOICES.slice(1)];
 
 /**
  * The mode every chat uses while permissions are global. It offers what the
@@ -813,9 +637,8 @@ function GlobalPermissionModeRow({ inactive, choice, disabled, runtimeIds, appro
   const selectId = useId();
   const supportsYolo = runtimeIds.some(supportsChatYolo);
   const supportsApprove = runtimeIds.some((id) => approveRuntimeIds.includes(id));
-  const shown: ChatPermissionChoice = choice === 'yolo' && !supportsYolo ? 'trust'
-    : choice === 'approve' && !supportsApprove ? 'ask' : choice;
-  const choices = GLOBAL_PERMISSION_CHOICES.filter((option) =>
+  const shown = displayedPermissionChoice(choice, supportsYolo, supportsApprove);
+  const choices = ORDERED_PERMISSION_CHOICES.filter((option) =>
     (supportsYolo || option.mode !== 'yolo') && (supportsApprove || option.mode !== 'approve'));
   const current = choices.find((option) => option.mode === shown) ?? choices[0];
   const description = current.mode === 'trust' && !supportsYolo ? 'Approve tool requests automatically.'
@@ -823,7 +646,8 @@ function GlobalPermissionModeRow({ inactive, choice, disabled, runtimeIds, appro
       : current.description;
   // A select, as the approved mock has it: YOLO is one deliberate choice away, not one click on a segment.
   return (
-    <SettingsRow label="Permission mode" labelFor={selectId} disabled={inactive} description={description} tip={note}
+    <SettingsRow label="Permission mode" labelFor={selectId} disabled={inactive} reason={inactive && 'Set in each chat'}
+      description={!inactive && description} tip={inactive ? undefined : note}
       control={<select
         id={selectId}
         aria-label="Permission mode"

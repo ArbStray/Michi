@@ -44,6 +44,9 @@
 }
 .spaces-home-link:hover { color: var(--term-fg); }
 .spaces-home-link:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
+/* A link's underline stops at inline boxes: carry it into BusyLabel's cells, so Retry reads like the links beside it. */
+.spaces-home-link .ui-busy-label, .spaces-home-link .ui-busy-label > * { text-decoration: inherit; }
+.spaces-home-link .ui-busy-label > * { justify-content: flex-start; }
 
 /* Meta agent status line */
 .spaces-home-status { display: flex; flex-direction: column; gap: 8px; color: var(--term-mid); font-size: var(--fs-lg); }
@@ -51,8 +54,6 @@
 /* A wrapped status line keeps the mock's 8px between its lines; one line stays 1.45 tall. */
 .spaces-home-status__text { min-width: 0; margin: -0.275em 0; line-height: 2; }
 .spaces-home-status__sep { margin: 0 6px; }
-.spaces-home-status__line > .spaces-home-status__dot { margin-top: calc((1lh - 7px) / 2); }
-.spaces-home-status__line > .spaces-home-status__spin { margin-top: calc((1lh - 10px) / 2); }
 .spaces-home-status__line b { color: var(--term-fg); font-weight: 600; }
 .spaces-home-status__dot { width: 7px; height: 7px; flex: none; border-radius: var(--ui-radius-pill); background: var(--term-digest); }
 .spaces-home-status__dot[data-tone='off'] { background: var(--term-line-s); }
@@ -75,6 +76,9 @@
 .spaces-home-status__mono { min-width: 0; color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-sm); }
 .spaces-home-status__ok { color: var(--term-digest); }
 .spaces-home-status__bad { color: var(--term-danger-text); }
+/* A workspace whose upkeep stopped: the reason in red, its actions on a line of their own under it. */
+.spaces-home-status__list li[data-stopped] .spaces-home-status__mono { color: var(--term-danger-text); }
+.spaces-home-status__list li[data-stopped] .spaces-home-status__actions { grid-column: 3 / -1; }
 .spaces-home-status__queued { color: var(--term-faint); text-align: center; }
 .spaces-home .meta-set__alert { font-size: var(--fs-lg); }
 
@@ -86,28 +90,7 @@
 .spaces-home-section__note { margin-left: auto; color: var(--term-muted); font-size: var(--fs-md); }
 .spaces-home-count { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 .spaces-home-dot { width: 8px; height: 8px; flex: none; border-radius: var(--ui-radius-pill); background: var(--term-accent); }
-.spaces-home-tag[data-tone='hint'] { color: var(--term-muted); border-color: var(--term-line-s); border-style: dashed; }
-.spaces-home-tag[data-tone='agent'] {
-  color: var(--term-muted);
-  border-color: var(--term-line);
-  background: transparent;
-}
 
-/* Counted rows */
-.spaces-home-rows { display: flex; flex-direction: column; border-top: 1px solid var(--term-line); }
-.spaces-home-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 16px;
-  padding: 10px 0 12px;
-  border-bottom: 1px solid var(--term-line);
-}
-.spaces-home-row__where { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; color: var(--term-muted); font-size: var(--fs-md); line-height: 1.45; }
-.spaces-home-row__where .michi-tag { margin-left: 6px; }
-.spaces-home-row__age { color: var(--term-select); }
-.spaces-home-row__ws { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.spaces-home-row__ws:hover { color: var(--term-fg); text-decoration: underline; text-underline-offset: 2px; }
-.spaces-home-row__ws:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 /* A table row naming a workspace opens that workspace's home. */
 .spaces-home tr[data-home-workspace] { cursor: pointer; }
 .spaces-home tr[data-home-workspace]:hover td:first-child { text-decoration: underline; text-underline-offset: 2px; }
@@ -117,20 +100,7 @@
   content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 8px 1px 0; border-radius: var(--ui-radius-pill);
   background: var(--term-line-s); vertical-align: middle;
 }
-/* Conversation text reads at the message body size, as it does in the conversation itself. */
-.spaces-home-row__what { grid-column: 1; color: var(--term-fg); font-size: var(--message-body-size-base); line-height: 1.5; overflow-wrap: anywhere; }
-.spaces-home-row__act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 430px; grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 .spaces-home-section .ui-btn--sm { min-height: 30px; padding: 5px 10px; }
-/* Remind tomorrow / No longer needs attention: square icon buttons after Continue. */
-.spaces-home-row__more { display: inline-flex; gap: 2px; }
-.spaces-home-row__more .ui-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 7px; }
-/* With a pointer they appear on the row's hover or focus; the space stays reserved so Continue does not shift. */
-@media (hover: hover) {
-  .spaces-home-row__more { opacity: 0; transition: opacity var(--t-quick) var(--t-ease); }
-  .spaces-home-row:hover .spaces-home-row__more,
-  .spaces-home-row:focus-within .spaces-home-row__more { opacity: 1; }
-}
-.spaces-home-row[data-claim='true'] { border-bottom-style: dashed; }
 
 /* Space activity */
 .spaces-home-feed { display: flex; flex-direction: column; border-top: 1px solid var(--term-line); }
@@ -161,6 +131,11 @@
   font-size: var(--fs-4xl);
   line-height: 1.55;
 }
+.spaces-home:not(.spaces-ws-home) [data-segment='lead'] .michi-doc-block:first-child [data-michi-block='markdown'] .prose > p:first-of-type {
+  /* About 75 characters a line (owner 2026-11-29). ch is the width of '0', wider than average
+     prose, so 75ch would hold about 100; 36em holds about 75 in the UI font. */
+  max-width: 36em;
+}
 /* A home is read like a conversation: its block text uses the message body size, paragraphs in full colour.
    List items are entries (a step, an event), so they sit closer inside and further apart. */
 .spaces-home .michi-doc-block [data-michi-block='markdown'] :is(p, li) { font-size: var(--message-body-size-base); line-height: 1.7; }
@@ -181,11 +156,6 @@
   font-size: var(--fs-3xl);
   line-height: 1.5;
 }
-/* Today's agenda stays one line here; the full list is in Michi. The title row already says which day it is. */
-.spaces-home .michi-home-agenda { flex-wrap: nowrap; padding: 0; overflow: hidden; }
-.spaces-home .michi-home-agenda > .michi-home-agenda__glyph,
-.spaces-home .michi-home-agenda > .michi-home-caption { display: none; }
-.spaces-home .michi-home-agenda__entry:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Not written yet */
 .spaces-home-placeholder {
@@ -231,10 +201,6 @@
 .spaces-home-threads__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spaces-home-threads__runtime { color: var(--term-mid); border-color: var(--term-line); }
 
-/* All threads as Spaces opens it: the filter chip sits in the page column. */
-.spaces-threads .michi-db-chips { padding: 0; border-bottom: 0; }
-.spaces-threads__more { margin-top: 10px; }
-
 /* Phones give the page the screen: the left gutter only holds each block's
    select / add / ⋮⋮ margin, which moves above the block's first line instead. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
@@ -255,8 +221,19 @@
   .spaces-home-section__head { flex-wrap: wrap; }
   .spaces-home-section__note { flex-basis: 100%; margin-left: 0; }
   .spaces-home-status__list li { grid-template-columns: 16px minmax(70px, 1fr) minmax(0, 1fr) auto; }
-  .spaces-home-row { grid-template-columns: minmax(0, 1fr); }
-  .spaces-home-row__act { justify-content: flex-start; grid-column: 1; grid-row: auto; justify-self: start; }
+  .spaces-home-status__list li[data-stopped] .spaces-home-status__actions { grid-column: 2 / -1; }
 }
 /* The one line Today left on a page (Q12): what needs you, counted there. */
 .spaces-home-needs-you { margin: 4px 0 12px; font-size: var(--fs-md); color: var(--term-muted); }
+
+/* The ghost shares the arriving content's origin without reserving room after the read. */
+.spaces-home-arrival { display: grid; position: relative; }
+.spaces-home-arrival:empty { display: none; }
+.spaces-home-arrival > * { grid-area: 1 / 1; }
+.spaces-landing[data-arriving] > .spaces-home__doc > :is(.spaces-home-arrival, .spaces-home-section:has(#spaces-home-activity), [data-upkeep], .spaces-home-muted) { animation: none; }
+.spaces-home-arrival[data-arriving] > :not(.spaces-arrival-ghost) { animation: home-arrive var(--t-decay) var(--t-ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .spaces-home-arrival[data-arriving] > :not(.spaces-arrival-ghost) { animation: none; }
+}
+:root[data-reduce-motion='on'] .spaces-home-arrival[data-arriving] > :not(.spaces-arrival-ghost) { animation: none; }
+.spaces-home__doc > [data-fade-in] { animation: fadeIn var(--t-brief) var(--t-ease); }

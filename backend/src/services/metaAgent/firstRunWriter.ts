@@ -11,6 +11,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** An insert with after null lands at the top, and a call cannot name the ids it assigns. */
 export const HOME_WRITE_ORDER_NOTE = 'An insert with after null goes to the top of the page, and a call cannot refer to blocks it inserts itself: to add several blocks in reading order, list the inserts last block first (all with after null), or anchor each one to an existing block id.';
 
+/** How long one sentence of a home's summary may be: past about 25 words a sentence gets hard to read (GOV.UK style guide). */
+export const SHORT_SENTENCE = 'at most 25 words, or 40 characters in Chinese or Japanese';
+
 /** Identifies an operation set so an exact retry replays its receipt. */
 export function homeWritePayloadHash(pageId: string, ops: unknown): string {
   return sha256Canonical({ pageId, ops });

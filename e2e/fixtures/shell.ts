@@ -32,7 +32,7 @@ export async function openArea(page: Page, area: ShellArea): Promise<void> {
 /** A Settings page, or one of the older sections whose names specs still use. */
 export type SettingsSection = 'General' | 'Runtime (global)' | 'Memory' | 'Components' | 'Appearance' | 'Data & backup'
   | 'Runtime & model' | 'Machines' | 'Notifications' | 'Links' | 'Trash' | 'Archived' | 'Backup & restore'
-  | 'Scheduled jobs' | 'Usage reporting' | 'Keyboard shortcuts' | 'Account' | 'Michi';
+  | 'Scheduled jobs' | 'Time' | 'Keyboard shortcuts' | 'Account' | 'Michi';
 
 /** The global Settings (a window, or a drawer on a phone), separate from a Space's own settings. */
 export function settingsMain(page: Page): Locator {

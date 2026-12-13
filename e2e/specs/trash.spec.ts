@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openSettings, settingsMain } from '../fixtures/shell';
+import { openSettings } from '../fixtures/shell';
 
 const day = 86_400_000;
 const previewTitle = 'Compare DeepSeek models';
@@ -198,7 +198,7 @@ test('Archived in Settings unarchives, and Move to Trash hands a thread to Trash
   const rows = settings.locator('.settings-history__row');
   await expect(rows).toHaveCount(2);
   await expect(settings.getByRole('heading', { level: 3 })).toHaveText(['Mmichi 2']);
-  await expect(settings.getByText('Node from “Active conversation”')).toBeVisible();
+  await expect(settings.getByText('Chat from “Active conversation”')).toBeVisible();
   await page.screenshot({ path: info.outputPath('archived-desktop.png') });
 
   await settings.locator('[data-history-key="tree:old-plan-tree"]').hover();
@@ -213,7 +213,7 @@ test('Archived in Settings unarchives, and Move to Trash hands a thread to Trash
   await settings.locator('[data-history-key="node:arch-hidden"]').hover();
   await settings.getByRole('button', { name: 'Unarchive Archived conversation', exact: true }).click();
   await expect(rows).toHaveCount(1);
-  await expect(page.getByText('Node unarchived', { exact: true })).toBeVisible();
+  await expect(page.getByText('Chat unarchived', { exact: true })).toBeVisible();
 });
 
 test('Trash respects dark theme and keeps a narrow window free of sideways scrolling', async ({ page }, info) => {

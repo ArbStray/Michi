@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, type Variants } from 'motion/react';
+import { motion, useIsPresent, useReducedMotionConfig, type Variants } from 'motion/react';
 import type { ProgressCardAwaiting, ProgressCardDto, ProgressCardStatus } from 'michi-shared';
 import { useChatProjects, useNodesSelector } from '../../../../state/chatStore';
 import type { ChatNodeState } from '../../../../state/chatTypes';
@@ -7,7 +7,8 @@ import { cardLiveState, replySummary } from '../../../../state/spaceConversation
 import { Button } from '../../../ui/controls';
 import { formatMichiAgo } from '../../content/michiFormat';
 import { ChatIcon, CheckIcon, ChevronRightIcon, ErrorIcon, HandIcon, StopIcon } from '../../icons';
-import { EASE, SPRING, TRANSITION } from '../../../../motion/tokens';
+import { EASE } from '../../../../motion/tokens';
+import { GlyphSwap } from '../../agentBlockMotion';
 import '../../content/michi.css';
 
 interface LiveView {
@@ -78,29 +79,11 @@ function Icon({ kind }: { kind: IconKind }) {
   return <ErrorIcon className="space-live-card__failed" aria-label="Failed" />;
 }
 
-const ICON_STAGE: React.CSSProperties = { display: 'inline-grid', flexShrink: 0 };
-const ICON_LAYER: React.CSSProperties = { gridArea: '1 / 1', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' };
-
-function IconLayer({ kind }: { kind: IconKind }) {
-  // The glyph on its way out is not read out alongside the new one.
-  const present = useIsPresent();
-  return (
-    <motion.span style={ICON_LAYER} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
-      exit={{ scale: 0.6, opacity: 0, transition: TRANSITION.exit }} transition={SPRING.snappy} aria-hidden={present ? undefined : true}>
-      <Icon kind={kind} />
-    </motion.span>
-  );
-}
-
 /** How the conversation is doing; a new state (running → done ✓, stopped) scales in over the last. Drawn settled at first. */
 function StatusIcon({ view }: { view: LiveView }) {
   const kind = iconKind(view);
   return (
-    <span style={ICON_STAGE}>
-      <AnimatePresence initial={false}>
-        <IconLayer key={kind} kind={kind} />
-      </AnimatePresence>
-    </span>
+    <GlyphSwap glyph={kind} justify="center"><Icon kind={kind} /></GlyphSwap>
   );
 }
 

@@ -409,7 +409,7 @@ export function useTreeActions({
       const project = projects.find((p) => p.trees.some((t) => t.id === treeId));
       if (!project) return false;
       if (isTreeStreaming(project, treeId)) {
-        toast.warning('Stop streaming nodes in this thread before archiving.');
+        toast.warning('Stop streaming chats in this thread before archiving.');
         return false;
       }
       setProjects((prev) =>
@@ -528,7 +528,7 @@ export function useTreeActions({
       const project = projects.find((p) => p.trees.some((t) => t.id === treeId));
       if (!project) return null;
       if (isTreeStreaming(project, treeId)) {
-        toast.warning('Stop streaming nodes in this thread before deleting.');
+        toast.warning('Stop streaming chats in this thread before deleting.');
         return null;
       }
       const tree = project.trees.find((t) => t.id === treeId);
@@ -558,7 +558,7 @@ export function useTreeActions({
         return false;
       }
       if (isTreeStreaming(source, treeId)) {
-        toast.warning('Stop streaming nodes in this thread before moving.');
+        toast.warning('Stop streaming chats in this thread before moving.');
         return false;
       }
       const tree = source.trees.find((t) => t.id === treeId);

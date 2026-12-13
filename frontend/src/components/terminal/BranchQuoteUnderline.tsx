@@ -1,3 +1,4 @@
+import { CommentEditorSwap } from './CommentEditorSwap';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
@@ -8,7 +9,7 @@ import { isFresh } from '../../motion/useFresh';
 import { EASE } from '../../motion/tokens';
 import type { ChatNodeState } from '../../state/chatTypes';
 import type { ReplyQuote } from '../../state/replyQuotes';
-import { BranchStatusLabel } from './BranchAnchorRow';
+import { BranchTitle, BranchStatusLabel } from './BranchAnchorRow';
 import { ArrowUpRightIcon, BranchIcon, ChatIcon, EditIcon, ReplyIcon } from './icons';
 import { ReplyCardEditor, ReplyEditSheet, ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { isImeComposing } from '../../lib/ime';
@@ -16,6 +17,7 @@ import { isImeComposing } from '../../lib/ime';
 export interface BranchQuoteAnchor {
   childNodeId: string;
   title: string;
+  automaticallyNamed?: boolean;
   /** When the branch was made. */
   createdAt: number;
   status: ChatNodeState['status'];
@@ -52,7 +54,7 @@ function BranchCardItem({ anchor, compact, onOpen }: {
     >
       <span className="t-branch-card-head">
         <BranchIcon className="t-branch-card-glyph" />
-        <span className="t-branch-card-title">{anchor.title}</span>
+        <span className="t-branch-card-title"><BranchTitle title={anchor.title} automatic={anchor.automaticallyNamed} /></span>
         <span className="t-branch-card-state" id={stateId}>
           {anchor.status === 'idle'
             ? <span className="t-branch-card-time">{relativeTime(anchor.createdAt)}</span>
@@ -131,12 +133,14 @@ function ReplyCardItem({ reply, edit, editing, onEdit, onDone }: {
         {time && <span className="t-branch-card-state"><span className="t-branch-card-time">{time}</span></span>}
         {editable && <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon /></span>}
       </span>
-      {editing && edit ? <ReplyCardEditor reply={reply} edit={edit} onDone={onDone} /> : reply.note && (
-        <span className="t-branch-card-exchange">
-          <span className="t-branch-card-who">you</span>
-          <span className="t-branch-card-question">{reply.note}</span>
-        </span>
-      )}
+      <CommentEditorSwap editing={editing}>
+        {editing && edit ? <ReplyCardEditor reply={reply} edit={edit} onDone={onDone} /> : reply.note && (
+          <span className="t-branch-card-exchange">
+            <span className="t-branch-card-who">you</span>
+            <span className="t-branch-card-question">{reply.note}</span>
+          </span>
+        )}
+      </CommentEditorSwap>
     </div>
   );
 }
@@ -146,6 +150,8 @@ interface BranchQuoteUnderlineProps {
   anchors: BranchQuoteAnchor[];
   /** Comments and quotes on the wrapped text, listed after the branches. */
   replies?: readonly ReplyQuote[];
+  /** The mark keys of the passages it covers (data-quote-keys), where a jump to a passage looks for it. */
+  markKeys?: readonly string[];
   children: ReactNode;
 }
 
@@ -220,7 +226,7 @@ function drawUnderline(span: HTMLElement): () => void {
  * comments are written in). Sent ones only read: their rows in the messages
  * say the same to the keyboard and screen readers.
  */
-export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, children }: BranchQuoteUnderlineProps): JSX.Element {
+export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, children }: BranchQuoteUnderlineProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [cardHeight, setCardHeight] = useState(ESTIMATED_CARD_HEIGHT);
@@ -399,6 +405,7 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, children }
         aria-expanded={interactive ? open : undefined}
         aria-controls={interactive && open ? cardId : undefined}
         data-open={!branches && lit ? '' : undefined}
+        data-quote-keys={markKeys?.join(' ')}
         // Touch has no hover: a tap opens the card (onClick) and a tap
         // elsewhere closes it.
         onPointerEnter={(event) => { if (event.pointerType !== 'touch') show(); }}

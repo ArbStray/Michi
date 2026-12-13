@@ -150,8 +150,8 @@ function makeMcpRegistry() {
 function makeBridge() {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 
@@ -174,11 +174,6 @@ function makeSessionDeps(overrides: Partial<import('michi-runtime/internal/adapt
     backgroundSubagents: subagentSink(new BackgroundSubagentRegistry({ resolveWorkspace: () => 'ws-test' })),
     ...overrides,
   };
-}
-
-/** A Michi product event of this type (reported as a host event). */
-function isHostEvent(ev: any, type: string): boolean {
-  return ev.kind === 'host_event' && ev.type === type;
 }
 
 /** A registry that records every report a session makes. */
@@ -1056,7 +1051,7 @@ describe('ClaudeSession', () => {
     };
     for (const resume of [false, true]) {
       assert.deepEqual(await offered(makeBridge(), resume), effects);
-      assert.deepEqual(await offered({ saveContext: () => null }, resume), ['onSaveArtifact']);
+      assert.deepEqual(await offered({ saveContext: () => { throw new Error('unexpected artifact write'); } }, resume), ['onSaveArtifact']);
       assert.deepEqual(await offered({}, resume), []);
     }
   });

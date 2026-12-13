@@ -16,7 +16,7 @@ const transportModule = require('../src/adapters/claude/claudeSdkTransport') as 
 const claudeBinary = require('../src/adapters/claude/claudeBinary') as typeof import('../src/adapters/claude/claudeBinary');
 const processTree = require('../src/core/processTree') as typeof import('../src/core/processTree');
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const mcpRegistry = {
   create: () => ({ slotId: 'slot-1' }),
   dispose: async () => {},

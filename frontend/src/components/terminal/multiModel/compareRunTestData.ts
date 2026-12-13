@@ -22,7 +22,7 @@ export const COMPARE_SCRIPT = [
 ].join('\n');
 
 const role = (key: string, runtimeId: string, runtimeLabel: string, modelId: string, modelLabel: string, providerId: string | null = null): WorkflowScriptRoleViewV1 => ({
-  key, runtimeId, runtimeLabel, providerId, modelId, modelLabel, access: 'read-only', executor: 'thread',
+  key, runtimeId, runtimeLabel, providerId, modelId, modelLabel, access: key === 'synth' ? 'read-only' : 'write', executor: 'thread',
 });
 
 export const COMPARE_ROLES: WorkflowScriptRoleViewV1[] = [

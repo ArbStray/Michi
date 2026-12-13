@@ -248,6 +248,21 @@ export function checkinCwd(): string {
   return privateDir(path.join(path.resolve(dataDir), 'companion'), checkinCwdFor(dataDir));
 }
 
+/**
+ * Background maintenance's working directory (Pages upkeep, automatic memory):
+ * `<data>/maintenance/.michi`, empty and private. Its sessions hold only
+ * Michi's tools, so the workspace's folder, which may be gone, is not needed
+ * to start one, and its runtime records stay out of the user's project.
+ */
+export function maintenanceCwdFor(dataDir: string): string {
+  return path.join(path.resolve(dataDir), 'maintenance', '.michi');
+}
+
+export function maintenanceCwd(): string {
+  const dataDir = getMichiDataDir();
+  return privateDir(path.join(path.resolve(dataDir), 'maintenance'), maintenanceCwdFor(dataDir));
+}
+
 /** The newest live assistant workspace. */
 export function findAssistantWorkspace(): WorkspaceRow | null {
   const candidates = listWorkspaces()

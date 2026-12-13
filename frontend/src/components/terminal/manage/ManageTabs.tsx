@@ -1,3 +1,4 @@
+import { RollingCount } from '../RollingCount';
 import type { KeyboardEvent, Ref } from 'react';
 import { SearchIcon } from '../icons';
 import { tabStripKeyTarget } from '../tabKeys';
@@ -66,7 +67,7 @@ export default function ManageTabs({ activeTab, onChange, counts, filter, onFilt
               onKeyDown={(event) => onTabKeyDown(event, index)}
             >
               {TAB_LABELS[t]}
-              <span className="manage-tab__count">{counts[t]}</span>
+              <span className="manage-tab__count">{t === 'digests' ? <RollingCount value={counts.digests} /> : counts[t]}</span>
             </button>
           );
         })}

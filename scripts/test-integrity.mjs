@@ -52,7 +52,7 @@ const USAGE = 'Usage: node scripts/test-integrity.mjs <base> [<head>] [--strict]
 
 const GOLDEN = [
   /^backend\/test\/fixtures\/[^/]*golden/i, // claudeAdapterGolden/, mcpToolCatalog.golden.json, dataDbSchema.golden.txt
-  /^backend\/test\/fixtures\/permissionMatrix\.json$/, // the reviewed snapshot MICHI_UPDATE_PERMISSION_MATRIX rewrites
+  /^backend\/test\/fixtures\/permissionMatrix\.json$/, // the reviewed snapshot MICHI_UPDATE_PERMISSION_MATRIX_GOLDEN rewrites
   /^backend\/test\/fixtures\/runtimeDescriptors\//,
   /^runtime\/test\/fixtures\//,
   /(^|\/)test\/fixtures\/[^/]*snapshot/i,

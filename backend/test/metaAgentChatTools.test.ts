@@ -83,8 +83,8 @@ function slotFor(nodeId: string, workspaceId: string, extra: Record<string, unkn
   return new McpSlotRegistry().create(nodeId, '/tmp', null, {
     owner: { mode: 'interactive', key: nodeId },
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     ...(onAskUser ? { onAskUser } : {}),
     ...extra,
   } as never, { nodeId, workspaceId });
@@ -485,6 +485,23 @@ describe('Meta agent chat window tools', () => {
       ['ws-b', 'Run the transaction rollback tests', 'following', 'start_conversation', false]);
     assert.match(body.next, /send it with companion_session_send/);
     assert.doesNotMatch(body.next, /Do not message it/);
+  });
+
+  test('a conversation Michi starts on its own (Today prework) is Michi\'s; the user\'s ✦ and the user\'s requests are the user\'s', async () => {
+    const h = harness();
+    const v = { ownerUserId: null, workspaceId: assistant.workspaceId, nodeId: assistant.nodeId };
+    const approve = async () => ({ approved: true as const });
+    const start = async (options: Parameters<typeof startConversationTool>[5]) => {
+      const result = await startConversationTool(v, { workspaceId: 'ws-b', text: 'Review it' }, approve, h.deps, undefined, options);
+      const nodeId = JSON.parse(result.content[0].text).conversation.nodeId as string;
+      return { ...getDb().prepare('SELECT origin, origin_job_id, claimed_at FROM nodes WHERE id = ?').get(nodeId) };
+    };
+    const none = { origin: null, origin_job_id: null, claimed_at: null };
+    assert.deepEqual(await start({ follow: false, startedFrom: { kind: 'today', itemId: 'i-1', auto: true } }),
+      { origin: 'michi', origin_job_id: null, claimed_at: null });
+    assert.deepEqual(await start({ follow: false, startedFrom: { kind: 'today', itemId: 'i-1', auto: false } }), none, 'the user\'s ✦');
+    assert.deepEqual(await start({ startedFrom: { kind: 'thread', fromNodeId: 'n-a1', fromTitle: 'A' } }), none);
+    assert.deepEqual(await start({}), none, 'the user asked for it');
   });
 
   test('a conversation a temporary chat starts is a temporary chat before its session opens, and not followed; any other learns', async () => {

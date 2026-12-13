@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { oneLine, type NarrationOption, type PageBlock } from 'michi-shared';
+import { michiPageLink, oneLine, type NarrationOption, type PageBlock } from 'michi-shared';
 import { chatHub } from '../../agents/chatHub';
 import { ensureAssistant } from '../../assistant/store';
 import { getDb } from '../db';
@@ -87,7 +87,7 @@ function post(conversation: WindowConversation, id: string, text: string, narrat
 const label = (value: string) => value.replace(/[[\]\n]/g, ' ').trim() || 'Untitled';
 
 function homeLink(home: { workspaceName: string; homePageId: string | null }): string {
-  return home.homePageId ? `[${label(home.workspaceName)}](michi://page/${home.homePageId})` : `**${label(home.workspaceName)}**`;
+  return home.homePageId ? `[${label(home.workspaceName)}](${michiPageLink(home.homePageId)})` : `**${label(home.workspaceName)}**`;
 }
 
 /** The one sentence on where the workspace stands, as the first run wrote it; '' when the home has no blocks. */

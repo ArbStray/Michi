@@ -31,11 +31,15 @@ function libraryEntry(template: WorkflowTemplateSummaryV1): WorkflowLibraryEntry
   return {
     name: template.name,
     description: template.description ?? template.whenToUse ?? '',
+    ...(template.whenToUse ? { whenToUse: template.whenToUse } : {}),
+    relPath: template.relPath,
     source: template.source,
     ...(template.shadowedBy ? { shadowed: true } : {}),
     trust: template.trusted ? 'trusted' : template.trust ? 'changed' : 'untrusted',
     ...(template.trust ? { trustId: template.trust.id } : {}),
     sha256: template.sha256,
+    ...(template.shape ? { shape: template.shape } : {}),
+    ...(template.lastRun ? { lastRun: template.lastRun } : {}),
   };
 }
 

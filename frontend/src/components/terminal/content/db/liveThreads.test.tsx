@@ -53,7 +53,7 @@ describe('linked conversations as they stand now', () => {
 describe('threadNowLine', () => {
   it.each([
     ['waiting', 'Asked: Which one?', 'Asked: Which one?', 'Asked: Which one?'],
-    ['waiting', '', 'Waiting on you', 'Waiting on you'],
+    ['waiting', '', 'Needs you', 'Needs you'],
     ['running', 'Reading the schema', 'Running · Reading the schema', 'Reading the schema'],
     ['running', '', 'Running', 'Running'],
     ['idle', '', 'Not started yet', 'Not started yet'],

@@ -5,16 +5,22 @@
   padding: 0 8px;
   color: var(--term-fg);
 }
-.composer-model-trigger-effort { color: var(--term-muted); flex-shrink: 0; }
+/* The effort dial and a speed tier's bolt after the name: quiet, and never
+   cut short; the name gives way first. */
+.composer-model-trigger-gauge, .composer-model-trigger-tier { color: var(--term-muted); flex-shrink: 0; }
 .composer-model-mark { display: inline-flex; flex-shrink: 0; color: var(--term-mid); }
-.composer-model-trigger.is-icon .composer-model-mark { color: inherit; }
-.composer-model-chevron { flex-shrink: 0; transform: rotate(90deg); color: var(--term-muted); }
-.composer-model-trigger[aria-expanded='true'] .composer-model-chevron { transform: rotate(-90deg); }
+/* The name sits in LabelSwap's slot, which cross-fades it when the model changes. */
+.composer-model-trigger .t-chip-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .composer-model-trigger[data-compact='true'] { max-width: 160px; }
-.composer-model-trigger[data-compact='true'] .composer-model-trigger-effort { display: none; }
+/* The mark alone, in a narrow pane (ComposerModelTrigger's markOnly) instead
+   of a name cut short: the toolbar's icon box, as its agent and permission
+   chips take there (.t-toolbar-chip[data-icononly], index.css). A phone's box
+   is 40px (mobile.css). */
+.composer-model-trigger.t-toolbar-chip.is-icon { flex: none; width: var(--composer-chip-height, 30px); min-width: 0; padding: 0; justify-content: center; }
+.composer-model-trigger.is-icon .composer-model-mark { color: inherit; }
 /* Unavailable while a turn streams, or locked: words and marks go faint, without a fade. */
-.composer-model-trigger:disabled { color: var(--term-faint); cursor: not-allowed; }
-.composer-model-trigger:disabled > * { color: inherit; }
+.composer-model-trigger:is(:disabled, [aria-disabled='true']) { color: var(--term-faint); cursor: not-allowed; }
+.composer-model-trigger:is(:disabled, [aria-disabled='true']) > * { color: inherit; }
 .composer-model-trigger:focus-visible,
 .composer-picker button:focus-visible,
 .composer-picker-range:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
@@ -69,7 +75,9 @@
 .composer-picker-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; font-size: var(--fs-sm); line-height: 17px; color: var(--term-muted); overflow-wrap: anywhere; }
 .composer-picker-error { color: var(--term-danger-text); }
 .composer-picker-effort { margin: 4px var(--m-separatorInset) 0; padding: 6px 6px; border-top: 1px solid var(--term-line); }
-.composer-picker-effort-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: var(--m-fontSize); line-height: var(--m-lineHeight); }
+.composer-picker-effort-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--m-fontSize); line-height: var(--m-lineHeight); }
+.composer-picker-effort-title { display: inline-flex; align-items: center; gap: var(--m-gap); }
+.composer-picker-effort-title > svg { flex-shrink: 0; width: var(--m-iconSize); height: var(--m-iconSize); color: var(--term-muted); }
 .composer-picker-effort-heading > :last-child { color: var(--term-muted); }
 .composer-picker-range { display: block; appearance: none; width: 100%; height: 28px; margin: 9px 0 0; padding: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
 .composer-picker-range::-webkit-slider-runnable-track { height: 6px; border-radius: var(--ui-radius-pill); background: linear-gradient(to right, var(--term-fg) var(--effort-progress), var(--term-line) var(--effort-progress)); }
@@ -89,8 +97,21 @@
 .composer-picker-switch[data-unavailable='true'][aria-checked='true'] > .ui-switch { background: var(--term-muted); }
 .composer-picker-switch[data-unavailable='true'][aria-checked='true'] > .ui-switch .ui-switch__knob { background: var(--term-surface); }
 .composer-picker-switch:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
-.composer-model-trigger-ultracode, .composer-model-trigger-tier { display: inline-flex; flex-shrink: 0; align-items: center; color: var(--term-fg); }
-.composer-model-trigger-ultracode[data-unavailable='true'] { color: var(--term-muted); opacity: .7; }
+/* Ultracode on, or a speed tier on the phone's icon-only button: a dot on the
+   mark's top-end corner (Material 3's small badge), ringed in the composer's
+   fill so it reads apart from the mark. Ultracode on but unavailable to this
+   runtime, the dot goes muted. */
+.composer-model-mark { position: relative; }
+.composer-model-badge {
+  position: absolute; top: -1.5px; right: -2.5px; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--term-accent); box-shadow: 0 0 0 2px var(--term-composer-bg, var(--term-bg));
+}
+.terminal-composer:focus-within .composer-model-badge { box-shadow: 0 0 0 2px var(--term-composer-bg-focus, var(--term-surface)); }
+.composer-model-badge[data-unavailable='true'] { background: var(--term-muted); }
+.composer-model-trigger:is(:disabled, [aria-disabled='true']) .composer-model-badge { background: var(--term-faint); }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .composer-model-badge { top: -2px; right: -3px; width: 6px; height: 6px; }
+}
 
 @media (hover: hover) and (pointer: fine) {
   .composer-picker-row:not(:disabled):hover,
@@ -103,10 +124,9 @@
 }
 @media (pointer: coarse) {
   .composer-picker-row { min-height: 44px; }
-  .composer-picker-icon { width: 36px; height: 36px; flex-basis: 36px; }
+  .composer-picker-icon { width: 40px; height: 40px; flex-basis: 40px; }
   .composer-picker-range { height: 36px; }
 }
 @media (max-width: 640px) {
   .composer-model-trigger.t-toolbar-chip { min-width: 90px; max-width: 144px; }
-  .composer-model-trigger-effort { display: none; }
 }

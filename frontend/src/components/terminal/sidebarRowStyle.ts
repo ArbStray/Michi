@@ -1,6 +1,7 @@
 /**
- * Sidebar row-style modes — the "direction B" experiments, switchable at
- * runtime from Settings → Appearance → Sidebar row style.
+ * Sidebar row-style modes — the "direction B" experiments. Settings no longer
+ * offers a choice (2026-12-09): every row uses SIDEBAR_ROW_GEOM, full-width
+ * square rows.
  *
  * `classic` is the historical look and MUST stay byte-identical in behaviour:
  * every call site keeps its original literals on that path and only branches
@@ -26,26 +27,11 @@
 export const CARD_FILL = 'var(--sb-card-fill)';
 export const CARD_FILL_SELECT = 'var(--sb-card-fill-select)';
 
-export type SidebarRowStyle =
+type SidebarRowStyle =
   | 'classic'
   | 'rounded-inset'
   | 'square-inset'
   | 'square-full';
-
-export const SIDEBAR_ROW_STYLES: readonly SidebarRowStyle[] = [
-  'classic',
-  'rounded-inset',
-  'square-inset',
-  'square-full',
-];
-
-/** The Settings radio's choices, in the words a person reads. */
-export const SIDEBAR_ROW_STYLE_OPTIONS: ReadonlyArray<{ value: SidebarRowStyle; label: string; description: string }> = [
-  { value: 'classic', label: 'Classic', description: 'Full-width rows with an accent bar on the left.' },
-  { value: 'rounded-inset', label: 'Rounded cards', description: 'Inset cards, rounded by Corner radius.' },
-  { value: 'square-inset', label: 'Square cards', description: 'Inset cards with square corners.' },
-  { value: 'square-full', label: 'Full width', description: 'Full-width rows with square corners, no inset.' },
-];
 
 export interface RowGeom {
   style: SidebarRowStyle;
@@ -128,7 +114,7 @@ function bMode(style: SidebarRowStyle, inset: number, radius: number): RowGeom {
 const CLASSIC_INSET = 2;
 
 /** @param style  the active pref */
-export function rowGeom(style: SidebarRowStyle): RowGeom {
+function rowGeom(style: SidebarRowStyle): RowGeom {
   const insetPref = CLASSIC_INSET;
   switch (style) {
     case 'rounded-inset':
@@ -225,3 +211,6 @@ export function activityIndent(g: RowGeom): number {
 export function branchBlockGap(g: RowGeom): number {
   return g.isCard ? 0 : 1;
 }
+
+/** The sidebar's one row shape: full-width rows with square corners. */
+export const SIDEBAR_ROW_GEOM: RowGeom = rowGeom('square-full');

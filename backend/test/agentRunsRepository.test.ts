@@ -12,10 +12,12 @@ import {
   type EffectiveAgentDefinitionV1,
 } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { AgentRunsRepository, type CreateAgentRunInput } from '../src/services/agentRunsRepository';
+import { AgentRunsRepository, pruneAgentRunEvents, type CreateAgentRunInput } from '../src/services/agentRunsRepository';
+import { exportAgentRunBackup, importAgentRunBackup } from '../src/services/agentRunBackup';
+import { readRunEventsThrough } from '../src/services/paneInspectionSources';
 import { AgentRunInteractions } from '../src/agents/runs/agentRunInteractions';
 import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
-import { grantChatTool, writeNodePermissionMode } from '../src/services/chatPermissions';
+import { grantChatTool, writeChatPermissionSettings, writeNodePermissionMode } from '../src/services/chatPermissions';
 import { inheritedRunPermissions, snapshotChatPermissions } from '../src/agents/runs/inheritedPermissions';
 import { UNGUARDED } from '../src/services/turnGuard';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
@@ -489,17 +491,27 @@ describe('AgentRunsRepository', () => {
     assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM agent_run_events WHERE run_id = ?').get(created.id) as { count: number }).count, 3);
   });
 
-  test('a script workflow can still request a permission for the user', () => {
+  test('a workflow step snapshots its caller’s effective permissions after the proposing turn ends and can still ask the user', (t) => {
+    const cloud = process.env.MICHI_CLOUD;
+    process.env.MICHI_CLOUD = '1';
+    t.after(() => { if (cloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = cloud; });
     const runs = repo();
-    const parent = runs.createRun(createInput());
-    const attempt = runs.createAttempt({ operationId: 'parent-attempt', ownerUserId: 'owner-a', runId: parent.id,
-      profileIndex: 0, runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
     getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
       VALUES ('script-caller', 'ws-a', 'chat', 'idle', 0, 0, 1);
-      INSERT INTO multi_model_runs (id, native_id, owner_user_id, workspace_id, caller_node_id, status, plan_json, state_json, created_at, updated_at)
-      VALUES ('script-1', 'script-native', 'owner-a', 'ws-a', 'script-caller', 'running', '{}', '{}', 1, 1)`);
-    const run = runs.createRun({ ...createInput('child'), invocationMode: AgentRunInvocationMode.Delegated, workflow: { runId: 'script-1', effectKey: 'step-1' },
-      parentRunId: parent.id, parentAttemptId: attempt.id });
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'script-caller', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+      VALUES ('turn', 'script-caller', 'reply', 'completed', 1, 1);
+      INSERT INTO multi_model_runs (id, native_id, owner_user_id, workspace_id, caller_node_id, caller_turn_id, status, plan_json, state_json, created_at, updated_at)
+      VALUES ('script-1', 'script-native', 'owner-a', 'ws-a', 'script-caller', 'turn', 'running', '{}', '{}', 1, 1)`);
+    writeNodePermissionMode('script-caller', 'ask', 'owner-a', false, true);
+    writeChatPermissionSettings({ global: true, mode: 'trust' }, 'owner-a');
+    const input = { ...createInput('child'), invocationMode: AgentRunInvocationMode.Delegated,
+      parentNodeId: 'script-caller', parentTurnId: 'turn', parentMessageId: 'reply', workflow: { runId: 'script-1', effectKey: 'step-1' } };
+    const run = runs.createRun(input);
+    writeChatPermissionSettings({ global: false, mode: 'trust' }, 'owner-a');
+    assert.deepEqual(runs.getInheritedPermissions('owner-a', runs.createRun(input).id), { mode: 'trust', grants: [], guard: 'none' });
+    const next = runs.createRun({ ...input, operationId: 'next', workflow: { ...input.workflow, effectKey: 'step-2' } });
+    assert.deepEqual(runs.getInheritedPermissions('owner-a', next.id), { mode: 'ask', approveForMe: true, grants: [], guard: 'none' });
     runs.claimRun('owner-a', run.id, 'worker', 'lease', 5000, 0);
     runs.appendEventAndProject('owner-a', run.id, 1, { type: AgentRunEventType.RunStatusChanged,
       payload: { version: 1, from: 'preparing', to: 'running' } }, { status: AgentRunStatus.Running });
@@ -668,6 +680,8 @@ describe('AgentRunsRepository', () => {
     // Ended Runs past their TTL: the one a pending wake will render is not a TTL candidate, though listRuns still has it.
     getDb().prepare("UPDATE agent_runs SET status = 'completed', expires_at = 5, completed_at = 2").run();
     assert.equal(runs.runHeldByPendingWake(member.id), true);
+    assert.deepEqual(pruneAgentRunEvents(604_800_002), { changed: 1, more: false });
+    assert.ok(runs.listEvents('owner-a', member.id).length);
     assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id), [parentRun.id]);
     assert.ok(runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a' }).some((run) => run.id === member.id));
     getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
@@ -759,6 +773,40 @@ describe('AgentRunsRepository', () => {
     assert.equal(runs.listFiredWatchesPendingDelivery()[0].ownerUserId, 'owner-a');
   });
 
+  test('prunes terminal events at seven days in bounded pages, preserving results across backup', () => {
+    const runs = repo();
+    const manual = runs.createRun(createInput('manual'));
+    const attempt = runs.createAttempt({ ownerUserId: 'owner-a', runId: manual.id, operationId: 'attempt',
+      profileIndex: 0, runtimeProfile: effectiveDefinition.runtimeProfile, recoveryEnvelope: null });
+    const child = runs.createRun({ ...createInput('child'), invocationMode: AgentRunInvocationMode.Delegated,
+      parentRunId: manual.id, parentAttemptId: attempt.id });
+    const active = runs.createRun(createInput('active'));
+    const bundle = { version: 1, source: 'submitted', status: 'completed', handoff: { conclusion: 'Kept result',
+      artifactsOrChanges: '', unresolvedIssues: '' }, artifacts: [], externalActions: [], resourceMutations: [] };
+    getDb().prepare("UPDATE agent_runs SET status='completed', completed_at=2000, result_bundle=? WHERE id IN (?, ?)")
+      .run(JSON.stringify(bundle), manual.id, child.id);
+    const due = 604_802_000;
+    assert.deepEqual(pruneAgentRunEvents(due - 1), { changed: 0, more: false });
+    assert.deepEqual(pruneAgentRunEvents(due, 1), { changed: 1, more: true });
+    assert.deepEqual(pruneAgentRunEvents(due, 1), { changed: 1, more: false });
+    assert.deepEqual(pruneAgentRunEvents(due), { changed: 0, more: false });
+    assert.ok(runs.listEvents('owner-a', active.id).length);
+    for (const id of [manual.id, child.id]) {
+      const kept = runs.getRun('owner-a', id)!;
+      assert.equal(kept.eventsClearedAt, due);
+      assert.deepEqual(kept.resultBundle, bundle);
+      assert.deepEqual(runs.listEvents('owner-a', id), []);
+      assert.deepEqual(readRunEventsThrough(runs, 'owner-a', kept.id, kept.latestEventSeq), []);
+    }
+    const fragment = exportAgentRunBackup('owner-a', 'ws-a');
+    const imported = importAgentRunBackup({ ownerUserId: 'owner-b', workspaceIdMap: new Map([['ws-a', 'ws-b']]), fragment });
+    const restored = runs.getRun('owner-b', imported.runIds.get(manual.id)!)!;
+    assert.equal(restored.eventsClearedAt, due);
+    assert.equal(restored.latestEventSeq, manual.latestEventSeq);
+    assert.deepEqual(restored.resultBundle, bundle);
+    assert.deepEqual(runs.listEvents('owner-b', restored.id), []);
+  });
+
   test('bounded search includes archived terminal Runs and TTL candidates without cross-owner leakage', () => {
     const runs = repo();
     const created = runs.createRun({ ...createInput(), expiresAt: 900 });
@@ -768,7 +816,7 @@ describe('AgentRunsRepository', () => {
     const visible = runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', q: 'sqlite', includeArchived: true, limit: 500 });
     assert.equal(hidden.length, 0);
     assert.equal(visible.length, 1);
-    assert.equal(runs.listTtlCandidates('owner-a', 'ws-a', 1000).length, 1);
+    assert.equal(runs.listTtlCandidates('owner-a', 'ws-a', 1000).length, 0);
     assert.throws(() => runs.listRuns('owner-b', { version: 1, workspaceId: 'ws-a' }), /workspace not found/);
   });
 });

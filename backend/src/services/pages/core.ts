@@ -8,8 +8,9 @@ import { notifyHomeSummaryChange } from '../metaAgent/homeSummaryChanges';
 export class PageWriteError extends Error {
   constructor(
     public readonly status: 400 | 404 | 409,
-    public readonly code: 'not_found' | 'invalid' | 'stale_revision' | 'proposal_stale' | 'undo_conflict' | 'tasks_need_workspace' | 'task_board_needs_workspace' | 'page_busy',
+    public readonly code: 'not_found' | 'invalid' | 'stale_revision' | 'proposal_stale' | 'undo_conflict' | 'page_change_undo_unavailable' | 'tasks_need_workspace' | 'task_board_needs_workspace' | 'page_busy',
     message: string,
+    public readonly toolCode?: 'INVALID_ARGUMENT' | 'NOT_FOUND' | 'CONFLICT',
   ) { super(message); this.name = 'PageWriteError'; }
 }
 

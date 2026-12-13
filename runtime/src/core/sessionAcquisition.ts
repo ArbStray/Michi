@@ -18,6 +18,11 @@ export function sessionIdentity(owner: RuntimeSessionOwner | undefined, requeste
   return { owner, id: requestedId ?? owner.key };
 }
 
+/** Runtimes with thread-scoped user MCP servers must reopen when the next owner turn needs a different selection. */
+export function matchesSessionMcpPolicy(session: AgentSession, hostMcpOnly = false): boolean {
+  return session.openedHostMcpOnly === undefined || session.openedHostMcpOnly === hostMcpOnly;
+}
+
 /**
  * Whether a caller may reuse a live or pending session: the same owner, user
  * and runtime profile. `userOf` is the session's user; undefined (unknown)

@@ -1,10 +1,10 @@
-/**
- * Puts text on the clipboard and says whether it got there. A plain-http
- * origin other than localhost has no navigator.clipboard, and a denied
- * permission rejects the write; both are false here, never a throw.
- */
+import { getElectron } from './electronBridge';
+
+/** Copy through the native desktop clipboard, or the web clipboard in browsers and older shells. */
 export async function copyText(text: string): Promise<boolean> {
   try {
+    const desktop = getElectron();
+    if (desktop?.writeClipboardText) return await desktop.writeClipboardText(text);
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return false;
     await navigator.clipboard.writeText(text);
     return true;
@@ -15,7 +15,7 @@ export async function copyText(text: string): Promise<boolean> {
 
 /** Whether this page can put an image on the clipboard at all. */
 export function canCopyImage(): boolean {
-  return typeof ClipboardItem !== 'undefined' && typeof navigator !== 'undefined' && !!navigator.clipboard?.write;
+  return !!getElectron()?.writeClipboardImage || (typeof ClipboardItem !== 'undefined' && typeof navigator !== 'undefined' && !!navigator.clipboard?.write);
 }
 
 /** The image as PNG, the one image type every clipboard takes. */
@@ -46,6 +46,11 @@ async function asPng(blob: Blob): Promise<Blob> {
  */
 export async function copyImage(blob: Blob | Promise<Blob>): Promise<boolean> {
   try {
+    const desktop = getElectron();
+    if (desktop?.writeClipboardImage) {
+      const png = await asPng(await blob);
+      return await desktop.writeClipboardImage(await png.arrayBuffer());
+    }
     if (!canCopyImage()) return false;
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': Promise.resolve(blob).then(asPng) })]);
     return true;

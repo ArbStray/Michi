@@ -15,7 +15,7 @@ import {
   type PageDto, type PageSummaryDto, type SpaceSummaryDto, type ChangeSource,
 } from 'michi-shared';
 import { pinHumanDatabaseViews, pinHumanPageComponentBlocks, saveDatabaseComponentReferences, savePageComponentReferences } from './componentReferences';
-import { restoreSavedPageArtifacts, unifiedPagesFeature, type RestoredSavedArtifact } from './savedPages';
+import { restoreSavedPageArtifacts, type RestoredSavedArtifact } from './savedPages';
 import { deleteContext } from '../repository/contexts';
 
 type PageRow = {
@@ -401,9 +401,21 @@ function writeDatabase(database: PageDatabase, ownerUserId: string, createdAt: n
 }
 
 function saveRevision(page: PageDto, source: ChangeSource, now: number): void {
-  const snapshot = { id: page.id, workspaceId: page.workspaceId, parentId: page.parentId, position: page.position, title: page.title, color: page.color,
-    blocks: page.blocks, revision: page.revision, viewVersion: page.viewVersion, helperNodeId: page.helperNodeId, updatedAt: page.updatedAt, updatedBy: page.updatedBy };
+  const snapshot = page.revision === 1 ? { id: page.id, workspaceId: page.workspaceId, parentId: page.parentId, position: page.position, title: page.title, color: page.color,
+    blocks: page.blocks, revision: page.revision, viewVersion: page.viewVersion, helperNodeId: page.helperNodeId, updatedAt: page.updatedAt, updatedBy: page.updatedBy } : { title: page.title };
   db().prepare('INSERT OR REPLACE INTO page_revisions(page_id,revision,snapshot,source,created_at) VALUES(?,?,?,?,?)').run(page.id, page.revision, json(snapshot), json(source), now);
+}
+
+export function prunePageRevisionSnapshots(_now: number, limit = 200): { changed: number; more: boolean } {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Invalid revision prune limit');
+  const compact = "json_object('title',json_extract(snapshot,'$.title'))";
+  const legacy = `revision > 1 AND snapshot <> ${compact}`;
+  const rows = db().prepare(`SELECT rowid FROM page_revisions WHERE ${legacy} LIMIT ?`).all(limit + 1);
+  const changed = pagesTransaction(() => Number(db().prepare(`UPDATE page_revisions
+    SET snapshot=${compact}
+    WHERE rowid IN (SELECT value FROM json_each(?)) AND ${legacy}`)
+    .run(json(rows.slice(0, limit).map(row => row.rowid))).changes));
+  return { changed, more: rows.length > limit };
 }
 
 /** Whether a write comes from a check-in, by its node id alone (DESIGN-v2 §0.3: the prefix decides, fail closed). */
@@ -455,6 +467,8 @@ export function validatePageReferences(workspaceId: string, ownerUserId: string,
   const workspace = requirePagesWorkspace(workspaceId, ownerUserId);
   const viewProblem = checkViews ? pageViewProblem(blocks) : null;
   if (viewProblem) throw new PageWriteError(400, 'invalid', viewProblem);
+  // The Spaces Home's system workspace holds no other page, and its tiles stand for the workspaces: they open their homes.
+  const spacesHome = isSystemWorkspaceSettings(workspace.settings);
   for (const block of blocks) {
     if (block.type === 'database-ref') {
       const target = accessibleDatabase(block.databaseId, ownerUserId);
@@ -467,8 +481,8 @@ export function validatePageReferences(workspaceId: string, ownerUserId: string,
     // A card or tile may still name a page that went to the Trash, or left it, after it was written: that must not
     // refuse every later write to the page. Only a page of another workspace is refused.
     for (const pageId of linkedPageIds(block)) {
-      const target = db().prepare('SELECT workspace_id FROM pages WHERE id=? AND owner_user_id=?').get(pageId, ownerUserId) as { workspace_id: string } | undefined;
-      if (target && target.workspace_id !== workspace.id) throw new PageWriteError(400, 'invalid', 'Lane cards and topic tiles must open pages of the page workspace');
+      const target = db().prepare('SELECT workspace_id,role FROM pages WHERE id=? AND owner_user_id=?').get(pageId, ownerUserId) as { workspace_id: string; role: string | null } | undefined;
+      if (target && target.workspace_id !== workspace.id && !(spacesHome && target.role === 'workspace-home')) throw new PageWriteError(400, 'invalid', 'Lane cards and topic tiles must open pages of the page workspace');
     }
   }
 }
@@ -802,7 +816,6 @@ export function listPageTrash(workspaceId: string, ownerUserId: string, options:
     const groupId = root.deletion_group_id!;
     const members = db().prepare('SELECT * FROM pages WHERE owner_user_id=? AND deletion_group_id=? AND deleted_at IS NOT NULL ORDER BY position,id')
       .all(ownerUserId, groupId) as unknown as PageRow[];
-    const pageIds = members.map((page) => page.id);
     const databases = db().prepare('SELECT id,title,deleted_at AS deletedAt FROM page_databases WHERE owner_user_id=? AND deletion_group_id=? AND deleted_at IS NOT NULL ORDER BY created_at,id')
       .all(ownerUserId, groupId) as unknown as PageTrashGroup['databases'];
     return { deletionGroupId: groupId, deletedAt: root.deleted_at!, root: pageDto(root), pages: members.map(summary), databases };
@@ -887,11 +900,9 @@ export function deletePage(pageId: string, ownerUserId: string, options: { now?:
     if (root.parent_id) invalidatePages([root.parent_id], now, 'user');
     // A saved page in the trash is a deleted Artifact (unified pages): its @name goes with it, and restoring the
     // page brings both back (restorePageDeletionGroup). Otherwise the next sync would take the page out again.
-    if (unifiedPagesFeature.isEnabled()) {
-      const artifacts = db().prepare(`SELECT c.id FROM contexts c JOIN pages p ON p.id=c.page_id WHERE p.id IN (${placeholders}) AND p.collection='saved'`)
-        .all(...ids) as unknown as Array<{ id: string }>;
-      for (const { id } of artifacts) if (deleteContext(id, ownerUserId)) options.removedArtifactIds?.push(id);
-    }
+    const artifacts = db().prepare(`SELECT c.id FROM contexts c JOIN pages p ON p.id=c.page_id WHERE p.id IN (${placeholders}) AND p.collection='saved'`)
+      .all(...ids) as unknown as Array<{ id: string }>;
+    for (const { id } of artifacts) if (deleteContext(id, ownerUserId)) options.removedArtifactIds?.push(id);
   });
   return groupId;
 }

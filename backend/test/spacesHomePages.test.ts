@@ -300,3 +300,18 @@ test('a workspace home gets its page cards as a block once it has content, at th
   assert.equal(removed.pagesBlock, true, 'the person removed it: the frame draws no list either');
   assert.deepEqual(removed.page.blocks.map((block) => block.type), ['callout']);
 });
+
+test('a Spaces Home tile opens a workspace home, and no other page of another workspace; a workspace home\'s tile stays in its workspace', () => {
+  const spaces = ensureSpacesHomePageId(LOCAL, 10);
+  const wsHome = ensureWorkspaceHomePageId('ws', LOCAL, 10);
+  const otherHome = ensureWorkspaceHomePageId('ws-2', LOCAL, 10);
+  const topic = createPage({ workspaceId: 'ws', ownerUserId: LOCAL, title: 'Reader', now: 10 });
+  const tile = (pageId: string) => ({ op: 'insert' as const, after: null, block: { type: 'topic-map' as const, topics: [{ title: 'rabbitholes', state: 'Moving', pageId }] } });
+  const before = getPage(spaces, LOCAL).revision;
+  const written = applyUserPageEdits({ pageId: spaces, ownerUserId: LOCAL, revision: before, now: 20, ops: [tile(wsHome)] });
+  assert.equal(written.revision, before + 1);
+  assert.throws(() => applyUserPageEdits({ pageId: spaces, ownerUserId: LOCAL, revision: written.revision, now: 30, ops: [tile(topic.id)] }),
+    /must open pages of the page workspace/);
+  assert.throws(() => applyUserPageEdits({ pageId: otherHome, ownerUserId: LOCAL, revision: getPage(otherHome, LOCAL).revision, now: 30, ops: [tile(wsHome)] }),
+    /must open pages of the page workspace/);
+});

@@ -92,6 +92,11 @@ describe("workspaceSandbox with injected deps", () => {
       assert.equal(workspaceSessionCwd({ id: "ws1", cwd: folder }, "u1", fallback), fs.realpathSync.native(folder));
       assert.equal(workspaceSessionCwd({ id: "ws1", cwd: null }, null, fallback), fs.realpathSync.native(fallback));
       assert.equal(workspaceSessionCwd({ id: "nope" }, undefined, fallback), fs.realpathSync.native(fallback));
+      const gone = path.join(dataDir, "labor");
+      assert.throws(() => workspaceSessionCwd({ id: "ws1", cwd: gone }, "u1", fallback), {
+        name: "WorkspaceFolderError",
+        message: `Workspace folder does not exist or is not accessible: ${gone}. Select an existing folder for this Workspace.`,
+      });
     } finally {
       if (priorCloud === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = priorCloud;
       fs.rmSync(dataDir, { recursive: true, force: true });

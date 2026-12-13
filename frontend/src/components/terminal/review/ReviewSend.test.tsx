@@ -78,6 +78,7 @@ describe('ReviewSendButton', () => {
     expect(api.sendReviewDrafts).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(dialog.closest('.ui-modal-positioner[inert]')?.isConnected).toBe(true);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Send 2' })).toBeNull());
     expect(api.sendReviewDrafts).not.toHaveBeenCalled();
   });

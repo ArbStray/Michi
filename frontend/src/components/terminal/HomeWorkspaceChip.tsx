@@ -5,7 +5,10 @@ import { workspaceRemoteNote } from '../WorkspaceLocation';
 import { useRemoteRecoveryIssues } from '../../state/remoteRecovery';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { CheckIcon, CloseIcon, FolderIcon } from './icons';
-import { composerMenuBelowEdge, composerMenusOpenBelow } from './PaneComposerToolbarLeft';
+import { composerGlyphPx, composerMenuBelowEdge, composerMenusOpenBelow } from './PaneComposerToolbarLeft';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { LabelSwap } from './agentBlockMotion';
+import { useToolbarLabelMotion } from './useToolbarLabelMotion';
 
 interface MinimalProject {
   id: string;
@@ -37,15 +40,18 @@ export function HomeWorkspaceChip({
   const canClear = !!active && !!onClear;
   const connections = useBackendConnections();
   const recoveryIssues = useRemoteRecoveryIssues();
+  const phone = usePhoneLayout();
   const isOffline = (connectionId?: string) => recoveryIssues.some(issue => issue.connectionId === connectionId);
   const activeOffline = isOffline(active?.backendConnectionId);
+  const label = active?.name ?? 'No workspace';
+  const { ref, settledLayer } = useToolbarLabelMotion(label);
 
   const sections: MenuSection[] = [
     {
       trailingGlyph: true,
       items:
         liveProjects.length === 0
-          ? [{ id: 'empty', label: '— no workspaces —', disabled: true, run: () => {} }]
+          ? [{ id: 'empty', label: 'No workspaces', disabled: true, run: () => {} }]
           : liveProjects.map((p) => {
               const location = workspaceRemoteNote(p.backendConnectionId, connections);
               return {
@@ -90,6 +96,7 @@ export function HomeWorkspaceChip({
       <button
         type="button"
         className="t-toolbar-chip"
+        ref={ref}
         title={activeOffline ? 'Switch workspace · Remote connection unavailable' : 'Switch workspace'}
         aria-haspopup="menu"
         aria-expanded={!!menu}
@@ -103,10 +110,10 @@ export function HomeWorkspaceChip({
         }}
       >
         <span className="home-workspace-chip__folder" style={{ display: 'inline-flex', color: 'var(--term-faint)', flexShrink: 0 }}>
-          <FolderIcon />
+          <FolderIcon size={composerGlyphPx('folder', phone)} />
         </span>
         <span className="t-chip-label home-workspace-chip__label">
-          <span>{active?.name ?? 'No workspace'}</span>
+          <LabelSwap key={settledLayer} k={label}>{label}</LabelSwap>
           <span className="home-workspace-chip__status" role="status">
             {activeOffline ? 'Offline' : ''}
           </span>

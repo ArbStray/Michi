@@ -1,5 +1,6 @@
+import { LABEL_DWELL_MS } from './useDwell';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { StreamActivityIndicator, deriveStreamActivity } from './StreamActivityIndicator';
 import type { AssistantBlock, ChatMessage, ChatNodeState, SubagentInfo, ToolCallState } from '../../state/chatTypes';
 import type { PlanEntry } from '../../services/api';
@@ -53,6 +54,29 @@ function node(opts: {
 }
 
 describe('deriveStreamActivity', () => {
+  it('waits for a pending question, then resumes when it is answered or skipped', () => {
+    const n = {
+      ...node({ messages: [assistant({ text: 'Choose a direction' })] }),
+      pendingUserInput: { requestId: 1, questions: [], answers: [] },
+    };
+    expect(deriveStreamActivity(n)).toEqual({ mode: 'waiting', label: 'Waiting for you', waiting: true });
+    expect(deriveStreamActivity({ ...n, pendingUserInput: { ...n.pendingUserInput, resolved: true } })).toEqual({ mode: 'working', label: 'Working' });
+    expect(deriveStreamActivity({ ...n, pendingUserInput: null })).toEqual({ mode: 'working', label: 'Working' });
+  });
+
+  it('waits for a pending permission too, unless its tool row is on screen to say so', () => {
+    const permission = { requestId: 2, title: 'git push origin dev', options: [], toolCallId: 't1' };
+    const waiting = { mode: 'waiting', label: 'Waiting for you', waiting: true };
+    // Nothing of the reply shows yet: the wait, not the in-bubble dots.
+    expect(deriveStreamActivity({ ...node({ messages: [assistant({})] }), pendingPermission: permission })).toEqual(waiting);
+    expect(deriveStreamActivity(node({ messages: [assistant({})] }))).toBeNull();
+    expect(deriveStreamActivity({ ...node({ messages: [assistant({ text: 'Pushing now' })] }), pendingPermission: permission })).toEqual(waiting);
+    // Its tool row is live and reads "Waiting for you" itself.
+    const held = node({ messages: [assistant({ toolCalls: [tool('t1', 'Bash', 'running')] })] });
+    expect(deriveStreamActivity({ ...held, pendingPermission: permission })).toBeNull();
+    expect(deriveStreamActivity({ ...held, pendingPermission: { ...permission, toolCallId: 't9' } })).toEqual(waiting);
+  });
+
   it('shows native recovery before the first token, even when the assistant is empty', () => {
     const n = { ...node({ messages: [assistant({})] }), runtimeActivity: 'Restoring original Kiro session' };
     expect(deriveStreamActivity(n)?.label).toBe('Restoring original Kiro session');
@@ -95,6 +119,26 @@ describe('deriveStreamActivity — Kiro plan steps', () => {
       })],
     });
     expect(deriveStreamActivity(n)).toBeNull();
+  });
+
+  // One live row at a time: the plan block above already marks the step in progress.
+  it('leaves the gap to the live tool row or thought line, plan or not', () => {
+    const betweenCalls = node({
+      messages: [assistant({
+        blocks: [{ id: 'b0', kind: 'tool', toolCallId: 't1', section: 'answer', rawOffset: 0 }],
+        toolCalls: [tool('t1', 'bash', 'completed')],
+        plan: [planEntry('resolve conflicts', 'in_progress')],
+      })],
+    });
+    expect(deriveStreamActivity(betweenCalls)).toBeNull();
+    const afterThought = node({
+      messages: [assistant({
+        blocks: [{ id: 'b0', kind: 'thinking', rawText: 'done reasoning', streaming: false }],
+        plan: [planEntry('resolve conflicts', 'in_progress')],
+      })],
+    });
+    expect(deriveStreamActivity(afterThought, { showThoughts: true })).toBeNull();
+    expect(deriveStreamActivity(afterThought, { showThoughts: false })?.detail).toBe('Step 1/1');
   });
 
   it('ignores a plan with no in-progress entry (falls through to fallback)', () => {
@@ -144,8 +188,10 @@ function indicator(n: ChatNodeState) {
   const activity = deriveStreamActivity(n);
   return (
     <StreamActivityIndicator
+      mode={activity?.mode}
       label={activity?.label}
       detail={activity?.detail}
+      waiting={activity?.waiting}
       streamingStartedAt={n.streamingStartedAt}
       live={n.status === 'streaming' && !n.visibleResponseComplete}
     />
@@ -153,6 +199,48 @@ function indicator(n: ChatNodeState) {
 }
 
 describe('StreamActivityIndicator (render)', () => {
+  it('stops dots and the clock while a question waits, then resumes the per-second clock', () => {
+    vi.useFakeTimers();
+    const n = {
+      ...node({ messages: [assistant({ text: 'Choose a direction' })] }),
+      streamingStartedAt: Date.now() - 30_000,
+    };
+    const { container, getByRole, queryByText, rerender } = render(indicator(n));
+    expect(queryByText('30s')).not.toBeNull();
+    expect(container.querySelector('.typing-dot')).not.toBeNull();
+    const pendingUserInput = { requestId: 1, questions: [], answers: [] };
+    rerender(indicator({ ...n, pendingUserInput }));
+    expect(getByRole('status').getAttribute('aria-label')).toBe('Working');
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(getByRole('status').getAttribute('aria-label')).toBe('Waiting for you');
+    expect(queryByText(/^\d+s$/)).toBeNull();
+    for (const dot of container.querySelectorAll('.typing-dot')) expect(dot.closest('[aria-hidden="true"][data-leaving]')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(5000); });
+    rerender(indicator({ ...n, pendingUserInput: { ...pendingUserInput, resolved: true } }));
+    expect(getByRole('status').getAttribute('aria-label')).toBe('Working');
+    expect(queryByText('35s')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(queryByText('36s')).not.toBeNull();
+    rerender(indicator({ ...n, status: 'idle' }));
+    // The last label may still be held for its dwell; after that no clock or timer is left.
+    act(() => { vi.advanceTimersByTime(LABEL_DWELL_MS); });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('hides immediately during label dwell and cancels the pending swap', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<StreamActivityIndicator label="Working" mode="working" live />);
+    rerender(<StreamActivityIndicator label="Thinking" mode="thinking" live />);
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Working');
+    rerender(<StreamActivityIndicator live />);
+    expect(screen.queryByRole('status')).toBeNull();
+    rerender(<StreamActivityIndicator label="Reading" mode="runtime" live />);
+    rerender(<StreamActivityIndicator label="Restoring" mode="runtime" live />);
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Restoring');
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(screen.queryByText('Thinking')).toBeNull();
+  });
+
   it('shows post-cancel cleanup on an idle node without a streaming elapsed timer', () => {
     const n = { ...node({ status: 'idle' }), runtimeActivity: 'Waiting for cancellation to finish', streamingStartedAt: Date.now() - 30_000 };
     const { getByRole, queryByText } = render(indicator(n));
@@ -198,6 +286,17 @@ describe('StreamActivityIndicator (render)', () => {
     rerender(indicator({ ...later, status: 'idle' }));
     rerender(indicator(later));
     expect(getByRole('status').hasAttribute('data-fresh')).toBe(false);
+  });
+
+  it('writes its elapsed time as the agent lines do, past a minute in minutes and seconds', () => {
+    vi.useFakeTimers();
+    const n = {
+      ...node({ messages: [assistant({ blocks: [{ id: 'b0', kind: 'thinking', rawText: 'reasoning', streaming: true }] })] }),
+      streamingStartedAt: Date.now() - 65_000,
+    };
+    const { queryByText } = render(indicator(n));
+    expect(queryByText('1m 5s')).not.toBeNull();
+    expect(queryByText('65s')).toBeNull();
   });
 
   it('renders the "Step N/M" detail chip alongside the plan step label', () => {

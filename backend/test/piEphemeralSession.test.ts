@@ -21,7 +21,7 @@ import { getMichiDataDir } from '../src/services/dataDir';
 import { chatOwner } from './helpers/owners';
 
 const base: PiSessionDeps = {
-  bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+  bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
   preamble: 'Only follow the host prompt.', cwd: os.tmpdir(), enableFollowUps: false,
   workspaceId: 'ws-assistant', ownerUserId: null, owner: chatOwner('n-cmph-pi'), profileHash: 'checkin-profile',
 };

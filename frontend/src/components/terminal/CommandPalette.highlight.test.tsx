@@ -4,7 +4,7 @@ import CommandPalette from './CommandPalette';
 
 const store = vi.hoisted(() => ({ activeProject: null as null | { id: string; name: string; trees: never[]; activeTreeId: null; chatIds: never[] } }));
 vi.mock('../../state/chatStore', () => ({
-  useChatStore: () => ({ activeProject: store.activeProject, projects: store.activeProject ? [store.activeProject] : [], selection: new Set(), clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn(), setSearchHighlightTerm: vi.fn() }),
+  useChatStore: () => ({ activeProject: store.activeProject, projects: store.activeProject ? [store.activeProject] : [], selection: new Set(), clearSelection: vi.fn(), openPane: vi.fn(), openPaneInTree: vi.fn(), createDigest: vi.fn(), createMergedChat: vi.fn(), createThread: vi.fn(), activateTree: vi.fn(), archiveTree: vi.fn(), unarchiveTree: vi.fn(), selectProject: vi.fn(), setFocusedNodeId: vi.fn() }),
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
@@ -34,7 +34,7 @@ describe('CommandPalette highlight', () => {
     render(<CommandPalette activePage="dashboard" setPage={setPage} onClose={vi.fn()} />);
     const input = screen.getByPlaceholderText('Search chats, commands, messages…');
     const shown = rows().map(label);
-    expect(shown[0]).toBe('Go to home');
+    expect(shown[0]).toBe('Home');
     const opening = shown.indexOf('Ask Michi');
     expect(opening).toBeGreaterThan(0);
     // An empty palette opens on Ask Michi, not on the first row.
@@ -42,15 +42,15 @@ describe('CommandPalette highlight', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(activeLabel()).toBe(shown[opening + 1]);
 
-    fireEvent.change(input, { target: { value: 'go' } });
+    fireEvent.change(input, { target: { value: 'settings' } });
     const filtered = rows();
-    expect(label(filtered[0])).toBe('Go to home');
+    expect(label(filtered[0])).toBe('Settings');
     expect(filtered.length).toBeGreaterThan(1);
     expect(filtered[0].dataset.active).toBe('true');
     expect(filtered[0].querySelector('.michi-menu-keys')?.textContent).toMatch(/1$/);
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(activeLabel()).toBe(label(filtered[1]));
     fireEvent.keyDown(input, { key: '1', metaKey: true });
-    expect(setPage).toHaveBeenCalledWith('home');
+    expect(setPage).toHaveBeenCalledWith('settings');
   });
 });

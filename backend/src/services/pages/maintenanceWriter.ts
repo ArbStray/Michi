@@ -3,7 +3,7 @@ import { agentPageOpProblem, PAGE_LIMITS, parseAgentPageOps, type AgentPageEditO
 import type { BlockSource, MaintenancePlan, MaintenanceResourceKind, MaintenanceResourceRef, PageWriteResult } from 'michi-shared';
 import {
   assertMaintenanceAuthority, assertMaintenanceResourceCurrent, freezeMaintenanceResourcePayload, getMaintenancePlan, getMaintenanceReceipt,
-  assertMaintenanceSourceCoverageComplete, listEligibleMaintenanceManifest, maintenanceAuthority, maintenanceOperationKey, maintenancePayloadHash, recordMaintenanceRouting, type AuthorityInput,
+  assertMaintenanceSourceCoverageComplete, listEligibleMaintenanceManifest, maintenanceAuthority, maintenanceOperationKey, receiptMatchesOperation, type MaintenanceReplayOutcome, recordMaintenanceRouting, type AuthorityInput,
   refreshMaintenanceSourceManifest, reobserveRoutedMaintenanceResource, listMaintenanceResourceStates, type MaintenanceResourceState,
 } from './maintenanceRepository';
 import { applyMaintenancePageSet } from './pageWrites';
@@ -83,7 +83,7 @@ function stableIds(operationKey: string, payload: unknown, count: number, prefix
 }
 
 function replayResult(operationKey: string, context: MaintenanceExecutionContext, sourceTurnId: string,
-  payload: unknown, assignedIds: unknown): PageWriteResult | null {
+  payload: unknown, assignedIds: unknown): PageWriteResult | MaintenanceReplayOutcome | null {
   const plan = contextPlan(context, true);
   return runInTransaction(() => {
     assertMaintenanceAuthority(context);
@@ -91,10 +91,10 @@ function replayResult(operationKey: string, context: MaintenanceExecutionContext
     if (!receipt) return null;
     const selected = context.sources.find((source) => source.sourceTurnId === sourceTurnId);
     if (!selected || receipt.planId !== plan.id || receipt.jobId !== context.jobId || receipt.sourceTurnId !== sourceTurnId ||
-        receipt.generation !== plan.generation || receipt.payloadHash !== maintenancePayloadHash(payload, assignedIds) || !sameCanonical(receipt.payload, payload) ||
-        !sameCanonical(receipt.assignedIds, assignedIds) || !sameCanonical(receipt.evidence, selected.evidence)) {
+        receipt.generation !== plan.generation || !receiptMatchesOperation(receipt, payload, assignedIds, selected.evidence)) {
       throw new PageWriteError(409, 'stale_revision', 'Maintenance receipt does not match this operation set');
     }
+    if (!('result' in receipt)) return { outcome: receipt.outcome };
     const result = receipt.result as PageWriteResult;
     if (!result || !Array.isArray(result.applied) || !Array.isArray(result.proposed) || !Array.isArray(result.rejected)) {
       throw new PageWriteError(409, 'stale_revision', 'Stored maintenance receipt result is invalid');
@@ -244,7 +244,7 @@ export function maintenancePagePath(pageId: string, pages: Map<string, { id: str
 }
 
 export function createMaintenanceWriter() {
-  function page(context: MaintenanceExecutionContext, sourceTurnId: string, pageId: string, rawOps: unknown): PageWriteResult {
+  function page(context: MaintenanceExecutionContext, sourceTurnId: string, pageId: string, rawOps: unknown): PageWriteResult | MaintenanceReplayOutcome {
     const plan = contextPlan(context, true);
     const resource = getPlannedMaintenanceResource(context, sourceTurnId, 'page', pageId, true);
     const ops = normalizedPageOps(rawOps);
@@ -264,7 +264,7 @@ export function createMaintenanceWriter() {
       ops.flatMap(op => op.op === 'insert' || op.op === 'update' ? [op.block] : []), page.blocks, resourceEvidence(context, sourceTurnId));
     const frozen = freezeMaintenanceResourcePayload({ ...maintenanceAuthority(context), planId: context.planId, sourceTurnId,
       kind: 'page', resourceId: pageId, payload, assignedIds, now: now() });
-    let result: PageWriteResult;
+    let result: PageWriteResult | MaintenanceReplayOutcome;
     try {
       result = applyMaintenancePageSet({ workspaceId: context.workspaceId, ownerUserId: context.ownerUserId,
         pageId, expectedRevision: resource.revision, source: { kind: 'maintenance', ...context.execution,
@@ -281,7 +281,7 @@ export function createMaintenanceWriter() {
     }
     return requireSuccessfulResourceResult(result);
   }
-  function database(context: MaintenanceExecutionContext, sourceTurnId: string, databaseId: string, rawOps: unknown): PageWriteResult {
+  function database(context: MaintenanceExecutionContext, sourceTurnId: string, databaseId: string, rawOps: unknown): PageWriteResult | MaintenanceReplayOutcome {
     const plan = contextPlan(context, true);
     const resource = getPlannedMaintenanceResource(context, sourceTurnId, 'database', databaseId, true);
     const ops = normalizedDatabaseOps(rawOps);
@@ -309,7 +309,8 @@ function resourceEvidence(context: MaintenanceExecutionContext, sourceTurnId: st
   return requireMaintenanceSource(context, sourceTurnId, true).evidence;
 }
 
-function requireSuccessfulResourceResult(result: PageWriteResult): PageWriteResult {
+function requireSuccessfulResourceResult(result: PageWriteResult | MaintenanceReplayOutcome): PageWriteResult | MaintenanceReplayOutcome {
+  if ('outcome' in result) return result;
   if (result.rejected.length) throw new PageWriteError(409, 'stale_revision', 'Maintenance operation set was rejected atomically and nothing was applied; read the resource again and send a corrected operation set');
   if (!result.applied.length && !result.proposed.length) throw invalid('The operation set made no verified change; record an explicit no-change decision');
   return result;

@@ -5,7 +5,7 @@
  * suggestions were applied and not undone.
  */
 export type PageCardState =
-  | { kind: 'applied'; undone: boolean }
+  | { kind: 'applied'; undone: boolean; undoUntil?: number }
   | { kind: 'suggestion'; resolved: 'accepted' | 'dismissed' | null }
   | { kind: 'created'; removed: boolean };
 

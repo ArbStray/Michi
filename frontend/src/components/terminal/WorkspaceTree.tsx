@@ -1,3 +1,4 @@
+import { useSidebarRowMotion } from './sidebar/sidebarRowMotion';
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects, useStructuralSnapshot } from '../../state/chatStore';
@@ -17,7 +18,7 @@ import { rowKeyDown } from './sidebar/rowKeyboard';
 import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { Row } from './primitives';
 import { Chevron } from './ThreadRow';
-import { rowGeom, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
 import type { Project, ChatNodeState, Tree } from '../../state/chatTypes';
 import { SidebarScroller } from './SidebarScroller';
 import { CheckCheckIcon } from './icons';
@@ -98,12 +99,13 @@ export default function WorkspaceTree({
     markAllRead,
     renameNode,
   } = useChatActions();
+  const { moving } = useSidebarRowMotion();
   const { prefs, setPref } = usePrefs();
   const nodesSnapshot = useChatNodesSnapshot();
   const { openPanes } = useChatPanes();
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   const earlierGroupId = `sidebar-earlier-${useId().replace(/[^\w-]/g, '')}`;
 
   const liveProjects = useMemo(
@@ -135,9 +137,10 @@ export default function WorkspaceTree({
       // ordering if a workspace is later unarchived.
       const liveSet = new Set(ids);
       const tombstones = prefs.workspaceOrder.filter((id) => !liveSet.has(id));
+      moving(sourceId);
       setPref('workspaceOrder', [...next, ...tombstones]);
     },
-    [liveProjects, prefs.workspaceOrder, setPref],
+    [liveProjects, prefs.workspaceOrder, setPref, moving],
   );
   // The drag's order without dragging: past the neighbour in the row's own
   // list. Pinned workspaces keep their pin order, so they get none. One
@@ -246,7 +249,7 @@ export default function WorkspaceTree({
     isBranchMenuTarget,
     renamingNodeId,
     endRename,
-  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer });
+  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer, listsWorkspaces: true });
 
   const toggleWorkspace = useCallback(
     (projectId: string) =>
@@ -267,41 +270,14 @@ export default function WorkspaceTree({
     [snapshotBeforeSwitch, activeProjectId, selectProject, activateTree, onActivate],
   );
 
-  /** Select a project and set its expand state in the same sidebarExpanded
-   *  write as the switch snapshot. `expanded === undefined` preserves whatever
-   *  the snapshot pinned (i.e. the visual state right before the switch). */
+  /** The row's + : make the workspace the one Home starts threads in. */
   const selectProjectStable = useCallback(
-    (projectId: string, expanded?: boolean) => {
-      const sameProject = projectId === activeProjectId;
-      if (sameProject && expanded === undefined) return;
-      snapshotBeforeSwitch(null, projectId, (next) =>
-        expanded === undefined
-          ? next
-          : { ...next, workspaces: { ...next.workspaces, [projectId]: expanded } },
-      );
-      if (!sameProject) selectProject(projectId);
+    (projectId: string) => {
+      if (projectId === activeProjectId) return;
+      snapshotBeforeSwitch(null, projectId);
+      selectProject(projectId);
     },
     [snapshotBeforeSwitch, activeProjectId, selectProject],
-  );
-
-  const toggleWorkspaceExpand = useCallback(
-    (projectId: string) => {
-      // Clicking an INACTIVE workspace is a project switch: activate it and
-      // keep it expanded (never collapse on activation), routing through
-      // selectProjectStable so snapshotBeforeSwitch pins the outgoing
-      // (implicit-active → expanded) workspace before the active flip.
-      // Without this the previously-active workspace silently collapses.
-      // Collapse only happens on a SECOND click, once the workspace is active.
-      if (projectId !== activeProjectId) {
-        selectProjectStable(projectId, true);
-        return;
-      }
-      // Active workspace: plain expand/collapse toggle. Collapsing must NOT
-      // switch active project — that would trigger the focusedPane reveal
-      // effect which re-expands it.
-      toggleWorkspace(projectId);
-    },
-    [activeProjectId, selectProjectStable, toggleWorkspace],
   );
 
   // A row's `actions` and `isThreadExpanded`, one per workspace (per active
@@ -318,7 +294,6 @@ export default function WorkspaceTree({
           toggleBranch,
           activateTree: (treeId) => activateTreeStable(treeId, projectId),
           selectProject: selectProjectStable,
-          toggleWorkspaceExpand,
           createThread: () => {
             createThread();
             onActivate?.();
@@ -351,7 +326,7 @@ export default function WorkspaceTree({
     };
   }, [
     toggleWorkspace, toggleThread, setThreadExpanded, toggleBranch, activateTreeStable, selectProjectStable,
-    toggleWorkspaceExpand, createThread, onActivate, archiveTree, unarchiveTree, pinTree, unpinTree, renameTree,
+    createThread, onActivate, archiveTree, unarchiveTree, pinTree, unpinTree, renameTree,
     deleteTree, moveTreeToWorkspace, renameProject, archiveProject, unarchiveProject, pinProject, unpinProject,
     deleteProject, selectBranch, openBranchMenu, zoomRow, clickThreadRow,
   ]);

@@ -1,3 +1,4 @@
+import { TerminalStatusHeader } from './TerminalStatusHeader';
 import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -102,11 +103,9 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
 
   return (
     <div data-pane-id={item.id} data-pane-kind="terminal" className="terminal-pane" onMouseDown={() => focusPane(item.id)} style={shellStyle}>
-      <div style={{ height: 32, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--term-line)', flexShrink: 0, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
-        <span style={{ color: status === 'ready' ? 'var(--term-digest)' : status === 'exited' ? 'var(--term-danger)' : 'var(--term-muted)' }}>●</span>
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.cwd || '~'}</span>
-        <span>{status === 'exited' ? `exit ${exitCode ?? ''}` : status}</span>
-      </div>
+      <TerminalStatusHeader cwd={item.cwd ?? '~'} status={status}
+        text={status === 'exited' ? `exit ${exitCode ?? ''}` : status}
+        dot={status === 'ready' ? 'var(--term-digest)' : status === 'exited' ? 'var(--term-danger)' : 'var(--term-muted)'} />
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: '8px 8px 4px', background: 'var(--term-pane-bg)' }} />
       {status === 'unavailable' ? (
         <div style={{ padding: '8px 12px', borderTop: '1px solid var(--term-line)', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>

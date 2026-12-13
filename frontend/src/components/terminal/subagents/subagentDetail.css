@@ -1,0 +1,320 @@
+/* The opened subagent detail in Background work (SubagentDetail.tsx,
+   detailParts.tsx): fold rows over what they fold, clamped text with its
+   chevron on its first line, the live steps and the footer line. Every part
+   starts where the row's name starts; chevrons sit in a 10px column at the
+   detail's right edge and text stops 22px before it, under the row's clock.
+   No row carries only a label. */
+
+.subagent-detail {
+  display: flow-root;
+  min-width: 0;
+  font-family: var(--ui-font);
+}
+
+/* ── Fold rows: FoldLine in this layout ── */
+.subagent-fold,
+.t-fold-line.subagent-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  /* FoldLine's touch margin keeps a transcript line in place; these rows stack. */
+  margin-block: 0;
+  border-top: 1px solid var(--term-line);
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+}
+.subagent-detail > .subagent-fold:first-child { border-top: 0; }
+/* The caption: label, then its count. */
+.subagent-fold > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.subagent-fold__label { flex-shrink: 0; }
+.subagent-fold__count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.subagent-fold__bad { color: var(--term-danger-text); }
+.subagent-fold > .t-fold-line__toggle {
+  flex-shrink: 0;
+  width: 10px;
+  color: var(--term-faint);
+}
+/* The row is the target, edge to edge and no further. */
+.subagent-fold > .t-fold-line__toggle::after { inset: 0; border-radius: 0; }
+.t-fold-line.subagent-fold:has(> .t-fold-line__toggle:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .subagent-fold > .t-fold-line__toggle:hover { color: var(--term-fg); }
+}
+.t-fold-line.subagent-fold:has(> .t-fold-line__toggle:active) {
+  background: color-mix(in srgb, var(--term-fg) 5%, transparent);
+}
+
+/* The compact density: the "N earlier" rows, under the live steps and inside
+   an opened list. Quiet, with no rule above. */
+.t-fold-line.subagent-fold--compact {
+  min-height: 24px;
+  border-top: 0;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+
+/* What a fold row opens. */
+.subagent-panel {
+  min-width: 0;
+  padding-bottom: 8px;
+}
+.subagent-panel .subagent-panel { padding-bottom: 0; }
+
+/* ── Steps ── */
+.subagent-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.subagent-steps > li {
+  min-width: 0;
+  list-style: none;
+}
+.subagent-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+}
+/* A step with no output keeps the chevron column empty. */
+.subagent-step:not([role='button']) { padding-right: 22px; }
+.subagent-step[role='button'] { cursor: pointer; }
+.subagent-step[role='button']:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.subagent-step__chev-box {
+  display: inline-flex;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 10px;
+  margin-left: 6px;
+  color: var(--term-faint);
+}
+@media (hover: hover) {
+  .subagent-step[role='button']:hover .subagent-step__chev-box { color: var(--term-fg); }
+}
+.subagent-step__chev {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--t-soft) var(--t-ease);
+}
+.subagent-step[aria-expanded='true'] .subagent-step__chev { transform: rotate(90deg); }
+.subagent-step__out {
+  margin: 0 22px 8px 0;
+  padding: 5px 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  color: var(--term-mid);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-variant-ligatures: none;
+}
+.subagent-step__out[data-failed] { color: var(--term-danger-text); }
+.subagent-steps__dropped {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding-right: 22px;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+
+/* The newest steps while it runs: lines to read, not rows to open. The rest
+   of the list follows the last line directly. */
+.subagent-live {
+  min-width: 0;
+  margin: 0;
+  padding: 5px 0;
+  list-style: none;
+}
+.subagent-live:has(+ .subagent-fold--compact) { padding-bottom: 0; }
+.subagent-live__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 22px;
+  padding-right: 22px;
+  list-style: none;
+}
+
+/* ── Clamped text: the task (2 lines), an error (3), a result (8) ──
+   No header row: a rule above, and while it is clipped or open its › on the
+   first line in the chevron column (.subagent-clamp__toggle). */
+.subagent-clampbox {
+  position: relative;
+  min-width: 0;
+  padding: 8px 22px 8px 0;
+  border-top: 1px solid var(--term-line);
+}
+.subagent-detail > .subagent-clampbox:first-child { border-top: 0; }
+.subagent-clamp {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--term-mid);
+}
+.subagent-clamp[data-clipped] { cursor: pointer; }
+/* Each clamp is its lines times its line height, in the text's own size. */
+.subagent-clamp[data-kind='task'] {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.subagent-clamp[data-kind='task'][data-open='false'] { max-height: 3em; }
+/* The opened task scrolls in a box; an error and a result open in full. */
+.subagent-clamp[data-kind='task'][data-open='true'] {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.subagent-clamp[data-kind='error'] { font-size: var(--fs-xs); }
+.subagent-clamp[data-kind='error'][data-open='false'] { max-height: 4.5em; }
+.subagent-clamp[data-kind='result'] {
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.subagent-clamp[data-kind='result'][data-open='false'] { max-height: 12em; }
+/* The result's blocks sit close: eight lines are eight lines of text. */
+.subagent-result :is(p, ul, ol, pre, blockquote) {
+  margin-top: 0;
+  margin-bottom: 0.25em;
+}
+.subagent-result li {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+/* What the text is, where its place does not say: in its first line. */
+.subagent-clamp__label {
+  float: left;
+  margin-right: 8px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  line-height: 1.5;
+}
+/* The clamp's ›, on the text's first line. Its target is the › and the space
+   round it (24px, 40px on touch), never the text: an opened text stays
+   selectable with its links clickable. */
+.subagent-clamp__toggle {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 10px;
+  height: calc(var(--fs-sm) * 1.5);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--term-faint);
+  cursor: pointer;
+}
+.subagent-clampbox[data-kind='error'] > .subagent-clamp__toggle { height: calc(var(--fs-xs) * 1.5); }
+.subagent-clamp__toggle::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: -7px;
+  width: 24px;
+  height: 24px;
+}
+.subagent-clamp__toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--ui-radius-sm);
+}
+@media (hover: hover) {
+  .subagent-clamp__toggle:hover { color: var(--term-fg); }
+}
+.subagent-clamp__chev {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform var(--t-soft) var(--t-ease);
+}
+.subagent-clamp__toggle[aria-expanded='true'] .subagent-clamp__chev { transform: rotate(90deg); }
+.subagent-task-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.subagent-note {
+  padding: 6px 22px 8px 0;
+  color: var(--term-mid);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.subagent-note[data-quiet] { color: var(--term-muted); }
+
+/* ── Footer: what ran it, and its one action ── */
+.subagent-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  border-top: 1px solid var(--term-line);
+}
+.subagent-detail > .subagent-foot:first-child { border-top: 0; }
+/* One line of whole items: one that does not fit wraps under the line and is cut off. */
+.subagent-foot__meta {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  height: 1.6em;
+  overflow: hidden;
+  color: var(--term-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.subagent-foot__meta > span { white-space: pre; }
+.subagent-foot__action {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* Touch: taller step rows, footer and task box, switched with FoldLine's 40px line (ST-21). */
+@media (hover: none) and (pointer: coarse) {
+  .subagent-fold,
+  .t-fold-line.subagent-fold { min-height: 40px; }
+  .subagent-step { min-height: 32px; }
+  .subagent-foot { min-height: 44px; }
+  .subagent-clamp[data-kind='task'][data-open='true'] { max-height: 336px; }
+  .t-fold-line.subagent-fold--compact { min-height: 32px; }
+  /* Under the live lines nothing else is tapped: its target reaches 4px into the space above and below (40px, ST-21). */
+  .subagent-live + .subagent-fold--compact > .t-fold-line__toggle::after { inset: -4px 0; }
+  /* From 4px into the section, clear of the 4px the "N earlier" row above reaches down. */
+  .subagent-clamp__toggle::after {
+    top: -4px;
+    left: -15px;
+    width: 40px;
+    height: 40px;
+  }
+}

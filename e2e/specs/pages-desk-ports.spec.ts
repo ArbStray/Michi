@@ -99,7 +99,7 @@ test('grid inserts through Components, resizes and reorders without losing conte
   await intro.hover();
   await intro.getByRole('button', { name: 'Add block below' }).click();
   await intro.getByRole('button', { name: 'Other blocks' }).click();
-  await page.getByRole('menuitem', { name: 'Add component', exact: false }).click();
+  await page.getByRole('menuitem', { name: 'Component', exact: true }).click();
   const catalog = page.getByRole('region', { name: 'Built-in components' });
   await catalog.getByRole('searchbox').fill('Responsive grid');
   await catalog.getByRole('button', { name: 'Add Responsive grid to the page', exact: true }).click();

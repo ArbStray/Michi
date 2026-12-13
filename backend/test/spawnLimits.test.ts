@@ -141,9 +141,16 @@ describe('every runtime\'s path', () => {
       parentChatId, cwd: dir, enableFollowUps: true,
       topics: Array.from({ length: count }, (_, i) => ({ title: `${parentChatId}-${i}`, prompt: 'Go' })),
     });
-    await assert.rejects(spawn('grandchild', 1), /reached the branch depth limit/);
+    const [depth] = await spawn('grandchild', 1);
+    assert.ok('error' in depth);
+    assert.match(depth.error.message, /reached the branch depth limit/);
     for (let i = 0; i < 16; i++) node(`c${i}`, 'root');
-    await assert.rejects(spawn('root', 3), /only 2 more branches/);
+    const refused = await spawn('root', 3);
+    assert.equal(refused.length, 3);
+    for (const item of refused) {
+      assert.ok('error' in item);
+      assert.match(item.error.message, /only 2 more branches/);
+    }
     assert.deepEqual(created, []);
     assert.equal((await spawn('child', 2)).length, 2);
   });
@@ -152,12 +159,13 @@ describe('every runtime\'s path', () => {
     let placesLeft = 2;
     const bridge = createAgentToolBridge({
       createChild: async ({ title }) => { placesLeft -= 2; return { chatId: title, nodeId: title }; },
-      spawnRefusal: ({ requested }) => (requested > placesLeft ? 'full' : null),
+      spawnRefusal: ({ requested }) => (requested > placesLeft ? 'spawn limit reached. Fix: do the work in this thread' : null),
     });
     const created = await bridge.spawnBranches({
       parentChatId: 'root', cwd: dir, enableFollowUps: true,
       topics: [{ title: 'a', prompt: 'Go' }, { title: 'b', prompt: 'Go' }],
     });
-    assert.deepEqual(created.map((branch) => branch.title), ['a']);
+    assert.deepEqual(created, [{ title: 'a', prompt: 'Go', chatId: 'a', nodeId: 'a' },
+      { title: 'b', error: { code: 'UNAVAILABLE', message: 'spawn limit reached. Fix: do the work in this thread' } }]);
   });
 });

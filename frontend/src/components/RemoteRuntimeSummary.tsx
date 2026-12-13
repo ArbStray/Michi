@@ -1,8 +1,8 @@
-const LABELS: Record<string, string> = { kiro: 'Kiro', codex: 'Codex', claude: 'Claude Code', crew: 'Kiro Crew', pi: 'Pi', antigravity: 'Antigravity' };
+import { runtimeShortLabel } from 'michi-shared';
 
 /** The runtimes' display names, each once. */
 export function remoteRuntimeNames(runtimes: readonly string[]): string[] {
-  return [...new Set(runtimes)].map(id => LABELS[id] ?? id);
+  return [...new Set(runtimes)].map(id => runtimeShortLabel(id) ?? id);
 }
 
 export function RemoteRuntimeSummary({ runtimes }: { runtimes: string[] }) {

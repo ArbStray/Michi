@@ -29,22 +29,35 @@ test.describe('Custom Agents release flow', () => {
     await expect.poll(() => agents.ensureSessionBodies.some((body) => body.agentDefinitionId === 'agent-e2e')).toBe(true);
 
     // Each Run is a subagent line in the reply that started it: no card, no Run pane.
+    // Two side by side stack into one line, which opens on both.
+    const stack = page.getByTestId('agent-stack');
+    const stackLine = stack.locator('button.agent-line').first();
+    await expect(stackLine).toContainText('2 agents');
     const lines = page.getByTestId('subagent-card');
+    await expect(lines).toHaveCount(0);
+    await stackLine.click();
     await expect(lines).toHaveCount(2);
     await expect(page.getByTestId('agent-run-card')).toHaveCount(0);
     const saved = lines.filter({ hasText: 'Saved Agent completed' });
     await expect(saved).toBeVisible();
     await expect(page.getByRole('group', { name: 'Permission request' })).toHaveCount(0);
-    const background = page.getByTestId('topbar-background-work');
-    await expect(background).toHaveAccessibleName('Background work · Running 1');
+    // On the desktop the pane's caption states its work; the top bar has no button over captions.
+    const badge = page.getByTestId('pane-background-work-badge');
+    await expect(badge).toHaveAccessibleName('Background work · Running 1');
+    await expect(page.getByTestId('topbar-background-work')).toHaveCount(0);
     agents.denyWrite();
     const reason = 'The file is outside this Run’s worktree.';
-    await expect(background).toHaveAccessibleName(`Background work · Running 1 · Restricted 1 · Write · ${reason}`);
+    await expect(badge).toHaveAccessibleName(`Background work · Running 1 · Restricted 1 · Write · ${reason}`);
     await expect(page.getByText(/Waiting for parent approval|Parent agent · \d+:/)).toHaveCount(0);
     await expect(page.getByTestId('pending-interaction-actions')).toHaveCount(0);
-    await expect(background.getByText('Restricted')).toBeVisible();
+    // A lock and its count; the word Restricted is in the tooltip.
+    await expect(badge).toHaveText('1·1');
+    await expect(badge.locator('svg')).toHaveCount(2);
     const desktop = page.viewportSize()!;
     await page.setViewportSize({ width: 390, height: 844 });
+    // A phone has no captions: its top bar keeps the button, one glyph.
+    const background = page.getByTestId('topbar-background-work');
+    await expect(background).toHaveAccessibleName(`Background work · Running 1 · Restricted 1 · Write · ${reason}`);
     await expect(background.getByText('Restricted')).toBeHidden();
     await expect(background.locator('svg').last()).toBeVisible();
     const target = await background.boundingBox();
@@ -63,14 +76,15 @@ test.describe('Custom Agents release flow', () => {
     agents.complete();
     const done = lines.filter({ hasText: 'Ephemeral Agent completed using the existing test results' });
     await expect(done).toBeVisible();
-    await expect(background).toHaveAccessibleName(`Background work · Done 2 · Restricted 1 · Write · ${reason}`);
-    await expect(background.getByText('Done')).toBeVisible();
+    // Nothing of the pane runs any more: its badge goes; the reply's lines and the drawer keep the Runs.
+    await expect(badge).toHaveCount(0);
 
     // The line opens the Background work drawer on the Run, with what only a Run has.
     await done.locator('button[data-subagent-id]').click();
     const detail = page.getByTestId('subagent-detail').filter({ has: page.getByTestId('agent-run-detail-head') });
     await expect(detail).toBeVisible();
-    await expect(detail.getByTestId('agent-run-detail-head')).toContainText('Git worktree');
+    // Where it works is on the detail's footer line; the head holds what it was refused.
+    await expect(detail.getByTestId('subagent-meta')).toContainText('Git worktree');
     const denied = detail.getByRole('group', { name: 'Restricted' });
     await expect(denied).toContainText('Write');
     await expect(denied).toContainText(reason);

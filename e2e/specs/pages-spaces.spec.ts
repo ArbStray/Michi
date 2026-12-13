@@ -40,7 +40,7 @@ test.afterEach(async ({ page }, testInfo) => {
  */
 async function openSpaces(page: Page) {
   await openArea(page, 'spaces');
-  await expect(page.locator('main.spaces-home').getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(page.locator('main.spaces-home').getByRole('heading', { name: 'Pages', level: 1 })).toBeVisible();
   await expect(page.locator('aside[data-companion-panel]')).toHaveCount(0);
 }
 

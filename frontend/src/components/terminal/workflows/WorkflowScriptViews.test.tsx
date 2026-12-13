@@ -1,11 +1,12 @@
 import React, { useEffect } from 'react';
 import { OPEN_BACKGROUND_WORK_EVENT, readOpenBackgroundWorkDetail } from '../backgroundWork/backgroundWorkEvents';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkflowChangesDto, WorkflowNodeDto, WorkflowRunDtoV1, WorkflowScriptPlanViewV1 } from 'michi-shared';
 import { WorkflowRunCard } from './WorkflowRunCard';
 import { WorkflowRunPane } from './WorkflowRunPane';
 import { WorktreeChanges } from './WorktreeChanges';
+import { ConfirmDialogHost } from '../../ui/ConfirmDialog';
 import { WorkflowSaveRow } from './WorkflowSaveRow';
 import { WorkflowScriptReceipt } from './WorkflowScriptReceipt';
 import { useWorkflowPlanCommands } from './useWorkflowPlanCommands';
@@ -102,13 +103,24 @@ describe('script runs on the chat card', () => {
       expect(within(card).getByTestId('workflow-runtimes').textContent).toBe('ClaudeCodexKiro');
       expect(card.textContent).toContain('1.12M / 3M tokens');
       expect(within(card).getByTestId('workflow-started-by').textContent).toBe('Started from /review-loop');
-      expect(card.textContent).toContain('2/3 agents');
+      expect(card.textContent).toContain('Review · 2/4');
       // The one running step, with its runtime's dot.
       expect(within(card).getByTestId('workflow-now-step').querySelector('.wf-rt-dot')).toBeTruthy();
       expect(within(card).getByTestId('workflow-now').textContent).toBe('❯GPT-6.1 solReading src/payments/retry.ts');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the stage total when the next round adds agents', () => {
+    const { rerender } = render(<WorkflowRunCard run={reviewRun()} />);
+    const count = () => screen.getByTestId('workflow-run-card').querySelector('.workflow-run-card__count')?.textContent;
+    expect(count()).toBe('Review · 2/4');
+    rerender(<WorkflowRunCard run={reviewRun({ nodes: [
+      ...reviewRun().nodes.map((item) => item.id === 'p2' || item.parentId === 'p2' ? { ...item, status: 'completed' as const } : item.id === 'p3' ? { ...item, status: 'running' as const } : item),
+      node('revise', { parentId: 'p3', status: 'running', phaseIndex: 3 }),
+    ] })} />);
+    expect(count()).toBe('Revise · 3/4');
   });
 
   it('an agent starting your recipe, and what this run does differently (U10, U19)', () => {
@@ -181,15 +193,31 @@ describe('workflow presentation for script runs', () => {
 });
 
 describe('WorktreeChanges and the save row', () => {
-  it('lists the files and applies, reviews or discards them all together (U12)', () => {
+  it('does not discard when the confirmation is cancelled', async () => {
+    const discard = vi.fn();
+    render(<><ConfirmDialogHost /><WorktreeChanges changes={CHANGES} commands={{ discard }} /></>);
+    fireEvent.click(screen.getByRole('button', { name: /^Discard/ }));
+    expect(discard).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Discard the changes?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it('lists the files and applies, reviews or discards them all together (U12)', async () => {
     const commands = { apply: vi.fn(), reviewDiff: vi.fn(), discard: vi.fn() };
-    const { rerender } = render(<WorktreeChanges changes={CHANGES} commands={commands} />);
+    const { rerender } = render(<><ConfirmDialogHost /><WorktreeChanges changes={CHANGES} commands={commands} /></>);
     const box = screen.getByTestId('workflow-changes');
     expect(box.textContent).toContain('Changes · 14 files in 14 worktrees · not applied');
     expect(within(box).getByRole('list', { name: 'Changed files' }).textContent).toContain('12 more+203−178');
     fireEvent.click(screen.getByRole('button', { name: 'Apply to this checkout' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review diff' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Discard the changes?' });
+    expect(dialog.textContent).toContain('Deletes the 14 worktrees and their changes. This can’t be undone.');
+    expect(commands.discard).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Discard 14 files' }));
+    await waitFor(() => expect(commands.discard).toHaveBeenCalledTimes(1));
     expect([commands.apply, commands.reviewDiff, commands.discard].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
     rerender(<WorktreeChanges changes={CHANGES} commands={commands} pending="apply" />);
     expect((screen.getByRole('button', { name: 'Applying…' }) as HTMLButtonElement).disabled).toBe(true);
@@ -479,6 +507,58 @@ describe('WorkflowScriptReceipt', () => {
     } finally {
       resetWorkflowScriptsAvailability();
     }
+  });
+
+  const started = () => [tool('t2', { status: 'workflow_started', runId: 'wfr_review', revision: 1 }, 'mcp____michi_internal____run_workflow')];
+  const finishedRun = () => reviewRun({ status: 'completed', endedAt: NOW, actions: [], changes: CHANGES });
+
+  it('a finished run is one line that keeps its changes count and opens the run', async () => {
+    const opened = vi.fn();
+    const listener = (event: Event) => opened(readOpenBackgroundWorkDetail(event));
+    window.addEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
+    try {
+      const { container } = withDomain(finishedRun(), <WorkflowScriptReceipt tools={started()} />);
+      const line = await screen.findByTestId('workflow-run-line');
+      expect(line.getAttribute('data-status')).toBe('completed');
+      expect(line.closest('.wf-receipt-card')?.getAttribute('data-run-id')).toBe('wfr_review');
+      expect(within(line).getByTestId('workflow-changes-line').textContent).toBe('14 files changed in 14 worktrees · not applied yet');
+      expect(line.textContent).toBe('Review loopDone10m14 files changed in 14 worktrees · not applied yet');
+      expect(container.querySelector('[data-testid="workflow-run-card"]')).toBeNull();
+      fireEvent.click(within(line).getByRole('button', { name: 'Open workflow review-loop, completed' }));
+      expect(opened).toHaveBeenCalledWith({ nodeId: 'caller', focus: { kind: 'workflow', runKey: RUN_KEY('wfr_review') } });
+    } finally {
+      window.removeEventListener(OPEN_BACKGROUND_WORK_EVENT, listener);
+    }
+  });
+
+  it('a run still going keeps its card', async () => {
+    withDomain(reviewRun(), <WorkflowScriptReceipt tools={started()} />);
+    expect(await screen.findByTestId('workflow-run-card')).toBeTruthy();
+    expect(screen.queryByTestId('workflow-run-line')).toBeNull();
+  });
+
+  it('a finished run whose command failed keeps its card, which shows the error', async () => {
+    const run = finishedRun();
+    const api: WorkflowDomainApi = {
+      get: vi.fn(async () => run), act: vi.fn(async () => { throw new Error('Michi couldn’t reach the backend'); }),
+      answer: vi.fn(async () => run), subscribe: vi.fn(() => () => {}),
+    };
+    let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
+    function Domain() {
+      domain = useOptionalWorkflowDomain();
+      return null;
+    }
+    render(
+      <WorkflowDomainProvider api={api}>
+        <Loaded run={run}><WorkflowScriptReceipt tools={started()} /><Domain /></Loaded>
+      </WorkflowDomainProvider>,
+    );
+    expect(await screen.findByTestId('workflow-run-line')).toBeTruthy();
+    await act(async () => { await domain!.act({ backendConnectionId: 'local', id: 'wfr_review' }, 'stop'); });
+    const card = await screen.findByTestId('workflow-run-card');
+    expect(within(card).getByRole('alert').textContent).toBe('Michi couldn’t reach the backend');
+    expect(within(card).getByTestId('workflow-changes-line').textContent).toBe('14 files changed in 14 worktrees · not applied yet');
+    expect(screen.queryByTestId('workflow-run-line')).toBeNull();
   });
 
   it('ignores a multi-model proposal and other tools', async () => {

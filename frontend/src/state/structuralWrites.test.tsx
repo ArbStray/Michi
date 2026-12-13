@@ -13,7 +13,7 @@
  * the store: one that changes a structural field or the set of nodes without
  * moving the version fails the step that made it.
  */
-import React, { useContext, useEffect } from 'react';
+import { useContext, useEffect } from 'react';
 import { vi } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 

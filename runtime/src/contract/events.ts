@@ -1,4 +1,4 @@
-import type { UsageCharge, RuntimeWarning, AgentSessionState } from 'michi-shared';
+import type { ChatStreamPayloads, TokenCounts, RuntimeWarning, AgentSessionState } from 'michi-shared';
 import type { AgentCommand, PermissionOption, PlanEntry, SubagentActivityPayload, SubagentPatch, UserInputAnswer, UserInputQuestion } from "michi-shared";
 import type { SteeringReport } from 'michi-shared';
 
@@ -11,8 +11,6 @@ export type {
 
 /** Coarse category of a runtime failure. Hosts map it onto their own error vocabulary. */
 export type RuntimeErrorCategory = 'auth' | 'incompatible' | 'capacity' | 'transient' | 'terminal';
-
-export type TokenCounts = { totalTokens?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; reasoningOutputTokens?: number };
 
 export type NormalizedEvent =
     | { kind: "chunk"; text: string }
@@ -44,6 +42,22 @@ export type NormalizedEvent =
            */
           hostTool?: boolean;
       }
+    /**
+     * One file a tool call of this turn changed, as the runtime reported it
+     * (Claude's Edit/Write results, an ACP `diff` block): its whole content
+     * before and after that call. `null` is "the file did not exist" (before)
+     * or "the call deleted it" (after); an absent side is unknown (the runtime
+     * left it out, e.g. as too large). `path` is the runtime's own, usually
+     * absolute. The host keeps the first `before` and the last `after` per
+     * path as the turn's change; nothing of it goes to the chat stream.
+     */
+    | { kind: "file_change"; path: string; before?: string | null; after?: string | null; toolCallId?: string }
+    /**
+     * The turn's net unified diff so far, from a runtime that computes it
+     * itself (Codex `turn/diff/updated`); the last one of a turn replaces the
+     * ones before it. Not sent to the chat stream.
+     */
+    | { kind: "turn_diff"; diff: string }
     | { kind: "heartbeat"; idleMs: number }
     | { kind: "title"; title: string }
     | { kind: "session_state"; state: AgentSessionState }
@@ -57,25 +71,15 @@ export type NormalizedEvent =
     | ({ kind: "subagent_tool_activity" } & SubagentActivityPayload)
     /** `turnTokens`: the running turn's tokens so far, where the runtime reports them as it runs (Codex). */
     | { kind: "context_usage"; contextUsagePercentage: number; turnTokens?: TokenCounts }
-    | {
+    | ({
           kind: "usage_summary";
-          contextUsagePercentage?: number;
-          totalCredits?: number;
-          charge?: UsageCharge;
-          turnDurationMs?: number;
-          source?: string;
-          totalTokens?: number;
-          inputTokens?: number;
-          cachedInputTokens?: number;
-          outputTokens?: number;
-          reasoningOutputTokens?: number;
           /**
-           * The whole turn's counts, where the ones above are only its last
-           * request's (Codex: they size the active context). Absent: the
-           * counts above are the turn's.
+           * Whole-turn counts when the summary counts cover only the last request
+           * (Codex uses those to size the active context). When absent, the
+           * summary counts cover the whole turn.
            */
           turnTokens?: TokenCounts;
-      }
+      } & ChatStreamPayloads['usage_summary'])
     | { kind: "cancel_phase"; phase: "requested" | "acknowledged" | "settled" }
     | { kind: "queue_update"; steering: string[]; followUp: string[] }
     | { kind: "steer_accepted"; text: string; pending?: boolean }

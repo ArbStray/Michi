@@ -1,3 +1,5 @@
+import { useFirstAppearance } from './paneStatusMotion';
+import { TerminalStatusHeader } from './TerminalStatusHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -185,6 +187,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
     });
   };
 
+  const bannerFade = useFirstAppearance(status === 'reconnecting');
   const live = status === 'ready' || status === 'reconnecting' || status === 'exited' || status === 'connecting';
   const shared = peersLabel(peers, phone);
   const statusText = status === 'exited'
@@ -194,16 +197,11 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
 
   return (
     <div data-pane-id={item.id} data-pane-kind="terminal" data-terminal-status={status} className="terminal-pane" onMouseDown={() => focusPane(item.id)} style={keyboardInset ? { ...shellStyle, paddingBottom: keyboardInset } : shellStyle}>
-      <div className="backend-terminal__header">
-        <span className={status === 'reconnecting' ? 'backend-terminal__dot backend-terminal__dot--wait' : 'backend-terminal__dot'} style={{ color: dot }}>●</span>
-        <span className="backend-terminal__cwd">{item.cwd || '~'}</span>
-        {shared && live ? <span className="backend-terminal__shared">{shared}</span> : null}
-        <span className="backend-terminal__status">{statusText}</span>
-      </div>
+      <TerminalStatusHeader cwd={item.cwd ?? '~'} status={status} dot={dot} text={statusText ?? status} shared={live ? shared : null} />
       <div className="backend-terminal__body" data-dim={status === 'reconnecting' || undefined}>
         <div ref={hostRef} className="backend-terminal__host" aria-hidden={!live || undefined} />
         {status === 'reconnecting' ? (
-          <div className="backend-terminal__banner" role="status">
+          <div className="backend-terminal__banner" data-pane-notice-arrived={bannerFade || undefined} role="status">
             <span className="backend-terminal__spinner" aria-hidden />
             <span><strong>Reconnecting…</strong> The shell keeps running on this machine. Output you missed will catch up.</span>
           </div>
@@ -213,7 +211,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
             <div className="backend-terminal__glyph" aria-hidden>&gt;_</div>
             {status === 'off' ? (
               <>
-                <div className="backend-terminal__title">Terminal is off on this phone</div>
+                <div className="backend-terminal__title">Terminal is off here</div>
                 <p>Terminals run on the machine Michi runs on, with your account. To use them here, turn on <span className="backend-terminal__path">Settings › Phone access › Terminal</span> on your computer.</p>
                 <Button onClick={() => setGeneration((value) => value + 1)}>Try again</Button>
               </>

@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { saveCustomPiEndpoint, type AgentProviderInfo } from '../../../../services/api';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Button } from '../../../ui/controls';
+import { SettingsNote } from './SettingsMotion';
 import { SettingsRow } from './SettingsSection';
 
 export function CustomEndpointRows({ provider, model, onChanged }: { provider: AgentProviderInfo; model?: string; onChanged: () => void }) {
@@ -37,7 +38,7 @@ export function CustomEndpointRows({ provider, model, onChanged }: { provider: A
         value={baseUrl} readOnly={!urlEditable} disabled={saving} placeholder="https://api.example.com/v1"
         onChange={e => { setBaseUrl(e.target.value); setKey(''); setError(''); }} />
     </SettingsRow>
-    <SettingsRow label="Model ID" labelFor={`${id}-model`} description="Enter a model ID, or save the endpoint and choose a listed model in the Model setting.">
+    <SettingsRow label="Model ID" labelFor={`${id}-model`} description="Enter a model ID, or save the endpoint and pick a listed model under New chats.">
       <input id={`${id}-model`} className="ui-input" autoComplete="off" spellCheck={false} value={modelId} disabled={saving}
         onChange={e => setModelId(e.target.value)} />
     </SettingsRow>
@@ -49,7 +50,7 @@ export function CustomEndpointRows({ provider, model, onChanged }: { provider: A
       </>}>
       {!keyFromEnv && <input id={`${id}-key`} className="ui-input" type="password" value={apiKey} disabled={saving}
         autoComplete="off" spellCheck={false} onChange={e => setKey(e.target.value)} />}
-      {error && <p role="alert" className="settings-row__note">{error}</p>}
+      <SettingsNote failed>{error && <p role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
     </SettingsRow>
   </form>;
 }

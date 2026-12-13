@@ -341,3 +341,23 @@ test('forwards terminal streams, input and resize with their own methods only', 
   await until(() => frames.filter((frame) => frame.type === 'error').length === rejected.length);
   assert.equal(f.requests.length, allowed.length);
 });
+
+test('dictation permits only GET stream and POST audio through the mux', async t => {
+  const f = await fixture(t);
+  const { socket, frames } = await f.connect();
+  const path = '/api/backend-connections/remote/proxy/dictation/abc-1';
+  const body = { seq: 0, pcm: 'AAA=' };
+  const opens = [
+    { path: `${path}/stream`, method: 'GET' },
+    { path: `${path}/audio`, method: 'POST', body: JSON.stringify(body) },
+    { path: `${path}/stream`, method: 'POST' },
+    { path: `${path}/audio`, method: 'GET' },
+    { path: `${path}/end`, method: 'POST' },
+    { path, method: 'DELETE' },
+  ];
+  opens.forEach((open, i) => socket.send(JSON.stringify({ type: 'open', id: String(i), ...open })));
+  await until(() => frames.filter(frame => frame.type === 'headers' || frame.type === 'error').length === opens.length);
+  assert.deepEqual(frames.filter(frame => frame.type === 'error').map(frame => frame.id), ['2', '3', '4', '5']);
+  assert.equal(f.requests.length, 2);
+  assert.deepEqual(f.requests.find(request => request.path.endsWith('/audio'))?.body, body);
+});

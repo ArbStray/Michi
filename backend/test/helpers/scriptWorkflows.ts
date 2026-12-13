@@ -125,6 +125,7 @@ export function makeService(steps: FakeSteps, options: {
   runtimeCheck?: ScriptWorkflowServiceDeps['runtimeCheck'];
   roleLabels?: ScriptWorkflowServiceDeps['roleLabels'];
   callerProfile?: ScriptWorkflowServiceDeps['callerProfile'];
+  activeCallerTurnId?: ScriptWorkflowServiceDeps['activeCallerTurnId'];
   readyModels?: ScriptWorkflowServiceDeps['readyModels'];
   permissionOf?: ScriptWorkflowServiceDeps['permissionOf'];
 } = {}): {
@@ -139,6 +140,7 @@ export function makeService(steps: FakeSteps, options: {
     runtimeCheck: options.runtimeCheck ?? (() => null),
     callerProfile: options.callerProfile ?? (() => ({ runtimeId: 'claude', modelId: 'claude-opus-5-5' })),
     workspaceOfNode: (nodeId) => (nodeId === CALLER ? WORKSPACE : null),
+    activeCallerTurnId: options.activeCallerTurnId ?? (() => null),
     executors: { ...steps.executors(), ...options.executors },
     snapshotEvery: { ms: 0, effects: 1 },
     ...(options.pool ? { pool: options.pool } : {}),

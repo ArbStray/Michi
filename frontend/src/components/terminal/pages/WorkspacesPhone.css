@@ -66,7 +66,7 @@
   font-size: var(--fs-lg);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: background var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease);
+  transition: background-color var(--t-quick) var(--t-ease), border-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
 .ws-phone__chip b {
   margin-right: -3px;
@@ -77,6 +77,7 @@
 .ws-phone__chip[data-tone='running'] b { color: var(--term-run); }
 .ws-phone__chip[data-tone='waiting'] { border-color: color-mix(in srgb, var(--term-waiting) 45%, var(--term-line)); }
 .ws-phone__chip[data-tone='waiting'] b { color: var(--term-waiting-text); }
+.ws-phone__chip:active,
 .ws-phone__chip[aria-pressed='true'] {
   color: var(--term-fg);
   background: var(--term-alt);
@@ -420,3 +421,10 @@
   .ws-phone__chevron { transition: none; }
 }
 :root[data-reduce-motion='on'] .ws-phone__chevron { transition: none; }
+
+.ws-phone__open,
+.ws-phone__more { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }
+.ws-phone__open:active,
+.ws-phone__more:active,
+.ws-phone__chip:active,
+.ws-phone__chip[aria-pressed='true'] { transition: none; }

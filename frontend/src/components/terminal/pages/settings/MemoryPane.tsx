@@ -1,4 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useSettingsResourceKey } from './useSettingsResourceKey';
+import { writeResource } from '../../../../state/pages/resourceCache';
+import { useCachedRead } from '../../../../state/cachedRead';
+import { SettingsWait, SettingsNote } from './SettingsMotion';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { plural, type MemoryMode, type MemoryRecord } from 'michi-shared';
 import type { PageId } from '../../../../state/commands';
 import { API_BASE_URL } from '../../../../config/env';
@@ -46,8 +50,15 @@ const MANAGE_KEY = 'manage';
 
 export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   const context = useMemoryContext(onNav);
-  const [settings, setSettings] = useState<{ status: 'loading' | 'ready' | 'unavailable' | 'error'; mode: MemoryMode | null; error: string | null }>(
-    { status: 'loading', mode: null, error: null });
+  const settingsKey = useSettingsResourceKey('memory-settings', API_BASE_URL);
+  const allMemoriesKey = useSettingsResourceKey('memory-library', API_BASE_URL, 'all');
+  const companionMemoriesKey = useSettingsResourceKey('memory-library', API_BASE_URL, 'companion');
+  const read = useCachedRead(settingsKey, async () => {
+    try { return { available: true, mode: (await fetchMemorySettings()).mode }; }
+    catch (error) { if (isMemoryUnavailable(error)) return { available: false, mode: null }; throw error; }
+  });
+  const [pendingMode, setPendingMode] = useState<MemoryMode | null>(null);
+  const settings = { status: read.data ? (read.data.available ? 'ready' : 'unavailable') : read.status, mode: pendingMode ?? read.data?.mode, error: read.error };
   const [modeSaving, setModeSaving] = useState(false);
   const [modeError, setModeError] = useState<string | null>(null);
   // Goes up once every memory was deleted: the memories and About the user are read again.
@@ -57,7 +68,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   const library = useMemoryLibrary(resets, filter === 'companion' ? 'companion' : 'all');
   const profile = useMemoryProfile(resets);
   const shelves = useMemo(() => shelvesOf(library.records), [library.records]);
-  const [level, setLevel] = useState<MemoryLevel | null>(initialCompanion ? { kind: 'manage' } : null);
+  const [level, setLevel] = useState<MemoryLevel | null>(initialCompanion ? { kind: 'manage', back: true } : null);
   const [query, setQuery] = useState('');
   const root = useRef<HTMLDivElement>(null);
 
@@ -77,40 +88,27 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   };
   const backFromMemory = (record: MemoryRecord, from: string | null) => {
     if (from && findTopic(shelves, from)) {
-      setLevel({ kind: 'topic', key: from });
+      setLevel({ kind: 'topic', key: from, back: true });
       focusRow(memoryRowKey.memory(record.id));
     } else {
       toManage(query.trim() ? memoryRowKey.memory(record.id) : memoryRowKey.topic(topicKey(record.scope, topicOf(record))));
     }
   };
 
-  const loadSettings = useCallback(async () => {
-    setSettings((current) => ({ ...current, status: current.mode ? current.status : 'loading', error: null }));
-    try {
-      const value = await fetchMemorySettings();
-      setSettings({ status: 'ready', mode: value.mode, error: null });
-    } catch (error) {
-      if (isMemoryUnavailable(error)) setSettings({ status: 'unavailable', mode: null, error: null });
-      else setSettings({ status: 'error', mode: null, error: errorText(error) });
-    }
-  }, []);
-  useEffect(() => { void loadSettings(); }, [loadSettings]);
-
   // On is 'auto'. Only an older backend still answers 'explicit', which is on too.
   const turn = async (on: boolean) => {
     const mode: MemoryMode = on ? 'auto' : 'off';
     if (modeSaving || mode === settings.mode) return;
-    const previous = settings.mode;
     setModeSaving(true);
     setModeError(null);
-    setSettings((current) => ({ ...current, mode }));
+    setPendingMode(mode);
     try {
       const saved = await saveMemorySettings(mode);
-      setSettings((current) => ({ ...current, mode: saved.mode }));
+      writeResource(settingsKey, { available: true, mode: saved.mode });
     } catch (error) {
-      setSettings((current) => ({ ...current, mode: previous }));
       setModeError(`Couldn’t turn memory ${on ? 'on' : 'off'}: ${errorText(error)}`);
     } finally {
+      setPendingMode(null);
       setModeSaving(false);
     }
   };
@@ -122,7 +120,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
   if (settings.status === 'error' || !settings.mode) {
     return (
       <SettingsSection title="Memory">
-        <SettingsErrorRow message={`Couldn’t load Memory${settings.error ? `: ${settings.error}` : ''}.`} onRetry={loadSettings} />
+        <SettingsErrorRow message={`Couldn’t load Memory${settings.error ? `: ${settings.error}` : ''}.`} onRetry={read.refresh} />
       </SettingsSection>
     );
   }
@@ -137,13 +135,13 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
       return levelPage(<MemoryDetailLevel key={record.id} record={record} library={library} context={context}
         backLabel={from ? topicTitle(from) : 'Your memories'}
         onBack={() => backFromMemory(record, level.from)}
-        onDeleted={() => { if (from) setLevel({ kind: 'topic', key: from.key }); else toManage(); }} />);
+        onDeleted={() => { if (from) setLevel({ kind: 'topic', key: from.key, back: true }); else toManage(); }} />);
     }
   }
   if (level?.kind === 'topic') {
     const topic = findTopic(shelves, level.key);
     if (topic) {
-      return levelPage(<MemoryTopicLevel key={topic.key} topic={topic} library={library} profile={profile} context={context} memoryOn={on}
+      return levelPage(<MemoryTopicLevel entrance={!level.back} key={topic.key} topic={topic} library={library} profile={profile} context={context} memoryOn={on}
         onBack={() => toManage(memoryRowKey.topic(topic.key))}
         onOpenMemory={(id) => setLevel({ kind: 'memory', id, from: topic.key })}
         onDeleted={() => toManage()} />);
@@ -166,15 +164,20 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
       <SettingsSection title="Memory">
         <SettingsRow label="Use memory"
           tip="Agents read your memories and save what you tell them. Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home."
-          control={<Switch on={on} disabled={modeSaving} aria-label="Use memory" onChange={(next) => { void turn(next); }} />}>
-          {modeSaving && <p className="settings-row__note" role="status">Saving…</p>}
-          {modeError && <p className="settings-row__note" role="alert">{modeError}</p>}
+          control={<Switch on={on} busy={modeSaving} aria-label="Use memory" onChange={(next) => { void turn(next); }} />}>
+          {modeSaving && <SettingsWait busy label="Saving…" />}
+          <SettingsNote failed>{modeError && <p className="settings-row__note" role="alert">{modeError}</p>}</SettingsNote>
         </SettingsRow>
         <LearnFromConversations memoryOn={on} />
         {library.status === 'loading' ? <SettingsSkeleton rows={1} /> : library.status === 'error'
           ? <SettingsErrorRow message={`Couldn’t load your memories: ${library.error}.`} onRetry={library.reload} />
           : <SettingsNavRow label="Your memories" value={summary} onOpen={() => setLevel({ kind: 'manage' })} />}
-        <DeleteAllMemories onDeleted={() => { setResets((count) => count + 1); }} />
+        <DeleteAllMemories onDeleted={() => {
+          const empty = { records: [], truncated: false };
+          writeResource(allMemoriesKey, empty);
+          writeResource(companionMemoriesKey, empty);
+          setResets((count) => count + 1);
+        }} />
       </SettingsSection>
       <MemoryGuesses memoryOn={on} reloadKey={resets} onMemoriesChanged={() => { void library.reload(); }} />
     </div>
@@ -208,8 +211,8 @@ function DeleteAllMemories({ onDeleted }: { onDeleted: () => void }) {
   };
   return (
     <SettingsRow label="Delete all memories"
-      control={<Button size="sm" danger disabled={busy} onClick={() => { void run(); }}>{busy ? 'Deleting…' : 'Delete all…'}</Button>}>
-      {note && <p className="settings-row__note" role={note.tone === 'error' ? 'alert' : 'status'} data-tone={note.tone === 'ok' ? 'ok' : undefined}>{note.text}</p>}
+      control={<Button busy={busy} busyLabel="Deleting…" size="sm" danger onClick={() => { void run(); }}>Delete all…</Button>}>
+      <SettingsNote failed={note?.tone === 'error'}>{note && <p className="settings-row__note" role={note.tone === 'error' ? 'alert' : 'status'} data-tone={note.tone === 'ok' ? 'ok' : undefined}>{note.text}</p>}</SettingsNote>
     </SettingsRow>
   );
 }
@@ -243,19 +246,11 @@ function learningView(status: MemoryExtractionStatus): { on: boolean; supported:
  * ask them to.
  */
 function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
-  const [state, setState] = useState<{ status: 'loading' | 'ready' | 'unavailable' | 'error'; value: MemoryExtractionStatus | null; error: string | null }>(
-    { status: 'loading', value: null, error: null });
+  const key = useSettingsResourceKey('memory-learning', API_BASE_URL);
+  const { data, status: readStatus, error, refresh: load } = useCachedRead(key, async () => ({ value: await fetchMemoryExtractionStatus() }));
+  const state = { value: data?.value, status: data && !data.value ? 'unavailable' : readStatus, error };
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      const value = await fetchMemoryExtractionStatus();
-      setState(value ? { status: 'ready', value, error: null } : { status: 'unavailable', value: null, error: null });
-    } catch (error) {
-      setState((current) => ({ status: current.value ? 'ready' : 'error', value: current.value, error: errorText(error, 'unknown error') }));
-    }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
 
   // A stopped one starts again the same way: resume.
   const turn = async (on: boolean) => {
@@ -263,7 +258,7 @@ function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
     setActionError(null);
     try {
       const value = await setMemoryExtractionPaused(!on);
-      if (value) setState({ status: 'ready', value, error: null });
+      if (value) writeResource(key, { value });
       else await load();
     } catch (error) {
       setActionError(`Couldn’t turn learning from conversations ${on ? 'on' : 'off'}: ${errorText(error, 'unknown error')}`);
@@ -273,7 +268,7 @@ function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
   };
 
   const tip = 'In the background, agents read your finished conversations and save what they say about you. Off: they save only what you ask them to.';
-  if (!memoryOn) return <SettingsRow label="Learn from conversations" disabled description="Needs Use memory"
+  if (!memoryOn) return <SettingsRow label="Learn from conversations" disabled reason="Needs Use memory"
     control={<Switch on={state.value ? learningView(state.value).on : false} disabled aria-label="Learn from conversations" onChange={turn} />} />;
   if (state.status === 'unavailable') {
     return <SettingsRow label="Learn from conversations" tip={tip} description="This Michi backend can’t save memories in the background yet." />;
@@ -286,7 +281,7 @@ function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
   const view = learningView(status);
   return (
     <SettingsRow label="Learn from conversations" tip={tip} description={status.state === 'stopped' ? <span className="memory-stopped">{view.line}</span> : view.line}
-      control={view.supported && <Switch on={view.on} disabled={busy} aria-label="Learn from conversations" onChange={(next) => { void turn(next); }} />}>
+      control={view.supported && <Switch on={view.on} busy={busy} aria-label="Learn from conversations" onChange={(next) => { void turn(next); }} />}>
       {view.on && status.stateReason && <p className="settings-row__note">{status.stateReason}</p>}
       {view.on && status.lastError && <p className="settings-row__note" role="alert">Last error: {status.lastError}</p>}
       {status.state === 'stopped' && <Button size="sm" disabled={busy} onClick={() => { void turn(true); }}>Try again</Button>}

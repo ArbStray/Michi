@@ -4,10 +4,6 @@ export function providerRequiresUserKey(provider: Partial<AgentProviderInfo>): b
   return provider.requiresUserKey !== false;
 }
 
-export function providerModelLocked(provider: Partial<AgentProviderInfo>): boolean {
-  return provider.modelLocked === true;
-}
-
 export function providerOptionSuffix(provider: Partial<AgentProviderInfo>): string {
   if (!providerRequiresUserKey(provider)) {
     // Distinguish Bedrock from built-in providers like openrouter-free.

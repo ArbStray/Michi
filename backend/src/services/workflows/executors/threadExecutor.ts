@@ -11,8 +11,8 @@
  * the run records in multi_model_turns, its thread_key the role: that turn
  * is a workflow step for services/turnGuard.ts, so a read-only role runs
  * under HostTurnGuard 'readonly' and a writing one under its lane rules. A
- * writing role works in the checkout, one writer at a time there
- * (CheckoutWriteLock). Its permission asks are hosted on the run's card
+ * writing role uses its conversation worktree when available. Writers in
+ * the shared checkout take turns (CheckoutWriteLock). Its permission asks are hosted on the run's card
  * (v2's approvalsMirror.ts).
  *
  * With a schema the turn hands its result in with submit_result
@@ -26,6 +26,7 @@ import {
   type ChatStreamEvent,
   type DurableMessageMetadata,
   type MultiModelPermissionMode,
+  type WorkflowRoleAccess,
   type WorkflowUsage,
 } from 'michi-shared';
 import type { AgentSession } from '../../../agents/types';
@@ -63,6 +64,8 @@ export interface ThreadExecutorDeps {
   /** The caller's title, for the branch's "From …" caption. */
   titleOf(nodeId: string): string | null;
   runtimeLabel(runtimeId: string): string;
+  worktreeCwd(nodeId: string): string | null;
+  threadRefusal(runtimeId: string, access: WorkflowRoleAccess, sessionLane?: boolean): string | null;
   /** carrySenderTrust: the step turn holds what the caller's turn read from outside, if it did. */
   carryTrust?(fromNodeId: string, fromTurnId: string | null, to: { nodeId: string; turnId: string }, runtimeId: string): void;
   /** Chat frames of every turn (chatHub.subscribeBackground), for a step's tools and asks. */
@@ -130,14 +133,6 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
     if (ctx.signal.aborted) return { status: 'cancelled', error: 'cancelled' };
     const schema = request.schema === null ? null : checkStepSchema(request.schema);
     if (schema && !schema.ok) return failed(`say(): ${schema.message}`);
-    let releaseCheckout: (() => void) | null = null;
-    if (ctx.role.access === 'write') {
-      try {
-        releaseCheckout = await this.deps.writeLock.acquire(ctx.run.workspaceId, ctx.signal, ctx.attach !== null);
-      } catch {
-        return { status: 'cancelled', error: 'cancelled' };
-      }
-    }
     const step = schema?.ok ? openStepResult(schema.schema, schema.validate, 'tool') : null;
     let nodeId: string | null = null;
     try {
@@ -151,7 +146,6 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
       return failed(`The branch thread could not start: ${errorText(error)}`);
     } finally {
       if (step && nodeId) threadResultSlots.close(nodeId, step);
-      releaseCheckout?.();
     }
   }
 
@@ -176,6 +170,7 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
       childNodeId,
       permissionMode: permission.mode,
       approveForMe: permission.approveForMe,
+      serviceTier: role.profile.serviceTier ?? null,
       choice: {
         runtimeId: role.profile.runtimeId,
         providerId: role.profile.providerId ?? null,
@@ -187,6 +182,8 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
       context: fork ? 'fork' : 'fresh',
       askMessageId: fork ? this.deps.store.askMessageIdFor(run.callerNodeId, run.callerTurnId ?? null) : null,
       title: `${ctx.roleName} · ${runtimeLabel}`.slice(0, TITLE),
+      access: role.access,
+      isolation: role.isolation,
     });
     this.threads.set(key, child.childNodeId);
     ctx.progress({ threadNodeId: child.childNodeId });
@@ -210,7 +207,10 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
     }
     let text = step ? `${request.prompt}\n\n${resultInstructions(step.schema, 'tool')}` : request.prompt;
     for (let attempt = 1; ; attempt += 1) {
-      if (ctx.signal.aborted) return { status: 'cancelled', error: 'cancelled', ...(usage() ? { usage: usage() } : {}) };
+      if (ctx.signal.aborted) {
+        opened?.release();
+        return { status: 'cancelled', error: 'cancelled', ...(usage() ? { usage: usage() } : {}) };
+      }
       const turnId = `mm-wf-${this.newId()}`;
       const outcome = await this.runTurn(ctx, nodeId, turnId, text, attempt, opened, deadline);
       opened = undefined;
@@ -259,6 +259,7 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
         plan: { runId: run.runId, step: 'step', stepId: ctx.roleName, laneKey: ctx.roleName, laneLabel: ctx.label ?? ctx.roleName, access: role.access, attempt },
       },
     };
+    let releaseCheckout: (() => void) | undefined;
     try {
       const handle = startPlanTurn(this.deps.turnDeps, {
         ownerUserId: run.ownerUserId,
@@ -270,7 +271,17 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
         ...(opened ? { opened } : {}),
         shouldStart: () => !ctx.signal.aborted && !timedOut,
         signal: step.signal,
-        beforeStart: (session) => this.deps.carryTrust?.(run.callerNodeId, run.callerTurnId ?? null, { nodeId, turnId }, session.runtimeId),
+        // Check after each session open, including a restore whose worktree disappeared.
+        waitToStart: role.access === 'write' ? async () => {
+          if (!releaseCheckout && !this.deps.worktreeCwd(nodeId)) {
+            releaseCheckout = await this.deps.writeLock.acquire(run.workspaceId, step.signal);
+          }
+        } : undefined,
+        beforeStart: (session) => {
+          const refusal = this.deps.threadRefusal(session.runtimeId, role.access, session.workflowLane);
+          if (refusal) throw new Error(refusal);
+          this.deps.carryTrust?.(run.callerNodeId, run.callerTurnId ?? null, { nodeId, turnId }, session.runtimeId);
+        },
         onBegan: () => {
           began = true;
           ctx.progress({ threadNodeId: nodeId, turnId });
@@ -281,6 +292,7 @@ export class ThreadExecutor implements WorkflowThreadExecutor {
       if (!began && outcome.kind !== 'completed' && this.deps.isShuttingDown?.()) return 'unstarted_at_shutdown';
       return timedOut ? 'timed_out' : outcome;
     } finally {
+      releaseCheckout?.();
       ctx.signal.removeEventListener('abort', onAbort);
       if (timer) clearTimeout(timer);
       this.live.delete(turnId);

@@ -49,6 +49,15 @@ beforeEach(() => {
   resetSpaceConversationsForTests();
 });
 
+describe('Dictation in the Start a task sheet', () => {
+  it('offers the composer mic just before Start', async () => {
+    const { region } = await openSheet();
+    const mic = within(region).getByRole('button', { name: 'Dictate' });
+    const start = within(region).getByRole('button', { name: 'Start' });
+    expect(mic.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe('Esc in the Start a task sheet, real composer', () => {
   it('closes the sheet from the composer', async () => {
     const { editor } = await openSheet();

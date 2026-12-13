@@ -265,7 +265,6 @@ vi.mock('../services/api', () => ({
   ensureSession: vi.fn().mockResolvedValue({ chatId: 'fake', currentModeId: null, resumeStrategy: 'fresh' }),
   streamMessage: vi.fn(() => () => {}),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChat: () => Promise.resolve(),
 }));
@@ -391,33 +390,5 @@ describe('reduceProject context actions', () => {
             type: 'unpin-context', projectId: 'p1', contextId: id,
         });
         expect(unpinned.artifacts![0].pinnedAt).toBeUndefined();
-    });
-
-    it('rename-context validates name format', () => {
-        const withOne = reduceProject(baseProject, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { name: 'api-spec', filePath: 'docs/api.md' },
-        });
-        const id = withOne.artifacts![0].id;
-        const renamed = reduceProject(withOne, {
-            type: 'rename-context', projectId: 'p1', contextId: id, newName: 'invalid name!',
-        });
-        expect(renamed.artifacts![0].name).toBe('api-spec'); // unchanged
-    });
-
-    it('rename-context rejects duplicate names', () => {
-        let p = reduceProject(baseProject, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { name: 'foo', filePath: 'a.txt' },
-        });
-        p = reduceProject(p, {
-            type: 'upsert-context', projectId: 'p1',
-            context: { name: 'bar', filePath: 'b.txt' },
-        });
-        const barId = p.artifacts![1].id;
-        const renamed = reduceProject(p, {
-            type: 'rename-context', projectId: 'p1', contextId: barId, newName: 'foo',
-        });
-        expect(renamed.artifacts![1].name).toBe('bar'); // unchanged
     });
 });

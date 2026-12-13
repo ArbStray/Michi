@@ -2,14 +2,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import type { WorkflowRunDtoV1 } from 'michi-shared';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
-import { resetPendingSightingsForTest } from '../../../state/backgroundWork';
+import { resetPendingSightingsForTest, type BackgroundWorkIndicator, type RunningWorkCounts } from '../../../state/backgroundWork';
 import type { ChatMessage, ChatNodeState, SubagentInfo } from '../../../state/chatTypes';
 import {
   WorkflowDomainProvider,
   useOptionalWorkflowDomain,
   type WorkflowDomainApi,
 } from '../../../state/workflowDomain';
-import { usePaneBackgroundWorkCounts } from './usePaneBackgroundWork';
+import { usePaneWorkIndicator } from './usePaneBackgroundWork';
+
+const IDLE: RunningWorkCounts = { subagents: 0, workflows: 0 };
+/** A pane's running counts as its badge reads them, idle when it shows none. */
+const countsOf = (indicator: BackgroundWorkIndicator | null): RunningWorkCounts =>
+  indicator ? { ...indicator.running, ...(indicator.waiting ? { waiting: true } : {}) } : IDLE;
+
+/**
+ * One caption per pane, as the top bar mounts them: each reads its own pane,
+ * and `renders` counts how often each one rendered.
+ */
+function Panes({ paneIds, format, renders }: {
+  paneIds: readonly string[];
+  format: (counts: RunningWorkCounts) => string;
+  renders?: Record<string, number>;
+}) {
+  return <span data-testid="counts">{paneIds.map((id, index) => <Pane key={id} id={id} first={index === 0} format={format} renders={renders} />)}</span>;
+}
+function Pane({ id, first, format, renders }: { id: string; first: boolean; format: (counts: RunningWorkCounts) => string; renders?: Record<string, number> }) {
+  if (renders) renders[id] = (renders[id] ?? 0) + 1;
+  const indicator = usePaneWorkIndicator(id, 'ws');
+  return <>{first ? '' : ' '}{format(countsOf(indicator))}</>;
+}
 
 function subagent(patch: Partial<SubagentInfo> & { sessionId: string }): SubagentInfo {
   return { sessionName: '', agentName: '', initialQuery: '', status: 'working', group: '', dependsOn: [], ...patch };
@@ -45,8 +67,8 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   };
 }
 
-describe('usePaneBackgroundWorkCounts', () => {
-  it('counts running work per chat pane and re-renders only when a count changes', () => {
+describe('usePaneWorkIndicator', () => {
+  it('counts running work per chat pane; stream chunks re-render no caption, a run only its own', () => {
     const working = subagent({ sessionId: 's1', currentTool: 'Read a.ts' });
     const tail = (text: string, roster: SubagentInfo[]): ChatMessage => ({ id: 'a1', role: 'assistant', text, toolCalls: [], subagents: roster, streaming: true });
     const store = nodeStore({ n1: chat('n1', [tail('', [working])]), n2: chat('n2', []) });
@@ -55,15 +77,13 @@ describe('usePaneBackgroundWorkCounts', () => {
       get: vi.fn(), act: vi.fn(), answer: vi.fn(),
       subscribe: vi.fn((_workspaceId, options) => { handlers.push(options); return () => {}; }),
     };
+    // A launcher pane is no conversation: it never counts.
     const paneIds = ['n1', 'n2', 'launcher'];
-    const paneItems = { launcher: { kind: 'launcher' } };
-    let renders = 0;
+    const renders: Record<string, number> = {};
     let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
     function Probe() {
-      renders += 1;
       domain = useOptionalWorkflowDomain();
-      const countsFor = usePaneBackgroundWorkCounts(paneIds, paneItems);
-      return <span data-testid="counts">{paneIds.map((_, index) => `${countsFor(index).subagents}/${countsFor(index).workflows}`).join(' ')}</span>;
+      return <Panes paneIds={paneIds} renders={renders} format={(c) => `${c.subagents}/${c.workflows}`} />;
     }
     render(
       <ChatNodeStoreContext.Provider value={store.value}>
@@ -73,10 +93,10 @@ describe('usePaneBackgroundWorkCounts', () => {
     expect(screen.getByTestId('counts').textContent).toBe('1/0 0/0 0/0');
 
     // Stream chunks: fresh node and message objects, same counts.
-    const before = renders;
+    const before = { ...renders };
     act(() => store.set({ ...store.value.getNodes(), n1: chat('n1', [tail('Hel', [working])]) }));
     act(() => store.set({ ...store.value.getNodes(), n1: chat('n1', [tail('Hello', [{ ...working, currentTool: 'Grep' }])]) }));
-    expect(renders).toBe(before);
+    expect(renders).toEqual(before);
 
     act(() => store.set({ ...store.value.getNodes(), n1: chat('n1', [tail('Hello', [{ ...working, status: 'terminated', outcome: 'completed' }])]) }));
     expect(screen.getByTestId('counts').textContent).toBe('0/0 0/0 0/0');
@@ -84,10 +104,14 @@ describe('usePaneBackgroundWorkCounts', () => {
     act(() => { domain!.subscribeWorkspace('ws'); });
     act(() => handlers[0].onRun(run()));
     expect(screen.getByTestId('counts').textContent).toBe('0/1 0/0 0/0');
-    const afterRun = renders;
+    const afterRun = { ...renders };
     act(() => handlers[0].onRun(run({ revision: 2, status: 'paused' })));
+    expect(screen.getByTestId('counts').textContent).toBe('0/1 0/0 0/0');
+    // Its own run's progress re-renders n1's caption only; another conversation's run none.
+    expect({ ...renders, n1: afterRun.n1 }).toEqual(afterRun);
+    const afterPause = { ...renders };
     act(() => handlers[0].onRun(run({ id: 'wfr_other', nodeId: 'elsewhere' })));
-    expect(renders).toBe(afterRun);
+    expect(renders).toEqual(afterPause);
     act(() => handlers[0].onRun(run({ revision: 3, status: 'completed', actions: [] })));
     expect(screen.getByTestId('counts').textContent).toBe('0/0 0/0 0/0');
   });
@@ -100,12 +124,10 @@ describe('usePaneBackgroundWorkCounts', () => {
       subscribe: vi.fn((_workspaceId, options) => { handlers.push(options); return () => {}; }),
     };
     const paneIds = ['n1', 'n2'];
-    const paneItems = {};
     let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
     function Probe() {
       domain = useOptionalWorkflowDomain();
-      const countsFor = usePaneBackgroundWorkCounts(paneIds, paneItems);
-      return <span data-testid="counts">{paneIds.map((_, index) => `${countsFor(index).workflows}${countsFor(index).waiting ? '!' : ''}`).join(' ')}</span>;
+      return <Panes paneIds={paneIds} format={(c) => `${c.workflows}${c.waiting ? '!' : ''}`} />;
     }
     render(
       <ChatNodeStoreContext.Provider value={store.value}>
@@ -148,12 +170,10 @@ describe('usePaneBackgroundWorkCounts', () => {
         subscribe: vi.fn((_workspaceId, options) => { handlers.push(options); return () => {}; }),
       };
       const paneIds = ['n1', 'n2'];
-      const paneItems = {};
       let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
       function Probe() {
         domain = useOptionalWorkflowDomain();
-        const countsFor = usePaneBackgroundWorkCounts(paneIds, paneItems);
-        return <span data-testid="counts">{paneIds.map((_, index) => countsFor(index).subagents).join(' ')}</span>;
+        return <Panes paneIds={paneIds} format={(c) => String(c.subagents)} />;
       }
       render(
         <ChatNodeStoreContext.Provider value={store.value}>
@@ -192,12 +212,10 @@ describe('usePaneBackgroundWorkCounts', () => {
         subscribe: vi.fn((_workspaceId, options) => { handlers.push(options); return () => {}; }),
       };
       const paneIds = ['n1', 'n2', 'n3'];
-      const paneItems = {};
       let domain: ReturnType<typeof useOptionalWorkflowDomain> = null;
       function Probe() {
         domain = useOptionalWorkflowDomain();
-        const countsFor = usePaneBackgroundWorkCounts(paneIds, paneItems);
-        return <span data-testid="counts">{paneIds.map((_, index) => countsFor(index).subagents).join(' ')}</span>;
+        return <Panes paneIds={paneIds} format={(c) => String(c.subagents)} />;
       }
       render(
         <ChatNodeStoreContext.Provider value={store.value}>

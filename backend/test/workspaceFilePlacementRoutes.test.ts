@@ -12,6 +12,7 @@ import type { ChatManager } from '../src/services/chatManager';
 import { closeDb } from '../src/services/db';
 import { JSON_BODY_LIMIT_BYTES } from '../src/services/requestBodyLimit';
 import { trySymlinkSync } from './symlinkUtil';
+import { solidPng } from './helpers/solidPng';
 
 const savedEnv = { data: process.env.MICHI_DATA_DIR, cloud: process.env.MICHI_CLOUD };
 let root: string; let cwd: string; let outside: string;
@@ -52,15 +53,34 @@ function source(name: string, content = 'hello'): string {
 
 test('import-file sanitises the name, avoids collisions and allowlists the subdir', async () => {
   const first = await post('import-file', { cwd, originalName: 'a b.txt', content: 'one' });
-  assert.deepEqual(first, { status: 200, body: { name: 'a_b', displayName: 'a b.txt', filePath: '.contexts/a_b.txt', size: 3 } });
+  assert.deepEqual(first, { status: 200, body: { name: 'a-b', displayName: 'a b.txt', filePath: '.contexts/a_b.txt', size: 3 } });
   const second = await post('import-file', { cwd, originalName: 'a b.txt', content: 'two', subdir: '../escape' });
-  assert.deepEqual(second.body, { name: 'a_b-1', displayName: 'a b.txt', filePath: '.contexts/a_b-1.txt', size: 3 });
+  assert.deepEqual(second.body, { name: 'a-b-1', displayName: 'a b.txt', filePath: '.contexts/a_b-1.txt', size: 3 });
+  // The file on disk gets an ASCII name; the Artifact keeps the letters of any language.
+  const chinese = await post('import-file', { cwd, originalName: '云岛花园 123处.md', content: 'three' });
+  assert.deepEqual(chinese.body, { name: '云岛花园-123处', displayName: '云岛花园 123处.md', filePath: '.contexts/_____123_.md', size: 5 });
   const image = await post('import-file', {
     cwd, originalName: '/x/../??.p*ng', contentBase64: Buffer.from('png').toString('base64'), subdir: '.attachments',
   });
   assert.deepEqual(image.body, { name: '__', displayName: '??.p*ng', filePath: '.attachments/__.png', size: 3 });
   assert.equal(fs.readFileSync(path.join(cwd, '.contexts/a_b-1.txt'), 'utf8'), 'two');
   assert.equal(fs.readFileSync(path.join(cwd, '.attachments/__.png'), 'utf8'), 'png');
+});
+
+test('an uploaded screenshot starts fitting to the model limits before it is sent', async () => {
+  const uploaded = await post('import-file', {
+    cwd, originalName: 'shot.png', contentBase64: solidPng(3916, 2300).toString('base64'), subdir: '.attachments',
+  });
+  assert.equal(uploaded.status, 200);
+  const fitDir = path.join(cwd, '.attachments', '.fit');
+  const deadline = Date.now() + 20_000;
+  while (!(fs.existsSync(fitDir) && fs.readdirSync(fitDir).some((name) => /\.(png|jpg)$/.test(name)))) {
+    assert.ok(Date.now() < deadline, 'no fitted copy appeared');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  // A text import is not an image to fit.
+  await post('import-file', { cwd, originalName: 'notes.txt', content: 'notes', subdir: '.attachments' });
+  assert.equal(fs.readdirSync(fitDir).length, 1);
 });
 
 test('import-file caps text at 1,000,000 characters and decoded bytes at 20,000,000', async () => {
@@ -76,9 +96,9 @@ test('import-file caps text at 1,000,000 characters and decoded bytes at 20,000,
 test('copy-file copies into the allowlisted subdir and caps the source at 20,000,000 bytes', async () => {
   const file = source('report final.pdf');
   const first = await post('copy-file', { cwd, sourcePath: file, subdir: '.attachments' });
-  assert.deepEqual(first, { status: 200, body: { name: 'report_final', displayName: 'report final.pdf', filePath: '.attachments/report_final.pdf', size: 5 } });
+  assert.deepEqual(first, { status: 200, body: { name: 'report-final', displayName: 'report final.pdf', filePath: '.attachments/report_final.pdf', size: 5 } });
   const second = await post('copy-file', { cwd, sourcePath: file, subdir: 'elsewhere' });
-  assert.deepEqual(second.body, { name: 'report_final', displayName: 'report final.pdf', filePath: '.contexts/report_final.pdf', size: 5 });
+  assert.deepEqual(second.body, { name: 'report-final', displayName: 'report final.pdf', filePath: '.contexts/report_final.pdf', size: 5 });
   const third = await post('copy-file', { cwd, sourcePath: file, subdir: '.attachments' });
   assert.equal(third.body.filePath, '.attachments/report_final-1.pdf');
   assert.equal(fs.lstatSync(path.join(cwd, '.attachments/report_final-1.pdf')).isSymbolicLink(), false);

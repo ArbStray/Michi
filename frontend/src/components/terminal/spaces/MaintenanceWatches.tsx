@@ -1,3 +1,4 @@
+import { BusyLabel } from '../../ui/controls';
 import React from 'react';
 import { MAINTENANCE_WATCH_LIMITS, type MaintenanceWatch } from 'michi-shared';
 import { useCompanionName } from '../../../state/companion/companionName';
@@ -78,7 +79,7 @@ function WatchForm({ initial, busy, submitLabel, onSubmit, onCancel }: {
         </select>
       </label>
       <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
-        <button type="submit" disabled={busy || !ready}>{busy ? 'Saving…' : submitLabel}</button>
+        <button type="submit" disabled={busy || !ready}><BusyLabel busy={busy} label="Saving…">{submitLabel}</BusyLabel></button>
         <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
     </form>
@@ -109,7 +110,7 @@ function InstructionsEditor({ maintenance }: { maintenance: PageMaintenanceState
         placeholder="For example: Keep the summary in English. Every task names its owner."
         onChange={(event) => { setText(event.target.value); setSaved(false); }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-        <button type="submit" disabled={maintenance.busy || !dirty}>{maintenance.busy ? 'Saving…' : 'Save instructions'}</button>
+        <button type="submit" disabled={maintenance.busy || !dirty}><BusyLabel busy={maintenance.busy} label="Saving…">Save instructions</BusyLabel></button>
         {saved && !dirty && <span role="status" style={muted}>Saved</span>}
       </div>
     </form>

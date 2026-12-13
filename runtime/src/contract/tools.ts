@@ -47,7 +47,7 @@ export interface AgentRunToolCallMeta {
    * calls it: spawn_agent with surface "thread" opens its branches through it.
    * Absent where the session may not branch.
    */
-  spawnBranches?: (topics: BridgeSpawnBranchesArgs['topics']) => Promise<SpawnedBranch[]>;
+  spawnBranches?: (topics: BridgeSpawnBranchesArgs['topics']) => Promise<BranchResult[]>;
 }
 
 export interface AgentRunToolInvoker {
@@ -89,6 +89,16 @@ export interface SpawnedBranch {
   nodeId: string;
 }
 
+export interface BridgeFailure {
+  error: {
+    code: 'INVALID_ARGUMENT' | 'NOT_FOUND' | 'NOT_ALLOWED' | 'UNAVAILABLE';
+    message: string;
+  };
+}
+
+export type BranchRefusal = { title: string } & BridgeFailure;
+export type BranchResult = SpawnedBranch | BranchRefusal;
+
 export interface BridgeSpawnBranchesArgs {
   /** The chatId that initiated the spawn (the "parent" branch). */
   parentChatId: string;
@@ -110,7 +120,7 @@ export interface BridgeSaveContextArgs {
   /** Runtime chat id used to resolve the durable workspace owner. */
   chatId?: string;
   ownerUserId?: string | null;
-  /** Sanitized to /^[A-Za-z0-9_-]+$/. The bridge enforces this. */
+  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in michi-shared). The bridge enforces this. */
   name: string;
   body?: string;
   /** Existing regular file inside the workspace, of any type. Exclusive with body. */
@@ -127,26 +137,26 @@ export interface BridgeContextResult {
   size: number;
 }
 
-export type BridgeSaveContextResult = BridgeContextResult;
-export type BridgeUpdateContextResult = BridgeContextResult;
+export type BridgeSaveContextResult = BridgeContextResult | BridgeFailure;
+export type BridgeUpdateContextResult = BridgeContextResult | BridgeFailure;
 
 export interface BridgeUpdateContextArgs {
   cwd: string;
   /** Runtime chat id used to resolve the durable workspace owner. */
   chatId?: string;
   ownerUserId?: string | null;
-  /** Sanitized to /^[A-Za-z0-9_-]+$/. The bridge enforces this. */
+  /** Letters of any language, digits, _ and -, at most 200 UTF-8 bytes, in NFC (artifactNameProblem in michi-shared). The bridge enforces this. */
   name: string;
   body: string;
 }
 
 export interface AgentToolBridge {
   /** Host tool extension: the adapters offer spawn_branches only when it is present. */
-  spawnBranches?(args: BridgeSpawnBranchesArgs): Promise<SpawnedBranch[]>;
+  spawnBranches?(args: BridgeSpawnBranchesArgs): Promise<BranchResult[]>;
   /** Host tool extension: the adapters offer save_artifact only when it is present. */
-  saveContext?(args: BridgeSaveContextArgs): BridgeSaveContextResult | null;
+  saveContext?(args: BridgeSaveContextArgs): BridgeSaveContextResult;
   /** Host tool extension: the adapters offer update_artifact only when it is present. */
-  updateContext?(args: BridgeUpdateContextArgs): BridgeUpdateContextResult | null;
+  updateContext?(args: BridgeUpdateContextArgs): BridgeUpdateContextResult;
   /** Optional generic Agent Run tools shared by every session; prefer
    * agentRunToolsForSession. Absent, chat tools are unchanged. */
   agentRuns?: AgentRunToolInvoker;

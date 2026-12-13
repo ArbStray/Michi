@@ -168,11 +168,12 @@ export const BlockFrame = memo(function BlockFrame({
   id,
   block,
   ctx,
-  chrome,
+  chrome: hostChrome,
   index,
   count = 0,
   selected = false,
   dragging = false,
+  leaving = false,
   segmentOf,
   renderBlock,
   renderDecorations,
@@ -188,6 +189,12 @@ export const BlockFrame = memo(function BlockFrame({
   selected?: boolean;
   /** Being dragged to a new place. */
   dragging?: boolean;
+  /**
+   * Someone else removed it from the page, and it is collapsing out
+   * (NativePageDocument): drawn bare, inert and out of the a11y tree from
+   * this commit on. Its chrome serves only to rescue an open editor's draft.
+   */
+  leaving?: boolean;
   /** The agent's Markdown block this is one piece of. */
   segmentOf?: string;
   /** Optional renderer supplied by another page adapter; Michi keeps its renderer by default. */
@@ -195,6 +202,7 @@ export const BlockFrame = memo(function BlockFrame({
   /** Native marks and proposal UI stay outside Michi's source/edit metadata model. */
   renderDecorations?: (block: MichiPageBlock) => React.ReactNode;
 }) {
+  const chrome = leaving ? null : hostChrome;
   const blockId = blockIdOf(block);
   const label = blockLabel(block);
   const top = index != null;
@@ -227,8 +235,8 @@ export const BlockFrame = memo(function BlockFrame({
   const focusViaRef = useRef<'keyboard' | 'pointer' | null>(null);
 
   // Read when the block leaves the page with its editor open.
-  const chromeRef = useRef(chrome);
-  chromeRef.current = chrome;
+  const chromeRef = useRef(hostChrome);
+  chromeRef.current = hostChrome;
   const blockRef = useRef(block);
   blockRef.current = block;
   const modeRef = useRef(mode);
@@ -247,8 +255,8 @@ export const BlockFrame = memo(function BlockFrame({
     });
   }, []);
 
-  // Out of reach for pointer and keyboard while it goes.
-  useEffect(() => { frameRef.current?.toggleAttribute('inert', removed); }, [removed]);
+  // Out of reach for pointer and keyboard while it goes, from the commit that starts it (MO-09).
+  useLayoutEffect(() => { frameRef.current?.toggleAttribute('inert', removed || leaving); }, [leaving, removed]);
 
   // On a touch screen a tap selects the block, which brings out its chrome (michiPage.css); a tap
   // anywhere else, on another block too, or Esc puts it away again.
@@ -778,6 +786,8 @@ export const BlockFrame = memo(function BlockFrame({
       data-selected={selected || undefined}
       data-dragging={dragging || undefined}
       data-removing={removed || undefined}
+      data-leaving={leaving || undefined}
+      aria-hidden={leaving || undefined}
       data-active={popup || tapped ? 'true' : undefined}
       data-editing={editing || undefined}
       data-edited={edited || undefined}

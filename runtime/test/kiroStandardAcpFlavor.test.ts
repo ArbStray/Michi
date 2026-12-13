@@ -442,6 +442,60 @@ describe('AcpAgentSession tool calls of a standard ACP agent', () => {
         assert.deepEqual(events.map((event) => event.output), [JSON.stringify(diff), 'a.txt\n', '{"exit_code":1}']);
     });
 
+    it('emits the latest full diff per path when its parent or child tool completes', async () => {
+        const client = fakeClient();
+        const session = new AcpAgentSession('node', 'sid', standIn(client, { standard: false }), '/w', { owner: interactive('node') });
+        const turn = startTurn(session);
+        const parent = { sessionUpdate: 'tool_call_update', toolCallId: 'parent' };
+        const child = { sessionUpdate: 'tool_call_update', toolCallId: 'child', _meta: { kiro: { agentSubtaskId: 'sub' } } };
+        const oldText = 'old\n'.repeat(5000);
+        const newText = 'new\n'.repeat(5000);
+        client.push({ ...parent, sessionUpdate: 'tool_call', status: 'pending', content: [
+            { type: 'diff', path: '/w/a', oldText: null, newText: 'draft' },
+            { type: 'diff', path: '/w/b', oldText: null, newText: '' },
+        ] });
+        client.push({ ...parent, status: 'in_progress', content: [{ type: 'diff', path: '/w/a', oldText, newText }] });
+        await turn.until((event) => event.kind === 'tool_call_update');
+        assert.equal(turn.events.some((event) => event.kind === 'file_change'), false);
+        client.push({ ...child, status: 'completed', content: [{ type: 'diff', path: '/w/a', newText: 'child text' }] });
+        client.push({ ...parent, status: 'completed' });
+        client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
+        await turn.done;
+        const changes = turn.events.filter((event) => event.kind === 'file_change');
+        assert.equal(changes.length, 3);
+        assert.deepEqual(changes, [
+            { kind: 'file_change', toolCallId: 'child', path: '/w/a', before: null, after: 'child text' },
+            { kind: 'file_change', toolCallId: 'parent', path: '/w/a', before: oldText, after: newText },
+            { kind: 'file_change', toolCallId: 'parent', path: '/w/b', before: null, after: '' },
+        ]);
+        assert.match(turn.events.find((event) => event.kind === 'tool_call_update' && event.status === 'in_progress').output, /chars omitted/);
+    });
+
+    it('discards diffs on failure, declined permission and turn end', async () => {
+        const client = fakeClient();
+        const session = new AcpAgentSession('node', 'sid', standIn(client), '/w', { owner: interactive('node') });
+        const content = [{ type: 'diff', path: '/w/a', oldText: '', newText: 'proposal' }];
+        const first = startTurn(session);
+        for (const toolCallId of ['call_1', 'failed', 'unfinished']) client.push({ ...WRITE_FILE, toolCallId, content });
+        client.push(FAILED('failed'));
+        client.push(permissionRequest(1));
+        await first.until((event) => event.kind === 'permission_request');
+        session.respondToPermission(1, 'deny');
+        client.push({ sessionUpdate: 'tool_call_update', toolCallId: 'call_1', status: 'completed', content });
+        client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
+        await first.done;
+        assert.deepEqual(first.events.filter((event) => event.kind === 'file_change'), []);
+
+        const next = startTurn(session);
+        client.push({ sessionUpdate: 'tool_call_update', toolCallId: 'unfinished', status: 'completed' });
+        client.push({ ...WRITE_FILE, status: 'completed', content });
+        client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
+        await next.done;
+        assert.deepEqual(next.events.filter((event) => event.kind === 'file_change'), [
+            { kind: 'file_change', path: '/w/a', before: '', after: 'proposal', toolCallId: 'call_1' },
+        ]);
+    });
+
     it('Kiro keeps its titles and quotes its rawOutput as before', async () => {
         const events = await toolEvents([
             { sessionUpdate: 'tool_call', toolCallId: 'm', name: 'mcp_michi_set_follow_ups', title: 'Run mcp_michi_set_follow_ups', status: 'in_progress' },
@@ -487,6 +541,15 @@ describe('AcpAgentSession usage of a standard ACP agent', () => {
             totalTokens: 21842, inputTokens: 21375, cachedInputTokens: 9833, outputTokens: 384, reasoningOutputTokens: 83,
         });
         assert.deepEqual(await usage({ sessionUpdate: 'usage_summary', source: 'acp', inputTokens: Number.NaN }), { kind: 'usage_summary', source: 'unverifiable' });
+    });
+
+    it('keeps native credits with unknown or zero context occupancy', async () => {
+        for (const context of [{}, { contextUsagePercentage: 0 }]) {
+            assert.deepEqual(await usage({ sessionUpdate: 'usage_summary', ...context, meteringUsage: [{ value: 0.5 }], turnDurationMs: 30 }), {
+                kind: 'usage_summary', ...context, totalCredits: 0.5,
+                charge: { amount: 0.5, unit: 'credits', provenance: 'native_metering' }, source: 'native', turnDurationMs: 30,
+            });
+        }
     });
 
     it("Kiro's native metering is unchanged", async () => {
@@ -705,4 +768,17 @@ describe('AcpAgentSession approval details', () => {
         client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
         await turn.done;
     });
+});
+
+it('artifact callbacks explain a missing slot and a pending ACP session', () => {
+    const rt = runtime();
+    let slot: { parentChatId: string } | undefined;
+    Object.assign(rt, { bridge: { saveContext: () => assert.fail(), updateContext: () => assert.fail() },
+        mcpRegistry: { get: () => slot } });
+    const callbacks = rt['makeSlotCallbacks'](() => 'slot');
+    assert.deepEqual(callbacks.onSaveArtifact!('notes', 'text'), { error: { code: 'UNAVAILABLE',
+        message: 'the session for artifact @notes is disconnected. Fix: reconnect the session and retry' } });
+    slot = { parentChatId: '__pending__' };
+    assert.deepEqual(callbacks.onUpdateArtifact!('notes', 'text'), { error: { code: 'UNAVAILABLE',
+        message: 'the session for artifact @notes is starting. Fix: retry after the session connects' } });
 });

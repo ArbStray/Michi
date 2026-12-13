@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from 'sonner';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,7 +39,18 @@ describe('WorkingNotesDialog', () => {
     expect(heads).toHaveLength(3);
     expect(within(group(heads[2]!)).getAllByRole('listitem')).toHaveLength(2);
     expect(within(within(dialog).getByRole('navigation', { name: 'Days' })).getAllByRole('button').map((button) => button.textContent)).toEqual(heads);
-    expect(within(dialog).getByText(`${NOTES.length} / 4000`)).toBeTruthy();
+    const count = dialog.querySelector('.notes-meter__count')!;
+    expect(count.textContent).toBe(`${NOTES.length} / 4000`);
+    expect(count.firstElementChild).toBeTruthy();
+    const target = group(heads[2]!);
+    target.scrollIntoView = vi.fn();
+    const day = within(screen.getByRole('navigation', { name: 'Days' })).getByRole('button', { name: heads[2] });
+    fireEvent.click(day, { detail: 1 });
+    expect(target.scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'smooth' });
+    fireEvent.click(day, { detail: 0 });
+    expect(target.scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'auto' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Text' }));
+    expect(count.firstElementChild).toBeNull();
   });
 
   it('deletes a note at once, and Undo puts the notes back as they were', async () => {

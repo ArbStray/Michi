@@ -16,9 +16,28 @@ export const TURN_ERROR_CODES = {
   backendRestarted: 'backend_restarted',
   /** Client-only: the renderer could not confirm whether the turn ran. */
   outcomeUnknown: 'turn_outcome_unknown',
+  providerOverloaded: 'provider_overloaded',
+  providerForbidden: 'provider_forbidden',
 } as const;
 
 export type TurnErrorCode = typeof TURN_ERROR_CODES[keyof typeof TURN_ERROR_CODES];
+
+/** Normalize provider metadata without interpreting diagnostic text. Adapters own text-only protocols. */
+export function providerTurnErrorCode(error: unknown): TurnErrorCode | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  // `retryErrorType` is Kiro's retry class in its ACP error data; THROTTLING
+  // covers its model, service and client throttles.
+  const { code, status, statusCode, category, retryErrorType } = error as Record<string, unknown>;
+  if (status === 403 || statusCode === 403 || code === TURN_ERROR_CODES.providerForbidden) {
+    return TURN_ERROR_CODES.providerForbidden;
+  }
+  if (status === 429 || status === 529 || statusCode === 429 || statusCode === 529
+    || category === 'capacity' || code === TURN_ERROR_CODES.providerOverloaded
+    || code === 'overloaded' || code === 'rate_limit' || retryErrorType === 'THROTTLING') {
+    return TURN_ERROR_CODES.providerOverloaded;
+  }
+  return undefined;
+}
 
 /** `turns.error` and the stream error `code` of a turn a Michi restart cut short. */
 export const BACKEND_RESTARTED_ERROR = TURN_ERROR_CODES.backendRestarted;

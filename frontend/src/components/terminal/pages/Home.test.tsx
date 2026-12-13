@@ -1,7 +1,9 @@
+import { MotionGlobalConfig } from 'motion/react';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { HomeCard, HomeCardsDto } from 'michi-shared';
+import { HomeGreeting } from '../home/HomeGreeting';
 import TerminalHome from './Home';
 import { PrefsProvider } from '../../../state/prefs';
 import { __resetHomeCardsCacheForTests } from '../../../state/homeCards/useHomeCards';
@@ -497,3 +499,12 @@ describe('TerminalHome', () => {
     expect(lastChip().liveProjects.map((p) => p.id)).toEqual(['p1', 'p3', 'p2']);
   });
 });
+
+it('cross-fades a changed greeting with the old words hidden from assistive technology', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const view = render(<HomeGreeting greeting={{ text: 'Morning', detail: null }} now={0} />);
+  view.rerender(<HomeGreeting greeting={{ text: 'Two reviews', detail: null }} now={0} />);
+  expect(screen.getByText('Morning').closest('[aria-hidden="true"]')).toBeTruthy();
+});
+
+afterEach(() => { MotionGlobalConfig.skipAnimations = true; });

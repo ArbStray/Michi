@@ -75,6 +75,15 @@ async function readHandoffReceipt(metadataPath: string): Promise<string | null> 
   });
 }
 
+/** The handoff commit while its ref still pins it, 'no_changes' for a Run that changed nothing, or null with neither. */
+async function pinnedResult(git: GitCommandRunner, marker: LeaseMarker, metadataPath: string): Promise<string | null> {
+  const recorded = await readHandoffReceipt(metadataPath);
+  if (recorded === 'no_changes') return recorded;
+  if (!recorded || !OBJECT_ID.test(recorded)) return null;
+  const pinned = await git(marker.sourceRepositoryRoot, ['rev-parse', '--verify', `${handoffRef(marker)}^{commit}`]).catch(() => null);
+  return pinned && trimmed(pinned) === recorded ? recorded : null;
+}
+
 function updateRef(git: GitCommandRunner, repositoryRoot: string, directory: string, args: string[]) {
   return git(repositoryRoot, ['-c', `core.hooksPath=${path.join(directory, 'no-hooks')}`, 'update-ref', '--no-deref', ...args]);
 }
@@ -422,11 +431,11 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
       if (await exists(path.join(lease.metadataPath, RELEASING))) return { status: 'unavailable', reason: 'The Run lease is being released.' };
       let recorded = await readHandoffReceipt(lease.metadataPath);
       if (!reviewOnlyReason && recorded !== null && await this.repositoryRoot(input.targetCwd) === lease.marker.sourceRepositoryRoot) {
-        if (recorded === 'no_changes') return { status: 'no_changes' };
-        if (!OBJECT_ID.test(recorded)) throw new Error('invalid handoff receipt');
+        if (recorded !== 'no_changes' && !OBJECT_ID.test(recorded)) throw new Error('invalid handoff receipt');
         // Ordinary parent reads only verify the host's receipt against the pinned commit.
-        const pinned = await this.git(input.targetCwd, ['rev-parse', '--verify', `${handoffRef(lease.marker)}^{commit}`]).catch(() => null);
-        if (pinned && trimmed(pinned) === recorded) return { status: 'ready', commitId: recorded };
+        const pinned = await pinnedResult(this.git, lease.marker, lease.metadataPath);
+        if (pinned === 'no_changes') return { status: 'no_changes' };
+        if (pinned) return { status: 'ready', commitId: pinned };
       }
       if (!await exists(cwd)) {
         return { status: 'unavailable', reason: 'The Run worktree has been removed.' };
@@ -536,7 +545,7 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
       await this.removeQuietly(lease);
       return { status: 'applied', files: [] };
     }
-    const worktree = lease.marker.worktreePath;
+    const worktree = change.gitCwd;
     // git apply --3way checks out again from the index a touched file missing from
     // the working tree, --check included, so the checkout's git apply runs only
     // once none of the Run's files has local changes there.
@@ -594,12 +603,32 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
     return null;
   }
 
+  /** A lease whose checkout is gone still answers through its pinned result; changes() refuses one without it. */
   private async requireLease(input: Pick<WorktreeChangesInput, 'worktreePath' | 'baseCommit'>): Promise<OpenLease> {
     // The base commit is passed to git as an argument: only an object id, never an option.
     if (!OBJECT_ID.test(input.baseCommit)) throw new ExecutionEnvironmentError('baseline_missing', 'the Run has no recorded base commit');
     const lease = await this.leaseOf(input.worktreePath);
-    if (!lease || !await exists(lease.marker.worktreePath)) throw new ExecutionEnvironmentError('worktree_missing', 'the Run worktree is gone');
+    if (!lease) throw new ExecutionEnvironmentError('worktree_missing', 'the Run worktree is gone');
     return lease;
+  }
+
+  /**
+   * Removes a finished Run's checkout and keeps its lease, handoff commit and ref, so Changes, Apply
+   * and the Parent's handoff read that commit. Keeps the checkout, returning false, unless the commit
+   * is pinned and the files still match it: edits made after the handoff stay where they are.
+   */
+  async releaseCheckout(input: WorktreeChangesInput): Promise<boolean> {
+    const lease = await this.leaseOf(input.worktreePath);
+    const cwd = lease?.marker.worktreePath;
+    if (!lease || !cwd || !await exists(cwd) || await exists(path.join(lease.metadataPath, RELEASING))) return false;
+    const pinned = await pinnedResult(this.git, lease.marker, lease.metadataPath);
+    if (!pinned || (await this.git(cwd, ['ls-files', '-u', '-z'])).length) return false;
+    const { from, to } = await this.changes(lease, input.baseCommit, await this.checkTarget(lease, input.targetCwd));
+    const expected = pinned === 'no_changes' ? from : trimmed(await this.git(cwd, ['rev-parse', '--verify', `${pinned}^{tree}`]));
+    if (to !== expected) return false;
+    await this.git(lease.marker.sourceRepositoryRoot, ['worktree', 'remove', '--force', cwd]);
+    await rm(cwd, { recursive: true, force: true });
+    return true;
   }
 
   /**
@@ -612,13 +641,14 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
       throw new ExecutionEnvironmentError('target_mismatch', 'the workspace folder is no longer the checkout this Run started from');
     }
     const commonDir = async (cwd: string) => realpath(path.resolve(cwd, trimmed(await this.git(cwd, ['rev-parse', '--git-common-dir']))));
-    const [own, target] = await Promise.all([commonDir(lease.marker.worktreePath), commonDir(targetRoot)]);
-    if (own !== target) throw new ExecutionEnvironmentError('target_mismatch', 'the Run worktree no longer belongs to this checkout');
+    const own = await exists(lease.marker.worktreePath) ? lease.marker.worktreePath : lease.marker.sourceRepositoryRoot;
+    const [ownDir, target] = await Promise.all([commonDir(own), commonDir(targetRoot)]);
+    if (ownDir !== target) throw new ExecutionEnvironmentError('target_mismatch', 'the Run worktree no longer belongs to this checkout');
     return targetRoot;
   }
 
-  private async startingTree(lease: OpenLease, baseCommit: string): Promise<string> {
-    const worktree = lease.marker.worktreePath;
+  /** `worktree` runs the Git commands: the checkout, or the source repository whose objects it shares once it is released. */
+  private async startingTree(lease: OpenLease, baseCommit: string, worktree: string): Promise<string> {
     const commitPath = path.join(lease.metadataPath, BASELINE_COMMIT);
     if (await lstatOrNull(commitPath)) {
       const commit = (await readFile(commitPath, 'utf8')).trim();
@@ -639,12 +669,17 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
    * The Run's starting tree (from its pinned commit or legacy patch) and its tree now,
    * the files between them, the ones it created, and the ones under a file in
    * the checkout. Refuses a Run that would write through or point a symlink
-   * outside the checkout.
+   * outside the checkout. A released checkout's tree now is its pinned handoff
+   * commit's, and `gitCwd` is the source repository that holds it.
    */
-  private async changes(lease: OpenLease, baseCommit: string, targetRoot: string, writable = lease.marker.writable): Promise<{ from: string; to: string; files: WorktreeChangedFile[]; created: string[]; blocked: string[] }> {
-    const worktree = lease.marker.worktreePath;
-    const from = await this.startingTree(lease, baseCommit);
-    const to = await this.treeOf(worktree, lease.metadataPath);
+  private async changes(lease: OpenLease, baseCommit: string, targetRoot: string, writable = lease.marker.writable): Promise<{ gitCwd: string; from: string; to: string; files: WorktreeChangedFile[]; created: string[]; blocked: string[] }> {
+    const live = await exists(lease.marker.worktreePath);
+    const worktree = live ? lease.marker.worktreePath : lease.marker.sourceRepositoryRoot;
+    const pinned = live ? null : await pinnedResult(this.git, lease.marker, lease.metadataPath);
+    if (!live && !pinned) throw new ExecutionEnvironmentError('worktree_missing', 'the Run worktree is gone');
+    const from = await this.startingTree(lease, baseCommit, worktree);
+    const to = live ? await this.treeOf(worktree, lease.metadataPath)
+      : pinned === 'no_changes' ? from : trimmed(await this.git(worktree, ['rev-parse', '--verify', `${pinned}^{tree}`]));
     const raw = splitNull(await this.git(worktree, ['diff-tree', '--no-renames', '-r', '-z', from, to]));
     if (writable) {
       const outside = raw.filter((file, index) => index % 2 === 1 && !writable.some((folder) => folderWithin(file, folder))).slice(0, 10);
@@ -672,7 +707,7 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
       const [added, removed, ...name] = entry.split('\t');
       return { path: name.join('\t'), added: Number(added) || 0, removed: Number(removed) || 0 };
     });
-    return { from, to, files, created, blocked };
+    return { gitCwd: worktree, from, to, files, created, blocked };
   }
 
   /**

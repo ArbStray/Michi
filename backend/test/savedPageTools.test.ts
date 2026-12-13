@@ -18,7 +18,6 @@ import { runPageTool, SAVED_PAGE_TEXT_MAX_BYTES, type PageToolCaller } from '../
 import { toChatStreamEvent } from '../src/routes/chatStreamEvents';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveContext, type ContextRow } from '../src/services/dbRepository';
-import { unifiedPagesFeature } from '../src/services/pages/savedPages';
 
 describe('pageId on artifact events and save results', () => {
   test('the bridge returns the page persistence names, and nothing new without one', () => {
@@ -78,18 +77,16 @@ describe('artifact tools and read_page on Artifacts\' pages', () => {
     closeDb();
     initDb();
     getDb().prepare('INSERT INTO workspaces(id,name,cwd,created_at,updated_at) VALUES (?,?,?,1,1)').run('ws-a', 'A', cwd);
-    unifiedPagesFeature.apply({ enableUnifiedPages: true });
   });
 
   afterEach(() => {
-    unifiedPagesFeature.apply(null);
     closeDb();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
   function artifact(id: string, filePath: string, body?: string): void {
     if (body !== undefined) fs.writeFileSync(path.join(cwd, filePath), body);
-    saveContext({ id, workspace_id: 'ws-a', name: id, file_path: filePath, size: body?.length ?? 0, auto_inject: 0, source: 'agent',
+    saveContext({ id, workspace_id: 'ws-a', name: id, file_path: filePath, size: body?.length ?? 0, source: 'agent',
       type: 'doc', kind: 'embedded', created_at: 1, updated_at: 1 } as ContextRow);
   }
 
@@ -97,15 +94,12 @@ describe('artifact tools and read_page on Artifacts\' pages', () => {
     return JSON.parse(result.content[0]!.text) as Record<string, any>;
   }
 
-  test('list_artifacts and search_artifacts name each page while the switch is on', async () => {
+  test('list_artifacts and search_artifacts name each page', async () => {
     artifact('notes', '.contexts/notes.md', 'hello');
     const listed = json(await artifactTool('list_artifacts', { ownerUserId: null, workspaceId: 'ws-a', cwd }, {}));
     assert.equal(listed.artifacts[0].pageId, savedPageIdFor('notes'));
     const found = json(await artifactTool('search_artifacts', { ownerUserId: null, workspaceId: 'ws-a', cwd }, { query: 'notes' }));
     assert.equal(found.artifacts[0].pageId, savedPageIdFor('notes'));
-    unifiedPagesFeature.apply({ enableUnifiedPages: false });
-    const off = json(await artifactTool('list_artifacts', { ownerUserId: null, workspaceId: 'ws-a', cwd }, {}));
-    assert.equal('pageId' in off.artifacts[0], false);
   });
 
   test('an agent pins a note with edit_page, rewording keeps the pin, and read_page shows both and counts only open notes', async () => {

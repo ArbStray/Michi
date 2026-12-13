@@ -446,7 +446,7 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
           {saveError ? <p className="sched-field-error" role="alert">{saveError}</p> : <span />}
           <div className="sched-editor-actions">
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button variant="primary" type="submit" disabled={saving}>{saving ? 'Saving…' : job ? 'Save changes' : 'Create job'}</Button>
+            <Button busy={saving} busyLabel="Saving…" variant="primary" type="submit">{job ? 'Save changes' : 'Create job'}</Button>
           </div>
         </footer>
       </form>

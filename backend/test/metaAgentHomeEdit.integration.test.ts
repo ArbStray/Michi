@@ -15,8 +15,7 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { getMaintenanceConfig } from '../src/services/pages/maintenanceRepository';
 import { createMaintenanceTools } from '../src/services/pages/maintenanceTools';
 import type { MaintenanceExecutionContext } from '../src/services/pages/maintenanceWriter';
-import { deletePage, getPage, insertTopicPage, restorePageDeletionGroup, savePageContent } from '../src/services/pages/repository';
-import { redoBatch, revertBatch } from '../src/services/pages/pageChanges';
+import { getPage, insertTopicPage } from '../src/services/pages/repository';
 import { getFirstRun } from '../src/services/pages/firstRun';
 import { listWorkspaceHomes } from '../src/services/pages/homePages';
 import { assertWithinPageBudget, PAGE_TEXT_BUDGET, pageBudgetStatus, pageRole, pageTextSize } from '../src/services/pages/pageBudget';
@@ -26,7 +25,7 @@ import {
   ScheduledJobScheduler, type ScheduledJobExecutor, type ScheduledRunHandle, type ScheduledRunHooks, type ScheduledRunOutcome,
 } from '../src/services/scheduledJobs/scheduler';
 import { startSpacesFirstRun } from '../src/services/metaAgent/firstRun';
-import { homeEditDue, HOME_EDIT_INTERVAL_MS } from '../src/services/metaAgent/homeEdit';
+import { homeEditDue, HOME_EDIT_INTERVAL_MS, workspaceActivity } from '../src/services/metaAgent/homeEdit';
 import { lastHomeEdit } from '../src/services/metaAgent/firstRunStore';
 import { openTaskDatabase } from '../src/services/pages/taskDatabase';
 import { applyWatchDatabaseSet } from '../src/services/pages/databaseWrites';
@@ -281,7 +280,6 @@ test('the editor pass moves detail onto a topic page, previews its plan and leav
     const moved = JSON.parse(topic.blocks) as PageBlock[];
     assert.deepEqual(moved.map((block) => block.id), ['b-design', 'b-design-2', 'b-commits']);
     assert.deepEqual(moved[0]!.sources, SOURCE, 'a moved block keeps its sources');
-    // The removals are in the home's change history, so a person can undo them.
     const deletions = getDb().prepare("SELECT COUNT(*) AS n FROM page_changes WHERE page_id=? AND op='delete'").get(home) as { n: number };
     assert.equal(deletions.n, 3);
     const ended = lastHomeEdit('ws-a', OWNER)!;
@@ -291,47 +289,10 @@ test('the editor pass moves detail onto a topic page, previews its plan and leav
     // Nothing changed on the home since the pass; the detail it moved now waits on the topic page, which upkeep made.
     assert.equal(homeEditDue('ws-a', OWNER, now, true)?.pageId, topic.id);
     assert.ok(preview.topicPages.length === 1);
+    // The workspace's Spaces Home tile: the days behind its home and its topic pages, the last 14 drawn and the newest kept.
+    assert.deepEqual(workspaceActivity(home, OWNER, now), { activity: ['2026-11-24'], lastActive: '2026-11-24' });
+    assert.deepEqual(workspaceActivity(home, OWNER, now + 20 * 86_400_000), { activity: [], lastActive: '2026-11-24' });
 
-    // A person undoes the pass's last home write in Page history and adds a line where the moved blocks went back:
-    // neither Undo can put them back on the home, so they stay on the topic page.
-    const batchOf = (pageId: string) => (getDb().prepare('SELECT batch_id FROM page_changes WHERE page_id=? ORDER BY seq DESC LIMIT 1').get(pageId) as { batch_id: string }).batch_id;
-    assert.deepEqual(revertBatch(batchOf(home), OWNER, 'ws-a', now).conflicts, []);
-    const restored = getPage(home, OWNER);
-    savePageContent(home, OWNER, { ...restored, blocks: [restored.blocks[0]!, { id: 'b-typed', type: 'markdown', text: 'Typed.', rev: restored.revision + 1 } as PageBlock,
-      ...restored.blocks.slice(1)], revision: restored.revision + 1 }, { source: { kind: 'user' }, now, expectedRevision: restored.revision });
-    assert.notDeepEqual(revertBatch(batchOf(topic.id), OWNER, 'ws-a', now).conflicts, []);
-    assert.deepEqual(getPage(topic.id, OWNER).blocks.map((block) => block.id), ['b-design', 'b-design-2', 'b-commits']);
-    assert.deepEqual(getPage(home, OWNER).blocks.map((block) => block.id), ['b-status', 'b-typed', 'b-mine']);
-    const typed = getPage(home, OWNER);
-    savePageContent(home, OWNER, { ...typed, blocks: typed.blocks.filter((block) => block.id !== 'b-typed'), revision: typed.revision + 1 },
-      { source: { kind: 'user' }, now, expectedRevision: typed.revision });
-
-    // Page history's Undo of the move: the moved blocks are back on the home and off the topic page,
-    // and the person puts the emptied topic page in the Trash.
-    const move = batchOf(topic.id);
-    assert.deepEqual(revertBatch(move, OWNER, 'ws-a', now).conflicts, []);
-    assert.deepEqual(getPage(home, OWNER).blocks.map((block) => block.id), ['b-status', 'b-design', 'b-design-2', 'b-commits', 'b-mine']);
-    assert.deepEqual(getPage(topic.id, OWNER).blocks.map((block) => block.id), []);
-    deletePage(topic.id, OWNER, { now });
-
-    // With the topic page in the Trash, Page history's Redo of the move leaves the blocks on the home, and once the
-    // move is redone and the page trashed again, its Undo puts them back on the home. What stays on the trashed page
-    // is a conflict and still applied, so a second Undo says so rather than answering as if it undid something.
-    const homeIds = () => getPage(home, OWNER).blocks.map((block) => block.id);
-    assert.notDeepEqual(redoBatch(move, OWNER, 'ws-a', now).conflicts, []);
-    assert.deepEqual(homeIds(), ['b-status', 'b-design', 'b-design-2', 'b-commits', 'b-mine']);
-    restorePageDeletionGroup((getDb().prepare('SELECT deletion_group_id AS id FROM pages WHERE id=?').get(topic.id) as { id: string }).id, OWNER, { now });
-    assert.deepEqual(redoBatch(move, OWNER, 'ws-a', now).conflicts, []);
-    deletePage(topic.id, OWNER, { now });
-    const onTopic = () => (getDb().prepare('SELECT id,application_state AS state FROM page_changes WHERE batch_id=? AND page_id=? ORDER BY id')
-      .all(move, topic.id) as Array<{ id: string; state: string }>);
-    const changeIds = (conflicts: Array<{ changeId: string }>) => conflicts.map((item) => item.changeId).sort();
-    assert.deepEqual(changeIds(revertBatch(move, OWNER, 'ws-a', now).conflicts), onTopic().map((change) => change.id));
-    assert.deepEqual(homeIds(), ['b-status', 'b-design', 'b-design-2', 'b-commits', 'b-mine']);
-    const again = revertBatch(move, OWNER, 'ws-a', now);
-    assert.deepEqual(again.reverted, []);
-    assert.deepEqual(changeIds(again.conflicts), onTopic().map((change) => change.id));
-    assert.deepEqual(onTopic().map((change) => change.state), ['applied', 'applied', 'applied']);
   } finally {
     await sched.stop();
   }

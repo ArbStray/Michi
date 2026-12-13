@@ -2,10 +2,10 @@
  * What the user's agent's Pages upkeep did to a workspace's tasks, worked out
  * from the task database's change records: the suggestions waiting on the
  * person, the tasks it added or changed in the last day, and its latest
- * update (the one a board's note offers to undo). Also who made a task.
+ * update. Also who made a task.
  */
 import {
-  isTaskDb, taskThreadIds, TASK_ACTIVITY_LIMITS, TASK_ACTIVITY_WINDOW_MS, TASK_COLUMN,
+  isTaskDb, TASK_ACTIVITY_LIMITS, TASK_ACTIVITY_WINDOW_MS,
   type PageChangeDto, type PageDatabase, type TaskActivity, type TaskMark, type TaskOrigin, type TaskUpkeep,
 } from 'michi-shared';
 import { companionActorOf, presentChanges } from './checkinSources';
@@ -14,9 +14,9 @@ import { firstRowChange, pendingRowProposals, upkeepRowChanges } from './history
 import { threadStates } from './homeSections';
 import { getDatabase } from './repository';
 
-type RowChange = PageChangeDto & { target: Extract<PageChangeDto['target'], { kind: 'row' }> };
-const isRow = (change: PageChangeDto): change is RowChange => change.target.kind === 'row';
-const existed = (snapshot: PageChangeDto['before']): boolean => snapshot?.kind === 'row' && snapshot.exists;
+type UpkeepChange = ReturnType<typeof upkeepRowChanges>[number];
+type RowChange = UpkeepChange & { target: Extract<PageChangeDto['target'], { kind: 'row' }> };
+const isRow = <T extends PageChangeDto>(change: T): change is T & { target: RowChange['target'] } => change.target.kind === 'row';
 
 function taskDatabase(databaseId: string, ownerUserId: string): PageDatabase {
   const database = getDatabase(databaseId, ownerUserId);
@@ -34,9 +34,9 @@ export function taskActivity(databaseId: string, ownerUserId: string, now = Date
   const marks = new Map<string, TaskMark>();
   for (const change of recent) {
     const rowId = change.target.rowId;
-    if (change.applicationState !== 'applied' || !live.has(rowId) || !existed(change.after)) continue;
+    if (change.applicationState !== 'applied' || !live.has(rowId) || change.rowAction === 'removed') continue;
     const prior = marks.get(rowId);
-    marks.set(rowId, { rowId, kind: prior?.kind === 'new' || !existed(change.before) ? 'new' : 'updated', at: change.createdAt });
+    marks.set(rowId, { rowId, kind: prior?.kind === 'new' || change.rowAction === 'added' ? 'new' : 'updated', at: change.createdAt });
   }
   return {
     suggestions,
@@ -53,9 +53,9 @@ function latestUpkeep(recent: readonly RowChange[], ownerUserId: string, now: nu
   // Written straight away, not suggested first and accepted since.
   const written = batch.filter((change) => change.applicationState === 'applied' && change.proposalState === null);
   const counts = {
-    added: written.filter((change) => !existed(change.before) && existed(change.after)).length,
-    updated: written.filter((change) => existed(change.before) && existed(change.after)).length,
-    removed: written.filter((change) => existed(change.before) && !existed(change.after)).length,
+    added: written.filter((change) => change.rowAction === 'added').length,
+    updated: written.filter((change) => change.rowAction === 'updated').length,
+    removed: written.filter((change) => change.rowAction === 'removed').length,
     suggested: batch.filter((change) => change.proposalState === 'pending').length,
   };
   if (!counts.added && !counts.updated && !counts.removed && !counts.suggested) return null;
@@ -82,8 +82,8 @@ export function taskOrigin(databaseId: string, rowId: string, ownerUserId: strin
   const database = taskDatabase(databaseId, ownerUserId);
   if (!database.rows.some((row) => row.id === rowId)) throw new PageWriteError(404, 'not_found', 'Task not found');
   const first = firstRowChange(databaseId, rowId, ownerUserId, database.workspaceId);
-  if (!first || existed(first.before) || first.after?.kind !== 'row' || !first.after.exists) return null;
-  const linked = taskThreadIds(first.after.row.values[TASK_COLUMN.threads]).length;
+  if (first?.rowAction !== 'added') return null;
+  const linked = first.conversations;
   const source = first.source;
   if (source.kind === 'user') return { by: 'you', conversations: linked, at: first.createdAt };
   const read = source.kind === 'maintenance' ? new Set(source.evidence.map((entry) => entry.nodeId)).size : 0;

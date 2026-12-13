@@ -117,6 +117,6 @@ test('a newly connected older machine shows its update action in the workspace C
   await dialog.getByLabel(/\S+ SSH host$/).fill('build+');
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Update remote Michi' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: `machine ${connection.name}` })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: `Machine ${connection.name}` })).toBeVisible();
   await expect(dialog.getByText('Remote aaaaaaa · This app bbbbbbb')).toBeVisible();
 });

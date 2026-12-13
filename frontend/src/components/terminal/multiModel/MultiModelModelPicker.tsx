@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useIsPresent } from 'motion/react';
-import type { MultiModelModelPick, ReadyModelOption, ReadyModelsDto, ReadyRuntimeOption } from 'michi-shared';
+import { workflowCompareModels, type MultiModelModelPick, type ReadyModelOption, type ReadyModelsDto, type ReadyRuntimeOption, type WorkflowRoleAccess } from 'michi-shared';
 import { fetchReadyModels } from '../../../services/api/multiModelRuns';
 import { useBackLayer } from '../../../lib/backStack';
 import { PopoverSurface } from '../../ui/Popover';
@@ -160,11 +160,12 @@ interface Place { left: number; top: number; width: number; maxHeight: number }
  * back to the toggle when it closes. Callers render it inside
  * <AnimatePresence> (MenuPresence) so that it fades out.
  */
-export function MultiModelModelPicker({ anchor, title, ready, onLoad, current, taken, onPick, onClose }: {
+export function MultiModelModelPicker({ anchor, title, ready, workflowAccess, onLoad, current, taken, onPick, onClose }: {
   anchor: HTMLElement;
   /** "Replace Codex · GPT-6.1 Sol" or "Add a model". */
   title: string;
   ready: ReadyModelsState | null;
+  workflowAccess?: WorkflowRoleAccess;
   /** Fetch the list (on open, and from Retry after a failure). */
   onLoad: () => void;
   /** The row's own model, when replacing. */
@@ -292,7 +293,7 @@ export function MultiModelModelPicker({ anchor, title, ready, onLoad, current, t
             <button type="button" className="t-text-btn" onClick={onLoad}>Retry</button>
           </div>
         )}
-        {ready?.status === 'ready' && groupsOf(ready.dto).map((group) => (
+        {ready?.status === 'ready' && groupsOf(workflowAccess ? workflowCompareModels(ready.dto, workflowAccess) : ready.dto).map((group) => (
           <div key={group.key} role="group" aria-label={group.provider ? `${group.runtime.label} · ${group.provider}` : group.runtime.label}>
             {group.first && <div className="michi-menu-section mm-picker__runtime">{group.runtime.label}</div>}
             {group.provider && <div className="michi-menu-section mm-picker__provider">{group.provider}</div>}

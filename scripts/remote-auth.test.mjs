@@ -6,12 +6,12 @@ import { REMOTE_CREDENTIALS } from '../shared/src/remoteCredentials.ts';
 
 const commands = { local: ['example-login', '--refresh'], remote: ['example-login', '--remote'] };
 
-test('authentication uses fixed argv for local sign-in or remote SSH with strict host checks', () => {
+test('authentication uses fixed argv for local sign-in or remote SSH under the ssh_config host key policy', () => {
   assert.deepEqual(remoteAuthenticationProcess({ scope: 'local', host: 'build+' }, commands), { binary: 'example-login', args: ['--refresh'] });
   const remote = remoteAuthenticationProcess({ scope: 'remote', host: 'build+', user: 'builder', port: 2222 }, commands);
   assert.equal(remote.binary, 'ssh');
   assert.deepEqual(remote.args.slice(-4, -1), ['-p', '2222', 'builder@build+']);
-  assert.ok(remote.args.includes('StrictHostKeyChecking=yes'));
+  assert.deepEqual(remote.args.filter(arg => /StrictHostKeyChecking/i.test(arg)), [], 'DevSpaces hosts disable host key checks in ssh_config');
   assert.ok(remote.args.includes('ConnectTimeout=30'), 'remote sign-in also allows a cold SSH proxy');
   assert.match(remote.args.at(-1), /exec example-login --remote$/);
 });

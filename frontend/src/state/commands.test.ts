@@ -28,16 +28,38 @@ function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
   };
 }
 
-const baseCtx: CommandContext = makeCtx({ hasActiveProject: true });
-
 describe('buildCommands', () => {
-  it('offers Go to all tasks right after Pages, when the shell can open it', () => {
+  it('offers Stop reply only for the focused streaming chat and cancels that node only', () => {
+    const cancelStream = vi.fn();
+    const focusedChat = { nodeId: 'right', title: 'Review the change', status: 'streaming' as const };
+    const ctx = makeCtx({ focusedChat, cancelStream });
+    const commands = buildCommands(ctx);
+    expect(commands[0]).toMatchObject({
+      id: 'chat.stop', group: 'this-chat', icon: 'stop', label: 'Stop reply', meta: 'Review the change',
+    });
+    expect(commands[0].keys).toBeUndefined();
+    commands[0].run();
+    expect(cancelStream.mock.calls).toEqual([['right']]);
+    expect(buildCommands(makeCtx({ cancelStream })).some((c) => c.id === 'chat.stop')).toBe(false);
+    expect(buildCommands(makeCtx({ cancelStream, focusedChat: { ...focusedChat, status: 'idle' } }))
+      .some((c) => c.id === 'chat.stop')).toBe(false);
+  });
+
+  it('names navigation rows by their place, without Open, keeping command ids and shortcuts', () => {
+    const commands = buildCommands(makeCtx({ hasActiveProject: true, openAllTasks: vi.fn(),
+      liveTrees: [{ id: 'live', name: 'Research' }], archivedTrees: [{ id: 'old', name: 'Archive' }] }));
+    expect(commands.filter((c) => c.group === 'nav').some((c) => /^open\b/i.test(c.label))).toBe(false);
+    expect(commands.find((c) => c.id === 'nav.home')).toMatchObject({ label: 'Home', keys: expect.stringMatching(/H$/) });
+    expect(commands.find((c) => c.id === 'nav.branches')?.label).toBe('Map as doc');
+  });
+
+  it('offers All tasks right after Pages, when the shell can open it', () => {
     const openAllTasks = vi.fn();
     const cmds = buildCommands(makeCtx({ hasActiveProject: true, openAllTasks }));
     const navIds = cmds.filter((c) => c.group === 'nav').map((c) => c.id);
     expect(navIds[navIds.indexOf('nav.spaces') + 1]).toBe('nav.all-tasks');
     const allTasks = cmds.find((c) => c.id === 'nav.all-tasks')!;
-    expect(allTasks.label).toBe('Go to all tasks');
+    expect(allTasks.label).toBe('All tasks');
     allTasks.run();
     expect(openAllTasks).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'nav.all-tasks')).toBe(false);
@@ -65,6 +87,19 @@ describe('buildCommands', () => {
     command.run();
     expect(createTemporaryChat).toHaveBeenCalledOnce();
     expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'thread.new-temporary')).toBe(false);
+  });
+
+  it('offers Open terminal with ⌃`, after the new-chat rows, where there is a workspace to open it in', () => {
+    const openTerminal = vi.fn();
+    const actions = buildCommands(makeCtx({ hasActiveProject: true, createTemporaryChat: vi.fn(), openTerminal })).filter((c) => c.group === 'action');
+    const ids = actions.map((c) => c.id);
+    expect(ids[ids.indexOf('thread.new-temporary') + 1]).toBe('action.terminal');
+    const command = actions.find((c) => c.id === 'action.terminal')!;
+    expect(command).toMatchObject({ label: 'Open terminal', icon: 'terminal', keys: expect.stringMatching(/`$/) });
+    command.run();
+    expect(openTerminal).toHaveBeenCalledOnce();
+    expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'action.terminal')).toBe(false);
+    expect(buildCommands(makeCtx({ openTerminal })).some((c) => c.id === 'action.terminal')).toBe(false);
   });
 
   it('adds weave/digest/export/clear when selection has ≥2 items', () => {
@@ -133,7 +168,7 @@ describe('thread commands', () => {
 
   it('includes archived switches that do not unarchive', () => {
     const cmds = buildCommands(base);
-    const archived = cmds.find((c) => c.label === 'Switch to archived thread ▸ Old')!;
+    const archived = cmds.find((c) => c.label === 'Archived thread ▸ Old')!;
     archived.run();
     expect(base.activateTree).toHaveBeenCalledWith('t3');
     expect(base.unarchiveTree).not.toHaveBeenCalled();

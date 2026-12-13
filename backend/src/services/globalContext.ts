@@ -14,7 +14,7 @@ import { runSearch, SearchLimitError } from "./searchReader";
 import { getDb } from "./db";
 import { getAiGlobalContext, getWorkspace } from "./dbRepository";
 import { hiddenTemporaryChat, isTemporaryChat } from "./memory/temporaryChat";
-import { decodePaneId, isSystemWorkspaceSettings, parseBranchOverviewEntries } from "michi-shared";
+import { decodePaneId, isSystemWorkspaceSettings, michiNodeMarkdownLink, parseBranchOverviewEntries } from "michi-shared";
 
 export const DISABLED_MESSAGE =
     'AI workspace tools are disabled for this workspace. Ask the user to enable "Let AI navigate this workspace" in Settings if you need to inspect the broader workspace.';
@@ -201,11 +201,11 @@ export async function searchMessages(
         };
     }
     const formatted = results
-        .map((r) => `- [${r.workspace_name} · ${r.node_title ?? "(untitled)"}] (node: ${r.node_id}) ${r.role}: ${r.snippet}`)
+        .map((r) => `- ${r.workspace_name} · ${michiNodeMarkdownLink(r.node_title, r.node_id)} (node: ${r.node_id}) ${r.role}: ${r.snippet}`)
         .join("\n");
     return {
         status: "ok",
-        text: `Found ${results.length} match${results.length === 1 ? "" : "es"}:\n${formatted}\n\nUse read_node(nodeId) to read a specific node's transcript.`,
+        text: `Found ${results.length} match${results.length === 1 ? "" : "es"}:\n${formatted}\n\nUse read_node(nodeId) to read a specific node's transcript. Cite a conversation with its [title](michi://node/…) link above.`,
         matchCount: results.length,
     };
 }
@@ -315,6 +315,11 @@ function sliceChars(text: string, start: number, maxChars: number): { text: stri
 const continueInMessage = (messageId: string, end: number) =>
     `Continue with messageId "${messageId}" and charOffset ${end}`;
 
+/** read_node and read_node_overview open with the conversation's link, the form an answer cites it in, and its id. */
+function nodeHeader(title: string | null, nodeId: string): string {
+    return `# ${michiNodeMarkdownLink(title, nodeId)} (${nodeId})`;
+}
+
 /**
  * Read a node's branch overview journal — lightweight chronological summary.
  * `readerNodeId`: the calling conversation, as for readNode.
@@ -328,6 +333,7 @@ export function readNodeOverview(
     const access = validateNodeAccess(sessionWorkspaceId, ownerUserId, nodeId, readerNodeId);
     if ("error" in access) return access.error;
     const { trimmedId, db, nodeRow } = access;
+    const header = nodeHeader(nodeRow.title, trimmedId);
 
     const entries = parseBranchOverviewEntries(nodeRow.branch_overview ?? null);
     const msgRow = db
@@ -338,7 +344,7 @@ export function readNodeOverview(
     if (entries.length === 0) {
         return {
             status: "ok",
-            text: `# ${nodeRow.title ?? "(untitled)"} (${trimmedId}) — ${msgCount} messages\n\nNo overview entries recorded.`,
+            text: `${header} — ${msgCount} messages\n\nNo overview entries recorded.`,
         };
     }
 
@@ -351,7 +357,7 @@ export function readNodeOverview(
 
     return {
         status: "ok",
-        text: `# ${nodeRow.title ?? "(untitled)"} (${trimmedId}) — ${msgCount} messages\n\n${lines.join("\n")}`,
+        text: `${header} — ${msgCount} messages\n\n${lines.join("\n")}`,
     };
 }
 
@@ -399,7 +405,7 @@ export function readNode(
         return shown.length ? `${render(new Set(shown.map(source => source.assistantId)))}\n\nPage source references (exact assistant messages shown above): ${JSON.stringify(shown)}` : text;
     };
 
-    const header = `# ${nodeRow.title ?? "(untitled)"} (${trimmedId})`;
+    const header = nodeHeader(nodeRow.title, trimmedId);
     if (opts?.messageId) {
         const message = db
             .prepare("SELECT id, role, content FROM messages WHERE node_id = ? AND id = ? AND role IN ('user', 'assistant')")

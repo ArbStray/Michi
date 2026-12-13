@@ -37,6 +37,6 @@ export function usePaneModeCatalog(workspaceId: string | null, runtimeId: string
     availableModes: current?.modes ?? NO_MODES,
     loading: active && (current?.loading ?? true),
     error: current?.error ?? null,
-    retry,
+    retry: active ? retry : undefined,
   };
 }

@@ -1,4 +1,3 @@
-import type React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pagePaneId } from '../../../state/paneItems';
@@ -32,6 +31,7 @@ const panesFor = (focusedPane: string) => {
 const noNodes = {};
 
 vi.mock('../../../state/chatStore', () => ({
+  useOptionalChatNodeReader: () => undefined,
   useChatProjects: () => store.projects,
   useChatPanes: () => panesFor(mocks.focusedPane),
   useChatActions: () => store.actions,
@@ -42,7 +42,7 @@ vi.mock('../../../state/chatStore', () => ({
 const agentDomain = vi.hoisted(() => ({
   state: { runs: {}, eventsByRun: {}, interactionsByRun: {} },
   loadRuns: async () => undefined, subscribeWorkspace: () => () => {},
-  dispatch: () => {}, sendInput: async () => undefined, cancel: async () => undefined,
+  dispatch: () => {}, cancel: async () => undefined,
 }));
 vi.mock('../../../state/agentDomain', () => ({ useAgentDomain: () => agentDomain, useOptionalAgentDomain: () => agentDomain }));
 const prefs = vi.hoisted(() => ({ prefs: { singlePaneContentWidth: null, defaultPaneWidth: 480 } }));
@@ -62,7 +62,6 @@ vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => ({ getPathFor
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('../spaces/PagePane', () => ({ default: () => <div>page</div> }));
 vi.mock('../TPane', () => ({ default: ({ nodeId }: { nodeId: string }) => <div className="terminal-pane">chat {nodeId}</div> }));
-vi.mock('../assistant/AssistantLinks', () => ({ AssistantPaneScope: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock('../../ResizeHandle', () => ({ default: () => null }));
 
 import TerminalDashboard from './Dashboard';

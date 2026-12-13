@@ -23,7 +23,7 @@ function slot(names: readonly string[], context: MaintenanceExecutionContext | n
     exposedToolNames: new Set(names),
     getActiveMaintenanceExecutionContext: () => context,
     isServing: () => true,
-    onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+    onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     onShowImage: () => ({ error: 'unused' }),
   }, { workspaceId: 'ws-1' });
 }

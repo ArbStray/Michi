@@ -222,7 +222,9 @@ export class ReadyModelsService {
     snapshot?: ReadySnapshot,
   ): Promise<ReadyModelsDto> {
     const { runtimes } = snapshot ?? await this.snapshot(ownerUserId);
-    return { version: 1, runtimes: runtimes.map((entry) => entry.option), ...(current ? { current } : {}) };
+    const options = runtimes.map(({ runtime, option }): ReadyRuntimeOption =>
+      runtime.capabilities.workflowLane === false ? { ...option, workflowLane: false } : option);
+    return { version: 1, runtimes: options, ...(current ? { current } : {}) };
   }
 
   /** Normalize and validate one pick; throws MultiModelError('model_unavailable', 409) with a readable message. */

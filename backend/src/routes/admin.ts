@@ -439,5 +439,3 @@ router.delete('/users/:id', async (req, res) => {
 
 return router;
 }
-
-export default setupAdminRoutes();

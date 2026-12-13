@@ -21,6 +21,7 @@ function BranchQuoteMark({ keys, children }: { keys: readonly string[]; children
     return [{
       childNodeId: anchor.childNodeId,
       title: anchor.title,
+      automaticallyNamed: anchor.automaticallyNamed,
       createdAt: anchor.createdAt,
       status: anchor.status,
       question: anchor.question,
@@ -33,7 +34,7 @@ function BranchQuoteMark({ keys, children }: { keys: readonly string[]; children
     [details, keys],
   );
   if (anchors.length === 0 && replies.length === 0) return <>{children}</>;
-  return <BranchQuoteUnderline anchors={anchors} replies={replies}>{children}</BranchQuoteUnderline>;
+  return <BranchQuoteUnderline anchors={anchors} replies={replies} markKeys={keys}>{children}</BranchQuoteUnderline>;
 }
 
 const renderMark: MarkdownQuoteMarks['render'] = (keys, children) => (

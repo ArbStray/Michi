@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal } from 'michi-shared';
 import type { AgentRunEventV1, AgentRunInteractionDtoV1, JsonValue } from 'michi-shared';
 import { useOptionalAgentDomain } from '../../../state/agentDomain';
@@ -10,7 +10,9 @@ import {
   continueAgentRunAsBranch, createAgentRunActionOperationId, getAgentRunChanges, type AgentRunChanges,
 } from '../../../services/api/agentRunActions';
 import { Button } from '../../ui/controls';
+import { ErrorDetails } from '../../ui/ErrorDetails';
 import type { BannerPermission } from '../PermissionBanner';
+import { DetailFold, DetailFooter } from '../subagents/detailParts';
 import { AgentRunInteractionCard, requestWords } from './AgentRunInteractions';
 import { agentRunIdentityOfSession, agentRunPermissionDenial, selectConversationAgentRuns } from './agentRunSubagent';
 import { agentRunNeedsYou } from '../../../state/agentRunParents';
@@ -21,11 +23,13 @@ import './agentRuns.css';
 /**
  * What only an Agent Run has beside its subagent line: the approvals it waits
  * on (the pane's permission banner, as a native subagent's are, and its
- * Background work detail), and in that detail the worktree changes it made,
- * Stop while it runs, and Continue as branch once it ended.
+ * Background work detail), and in that detail the worktree changes it made
+ * behind a fold row, and the footer line: what runs it, with Stop while it
+ * runs and Continue as branch once it ended.
  */
 
 const NO_INTERACTIONS: readonly AgentRunInteractionDtoV1[] = [];
+const NO_ITEMS: ReadonlyArray<string | undefined> = [];
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -75,7 +79,7 @@ function subscribeChanges(listener: () => void) { listeners.add(listener); retur
 
 function hasWorktreeChanges(resource: LocatedAgentRun): boolean {
   const run = resource.value;
-  return run.status === AgentRunStatus.Completed && run.executionEnvironment.kind === 'git_worktree';
+  return run.archivedAt == null && run.status === AgentRunStatus.Completed && run.executionEnvironment.kind === 'git_worktree';
 }
 
 function useRunChanges(resource: LocatedAgentRun): ChangesEntry | undefined {
@@ -107,16 +111,8 @@ function Counts({ value }: { value: AgentRunChanges }) {
   );
 }
 
-/** The files it changed with their counts, and how they ended, or why they could not be read. */
-function RunChanges({ resource }: { resource: LocatedAgentRun }) {
-  const entry = useRunChanges(resource);
-  if (entry?.status !== 'ready') {
-    return entry?.status === 'error'
-      ? <div role="alert" className="agent-run-changes__note agent-run-changes__note--error">Changes could not be read: {entry.error}</div>
-      : null;
-  }
-  const value = entry.value;
-  if (value.files.length === 0 && value.status === 'pending') return null;
+/** The files it changed with their counts, and how they ended. */
+function RunChanges({ value }: { value: AgentRunChanges }) {
   const files = value.files.length;
   const fileWord = `${files} ${files === 1 ? 'file' : 'files'}`;
   return (
@@ -146,13 +142,44 @@ function RunChanges({ resource }: { resource: LocatedAgentRun }) {
   );
 }
 
+/**
+ * A finished worktree Run's changes behind the detail's "Changes" fold row,
+ * with how many files: closed until asked for, open from the start when they
+ * were not applied (a conflict). Changes that cannot be read say so in the
+ * row's place.
+ */
+export function AgentRunDetailChanges({ sessionId }: { sessionId: string }) {
+  const found = useAgentRunOfSession(sessionId);
+  if (!found || !hasWorktreeChanges(found.resource)) return null;
+  return <ChangesFold resource={found.resource} />;
+}
+
+function ChangesFold({ resource }: { resource: LocatedAgentRun }) {
+  const entry = useRunChanges(resource);
+  const panelId = useId();
+  // The person's choice, once made; until then a conflict shows itself.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  if (entry?.status === 'error') {
+    return <div role="alert" className="agent-run-changes__note agent-run-changes__note--error agent-run-detail-alert">Changes could not be read<ErrorDetails text={entry.error} /></div>;
+  }
+  if (entry?.status !== 'ready') return null;
+  const value = entry.value;
+  const files = value.files.length;
+  if (files === 0 && value.status === 'pending') return null;
+  const open = chosen ?? value.status === 'conflict';
+  return (
+    <>
+      <DetailFold label="Changes" count={files > 0 ? `${files} ${files === 1 ? 'file' : 'files'}` : undefined}
+        open={open} onToggle={() => setChosen(!open)} controls={open ? panelId : undefined} />
+      {open && <div id={panelId} className="subagent-panel agent-run-detail-changes"><RunChanges value={value} /></div>}
+    </>
+  );
+}
+
 /** Its pending approvals, answered in place. */
-function Approvals({ resource, interactions }: { resource: LocatedAgentRun; interactions: readonly AgentRunInteractionDtoV1[] }) {
-  const refresh = useWaitingInteractions(resource, interactions);
+function Approvals({ resource, pending, refresh }: { resource: LocatedAgentRun; pending: readonly AgentRunInteractionDtoV1[]; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pending = interactions.filter((interaction) => interaction.status === 'pending' && interaction.kind === resource.value.waitingReason);
-  if (pending.length === 0) return null;
   const respond = (interaction: AgentRunInteractionDtoV1, response: JsonValue) => {
     if (busy) return;
     setBusy(true); setError(null);
@@ -221,18 +248,32 @@ export function useAgentRunPermission(nodeId: string, backendConnectionId: strin
   }, [interaction, busy, failure, respond]);
 }
 
-/** The runtime and model, the speed and where it works: the drawer detail's first line. */
+/** Whether the Run this session names waits on the person now: its request is the first thing in its detail. */
+export function useAgentRunNeedsYou(sessionId: string): boolean {
+  const found = useAgentRunOfSession(sessionId);
+  return !!found && agentRunNeedsYou(found.resource.value);
+}
+
+/**
+ * What the Run needs from the person, first in the drawer detail: its pending
+ * approvals and the command it was refused. Nothing when it has neither.
+ */
 export function AgentRunDetailHead({ sessionId }: { sessionId: string }) {
   const found = useAgentRunOfSession(sessionId);
-  if (!found) return null;
-  const run = found.resource.value;
-  const tier = serviceTierLabel(run);
-  const chips = [runtimeProfileLabel(run), tier, environmentLabel(run)].filter((chip): chip is string => !!chip);
+  const resource = found?.resource ?? null;
+  const interactions = found?.interactions ?? NO_INTERACTIONS;
+  // Read here, not in the approvals: a Run that waits with no request loaded yet has nothing to draw.
+  const refresh = useWaitingInteractions(resource, interactions);
+  if (!found || !resource) return null;
+  const run = resource.value;
+  const pending = agentRunNeedsYou(run)
+    ? interactions.filter((interaction) => interaction.status === 'pending' && interaction.kind === run.waitingReason)
+    : NO_INTERACTIONS;
   const denial = agentRunPermissionDenial(run, found.events, found.interactions);
+  if (pending.length === 0 && !denial) return null;
   return (
     <div data-testid="agent-run-detail-head" className="agent-run-detail-head">
-      <div className="agent-run-chips">{chips.map((chip) => <span key={chip} className="agent-run-chip">{chip}</span>)}</div>
-      {agentRunNeedsYou(run) && <Approvals resource={found.resource} interactions={found.interactions} />}
+      {pending.length > 0 && <Approvals resource={resource} pending={pending} refresh={refresh} />}
       {denial && (
         <div role="group" aria-label="Restricted" className="agent-run-ask">
           <div className="agent-run-ask__head">
@@ -246,14 +287,23 @@ export function AgentRunDetailHead({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** Its changes file by file, then Stop while it runs or Continue as branch once it ended. */
-export function AgentRunDetailFoot({ sessionId }: { sessionId: string }) {
+/**
+ * The detail's footer line for a Run: its runtime and model, its speed and
+ * where it works, then `counted` (the detail's own tokens and tool count),
+ * beside Stop while it runs or Continue as branch once it ended. A Run this
+ * window has not read yet shows `unread`, the line any subagent has.
+ */
+export function AgentRunDetailFoot({ sessionId, counted = NO_ITEMS, unread = NO_ITEMS }: {
+  sessionId: string;
+  counted?: ReadonlyArray<string | undefined>;
+  unread?: ReadonlyArray<string | undefined>;
+}) {
   const found = useAgentRunOfSession(sessionId);
-  if (!found) return null;
-  return <DetailFoot resource={found.resource} />;
+  if (!found) return <DetailFooter items={unread} />;
+  return <DetailFoot resource={found.resource} counted={counted} />;
 }
 
-function DetailFoot({ resource }: { resource: LocatedAgentRun }) {
+function DetailFoot({ resource, counted }: { resource: LocatedAgentRun; counted: ReadonlyArray<string | undefined> }) {
   const domain = useOptionalAgentDomain();
   const chat = useOptionalChatActions();
   const run = resource.value;
@@ -261,13 +311,13 @@ function DetailFoot({ resource }: { resource: LocatedAgentRun }) {
   const identity = runIdentity(resource);
   const stopping = !!domain?.state.optimisticCancel[agentResourceKey(identity)];
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ headline: string; detail: string } | null>(null);
   const operation = useRef(createAgentRunActionOperationId());
   const stop = () => {
     if (!domain || stopping) return;
     setError(null);
     domain.cancel({ identity, workspaceId: run.workspaceId, parentNodeId: run.parentNodeId }, { version: 1, expectedAttemptId: run.activeAttemptId, reason: null })
-      .catch((reason: unknown) => setError(`Stop could not be confirmed: ${errorText(reason)}`));
+      .catch((reason: unknown) => setError({ headline: 'Stop could not be confirmed', detail: errorText(reason) }));
   };
   const continueAsBranch = () => {
     if (busy) return;
@@ -277,16 +327,16 @@ function DetailFoot({ resource }: { resource: LocatedAgentRun }) {
     }, operation.current).then((result) => {
       operation.current = createAgentRunActionOperationId();
       chat?.revealNode(serverEntityId(result.nodeId, identity.backendConnectionId));
-    }).catch((reason: unknown) => setError(errorText(reason))).finally(() => setBusy(false));
+    }).catch((reason: unknown) => setError({ headline: 'Couldn’t create branch', detail: errorText(reason) })).finally(() => setBusy(false));
   };
   return (
-    <div data-testid="agent-run-detail-foot" className="agent-run-detail-foot">
-      {hasWorktreeChanges(resource) && <RunChanges resource={resource} />}
-      <div className="agent-run-detail-foot__bar">
-        {!terminal && <Button size="sm" busy={stopping} busyLabel="Stopping…" aria-disabled={stopping || undefined} onClick={stop}>Stop</Button>}
-        {terminal && <Button variant="ghost" size="sm" busy={busy} busyLabel="Creating…" aria-disabled={busy || undefined} onClick={continueAsBranch}>Continue as branch</Button>}
-      </div>
-      {error && <div role="alert" className="agent-run-changes__note agent-run-changes__note--error">{error}</div>}
-    </div>
+    <DetailFooter
+      testId="agent-run-detail-foot"
+      items={[runtimeProfileLabel(run), serviceTierLabel(run), environmentLabel(run), ...counted]}
+      action={terminal
+        ? <Button size="sm" busy={busy} busyLabel="Creating…" aria-disabled={busy || undefined} onClick={continueAsBranch}>Continue as branch</Button>
+        : <Button size="sm" busy={stopping} busyLabel="Stopping…" aria-disabled={stopping || undefined} onClick={stop}>Stop</Button>}
+      alert={error && <div role="alert" className="agent-run-changes__note agent-run-changes__note--error agent-run-detail-alert">{error.headline}<ErrorDetails text={error.detail} /></div>}
+    />
   );
 }

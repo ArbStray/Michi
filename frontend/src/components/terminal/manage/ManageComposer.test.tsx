@@ -97,6 +97,14 @@ describe('ManageComposer', () => {
     });
   });
 
+  it('offers dictation just before Send, as a pane composer does', async () => {
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    const mic = await screen.findByRole('button', { name: 'Dictate' });
+    const send = screen.getByRole('button', { name: /^Send/ });
+    expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mic.nextElementSibling ?? mic.parentElement?.nextElementSibling).toBe(send);
+  });
+
   it('focuses itself on mount, but not away from a control in an open dialog', async () => {
     const frames = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     // Load the lazy editor first, so a mount can reach it in the next frame.
@@ -572,7 +580,7 @@ describe('ManageComposer Home model defaults', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
     expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select runtime: Kiro' })).toBeTruthy());
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Could not switch runtime', { description: 'Unknown runtime: claude' });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Couldn’t switch runtime', { description: 'Unknown runtime: claude' });
     expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
   });
 
@@ -668,7 +676,7 @@ describe('ManageComposer Home model defaults', () => {
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
     await waitFor(() => expect(saves).toHaveLength(1));
     await act(async () => saves[0]({ ok: false, error: 'Unknown runtime: claude' }));
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Could not switch runtime', { description: 'Unknown runtime: claude' });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Couldn’t switch runtime', { description: 'Unknown runtime: claude' });
     expect(createChildChat).not.toHaveBeenCalled();
     expect(composerTextarea().value).toBe('Explain this');
     expect(trigger()).toMatch(/^Model settings: Kiro/);

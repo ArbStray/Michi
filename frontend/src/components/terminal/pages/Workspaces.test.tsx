@@ -88,6 +88,7 @@ it('labels a running workspace LIVE in the running colour, not waiting on you’
   store.nodes = { 'a-run': running };
   try {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
+    expect(screen.getByText('LIVE').closest('[data-glyph-slot]')).not.toBeNull();
     expect(screen.getByText('LIVE').style.color).toBe('var(--term-run)');
   } finally { store.projects = projects as Project[]; store.nodes = {}; }
 });
@@ -151,12 +152,15 @@ describe('TerminalWorkspaces — table', () => {
   it('sorts by a column on click and flips direction on a second click', () => {
     render(<TerminalWorkspaces onNav={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /^name/i }));
+    const nameSort = screen.getByRole('button', { name: /^name/i });
+    fireEvent.click(nameSort, { detail: 1 });
+    expect(nameSort.querySelector('[aria-hidden] span[aria-hidden="true"]')).not.toBeNull();
     expect(rowOrder()).toEqual(['ws-a', 'ws-s', 'ws-x', 'ws-z']);
     expect(screen.getByRole('columnheader', { name: /name/i }).getAttribute('aria-sort')).toBe('ascending');
     expect(screen.getByRole('columnheader', { name: /last/i }).getAttribute('aria-sort')).toBe('none');
 
     fireEvent.click(screen.getByRole('button', { name: /^name/i }));
+    expect(nameSort.querySelector('[aria-hidden] span[aria-hidden="true"]')).toBeNull();
     expect(rowOrder()).toEqual(['ws-z', 'ws-x', 'ws-s', 'ws-a']);
 
     fireEvent.click(screen.getByRole('button', { name: /^last/i }));
@@ -384,7 +388,7 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('reads a workspace whose Agent Run waits on you as waiting, for an answer or an approval', () => {
     const api: AgentDomainApi = {
-      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), cancelRun: vi.fn(),
       subscribe: vi.fn(() => () => {}),
     };
     let agents: ReturnType<typeof useOptionalAgentDomain> = null;
@@ -397,6 +401,7 @@ describe('TerminalWorkspaces — phone', () => {
       waitingRun('r1', 'p-1', AgentRunWaitingReason.UserInput),
       waitingRun('r2', 'f-err', AgentRunWaitingReason.Permission),
     ] }));
+    expect(rowOf('ws-p').querySelector('.ws-phone__line2 [data-leaving][inert]')).not.toBeNull();
     expect(within(rowOf('ws-p')).getByText('Needs your answer')).toBeTruthy();
     expect(within(rowOf('ws-f')).getByText('Needs approval')).toBeTruthy();
     expect(screen.getByRole('button', { name: /3 needs you/ })).toBeTruthy();

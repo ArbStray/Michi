@@ -12,7 +12,7 @@ import { firstRunActive } from './spacesFirstRun';
  * - `guard-failed`: a restriction check failed;
  * - `not-running`: nothing can run on this backend (scheduled jobs are off, or it has no Meta agent);
  * - `unsupported`: the chosen runtime cannot run the Meta agent;
- * - `stopped`: errors stopped background maintenance;
+ * - `stopped`: errors stopped background maintenance in every workspace still running;
  * - `first-run`: the first read of the history is in progress;
  * - `paused`: the user paused background maintenance;
  * - `just-read`: the first read ended while this window watched;
@@ -65,29 +65,18 @@ export const UPKEEP_HEADLINE: Record<Exclude<MetaAgentStatusKind, 'first-run' | 
 };
 
 /**
- * Where a stop holds. `othersRun`: some other workspace's upkeep keeps going
- * (auto-pause is per workspace). `names`: then, the workspaces it stopped,
- * unless its message already names them; a stop of every running workspace
- * needs no names.
+ * Auto-pause is per workspace: a stop that holds some workspaces while
+ * another one's upkeep keeps going shows in their rows of the detail list
+ * alone, with no stopped state and no Settings dot (owner 2026-12-09). A
+ * stop that names no workspace, or whose others are not known, holds them all.
  */
-export function upkeepStopScope(stop: MetaAgentStop, cursors: readonly MetaAgentCursorRow[] = []): { names: string[]; othersRun: boolean } {
+function othersKeepUpdating(stop: MetaAgentStop, cursors: readonly MetaAgentCursorRow[]): boolean {
   const ids = new Set(stop.workspaceIds);
-  if (ids.size === 0) return { names: [], othersRun: false };
-  const othersRun = cursors.some((row) => !ids.has(row.workspaceId) && row.state !== 'paused');
-  const stopped = cursors.filter((row) => ids.has(row.workspaceId)).map((row) => row.workspaceName);
-  return { names: othersRun && !stopped.some((name) => stop.message.includes(name)) ? stopped : [], othersRun };
-}
-
-/** "Pages upkeep stopped", or "… in a, b +2" for the workspaces a stop holds. */
-export function upkeepStoppedHeadline(stop: MetaAgentStop | null | undefined, cursors?: readonly MetaAgentCursorRow[]): string {
-  const names = stop ? upkeepStopScope(stop, cursors).names : [];
-  if (names.length === 0) return UPKEEP_HEADLINE.stopped;
-  const more = names.length > 2 ? ` +${names.length - 2}` : '';
-  return `${UPKEEP_HEADLINE.stopped} in ${names.slice(0, 2).join(', ')}${more}`;
+  return ids.size > 0 && cursors.some((row) => !ids.has(row.workspaceId) && row.state !== 'paused');
 }
 
 /** A retry repeats a workspace-data stop until Michi restarts (maintenanceCoordinator.ts tries it then). */
-export const upkeepRetryHelps = (stop: MetaAgentStop | null | undefined): boolean => stop?.reason !== 'workspace-data';
+export const upkeepRetryHelps = (stop: Pick<MetaAgentStop, 'reason'> | null | undefined): boolean => stop?.reason !== 'workspace-data';
 
 const SETTINGS_FIXES: ReadonlySet<MetaAgentStatusKind> = new Set(['guard-failed', 'unsupported', 'stopped']);
 
@@ -124,7 +113,7 @@ export function metaAgentStatus(input: MetaAgentStatusInput): MetaAgentStatus {
     return status('unsupported', { reason: info.availability.reason ?? `Pages upkeep cannot run on ${label}` });
   }
   if (stop?.reason === 'runtime-unsupported') return status('unsupported', { reason: stop.message });
-  if (stop) return status('stopped', { reason: stop.message, stop });
+  if (stop && !othersKeepUpdating(stop, overview?.cursors ?? [])) return status('stopped', { reason: stop.message, stop });
   if (firstRunActive(firstRun?.data)) return status('first-run');
   if (overview?.state === 'paused') return status('paused');
   if (firstRun?.justFinished) return status('just-read');

@@ -1,8 +1,7 @@
 /**
  * What holds workflow steps back until they may start (design §6):
  *  - CheckoutWriteLock: one step at a time writes in a workspace's own
- *    checkout (a thread role that writes, a run role that writes without a
- *    worktree); steps in worktrees and steps that read run side by side.
+ *    checkout (a writing thread or Agent Run without a worktree); steps in worktrees and steps that read run side by side.
  *  - StepSlots: at most `limit` Agent Runs of one workflow run at once (the
  *    delegation policy's maxConcurrentPerChat, else the platform's); the
  *    rest wait their turn.

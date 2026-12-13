@@ -37,9 +37,9 @@
  *   a thread step of a script workflow (services/workflows/): the turn id is
  *   one the run registered in multi_model_turns, never what a
  *   message's metadata claims, so a turn the user sent in a lane's branch
- *   has none. It carries the step's lane access and the run's autonomy
- *   snapshot, which permissionPolicy.workflowLaneDecision applies before
- *   any other rule, for as long as that turn runs, whatever the run's
+ *   has none. It carries the step's lane access and its autonomy (a plan
+ *   v2 run's snapshot, a script step's branch mode), which
+ *   permissionPolicy.workflowLaneDecision applies before any other rule, for as long as that turn runs, whatever the run's
  *   status: a stop or a settle does not open a window.
  *
  * Never throws: a read that fails counts as guarded (fail closed), and as a
@@ -55,12 +55,13 @@ import { activeCompanionTaint, activeTurnTrust, getTurnTrust, recordUntrustedSou
 import { openDbOrNull } from './db';
 import { assistantPurposeOf } from '../assistant/identity';
 import { log } from './logger';
+import { resolveChatPermissionMode } from './chatPermissions';
 
 /** A plan v2 step's rules (see workflowStep above). */
 export interface WorkflowStepGuard {
   /** The step's lane: `read-only` may only read; `write` may change the checkout. */
   access: 'read-only' | 'write';
-  /** The run's autonomy snapshot (state.autonomy.mode). */
+  /** The mode the step asks by: a plan v2 run's snapshot (state.autonomy.mode); a script thread step's branch mode, global setting first. */
   autonomy: ChatPermissionMode;
   /** Null when the step's registration cannot be read. */
   runId: string | null;
@@ -73,6 +74,7 @@ export interface TurnGuard {
   outsideSourced: boolean;
   background: boolean;
   workflowStep?: WorkflowStepGuard;
+  purposeUnreadable?: true;
 }
 
 /** No consequence rule holds: the chat's mode decides everything, as before. */
@@ -86,12 +88,12 @@ export function isGuarded(guard: TurnGuard): boolean {
   return guard.michiDriven || guard.background || guard.workflowStep !== undefined;
 }
 
-/** A check-in node, by its id prefix or recorded purpose; one that cannot be read counts as one (fail closed). */
-function checkinNode(nodeId: string): boolean {
+/** Undefined when the recorded purpose cannot be read. */
+function checkinNode(nodeId: string): boolean | undefined {
   try {
     return assistantPurposeOf(nodeId) === 'checkin';
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -302,9 +304,11 @@ function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): Workf
  * the turn's thread_key is its role, whose access the run resolved
  * (plan.roles; a nested workflow()'s `<template>/<role>` in
  * state.nestedRoles, split at the first '/' as the runner's roleFor does);
- * the branch's own permission mode, which the run seeded from the chat that
- * started it, stands for the autonomy. A role that cannot be read, or says
- * anything but `write`, only reads; a mode that cannot be read asks.
+ * the branch's mode as its own turns resolve it (resolveChatPermissionMode:
+ * the global setting when it is on, else the setting the run seeded from the
+ * chat that started it) stands for the autonomy, so a step asks only where
+ * its chat would. A role that cannot be read, or says anything but `write`,
+ * only reads; a mode that cannot be read asks.
  */
 function scriptThreadStepOf(db: DatabaseSync, nodeId: string, runId: string, role: string | null, plan: Record<string, unknown>,
   state: Record<string, unknown> | null): WorkflowStepGuard {
@@ -315,10 +319,12 @@ function scriptThreadStepOf(db: DatabaseSync, nodeId: string, runId: string, rol
     : slash > 0 ? own(own(state?.nestedRoles, role.slice(0, slash)), role.slice(slash + 1))
       : own(plan.roles, role);
   const access = own(resolved, 'access');
-  const node = db.prepare('SELECT permission_mode FROM nodes WHERE id = ?').get(nodeId) as { permission_mode?: unknown } | undefined;
+  const owner = db.prepare('SELECT w.owner_user_id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id WHERE n.id = ?')
+    .get(nodeId) as { owner_user_id?: unknown } | undefined;
+  const autonomy = resolveChatPermissionMode(nodeId, typeof owner?.owner_user_id === 'string' ? owner.owner_user_id : null);
   return {
     access: access === 'write' ? 'write' : 'read-only',
-    autonomy: isChatPermissionMode(node?.permission_mode) ? node.permission_mode : 'ask',
+    autonomy: isChatPermissionMode(autonomy) ? autonomy : 'ask',
     runId,
     stepId: role,
   };
@@ -361,7 +367,9 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
   if (typeof nodeId !== 'string' || !nodeId) return UNGUARDED;
   const db = openDbOrNull();
   if (!db) return UNGUARDED;
-  if (checkinNode(nodeId)) return BACKGROUND;
+  const checkin = checkinNode(nodeId);
+  if (checkin === undefined) return { ...BACKGROUND, purposeUnreadable: true };
+  if (checkin) return BACKGROUND;
   // null until the running turn is read: until then it may be a step.
   let step: WorkflowStepGuard | undefined | null = null;
   try {

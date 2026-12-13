@@ -99,7 +99,7 @@ describe('Pi long tasks survive stops, restarts and compaction', () => {
    * tests compare what the user typed with what reaches the model (a stopped turn's block is sent again next turn).
    */
   function backend() {
-    const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+    const runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
     runtimes.push(runtime);
     return { runtime, hub: new ChatHub({ retentionMs: 60_000, titleGenerator: null, pageManifestBuilder: () => '', memoryInjector: null }) };
   }
@@ -220,10 +220,15 @@ describe('Pi long tasks survive stops, restarts and compaction', () => {
     // Turn 1: plan two items, then start a slow command and press Stop while it runs.
     const first = await start(hub, session, 'stop-1', [
       { label: 'stop-1/plan', tools: [todo({ action: 'add', items: [{ content: 'Prepare' }, { content: 'Ship' }] })] },
-      { label: 'stop-1/run', tools: [bash(`echo started >> ${log}; sleep 30; echo finished >> ${log}`)] },
+      { label: 'stop-1/run', tools: [bash(`echo started >> ${log}; cat ${log}; sleep 30; echo finished >> ${log}`)] },
     ]);
-    await waitFor(() => fs.existsSync(log), 'the command to start');
-    assert.equal(hub.cancel('stop-node', 'stop-1'), true);
+    try {
+      await waitFor(() => first.events().some(event => event.event === 'tool_call_update'
+        && event.data.title === 'bash' && event.data.status === 'in_progress'
+        && event.data.detail?.includes('started\n')), 'stdout from the running command');
+    } finally {
+      assert.equal(hub.cancel('stop-node', 'stop-1'), true);
+    }
     const stopped = await first.done;
     assert.equal(stopped.at(-1)?.event, 'done');
     assert.equal((stopped.at(-1)?.data as { stopReason?: string }).stopReason, 'cancelled');
@@ -294,6 +299,11 @@ describe('Pi long tasks survive stops, restarts and compaction', () => {
       script.push({ label: 'compact-manual/summary', text: 'MANUAL-SUMMARY: draft done, review pending.' });
       const compacted = await (session as AgentSession & { compact(i?: string): Promise<{ started: boolean }> }).compact('Keep the plan');
       assert.equal(compacted.started, true);
+      chatNode('compact-child');
+      const child = await runtime.forkSession({ ...options('compact-child'), parentChatId: session.id, sourceNativeSessionId: session.id });
+      await turn(hub, child, 'fork-after-compact', [{ label: 'fork-after-compact/answer', text: 'Continuing.' }]);
+      assert.ok(JSON.stringify(seen(requestFor('fork-after-compact/answer'))).includes('MANUAL-SUMMARY'),
+        'an immediate native fork uses the manually compacted leaf');
       await runtime.releaseSession('compact-node', chatOwner('compact-node'));
       ({ runtime, hub } = backend());
       session = await runtime.loadSession(options('compact-node'));

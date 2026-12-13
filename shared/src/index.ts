@@ -56,6 +56,7 @@ export * from './pages';
 export * from './database/viewModel';
 export * from './mobileAccess';
 export * from './terminals';
+export * from './dictation';
 export * from './artifactType';
 
 export * from './mobileAccess';
@@ -65,6 +66,7 @@ export * from './attention';
 export * from './runningWork';
 export * from './companion';
 export * from './companionStatus';
+export * from './companionCheck';
 export * from './companionConstants';
 export * from './companionIntents';
 export * from './companionMessageMetadata';
@@ -96,3 +98,11 @@ export * from './reviewAnchoring';
 export * from './reviewDrafts';
 export * from './untrustedText';
 export * from './toolText';
+export * from './toolOutputRetention';
+export * from './timeSpent';
+export * from './michiLinks';
+
+export * from './codedToolError';
+export type * from './backendConnections';
+export type * from './profileActivity';
+export type * from './search';

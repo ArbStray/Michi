@@ -19,8 +19,8 @@ export interface BackSwipePanel {
   /**
    * 'owner': committing hands the element, where the finger left it, to its
    * owner's own exit transition (a drawer slides on out). 'slide': the
-   * swipe slides it out, steps back, and puts it back for what comes next
-   * (the page).
+   * destination takes the panel on release, while a copy of the viewport
+   * slides out from the finger's last position.
    */
   exit: 'owner' | 'slide';
 }

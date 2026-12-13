@@ -25,7 +25,7 @@ import {
   MEMORY_CONSOLIDATE_TOOL_NAME, memoryExtractionBootstrapInstructions, MEMORY_EXTRACTION_TOOL_NAMES, MEMORY_PROFILE_TOOL_NAME,
 } from './extractionProfile';
 import {
-  addExtractionUsage, advanceConversationExtraction, conversationExtractedSeq, extractionTokensOn, failOrphanedExtractionRuns,
+  addExtractionUsage, advanceConversationExtraction, extractionTokensOn, failOrphanedExtractionRuns,
   finishExtractionRun, getExtractionCursor, getExtractionCursorByJob, getExtractionRun, getExtractionState, insertExtractionRun,
   lastFinishedExtractionRun, latestTombstoneSeq, listExtractionJobStates, listExtractionSources, liveExtractionRunCount,
   markExtractionBudgetExhausted, pruneConsolidation, pruneExtractionRuns, raiseExtractionCursor, recordExtractionDecision, turnsTombstonedAfter,

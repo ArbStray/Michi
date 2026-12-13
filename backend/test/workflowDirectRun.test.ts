@@ -370,7 +370,7 @@ describe('run_workflow on a recipe', () => {
       await assert.rejects(runs.runTemplate(caller(), { name: 'review-twice', agents: { reviewer: { access: 'admin' } } }), { code: 'invalid' });
       await assert.rejects(runs.runTemplate(caller(), { name: 'review-twice', limits: { tokens: 0 } }), { code: 'invalid' });
       await assert.rejects(runs.runTemplate(caller(), { name: 'review-twice', limits: { tokens: 10 } }), { code: 'script_invalid', message: /This run's agents or limits do not fit/ });
-      assert.equal(runs.store.proposedFor(CALLER), null);
+      assert.equal(runs.store.proposedFor(caller()), null);
     } finally {
       await runs.close();
     }

@@ -260,7 +260,7 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
           position: 'relative',
         }}
       >
-        <ManageHeader
+        <ManageHeader key={project.id}
           name={project.name}
           cwd={project.cwd}
           backendConnectionId={project.backendConnectionId}
@@ -319,7 +319,7 @@ export default function WorkspaceManage({ workspaceId, onNav }: Props) {
           <>
             {lightbox && <Lightbox src={lightbox.src} filename={lightbox.name} onClose={() => setLightbox(null)} />}
             <UploadProgressBar progress={uploadProgress} compact />
-            <ContextList
+            <ContextList key={project.id}
               artifacts={project.artifacts ?? []}
               filter={filter}
               onClearFilter={clearFilter}

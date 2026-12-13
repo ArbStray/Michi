@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 const H = vi.hoisted(() => {
   const ReactMod = require('react') as typeof import('react');
@@ -147,6 +147,26 @@ describe('FilePane source locations', () => {
       </H.ChatNodeStoreContext.Provider>,
     );
     await waitFor(() => expect(scrollContainer.scrollTop).toBeGreaterThan(0));
+  });
+
+  it('waits for the new read before scrolling a reused pane to a newly added line', async () => {
+    const path = '/repo/src/foo.ts';
+    let finish!: (result: ReturnType<typeof textFile>) => void;
+    H.mockGetElectron.mockReturnValue({
+      statFile: async (target: string) => target === path ? { size: 5000, modifiedAt: 2 } : null,
+      readFilePreview: vi.fn().mockResolvedValueOnce(textFile(FILE_CONTENT.split('\n').slice(0, 20).join('\n')))
+        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })),
+    });
+    const link = (line: number) => makeItem({ filePath: path, sourceReferencePath: `${path}:${line}`, sourceLocation: { line } });
+    const view = render(<FilePane item={link(5)} />);
+    await waitFor(() => expect(view.container.querySelector('pre')).toBeTruthy());
+    const { scrollContainer } = prepareScrollGeometry(view.container);
+    view.rerender(<FilePane item={link(500)} />);
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(scrollContainer.scrollTop).toBe(0);
+    await act(async () => finish(textFile(FILE_CONTENT)));
+    expect(scrollContainer.scrollTop).toBeGreaterThan(9600);
+    expect(view.container.querySelector('.file-source-gutter')?.getAttribute('data-target')).toBe('500');
   });
 
   it('does not reinterpret a failed numeric-colon path as another file', async () => {

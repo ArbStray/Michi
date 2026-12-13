@@ -11,9 +11,6 @@ export interface MapCardProps {
   ribbon: string | null;
   now: number;
   expanded: boolean;
-  /** Deprecated: the Map wrapper owns expand/select clicks now. Kept optional
-   *  so existing callers/tests still type-check. */
-  onToggle?: () => void;
   onOpenPane: () => void;
   unread?: boolean;
   /** This card is on the hovered node's ancestor chain — light it up. */
@@ -22,8 +19,6 @@ export interface MapCardProps {
   dim?: boolean;
   /** Freshly spawned this frame — play the rise-in animation once. */
   grow?: boolean;
-  /** Root of its tree — show the MAIN chip. */
-  isMain?: boolean;
   /** This card is a merge source of the currently hovered merge node — accent border. */
   mergeSource?: boolean;
   /** This card IS a merged node (has mergeSources) — subtle mauve tint. */
@@ -44,7 +39,7 @@ const TRAIL_LINE = 'color-mix(in srgb, var(--term-alt) 70%, var(--term-surface))
 const MAX_TRAIL_ENTRIES = 3;
 
 export function MapCard({
-  node, ribbon, now, expanded, onOpenPane, unread, anc, dim, grow, isMain, mergeSource, isMerge,
+  node, ribbon, now, expanded, onOpenPane, unread, anc, dim, grow, mergeSource, isMerge,
   mergeBlockedReason,
 }: MapCardProps) {
   const heat = nodeHeat(node, now);
@@ -103,8 +98,8 @@ export function MapCard({
         }}>
           <span style={{
             fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps-wide)',
-            color: 'var(--term-accent-text)',
-          }}>ASKED</span>
+            color: 'var(--term-accent-text)', textTransform: 'uppercase',
+          }}>Asked</span>
           <span style={{
             fontSize: 'var(--fs-lg)', lineHeight: 1.5, color: 'var(--term-mid)',
             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -132,12 +127,11 @@ export function MapCard({
           }}>{body}</div>
         )}
         <div style={{ marginTop: 10, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          {isMain && <span style={chipStyle('var(--term-accent-text)', 'var(--term-accent-f)')}>MAIN</span>}
-          {isMerge && <span style={chipStyle('var(--term-mauve)', 'var(--term-mauve-f)')}>MERGED</span>}
-          {msgCount > 0 && <span style={chipStyle('var(--term-muted)', 'var(--term-alt)')}>{msgCount} {msgCount === 1 ? 'msg' : 'msgs'}</span>}
+          {isMerge && <span style={{ ...chipStyle('var(--term-mauve)', 'var(--term-mauve-f)'), textTransform: 'uppercase' }}>Merged</span>}
+          {msgCount > 0 && <span style={chipStyle('var(--term-muted)', 'var(--term-alt)')}>{msgCount} {msgCount === 1 ? 'message' : 'messages'}</span>}
           {streaming ? (
             <span style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-run)' }}>
-              <span className="map-card__live-dot">●</span> streaming
+              streaming
             </span>
           ) : node.lastAssistantAt ? (
             <span style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>

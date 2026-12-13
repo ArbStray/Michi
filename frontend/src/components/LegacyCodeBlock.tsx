@@ -1,11 +1,18 @@
+import { HoverTip } from './ui/Popover';
 import React, { Suspense, startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import CodeBlockPlainLines from './CodeBlockPlainLines';
-import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { useMarkdownCopyFeedback } from './useMarkdownCopyFeedback';
 import { downloadText } from '../lib/download';
 import { CheckIcon, CopyIcon, ExportIcon } from './terminal/icons';
 
+import { GlyphSwap } from './terminal/agentBlockMotion';
+
 const languageClassRe = /(?:^|\s)language-([^\s]+)/;
-const LegacyHighlightedCode = React.lazy(() => import('./LegacyHighlightedCode'));
+let loadedHighlight: typeof import('./LegacyHighlightedCode') | undefined;
+const HighlightedCode = React.lazy(async () => {
+  loadedHighlight = await import('./LegacyHighlightedCode');
+  return loadedHighlight;
+});
 
 export function languageFromClassName(className: string | undefined): string {
   return className?.match(languageClassRe)?.[1] ?? '';
@@ -39,15 +46,16 @@ function LegacyCodeBlock({
   httpsLinksOnly = false,
 }: LegacyCodeBlockProps) {
   const elementRef = useRef<HTMLDivElement>(null);
-  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
   const source = useMemo(() => trimCodeFenceNewline(text), [text]);
   const resolvedLanguage = language || languageFromClassName(className) || 'text';
   const highlightable = !deferHighlight && resolvedLanguage !== 'text' && source.trim().length > 0;
-  const shouldHighlight = highlightable && nearViewport;
+  const cached = highlightable && !!loadedHighlight?.cachedCode(source, resolvedLanguage);
+  const [nearViewport, setNearViewport] = useState(() => cached || typeof IntersectionObserver === 'undefined');
+  const shouldHighlight = highlightable && (nearViewport || cached);
 
   useEffect(() => {
     const element = elementRef.current;
-    if (!element || !highlightable || nearViewport || typeof IntersectionObserver === 'undefined') return;
+    if (!element || !highlightable || shouldHighlight || typeof IntersectionObserver === 'undefined') return;
     // Plain code keeps its geometry and copy behavior; offscreen tokens need
     // neither Shiki work nor a second React commit during pane entry.
     const observer = new IntersectionObserver(entries => {
@@ -57,9 +65,9 @@ function LegacyCodeBlock({
     }, { rootMargin: '200px' });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [highlightable, nearViewport]);
+  }, [highlightable, shouldHighlight]);
 
-  const { result: copyResult, copy } = useCopyFeedback();
+  const { result: copyResult, status, swapKey, copy } = useMarkdownCopyFeedback();
   const copied = copyResult === 'copied';
 
   const downloadCode = () => {
@@ -67,15 +75,18 @@ function LegacyCodeBlock({
   };
 
   const copyButton = (
-    <button
-      aria-label="Copy code"
-      className={copied ? 'michi-code-copy is-copied' : 'michi-code-copy'}
-      onClick={() => { void copy(source); }}
-      title="Copy code"
-      type="button"
-    >
-      {copied ? <CheckIcon size="lg" /> : <CopyIcon size="lg" />}
-    </button>
+    <HoverTip label="Copy code">
+      <button
+        aria-label="Copy code"
+        className={copied ? 'michi-code-copy is-copied' : 'michi-code-copy'}
+        onClick={event => { void copy(event, source); }}
+        type="button"
+      >
+        <GlyphSwap key={swapKey} glyph={copied ? 'check' : 'copy'} justify="center">
+          {copied ? <CheckIcon size="lg" /> : <CopyIcon size="lg" />}
+        </GlyphSwap>
+      </button>
+    </HoverTip>
   );
 
   return (
@@ -85,6 +96,7 @@ function LegacyCodeBlock({
       data-language={resolvedLanguage}
       data-michi-code-block
     >
+      <span className="sr-only" role="status">{status}</span>
       <div className="michi-code-header">
         <span className="michi-code-language">{resolvedLanguage}</span>
       </div>
@@ -107,7 +119,7 @@ function LegacyCodeBlock({
             <code className={className}>
               {shouldHighlight ? (
                 <Suspense fallback={<CodeBlockPlainLines source={source} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />}>
-                  <LegacyHighlightedCode language={resolvedLanguage} source={source} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />
+                  <HighlightedCode language={resolvedLanguage} source={source} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />
                 </Suspense>
               ) : (
                 <CodeBlockPlainLines source={source} tail={tail} lineNumbers={lineNumbers} httpsLinksOnly={httpsLinksOnly} />

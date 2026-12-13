@@ -21,6 +21,8 @@ const TURN_ERROR_ACTIONS: Record<TurnErrorCode, TurnErrorAction> = {
   turn_replay_unavailable: 'inspect-existing-turn',
   backend_restarted: 'resume-turn',
   turn_outcome_unknown: 'inspect-existing-turn',
+  provider_overloaded: 'rerun-prompt',
+  provider_forbidden: 'rerun-prompt',
 };
 
 /** Kinds outside the turn protocol (runtime and diagnostic codes) keep Retry, but for expired credentials. */

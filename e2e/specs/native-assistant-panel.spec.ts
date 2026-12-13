@@ -83,8 +83,11 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   // ⇧⌘J opens it on Today.
   await page.keyboard.press('ControlOrMeta+Shift+J');
   await expect(panel.getByRole('tab', { name: /Today/ })).toHaveAttribute('aria-selected', 'true');
-  // Open with focus on the page: ⌘J moves to Chat and puts the cursor in the composer.
+  // Open with focus on the page: ⌘J closes it all the same (owner 2026-12-10).
   await focusPage(page);
+  await page.keyboard.press('ControlOrMeta+j');
+  await expect(panel).toHaveCount(0);
+  // Closed: ⌘J opens it on Chat with the cursor in the composer.
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
   await expect(editor).toBeFocused();

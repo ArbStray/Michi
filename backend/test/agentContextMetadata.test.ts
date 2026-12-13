@@ -74,7 +74,7 @@ describe('agent context metadata persistence', () => {
 
   test('keeps updating its own row of a case-variant pair saved before names folded', () => {
     for (const [id, name] of [['ctx-upper', 'Plan'], ['ctx-lower', 'plan']]) {
-      saveContext({ id, workspace_id: 'ws-1', name, file_path: `.contexts/${name}.md`, size: 1, auto_inject: 0,
+      saveContext({ id, workspace_id: 'ws-1', name, file_path: `.contexts/${name}.md`, size: 1,
         source: 'agent', created_at: 1, updated_at: 1 } as ContextRow);
     }
     assert.equal(upsertAgentContextMetadata({

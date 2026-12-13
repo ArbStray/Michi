@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { animate, motion, MotionGlobalConfig } from 'motion/react';
 import { toast } from 'sonner';
 import { DUR, TRANSITION } from '../../motion/tokens';
+import { canZoom, coverFrom, holdOrigin, openClip, originBox, radiusOf, whenDone, ZOOM, type Box } from '../../motion/zoomFromOrigin';
 import { useOverlayFocus } from '../ui/useOverlayFocus';
 import { HoverTip } from '../ui/Popover';
 import { useBackLayer } from '../../lib/backStack';
@@ -14,14 +15,15 @@ import { leaveOverlaysEvent } from '../../state/appEvents';
 import { formatBytes } from '../../lib/formatBytes';
 import { backendFetch } from '../../services/api/backendRequest';
 import { CheckIcon, CloseIcon, CopyIcon, ExportIcon, ZoomInIcon, ZoomOutIcon } from './icons';
+import { GlyphSwap } from './agentBlockMotion';
 import './Lightbox.css';
 
 /**
- * Callers unmount the viewer from `onClose`, so it fades out as a copy: a
+ * Callers unmount the viewer from `onClose`, so it leaves as a copy: a
  * static snapshot that is no dialog and takes no clicks, keys or focus, and
  * leaves the next open (the same image tapped again, too) free to mount at once.
  */
-function fadeOutCopy(viewer: HTMLElement, opacity: string) {
+function inertCopy(viewer: HTMLElement): HTMLElement {
   const copy = viewer.cloneNode(true) as HTMLElement;
   copy.removeAttribute('role');
   copy.removeAttribute('aria-modal');
@@ -29,12 +31,53 @@ function fadeOutCopy(viewer: HTMLElement, opacity: string) {
   copy.setAttribute('aria-hidden', 'true');
   copy.setAttribute('inert', '');
   copy.style.pointerEvents = 'none';
-  copy.style.opacity = opacity;
   document.body.appendChild(copy);
+  return copy;
+}
+
+function fadeOutCopy(viewer: HTMLElement, opacity: string) {
+  const copy = inertCopy(viewer);
+  copy.style.opacity = opacity;
   const remove = () => copy.remove();
   // A hidden window never finishes the fade; the copy goes anyway.
   window.setTimeout(remove, DUR.exit * 1000 + 250);
   animate(copy, { opacity: 0 }, TRANSITION.exit).then(remove, remove);
+}
+
+/** What the zoom back starts from: the viewer as it is at the moment it closes, mid-zoom or panned included. */
+interface ZoomSnapshot { transform: string; clipPath: string; rest: Box; backdrop: string; chrome: string }
+
+/** The viewer's own controls, which only exist in it: they fade, never travel. */
+const CHROME = '.lightbox-close, .lightbox-info, .lightbox-toolbar';
+
+function zoomSnapshot(viewer: HTMLElement, img: HTMLImageElement): ZoomSnapshot {
+  const style = getComputedStyle(img);
+  const chrome = viewer.querySelector(CHROME);
+  return {
+    transform: style.transform === 'none' ? 'translate(0px, 0px) scale(1)' : style.transform,
+    clipPath: style.clipPath === 'none' ? openClip(radiusOf(img)) : style.clipPath,
+    rest: { left: img.offsetLeft, top: img.offsetTop, width: img.offsetWidth, height: img.offsetHeight },
+    backdrop: getComputedStyle(viewer).backgroundColor,
+    chrome: chrome ? getComputedStyle(chrome).opacity : '1',
+  };
+}
+
+/** The copy's image travels back into the thumbnail it came from, which reappears as the copy goes. */
+function zoomBackCopy(viewer: HTMLElement, snap: ZoomSnapshot, from: DOMRect, radius: number, release: () => void) {
+  const copy = inertCopy(viewer);
+  const img = copy.querySelector<HTMLImageElement>('.lightbox-image');
+  if (!img) { release(); copy.remove(); return; }
+  const end = coverFrom(from, snap.rest, radius);
+  img.style.transform = end.transform;
+  img.style.clipPath = end.clipPath;
+  copy.style.backgroundColor = 'rgba(0, 0, 0, 0)';
+  const travel = img.animate([{ transform: snap.transform, clipPath: snap.clipPath }, end], { duration: ZOOM.close, easing: ZOOM.ease });
+  copy.animate([{ backgroundColor: snap.backdrop }, { backgroundColor: 'rgba(0, 0, 0, 0)' }], { duration: ZOOM.backdropOut, easing: ZOOM.fade });
+  copy.querySelectorAll<HTMLElement>(CHROME).forEach(el => {
+    el.style.opacity = '0';
+    el.animate([{ opacity: snap.chrome }, { opacity: 0 }], { duration: ZOOM.chromeOut, easing: ZOOM.fade });
+  });
+  whenDone(travel, ZOOM.close, () => { release(); copy.remove(); });
 }
 
 export interface LightboxProps {
@@ -46,6 +89,10 @@ export interface LightboxProps {
   mimeType?: string;
   size?: number;
   caption?: string;
+  /** The thumbnail this image was opened from. The image grows out of it and
+   *  shrinks back into it, and it hides while the viewer shows it. Without one,
+   *  or when it is off screen, the viewer fades. */
+  origin?: HTMLElement | null;
   onClose: () => void;
 }
 
@@ -56,6 +103,8 @@ const DOUBLE_CLICK_ZOOM = 2;
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_SLOP_PX = 3;
 const COPIED_MS = 1600;
+/** How long the way in waits for the picture to decode before it fades in instead. */
+const LOAD_WAIT_MS = 150;
 /** The viewer sits over the tooltip layer, so its tips go above it. */
 const TIP_Z = 'calc(var(--z-lightbox) + 1)';
 
@@ -103,13 +152,18 @@ function clampAxis(offset: number, center: number, size: number, scale: number, 
  * (filename · dimensions · size · type, plus caption) and a toolbar to zoom,
  * copy and save. Wheel, pinch, double-click and + − 0 zoom; a zoomed image
  * drags. Closes on a backdrop click or Escape; clicks on the image, info bar
- * and toolbar are swallowed so they don't dismiss. Fades in on mount; on
- * unmount a static copy fades out over the page (see fadeOutCopy) while focus
- * returns to the opener at once.
+ * and toolbar are swallowed so they don't dismiss. Opened from a thumbnail
+ * (`origin`), the image grows out of it and the backdrop darkens; otherwise
+ * the viewer fades in. On unmount a static copy goes back the same way, or
+ * fades out (see zoomBackCopy, fadeOutCopy), while focus returns to the
+ * opener at once.
  */
-export function Lightbox({ src, alt, filename, mimeType, size, caption, onClose }: LightboxProps) {
+export function Lightbox({ src, alt, filename, mimeType, size, caption, origin, onClose }: LightboxProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  // Chosen once, when it opens: the thumbnail is on screen and motion plays.
+  const [zooms] = useState(() => !!origin && canZoom() && !!originBox(origin));
+  const hold = useRef<(() => void) | null>(null);
   useOverlayFocus({ open: true, panelRef, restore: 'always' });
   useBackLayer(true, { back: onClose });
   // A notification's click opens its target over the pane this sits on.
@@ -311,17 +365,72 @@ export function Lightbox({ src, alt, filename, mimeType, size, caption, onClose 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [canCopy, copy, fitToWindow, onClose, save, zoomIn, zoomOut]);
 
+  // The way in starts once the picture is decoded, so it travels with its
+  // pixels from the first frame: a thumbnail's file is already fetched, which
+  // takes a frame or two. Until then the viewer stays invisible; a picture
+  // that takes longer than LOAD_WAIT_MS fades in instead.
+  useLayoutEffect(() => {
+    if (!zooms) return undefined;
+    const viewer = panelRef.current;
+    const img = imgRef.current;
+    if (!viewer || !img || !origin) return undefined;
+    let live = true;
+    let release: (() => void) | null = null;
+    const wait = viewer.animate([{ opacity: 0 }, { opacity: 0 }], { duration: LOAD_WAIT_MS, fill: 'forwards' });
+    const fade = () => {
+      wait.cancel();
+      viewer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ZOOM.backdropIn, easing: ZOOM.fade });
+    };
+    const timer = window.setTimeout(() => { if (live && !release) { live = false; fade(); } }, LOAD_WAIT_MS);
+    const start = () => {
+      if (!live) return;
+      live = false;
+      window.clearTimeout(timer);
+      const from = originBox(origin);
+      if (!from || !img.isConnected || !img.offsetWidth || !canZoom()) { fade(); return; }
+      wait.cancel();
+      release = holdOrigin(origin);
+      hold.current = release;
+      const rest = { left: img.offsetLeft, top: img.offsetTop, width: img.offsetWidth, height: img.offsetHeight };
+      img.animate([coverFrom(from, rest, radiusOf(origin)), { transform: img.style.transform || 'none', clipPath: openClip(radiusOf(img)) }],
+        { duration: ZOOM.open, easing: ZOOM.ease });
+      viewer.animate([{ backgroundColor: 'rgba(0, 0, 0, 0)' }, { backgroundColor: getComputedStyle(viewer).backgroundColor }],
+        { duration: ZOOM.backdropIn, easing: ZOOM.fade });
+      viewer.querySelectorAll<HTMLElement>(CHROME).forEach(el => el.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: ZOOM.chromeIn, delay: ZOOM.chromeDelay, easing: ZOOM.fade, fill: 'backwards' }));
+    };
+    const decoding = img.complete && img.naturalWidth ? Promise.resolve() : img.decode();
+    decoding.then(start, () => { if (live) { live = false; window.clearTimeout(timer); fade(); } });
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      // A rehearsal unmount (StrictMode) must not leave the viewer held invisible.
+      wait.cancel();
+      // Let go after the exit below has read the hold and taken one of its own.
+      if (release) queueMicrotask(release);
+    };
+  }, [zooms, origin]);
+
   useLayoutEffect(() => {
     const viewer = panelRef.current;
+    const img = imgRef.current;
     return () => {
       if (!viewer || MotionGlobalConfig.skipAnimations) return;
-      // Read while it is still on screen, mid fade-in included.
+      // Read while it is still on screen, mid zoom or fade-in included.
       const opacity = getComputedStyle(viewer).opacity;
+      const snap = hold.current && img ? zoomSnapshot(viewer, img) : null;
+      // The way back keeps the thumbnail hidden until it lands.
+      const keep = snap && origin ? holdOrigin(origin) : null;
       // StrictMode's rehearsal unmount keeps the viewer in place: only a real
-      // close (the viewer gone by now) fades.
-      queueMicrotask(() => { if (!viewer.isConnected) fadeOutCopy(viewer, opacity); });
+      // close (the viewer gone by now) leaves.
+      queueMicrotask(() => {
+        if (viewer.isConnected) { keep?.(); return; }
+        const from = keep ? originBox(origin) : null;
+        if (snap && keep && origin && from && canZoom()) zoomBackCopy(viewer, snap, from, radiusOf(origin), keep);
+        else { keep?.(); fadeOutCopy(viewer, opacity); }
+      });
     };
-  }, []);
+  }, [origin]);
 
   const meta = [
     dims ? `${dims.w}×${dims.h}` : null,
@@ -349,7 +458,7 @@ export function Lightbox({ src, alt, filename, mimeType, size, caption, onClose 
         if (gesture.current.moved) { gesture.current.moved = false; return; }
         onClose();
       }}
-      initial={{ opacity: 0 }}
+      initial={zooms ? false : { opacity: 0 }}
       animate={{ opacity: 1, transition: TRANSITION.enter }}
       style={{
         position: 'fixed',
@@ -441,7 +550,11 @@ export function Lightbox({ src, alt, filename, mimeType, size, caption, onClose 
               aria-busy={busy === 'copy' || undefined}
               aria-disabled={busy !== null || undefined}
               onClick={() => { void copy(); }}
-            >{copied ? <CheckIcon size="lg" /> : <CopyIcon size="lg" />}</button>
+            >
+              <GlyphSwap glyph={copied ? 'copied' : 'copy'} justify="center">
+                {copied ? <CheckIcon size="lg" /> : <CopyIcon size="lg" />}
+              </GlyphSwap>
+            </button>
           </HoverTip>
         )}
         <HoverTip label="Save image" kbd={kbd('mod', 'S')} zIndex={TIP_Z}>

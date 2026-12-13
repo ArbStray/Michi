@@ -49,7 +49,7 @@ describe('the @ menu on a backend with unified pages', () => {
   it('lists pages by title once the directory answers, and inserts a page mention', async () => {
     const { editor, onChange } = await openMenu('@');
     // The directory is read when the menu opens; its rows replace the Artifact's.
-    await waitFor(() => expect(rows()).toEqual(['Launch reviewHTML · @launch_v2', 'conventionsdoc']));
+    await waitFor(() => expect(rows()).toEqual(['Launch reviewHTML · @launch_v2']));
     vi.useFakeTimers();
     act(() => { screen.getAllByRole('option')[0]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
     act(() => { vi.advanceTimersByTime(160); });
@@ -63,10 +63,10 @@ describe('the @ menu on a backend with unified pages', () => {
     await waitFor(() => expect(rows()).toEqual(['Launch reviewHTML · @launch_v2']));
   });
 
-  it('keeps today\'s artifact rows on a backend without unified pages', async () => {
+  it('offers an Artifact that has a page as that page without reading a directory where the backend has none', async () => {
     state.supported = false;
     await openMenu('@');
-    expect(rows()).toEqual(['launch_v2file', 'conventionsdoc']);
+    expect(rows()).toEqual(['launch_v2HTML']);
     expect(listPageDirectory).not.toHaveBeenCalled();
   });
 });

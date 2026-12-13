@@ -138,7 +138,7 @@ test('the / menu lists names, describes the highlighted one, and runs the row pi
   expect(commands).toEqual(['context']);
 });
 
-test('the / menu keeps its edges while a query filters it; a new / starts from its own height', async ({ page }) => {
+test('the / menu shrinks to its matches while a query filters it, to the height a new / opens at', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 760 });
   await installMockApi(page, {
     workspaces: [kiroWorkspace()],
@@ -166,17 +166,17 @@ test('the / menu keeps its edges while a query filters it; a new / starts from i
     await page.keyboard.type(key);
     await expect.poll(() => options.count()).toBeLessThanOrEqual(counts[counts.length - 1]);
     counts.push(await options.count());
-    expect(await edges()).toEqual(opened);
+    // It stays on the composer.
+    expect((await edges())[1]).toBe(opened[1]);
   }
-  // The query really narrowed the list while the box held still.
   expect(counts[counts.length - 1]).toBeLessThan(counts[0]);
+  const filtered = await edges();
+  expect(filtered[0]).toBeGreaterThan(opened[0]);
 
-  // `/fan` entered at once, in a new session, opens at the short list's own height.
+  // Filtered down, it is the box `/fan` entered at once opens.
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await page.keyboard.insertText('/fan');
   await expect(options).toHaveCount(counts[counts.length - 1]);
-  const [top, bottom] = await edges();
-  expect(bottom).toBe(opened[1]);
-  expect(top).toBeGreaterThan(opened[0]);
+  expect(await edges()).toEqual(filtered);
 });

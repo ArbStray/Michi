@@ -16,12 +16,11 @@ import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, SERVER_PREF_DEFAULTS, UI_ONLY_SER
 import { getNode } from '../services/dbRepository';
 import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
-  listTrees, saveTree, listNodes, saveNode, updateNodeTitle,
-  listEdges, saveEdge, listMessages, saveMessage, getMessageCount,
-  listContexts, saveContext, loadFullWorkspace, loadAllWorkspaces,
+  listTrees, saveMessage, getMessageCount,
+  loadFullWorkspace, loadAllWorkspaces,
   loadAllWorkspacesMeta, loadWorkspaceMeta, loadTreeMessageSnapshot, loadTreeMessagePage, MAX_PAGE_MESSAGES,
   loadMessageToolCalls, MAX_TOOL_CALL_MESSAGES,
-  deleteEdge, deleteTree, moveTreeToWorkspace, softDeleteNode, restoreNode, deleteContext,
+  moveTreeToWorkspace,
   getAiGlobalContext, setAiGlobalContext,
   emptyWorkspaceTrash, purgeWorkspaceNodes,
   trimNode, restoreTrimmedNode,
@@ -31,13 +30,13 @@ import { normalizeIncomingMessageRow } from '../services/messageSerialization';
 import { requireWorkspaceOwner, requireNodeOwner } from './middleware/ownership';
 import { ensureDurableGraphNode } from '../services/graphCommands';
 import { applyWorkspaceCommands, MAX_COMMANDS_PER_BATCH } from '../services/domainCommands';
-import { unifiedPagesFeature } from '../services/pages/savedPages';
 import { DomainError } from '../services/domainErrors';
 import { recordStructureChange, runWithStructureOrigin, structureEvents, structureOriginOf } from '../services/structureEvents';
 import { domainErrorResponse } from './domainErrorResponse';
 import { ensureRequestedGraphNode } from './graphPrerequisite';
 import { projectMessageRowForDisplay, projectMessageRowForTransport, projectMessagesForTransport } from './toolOutputTransport';
 import { loadProfileActivity } from '../services/profileActivity';
+import { loadTimeSpent, parseTimeBeat, recordTimeBeat } from '../services/timeSpent';
 import { extractNodeTree, planNodeExtraction } from '../services/extractNodeTree';
 import { acquireSessionRestoreLock } from '../services/nativeResume';
 import { chatHub } from '../agents/chatHub';
@@ -268,12 +267,14 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
       artifactWriteAnswers: 'v1',
       // POST /workspaces/:id/commands rejects a larger batch (code too_many_commands).
       maxCommandsPerBatch: MAX_COMMANDS_PER_BATCH,
-      // Every Artifact is a page while Settings › Experimental › Unified pages
-      // is on (services/pages/savedPages.ts): the page directory, saved pages,
-      // pageId on artifact events. Absent, a frontend keeps the Artifacts drawer.
+      // Every Artifact is a page (services/pages/savedPages.ts): the page
+      // directory, saved pages, pageId on artifact events. Absent (an older
+      // backend, or one with Settings › Experimental › Unified pages off), a
+      // frontend keeps the Artifacts drawer.
+      unifiedPages: 'v1',
       // Its notes take an anchor and a done mark (shared/src/pages/noteAnchors.ts): absent, a frontend adds
       // notes to the whole page only, as an older backend refuses those fields.
-      ...(unifiedPagesFeature.isEnabled() ? { unifiedPages: 'v1' as const, pageNoteAnchors: 'v1' as const } : {}),
+      pageNoteAnchors: 'v1',
     });
   });
 
@@ -292,6 +293,33 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
       }
       log.error('workspace', 'profile activity aggregation failed', { error: (err as Error).message });
       res.status(500).json({ error: 'Failed to load profile activity' });
+    }
+  });
+
+  // Time spent (Profile › time): a window's beat while the user has an item in front of them.
+  router.post('/profile/time/beat', (req, res) => {
+    const userId = requestOwnerUserId(req);
+    if (process.env.MICHI_CLOUD === '1' && !userId) return res.status(401).json({ error: 'unauthorized' });
+    const beat = parseTimeBeat(req.body);
+    if (typeof beat === 'string') return res.status(400).json({ error: beat });
+    try {
+      recordTimeBeat(userId, beat);
+      res.status(204).end();
+    } catch (err) {
+      log.error('workspace', 'time beat not recorded', { error: (err as Error).message });
+      res.status(500).json({ error: 'Failed to record time' });
+    }
+  });
+
+  router.get('/profile/time', (req, res) => {
+    const userId = requestOwnerUserId(req);
+    if (process.env.MICHI_CLOUD === '1' && !userId) return res.status(401).json({ error: 'unauthorized' });
+    try {
+      res.json(loadTimeSpent(userId, Number(req.query.from), Number(req.query.to)));
+    } catch (err) {
+      if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+      log.error('workspace', 'time spent read failed', { error: (err as Error).message });
+      res.status(500).json({ error: 'Failed to load time spent' });
     }
   });
 

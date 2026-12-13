@@ -44,7 +44,7 @@ test('real Codex: auth gate, collaboration modes, goals off, steer and cancel th
   const router = express.Router(); mountMcp(router, registry); app.use('/api', router);
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
-  const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+  const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
   const runtime = new CodexRuntime({ ...codexAdapterOptions({ host: michiTestHost() }), bridge, mcpSlots: registry });
   const timer = setTimeout(() => { void runtime.shutdown(); }, 400_000);
   const nodeId = `codex-live-${randomUUID()}`;

@@ -10,7 +10,7 @@ import React from 'react';
  * stop sprinkling inline style objects.
  */
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'action';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   /** Visual weight. Defaults to 'secondary' (bordered, transparent fill). */

@@ -329,7 +329,6 @@ export function claudeAssistantApproval(michiToolName: string | null, profile?: 
 
 // ── Codex ───────────────────────────────────────────────────────────────────
 
-export type { CodexTurnPolicy, CodexRestrictedMcpCheck as CodexAssistantMcpCheck } from 'michi-runtime/internal/adapters/codex/codexRestrictedProfile';
 export {
   CODEX_RESTRICTED_TURN_POLICY as CODEX_ASSISTANT_TURN_POLICY,
   CODEX_RESTRICTED_FEATURES_OFF as CODEX_ASSISTANT_FEATURES_OFF,

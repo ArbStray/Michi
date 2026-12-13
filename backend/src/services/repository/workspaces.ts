@@ -206,10 +206,3 @@ export function purgeWorkspaceInTransaction(id: string, userId?: string): void {
   db.prepare('DELETE FROM trees WHERE workspace_id = ?').run(id);
   db.prepare('DELETE FROM contexts WHERE workspace_id = ?').run(id);
 }
-
-// --- Backend / external session helpers (v9) ---
-
-export function setWorkspaceBackend(workspaceId: string, backend: string): void {
-  getDb().prepare('UPDATE workspaces SET backend = ?, updated_at = ? WHERE id = ?')
-         .run(backend, Date.now(), workspaceId);
-}

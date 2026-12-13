@@ -23,7 +23,8 @@ import type {
 import { KIRO_METADATA_DONE_SENTINEL, AcpSession } from "./AcpSession";
 import * as sessionRegistry from "../sessionRegistry";
 import { buildPreamble } from "../preamble";
-import type { AgentToolBridge, BridgeContextResult, SpawnedBranch } from "../toolBridge";
+import type { AgentToolBridge, BridgeSaveContextResult, BridgeUpdateContextResult, BranchResult } from "../toolBridge";
+import type { BridgeFailure } from "michi-runtime/internal/contract/tools";
 import type { RuntimeModelCache } from "../runtimeModelCache";
 import { getNode, getWorkspaceInstructions } from "../../services/dbRepository";
 
@@ -315,11 +316,10 @@ export class AcpAgentRuntime implements AgentRuntime {
     private async handleSpawnBranches(
         slotId: string,
         topics: Array<{ title: string; prompt: string }>,
-    ): Promise<SpawnedBranch[]> {
-        const slot = this.mcpRegistry?.get(slotId);
-        if (!slot) return [];
+    ): Promise<BranchResult[]> {
+        const slot = this.readyToolSlot(slotId, "branch creation");
+        if ("error" in slot) return topics.map(({ title }) => ({ title, ...slot }));
         const parentSid = slot.parentChatId;
-        if (parentSid === "__pending__") return [];
         const parentNodeId = slot.nodeId ?? this.nodeIdBySid.get(parentSid) ?? parentSid;
         const cwd = slot.cwd;
         const parentSession = sessionRegistry.getSession(parentNodeId) as AcpSession | undefined;
@@ -335,24 +335,23 @@ export class AcpAgentRuntime implements AgentRuntime {
         return created ?? [];
     }
 
-    private handleSaveContext(slotId: string, name: string, body: string | undefined, path?: string): BridgeContextResult | null {
+    private readyToolSlot(slotId: string, effect: string): NonNullable<ReturnType<McpSlotRegistry["get"]>> | BridgeFailure {
         const slot = this.mcpRegistry?.get(slotId);
-        if (!slot) return null;
-        const parentChatId = slot.parentChatId;
-        if (parentChatId === "__pending__") return null;
-        const result = this.bridge.saveContext?.({ cwd: slot.cwd, chatId: parentChatId, ownerUserId: slot.ownerUserId, name, body, path });
-        if (!result) return null;
-        return result;
+        if (!slot) return { error: { code: "UNAVAILABLE", message: `the session for ${effect} is disconnected. Fix: reconnect the session and retry` } };
+        if (slot.parentChatId === "__pending__") return { error: { code: "UNAVAILABLE", message: `the session for ${effect} is starting. Fix: retry after the session connects` } };
+        return slot;
     }
 
-    private handleUpdateContext(slotId: string, name: string, body: string): BridgeContextResult | null {
-        const slot = this.mcpRegistry?.get(slotId);
-        if (!slot) return null;
-        const parentChatId = slot.parentChatId;
-        if (parentChatId === "__pending__") return null;
-        const result = this.bridge.updateContext?.({ cwd: slot.cwd, chatId: parentChatId, ownerUserId: slot.ownerUserId, name, body });
-        if (!result) return null;
-        return result;
+    private handleSaveContext(slotId: string, name: string, body: string | undefined, path?: string): BridgeSaveContextResult {
+        const slot = this.readyToolSlot(slotId, `artifact @${name}`);
+        if ("error" in slot) return slot;
+        return this.bridge.saveContext!({ cwd: slot.cwd, chatId: slot.parentChatId, ownerUserId: slot.ownerUserId, name, body, path });
+    }
+
+    private handleUpdateContext(slotId: string, name: string, body: string): BridgeUpdateContextResult {
+        const slot = this.readyToolSlot(slotId, `artifact @${name}`);
+        if ("error" in slot) return slot;
+        return this.bridge.updateContext!({ cwd: slot.cwd, chatId: slot.parentChatId, ownerUserId: slot.ownerUserId, name, body });
     }
 
     private handleSetFollowUps(slotId: string, followUps: string[]): void {
@@ -1039,7 +1038,6 @@ export class AcpAgentRuntime implements AgentRuntime {
             enableFollowUps,
             cwd: opts.cwd,
             contextManifest: opts.contextManifest,
-            extraContexts: opts.extraContexts,
             ancestors: ancestorChain,
             mergeContexts: opts.mergeContexts,
             workspaceInstructions,

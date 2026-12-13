@@ -1,3 +1,4 @@
+import { useOverlaySwap } from '../ui/useOverlaySwap';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
@@ -221,8 +222,9 @@ export default function InterruptedTurnsNotice() {
 
   const rows = showAll ? visible : visible.slice(0, COLLAPSED_ROWS);
   const hidden = visible.length - rows.length;
+  const swap = useOverlaySwap(minimized ? 'tab' : 'card');
   return (
-    <AnimatePresence initial={false} mode="wait">
+    <AnimatePresence key={swap.generation} initial={false} mode="popLayout" anchorX="right">
       {visible.length > 0 && (minimized ? (
         <NoticeMotion key="interrupted-tab" noticeKey="interrupted-tab">
           <NoticeTab

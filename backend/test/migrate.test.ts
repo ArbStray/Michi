@@ -174,3 +174,33 @@ test('0121_wakes adds the wakes table to a 0119 database without touching existi
   db.exec("DELETE FROM nodes WHERE id = 'node'");
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM wakes').get()!.n, 0);
 });
+
+test('0127 drops contexts.auto_inject from a 0126 database and keeps its rows, constraints and indexes', () => {
+  const migrationsDir = path.join(__dirname, '../src/db/migrations');
+  const files = fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort();
+  const before0127 = files.slice(0, files.indexOf('0127_drop_context_auto_inject.sql'));
+  assert.equal(before0127[before0127.length - 1], '0126_agent_run_event_retention.sql');
+  const before = fixture(Object.fromEntries(before0127.map((f) => [f, fs.readFileSync(path.join(migrationsDir, f), 'utf8')])));
+  const db = memoryDb();
+  db.exec('PRAGMA foreign_keys = ON');
+  runMigrations(db, before);
+  db.exec(`INSERT INTO workspaces (id, name, created_at, updated_at) VALUES ('ws', 'W', 1, 1);
+    INSERT INTO contexts (id, workspace_id, name, file_path, size, auto_inject, source, type, kind, pinned_at, created_at, updated_at, page_id)
+      VALUES ('ctx-a', 'ws', 'spec', '.contexts/spec.md', 3, 1, 'agent', 'doc', 'embedded', 7, 1, 2, 'pg-ctx-a'),
+             ('ctx-b', 'ws', 'link', '', NULL, 0, 'user', 'link', NULL, NULL, 3, 4, NULL);`);
+
+  runMigrations(db, migrationsDir);
+
+  assert.ok(versions(db).includes('0127_drop_context_auto_inject'));
+  assert.equal(columns(db, 'contexts').includes('auto_inject'), false);
+  assert.deepEqual(db.prepare('SELECT id, name, file_path, size, source, type, kind, pinned_at, created_at, updated_at, page_id FROM contexts ORDER BY id').all().map((row) => ({ ...row })), [
+    { id: 'ctx-a', name: 'spec', file_path: '.contexts/spec.md', size: 3, source: 'agent', type: 'doc', kind: 'embedded', pinned_at: 7, created_at: 1, updated_at: 2, page_id: 'pg-ctx-a' },
+    { id: 'ctx-b', name: 'link', file_path: '', size: null, source: 'user', type: 'link', kind: null, pinned_at: null, created_at: 3, updated_at: 4, page_id: null },
+  ]);
+  assert.ok(objectExists(db, 'index', 'idx_contexts_page'));
+  assert.ok(objectExists(db, 'index', 'idx_contexts_workspace'));
+  assert.throws(() => db.exec(`INSERT INTO contexts (id, workspace_id, name, file_path, created_at, updated_at)
+    VALUES ('ctx-c', 'ws', 'spec', 'x.md', 5, 5)`), /UNIQUE constraint failed/);
+  db.exec("DELETE FROM workspaces WHERE id = 'ws'");
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contexts').get()!.n, 0);
+});

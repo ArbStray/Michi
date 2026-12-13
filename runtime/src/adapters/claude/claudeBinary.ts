@@ -2,7 +2,7 @@ import { spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_proce
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { resolveNamedBinary } from '../../core/executableLookup';
+import { isRunnableFile, resolveNamedBinary } from '../../core/executableLookup';
 import { spawnAgentProcess } from '../../core/processTree';
 import { resolveClaudeCliModelId } from './claudeModelCatalog';
 
@@ -17,13 +17,6 @@ export class ClaudeAuthMissingError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ClaudeAuthMissingError';
-  }
-}
-
-export class ClaudeInitTimeoutError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'ClaudeInitTimeoutError';
   }
 }
 
@@ -66,6 +59,13 @@ export interface SpawnClaudeArgs {
    * or an API key.
    */
   promptCacheTtl?: ClaudePromptCacheTtl;
+  /**
+   * Code Mode (claudeCodeMode.ts), sent explicitly as the flag settings'
+   * `env` block, the one place the CLI reads it, so a settings file or the
+   * environment cannot change it unseen. Fixed for the session's life: a
+   * resume passes what its transcript records. Undefined sends nothing.
+   */
+  codeMode?: boolean;
   /** Include hook_started/progress/response envelopes in stream-json output. */
   includeHookEvents?: boolean;
   /**
@@ -129,10 +129,13 @@ function claudeVersionFailure(file: string): string | null {
 /**
  * The claude executable: `binaryPath` when it exists, else the first
  * candidate on PATH or in the usual install locations whose `--version`
- * succeeds, so a stale shim cannot shadow a working CLI. Cached once found.
+ * succeeds, so a stale shim cannot shadow a working CLI. Cached once found,
+ * while the file is still there: a CLI an update moved or removed is looked
+ * up again, rather than spawned as ENOENT until Michi restarts.
  */
 export function findClaudeBinary(binaryPath?: string): string {
-  if (_cached !== null) return _cached;
+  if (_cached !== null && isRunnableFile(_cached)) return _cached;
+  _cached = null;
 
   const { found, tried } = resolveNamedBinary('claude', {
     envValue: binaryPath,
@@ -181,15 +184,8 @@ export function preflightClaudeAuth(configDir: string | undefined, env: NodeJS.P
   // Direct Anthropic API key — non-empty.
   if (env.ANTHROPIC_API_KEY) return;
 
-  // Explicit Bedrock opt-in, must come with creds.
-  if (env.CLAUDE_CODE_USE_BEDROCK === '1') {
-    if (!env.AWS_ACCESS_KEY_ID && !env.AWS_PROFILE) {
-      throw new ClaudeAuthMissingError(
-        'CLAUDE_CODE_USE_BEDROCK=1 but neither AWS_ACCESS_KEY_ID nor AWS_PROFILE is set',
-      );
-    }
-    return;
-  }
+  // Claude resolves Bedrock credentials through awsCredentialExport or the AWS credential chain.
+  if (env.CLAUDE_CODE_USE_BEDROCK === '1') return;
 
   // Explicit Vertex opt-in, must come with creds.
   if (env.CLAUDE_CODE_USE_VERTEX === '1') {

@@ -3,10 +3,10 @@
 | 维度 | 状态 |
 |---|---|
 | 实现 | 第一版已实现（plan P1–P5）：分支 `feat/unified-pages`，由三条车道（后端、查看器、入口）合并而成 |
-| 验证 | 自动化：frontend 全套、相关 backend 测试、11 个相关 e2e spec 和新增的 `e2e/specs/unified-pages.spec.ts` 通过；真实后端、真实 agent、远端连接和打包应用尚未验证 |
-| 发布 | 见 git：功能合入提交是 `feat/unified-pages` 的 tip |
+| 验证 | 自动化：frontend 全套、相关 backend 测试、11 个相关 e2e spec 和新增的 `e2e/specs/unified-pages.spec.ts` 通过；常开（2026-11-30）另在隔离数据的真实后端上验证过：config.json 留着 `enableUnifiedPages: false` 时启动照样补建页面，capability 是 `v1`；真实 agent、远端连接和打包应用尚未验证 |
+| 发布 | 见 git：功能合入提交是 `feat/unified-pages` 的 tip；常开（去掉 Settings › Experimental 的开关）是 `feat/unified-pages-always-on` 的提交 |
 
-最后更新：2026-11-24（钉在文件上的笔记）
+最后更新：2026-11-30（常开，没有开关）
 
 ## 是什么
 
@@ -14,11 +14,12 @@
 
 ## 怎么打开
 
-Settings › Experimental › Unified pages（服务端偏好 `enableUnifiedPages`，默认关）。打开后：
+不用打开：2026-11-30 起一直开着（owner 决定）。Settings › Experimental 里不再有 Unified pages，服务端偏好 `enableUnifiedPages` 也删掉了。
 
-- 后端立刻按现有 Artifact 补建页面（`backend/src/services/pages/savedPages.ts` 的 reconcile），以后每次 Artifact 写入都同步；`/persistence/capabilities` 返回 `unifiedPages: 'v1'`。
-- 前端按每个后端连接判断（`frontend/src/state/unifiedPages.ts`）：⇧⌘A、⌘; 和顶栏打开页面选择器；回复下显示页面结果卡；已保存页面在聊天旁整屏打开，带 Notes；输入框的 @ 按标题列出页面，发送时只给引用，正文由 agent 用 read_page 读取。连到没有这个能力的后端时，保持现在的 Artifacts 抽屉。
-- 关掉开关：界面回到现在的样子；已保存页面留在库里，但不出现在任何列表里；下次打开时 reconcile 补齐。
+- 后端每次启动都按现有 Artifact 补建、修正页面（`backend/src/services/pages/savedPages.ts` 的 reconcile），每次 Artifact 写入都在同一个事务里同步；`/persistence/capabilities` 总是返回 `unifiedPages: 'v1'` 和 `pageNoteAnchors: 'v1'`。
+- 之前开关关着的后端，升级后第一次启动时只多出数据：每个 Artifact 一张 `pg-ctx-<contextId>` 页面和 `contexts.page_id`，Artifact 的 `rev` 和 `updated_at` 不变；Artifact 已删除、又没有笔记的已保存页面进回收站。
+- 前端仍按每个后端连接判断（`frontend/src/state/unifiedPages.ts`）：⇧⌘A、⌘; 和顶栏打开页面选择器；回复下显示页面结果卡；已保存页面在聊天旁整屏打开，带 Notes；输入框的 @ 按标题列出页面，发送时只给引用，正文由 agent 用 read_page 读取。连到没有这个能力的旧后端（或旧后端上开关没开）时，保持 Artifacts 抽屉。
+- config.json 里留下的 `enableUnifiedPages` 不再有用：后端不读它，Settings 和 agent 的 read_settings 也不列它；前端读偏好时把它丢掉。
 
 ## 代码在哪
 

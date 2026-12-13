@@ -111,7 +111,7 @@ describe('a turn that ends with a card waiting on the user', () => {
     assert.deepEqual(rows(), [['node:n-1', `blocks:${encodeURIComponent(replyId)}`, 'needs_input', 'question', 'active', null]],
       'the card can be scrolled out of a visible pane: windows decide whether to show it');
     const [notification] = window.of('attention_notification');
-    assert.deepEqual([notification.title, notification.body, service.desktopAccepts(notification)], ['Agent needs your input', 'Trip', true]);
+    assert.deepEqual([notification.title, notification.body, service.desktopAccepts(notification)], ['Plan the trip', 'Question: Trip', true]);
     service.observeChatEvent(done('n-1', 't1'));
     clock.advance(1_000);
     assert.equal(records().length, 1, 'the same fact twice is one record');

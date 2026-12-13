@@ -1,12 +1,15 @@
+import { FreshSidebarRow, useSidebarRowMotion } from './sidebar/sidebarRowMotion';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { motion, type Transition } from 'motion/react';
+import { useResortMotion } from '../../motion/resort';
 import { useTreePrefetchIntent } from '../../state/treePrefetch';
 import { Row } from './primitives';
 import { usePrefs } from '../../state/prefs';
-import WorkspaceIcon, { modeForPalette } from './WorkspaceIcon';
+import WorkspaceIcon from './WorkspaceIcon';
 import { workspaceAccent } from './workspaceAccent';
 import ThreadRow, { CARD_FILL, PinMark } from './ThreadRow';
-import { rowGeom, spinePadding, branchBlockGap, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, spinePadding, branchBlockGap, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
 import { ChevronRightIcon, FolderIcon, FolderOpenIcon, MoreIcon, PlusIcon } from './icons';
 import BranchRow from './BranchRow';
 import { UnreadDot } from './UnreadDot';
@@ -49,12 +52,7 @@ interface Actions {
   setThreadExpanded: (treeId: string, expanded: boolean) => void;
   toggleBranch: (nodeId: string) => void;
   activateTree: (treeId: string) => void;
-  /** `expanded` is bundled into the same prefs write as the project switch
-   *  to avoid stale-closure races between snapshotBeforeSwitch (which pins
-   *  the outgoing/incoming visual state) and a follow-up toggle. */
-  selectProject: (projectId: string, expanded?: boolean) => void;
-  /** Toggle expand/collapse in one click regardless of active state. */
-  toggleWorkspaceExpand: (projectId: string) => void;
+  selectProject: (projectId: string) => void;
   createThread: () => void;
   archiveTree: (treeId: string) => void;
   unarchiveTree: (treeId: string) => void;
@@ -168,7 +166,7 @@ function WorkspaceRow({
 }: Props) {
   const { prefs } = usePrefs();
   const prefetchIntent = useTreePrefetchIntent(project.trees.find((tree) => tree.id === project.activeTreeId)?.rootNodeId ?? null);
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   const accent = workspaceAccent(project.id);
   // When chat view is hidden (Map/Digest/etc.), surface a subtle marker on the
   // active workspace row so the user knows which workspace context they're in.
@@ -274,7 +272,9 @@ function WorkspaceRow({
   // the visible limit (opening a historical thread via search/palette does NOT
   // bump lastActiveAt) — append it below the visible slice so the sidebar
   // can reveal & scroll to it.
-  const visibleUnpinned = unpinnedTrees.slice(0, threadVisibleLimit);
+  // One thread over the limit would cost the row that says "Show 1 more": show the thread instead.
+  const shownLimit = unpinnedTrees.length - threadVisibleLimit === 1 ? threadVisibleLimit + 1 : threadVisibleLimit;
+  const visibleUnpinned = unpinnedTrees.slice(0, shownLimit);
   const activeBeyondCap =
     activeTreeId !== null
     && !pinnedTrees.some((t) => t.id === activeTreeId)
@@ -291,6 +291,14 @@ function WorkspaceRow({
         return sliced;
       })();
   const shownTreeIds = displayedLiveTrees.map((t) => t.id);
+  // When a send or reply bumps a thread's lastActiveAt (touch-tree), sortTrees
+  // puts it first and the rows between glide to their new places; under the
+  // pointer they land at once (motion/resort.ts). The order is the only thing
+  // whose change lets rows glide: streaming re-renders never make motion measure.
+  const rowMotion = useSidebarRowMotion();
+  const previousFilter = useRef(forceExpand);
+  const resort = useResortMotion(shownTreeIds.join(','), previousFilter.current !== forceExpand || rowMotion.relocating(project.id));
+  React.useLayoutEffect(() => { previousFilter.current = forceExpand; }, [forceExpand]);
 
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
@@ -333,6 +341,8 @@ function WorkspaceRow({
   return (
     <div
       data-testid={`workspace-row-${project.id}`}
+      // The reveal of a workspace the user jumped to scrolls here (useSidebarTreeController).
+      data-sidebar-workspace={project.id}
       // Two folded workspaces in a row stack as a list (sidebar.css).
       data-ws-open={workspaceExpanded || forceExpand ? 'true' : 'false'}
       draggable={dnd?.draggable ?? false}
@@ -345,6 +355,8 @@ function WorkspaceRow({
         position: 'relative',
         opacity: dnd?.isDragSource ? 0.45 : 1,
         marginTop: 'var(--sb-ws-gap, 6px)',
+        // Brought to the top of the list, it keeps the gap it has under a neighbour.
+        scrollMarginTop: 'var(--sb-ws-gap, 6px)',
       }}
     >
       {dnd?.isDropTarget && (
@@ -362,7 +374,9 @@ function WorkspaceRow({
           }}
         />
       )}
+      <FreshSidebarRow id={project.id} createdAt={project.createdAt}>
       <Row
+        data-relocation-row={project.id}
         {...prefetchIntent}
         data-context-target=""
         // A button to the keyboard: Tab reaches it, Enter/Space does what a
@@ -376,14 +390,16 @@ function WorkspaceRow({
         aria-label={attentionLabel([project.name], wsAttention)}
         aria-expanded={workspaceExpanded || forceExpand}
         active={false}
+        // Folds and unfolds only, active or not: the page you are on stays
+        // (owner 2026-12-10). Opening one of its threads switches workspace.
         onClick={() => {
           if (renaming) return;
-          actions.toggleWorkspaceExpand(project.id);
+          actions.toggleWorkspace(project.id);
         }}
         onKeyDown={(e) => {
           if (renaming) return;
           rowKeyDown(e, {
-            activate: () => actions.toggleWorkspaceExpand(project.id),
+            activate: () => actions.toggleWorkspace(project.id),
             expanded: forceExpand ? undefined : workspaceExpanded,
             toggle: () => actions.toggleWorkspace(project.id),
             openMenu: (anchor) => setMenu(anchor),
@@ -438,9 +454,9 @@ function WorkspaceRow({
                 // Same size as the thread titles it heads — at 11.5px it read as
                 // a different tier of thing entirely. The folder glyph and the
                 // indent of its threads are what set it apart from a thread, so
-                // the weight stays medium instead of shouting in bold.
+                // it keeps the rows' Regular weight.
                 fontSize: 'var(--sb-fs, var(--fs-xl))',
-                fontWeight: 500,
+                fontWeight: 400,
                 color: 'var(--term-fg)',
                 // Translucent so it tints the sidebar glass instead of covering it.
                 background: menu || false ? CARD_FILL : undefined,
@@ -480,7 +496,6 @@ function WorkspaceRow({
         {!geom.workspaceAsHeader && (
           <WorkspaceIcon
             project={project}
-            mode={modeForPalette(prefs.terminalPalette)}
             active={project.id === activeProjectId || false}
           />
         )}
@@ -496,7 +511,8 @@ function WorkspaceRow({
               flex: 1,
               minWidth: 0,
               fontSize: 'var(--fs-xl)',
-              fontWeight: 600,
+              // Matches the workspace name so entering rename doesn't change weight.
+              fontWeight: 400,
               color: 'var(--term-fg)',
               fontFamily: 'var(--ui-font)',
               background: 'var(--term-alt)',
@@ -520,11 +536,10 @@ function WorkspaceRow({
             >
               <span
                 style={{
-                  // Card modes inherit the header's size and medium weight.
+                  // Card modes inherit the header's size and weight.
                   // Unread no longer bumps the weight; the unread dot carries it.
                   fontSize: geom.workspaceAsHeader ? 'inherit' : 'var(--sb-fs, var(--fs-xl))',
-                  // The workspace of the open Michi project page reads as the open page (600).
-                  fontWeight: false ? 600 : geom.workspaceAsHeader ? 500 : 450,
+                  fontWeight: 400,
                   color: geom.workspaceAsHeader ? 'inherit' : 'var(--term-fg)',
                   fontFamily: 'var(--ui-font)',
                   overflow: 'hidden',
@@ -624,6 +639,7 @@ function WorkspaceRow({
         )}
         <SidebarOpenRail state={workspaceOpenState} isCard={geom.isCard} unread={geom.isCard ? wsUnreadMark : 'none'} waiting={wsAttention === 'waiting'} />
       </Row>
+      </FreshSidebarRow>
       <MenuPresence>
         {menu && (
           <ContextMenu
@@ -638,7 +654,7 @@ function WorkspaceRow({
       </MenuPresence>
 
       {(workspaceExpanded || forceExpand) && (
-        <div style={{ marginTop: 4, marginBottom: 4 }}>
+        <div style={{ marginTop: 4, marginBottom: 4 }} {...resort.listProps}>
           {filteredLiveTrees.length === 0 && (
             <div
               className="ws-no-threads"
@@ -650,7 +666,7 @@ function WorkspaceRow({
                   : '4px 8px',
               }}
             >
-              — no threads —
+              No threads
             </div>
           )}
           {displayedLiveTrees.map((tree) =>
@@ -677,9 +693,11 @@ function WorkspaceRow({
               geom,
               shownTreeIds,
               phoneDrawer,
+              resortDependency: resort.dependency,
+              resortTransition: resort.transition,
             }),
           )}
-          {!forceExpand && unpinnedTrees.length > threadVisibleLimit && (
+          {!forceExpand && unpinnedTrees.length > shownLimit && (
             <button
               type="button"
               className="sb-flush show-more-toggle"
@@ -728,11 +746,16 @@ function renderThread(args: {
   geom: RowGeom;
   shownTreeIds: readonly string[];
   phoneDrawer: boolean;
+  /** The list's re-sort motion (motion/resort.ts): the row glides only when this changes. */
+  resortDependency: string;
+  resortTransition: Transition;
 }) {
   const {
     geom,
     shownTreeIds,
     phoneDrawer,
+    resortDependency,
+    resortTransition,
     tree,
     project,
     activeProjectId,
@@ -763,7 +786,7 @@ function renderThread(args: {
   const marked = isActive && !(phoneDrawer && threadOpen && root.children.some((child) => child.nodeId === focusedNodeId));
   const threadOpenStateValue = getSubtreeOpenState(tree.rootNodeId);
   return (
-    <React.Fragment key={tree.id}>
+    <motion.div key={tree.id} layout="position" layoutDependency={resortDependency} transition={resortTransition}>
       <ThreadRow
         tree={tree}
         projectId={project.id}
@@ -814,6 +837,6 @@ function renderThread(args: {
           ))}
         </div>
       )}
-    </React.Fragment>
+    </motion.div>
   );
 }

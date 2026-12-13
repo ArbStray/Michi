@@ -16,6 +16,8 @@
 /* A 25×25 hit area around the 15px button: 5px past its 1px border, since
    an inset counts from the padding edge. */
 .info-tip::after { content: ''; position: absolute; inset: -6px; }
+/* Touch: 41×41 (ST-21), 14px past the padding edge; the glyph stays 15px. */
+@media (pointer: coarse) { .info-tip::after { inset: -14px; } }
 .info-tip[aria-expanded='true'] { border-color: var(--term-muted); color: var(--term-fg); }
 @media (hover: hover) { .info-tip:hover { border-color: var(--term-muted); color: var(--term-fg); } }
 .info-tip:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }

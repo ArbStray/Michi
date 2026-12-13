@@ -5,7 +5,7 @@ import { DUR, EASE } from '../../motion/tokens';
 import { useOverlayFocus } from './useOverlayFocus';
 import { useBackLayer } from '../../lib/backStack';
 import { isImeComposing } from '../../lib/ime';
-import { keyboardInsetOf } from '../../hooks/useKeyboardInset';
+import { useKeyboardFit, type KeyboardFit } from '../../hooks/useKeyboardInset';
 import './BottomSheet.css';
 
 export interface BottomSheetProps {
@@ -17,43 +17,12 @@ export interface BottomSheetProps {
   children: React.ReactNode;
 }
 
-interface KeyboardFit { bottom: number; maxHeight: number }
-
 // Rises like it always has (--t-enter on --t-ease) and drops back a little
 // faster on the panel curve; the scrim clears just ahead of it.
 const SHEET_IN: Transition = { duration: DUR.enter, ease: EASE.term };
 const SHEET_OUT: Transition = { duration: 0.16, ease: EASE.drawer };
 const SCRIM_IN: Transition = { duration: DUR.enter, ease: 'easeOut' };
 const SCRIM_OUT: Transition = { duration: DUR.scrimExit, ease: EASE.out };
-
-/**
- * The part of the layout viewport the visual viewport doesn't show at the
- * bottom: the on-screen keyboard on iOS, which overlays fixed elements instead
- * of resizing the page. Null while nothing covers the bottom edge.
- */
-function useSheetKeyboardFit(active: boolean): KeyboardFit | null {
-  const [inset, setInset] = React.useState<KeyboardFit | null>(null);
-  React.useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!active || !viewport) {
-      setInset(null);
-      return;
-    }
-    const update = () => {
-      const bottom = keyboardInsetOf(viewport);
-      const next = bottom > 0 ? { bottom, maxHeight: Math.round(viewport.height - 12) } : null;
-      setInset((previous) => (previous?.bottom === next?.bottom && previous?.maxHeight === next?.maxHeight ? previous : next));
-    };
-    update();
-    viewport.addEventListener('resize', update);
-    viewport.addEventListener('scroll', update);
-    return () => {
-      viewport.removeEventListener('resize', update);
-      viewport.removeEventListener('scroll', update);
-    };
-  }, [active]);
-  return inset;
-}
 
 /**
  * A phone action sheet: rises from the bottom edge over the modal scrim, and
@@ -64,7 +33,7 @@ function useSheetKeyboardFit(active: boolean): KeyboardFit | null {
 export function BottomSheet({ open, onClose, labelledBy, children, ...rest }: BottomSheetProps) {
   const panelRef = React.useRef<HTMLDivElement>(null);
   useOverlayFocus({ open, panelRef, initialFocus: 'panel', restore: 'always' });
-  const keyboard = useSheetKeyboardFit(open);
+  const keyboard = useKeyboardFit(open);
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
   useBackLayer(open, { back: () => onCloseRef.current() });

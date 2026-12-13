@@ -1,4 +1,5 @@
 import React from 'react';
+import { MotionConfig } from 'motion/react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BranchRow from './BranchRow';
@@ -14,7 +15,7 @@ const store = vi.hoisted(() => ({
   waiting: new Set<string>(),
   failed: new Set<string>(),
   pinned: new Set<string>(),
-  prefs: { sidebarRowStyle: 'classic', showSidebarTimestamps: false },
+  prefs: { showSidebarTimestamps: false },
 }));
 
 function nodeState(nodeId: string): ChatNodeState {
@@ -45,9 +46,9 @@ vi.mock('../../state/chatStore', () => ({
     })),
 }));
 
-function renderRow(nodeId: string, props: Partial<React.ComponentProps<typeof BranchRow>> = {}) {
+function renderRow(nodeId: string, props: Partial<React.ComponentProps<typeof BranchRow>> = {}, reduced = false) {
   return render(
-    <div data-testid="tree">
+    <MotionConfig reducedMotion={reduced ? 'always' : 'never'}><div data-testid="tree">
       <BranchRow
         node={{ nodeId, depth: 1, children: [] }}
         depth={1}
@@ -62,7 +63,7 @@ function renderRow(nodeId: string, props: Partial<React.ComponentProps<typeof Br
         getOpenState={() => 'none'}
         {...props}
       />
-    </div>,
+    </div></MotionConfig>,
   );
 }
 
@@ -70,6 +71,12 @@ const row = (nodeId: string) => document.querySelector(`[data-sidebar-row="${nod
 const rail = (nodeId: string) => row(nodeId).lastElementChild as HTMLElement;
 
 describe('BranchRow entrance', () => {
+  it('omits the accent wash on a fresh row under reduced motion', () => {
+    store.edges = [{ source: 'root', target: 'fresh', kind: 'branch', createdAt: Date.now() }];
+    renderRow('fresh', {}, true);
+    expect((row('fresh').firstElementChild as HTMLElement).style.background).not.toContain('color-mix');
+  });
+
   it('grows a row a branch just added: height, accent wash and its rail drawing down', async () => {
     store.edges = [{ source: 'root', target: 'fresh', kind: 'branch', createdAt: Date.now() }];
     renderRow('fresh');
@@ -115,8 +122,8 @@ describe('BranchRow entrance', () => {
   });
 });
 
-describe('BranchRow unread dot', () => {
-  const dot = (nodeId: string) => row(nodeId).querySelector('.sb-unread-dot') as HTMLElement;
+describe('BranchRow unread rail', () => {
+  const unreadRail = (nodeId: string) => row(nodeId).querySelector('[data-rail]') as HTMLElement | null;
 
   function renderBranch(expanded: boolean) {
     store.edges = [];
@@ -137,38 +144,38 @@ describe('BranchRow unread dot', () => {
     );
   }
 
-  it('is solid on an unread branch, which also brightens to fg at the unread weight', () => {
+  it('paints the rail green on an unread branch, which also brightens to fg at the unread weight', () => {
     store.unread = new Set(['parent']);
     try {
       renderBranch(false);
-      expect(dot('parent').dataset.unread).toBe('self');
-      expect(row('parent').style.fontWeight).toBe('520');
+      expect(unreadRail('parent')!.dataset.rail).toBe('unread');
+      expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
+      expect(row('parent').style.fontWeight).toBe('500');
       expect(row('parent').style.color).toBe('var(--term-fg)');
     } finally {
       store.unread = new Set();
     }
   });
 
-  it('rings a collapsed branch hiding an unread sub-branch; expanded, the sub-branch carries it', () => {
+  it('paints the rail of a collapsed branch hiding an unread sub-branch; expanded, the sub-branch carries it', () => {
     store.unread = new Set(['child']);
     try {
       const view = renderBranch(false);
-      expect(dot('parent').dataset.unread).toBe('within');
-      expect(row('parent').style.fontWeight).toBe('450');
+      expect(unreadRail('parent')!.dataset.rail).toBe('unread');
+      expect(row('parent').style.fontWeight).toBe('400');
       view.unmount();
 
       renderBranch(true);
-      expect(dot('parent').dataset.unread).toBe('none');
-      expect(dot('child').dataset.unread).toBe('self');
+      expect(unreadRail('parent')).toBeNull();
+      expect(unreadRail('child')!.dataset.rail).toBe('unread');
     } finally {
       store.unread = new Set();
     }
   });
 
-  it('in card rows, leaves the gutter to the pin star and paints the rail green instead', () => {
+  it('leaves the gutter to the pin star', () => {
     store.unread = new Set(['parent']);
     store.pinned = new Set(['parent']);
-    store.prefs = { ...store.prefs, sidebarRowStyle: 'square-full' };
     try {
       renderBranch(false);
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
@@ -181,7 +188,6 @@ describe('BranchRow unread dot', () => {
     } finally {
       store.unread = new Set();
       store.pinned = new Set();
-      store.prefs = { ...store.prefs, sidebarRowStyle: 'classic' };
     }
   });
 });
@@ -262,7 +268,6 @@ describe('BranchRow state chips (R2)', () => {
 
   it('gives way to the hover ⋯ at a card row\'s end, except on the current row, which keeps its room', () => {
     store.waiting.add('b1');
-    store.prefs = { ...store.prefs, sidebarRowStyle: 'square-full' };
     try {
       const { unmount } = renderRow('b1');
       expect(chip('b1')!.dataset.yields).toBe('true');
@@ -271,7 +276,7 @@ describe('BranchRow state chips (R2)', () => {
       expect(chip('b1')!.dataset.yields).toBeUndefined();
       expect(row('b1').style.paddingRight).toBe('calc(32px)');
     } finally {
-      store.prefs = { ...store.prefs, sidebarRowStyle: 'classic' };
+      store.waiting.clear();
     }
   });
 

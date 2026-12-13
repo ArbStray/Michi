@@ -227,7 +227,7 @@ export const toolOutput = (result: unknown) => JSON.stringify({ content: [{ type
 export const proposal = (planRevision = 1) => ({
   status: 'proposed', shape: 'script', runId: RUN_ID, planRevision, name: 'review-loop',
   description: 'Opus 5.5 drafts, GPT-6.1 sol and Sonnet 5 review until both approve', phases: REVIEW_PHASES, roles: {},
-  next: 'The plan card shows this workflow; it runs when the user presses Start there.',
+  next: 'The user can press Start now. If they do, the latest plan runs when you finish your turn.',
 });
 
 /** A library entry (GET /workflows). */
@@ -400,10 +400,11 @@ export async function openScriptChat(page: Page, run: WorkflowRunDtoV1, opts: {
   return { message, requests, errors, feed };
 }
 
-/** Open the Background work drawer from the chat card, and its workflow card. */
+/** Open the Background work drawer from the run under the reply (its one line once it ended, its card until then), and its workflow card. */
 export async function openDrawerCard(page: Page, message: Locator): Promise<{ drawer: Locator; card: Locator }> {
-  // The name in the header: the card's centre can fall on an approval, which keeps its clicks.
-  await message.getByTestId('workflow-run-card').locator('.workflow-run-card__name').click();
+  // A run that ended is one line, a button. On a card, the name in the header: the card's centre can fall on an approval, which keeps its clicks.
+  await message.getByTestId('workflow-run-line').getByRole('button')
+    .or(message.getByTestId('workflow-run-card').locator('.workflow-run-card__name')).click();
   const drawer = page.getByRole('dialog', { name: 'Background work' });
   await expect(drawer).toBeVisible();
   const card = drawer.getByTestId('background-workflow-row');

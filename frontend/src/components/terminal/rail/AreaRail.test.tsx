@@ -29,9 +29,11 @@ describe('AreaRail', () => {
 
   it('renders badges only when their sources report something', () => {
     const view = render(<AreaRail area="conversations" onSelect={vi.fn()} />);
-    expect(document.querySelector('.area-rail__count, .area-rail__dot')).toBeNull();
+    const dot = screen.getByRole('button', { name: 'Scheduled' }).querySelector('.area-rail__dot');
+    expect(dot).not.toBeNull();
+    expect(dot?.hasAttribute('data-set')).toBe(false);
     view.rerender(<AreaRail area="conversations" onSelect={vi.fn()} badges={{ spacesWaiting: 2, scheduledRunning: true, conversationsDone: true, settingsAlert: true }} />);
-    expect(screen.getByRole('button', { name: 'Scheduled, running' }).querySelector('[data-tone="run"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Scheduled, running' }).querySelector('[data-tone="run"][data-set]')).toBe(dot);
     expect(screen.getByRole('button', { name: 'Conversations, finished' }).querySelector('[data-tone="done"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Settings, needs attention' }).querySelector('[data-tone="warn"]')).not.toBeNull();
   });

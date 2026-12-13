@@ -16,7 +16,6 @@ vi.mock('../../services/api', async (importOriginal) => ({
   savePrefs: () => Promise.resolve(),
   warmCwd: () => Promise.resolve({ ok: true }),
   subscribeChat: vi.fn(() => () => {}),
-  subscribeChats: vi.fn(() => () => {}),
   subscribeBackground: vi.fn(() => () => {}),
   cancelChatAndObserve: vi.fn(() => () => {}),
   fetchAllWorkspacesMeta: vi.fn(async () => []),
@@ -158,13 +157,13 @@ describe('the assistant workspace in the chat store', () => {
     // The policy keeps quiet while the panel shows the conversation (window focused).
     // V's notices carry the agent's name (chatStore.companionNotices.test.tsx), so only the body is pinned here.
     ask(1);
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', body: 'Send it to S7?' });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', body: 'Question: Send it to S7?' });
     expect(lastIntent().isTargetVisible!()).toBe(true);
 
     act(() => { resetCompanionPanelForTests({ open: false }); });
     ask(2);
     expect(mockPresentAttention).toHaveBeenCalledTimes(2);
-    expect(lastIntent()).toMatchObject({ kind: 'needs_input', body: 'Send it to S7?' });
+    expect(lastIntent()).toMatchObject({ kind: 'needs_input', body: 'Question: Send it to S7?' });
     expect(lastIntent().isTargetVisible!()).toBe(false);
     act(() => { lastIntent().onOpen!(); });
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat' });
@@ -314,6 +313,7 @@ describe('the assistant workspace in the chat store', () => {
     expect(result.current.nodes['n-hydrated'].messages).toEqual(original);
     act(() => { result.current.store.rerunLastTurn('n-hydrated'); });
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
+    expect(mockStream.mock.calls[0][3].userMetadata.redoes).toEqual({ messageId: 'original-user' });
     expect(result.current.nodes['n-hydrated'].messages.slice(0, original.length)).toEqual(original);
   });
 
@@ -352,6 +352,48 @@ describe('the assistant workspace in the chat store', () => {
     expect(messages[original.length]).toMatchObject({ role: 'user', text: 'Resume the interrupted turn' });
     expect(messages).toHaveLength(original.length + 2);
     expect(result.current.nodes['n-restarted'].status).toBe('streaming');
+  });
+
+  it.each([
+    ['Resume', 'Resume the interrupted turn', 'last-user'],
+    ['Continue', 'Continue', 'last-user'],
+    ['Retry', 'First request', 'first-user'],
+  ])('%s posts the original user message id and its scheduled job', async (action, displayText, messageId) => {
+    const { result } = await mountWithAssistant();
+    act(() => { result.current.actions.installWorkspaceSnapshot({
+      ...SYSTEM,
+      workspace: { ...SYSTEM.workspace, id: 'ws-redoes' },
+      trees: [{ id: 'tree-redoes', root_node_id: 'n-redoes', last_active_at: 1 }],
+      nodes: [{ id: 'n-redoes', created_at: 1, status: action === 'Resume' ? 'error' : 'idle',
+        ...(action === 'Resume' ? { last_applied_turn_id: 'cut-short', last_turn_id: 'cut-short',
+          last_turn_status: 'error', last_turn_error: 'backend_restarted', last_turn_completed_at: 600 } : {}) }],
+      messages: [
+        { id: 'first-user', node_id: 'n-redoes', role: 'user', content: 'First request', seq: 0, metadata: { scheduledJobId: 'job-1' } },
+        { id: 'first-answer', node_id: 'n-redoes', role: 'assistant', content: 'Finished', seq: 1 },
+        { id: 'last-user', node_id: 'n-redoes', role: 'user', content: 'Second request', seq: 2, metadata: { scheduledJobId: 'job-2' } },
+        { id: 'last-answer', node_id: 'n-redoes', role: 'assistant', content: 'Half done', seq: 3,
+          metadata: action === 'Continue' ? { turnEnd: 'stopped' } : {} },
+      ],
+    }); });
+    configureStreamTransport(backendApiBase(), Promise.resolve(false));
+    vi.mocked(api.streamMessage).mockImplementationOnce(actualStreamMessage);
+    const fetch = globalThis.fetch;
+    const bodies: unknown[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (init?.method === 'POST' && String(url).endsWith('/message')) {
+        bodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response(encodeChatStreamEvent({ event: 'done', data: { stopReason: 'end_turn' } }),
+          { headers: { 'Content-Type': 'text/event-stream' } }));
+      }
+      return fetch(url, init);
+    });
+    await act(async () => {
+      if (action === 'Retry') await result.current.store.retryLastTurn('n-redoes', 0);
+      else await result.current.store.resumeLastTurn('n-redoes');
+    });
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    const scheduledJobId = messageId === 'first-user' ? 'job-1' : 'job-2';
+    expect(bodies[0]).toMatchObject({ displayText, userMetadata: { redoes: { messageId, scheduledJobId } } });
   });
 
   it('keeps a newer turn found while loading history for a Resume click', async () => {

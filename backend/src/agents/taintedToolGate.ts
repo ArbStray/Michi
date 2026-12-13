@@ -28,6 +28,7 @@
  */
 
 import type { FormFieldValue, UserInputApproval } from 'michi-shared';
+import { isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import type { RuntimeSessionOwner } from './types';
 import { readOnlyRunOwner } from './ownerMapping';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
@@ -36,6 +37,7 @@ import { isGuarded, turnGuard } from '../services/turnGuard';
 import { michiBareToolName, michiToolEffect, type MichiToolEffect } from '../assistant/toolEffects';
 import { log } from '../services/logger';
 import { approvalMark } from './singleUseApproval';
+import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
 
 /**
  * Michi tools that ask the user themselves where they must: a start outside a
@@ -186,11 +188,18 @@ export function workflowLaneRefusal(nodeId: string | null | undefined, toolName:
  * read-only (runtimeRunExecutor marks its owner) and the rule above refuses
  * the tool; it may read outside (web_search, fetch_content) and keep its
  * artifacts (RUN_ARTIFACT_TOOLS). Codex's MCP calls reach no other gate.
+ * Its external tools (external_list_tools, external_call_tool) are left to
+ * the Run broker their handler asks (invokeRunExternalTool), which judges
+ * the named tool: a read-only one runs, any other is refused.
  */
 export function readOnlyRunRefusal(owner: RuntimeSessionOwner | null | undefined, toolName: string): string | null {
-  if (!readOnlyRunOwner(owner) || RUN_ARTIFACT_TOOLS.has(michiBareToolName(toolName) ?? '')) return null;
+  const bare = michiBareToolName(toolName) ?? '';
+  if (!readOnlyRunOwner(owner) || RUN_ARTIFACT_TOOLS.has(bare) || isRunExternalTool(bare)) return null;
   return readOnlyLaneMichiRule(toolName, true) === 'refuse' ? READ_ONLY_RUN_REFUSAL : null;
 }
+
+/** Michi's tools that start subagents (Agent Runs, branch chats). */
+const SUBAGENT_START_TOOLS: ReadonlySet<string> = new Set(['spawn_agent', 'spawn_branches']);
 
 export type TaintedToolGate = { kind: 'run' } | { kind: 'ask'; reason: string } | { kind: 'refuse'; reason: string };
 
@@ -209,6 +218,11 @@ const RUN: TaintedToolGate = Object.freeze({ kind: 'run' });
 export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string, input?: unknown): TaintedToolGate {
   const bare = gatedName(toolName);
   if (!bare || typeof nodeId !== 'string' || !nodeId) return RUN;
+  // A scheduled job's turn that asks before each subagent (services/scheduledJobs/agentRuns.ts):
+  // asked here too, for runtimes whose Michi calls reach no other gate (Codex).
+  if (SUBAGENT_START_TOOLS.has(bare) && runningTurnAgentRuns(nodeId)?.decision === 'ask') {
+    return takeRuntimeToolApproval(nodeId, bare) ? RUN : { kind: 'ask', reason: SCHEDULED_SUBAGENT_ASK_REASON };
+  }
   const guard = turnGuard(nodeId);
   if (!isGuarded(guard)) return RUN;
   if (guard.background) return { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL };

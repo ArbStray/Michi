@@ -1,5 +1,18 @@
-import type { ChatNodeState } from './chatTypes';
+import { hasPendingPrimaryAgent } from '../services/api/sessions';
+import type { ChatNodeState, SendBindingMeta } from './chatTypes';
 import type { AgentProviderInfo, AgentReasoning, AgentStatus, RuntimeId } from '../services/api';
+
+/** The profile a fresh branch's composer shows and its first send requests. */
+export function firstBranchProfile(node: ChatNodeState | undefined, parent: ChatNodeState | undefined, override?: SendBindingMeta): SendBindingMeta | undefined {
+  if (!node || !parent?.runtimeId || node.chatId || node.runtimeId || override?.runtimeId || hasPendingPrimaryAgent(node.nodeId)) return undefined;
+  const providerId = override?.providerId ?? parent.providerId ?? undefined;
+  return {
+    runtimeId: parent.runtimeId,
+    providerId,
+    modelId: override?.modelId ?? (providerId === (parent.providerId ?? undefined) ? parent.modelId ?? undefined : undefined),
+    reasoning: override?.reasoning !== undefined ? override.reasoning : parent.reasoning,
+  };
+}
 
 /**
  * Resolved runtime/model/reasoning for a pane, with a `source` hint for UI
@@ -41,7 +54,7 @@ export interface PendingNodeBindingOverride {
  * new runtime's catalog to populate them.
  */
 export function resolveNodeBinding(
-  node: ChatNodeState | null | undefined,
+  node: Pick<ChatNodeState, 'runtimeId' | 'providerId' | 'modelId' | 'reasoning'> | null | undefined,
   agentStatus: AgentStatus | null | undefined,
   pendingOverride?: PendingNodeBindingOverride | null,
   providers?: readonly AgentProviderInfo[],

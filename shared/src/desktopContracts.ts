@@ -42,7 +42,7 @@ export type DesktopBootstrapParam =
   | 'michiWindowId' | 'michiPackaged' | 'michiVibrancy' | 'michiGlass'
   | 'michiOpenRun' | 'michiOpenJob' | 'michiOpenWorkspace' | 'michiOpenNode';
 
-/** A shell chord pressed in a focused Browser pane, as Electron saw it, for the renderer to replay. */
+/** A shell chord pressed in a focused Browser pane or iframe, as Electron saw it, for the renderer to replay. */
 export interface BrowserShellChord {
   key: string;
   meta: boolean;
@@ -166,6 +166,8 @@ export interface DesktopNotificationTarget {
 
 export interface DesktopBridge {
   openExternal(url: string): void;
+  writeClipboardText(text: string): Promise<boolean>;
+  writeClipboardImage(png: ArrayBuffer): Promise<boolean>;
   /** True when macOS hands this message to Outlook. Other platforms return false. */
   openOutlookMessage?(itemId: string): Promise<boolean>;
   /** Background service controls. Absent in browsers and older builds. */
@@ -258,6 +260,8 @@ export interface DesktopBridge {
   onBrowserCloseRequest(handler: (surfaceId: string) => void): () => void;
   /** A shell chord a focused Browser pane passed on. Absent in older builds. */
   onBrowserShortcut(handler: (surfaceId: string, chord: BrowserShellChord) => void): () => void;
+  /** A shell chord pressed in an iframe of the window (a preview, a component), whose keys never reach the shell. Absent in older builds. */
+  onShellShortcut(handler: (chord: BrowserShellChord) => void): () => void;
 }
 
 /** Existing desktop builds guarantee only these original methods. */
@@ -269,6 +273,8 @@ export interface BackdropRect { x: number; y: number; width: number; height: num
 
 /** Channel contract shared by preload invoke calls and main response handlers. */
 export interface DesktopInvokeContract {
+  'app:writeClipboardImage': { args: [png: ArrayBuffer]; result: boolean };
+  'app:writeClipboardText': { args: [text: string]; result: boolean };
   'app:openOutlookMessage': { args: [itemId: string]; result: boolean };
   'app:getUpdateState': { args: []; result: AppUpdateState };
   'app:checkForUpdate': { args: []; result: AppUpdateState };
@@ -340,4 +346,5 @@ export interface DesktopEventContract {
   'browser:focus': [surfaceId: string];
   'browser:close-request': [surfaceId: string];
   'browser:shortcut': [surfaceId: string, chord: BrowserShellChord];
+  'shell:shortcut': [chord: BrowserShellChord];
 }

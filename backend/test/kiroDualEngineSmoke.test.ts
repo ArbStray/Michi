@@ -88,7 +88,7 @@ for (const engine of ['v2', 'v3'] as const) {
             const { michiTestHost } = require('./helpers/michiTestHost') as typeof import('./helpers/michiTestHost');
             const { kiroEnvOptions } = require('../src/agents/michiKiroOptions') as typeof import('../src/agents/michiKiroOptions');
             runtime = new (require('michi-runtime/internal/adapters/kiro/AcpAgentRuntime').AcpAgentRuntime)({
-                bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+                bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
                 mcpSlots: registry, defaultCwd: directory, ...kiroEnvOptions(), host: michiTestHost(), engine });
             const parent = await runtime!.newSession({ ...options, sessionId: parentId }); bind(parent);
             console.info(`${engine} native mode ${parent.currentModeId}`);
@@ -204,7 +204,7 @@ for (const engine of ['v2', 'v3'] as const) {
         let runtime: AcpAgentRuntime | undefined;
         try {
             runtime = new (require('michi-runtime/internal/adapters/kiro/AcpAgentRuntime').AcpAgentRuntime)({
-                bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+                bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
                 defaultCwd: directory, ...kiroEnvOptions(), host: michiTestHost(), engine });
             const attemptId = randomUUID();
             const owner = runOwner(randomUUID(), attemptId);

@@ -11,6 +11,8 @@
   flex-direction: column;
 }
 
+.artifacts-body[data-drill-in] { animation: fadeIn var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1); }
+
 .artifacts-search {
   padding: 8px 12px;
   border-bottom: 1px solid var(--term-line);

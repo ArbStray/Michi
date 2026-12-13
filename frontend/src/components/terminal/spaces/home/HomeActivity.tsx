@@ -1,4 +1,4 @@
-import React from 'react';
+import { usePageArrival } from '../usePageArrival';
 import { joinAnd, type SpaceActivityDetail, type SpaceActivityItem } from 'michi-shared';
 import { useCompanionName } from '../../../../state/companion/companionName';
 import { michiOneLine } from '../../content/michiPlainText';
@@ -83,32 +83,36 @@ export function SpaceActivityList({ items, clock, onOpen }: {
   onOpen(item: SpaceActivityItem): void;
 }) {
   const name = useCompanionName();
+  const arriving = usePageArrival(items === null, 'activity');
   const shown = (items ?? []).slice(0, SPACE_ACTIVITY_SHOWN);
+  const empty = items !== null && items.length === 0;
   return (
     <section className="spaces-home-section" aria-labelledby="spaces-home-activity">
       <div className="spaces-home-section__head">
-        <span className="spaces-home-dot" aria-hidden="true" />
+        {!empty && <span className="spaces-home-dot" aria-hidden="true" />}
         <h2 id="spaces-home-activity" className="spaces-home-h2">Page activity</h2>
-        {items !== null && <span className="spaces-home-count">{items.length}</span>}
+        {items !== null && !empty && <span className="spaces-home-count">{items.length}</span>}
       </div>
-      {items === null && <SkeletonList label="Loading page activity…" slowAfterMs={false} />}
-      {items !== null && shown.length === 0 && <p className="spaces-home-muted">No page changes or new conversations yet.</p>}
-      {shown.length > 0 && <div className="spaces-home-feed">
-        {shown.map((item) => (
-          <button key={activityKey(item)} type="button" className="spaces-home-feed__row" data-fresh={item.fresh || undefined} onClick={() => onOpen(item)}>
-            {item.kind === 'conversation'
-              ? <ChatIcon aria-hidden="true" />
-              : <ChangeMark item={item} />}
-            <span className="spaces-home-feed__text">
-              <b>{item.kind === 'conversation' ? item.workspaceName : item.pageTitle}</b>
-              <span aria-hidden="true"> · </span>
-              {activityText(item, name)}
-              {item.fresh && <span className="sr-only"> (new)</span>}
-            </span>
-            <span className="spaces-home-feed__age">{formatMichiAgo(item.at, clock)}</span>
-          </button>
-        ))}
-      </div>}
+      <div className="spaces-home-arrival" data-arriving={arriving || undefined}>
+        {(items === null || arriving) && <div className={arriving ? 'spaces-arrival-ghost' : undefined} inert={arriving || undefined} aria-hidden={arriving || undefined}><SkeletonList label="Loading page activity…" slowAfterMs={false} /></div>}
+        {empty && <p className="spaces-home-muted">No page changes or new conversations yet.</p>}
+        {shown.length > 0 && <div className="spaces-home-feed">
+          {shown.map((item) => (
+            <button key={activityKey(item)} type="button" className="spaces-home-feed__row" data-fresh={item.fresh || undefined} onClick={() => onOpen(item)}>
+              {item.kind === 'conversation'
+                ? <ChatIcon aria-hidden="true" />
+                : <ChangeMark item={item} />}
+              <span className="spaces-home-feed__text">
+                <b>{item.kind === 'conversation' ? item.workspaceName : item.pageTitle}</b>
+                <span aria-hidden="true"> · </span>
+                {activityText(item, name)}
+                {item.fresh && <span className="sr-only"> (new)</span>}
+              </span>
+              <span className="spaces-home-feed__age">{formatMichiAgo(item.at, clock)}</span>
+            </button>
+          ))}
+        </div>}
+      </div>
     </section>
   );
 }

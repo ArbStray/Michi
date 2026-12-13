@@ -141,6 +141,7 @@ export interface AgentRunRepositoryPort {
   markWatchDelivery(ownerUserId: string, watchId: string,
     status: 'pending' | 'delivered' | 'undeliverable'): boolean;
   listTtlCandidates(ownerUserId: string, workspaceId: string, now: number, limit?: number): AgentRunDtoV1[];
+  listCheckoutCandidates?(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit?: number): AgentRunDtoV1[];
   archiveRun(ownerUserId: string, runId: string, archivedAt?: number): boolean;
   deleteRun(ownerUserId: string, runId: string): boolean;
 }
@@ -174,7 +175,7 @@ export interface RunContextSnapshotStore {
 }
 
 export interface AgentRunSpec {
-  /** Present only for direct delegated subagents, including legacy Runs with no persisted grants. */
+  /** Delegated Runs inherit the caller's snapshot. Older Runs without one use guarded Ask. */
   inheritedPermissions?: InheritedRunPermissions;
   runId: string;
   attemptId: string;

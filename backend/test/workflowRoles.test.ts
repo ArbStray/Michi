@@ -98,6 +98,12 @@ test('a profile or a runtime written out reads by default, and may write in a wo
   assert.equal(role({ runtime: 'claude', access: 'write' }).isolation, 'worktree', 'a run that writes defaults to a worktree');
 });
 
+test('a writing thread may request its own conversation worktree and falls back in a non-Git workspace', () => {
+  const spec = { runtime: 'codex', access: 'write', executor: 'thread', isolation: 'worktree' };
+  assert.equal(role(spec).isolation, 'worktree');
+  assert.equal(role(spec, null, false).isolation, 'none');
+});
+
 test('every wrong field is named with its path and a fix', () => {
   const none = problems({ access: 'read-only' });
   assert.deepEqual(none.map((problem) => problem.path), ['meta.agents.r']);
@@ -113,6 +119,5 @@ test('every wrong field is named with its path and a fix', () => {
   ]);
   assert.match(problems({ profile: 'deep', model: 'x' })[0].message, /model is set by the delegation policy's profile/);
   assert.match(problems({ runtime: 'claude', isolation: 'worktree' })[0].message, /read-only role needs no worktree/);
-  assert.match(problems({ runtime: 'claude', access: 'write', executor: 'thread', isolation: 'worktree' })[0].message, /thread role works in this checkout/);
   assert.equal(problems('codex')[0].path, 'meta.agents.r');
 });

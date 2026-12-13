@@ -9,23 +9,26 @@ type ParentGuard = 'none' | 'work' | 'background' | 'read-only-step' | 'write-st
 /** Stored privately on the Run. A backup, spawn request, or agent's tool output cannot supply it. */
 export interface InheritedPermissionSnapshot {
   mode: ChatPermissionMode;
+  approveForMe?: true;
   guard: ParentGuard;
   grants: string[];
 }
 
 export interface InheritedRunPermissions {
   mode: ChatPermissionMode;
+  approveForMe?: true;
   guarded: boolean;
   decide(request: RuntimePermissionRequest): { decision: PermissionDecision; forced: boolean };
 }
 
-export function snapshotChatPermissions(mode: ChatPermissionMode, grants: string[], guard: TurnGuard): InheritedPermissionSnapshot {
+export function snapshotChatPermissions(mode: ChatPermissionMode, grants: string[], guard: TurnGuard, approveForMe = false): InheritedPermissionSnapshot {
   if (guard.workflowStep) return {
     mode: guard.workflowStep.autonomy,
     guard: guard.workflowStep.access === 'read-only' ? 'read-only-step' : 'write-step',
     grants: [],
   };
-  return { mode, grants, guard: guard.background ? 'background' : guard.michiDriven ? 'work' : 'none' };
+  const parentGuard = guard.background ? 'background' : guard.michiDriven ? 'work' : 'none';
+  return { mode, grants, guard: parentGuard, ...(approveForMe && mode === 'ask' && parentGuard === 'none' && { approveForMe: true }) };
 }
 
 export function decodeInheritedPermissions(text: string | null | undefined): InheritedPermissionSnapshot | null {
@@ -35,7 +38,8 @@ export function decodeInheritedPermissions(text: string | null | undefined): Inh
     if (!value || !isChatPermissionMode(value.mode)
       || !['none', 'work', 'background', 'read-only-step', 'write-step'].includes(value.guard)
       || !Array.isArray(value.grants) || !value.grants.every((key: unknown) => typeof key === 'string')) return null;
-    return { mode: value.mode, guard: value.guard, grants: value.grants };
+    return { mode: value.mode, guard: value.guard, grants: value.grants,
+      ...(value.mode === 'ask' && value.guard === 'none' && value.approveForMe === true && { approveForMe: true }) };
   } catch { return null; }
 }
 
@@ -43,6 +47,7 @@ export function inheritedRunPermissions(snapshot: InheritedPermissionSnapshot | 
   const grants = new Set(snapshot?.grants);
   return {
     mode: snapshot?.mode ?? 'ask',
+    ...(snapshot?.approveForMe && { approveForMe: true }),
     guarded: snapshot?.guard !== 'none',
     decide({ toolName, input }) {
       if (!snapshot) {

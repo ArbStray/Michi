@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useMemo, useState } from 'react';
 import { omittedItemsCount } from 'michi-shared';
 import MarkdownContent from '../../MarkdownContent';
-import { resultProseVars } from '../resultProseVars';
 import { INNER_RADIUS } from './workCardParts';
 import {
   baseName,
@@ -83,7 +82,7 @@ function CutMark() {
 function Text({ value }: { value: string }) {
   const { sizes } = useContext(ViewContext);
   if (looksMarkdown(value)) {
-    return <MarkdownContent text={value} size="sm" style={{ ...resultProseVars, fontSize: sizes.body, lineHeight: 1.55 }} />;
+    return <MarkdownContent text={value} size="sm" style={{ fontSize: sizes.body, lineHeight: 1.55 }} />;
   }
   if (isCodeLike(value)) return <code style={{ fontFamily: MONO, fontSize: sizes.small, wordBreak: 'break-all' }}>{value}</code>;
   return <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</span>;

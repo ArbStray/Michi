@@ -20,7 +20,7 @@ function list(value: ChatNodeState, onCheck = vi.fn(), onRunAgain = vi.fn()) {
   return <div className="terminal-pane">
     <PaneMessageList node={value} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
       onRetryTurn={onCheck} onRunAgain={onRunAgain}
-      onEditUserMessage={vi.fn()} onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />
+      onContinueFollowUp={vi.fn()} onBranchFollowUp={vi.fn()} />
     <div className="terminal-composer"><div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} /></div>
   </div>;
 }
@@ -32,15 +32,24 @@ function press(name: string | RegExp) {
   fireEvent.click(button);
 }
 
+/** The ▾ beside the line's action: where Run again waits. */
+const more = () => screen.getByRole('button', { name: 'More recovery actions' }) as HTMLButtonElement;
+function askToRunAgain() {
+  fireEvent.click(more());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Run again…' }));
+}
+
 describe('uncertain turn recovery actions', () => {
   it('checks the original task and requires an explicit second action to run it again', () => {
     const check = vi.fn();
     const rerun = vi.fn();
     render(list(node, check, rerun));
+    // The line offers the check alone; running again is not a button at rest.
+    expect(screen.queryByRole('button', { name: /^Run again/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Check original turn' }));
     expect(check).toHaveBeenCalledExactlyOnceWith(0);
     expect(rerun).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /^Run again$/ }));
+    askToRunAgain();
     expect(rerun).not.toHaveBeenCalled();
     expect(screen.getByText(/may repeat file changes/)).not.toBeNull();
     press('Run again anyway');
@@ -56,15 +65,16 @@ describe('uncertain turn recovery actions', () => {
     const view = render(list(node, check, rerun));
     view.rerender(list({ ...node, errorRecovery: 'checking' }, check, rerun));
     expect((screen.getByRole('button', { name: 'Checking original turn…' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: /^Run again$/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(more().disabled).toBe(true);
     view.rerender(list({ ...node, errorRecovery: 'unavailable' }, check, rerun));
-    expect(screen.getByText(/original result could not be confirmed/)).not.toBeNull();
+    // What the check found stays in view, not under Details.
+    expect(screen.getByRole('status').textContent).toBe('The original result could not be confirmed. Existing output is kept.');
     expect(screen.getByText('The file was updated.')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Run again$/ }));
+    askToRunAgain();
     press('Keep current result');
     expect(rerun).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Run again anyway' })).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Run again$/ }));
+    expect(document.activeElement).toBe(more());
   });
 
   it('does not turn an ordinary rejected request into an unknown-outcome warning', () => {
@@ -73,7 +83,7 @@ describe('uncertain turn recovery actions', () => {
     fireEvent.click(screen.getByTestId('error-tail-retry'));
     expect(check).toHaveBeenCalledExactlyOnceWith(0);
     expect(screen.queryByRole('button', { name: 'Check original turn' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Run again$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More recovery actions' })).toBeNull();
   });
 
   it('offers one Resume for a turn a restart cut short, with the partial output kept', () => {
@@ -83,13 +93,14 @@ describe('uncertain turn recovery actions', () => {
       ...node, errorKind: 'backend_restarted', errorTurnId: 'cut-short',
       error: 'Michi restarted while this task was running. Review the partial output above, then resume.',
     }, resume, rerun));
-    expect(screen.getByText('Turn interrupted')).not.toBeNull();
+    expect(screen.getByTestId('error-tail-words').textContent).toBe('Turn interrupted · Michi restarted');
     expect(screen.getByText('The file was updated.')).not.toBeNull();
-    expect(screen.getByRole('status').textContent).toMatch(/Michi restarted while this task was running/);
     expect(screen.queryByRole('button', { name: 'Check original turn' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Run again$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'More recovery actions' })).toBeNull();
     expect(screen.queryByText(/could not be confirmed/)).toBeNull();
-    // The sentence is said once: the raw error line is not repeated below the status.
+    // The line is the whole of it at rest; what was kept is said once, under Details, without the raw error line.
+    expect(screen.queryByText(/Michi restarted while this task was running/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getAllByText(/Michi restarted while this task was running/)).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     expect(resume).toHaveBeenCalledExactlyOnceWith(0);

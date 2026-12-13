@@ -144,7 +144,7 @@ describe('ArtifactsDrawer + button', () => {
 
   it('saves a pasted URL as a link artifact', () => {
     render(<ArtifactsDrawer open onClose={() => {}} />);
-    fireEvent.click(screen.getByTitle(/Add link or paste text/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Add link or text' }));
     fireEvent.change(screen.getByPlaceholderText(/Paste a URL/i), {
       target: { value: 'https://stripe.com/docs/refunds' },
     });
@@ -158,7 +158,7 @@ describe('ArtifactsDrawer + button', () => {
 
   it('saves pasted text as a doc via importWorkspaceFile', async () => {
     render(<ArtifactsDrawer open onClose={() => {}} />);
-    fireEvent.click(screen.getByTitle(/Add link or paste text/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Add link or text' }));
     fireEvent.change(screen.getByPlaceholderText(/Paste a URL/i), {
       target: { value: 'some free text note' },
     });
@@ -183,6 +183,11 @@ describe('ArtifactsDrawer + button', () => {
     });
     render(<ArtifactsDrawer open onClose={() => {}} />);
 
+    expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('title')).toBe(false);
+    const count = () => document.querySelector('.artifacts-group__count');
+    expect(count()?.querySelector('span')).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'brief' } });
+    expect(count()?.querySelector('span')).toBeNull();
     expect(within(screen.getByRole('region', { name: 'Favorites' })).getByText('brief.md')).toBeTruthy();
     fireEvent.click(within(openMenu('brief.md')).getByRole('menuitem', { name: 'Remove from favorites' }));
     // A menu item runs after its blink.
@@ -285,6 +290,40 @@ describe('ArtifactsDrawer HTML preview', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByTestId('artifact-preview')).toBeNull();
     expect(screen.getByText('user-bubble-mock')).toBeTruthy();
+  });
+
+  it('widens from the list edge on a pointer drill-in and steps back immediately', () => {
+    mockContexts.push(htmlMock());
+    mockFetchContent.mockReturnValue(new Promise(() => {}));
+    render(<ArtifactsDrawer open onClose={() => {}} />);
+    const panel = screen.getByRole('dialog');
+    const slide = { cancel: vi.fn() };
+    panel.animate = vi.fn(() => slide as unknown as Animation);
+    const box = panel.getBoundingClientRect();
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => ({ ...box, width: panel.style.width ? 800 : 440 }));
+    const row = screen.getByText('user-bubble-mock');
+    fireEvent.pointerDown(row, { pointerType: 'mouse' });
+    fireEvent.click(row, { detail: 1 });
+    expect(panel.animate).toHaveBeenCalledWith([{ transform: 'translateX(360px)' }, { transform: 'none' }], expect.anything());
+    expect(panel.querySelector('.artifacts-body[data-drill-in]')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(slide.cancel).toHaveBeenCalled();
+    expect(panel.animate).toHaveBeenCalledTimes(1);
+    expect(panel.querySelector('.artifacts-body[data-drill-in]')).toBeNull();
+  });
+
+  it('hands off a visible loading line when the frame loads', async () => {
+    mockContexts.push(htmlMock());
+    let finish!: (file: { content: string }) => void;
+    mockFetchContent.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    render(<ArtifactsDrawer open onClose={() => {}} />);
+    fireEvent.click(screen.getByText('user-bubble-mock'));
+    expect(screen.queryByText('Loading…')).toBeNull();
+    await screen.findByText('Loading…');
+    await act(async () => { finish({ content: '<p>Ready</p>' }); });
+    const frame = screen.getByTitle('user-bubble-mock');
+    fireEvent.load(frame);
+    expect(frame.classList.contains('overlay-read-arrived')).toBe(true);
   });
 
   it("keeps the page on screen while an agent's rewrite loads, then shows the new one in the same frame", async () => {
@@ -484,7 +523,7 @@ describe('ArtifactsDrawer disk picker → symlink import', () => {
       }),
     });
     render(<ArtifactsDrawer open onClose={() => {}} />);
-    fireEvent.click(screen.getByTitle(/Add file from disk/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
     // chooseFiles + linkWorkspaceFile are async; flush microtasks.
     await Promise.resolve();
     await Promise.resolve();
@@ -506,7 +545,7 @@ describe('ArtifactsDrawer disk picker → symlink import', () => {
       }),
     });
     render(<ArtifactsDrawer open onClose={() => {}} />);
-    fireEvent.click(screen.getByTitle(/Add file from disk/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Add file' }));
     await Promise.resolve();
     await Promise.resolve();
     expect(mockLinkWorkspaceFile).not.toHaveBeenCalled();
@@ -524,6 +563,8 @@ describe('ArtifactsDrawer disk picker → symlink import', () => {
    render(<ArtifactsDrawer open onClose={() => {}} />);
    const files = [new File(['png'], 'shot.PNG'), new File(['xx'], 'data.custom')];
    fireEvent.change(screen.getByLabelText('Upload artifact files'), { target: { files } });
+   expect(screen.getByRole('button', { name: 'Uploading files…' }).getAttribute('aria-busy')).toBe('true');
+   expect(screen.queryByText('Uploading files…')).toBeNull();
    await waitFor(() => expect(mockActions.createContext).toHaveBeenCalledTimes(2));
    expect(mockActions.createContext).toHaveBeenCalledWith('shot', '.artifacts/shot.PNG', expect.objectContaining({ type: 'image' }));
    expect(mockActions.createContext).toHaveBeenCalledWith('data', '.artifacts/data.custom', expect.objectContaining({ type: 'file' }));
@@ -561,6 +602,15 @@ describe('ArtifactsDrawer rename', () => {
     expect(screen.getByRole('textbox', { name: 'Rename notes' })).toBe(field);
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(mockActions.updateContext).toHaveBeenCalledWith('notes', { name: '设计' });
+  });
+
+  it('commits a name with combining marks, composed', async () => {
+    mockContexts.push(notes());
+    render(<ArtifactsDrawer open onClose={() => {}} />);
+    const field = await startRename();
+    fireEvent.change(field, { target: { value: 'ガイド'.normalize('NFD') } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(mockActions.updateContext).toHaveBeenCalledWith('notes', { name: 'ガイド' });
   });
 
   it('keeps the field open on a name artifacts cannot take', async () => {

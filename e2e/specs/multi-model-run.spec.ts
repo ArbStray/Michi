@@ -248,7 +248,7 @@ test('the plan card starts the run and turns into progress; a branch approval is
   // The pane's badge turns amber while the approval waits.
   const badge = page.getByTestId('pane-background-work-badge');
   await expect(badge).toHaveAttribute('data-state', 'waiting');
-  await expect(badge).toContainText('1 · needs you');
+  await expect(badge).toContainText('1 · Needs you');
   await page.screenshot({ path: info.outputPath('progress-card.png'), animations: 'disabled' });
   await approval.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 't1:mm-x-t1-g0-s0-a1:7', optionId: 'allow_once' }]);
@@ -435,12 +435,21 @@ test.describe('phone', () => {
   test('the Fork/Fresh pill keeps a 40px touch target, and Side by side shows the first branch', async ({ page }, info) => {
     const { message, errors, push } = await openChat(page);
     const card = message.getByTestId('multi-model-card');
-    // The tag is a bordered pill on the row; its 40px touch hit area grows through padding, not the pill's border.
+    // The tag is a bordered pill on the row: its border stays tag-sized and an ::after grows its touch hit area to 40px.
     const tag = card.getByRole('button', { name: 'Fresh' });
     expect(await tag.evaluate((el) => {
       const style = getComputedStyle(el);
-      return [style.borderBottomStyle, style.textDecorationLine, style.minHeight];
-    })).toEqual(['solid', 'none', '40px']);
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const hit = (y: number) => el.contains(document.elementFromPoint(x, y));
+      return [style.borderBottomStyle, style.textDecorationLine, rect.height <= 30, hit(rect.top - 5), hit(rect.bottom + 5)];
+    })).toEqual(['solid', 'none', true, true, true]);
+    // A narrow card's row (owner pick A2, 2026-12-02): the name with Replace and Remove on the first line, the tag and the prompt on the second.
+    const row = card.getByTestId('mm-plan-row').filter({ has: page.getByRole('button', { name: 'Fresh' }) }).first();
+    const [who, remove, rowTag, prompt] = await Promise.all(['.who', 'button[aria-label^="Remove"]', '.ctxq', '.prompt'].map((sel) => row.locator(sel).first().boundingBox()));
+    expect(rowTag!.y).toBeGreaterThanOrEqual(who!.y + who!.height - 1);
+    expect(Math.abs((remove!.y + remove!.height / 2) - (who!.y + who!.height / 2))).toBeLessThanOrEqual(4);
+    expect(Math.abs((prompt!.y + prompt!.height / 2) - (rowTag!.y + rowTag!.height / 2))).toBeLessThanOrEqual(4);
     // Replace and Remove always show on touch.
     expect(await card.getByTestId('mm-plan-row').first().getByRole('button', { name: /^Remove/ }).evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
     push(started());

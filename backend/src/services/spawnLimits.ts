@@ -22,7 +22,7 @@ export const MAX_SPAWNED_BRANCHES = 20;
 const ANCESTOR_HOPS = 32;
 
 const SPAWN_DEPTH_REFUSAL = 'spawn_branches refused: this thread has reached the branch depth limit '
-  + `(${MAX_SPAWN_DEPTH} levels of agent-spawned branches). Do the work in this thread, or ask the user to branch manually.`;
+  + `(${MAX_SPAWN_DEPTH} levels of agent-spawned branches). Fix: do the work in this thread, or ask the user to branch manually.`;
 
 interface SpawnLineage {
   depth: number;
@@ -79,11 +79,11 @@ export function spawnBranchesRefusal(nodeId: string, requested: number): string 
   const left = MAX_SPAWNED_BRANCHES - spawned;
   if (left <= 0) {
     return `spawn_branches refused: agents have already spawned ${spawned} branches from the conversation this thread belongs to, `
-      + `the limit is ${MAX_SPAWNED_BRANCHES}. Do the work in this thread, or ask the user to branch manually.`;
+      + `the limit is ${MAX_SPAWNED_BRANCHES}. Fix: do the work in this thread, or ask the user to branch manually.`;
   }
   if (requested > left) {
     return `spawn_branches refused: only ${left} more branch${left === 1 ? '' : 'es'} may be spawned from the conversation this thread `
-      + `belongs to (the limit is ${MAX_SPAWNED_BRANCHES}). Call it again with at most ${left} topic${left === 1 ? '' : 's'}, `
+      + `belongs to (the limit is ${MAX_SPAWNED_BRANCHES}). Fix: call it again with at most ${left} topic${left === 1 ? '' : 's'}, `
       + 'or ask the user to branch manually.';
   }
   return null;

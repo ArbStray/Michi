@@ -70,6 +70,18 @@ describe('mergeWorkspaceSnapshot', () => {
     expect(merged.nodes.run.status).toBe('streaming');
   });
 
+  it('takes a claim on Michi’s conversation from a fresh snapshot, keeping the held node’s live state', () => {
+    const started = raw(['work'], null);
+    (started.nodes[0] as Record<string, unknown>).origin = 'michi';
+    const first = mergeWorkspaceSnapshot([user], {}, started)!;
+    expect(first.nodes.work).toMatchObject({ origin: 'michi', claimedAt: null });
+    const held = { ...first.nodes.work, status: 'streaming' as const };
+    const claimed = raw(['work'], null);
+    Object.assign(claimed.nodes[0] as Record<string, unknown>, { origin: 'michi', claimed_at: 42 });
+    const merged = mergeWorkspaceSnapshot(first.projects, { work: held }, claimed)!;
+    expect(merged.nodes.work).toMatchObject({ origin: 'michi', claimedAt: 42, status: 'streaming' });
+  });
+
   it('keeps the render keys of a realigned turn: held nodes keep their own messages', () => {
     const first = mergeWorkspaceSnapshot([user], {}, raw(['n1']))!;
     const realigned = {

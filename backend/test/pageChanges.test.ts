@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { createDatabase, createPage, getDatabase, getPage, insertHomePage, isHomePage, saveDatabase } from '../src/services/pages/repository';
-import { getChange } from '../src/services/pages/historyRepository';
+import { getChange, insertChange, listRelevantChanges, prunePageChangeBodies } from '../src/services/pages/historyRepository';
 import { applyAgentPageEdits, applyUserPageEdits } from '../src/services/pages/pageWrites';
 import { applyAgentDbEdits, applyUserDatabaseEdits, configureDatabaseView } from '../src/services/pages/databaseWrites';
 import { pageComponents } from '../src/services/pages/components';
@@ -596,4 +596,46 @@ test('undoing a deletion on a page that filled up again names the block cap', ()
   assert.throws(() => revertChange(deletion.id, 'alice', 14),
     (error: unknown) => error instanceof PageWriteError && error.status === 400 && error.message === 'A page may contain at most 40 blocks');
   assert.equal(getPage(page.id, 'alice').blocks.length, 40);
+});
+
+test('maintenance keeps attribution without bodies or an undoable history entry', () => {
+  const page = createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: 'History' });
+  const source = makeActiveChatSource();
+  const [chat] = applyAgentPageEdits({ pageId: page.id, workspaceId: 'ws', ownerUserId: 'alice', source, now: 10,
+    ops: [{ op: 'insert', block: { type: 'markdown', text: 'text' }, after: null }] }).applied;
+  const upkeep = insertChange('alice', 'ws', { ...chat!, id: 'upkeep', source: { ...source, kind: 'maintenance', jobId: 'job', runId: 'run', evidence: [{ nodeId: source.nodeId, turnId: source.turnId, assistantId: source.assistantId }] } });
+  const stored = getChange(upkeep.id, 'alice');
+  assert.deepEqual([stored.before, stored.after, stored.forward, stored.inverse], [null, null, null, null]);
+  assert.deepEqual(stored.source, upkeep.source);
+  assert.deepEqual(listRelevantChanges(page.id, 'alice', { direction: 'backward', limit: 1 }).changes.map(c => c.id), [chat!.id]);
+  assert.throws(() => revertChange(upkeep.id, 'alice', 11), { status: 409, code: 'page_change_undo_unavailable' });
+  insertChange('alice', 'ws', { ...chat!, source: upkeep.source, id: 'upkeep-pending', proposalState: 'pending', applicationState: null });
+  // A maintenance write from before migration 0125 still has its bodies.
+  getDb().prepare('UPDATE page_changes SET source=? WHERE id=?').run(JSON.stringify(upkeep.source), chat!.id);
+  assert.deepEqual(prunePageChangeBodies(11), { changed: 1, more: false });
+  assert.equal(getChange(chat!.id, 'alice').inverse, null);
+  assert.ok(getChange('upkeep-pending', 'alice').forward);
+  assert.deepEqual(listRelevantChanges(page.id, 'alice').changes, []);
+  assert.deepEqual(listRelevantChanges(page.id, 'alice', { includePendingMaintenance: true }).changes.map(c => c.id), ['upkeep-pending']);
+});
+
+test('seven-day pruning is bounded, keeps pending bodies and refuses expired batches before pruning', () => {
+  const page = createPage({ workspaceId: 'ws', ownerUserId: 'alice', title: 'History' });
+  const source = makeActiveChatSource();
+  const [chat] = applyAgentPageEdits({ pageId: page.id, workspaceId: 'ws', ownerUserId: 'alice', source, now: 10,
+    ops: [{ op: 'insert', block: { type: 'markdown', text: 'text' }, after: null }] }).applied;
+  const now = 604800010;
+  insertChange('alice', 'ws', { ...chat!, id: 'recent', createdAt: 11 });
+  insertChange('alice', 'ws', { ...chat!, id: 'old-user', source: { kind: 'user' } });
+  insertChange('alice', 'ws', { ...chat!, id: 'pending', applicationState: null, proposalState: 'pending' });
+  assert.throws(() => revertBatch(chat!.batchId, 'alice', 'ws', now), { status: 409, code: 'page_change_undo_unavailable' });
+  assert.deepEqual(prunePageChangeBodies(now, 1), { changed: 1, more: true });
+  assert.deepEqual(prunePageChangeBodies(now, 1), { changed: 1, more: false });
+  assert.deepEqual(prunePageChangeBodies(now), { changed: 0, more: false });
+  for (const id of [chat!.id, 'old-user']) {
+    const stored = getChange(id, 'alice');
+    assert.deepEqual([stored.before, stored.after, stored.forward, stored.inverse], [null, null, null, null]);
+  }
+  assert.ok(getChange('recent', 'alice').inverse);
+  assert.ok(getChange('pending', 'alice').forward);
 });

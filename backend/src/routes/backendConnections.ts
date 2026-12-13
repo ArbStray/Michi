@@ -2,7 +2,7 @@ import { Agent } from 'undici';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
-import { isRemoteCredentialWarning, MICHI_REQUEST_HEADERS, type RemoteUpdateJob } from 'michi-shared';
+import { isRemoteCredentialWarning, MICHI_REQUEST_HEADERS, type BackendConnectionSummary, type RemoteUpdateJob } from 'michi-shared';
 import {
   type BackendConnectionInput,
   deleteBackendConnection,
@@ -229,7 +229,7 @@ export function setupBackendConnectionRoutes(options: {
 
   router.get('/backend-connections', (_req, res) => {
     res.json({
-      connections: listBackendConnections().map((connection) => {
+      connections: listBackendConnections().map((connection): BackendConnectionSummary => {
         if (connection.transport !== 'ssh') return connection;
         const status = tunnelManager.status(connection.id);
         return {

@@ -133,3 +133,6 @@
   border-color: var(--term-line-s);
   background: var(--term-surface);
 }
+
+.space-new-chat__ws[data-width-settling] span { text-overflow: clip; }
+.space-new-chat__ws > svg { flex-shrink: 0; }

@@ -12,14 +12,8 @@ import { PiRuntime } from '../src/agents/pi/PiRuntime';
 import { PiRunAdapter } from '../src/agents/runs/piRunAdapter';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
-import type {
-  RuntimePermissionBroker,
-  RuntimeSessionOwner,
-  RuntimeToolProfile,
-} from '../src/agents/types';
 import {
   registerConformanceSuite,
-  makeConformanceBroker,
   makeConformanceToolProfile,
   attemptIdOf,
   RUN_OWNER,
@@ -56,8 +50,8 @@ function configureDeps(dataDir: string): void {
 
 const bridge = {
   spawnBranches: async () => [],
-  saveContext: () => null,
-  updateContext: () => null,
+  saveContext: () => { throw new Error('unexpected artifact write'); },
+  updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 
 // ---------------------------------------------------------------------------

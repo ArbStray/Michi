@@ -15,6 +15,8 @@ export const STRUCTURAL_FIELDS = [
   // Which list shows a node (isVisibleConversationNode) and where it lives:
   // the sidebar's useStructuralSnapshot readers and Activity's derivation.
   'pageId', 'maintenanceJobId', 'scheduledOnlyJobId', 'projectId',
+  // Which part of Recent lists a thread (conversationOrigin.ts).
+  'origin', 'originJobId', 'claimedAt',
   // A turn whose visible answer is complete runs until its done (Activity's
   // Now; the phone pane switcher's streaming mark).
   'backgroundTurnAssistantId', 'visibleResponseComplete',

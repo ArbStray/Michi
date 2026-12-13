@@ -24,14 +24,14 @@
     "id": "common-workflows",
     "title": "Complete common tasks with Michi",
     "summary": "End-to-end research, implementation, review, synthesis, multi-model comparison, scheduled jobs and handoff recipes.",
-    "keywords": "workflow research implementation review handoff merge weave digest compare parallel multi-model propose_multi_model_plan list_ready_models /compare scheduled schedule cron recurring job create_scheduled_job remote machine 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行 定时任务 定时 计划任务",
+    "keywords": "workflow research implementation review handoff merge weave digest compare parallel multi-model propose_multi_model_plan list_ready_models /compare scheduled schedule cron recurring job create_scheduled_job remote machine subagent agent-runs spawn_agent unattended 多模型 对比 工作流 调研 实现 审查 评审 汇总 交接 并行 定时任务 定时 计划任务 子代理 委派",
     "source": "docs/common-workflows.md"
   },
   {
     "id": "runtimes",
     "title": "Choose and configure a runtime",
     "summary": "Kiro CLI, Crew, Pi, Claude, Codex and opt-in Antigravity prerequisites, authentication and model selection.",
-    "keywords": "runtime model provider credentials authentication login kiro crew pi claude codex antigravity agy ultracode title haiku elicitation 运行时 模型 配置 认证 登录 标题",
+    "keywords": "runtime model provider credentials authentication login kiro crew pi claude codex antigravity agy experimental ultracode code mode repl script title haiku elicitation 运行时 模型 配置 认证 登录 标题 代码模式 脚本",
     "source": "docs/runtimes.md"
   },
   {
@@ -93,7 +93,7 @@
   {
     "id": "files-and-artifacts",
     "title": "Files, Artifacts, attachments and the browser",
-    "summary": "Backend paths, reusable sources, @ mentions, uploads, image limits, broken links and browser access.",
+    "summary": "Backend paths, reusable sources, @ mentions, uploads, image limits, broken links and phone access.",
     "keywords": "file artifact attachment upload image browser path link symlink 文件 资料 附件 上传 图片 浏览器 路径 文件在哪 找不到文件",
     "source": "docs/files-and-artifacts.md"
   },

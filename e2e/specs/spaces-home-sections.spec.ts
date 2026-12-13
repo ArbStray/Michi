@@ -45,7 +45,7 @@ test('the Pages Home says how many things need you and opens Today', async ({ pa
   await expect(page.locator('.home-page')).toBeVisible();
   await openArea(page, 'spaces');
   const home = page.locator('main.spaces-home');
-  await expect(home.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(home.getByRole('heading', { name: 'Pages', level: 1 })).toBeVisible();
 
   const line = home.locator('.spaces-home-needs-you');
   await expect(line).toHaveText('2 things need you · Open Today');

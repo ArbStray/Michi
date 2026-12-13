@@ -29,7 +29,7 @@ afterEach(() => {
     if (originalDataDir == null) delete process.env.MICHI_DATA_DIR; else process.env.MICHI_DATA_DIR = originalDataDir;
 });
 
-const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: AgentToolBridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 test('/clear resets the context on Kiro v3 and clears in place on Kiro v2 and Crew', async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-kiro-clear-'));

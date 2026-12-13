@@ -1,3 +1,4 @@
+import { resetResourcesForTests } from '../../../../state/pages/resourceCache';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BedrockConfigPanel } from './BedrockConfigPanel';
@@ -16,7 +17,7 @@ const provider = { id: 'amazon-bedrock', label: 'Amazon Bedrock', keyLabel: '', 
 describe('BedrockConfigPanel', () => {
   const onChanged = vi.fn();
 
-  beforeEach(() => {
+  beforeEach(() => { resetResourcesForTests();
     onChanged.mockReset();
     api.getBedrockConfig.mockReset().mockResolvedValue({ configured: true, region: 'us-west-2', credentialSource: 'profile', envDetected: false });
     api.saveBedrockConfig.mockReset().mockResolvedValue({ ok: true });

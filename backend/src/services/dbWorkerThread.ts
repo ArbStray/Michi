@@ -1,3 +1,5 @@
+import type { dbWorker } from './dbWorkerClient';
+import { writeNodeResumeBinding } from './nodeResumeBinding';
 import { DomainError, serializeDomainError } from './domainErrors';
 import { REPOINT_ACTIVE_TREE_SQL, assertEdgePlacement, assertNodePlacement, assertTreeRoot, settleActiveTree, type NodePlacementLookup } from './nodePlacement';
 import { assertGraphNodeInput, requiredGraphId as requiredId } from './graphCommandValidation';
@@ -215,7 +217,9 @@ function saveTree(tree: Record<string, SQLInputValue>, _userId?: string): TreeRo
  * never from the input, so a branch stays restricted and hidden where its
  * parent is, and a temporary chat's branch is one too (memory_mode 'off',
  * memory/temporaryChat.ts inheritedMemoryMode; that module reads the main
- * thread's database, so this thread does not import it).
+ * thread's database, so this thread does not import it). It never writes
+ * origin, origin_job_id or claimed_at (migration 0131): those are a root's,
+ * not copied to a branch, and set only by the main thread's server marks.
  * ensureDurableGraphNode calls this only for a node getNode does not find, so
  * the conflict clause does not run.
  */
@@ -436,44 +440,8 @@ function ensureDurableGraphNode(input: Record<string, unknown>): Record<string, 
 
 // ── Resume binding ─────────────────────────────────────────────────────────
 
-function persistResumeBinding(args: {
-  nodeId: string;
-  acp_session_id: string;
-  runtime_id: string;
-  runtime_engine?: string | null;
-  provider_id: string | null;
-  model_id: string | null;
-  reasoning: string | null;
-  resume_fingerprint: string | null;
-  current_mode_id: string | null;
-}): void {
-  const nodeExists = getRow('SELECT id FROM nodes WHERE id = ?', args.nodeId);
-  if (!nodeExists) throw new Error(`Cannot persist resume binding: node ${args.nodeId} does not exist`);
-  run(`
-    UPDATE nodes
-       SET acp_session_id = ?,
-           external_session_id = ?,
-           runtime_id = ?,
-           runtime_engine = ?,
-           provider_id = ?,
-           model_id = ?,
-           reasoning = ?,
-           resume_fingerprint = ?,
-           current_mode_id = COALESCE(?, current_mode_id)
-     WHERE id = ?
-  `,
-    args.acp_session_id,
-    (args.runtime_id === 'codex' || args.runtime_id === 'claude') && args.acp_session_id !== args.nodeId
-      ? args.acp_session_id : null,
-    args.runtime_id,
-    args.runtime_id === 'kiro' ? args.runtime_engine ?? 'v2' : null,
-    args.provider_id,
-    args.model_id,
-    args.reasoning,
-    args.resume_fingerprint,
-    args.current_mode_id,
-    args.nodeId,
-  );
+function persistResumeBinding(args: Parameters<typeof dbWorker.persistResumeBinding>[0]): void {
+  writeNodeResumeBinding(db, args.nodeId, args);
 }
 
 // ── Turn lifecycle — delegated to turnPersistence.core ──────────────────────

@@ -60,6 +60,22 @@ describe('a home the Meta agent writes while it is on screen', () => {
     expect(animate.mock.calls[0][1]).toMatchObject({ duration: 200, fill: 'backwards' });
   });
 
+  it('keeps the rest segment until the last block finishes leaving', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(0);
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => { finish = resolve; });
+    animate.mockReturnValue({ finished, cancel: vi.fn() });
+    PAGE.current = home('a', 'b');
+    const { container, rerender } = render(<Home />);
+    vi.setSystemTime(5000);
+    PAGE.current = home('a');
+    rerender(<Home />);
+    expect(container.querySelector('[data-segment="rest"] [data-block-id="b"][inert]')).not.toBeNull();
+    await act(async () => { finish(); });
+    expect(container.querySelector('[data-segment="rest"]')).toBeNull();
+  });
+
   it('draws an already-written home settled', () => {
     PAGE.current = home('a', 'b');
     const { rerender } = render(<Home />);

@@ -45,7 +45,7 @@ vi.mock('../../state/chatStore', async () => {
     sendMessage: sendMessageFn, retryLastTurn: () => {}, cancelStream: () => {},
     createChildChat: () => Promise.resolve(), fanoutBranches: () => Promise.resolve(),
     setFocusedNodeId: () => {}, switchAgent: () => Promise.resolve(),
-    resolvePermission: () => {}, denyPermission: () => {},
+    resolvePermission: () => {},
     addPendingComment: () => {}, removePendingComment: () => {}, clearPendingComments: () => {},
     queueMessage: queueMessageFn, steerMessage: () => Promise.resolve(true), dequeueMessage: () => {},
     setComposerDraft: () => {}, deleteContext: () => {},

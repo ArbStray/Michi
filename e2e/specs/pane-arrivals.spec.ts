@@ -50,7 +50,24 @@ test.beforeEach(async ({ page }) => { await page.setViewportSize({ width: 1480, 
 
 test('a branch that opens off screen leaves a tab on the right edge that takes you there', async ({ page }, info) => {
   await boot(page);
+  const rowHeights = page.evaluate(async () => {
+    const row = await new Promise<HTMLElement>(resolve => {
+      const observer = new MutationObserver(() => {
+        const row = document.querySelector<HTMLElement>('.pane-arrival');
+        if (row) { observer.disconnect(); resolve(row); }
+      });
+      observer.observe(document.querySelector('.pane-arrivals')!, { childList: true, subtree: true });
+    });
+    const height = row.getBoundingClientRect().height;
+    const frames = [];
+    for (let i = 0; i < 20; i++) {
+      await new Promise(requestAnimationFrame);
+      frames.push(row.parentElement!.getBoundingClientRect().height);
+    }
+    return frames.some(value => value > 0 && value < height);
+  });
   await branchInBackground(page);
+  expect(await rowHeights).toBe(true);
   expect(await onScreenShare(page)).toBe(0);
   const tab = page.getByRole('group', { name: 'New branches' }).getByRole('button');
   await expect(tab).toHaveCount(1);
@@ -64,7 +81,16 @@ test('a branch that opens off screen leaves a tab on the right edge that takes y
   // The reading pane is left where it was.
   await expect(page.locator(PANE('root'))).toBeInViewport();
 
-  await tab.click();
+  const exit = await tab.evaluateHandle(button => {
+    const list = button.closest<HTMLElement>('.pane-arrivals__list')!;
+    return { list, button };
+  });
+  const leaving = exit.evaluate(async ({ list, button }) => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    return list.isConnected && list.inert && list.getAttribute('aria-hidden') === 'true';
+  });
+  expect(await leaving).toBe(true);
   await expect.poll(() => onScreenShare(page)).toBeGreaterThan(0.99);
   await expect(tab).toHaveCount(0);
 });
@@ -90,4 +116,45 @@ test('reduced motion still shows the tab', async ({ page }) => {
   await boot(page, { reduceMotion: true });
   await branchInBackground(page);
   await expect(page.getByRole('group', { name: 'New branches' }).getByRole('button')).toHaveCount(1);
+});
+
+test('a pointer pick keeps a visible pane where it is', async ({ page }) => {
+  await boot(page);
+  await branchInBackground(page);
+  const strip = page.locator('.terminal-dashboard');
+  const before = await strip.evaluate(el => { el.scrollLeft = el.clientWidth / 8; return el.scrollLeft; });
+  await page.locator(PANE('side')).getByText('A quiet workspace keeps each conversation and its reading position.').click();
+  await expect(page.locator('[data-pane-caption-id="side"] .pane-caption')).toHaveAttribute('data-focused', 'true');
+  expect(await strip.evaluate(el => el.scrollLeft)).toBe(before);
+});
+
+test('closing the last pane shows the Home composer in that frame, with no strip left over it', async ({ page }) => {
+  await boot(page, { open: ['root'] });
+  const observed = await page.evaluate(async () => {
+    document.querySelector<HTMLButtonElement>('[data-pane-caption-id="root"] button[aria-label^="Close "]')!.click();
+    await new Promise(requestAnimationFrame);
+    return { strip: document.querySelector('.terminal-dashboard') !== null, home: document.querySelector('.home-compose') !== null };
+  });
+  expect(observed).toEqual({ strip: false, home: true });
+});
+
+test('a late terminal arrives below the chooser without moving the focused choice', async ({ page }) => {
+  await boot(page);
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/terminals', async route => {
+    await response;
+    await route.fulfill({ json: { available: true, terminals: [{ terminalId: 'shared', cwd: '/workspace', lastActiveAt: Date.now(), clients: { desktop: 1, phone: 0 } }] } });
+  });
+  await page.getByRole('button', { name: 'New pane', exact: true }).click();
+  const chooser = page.getByRole('group', { name: 'Choose pane type' });
+  const choice = chooser.getByRole('button', { name: 'Review', exact: true });
+  await expect(choice).toBeVisible();
+  await choice.evaluate(async el => { await Promise.all(el.closest('[data-node-id]')!.getAnimations({ subtree: true }).filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished.catch(() => {}))); });
+  const before = await choice.boundingBox();
+  release();
+  const terminal = chooser.getByRole('button', { name: 'Open terminal — /workspace' });
+  await expect(terminal).toBeVisible();
+  expect((await choice.boundingBox())?.y).toBe(before?.y);
+  expect((await terminal.boundingBox())!.y).toBeGreaterThan((await chooser.getByRole('button', { name: 'Blank branch' }).boundingBox())!.y);
 });

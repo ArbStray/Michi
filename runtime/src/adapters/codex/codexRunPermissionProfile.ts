@@ -2,7 +2,8 @@
  * The permission profiles an Agent Run's thread runs under. Read-only and
  * scoped-write Runs extend Codex's `:read-only` profile; scoped Runs grant
  * writes to explicit roots. A Run that writes its workspace gets one when its
- * host gives it a private loopback (workspacePrivateLoopback) or denied
+ * host gives it a private loopback (workspacePrivateLoopback), the internet
+ * (workspaceInternet, which a read-only Run may have too) or denied
  * locations (a Run writing a workspace that holds them in place), and
  * otherwise keeps the legacy workspace-write sandbox. Each denied location stays hidden
  * from everything the thread runs (bwrap and seccomp on Linux, Seatbelt on
@@ -16,6 +17,10 @@
  * is false). Other variables pass as the user's config.toml says.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { normalizeWorkspaceCwd } from '../../core/pathSandbox';
+
 /** The profile's name in the thread's config, as `activePermissionProfile` reports it. */
 export const CODEX_RUN_PERMISSION_PROFILE = 'michi-run-read-only';
 const SCOPED_PROFILE = 'michi-run-scoped-write';
@@ -25,6 +30,8 @@ const WRITE_PROFILE = 'michi-run-write';
 export interface CodexRunProfileOptions {
   writableRoots?: readonly string[];
   privateLoopback?: boolean;
+  /** Its commands reach the internet through the proxy (every domain allowed), never this machine or private addresses. */
+  internet?: boolean;
   /** The Run writes its whole workspace (read_write access without writableRoots). */
   workspaceWrite?: boolean;
 }
@@ -44,7 +51,7 @@ function runProfile({ writableRoots, privateLoopback, workspaceWrite }: CodexRun
 }
 
 /**
- * Thread `features` a Run with a private loopback needs. With the profile's
+ * Thread `features` a Run with a private loopback, or the internet, needs. With the profile's
  * network enabled and no domain allowed, Codex starts its network proxy and,
  * on Linux, runs each command in a network namespace of its own: the command
  * can listen on and reach that loopback, while this machine's services and
@@ -52,8 +59,20 @@ function runProfile({ writableRoots, privateLoopback, workspaceWrite }: CodexRun
  */
 export const CODEX_PRIVATE_LOOPBACK_FEATURES = Object.freeze({ network_proxy: true });
 
+/** A nested workspace can belong to Michi's private data repository. Codex walks
+ * from the nearest checkout to cwd for instructions, including files its sandbox denies. */
+function hasDeniedProjectRoot(cwd: string, deniedPaths: readonly string[]): boolean {
+  const markers = new Set(deniedPaths.filter((file) => path.basename(file) === '.git'));
+  if (!markers.size) return false;
+  for (let dir = normalizeWorkspaceCwd(cwd); ; dir = path.dirname(dir)) {
+    const marker = path.join(dir, '.git');
+    if (markers.has(marker)) return true;
+    if (fs.existsSync(marker) || path.dirname(dir) === dir) return false;
+  }
+}
+
 /** thread/start and thread/resume share the same grants. */
-export function codexRunPermissionsConfig(deniedPaths: readonly string[], options: CodexRunProfileOptions = {}): Record<string, unknown> {
+export function codexRunPermissionsConfig(cwd: string, deniedPaths: readonly string[], options: CodexRunProfileOptions = {}): Record<string, unknown> {
   const { name, base } = runProfile(options);
   const filesystem = Object.fromEntries([
     ...(options.writableRoots ?? []).map((root) => [root, 'write']),
@@ -63,13 +82,17 @@ export function codexRunPermissionsConfig(deniedPaths: readonly string[], option
     : options.privateLoopback || options.workspaceWrite ? 'Michi Agent Run that writes its workspace'
       : 'Michi read-only Agent Run: reads the machine but its credential stores and Michi\'s data; writes nothing';
   return {
+    ...(hasDeniedProjectRoot(cwd, deniedPaths) ? { project_root_markers: [] } : {}),
     default_permissions: name,
     permissions: {
       [name]: {
-        description: `${description}; ${options.privateLoopback ? 'its commands reach only their own loopback' : 'offline'}`,
+        description: `${description}; ${options.internet ? 'its commands reach the internet but not this machine or private addresses'
+          : options.privateLoopback ? 'its commands reach only their own loopback' : 'offline'}`,
         extends: base,
         ...(Object.keys(filesystem).length ? { filesystem } : {}),
-        ...(options.privateLoopback ? { network: { enabled: true } } : {}),
+        // `domains` is the profile's allow map; `allowed_domains` is not read (.probe/codex-research-net).
+        ...(options.internet ? { network: { enabled: true, domains: { '*': 'allow' } } }
+          : options.privateLoopback ? { network: { enabled: true } } : {}),
       },
     },
     shell_environment_policy: { ignore_default_excludes: false },

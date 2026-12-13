@@ -32,10 +32,11 @@ type Request = { method: string; params: Record<string, unknown>; timeoutMs?: nu
 class Client {
   readonly calls: Request[] = [];
   readonly handlers = new Map<string, Set<NotificationHandler>>();
-  readonly exits = new Set<() => void>();
+  readonly exits = new Set<(error: Error) => void>();
   serverRequest: ServerRequestHandler | null = null;
   respond: ((request: Request) => Promise<unknown> | undefined) | undefined;
   running = true;
+  replaced = false;
   shutdownError: Error | null = null;
   private sequence = 0;
 
@@ -59,10 +60,11 @@ class Client {
   }
   onGlobalNotification(): () => void { return () => {}; }
   onServerRequest(handler: ServerRequestHandler): void { this.serverRequest = handler; }
-  onExit(handler: () => void): () => void { this.exits.add(handler); return () => { this.exits.delete(handler); }; }
+  onExit(handler: (error: Error) => void): () => void { this.exits.add(handler); return () => { this.exits.delete(handler); }; }
   async ensureStarted(): Promise<void> { this.running = true; }
   isRunning(): boolean { return this.running; }
   hasPendingRequests(): boolean { return false; }
+  binaryReplaced(): boolean { return this.running && this.replaced; }
   async shutdown(): Promise<void> {
     this.calls.push({ method: 'shutdown', params: {} });
     if (this.shutdownError) throw this.shutdownError;
@@ -81,7 +83,7 @@ class Client {
   get transport(): CodexAppServerClient { return this as unknown as CodexAppServerClient; }
 }
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 function registry(): FakeMcpRegistry {
   let sequence = 0;
   return fakeMcpRegistry({
@@ -222,7 +224,7 @@ test('transport loss followed by a warm daemon does not trigger another restart'
   const session = await create(value, 'warm-restart');
   session.requiresRestart = true;
   client.running = false;
-  for (const exit of client.exits) exit();
+  for (const exit of client.exits) exit(new Error('codex app-server exited (code 1)'));
   await client.ensureStarted();
   const turn = drain(session.send('resume'));
   await tick();
@@ -278,7 +280,10 @@ test('title timeout latches interruption for a late native ID without touching t
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const client = new Client();
   const gate = deferred<unknown>();
-  client.respond = ({ method }) => method === 'turn/start' ? gate.promise : undefined;
+  client.respond = ({ method }) => {
+    if (method === 'mcpServerStatus/list') return Promise.resolve({ data: [] });
+    if (method === 'turn/start') return gate.promise;
+  };
   const remembered: string[] = [];
   const title = assert.rejects(generateCodexTitle({ client: client.transport, cwd: '/tmp', model: 'title-model',
     instructions: michiCodexHostText().titleInstructions!(), userText: 'title',
@@ -518,4 +523,44 @@ test('a turn/start that times out still restarts the app-server before the next 
   await assert.rejects(drain(session.send('lost')), /got no response/);
   assert.equal(session.needsRecovery(), true);
   assert.equal(session.requiresRestart, true);
+});
+
+test('an updated Codex CLI restarts the idle main app-server and the next turn resumes its thread there', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const session = await create(value, 'updated-cli');
+  const threadId = session.threadId;
+  await (value as any).restartReplacedClient();
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 0, 'same CLI');
+
+  client.replaced = true;
+  await (value as any).restartReplacedClient();
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 1);
+  assert.equal(session.needsRecovery(), true);
+  client.replaced = false;
+  await (value as any).restartReplacedClient();
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 1);
+
+  const turn = drain(session.send('after update'));
+  await tick();
+  const resume = client.calls.find((call) => call.method === 'thread/resume');
+  assert.equal(resume?.params.threadId, threadId);
+  complete(client, session);
+  await turn;
+  assert.equal(session.needsRecovery(), false);
+});
+
+test('an updated Codex CLI waits while a turn runs on the main app-server', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const busy = await create(value, 'updated-cli-busy');
+  await create(value, 'updated-cli-idle');
+  const turn = drain(busy.send('working'));
+  await tick();
+  assert.equal(busy.isBusy(), true);
+  client.replaced = true;
+  await (value as any).restartReplacedClient();
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 0);
+  complete(client, busy);
+  await turn;
+  await (value as any).restartReplacedClient();
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 1);
 });

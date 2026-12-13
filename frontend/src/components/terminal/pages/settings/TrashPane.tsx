@@ -1,3 +1,4 @@
+import { SettingsNote } from './SettingsMotion';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
@@ -219,7 +220,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
       ? `Permanently delete all ${plural(total, 'item')} in Trash, including the contents of deleted workspaces? This cannot be undone.`
       : entries.length > 1
         ? `Permanently delete ${plural(entries.length, 'item')}${entries.some(entry => entry.kind === 'workspace') ? ', including the contents of deleted workspaces' : ''}? This cannot be undone.`
-        : `Permanently delete ${only.kind} "${entryTitle(only)}"${only.kind === 'workspace' ? ' and all of its contents' : only.kind === 'thread' ? ` (${plural(only.group.members.length, 'node')})` : ` and ${plural(only.page.pages.length - 1, 'child page')}`}? This cannot be undone.`;
+        : `Permanently delete ${only.kind} "${entryTitle(only)}"${only.kind === 'workspace' ? ' and all of its contents' : only.kind === 'thread' ? ` (${plural(only.group.members.length, 'chat')})` : ` and ${plural(only.page.pages.length - 1, 'child page')}`}? This cannot be undone.`;
     try {
       const confirmed = await confirmDialog({
         title: !entries ? 'Empty Trash?' : entries.length > 1 ? `Delete ${plural(entries.length, 'item')} permanently?` : 'Delete permanently?',
@@ -284,7 +285,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     const soon = days !== null && days <= 3;
     const meta: React.ReactNode[] = [];
     if (entry.kind !== 'workspace') meta.push(<span className="settings-history__ws" style={wsStyle(entry.project.id)}>{entry.project.name}</span>);
-    if (entry.kind === 'thread') meta.push(plural(entry.group.members.length, 'node'), ...(phone ? [] : [plural(entry.group.messageCount, 'message')]));
+    if (entry.kind === 'thread') meta.push(plural(entry.group.members.length, 'chat'), ...(phone ? [] : [plural(entry.group.messageCount, 'message')]));
     else if (entry.kind === 'page') meta.push(plural(entry.page.pages.length, 'page'));
     else meta.push(plural(entry.project.trees.filter(tree => !nodes[tree.rootNodeId]?.deletedAt).length + entry.groups.length, 'thread'), ...(phone || !entry.project.cwd ? [] : [entry.project.cwd]));
     return <HistoryRow key={key} id={key} icon={KIND_ICON[entry.kind]} title={entryTitle(entry)} query={query} meta={meta}
@@ -311,10 +312,9 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     action={<Button size="sm" onClick={() => { setQuery(''); setFilter('all'); search.current?.focus(); }}>Show all items</Button>}>
     {needle ? `Nothing in Trash matches "${query.trim()}".` : 'Nothing of this kind is in Trash.'}
   </HistoryEmpty>;
-  else list = groupByBucket(visible, entryDeletedAt, now).map(group => <HistoryGroup key={group.bucket} title={group.bucket} count={group.items.length}>{group.items.map(row)}</HistoryGroup>);
+  else list = groupByBucket(visible, entryDeletedAt, now).map(group => <HistoryGroup key={group.bucket} title={group.bucket} count={group.items.length} countScope={`${filter}:${needle}`} population={total}>{group.items.map(row)}</HistoryGroup>);
 
   return <div className="settings-history" ref={root} aria-busy={busy || !hydrated}>
-    {total > 0 && <p className="settings-history__lede">Restore deleted items to their original workspace.</p>}
     <SettingsSection title="Cleanup">
       <SettingsRow label="Delete automatically" labelFor={ttlId}
         description="Deletes threads for good; pages and workspaces stay."
@@ -323,9 +323,6 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
           {retentionOptions.map(days => <option key={days} value={days}>After {plural(days, 'day')}</option>)}
           <option value={0}>Never</option>
         </select>} />
-      {total > 0 && <SettingsRow label="Empty Trash"
-        description={total ? `Permanently delete all ${plural(total, 'item')}, including what’s inside deleted workspaces.` : 'Nothing to delete.'}
-        control={<Button danger disabled={!hydrated || !total || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />}
     </SettingsSection>
     {hydrated && total > 0 && <HistoryToolbar selecting={selecting} onClearSelection={clearSelection}>
       {selecting ? <SelectionBar count={shownSelected.length} total={visible.length} onCancel={clearSelection} cancelRef={cancelRef}
@@ -343,11 +340,16 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
         {phone && <Button ref={selectRef} onClick={() => setPhoneSelecting(true)}>Select</Button>}
       </>}
     </HistoryToolbar>}
-    {hydrated && visible.length > 0 && !needle && (filter === 'expiring'
+    <SettingsNote>{hydrated && visible.length > 0 && !needle && (filter === 'expiring'
       ? <div className="settings-history__notice" role="status"><ClockIcon aria-hidden="true" /><span>Showing threads deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('all')}>Show all</Button></div>
-      : expiring.length > 0 && <div className="settings-history__notice"><ClockIcon aria-hidden="true" /><span>{plural(expiring.length, 'thread')} will be deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('expiring')}>Show them</Button></div>)}
+      : expiring.length > 0 && <div className="settings-history__notice"><ClockIcon aria-hidden="true" /><span>{plural(expiring.length, 'thread')} will be deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('expiring')}>Show them</Button></div>)}</SettingsNote>
     {error && <ErrorBar text={error} onDismiss={() => setError(null)} />}
     <div data-history-selecting={selecting || undefined}>{list}</div>
+    {total > 0 && <SettingsSection title="Empty Trash">
+      <SettingsRow label="Empty Trash"
+        description={`Permanently delete all ${plural(total, 'item')}, including what’s inside deleted workspaces.`}
+        control={<Button danger disabled={!hydrated || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />
+    </SettingsSection>}
     <AnimatePresence>{menu && menuEntry && !busy && <TrashMenu key={menuOpenKey(menu)} anchor={menu.anchor} onClose={() => setMenu(null)}
       onPreview={() => openDetail(menuEntry)} onRestore={() => restore([menuEntry])} onDelete={() => { void purge([menuEntry]); }} />}</AnimatePresence>
   </div>;
@@ -383,7 +385,7 @@ function TrashItem({ entry, nodes, ttl, now, busy, onBack, onRestore, onDelete, 
     },
     {
       label: 'Contains',
-      value: entry.kind === 'thread' ? `${plural(entry.group.members.length, 'node')} · ${plural(entry.group.messageCount, 'message')}`
+      value: entry.kind === 'thread' ? `${plural(entry.group.members.length, 'chat')} · ${plural(entry.group.messageCount, 'message')}`
         : entry.kind === 'page' ? plural(entry.page.pages.length, 'page') : plural(liveTrees.length + entry.groups.length, 'thread'),
     },
   ];
@@ -397,8 +399,8 @@ function TrashItem({ entry, nodes, ttl, now, busy, onBack, onRestore, onDelete, 
     {entry.kind === 'thread' && <>
       <ConversationPreview key={entry.group.root.nodeId} node={entry.group.root} project={entry.project}
         messageCount={nodeMessageCount(entry.group.root)} />
-      {entry.group.members.length > 1 && <HistoryContents title="Nodes" items={entry.group.members.map(node => ({
-        id: node.nodeId, icon: ChatIcon, label: node.title || 'Untitled node', note: node.nodeId === entry.group.root.nodeId ? 'Root' : undefined,
+      {entry.group.members.length > 1 && <HistoryContents title="Chats" items={entry.group.members.map(node => ({
+        id: node.nodeId, icon: ChatIcon, label: node.title || 'Untitled chat', note: node.nodeId === entry.group.root.nodeId ? 'Root' : undefined,
       }))} />}
     </>}
     {entry.kind === 'page' && <>

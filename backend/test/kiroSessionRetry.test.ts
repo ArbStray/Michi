@@ -50,6 +50,36 @@ function connErr(): ACPError {
 }
 
 describe('AcpAgentSession connection-class auto-retry', () => {
+  it('classifies a provider refusal once and never automatically resends it', async () => {
+    const failure = new ACPError('Internal error', { rpcData: 'unexpected status 403 Forbidden' });
+    const { runtime, recoverCalls, calls } = scriptedRuntime([failure]);
+    const session = new AcpAgentSession('provider-refused', 'refused-session', runtime, '/tmp');
+    await assert.rejects(async () => {
+      for await (const _event of session.send('hi')) { /* drain */ }
+    }, (error: unknown) => {
+      assert.equal((error as { acpErrorKind?: string }).acpErrorKind, 'provider_forbidden');
+      return true;
+    });
+    assert.equal(calls(), 1);
+    assert.equal(recoverCalls.length, 0);
+  });
+  it('classifies a Kiro model throttle as overloaded and never automatically resends it', async () => {
+    const failure = new ACPError('claude-fable-5.2 is experiencing high traffic.', {
+      method: 'session/prompt',
+      rpcCode: -32000,
+      rpcData: { errorType: 'ModelThrottleError', retryErrorType: 'THROTTLING', requestId: 'r-1' },
+    });
+    const { runtime, recoverCalls, calls } = scriptedRuntime([failure]);
+    const session = new AcpAgentSession('provider-throttled', 'throttled-session', runtime, '/tmp');
+    await assert.rejects(async () => {
+      for await (const _event of session.send('hi')) { /* drain */ }
+    }, (error: unknown) => {
+      assert.equal((error as { acpErrorKind?: string }).acpErrorKind, 'provider_overloaded');
+      return true;
+    });
+    assert.equal(calls(), 1);
+    assert.equal(recoverCalls.length, 0);
+  });
   it('gives up after a second consecutive failure (only one retry)', async () => {
     const { runtime, recoverCalls } = scriptedRuntime([connErr(), connErr()]);
     const session = new AcpAgentSession('node-5', 'sid-5', runtime, '/tmp');
@@ -234,5 +264,23 @@ describe('AcpAgentSession auto-retry is visible to the UI', () => {
       'The selected model is temporarily unavailable. Retrying (attempt 1)…',
       'transient retry detail describes model availability without claiming Kiro is unreachable',
     );
+  });
+});
+
+describe('AcpAgentSession model fallback', () => {
+  it('reports a move to the fallback model as one provider warning and carries on', async () => {
+    const { runtime } = scriptedRuntime([[
+      { sessionUpdate: 'warning', source: 'kiro', category: 'provider', code: 'model_fallback',
+        message: 'Switched to claude-opus-5.5 because claude-fable-5.2 is not available' },
+      { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } },
+    ]]);
+    const session = new AcpAgentSession('fallback-node', 'fallback-session', runtime, '/tmp');
+    const events: Array<Record<string, unknown>> = [];
+    for await (const event of session.send('hi')) events.push(event as Record<string, unknown>);
+    assert.deepEqual(events.filter((event) => event.kind === 'warning'), [{
+      kind: 'warning', source: 'kiro', category: 'provider', code: 'model_fallback',
+      message: 'Switched to claude-opus-5.5 because claude-fable-5.2 is not available',
+    }]);
+    assert.ok(events.some((event) => event.kind === 'chunk' && event.text === 'done'));
   });
 });

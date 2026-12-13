@@ -122,15 +122,43 @@ describe('MessageBlock: messages a multi-model plan relayed', () => {
     const { container, getByRole } = renderMessage({ text: '### Codex · GPT-6.1 Sol (Fork)\nEnqueue each turn.', threadMessage: from(plan, { hop: 2 }) });
     const row = container.querySelector('.mm-plan-result')!;
     expect(row.getAttribute('title')).toBe('Sent by the multi-model plan you started');
-    expect(row.textContent).toBe(`${caption}Show`);
+    // The line is the button, named by its caption; its › is the only mark.
+    expect(row.textContent).toBe(caption);
     expect(container.querySelector('.terminal-message-thread-source')).toBeNull();
-    fireEvent.click(getByRole('button', { name: 'Show' }));
+    const toggle = getByRole('button', { name: caption });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     // A disclosure that opens from 1px in the click's own commit.
     const body = within(row as HTMLElement).getByText('Enqueue each turn.').closest('[data-reveal="disclosure"]') as HTMLElement;
     expect(body.style.height).toBe('1px');
     expect(container.querySelector('.terminal-message-user')).toBeNull();
-    fireEvent.click(getByRole('button', { name: 'Hide' }));
-    await waitFor(() => expect(row.textContent).toBe(`${caption}Show`));
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.textContent).toContain('Enqueue each turn.');
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await waitFor(() => expect(row.textContent).toBe(caption));
+  });
+
+  it('scrolls a branch result below the fold down as it opens and leaves the scroll alone as it closes', () => {
+    const { container, getByRole } = renderMessage({ text: 'Answer from the branch.', threadMessage: from({ runId: 'p', step: 'synthesis', branches: 1 }) });
+    container.style.overflowY = 'auto';
+    Object.defineProperties(container, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 500 },
+      scrollBy: { value: vi.fn() },
+    });
+    const row = container.querySelector<HTMLElement>('.mm-plan-result')!;
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return { top: row.contains(this) ? 200 : 0, bottom: 250 } as DOMRect;
+    });
+    try {
+      fireEvent.click(getByRole('button', { name: 'Results from 1 branch' }));
+      expect(container.scrollBy).toHaveBeenCalledWith(expect.objectContaining({ top: 100 }));
+      vi.mocked(container.scrollBy).mockClear();
+      fireEvent.click(getByRole('button', { name: 'Results from 1 branch' }));
+      expect(container.scrollBy).not.toHaveBeenCalled();
+    } finally {
+      bounds.mockRestore();
+    }
   });
 
   it('passes read-only to the plan receipt under a reply, also when only read-only changes', () => {
@@ -154,7 +182,8 @@ describe('MessageBlock: a failed plan step\'s error tail', () => {
   it('waits while a command runs, says when the step runs again, and why a Retry was refused', () => {
     const busy = renderMessage(reply, { isErrorTail: true, planStep: controls({ retry: vi.fn(), busy: true, error: 'The run is settling' }) });
     expect((busy.getByTestId('error-tail-retry') as HTMLButtonElement).disabled).toBe(true);
-    expect(busy.getByRole('alert').textContent).toBe('Retry failed: The run is settling');
+    // The line announces the failure; why the Retry was refused is a second alert under it.
+    expect(busy.getAllByRole('alert').map((el) => el.textContent)).toEqual(['Turn failed', 'Retry failed: The run is settling']);
     busy.unmount();
     const retrying = renderMessage(reply, { isErrorTail: true, planStep: controls({ retrying: true }) });
     const button = retrying.getByTestId('error-tail-retry') as HTMLButtonElement;
@@ -182,26 +211,44 @@ describe('MessageBlock: a failed plan step\'s error tail', () => {
 
 describe('MessageBlock: who sent the input', () => {
   it.each<[Partial<ChatMessage>, string]>([
-    [{ scheduledJobId: 'job-1' }, 'Scheduled prompt'],
     [{ autoContinue: { n: 2, of: 3, reason: 'max_tokens', fromTurnId: 't1' } }, 'Automatic continuation 2/3'],
     [{ id: 'u-self-n1-agent-watch-watch-123' }, 'Michi started this turn'],
   ])('opens a system input as plain text without a user edit action', (source, caption) => {
     const { container, getByRole, getByText, queryByRole } = renderMessage({ text: 'Continue the work.', ...source }, { onEdit: vi.fn() });
     expect(getByText(caption)).toBeTruthy();
-    fireEvent.click(getByRole('button', { name: 'Show' }));
+    fireEvent.click(getByRole('button', { name: caption }));
     expect(getByText('Continue the work.').closest('.terminal-message-system')).toBeTruthy();
     expect(container.querySelector('.terminal-message-user')).toBeNull();
     expect(queryByRole('button', { name: /Edit and resend/ })).toBeNull();
   });
 
-  it('names Today for a step Michi took on its own, and opens Today on that item', () => {
-    const { container, getByRole } = renderMessage(
+  it('shows a scheduled prompt as plain text from the start, and folds it from its line', async () => {
+    const { container, getByRole, getByText, queryByRole, queryByText } = renderMessage({ text: 'Send the CR digest.', scheduledJobId: 'job-1' }, { onEdit: vi.fn() });
+    expect(getByText('Scheduled prompt')).toBeTruthy();
+    expect(getByText('Send the CR digest.').closest('.terminal-message-system')).toBeTruthy();
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    expect(queryByRole('button', { name: /Edit and resend/ })).toBeNull();
+    const toggle = getByRole('button', { name: 'Scheduled prompt' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(queryByText('Send the CR digest.')).toBeNull());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('names Today for a step Michi took on its own, shows what it was asked, and opens Today on that item', async () => {
+    const { container, getByRole, getByText, queryByText } = renderMessage(
       { id: 'u-self-n1-t1', text: 'Review CR-1.', startedFrom: { kind: 'today', itemId: 'cmi-1', auto: true } },
       { onEdit: vi.fn() },
     );
     expect(container.querySelector('.mm-plan-result__line')?.textContent).toContain('From Today · Automatic');
     expect(container.textContent).not.toContain('Michi started this turn');
     expect(container.querySelector('.terminal-message-user')).toBeNull();
+    expect(getByText('Review CR-1.').closest('.terminal-message-system')).toBeTruthy();
+    // Named by its caption, link and all; the link is a button of its own beside it.
+    const toggle = getByRole('button', { name: 'From Today · Automatic' });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(queryByText('Review CR-1.')).toBeNull());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(getByRole('button', { name: 'Today' }));
     expect(openCompanionPanel).toHaveBeenLastCalledWith({ focusItem: 'cmi-1' });
   });

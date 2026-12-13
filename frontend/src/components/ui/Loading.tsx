@@ -1,18 +1,19 @@
 import React from 'react';
 import { SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
+import { SPINNER_DELAY_MS } from '../../motion/tokens';
 import { Button } from './controls';
 import './Loading.css';
 
-/** True once `ms` has passed since mount or since `key` changed; never for null. */
-function useElapsed(ms: number | null, key?: unknown): boolean {
-  const [elapsed, setElapsed] = React.useState(false);
+/** True once `ms` has passed (null: never), restarting when `key` changes. */
+export function useElapsed(ms: number | null, key?: unknown): boolean {
+  const [elapsed, setElapsed] = React.useState<{ ms: number; key: unknown } | null>(null);
   React.useEffect(() => {
-    setElapsed(false);
+    setElapsed(null);
     if (ms === null) return undefined;
-    const timer = setTimeout(() => setElapsed(true), ms);
+    const timer = setTimeout(() => setElapsed({ ms, key }), ms);
     return () => clearTimeout(timer);
   }, [ms, key]);
-  return elapsed;
+  return elapsed !== null && Object.is(elapsed.ms, ms) && Object.is(elapsed.key, key);
 }
 
 type SlowProps = {
@@ -46,18 +47,26 @@ const cx = (...names: Array<string | false | undefined>) => names.filter(Boolean
  * The one status line a region shows while it loads when its layout is not
  * known (ST-14): muted, where the content will appear, and after
  * SKELETON_STILL_LOADING_MS "Still loading…" with Retry.
+ *
+ * `delayed`, for a wait that may be short (a local file read, a folder's
+ * listing, a cached chunk): the box keeps its place and its aria-busy, but
+ * says nothing until SPINNER_DELAY_MS has passed, so a read that lands sooner
+ * paints no "Loading…" frame (ST-14, TR-31). The slow line is unaffected.
  */
-export function LoadingNote({ label, className, style, inset, onRetry, slowAfterMs, resetKey }: SlowProps & {
+export function LoadingNote({ label, className, style, inset, delayed = false, onRetry, slowAfterMs, resetKey }: SlowProps & {
   label: string;
   className?: string;
   /** Layout and size (an indent in a tree); never its colour (ST-05). */
   style?: React.CSSProperties;
   /** `pane`: the pane gutter around it, for a loader that fills a pane or a page. */
   inset?: 'pane';
+  /** Say nothing until the wait passes SPINNER_DELAY_MS. */
+  delayed?: boolean;
 }) {
   const slow = useSlow({ slowAfterMs, resetKey });
-  return <div className={cx('ui-loading-note', inset && `ui-loading-note--${inset}`, className)} style={style} aria-busy="true">
-    <span role="status">{slow ? 'Still loading…' : label}</span>
+  const shown = useElapsed(delayed ? SPINNER_DELAY_MS : null, resetKey) || !delayed;
+  return <div className={cx('ui-loading-note', inset && `ui-loading-note--${inset}`, className)} style={style} aria-busy="true" data-delayed={shown ? undefined : ''}>
+    <span role="status">{slow ? 'Still loading…' : shown ? label : ''}</span>
     {slow && onRetry && <Button variant="ghost" size="sm" onClick={onRetry}>Retry</Button>}
   </div>;
 }

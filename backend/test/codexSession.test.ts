@@ -5,10 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSession';
+import { readImageHeader } from 'michi-runtime/internal/core/imageFit';
 import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import type { McpSlotRegistry } from '../src/services/mcpServer';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import { michiTestHost } from './helpers/michiTestHost';
+import { solidPng } from './helpers/solidPng';
 import { michiCodexHostText } from '../src/agents/michiCodexOptions';
 import type { NormalizedEvent } from '../src/services/chatEvents';
 
@@ -59,8 +61,8 @@ function makeStubMcpRegistry(): McpSlotRegistry {
 function makeStubBridge(): AgentToolBridge {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 
@@ -96,9 +98,11 @@ test('send includes existing image attachments as native localImage inputs', asy
   fs.writeFileSync(textPath, 'notes');
 
   let turnStartParams: Record<string, unknown> | undefined;
+  let started!: () => void;
+  const turnStarted = new Promise<void>((resolve) => { started = resolve; });
   const client = makeStubClient({
     request: async (method: string, params: unknown) => {
-      if (method === 'turn/start') turnStartParams = params as Record<string, unknown>;
+      if (method === 'turn/start') { turnStartParams = params as Record<string, unknown>; started(); }
       return {};
     },
   });
@@ -130,7 +134,8 @@ test('send includes existing image attachments as native localImage inputs', asy
       }
     })();
 
-    await new Promise((resolve) => setImmediate(resolve));
+    // Image attachments are checked on disk before turn/start goes out.
+    await turnStarted;
     (client as any)._emit('thread-image', 'turn/completed', {
       threadId: 'thread-image',
       turn: { status: 'completed' },
@@ -151,6 +156,42 @@ test('send includes existing image attachments as native localImage inputs', asy
     assert.ok(text.includes(`notes.txt → ${textPath}`), 'readable non-image is referenced by path');
     assert.match(text, /missing\.jpg \(could not be read/);
     assert.ok(!text.includes(imagePath), 'inlined images are not also listed as attachments');
+  } finally {
+    await session.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('send hands Codex a copy of a Retina screenshot fitted to 2000 px, not the original', async () => {
+  // Codex sent 3916x2300 screenshots at their original size: three made a
+  // 30 MB message, and the provider refused that turn and every compaction after it.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-codex-fit-'));
+  const shot = path.join(tmpDir, '.attachments', 'shot.png');
+  fs.mkdirSync(path.dirname(shot));
+  fs.writeFileSync(shot, solidPng(3916, 2300));
+  let input: Array<Record<string, unknown>> = [];
+  let started!: () => void;
+  const turnStarted = new Promise<void>((resolve) => { started = resolve; });
+  const { session, client } = makeSession({
+    request: async (method: string, params: any) => {
+      if (method === 'turn/start') { input = params.input; started(); }
+      return {};
+    },
+  });
+  try {
+    const turn = (async () => {
+      for await (const _ev of session.send('look', { attachments: [{ name: 'shot.png', absPath: shot }] })) { /* drain */ }
+    })();
+    await turnStarted;
+    client._emit('thread-1', 'turn/completed', { threadId: 'thread-1', turn: { status: 'completed' } });
+    await turn;
+
+    const images = input.filter((part) => part.type === 'localImage');
+    assert.equal(images.length, 1);
+    const sent = images[0].path as string;
+    assert.equal(path.dirname(sent), path.join(tmpDir, '.attachments', '.fit'));
+    const header = readImageHeader(fs.readFileSync(sent));
+    assert.deepEqual([header?.width, header?.height], [2000, 1175]);
   } finally {
     await session.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -194,6 +235,7 @@ test('first Codex request streams reasoning immediately and delivers title whene
       const params = rawParams as Record<string, unknown>;
       requests.push({ method, params });
       if (method === 'thread/start') return { threadId: 'thread-title-ephemeral' };
+      if (method === 'mcpServerStatus/list' && params.threadId === 'thread-title-ephemeral') return { data: [] };
       if (method === 'turn/start' && params.threadId === 'thread-title-ephemeral') {
         setImmediate(() => {
           client._emit('thread-title-ephemeral', 'item/agentMessage/delta', {
@@ -350,6 +392,7 @@ test('cancelling parallel Codex title and reasoning turns interrupts both', asyn
       const params = rawParams as Record<string, unknown>;
       requests.push({ method, params });
       if (method === 'thread/start') return { threadId: 'thread-title-cancel' };
+      if (method === 'mcpServerStatus/list' && params.threadId === 'thread-title-cancel') return { data: [] };
       if (method === 'turn/start' && params.threadId === 'thread-title-cancel') {
         titleTurnStarted();
         return {};
@@ -570,7 +613,7 @@ test('a slot gets a callback only for the business effects the bridge has', asyn
     return effects.filter((name) => typeof callbacks[name] === 'function');
   };
   assert.deepEqual(await offered(makeStubBridge()), effects);
-  assert.deepEqual(await offered({ saveContext: () => null }), ['onSaveArtifact']);
+  assert.deepEqual(await offered({ saveContext: () => { throw new Error('unexpected artifact write'); } }), ['onSaveArtifact']);
   assert.deepEqual(await offered({}), []);
 });
 

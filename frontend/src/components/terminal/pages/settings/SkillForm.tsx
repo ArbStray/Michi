@@ -6,7 +6,7 @@ import {
 } from 'michi-shared';
 import { Button } from '../../../ui/controls';
 import { createLibrarySkill, notifySkillsChanged, SkillsApiError, updateLibrarySkill } from '../../../../services/api/skills';
-import { useSettingsBack, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
+import { useSettingsEntrance, useSettingsBack, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { draftProblems, errorText, type DraftField, type SkillDraft } from './skillsModel';
 import { isImeComposing } from '../../../../lib/ime';
 
@@ -18,7 +18,8 @@ const FIELDS: readonly DraftField[] = ['name', 'description', 'argumentHint', 'b
  * SKILL.md and keeps its other frontmatter keys. ⌘/Ctrl+Enter saves,
  * Escape cancels, except while an input method is composing.
  */
-export function SkillForm({ editing, taken, backendConnectionId, root, machine, onSaved, onCancel }: {
+export function SkillForm({ entrance, editing, taken, backendConnectionId, root, machine, onSaved, onCancel }: {
+  entrance: boolean;
   /** The skill being edited and its SKILL.md; absent for a new skill. */
   editing?: { skill: SkillSummary; content: string };
   /** The library's names. */
@@ -29,6 +30,7 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
   onSaved: (skill: SkillSummary) => void;
   onCancel: () => void;
 }) {
+  const enter = useSettingsEntrance(entrance);
   const phone = useSettingsPhone();
   const [draft, setDraft] = useState<SkillDraft>(() => {
     if (!editing) return { name: '', description: '', argumentHint: '', body: '' };
@@ -96,7 +98,7 @@ export function SkillForm({ editing, taken, backendConnectionId, root, machine, 
   };
 
   const title = editing ? `Edit ${editing.skill.name}` : 'New skill';
-  return <form className="settings-history__detail skills-form" aria-label={title} noValidate
+  return <form className="settings-history__detail skills-form" data-entrance={enter || undefined} aria-label={title} noValidate
     onSubmit={(event) => { event.preventDefault(); void submit(); }}
     onKeyDown={(event) => {
       // A key an input method composes with is its own: it neither leaves the form nor closes Settings.

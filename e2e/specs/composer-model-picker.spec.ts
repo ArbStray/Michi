@@ -32,13 +32,15 @@ test('selects Google Gemini 4 Argon with its three effort levels and saves Home 
   await expect(picker.getByText('Max', { exact: true })).toHaveCount(0);
   await effort.focus();
   await effort.press('Home');
-  await expect(trigger).toContainText('Low');
+  await expect(trigger).toHaveAttribute('aria-label', /Low effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '0');
   await effort.press('End');
-  await expect(trigger).toContainText('High');
+  await expect(trigger).toHaveAttribute('aria-label', /High effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '1');
   await expect(effort).toHaveValue('2');
   await picker.screenshot({ path: testInfo.outputPath('argon-adaptive-effort.png') });
   await effort.press('ArrowLeft');
-  await expect(trigger).toContainText('Medium');
+  await expect(trigger).toHaveAttribute('aria-label', /Medium effort/);
   await page.keyboard.press('Escape');
   await page.locator(COMPOSER_EDITOR).first().fill('Use Gemini Argon');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
@@ -118,7 +120,7 @@ test('saves model and effort as Home defaults and preserves the draft', async ({
   const effort = picker.getByRole('slider', { name: 'Thinking effort' });
   await effort.focus();
   await effort.press('ArrowRight');
-  await expect(trigger).toContainText('High');
+  await expect(trigger).toHaveAttribute('aria-label', /High effort/);
   await expect(effort).toBeFocused();
   await expect(picker).toBeVisible();
   await expect(editor).toHaveText('Review the Composer interaction');
@@ -135,7 +137,7 @@ test('saves model and effort as Home defaults and preserves the draft', async ({
   expect(errors).toEqual([]);
 });
 
-test('changes a pane runtime without changing global defaults, then loads that runtime catalog', async ({ page }) => {
+async function pickClaudeForNextPaneSend(page: Page) {
   const { ensures, patches, catalogRequests } = await installComposerModels(page, { catalogDelay: 100 });
   await bootWithWorkspace(page);
   const editor = page.locator(COMPOSER_EDITOR).first();
@@ -153,11 +155,29 @@ test('changes a pane runtime without changing global defaults, then loads that r
   await page.getByRole('menuitemradio', { name: 'Claude Sonnet 4.6', exact: true }).click();
   await expect(picker.getByRole('button', { name: 'Select model: Claude Sonnet 4.6' })).toBeVisible();
   await page.keyboard.press('Escape');
+  return { editor, ensures, patches };
+}
+
+test('changes a pane runtime without changing global defaults, then loads that runtime catalog', async ({ page }) => {
+  const { editor, ensures, patches } = await pickClaudeForNextPaneSend(page);
   await editor.fill('Continue with the selected runtime');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect.poll(() => ensures.length).toBe(2);
   expect(ensures[1]).toMatchObject({ runtimeId: 'claude', modelId: 'claude-sonnet-4-6' });
   expect(patches).toHaveLength(0);
+});
+
+test('fanout sends both child requests with the runtime and model picked in the parent', async ({ page }) => {
+  const { editor, ensures } = await pickClaudeForNextPaneSend(page);
+  const parentId = await editor.locator('xpath=ancestor::*[@data-node-id][1]').getAttribute('data-node-id');
+  await editor.fill('/fanout A; B');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect.poll(() => ensures.length).toBe(3);
+  for (const child of ensures.slice(1)) {
+    expect(child).toMatchObject({ parentChatId: parentId, runtimeId: 'claude', modelId: 'claude-sonnet-4-6' });
+  }
+  const parent = page.locator(`.terminal-pane[data-node-id="${parentId}"]`);
+  await expect(parent.locator('[aria-label^="Model settings:"]')).toHaveAttribute('aria-label', /Codex|GPT-5\.4/i);
 });
 
 // A runtime another session loaded is on disk, not in this window's memory.
@@ -295,9 +315,15 @@ test('offers Ultrafast on Home and saves it before the new chat starts', async (
   const picker = page.getByRole('dialog', { name: 'Model settings' });
   const ultrafast = picker.getByRole('switch', { name: 'Ultrafast' });
   await expect(ultrafast).toHaveAttribute('aria-checked', 'false');
+  // The row leads with the bolt the model chip draws while the tier is on.
+  await expect(ultrafast.locator('.composer-picker-glyph')).toBeVisible();
+  await expect(trigger.locator('.composer-model-trigger-tier')).toHaveCount(0);
   await ultrafast.click();
   await expect(ultrafast).toHaveAttribute('aria-checked', 'true');
   await expect(trigger).toHaveAttribute('aria-label', /Ultrafast on/);
+  await expect(trigger.locator('.composer-model-trigger-tier')).toBeVisible();
+  // On desktop the mark's dot is Ultracode's alone.
+  await expect(trigger.locator('.composer-model-badge')).toHaveCount(0);
   expect(tierSaves).toHaveLength(0);
   await picker.screenshot({ path: testInfo.outputPath('home-ultrafast.png') });
   await page.keyboard.press('Escape');
@@ -386,9 +412,11 @@ test('remembers Ultrafast for new chats and reloads, including switching it off'
   await bootWithWorkspace(page, 'After reload');
   await start('Third chat');
   await expect(speed).toBeChecked();
+  await expect(page.getByRole('button', { name: /^Model settings:/ }).locator('.composer-model-trigger-tier')).toBeVisible();
   await speed.click();
   await expect(speed).not.toBeChecked();
   await expect.poll(() => status.defaultServiceTier).toBeNull();
+  await expect(page.getByRole('button', { name: /^Model settings:/ }).locator('.composer-model-trigger-tier')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'New thread', exact: true }).click();
   await start('Standard chat');
@@ -404,7 +432,7 @@ test('supports provider search, trigger toggle, and a failed-save retry', async 
   await picker.getByRole('button', { name: /Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).click();
   // The pick shows at once; its failed save takes it back and says why.
-  await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Could not switch runtime' })).toContainText('Model settings could not be saved');
+  await expect(page.locator('[data-sonner-toast]').filter({ hasText: 'Couldn’t switch runtime' })).toContainText('Model settings could not be saved');
   await expect(picker.getByRole('button', { name: 'Select runtime: Codex' })).toBeVisible();
   await picker.getByRole('button', { name: /Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).click();
@@ -470,19 +498,23 @@ test('adapts effort to model capabilities and sends a valid pane override', asyn
   const effort = picker.getByRole('slider', { name: 'Thinking effort' });
   await expect(effort).toHaveAttribute('max', '5');
   await effort.press('End');
-  await expect(trigger).toContainText('Max');
+  await expect(trigger).toHaveAttribute('aria-label', /Max effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '1');
   await picker.screenshot({ path: testInfo.outputPath('effort-six-levels.png') });
   await selectModel('Limited model');
   await expect(effort).toHaveAttribute('max', '2');
   await expect(effort).toHaveAttribute('aria-valuetext', 'High');
-  await expect(trigger).not.toContainText('Max');
+  await expect(trigger).not.toHaveAttribute('aria-label', /Max effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '1');
   await selectModel('Fixed model');
   await expect(effort).toHaveCount(0);
-  await expect(trigger).not.toContainText('High');
+  await expect(trigger).not.toHaveAttribute('aria-label', /effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveCount(0);
   await selectModel('Instant model');
   await expect(effort).toHaveCount(0);
   await expect(picker.getByText('Thinking effort', { exact: true })).toHaveCount(0);
-  await expect(trigger).not.toContainText('High');
+  await expect(trigger).not.toHaveAttribute('aria-label', /effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveCount(0);
   await picker.screenshot({ path: testInfo.outputPath('effort-hidden.png') });
   await page.keyboard.press('Escape');
   await editor.fill('Continue without adjustable effort');
@@ -502,7 +534,8 @@ test('hides effort when the selected provider does not support it', async ({ pag
   await picker.getByRole('button', { name: /Select provider:/ }).click();
   await picker.getByRole('menuitemradio', { name: 'Local', exact: true }).click();
   await expect(picker.getByRole('slider')).toHaveCount(0);
-  await expect(trigger).not.toContainText('Medium');
+  await expect(trigger).not.toHaveAttribute('aria-label', /effort/);
+  await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveCount(0);
 });
 
 test('keeps search and Back reachable while scrolling and filtering Pi models', async ({ page }, testInfo) => {

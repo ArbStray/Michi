@@ -24,7 +24,7 @@ async function main() {
     const updates: unknown[] = [];
     const slot = new McpSlotRegistry().create('docs-live', dir, null, {
         exposedToolNames: new Set(['michi_docs']), onSpawnBranches: async () => [],
-        onSaveArtifact: () => null, onUpdateArtifact: () => null,
+        onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unavailable' }),
     });
     const app = express(); app.use(express.json());

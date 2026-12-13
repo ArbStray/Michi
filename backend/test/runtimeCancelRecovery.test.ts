@@ -22,7 +22,7 @@ const drain = async (events: AsyncIterable<NormalizedEvent>) => {
   for await (const event of events) result.push(event);
   return result;
 };
-const bridge: any = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge: any = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const mcp: any = { create: (_id: string, _cwd: string, _owner: unknown, cbs: any) => ({ slotId: 'test-slot', ...cbs }), dispose: async () => {} };
 
 function codexClient() {

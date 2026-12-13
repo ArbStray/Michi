@@ -17,7 +17,6 @@ vi.mock('../services/api', () => ({
     backgroundWorkspaceSync: false,
     legacySyncAccepted: true,
   })),
-  fetchWorkspace: vi.fn(),
   fetchWorkspaces: vi.fn(),
   applyWorkspaceCommands: apiMocks.applyWorkspaceCommands,
 }));

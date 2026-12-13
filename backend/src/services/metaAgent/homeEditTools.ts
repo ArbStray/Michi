@@ -50,12 +50,7 @@ function stringList(value: unknown, name: string, max: number): string[] {
 /**
  * Moves whole blocks from the page this pass edits (the home or a topic page)
  * onto another of the home's topic pages, word for word with their sources,
- * creating the topic page when a title is given. Both sides are recorded in
- * one batch, deletions on the page and insertions on the topic page, so undoing
- * the move puts the blocks back as it takes them off the topic page, both or
- * neither, or only on the page while the topic page is in the trash
- * (applyHistoryBatch), and undoing the run also puts a topic page it made in
- * the Trash. A block a person added stays.
+ * creating the topic page when a title is given. Both pages keep the change attribution. A block a person added stays.
  */
 export function moveBlocksToTopicPage(context: HomeToolContext, args: Record<string, unknown>, now: number) {
   const run = openEditRun(context, args);
@@ -102,13 +97,9 @@ export function moveBlocksToTopicPage(context: HomeToolContext, args: Record<str
       { source: change, now, expectedRevision: home.revision });
     const batchId = newPageId('batch');
     writeChanges({ page: home, owner: context.ownerUserId, source: change, batchId, now, appliedRev: updated.revision, records: planned.records });
-    // Each insertion where it landed as the blocks went on one by one, so they come off again newest first.
     writeChanges({ page: target, owner: context.ownerUserId, source: change, batchId, now, appliedRev: topic.revision,
-      records: moved.map((block, index) => {
-        const blocks = topic.blocks.slice(0, target.blocks.length + index + 1);
-        return { id: block.id, before: blockSnapshot(undefined, null, block.id),
-          after: blockSnapshot(blocks.at(-1), blockLocation(blocks, blocks.length - 1), block.id), proposal: false };
-      }) });
+      records: moved.map((block, index) => ({ id: block.id, before: blockSnapshot(undefined, null, block.id),
+        after: blockSnapshot(block, blockLocation(topic.blocks, target.blocks.length + index), block.id), proposal: false })) });
     invalidatePages([home.id, topic.id], now, 'agent');
     const left = { revision: updated.revision, blocks: updated.blocks.length, ...pageBudgetStatus(home.id, updated.blocks) };
     return {

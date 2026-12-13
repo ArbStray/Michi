@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSettingsSave } from './useSettingsSave';
 import { getElectron, type DesktopResidency, type DesktopResidencyPatch } from '../../../../lib/electronBridge';
 
 export interface DesktopResidencyControl {
@@ -6,9 +7,9 @@ export interface DesktopResidencyControl {
   available: boolean;
   /** null while it loads, when it could not be read, or outside the desktop app. */
   residency: DesktopResidency | null;
-  busy: boolean;
+  pending: ReadonlySet<string>;
   error: string | null;
-  set(patch: DesktopResidencyPatch): Promise<void>;
+  set(field: keyof DesktopResidencyPatch, on: boolean): Promise<void>;
 }
 
 /** Electron's error text without the IPC wrapper ("Error invoking remote method 'x': Error: …"). */
@@ -25,7 +26,7 @@ export function useDesktopResidency(): DesktopResidencyControl {
   const electron = getElectron();
   const available = !!electron?.getResidency && !!electron.setResidency;
   const [residency, setResidency] = React.useState<DesktopResidency | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const { pending, save } = useSettingsSave();
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -37,19 +38,16 @@ export function useDesktopResidency(): DesktopResidencyControl {
     return () => { cancelled = true; };
   }, [available, electron]);
 
-  const set = React.useCallback(async (patch: DesktopResidencyPatch) => {
+  const set = (field: keyof DesktopResidencyPatch, on: boolean) => save(field, async () => {
     if (!available) return;
-    setBusy(true);
     setError(null);
     try {
-      setResidency(await electron!.setResidency!(patch));
+      setResidency(await electron!.setResidency!({ [field]: on }));
     } catch (reason) {
       setError(ipcMessage(reason));
       try { setResidency(await electron!.getResidency!()); } catch { /* keep the last answer */ }
-    } finally {
-      setBusy(false);
     }
-  }, [available, electron]);
+  });
 
-  return { available, residency, busy, error, set };
+  return { available, residency, pending, error, set };
 }

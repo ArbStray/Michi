@@ -257,41 +257,10 @@ export function newerFirstRun(a: FirstRunProgressDto | null | undefined, b: Firs
   return b.updatedAt > a.updatedAt ? b : a;
 }
 
-// "New" on a workspace row: the first run wrote its home and it has not been opened since.
-const OPENED_KEY = 'michi.spaces-home.opened';
-let opened: Record<string, number> | null = null;
-
-function openedMap(): Record<string, number> {
-  if (opened) return opened;
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(OPENED_KEY) || '{}');
-    opened = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter((pair): pair is [string, number] => typeof pair[1] === 'number'))
-      : {};
-  } catch { opened = {}; }
-  return opened;
-}
-
-const openedKey = (connectionId: string, workspaceId: string) => `${connectionId}|${workspaceId}`;
-
-export function isWorkspaceHomeNew(connectionId: string, workspaceId: string, run: FirstRunProgressDto | null | undefined): boolean {
-  if (!run || run.state !== 'done' || run.total === 0) return false;
-  return (openedMap()[openedKey(connectionId, workspaceId)] ?? 0) < run.updatedAt;
-}
-
-export function markWorkspaceHomeOpened(connectionId: string, workspaceId: string, at: number): void {
-  const map = openedMap();
-  const key = openedKey(connectionId, workspaceId);
-  if ((map[key] ?? 0) >= at) return;
-  opened = { ...map, [key]: at };
-  try { localStorage.setItem(OPENED_KEY, JSON.stringify(opened)); } catch { /* optional UI memory */ }
-}
-
 /** @testonly */
 export function resetSpacesFirstRunStore(): void {
   for (const current of entries.values()) if (current.timer !== null) window.clearTimeout(current.timer);
   entries.clear();
-  opened = null;
   watching = 0;
   document.removeEventListener('visibilitychange', onVisibility);
 }

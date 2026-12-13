@@ -1,3 +1,5 @@
+import { FreshSidebarRow } from './sidebar/sidebarRowMotion';
+import { LabelSwap } from './agentBlockMotion';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useChatActions, useChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
@@ -11,8 +13,9 @@ import type { OpenState } from '../../state/sidebarSelectors';
 import { treeHasUnread, isNodeUnread, nodeAttention, subtreeAttention, type RowAttention } from '../../state/sidebarSelectors';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
+import { descendants } from '../../state/tree';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
-import { rowGeom, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
 import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
@@ -172,13 +175,17 @@ export default function ThreadRow({
     return {
       label: text,
       provisional,
+      durable: !!(treeName?.trim() || root?.title?.trim()),
       // The root itself vs. something in its tree: the root gets the solid dot and
       // a brighter title; a collapsed thread hiding an unread branch gets the ring.
       ownUnread: !!root && isVisibleConversationNode(root) && isNodeUnread(root, focusedNodeId),
       temporary: root?.temporary === true,
+      branchCount: hasBranches && !expanded
+        ? descendants(rootNodeId, projectEdges, (id) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id])).size
+        : 0,
     };
-  }, [rootNodeId, treeName, focusedNodeId]);
-  const { label, provisional, ownUnread, temporary } = useStructuralSelector(rootSelector, sameRowFields);
+  }, [rootNodeId, treeName, focusedNodeId, hasBranches, expanded, projectEdges]);
+  const { label, provisional, durable, ownUnread, temporary, branchCount } = useStructuralSelector(rootSelector, sameRowFields);
   const unreadMark: UnreadMark = ownUnread
     ? 'self'
     : treeUnread && hasBranches && !expanded ? 'within' : 'none';
@@ -186,7 +193,7 @@ export default function ThreadRow({
   const [moveOpen, setMoveOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameRef = useRef<HTMLInputElement>(null);
-  const geom = rowGeom(prefs.sidebarRowStyle);
+  const geom = SIDEBAR_ROW_GEOM;
   // The current or menu-open row keeps its ⋯ showing; its right padding keeps
   // the title, workspace line and state chip from running under it. (A caret,
   // when there is one, already keeps that room.)
@@ -240,7 +247,9 @@ export default function ThreadRow({
 
   return (
     <>
+      <FreshSidebarRow id={tree.id} createdAt={tree.createdAt}>
       <Row
+        data-relocation-row={tree.id}
         {...prefetchIntent}
         data-sidebar-row={tree.rootNodeId}
         data-context-target=""
@@ -249,7 +258,7 @@ export default function ThreadRow({
         tabIndex={0}
         className="t-row-focus"
         // Its title (and workspace), not the ⋯ inside it.
-        aria-label={attentionLabel([label, subtitle, temporary && 'temporary chat'], attention)}
+        aria-label={attentionLabel([label, subtitle, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention)}
         aria-current={isActive ? 'true' : undefined}
         aria-expanded={hasBranches ? expanded : undefined}
         active={isActive || selected}
@@ -318,11 +327,11 @@ export default function ThreadRow({
                   : '2px solid transparent',
               }),
           // Shared with classic. Focus/selection is carried by colour (mid → fg)
-          // and the fill, never by weight: the title keeps 450 in every state so
+          // and the fill, never by weight: the title keeps 400 in every state so
           // it doesn't widen and re-truncate as the selection moves. Only an
           // unread root changes weight, alongside its dot (see UnreadDot).
           color: isActive || selected || menu || ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 450,
+          fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
           position: 'relative',
@@ -369,7 +378,7 @@ export default function ThreadRow({
               minWidth: 0,
               fontSize: 'var(--fs-xl)',
               // Matches the row title so entering rename doesn't change weight.
-              fontWeight: 450,
+              fontWeight: 400,
               color: 'var(--term-fg)',
               fontFamily: 'var(--ui-font)',
               background: 'var(--term-surface)',
@@ -391,12 +400,12 @@ export default function ThreadRow({
               ...(geom.isCard ? { minWidth: 0 } : {}),
               overflow: 'hidden',
               whiteSpace: 'nowrap',
+              ...(provisional ? PROVISIONAL_LABEL_STYLE : {}),
               maskImage: `linear-gradient(to right, black calc(100% - ${geom.isCard ? 28 : 14}px), transparent)`,
               WebkitMaskImage: `linear-gradient(to right, black calc(100% - ${geom.isCard ? 28 : 14}px), transparent)`,
-              ...(provisional ? PROVISIONAL_LABEL_STYLE : {}),
             }}
           >
-            {label}
+            <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{label}</LabelSwap>
           </span>
         </>)}
         {!twoLine && (
@@ -451,9 +460,7 @@ export default function ThreadRow({
           </div>
         )}
         </div>
-        {/* Card modes move the expand affordance to the row end. With no branch
-            count shown, this caret is the ONLY hint that a thread has branches,
-            so it stays visible rather than appearing on hover.
+        {/* Card modes keep the expand affordance at the row end.
 
             It sits OUTSIDE the text column — a sibling of it under the Row's
             `align-items: center` — so on a two-line card it centres across both
@@ -478,6 +485,7 @@ export default function ThreadRow({
           waiting={attention === 'waiting'}
         />
       </Row>
+      </FreshSidebarRow>
       <MenuPresence>
         {menu && (
           <ContextMenu

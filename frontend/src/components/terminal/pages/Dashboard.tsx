@@ -1,8 +1,12 @@
+import { lastInputWasKeyboard } from '../../../lib/inputModality';
+import { useFresh } from '../../../motion/useFresh';
+import { PaneLoadNote, usePaneLoadArrival } from '../PaneLoadArrival';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { createPaneShownStore, PaneShownContext, type PaneShownStore } from '../../../hooks/paneShown';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
-import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { useChatActions, useChatPanes, useChatProjects, useStructuralSelector, shallowArrayEqual } from '../../../state/chatStore';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { paneTitle } from '../../../state/paneLabels';
+import { useOptionalChatNodeReader, useChatActions, useChatPanes, useChatProjects, useStructuralSelector, shallowArrayEqual } from '../../../state/chatStore';
 import { paneScopeKey } from '../../../state/paneState';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import type { PagePaneItem } from '../../../state/paneItems';
@@ -33,11 +37,10 @@ import { isFileDrag, useFileDropZone } from '../useFileDropZone';
 import { FileDropOverlay } from '../PaneDragOverlays';
 import { usePaneLayout } from '../usePaneLayout';
 import { bindPaneCaptionScroll, captionCellPane, paneCaptionStrips } from '../paneCaptionScroll';
-import { afterPaneMotion, scrollWithPaneLayout } from '../paneReveal';
-import { paneEntrance, PANE_EASE } from '../paneMotion';
+import { scrollStripTo } from '../paneReveal';
+import { clearPaneEntrances, paneEntrance, PANE_EASE, PANE_REVEAL_MS, pendingPaneEntrances } from '../paneMotion';
 import { isFreshBranch, playBranchPush } from '../branchMotion';
 import { PaneArrivalTabs, usePaneArrivals } from '../PaneArrivals';
-import { RetainedPaneContent, usePresentedPanes, usePresentedPaneFocus } from '../PanePresentation';
 import { LoadingNote } from '../../ui/Loading';
 import type { PaneItemKind, ReviewPaneItem } from '../../../state/paneItems';
 import { boundChatOfPane, boundReviewPaneId } from '../../../state/boundReviewPanes';
@@ -71,13 +74,17 @@ function WorkflowRunPaneSurface({ item }: { item: WorkflowRunPaneItem }) {
   const workflows = useOptionalWorkflowDomain();
   const identity = useMemo(() => ({ backendConnectionId: item.backendConnectionId, id: item.runId }), [item.backendConnectionId, item.runId]);
   const { resource, pending, error, missing } = useWorkflowRunDetail(identity);
+  const contentRef = useRef<HTMLElement>(null);
+  const fresh = useFresh(item.createdAt);
+  const seenLoader = usePaneLoadArrival(contentRef, !!(workflows && resource), fresh);
   if (!workflows || !resource) {
-    if (!missing) return <LoadingNote label="Loading workflow…" inset="pane" resetKey={item.runId} />;
+    if (!missing) return <PaneLoadNote seen={seenLoader} label="Loading workflow…" inset="pane" resetKey={item.runId} />;
     return <div style={{ padding: 16, color: 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>This workflow is no longer available.</div>;
   }
   const parentNodeId = resource.value.nodeId;
   return (
     <WorkflowRunPane
+      contentRef={contentRef}
       run={resource.value}
       identity={identity}
       pending={pending}
@@ -88,31 +95,6 @@ function WorkflowRunPaneSurface({ item }: { item: WorkflowRunPaneItem }) {
       onOpenParent={parentNodeId ? () => openPane(parentNodeId) : undefined}
     />
   );
-}
-
-/**
- * Center a pane using the coordinates that are actually painted in the
- * dashboard strip. `offsetLeft` is relative to an offset parent and can drift
- * when the shell changes pages; viewport-relative rectangles do not.
- */
-export function centeredPaneScrollLeft({
-  paneLeft,
-  paneWidth,
-  stripLeft,
-  stripWidth,
-  currentScrollLeft,
-  maxScrollLeft,
-}: {
-  paneLeft: number;
-  paneWidth: number;
-  stripLeft: number;
-  stripWidth: number;
-  currentScrollLeft: number;
-  maxScrollLeft: number;
-}): number {
-  const paneDocumentLeft = paneLeft - stripLeft + currentScrollLeft;
-  const desired = paneDocumentLeft + paneWidth / 2 - stripWidth / 2;
-  return Math.max(0, Math.min(desired, maxScrollLeft));
 }
 
 /** The pane wrapper (a direct child of the strip) holding `target`, by its id. */
@@ -130,15 +112,13 @@ function insideChatPane(e: React.DragEvent): boolean {
 
 export default function TerminalDashboard() {
   const { activeProject } = useChatProjects();
-  const { openPanes: activePanes, pagePane, focusedPane, zoomedPane, paneItems: activeItems = {} } = useChatPanes();
+  const { openPanes: activePanes, pagePane, focusedPane, zoomedPane, paneItems = {} } = useChatPanes();
   const phone = usePhoneLayout();
   // A phone already shows one pane at a time.
   const zoomedId = phone ? null : zoomedPane ?? null;
-  const visiblePhonePane = activePanes.includes(focusedPane ?? '') && activeItems[focusedPane ?? '']?.kind !== 'browser' ? focusedPane : activePanes.find(id => activeItems[id]?.kind !== 'browser');
+  const visiblePhonePane = activePanes.includes(focusedPane ?? '') && paneItems[focusedPane ?? '']?.kind !== 'browser' ? focusedPane : activePanes.find(id => paneItems[id]?.kind !== 'browser');
   const paneScope = paneScopeKey(activeProject, pagePane);
-  const { settleFocus } = usePresentedPaneFocus(focusedPane);
-  const { paneIds: presentedPanes, paneItems, exitingIds: allExitingIds, holdExits, finishExit } = usePresentedPanes(activePanes, activeItems);
-  const stripPanes = useMemo(() => presentedPanes.filter(id => paneItems[id]?.kind !== 'browser'), [presentedPanes, paneItems]);
+  const stripPanes = useMemo(() => activePanes.filter(id => paneItems[id]?.kind !== 'browser'), [activePanes, paneItems]);
   const stripRef = useRef<HTMLDivElement>(null);
   // Too narrow for a chat and its Review side by side, the Review covers its
   // chat's slot as a sheet: no track of its own here or in the top bar's captions.
@@ -147,11 +127,9 @@ export default function TerminalDashboard() {
   useLayoutEffect(() => { setReviewSheetIds(sheetIds); }, [sheetIds]);
   useLayoutEffect(() => () => setReviewSheetIds(NO_SHEETS), []);
   const openPanes = useMemo(() => (sheetIds.size ? stripPanes.filter(id => !sheetIds.has(id)) : stripPanes), [stripPanes, sheetIds]);
-  // A sheet that is closing goes at once: its chat's track does not move.
-  const sheetPanes = useMemo(() => stripPanes.filter(id => sheetIds.has(id) && !allExitingIds.has(id)), [stripPanes, sheetIds, allExitingIds]);
+  const sheetPanes = useMemo(() => stripPanes.filter(id => sheetIds.has(id)), [stripPanes, sheetIds]);
   const coveredChats = useMemo(() => new Set(sheetPanes.map(id => boundChatOfPane(id)!)), [sheetPanes]);
-  const exitingIds = useMemo(() => new Set([...allExitingIds].filter(id => openPanes.includes(id))), [allExitingIds, openPanes]);
-  const browserItems = activePanes.flatMap(id => { const item = activeItems[id]; return item?.kind === 'browser' ? [item] : []; });
+  const browserItems = activePanes.flatMap(id => { const item = paneItems[id]; return item?.kind === 'browser' ? [item] : []; });
   const { setPaneWidth, focusPane } = useChatActions();
   // A Run opens in its conversation, as that conversation's subagent: here, and for the chat store's server notices.
   const openAgentRun = useAgentRunOpener();
@@ -193,15 +171,13 @@ export default function TerminalDashboard() {
     return store;
   };
   const offStrip = useRef(new Set<string>());
+  // While the strip scrolls to a pane over time (scrollStripTo), which writes the captions' offset with its own.
+  const [revealing, setRevealing] = useState(false);
   const layout = usePaneLayout(stripRef, {
-    paneIds: openPanes, customWidths: phone ? [] : widths, mode: phone ? 'fixed' : prefs.paneWidthMode, exitingIds,
+    paneIds: openPanes, customWidths: phone ? [] : widths, mode: phone ? 'fixed' : prefs.paneWidthMode,
     defaultPaneWidth: phone ? 100_000 : prefs.defaultPaneWidth,
     enabled: !!activeProject && openPanes.length > 0,
-    scope: paneScope,
     zoomedId,
-    appReduceMotion: phone || prefs.reduceMotion,
-    onExitStart: holdExits,
-    onExitComplete: finishExit,
   });
   // A pane hidden in place (a phone pane that is not the visible one, one
   // behind a zoom) snaps its typewriter like a backgrounded window (MO-17).
@@ -213,7 +189,7 @@ export default function TerminalDashboard() {
       else store.setHidden((phone && id !== visiblePhonePane) || zoomHiddenIds.has(id));
     }
   }, [stripPanes, phone, visiblePhonePane, zoomHiddenIds]);
-  const paneOnScreen = (id: string) => {
+  const paneOnScreen = useCallback((id: string) => {
     const strip = stripRef.current;
     const index = openPanes.indexOf(id);
     if (!strip || index < 0 || !layout.ready) return true;
@@ -222,10 +198,9 @@ export default function TerminalDashboard() {
     // Hidden behind a zoomed pane.
     if (width <= 0) return false;
     return Math.min(left + width, strip.clientWidth) - Math.max(left, 0) >= width * 0.6;
-  };
-  const chatPanes = useMemo(() => activePanes.filter(id => activeItems[id]?.kind !== 'browser'), [activePanes, activeItems]);
+  }, [layout, openPanes]);
   const { arrivals, recheck: recheckArrivals } = usePaneArrivals({
-    scope: paneScope, panes: chatPanes, focusedPane, edges: activeProject?.edges, enabled: !phone, isOnScreen: paneOnScreen,
+    scope: paneScope, panes: stripPanes, focusedPane, edges: activeProject?.edges, enabled: !phone, isOnScreen: paneOnScreen,
   });
   // Overlay scrollbar — native scrollbar is hidden via .hide-sb on the
   // strip; we render our own thumb as a sibling and reposition it from the
@@ -351,7 +326,7 @@ export default function TerminalDashboard() {
     const onResize = () => updateThumbGeometry();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [updateThumbGeometry, openPanes.length, layout.gridTemplateColumns, layout.settledVersion]);
+  }, [updateThumbGeometry, openPanes.length, layout.gridTemplateColumns]);
 
   useEffect(() => () => {
     if (scrollIdleTimerRef.current !== null) {
@@ -408,13 +383,8 @@ export default function TerminalDashboard() {
     const strip = stripRef.current;
     const captions = paneCaptionStrips(strip?.closest('.terminal-shell'));
     if (!strip || !captions.length) return;
-    // Translated wrappers can temporarily extend scrollWidth. Clamp to the
-    // final extent once so closing at the right edge cannot drift each frame.
-    const finalExtent = layout.padding + layout.contentWidth + layout.paddingRight;
-    const maxScroll = Math.max(0, finalExtent - strip.clientWidth);
-    if (exitingIds.size === 0 && strip.scrollLeft > maxScroll) strip.scrollLeft = maxScroll;
-    return bindPaneCaptionScroll(strip, captions, !!layout.animationRef.current);
-  }, [openPanes, exitingIds, activeProject?.id, activeProject?.activeTreeId, layout.gridTemplateColumns, layout.paddingRight, layout.settledVersion, layout.animationRef, layout.contentWidth, layout.padding]);
+    return bindPaneCaptionScroll(strip, captions, revealing);
+  }, [openPanes, activeProject?.id, activeProject?.activeTreeId, layout.gridTemplateColumns, layout.paddingRight, revealing]);
 
   const {
     visible: dashDropzoneVisible,
@@ -441,40 +411,81 @@ export default function TerminalDashboard() {
   }, [endDashDrag, focusedPane]);
 
   const revealRef = useRef<(() => void) | null>(null);
-  const lastReveal = useRef<{ scope: string; focused: string | null; zoomed: string | null; mode: string; ready: boolean; ids: string[]; width: number } | null>(null);
+  const lastReveal = useRef<{ scope: string; focused: string | null; zoomed: string | null; mode: string; ready: boolean; ids: string[]; width: number; room: number } | null>(null);
   useLayoutEffect(() => {
-    if (layout.waitingForExit) {
-      revealRef.current?.();
-      return;
-    }
     const scope = paneScope;
     const previous = lastReveal.current;
-    lastReveal.current = { scope, focused: focusedPane, zoomed: zoomedId, mode: phone ? 'phone' : prefs.paneWidthMode, ready: layout.ready, ids: activePanes, width: stripRef.current?.clientWidth ?? 0 };
+    lastReveal.current = { scope, focused: focusedPane, zoomed: zoomedId, mode: phone ? 'phone' : prefs.paneWidthMode, ready: layout.ready, ids: activePanes, width: stripRef.current?.clientWidth ?? 0, room: layout.room };
     const strip = stripRef.current;
     const shownPane = phone ? visiblePhonePane : focusedPane;
     // A sheet shows in its chat's slot.
     const revealPane = shownPane && sheetIds.has(shownPane) ? boundChatOfPane(shownPane) : shownPane;
     const index = revealPane ? openPanes.indexOf(revealPane) : -1;
+    const shell = strip?.closest('.terminal-shell');
+    // The top bar's captions follow each offset written here in the same frame.
+    let captions: HTMLElement[] | null = null;
+    const mirror = (left: number) => {
+      captions ??= paneCaptionStrips(shell);
+      for (const caption of captions) caption.style.transform = `translateX(${-left}px)`;
+    };
+    // Layout lands in one frame; only these two scrolls take time, and not under reduced motion.
+    const smooth = !phone && !prefersReducedMotion(prefs.reduceMotion);
+    const scrollTo = (left: number) => {
+      setRevealing(true);
+      return scrollStripTo(strip!, left, PANE_REVEAL_MS, mirror, () => setRevealing(false));
+    };
+    // The docked ⌘J panel took or gave back its room. Two or more panes keep their widths
+    // (resolvePaneLayout's sizingWidth). Opening, the strip scrolls just enough to show the
+    // focused pane whole; closing, the browser has already pulled the scroll back into the
+    // wider strip. Only as it opens: dragging its edge moves the panes with the edge.
+    if (strip && layout.ready && !phone && previous?.scope === scope && previous.ready && previous.room !== layout.room) {
+      revealRef.current?.();
+      revealRef.current = null;
+      if (layout.room < previous.room) {
+        mirror(strip.scrollLeft);
+        return;
+      }
+      let to = strip.scrollLeft;
+      if (index >= 0) {
+        const left = layout.positions[index];
+        const right = left + layout.widths[index];
+        if (right > to + strip.clientWidth) to = right - strip.clientWidth;
+        if (left < to) to = left;
+      }
+      const total = layout.padding + layout.contentWidth + layout.paddingRight;
+      to = Math.max(0, Math.min(to, total - strip.clientWidth));
+      if (smooth && previous.room === 0 && Math.abs(to - strip.scrollLeft) > 0.5) {
+        revealRef.current = scrollTo(to);
+      } else {
+        strip.scrollTo({ left: to, behavior: 'instant' });
+        mirror(strip.scrollLeft);
+      }
+      return;
+    }
     if (!strip || index < 0 || !layout.ready) return;
     // Leaving a zoom brings the pane that was zoomed back to the middle.
     const requested = !previous || previous.scope !== scope || previous.focused !== focusedPane
       || previous.zoomed !== zoomedId
       || previous.mode !== (phone ? 'phone' : prefs.paneWidthMode) || !previous.ready
       || (phone && previous.width !== strip.clientWidth);
-    // Closing the focused pane reveals its predecessor on the same clock as
-    // the covering boundaries. Background closes preserve the current view.
+    // Closing the focused pane reveals its predecessor. Background closes preserve the current view.
     const closing = previous?.scope === scope && previous.ids.some(id => !activePanes.includes(id));
     if (!requested && !closing) return;
     revealRef.current?.();
+    revealRef.current = null;
+    const focusOnly = previous?.scope === scope && previous.ready && previous.focused !== focusedPane
+      && previous.zoomed === zoomedId && previous.mode === prefs.paneWidthMode
+      && shallowArrayEqual(previous.ids, activePanes);
+    if (!phone && focusOnly && !lastInputWasKeyboard() && revealPane && paneOnScreen(revealPane)) return;
     const left = layout.positions[index];
     const total = layout.padding + layout.contentWidth + layout.paddingRight;
     const keepPosition = closing && previous?.focused === focusedPane;
     const target = Math.max(0, Math.min(keepPosition ? strip.scrollLeft : left + layout.widths[index] / 2 - strip.clientWidth / 2, total - strip.clientWidth));
-    const shell = strip.closest('.terminal-shell');
-    const captions = paneCaptionStrips(shell);
-    const mirror = (left: number) => { for (const caption of captions) caption.style.transform = `translateX(${-left}px)`; };
-    if (layout.animationRef.current) {
-      const stop = scrollWithPaneLayout(strip, layout.animationRef.current, target, mirror);
+    // Only a pane that has just opened is scrolled to over time. Closing, a focus change, a
+    // zoom, another scope, width mode or window width all land at once.
+    const opened = previous?.scope === scope && previous.ready && !!revealPane && !previous.ids.includes(revealPane);
+    if (smooth && opened && Math.abs(target - strip.scrollLeft) > 0.5) {
+      const stop = scrollTo(target);
       const viewport = shell?.querySelector<HTMLElement>('[data-pane-caption-viewport]');
       viewport?.addEventListener('wheel', stop, { passive: true });
       revealRef.current = () => { stop(); viewport?.removeEventListener('wheel', stop); };
@@ -482,64 +493,59 @@ export default function TerminalDashboard() {
       strip.scrollTo({ left: target, behavior: 'instant' });
       mirror(strip.scrollLeft);
     }
-  }, [paneScope, focusedPane, zoomedId, openPanes, activePanes, prefs.paneWidthMode, phone, visiblePhonePane, layout, sheetIds]);
+  }, [paneScope, focusedPane, zoomedId, openPanes, activePanes, prefs.paneWidthMode, prefs.reduceMotion, phone, visiblePhonePane, layout, sheetIds, paneOnScreen]);
 
   useLayoutEffect(() => () => { revealRef.current?.(); }, []);
 
-  useLayoutEffect(() => {
-    if (!layout.ready || layout.waitingForExit) return;
-    return afterPaneMotion(layout.animationRef.current, settleFocus);
-  }, [layout, settleFocus]);
-
-  const previousEntrance = useRef({ scope: '', ids: openPanes });
+  // Panes on screen when the Dashboard mounts render settled (TR-20), except
+  // the ones the action that opened it made (Home's first send marks its
+  // thread): they play their entrance once. Read here, cleared in an effect,
+  // so StrictMode's second initializer call sees the same marks.
+  const [entranceAtMount] = useState(() => {
+    const made = pendingPaneEntrances();
+    const fresh = openPanes.filter((id) => made.has(id));
+    return fresh.length ? { scope: paneScope, ids: openPanes.filter((id) => !made.has(id)) } : { scope: '', ids: openPanes };
+  });
+  useLayoutEffect(() => { clearPaneEntrances(); }, []);
+  const previousEntrance = useRef({ ...entranceAtMount, items: paneItems });
   const entrances = useRef(new Map<string, Animation>());
-  const previousExits = useRef<ReadonlySet<string>>(new Set());
+  // A new pane's wrapper is whole in its first frame; only what it holds fades in. Reduced
+  // motion keeps the fade (owner, 2026-12-08). A phone pane arrives by its branch push instead.
   useLayoutEffect(() => {
     const scope = paneScope;
     const previous = previousEntrance.current;
-    previousEntrance.current = { scope, ids: openPanes };
-    const reduced = phone || prefersReducedMotion(prefs.reduceMotion);
+    previousEntrance.current = { scope, ids: openPanes, items: paneItems };
     for (const [id, animation] of entrances.current) {
-      if (!openPanes.includes(id) || previous.scope !== scope || reduced) {
+      if (!openPanes.includes(id) || previous.scope !== scope || phone) {
         animation.cancel(); entrances.current.delete(id);
       }
     }
-    if (previous.scope !== scope || reduced) {
-      previousExits.current = exitingIds;
-      return;
-    }
+    if (previous.scope !== scope || phone) return;
     for (const id of openPanes) {
-      const exiting = exitingIds.has(id);
-      const reopening = previousExits.current.has(id) && !exiting;
-      if (exiting === previousExits.current.has(id) && previous.ids.includes(id)) continue;
+      const picked = previous.items[id]?.kind === 'launcher' && paneItems[id]?.kind !== 'launcher'
+        && !lastInputWasKeyboard();
+      if (!picked && previous.ids.includes(id)) continue;
       const surface = paneRefs.current[id]?.querySelector<HTMLElement>('.pane-entry-surface');
       if (!surface || typeof surface.animate !== 'function') continue;
-      if (exiting) {
-        // Freeze an interrupted entrance. Closing is only the outer covering
-        // motion, never an independent fade with a separate removal callback.
-        const entrance = entrances.current.get(id);
-        entrance?.pause();
-        continue;
-      }
-      const { frames, duration } = paneEntrance();
-      const current = reopening ? getComputedStyle(surface) : null;
-      const from = current ? { opacity: current.opacity, transform: current.transform } : frames[0];
+      const { frames, duration, easing } = paneEntrance();
       entrances.current.get(id)?.cancel();
-      const animation = surface.animate([from, frames[1]], {
-        duration, easing: PANE_EASE, fill: 'both',
-      });
+      const animation = surface.animate(frames, { duration, easing });
       entrances.current.set(id, animation);
       animation.onfinish = () => {
-        if (entrances.current.get(id) !== animation) return;
-        animation.cancel(); entrances.current.delete(id);
+        if (entrances.current.get(id) === animation) entrances.current.delete(id);
       };
     }
-    previousExits.current = exitingIds;
-  }, [openPanes, exitingIds, paneScope, phone, prefs.reduceMotion]);
+  }, [openPanes, paneItems, paneScope, phone]);
   useLayoutEffect(() => {
     const running = entrances.current;
-    return () => { for (const animation of running.values()) animation.cancel(); running.clear(); };
-  }, []);
+    return () => {
+      for (const animation of running.values()) animation.cancel();
+      running.clear();
+      // A remount (StrictMode runs mount effects twice) starts from what was on
+      // screen at mount again, so the entrance it just cancelled plays again.
+      previousEntrance.current = { ...entranceAtMount, items: {} };
+    };
+  }, [entranceAtMount]);
 
   // Zooming in or out swaps the tracks at once; the panes that take the new
   // tracks fade up from the dim focus level instead of snapping.
@@ -558,11 +564,12 @@ export default function TerminalDashboard() {
     }
   }, [paneScope, zoomedId, openPanes, phone, prefs.reduceMotion]);
 
-  // A resize or settled layout can bring an off-screen branch into view.
-  useLayoutEffect(() => { recheckArrivals(); }, [layout.settledVersion, layout.contentWidth, recheckArrivals]);
+  // A new layout can bring an off-screen branch into view.
+  useLayoutEffect(() => { recheckArrivals(); }, [layout.gridTemplateColumns, layout.paddingRight, recheckArrivals]);
 
   // Runs after the reveal above has scrolled the strip to the new pane.
   const previousPhonePane = useRef({ scope: paneScope, id: visiblePhonePane, ids: activePanes });
+  const readNode = useOptionalChatNodeReader();
   const stopBranchPush = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const previous = previousPhonePane.current;
@@ -573,13 +580,13 @@ export default function TerminalDashboard() {
     if (!phone || !layout.ready || previous.scope !== paneScope || !previous.id || !visiblePhonePane) return;
     if (previous.ids.includes(visiblePhonePane) || !isFreshBranch(activeProject?.edges, visiblePhonePane)) return;
     // A launcher becomes the new chat in place; there is no parent to leave.
-    if (activeItems[previous.id]?.kind === 'launcher') return;
+    if (paneItems[previous.id]?.kind === 'launcher') return;
     const incoming = paneRefs.current[visiblePhonePane];
     const outgoing = paneRefs.current[previous.id];
     if (!incoming || !outgoing) return;
     const title = incoming.closest('.terminal-shell')?.querySelector('.mobile-pane-title');
-    stopBranchPush.current = playBranchPush(incoming, outgoing, title);
-  }, [paneScope, visiblePhonePane, activePanes, phone, layout.ready, activeProject?.edges, activeItems]);
+    stopBranchPush.current = playBranchPush(incoming, outgoing, title, paneTitle(readNode?.(previous.id), paneItems[previous.id]) || 'Michi');
+  }, [paneScope, visiblePhonePane, activePanes, phone, layout.ready, activeProject?.edges, paneItems, readNode]);
   useLayoutEffect(() => () => { stopBranchPush.current?.(); }, []);
 
   if (!activeProject) {
@@ -598,14 +605,9 @@ export default function TerminalDashboard() {
       </div>
     );
   }
-  if (activeProject.activeTreeId === null && openPanes.length === 0 && browserItems.length === 0) {
-    return <EmptyThreads />;
-  }
-  if (openPanes.length === 0 && browserItems.length === 0) {
-    return <TerminalHome onSubmitted={() => {}} />;
-  }
+  const empty = activePanes.length === 0;
   const effContentWidth =
-    (layout.zoomed || (activePanes.length - browserItems.length === 1 && !layout.waitingForExit)) && prefs.singlePaneContentWidth !== null
+    (layout.zoomed || activePanes.length - browserItems.length === 1) && prefs.singlePaneContentWidth !== null
       ? prefs.singlePaneContentWidth
       : null;
   const { overflow, gridTemplateColumns } = layout;
@@ -614,7 +616,10 @@ export default function TerminalDashboard() {
     <div
       style={{ flex: 1, position: 'relative', display: 'flex', minHeight: 0, minWidth: 0 }}
     >
-    <div
+    {empty && (activeProject.activeTreeId === null ? <EmptyThreads /> : <TerminalHome onSubmitted={() => {}} />)}
+    {(openPanes.length > 0 || browserItems.length > 0) && <div
+      inert={empty || undefined}
+      aria-hidden={empty || undefined}
       ref={stripRef}
       // state/attention/targetVisibility.ts measures panes against this strip.
       data-pane-strip=""
@@ -662,9 +667,11 @@ export default function TerminalDashboard() {
         minWidth: 0,
         minHeight: 0,
         height: '100%',
-        overflowX: !phone && (overflow || exitingIds.size > 0) ? 'auto' : 'hidden',
+        overflowX: !phone && overflow ? 'auto' : 'hidden',
         overflowY: 'hidden',
-        position: 'relative', /* anchor offsetLeft for scrollToPane */
+        position: empty ? 'absolute' : 'relative',
+        inset: empty ? 0 : undefined,
+        pointerEvents: empty ? 'none' : undefined,
         padding: 'var(--term-dashboard-padding, 0px)',
         boxSizing: 'border-box',
         // Extra right padding so the last pane can be scrolled to center
@@ -700,17 +707,15 @@ export default function TerminalDashboard() {
             key={id}
             ref={(el) => { paneRefs.current[id] = el; }}
             data-node-id={id}
-            data-pane-exiting={exitingIds.has(id) ? '' : undefined}
-            aria-hidden={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden || covered || undefined}
-            inert={exitingIds.has(id) || (phone && id !== visiblePhonePane) || zoomHidden || covered}
+            aria-hidden={(phone && id !== visiblePhonePane) || zoomHidden || covered || undefined}
+            inert={(phone && id !== visiblePhonePane) || zoomHidden || covered}
             style={wrapStyle}
           >
             <div className="pane-entry-surface" style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }}>
             <PaneShownContext.Provider value={paneShownFor(id)}>
-            <RetainedPaneContent exiting={exitingIds.has(id)}>
             <PaneErrorBoundary paneId={id}>
               {paneItems[id] ? (
-                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL[paneItems[id].kind]} inset="pane" />}>
+                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL[paneItems[id].kind]} inset="pane" delayed />}>
                   {paneItems[id].kind === 'launcher' ? <PaneChooser item={paneItems[id]} />
                     : paneItems[id].kind === 'files' ? <FilesPane item={paneItems[id]} />
                     : paneItems[id].kind === 'review' ? <ReviewPane item={paneItems[id]} presentation="track" />
@@ -728,7 +733,6 @@ export default function TerminalDashboard() {
                 </ReviewChatContext.Provider>
               )}
             </PaneErrorBoundary>
-            </RetainedPaneContent>
             </PaneShownContext.Provider>
             </div>
             {/* A pane whose right side is the window's has no resize edge
@@ -760,7 +764,12 @@ export default function TerminalDashboard() {
             {!phone && !layout.zoomed && !pairedReview && (id !== layout.edgePaneId || dragWidth?.id === id) && <ResizeHandle
                 paneRef={{ current: paneRefs.current[id] ?? null }}
                 label={`Resize pane ${i + 1}`}
-                onResize={(w) => { dragWidthRef.current = { id, width: w }; setPaneDragWidth(dragWidthRef.current); }}
+                onResize={(w) => {
+                  // A split's seam stops where the right pane is narrowest; the width saved is the one shown.
+                  const width = layout.splitMax === null ? w : Math.min(w, layout.splitMax);
+                  dragWidthRef.current = { id, width };
+                  setPaneDragWidth(dragWidthRef.current);
+                }}
                 onResizeEnd={() => {
                   const committed = dragWidthRef.current;
                   dragWidthRef.current = null;
@@ -795,7 +804,7 @@ export default function TerminalDashboard() {
           >
             <PaneShownContext.Provider value={paneShownFor(id)}>
               <PaneErrorBoundary paneId={id}>
-                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL.review} inset="pane" />}>
+                <Suspense fallback={<LoadingNote label={PANE_CHUNK_LABEL.review} inset="pane" delayed />}>
                   <ReviewPane item={item as ReviewPaneItem} presentation="sheet" />
                 </Suspense>
               </PaneErrorBoundary>
@@ -803,12 +812,9 @@ export default function TerminalDashboard() {
           </div>
         );
       })}
-      {exitingIds.size > 0 && (
-        <div aria-hidden data-pane-scroll-extent style={{ position: 'absolute', left: Math.max(0, layout.scrollExtent - 1), top: 0, width: 1, height: 1, pointerEvents: 'none' }} />
-      )}
       <FileDropOverlay visible={dashDropzoneVisible} fileCount={dashDroppedFileCount} />
-    </div>
-      {!phone && <PaneArrivalTabs ids={arrivals} onOpen={focusPane} />}
+    </div>}
+      {!empty && !phone && <PaneArrivalTabs ids={arrivals} onOpen={focusPane} />}
       {!phone && overflow && (
         <div
           ref={thumbRef}

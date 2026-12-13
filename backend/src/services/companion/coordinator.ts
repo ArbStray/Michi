@@ -11,8 +11,9 @@ import { withPerformanceContext } from '../performanceDiagnostics';
  *  3. paused: only the polls the user asked for (Check now). Otherwise
  *     every source that is due (§5 intervals, backoff after failures, the
  *     outside sources behind the Auth check with the system_auth item).
- *     Sources sharing an MCP server (CR and pipelines; email and calendar)
- *     poll one after another, the servers and Michi at the same time (H#2).
+ *     Every source polls at the same time; one MCP server runs a few calls
+ *     at once (mcpPool.ts COMPANION_MCP_CALLS_AT_ONCE; before 2026-12-01
+ *     one, and its sources took turns, H#2).
  *     An outside poll writes a run row, but of the scheduled ones that were
  *     ok and changed nothing only each source's latest stays (H#5). A
  *     source's first successful poll is its baseline
@@ -90,6 +91,7 @@ import {
 import { currentAssistantNodeId } from '../../assistant/store';
 import { log } from '../logger';
 import { settleAbandonedStarts } from './cards';
+import { CompanionCheckTracker } from './checkProgress';
 import { checkinEngine } from './checkinEngine';
 import { CheckinPlanState, checkinRetryMs, lookForCheckin, settleCheckin, type CheckinGates, type CheckinPlan } from './checkinPlanner';
 import { CheckinShadow, type CheckinShadowKind } from './checkinShadow';
@@ -151,7 +153,6 @@ import {
 } from './repository';
 import { getCompanionSettings } from './settings';
 import { AUTH_EXPIRED_DETAIL } from './sources/common';
-const COMPANION_SOURCE_SERVERS: Record<string, string> = { cr: 'code', pipeline: 'code', email: 'office', calendar: 'office' };
 import { createMichiSource, type CompanionMichiSource } from './sources/michi';
 import type { CompanionAuthChecker, CompanionAuthStatus } from './sources/auth';
 import type {
@@ -200,8 +201,10 @@ const SOURCE_LABELS: Record<CompanionConfigurableSource, string> = {
 };
 
 /** Which sources poll one after another: those of one MCP server (it runs one call at a time); Michi reads the database. */
-function pollLaneOf(kind: CompanionConfigurableSource): string {
-  return kind === 'michi' ? 'michi' : COMPANION_SOURCE_SERVERS[kind] ?? kind;
+/** What a stored poll did to each item, by id, for a Check now's rows ('refreshed': only facts moved, read as it was). */
+function pollItems(write: ReturnType<typeof applySourcePoll>): { changed: string[]; created: string[]; resolved: string[]; unchanged: string[] } {
+  const of = (...changes: string[]) => write.upserts.filter((upsert) => changes.includes(upsert.change)).map((upsert) => upsert.item.id);
+  return { changed: of('changed', 'reopened'), created: of('created'), resolved: [...write.resolved], unchanged: of('unchanged', 'refreshed') };
 }
 
 // ── Dependencies and handle ─────────────────────────────────────────────────
@@ -385,10 +388,13 @@ class Coordinator implements CompanionCoordinator {
   private welcomeRetry: Promise<void> | null = null;
   private activeTurn: ActiveTurn | null = null;
   private statusSignature: string | null = null;
+  /** Where the Check now in progress, or the last one, stands (Today's refresh). */
+  private readonly checks: CompanionCheckTracker;
 
   constructor(private readonly deps: CompanionCoordinatorDeps) {
     this.clock = deps.clock ?? systemCompanionClock;
     this.events = deps.events ?? companionEvents;
+    this.checks = new CompanionCheckTracker((check) => this.events.emitCheck?.(check));
     this.michi = deps.michiSource === undefined ? createMichiSource() : deps.michiSource;
     this.shadow = new CheckinShadow({ gates: (now) => this.shadowGates(now), michi: this.michi });
     const seen = new Set<string>();
@@ -507,6 +513,8 @@ class Coordinator implements CompanionCoordinator {
     } catch {
       // A broken subscriber never stops the engine.
     }
+    // A check-in that started or ended after a Check now's sources: Today's "Michi" step follows it.
+    if (reason === 'status') this.step('check look', () => this.checks.settleLook(this.working(), false));
   }
 
   private step(name: string, fn: () => void): void {
@@ -551,6 +559,8 @@ class Coordinator implements CompanionCoordinator {
     if (!this.stopped) this.step('shadow cursors', () => this.shadow.prime());
     if (!settings.paused && !this.stopped) this.step('turns', () => this.maybeStartTurn(this.clock.now()));
     this.step('status', () => this.emitStatusIfChanged());
+    // The tick that ran a Check now's polls also had its chance to start a check-in: none started, none follows.
+    this.step('check look', () => this.checks.settleLook(this.working(), true));
   }
 
   /** The longest a hidden turn runs before its guard stops it. */
@@ -660,25 +670,19 @@ class Coordinator implements CompanionCoordinator {
 
   /**
    * Every due source; while paused only what Check now asked for. Resolves
-   * once they all finished (companion_check_now waits for this). Each MCP
-   * server runs one call at a time (sources/mcpPool.ts), so the sources of
-   * one server poll one after another, each in its own time, and the servers
-   * (and Michi, which reads the database) at the same time (H#2): CR deep
-   * reads queued on a source no longer hold up the calendar.
+   * once they all finished (companion_check_now waits for this). They poll at
+   * once: each MCP server runs a few calls at a time on its connection
+   * (sources/mcpPool.ts COMPANION_MCP_CALLS_AT_ONCE), so the pipelines no
+   * longer wait for the CR deep reads, nor the calendar for the inbox.
    */
   private async runPolls(onlyForced: boolean): Promise<void> {
-    const lanes = new Map<string, CompanionSource[]>();
-    for (const source of this.sources) {
-      const lane = pollLaneOf(source.kind as CompanionConfigurableSource);
-      lanes.set(lane, [...(lanes.get(lane) ?? []), source]);
-    }
-    const lanesDone = await Promise.allSettled([...lanes.values()].map((sources) => this.pollLane(sources, onlyForced)));
-    for (const lane of lanesDone) {
-      if (lane.status === 'rejected') log.warn('scheduler', 'companion polls failed', { err: errorText(lane.reason) });
+    const polled = await Promise.allSettled(this.sources.map((source) => this.pollLane([source], onlyForced)));
+    for (const poll of polled) {
+      if (poll.status === 'rejected') log.warn('scheduler', 'companion polls failed', { err: errorText(poll.reason) });
     }
   }
 
-  /** The due sources of one lane, one after another. */
+  /** These due sources, one after another. */
   private async pollLane(sources: readonly CompanionSource[], onlyForced: boolean): Promise<void> {
     for (const source of sources) {
       if (this.stopped) return;
@@ -686,6 +690,7 @@ class Coordinator implements CompanionCoordinator {
       const runtime = this.runtime(kind);
       if (!getCompanionSettings().sources[kind].enabled) {
         runtime.forced = false;
+        this.checks.pollEnded(kind, { state: 'skipped', detail: 'Turned off' }, this.clock.now());
         continue;
       }
       const now = this.clock.now();
@@ -752,6 +757,7 @@ class Coordinator implements CompanionCoordinator {
         runtime.detail = AUTH_EXPIRED_DETAIL;
         runtime.nextPollAt = this.clock.now() + AUTH_RETRY_MS;
         runtime.forced = false;
+        this.checks.pollEnded(kind, { state: 'error', detail: AUTH_EXPIRED_DETAIL }, this.clock.now());
         return;
       }
     }
@@ -815,7 +821,10 @@ class Coordinator implements CompanionCoordinator {
     try {
       return await Promise.race([
         Promise.resolve()
-          .then(() => source.poll({ settings, now, previous, signal: controller.signal }))
+          .then(() => source.poll({
+            settings, now, previous, signal: controller.signal,
+            progress: (step) => this.checks.pollStep(source.kind as CompanionConfigurableSource, step),
+          }))
           .catch(() => failed('tool_error', 'The check failed')),
         new Promise<SourcePollResult>((resolve) => {
           timer = setTimeout(() => {
@@ -853,6 +862,7 @@ class Coordinator implements CompanionCoordinator {
     const startedAt = this.clock.now();
     // Michi polls every minute: only polls that found something, or failed, get a row (the rest would drown the Activity list).
     const run = kind === 'michi' ? null : startRun({ kind: 'poll', trigger: kind, startedAt });
+    this.checks.pollStarted(kind);
     const previous = getSnapshots(kind);
     const result = await this.callPoll(source, settings, startedAt, previous);
     const now = this.clock.now();
@@ -866,11 +876,13 @@ class Coordinator implements CompanionCoordinator {
     let changed = false;
     let baseline = false;
     let observed = 0;
+    let stored: ReturnType<typeof applySourcePoll> | null = null;
     if (result.ok) {
       try {
         const drafts = source.draft({ observations: result.observations, previous, settings, now });
         const write = applySourcePoll({ source: kind, result, drafts, now });
         if (write.outcome === 'applied') {
+          stored = write;
           baseline = write.baseline;
           observed = result.observations.length;
           changed = write.resolved.length > 0 || write.upserts.some((upsert) => upsert.change !== 'unchanged');
@@ -938,6 +950,12 @@ class Coordinator implements CompanionCoordinator {
     } else if (failed || changed || baseline) recordRun({ kind: 'poll', trigger: kind, startedAt, outcome, finishedAt: now, detail: runDetail });
     if (failed) log.warn('scheduler', 'companion poll failed', { source: kind, error: result.error ?? 'stored', failures: runtime.failures });
     else if (baseline) log.info('scheduler', 'companion baseline poll', { source: kind, observations: observed });
+    this.checks.pollEnded(kind, {
+      state: failed ? (outcome === 'skipped' ? 'skipped' : 'error') : 'ok',
+      detail: runtime.detail,
+      ...(stored && !failed ? pollItems(stored) : {}),
+      again: runtime.forced,
+    }, now);
     if (changed) this.emit('items');
     if (run || failed || changed || baseline) this.emit('activity');
     // What a look found may be Michi's to start on (a review asked of the user, a failing pipeline: itemWork.ts).
@@ -1498,7 +1516,15 @@ class Coordinator implements CompanionCoordinator {
   checkNow(kinds?: readonly CompanionConfigurableSource[]): void {
     if (!this.holdsLease()) throw notOwner();
     const wanted = new Set<string>(kinds ?? COMPANION_CONFIGURABLE_SOURCES);
-    for (const source of this.sources) if (wanted.has(source.kind)) this.runtime(source.kind as CompanionConfigurableSource).forced = true;
+    const settings = getCompanionSettings();
+    const checked: CompanionConfigurableSource[] = [];
+    for (const source of this.sources) {
+      if (!wanted.has(source.kind)) continue;
+      const kind = source.kind as CompanionConfigurableSource;
+      this.runtime(kind).forced = true;
+      if (settings.sources[kind].enabled) checked.push(kind);
+    }
+    this.checks.start(checked, new Set(checked.filter((kind) => this.runtime(kind).inflight !== null)), this.clock.now());
     this.scheduleTick();
   }
 
@@ -1601,7 +1627,7 @@ class Coordinator implements CompanionCoordinator {
     } catch {
       auth = UNKNOWN_AUTH;
     }
-    const status = defaultCompanionStatus({ settings, now, working: this.working(), sources, auth });
+    const status = { ...defaultCompanionStatus({ settings, now, working: this.working(), sources, auth }), check: this.checks.current() };
     return this.firstLook() ? { ...status, firstLook: true } : status;
   }
 

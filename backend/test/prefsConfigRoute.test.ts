@@ -69,7 +69,7 @@ test('a backend no app forked turns Workflows on and off from what it lets in; a
 
 test('prefs HTTP keeps the Settings prefs a new browser starts from and drops this browser\'s own', async () => {
   // Trash retention decides what the trash sweep deletes for good.
-  const settings = { trashTTLDays: 0, homeRecommendations: false, paneWidthMode: 'fixed', cornerRadius: 8, sidebarRowStyle: 'classic', showSidebarTimestamps: true };
+  const settings = { trashTTLDays: 0, homeRecommendations: false, paneWidthMode: 'fixed', focusDim: 8, sidebarDensity: 'compact', showSidebarTimestamps: true };
   const local = { sidebarExpanded: { workspaces: { a: true } }, workspaceOrder: ['ws-1'], terminalSidebarWidth: 300, globalPermissions: true, reduceMotion: true, singlePageMode: true };
   const put = await fetch(`${base}/prefs`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...settings, ...local }) });
   assert.equal(put.status, 200);
@@ -139,12 +139,12 @@ test('a PrefsWrite writes edits, an automatic resend only over its base, a seed 
   };
   const saved = () => JSON.parse(fs.readFileSync(configPath, 'utf8')).prefs as Record<string, unknown>;
 
-  assert.deepEqual((await put({ seeds: { uiFont: 'Mono', cornerRadius: 8 } })).body, { ok: true, applied: ['cornerRadius'], conflicts: { uiFont: 'Inter' } });
+  assert.deepEqual((await put({ seeds: { uiFont: 'Mono', focusDim: 8 } })).body, { ok: true, applied: ['focusDim'], conflicts: { uiFont: 'Inter' } });
   // The user's edit stands over a base another window replaced; the resend does not.
-  assert.deepEqual((await put({ edits: { uiFont: 'Mono' }, auto: { cornerRadius: 12 }, base: { uiFont: 'Geist', cornerRadius: 4 } })).body,
-    { ok: true, applied: ['uiFont'], conflicts: { cornerRadius: 8 } });
-  assert.deepEqual((await put({ auto: { cornerRadius: 12 }, base: { cornerRadius: 8 } })).body, { ok: true, applied: ['cornerRadius'], conflicts: {} });
-  assert.deepEqual(saved(), { uiFont: 'Mono', cornerRadius: 12 });
+  assert.deepEqual((await put({ edits: { uiFont: 'Mono' }, auto: { focusDim: 12 }, base: { uiFont: 'Geist', focusDim: 20 } })).body,
+    { ok: true, applied: ['uiFont'], conflicts: { focusDim: 8 } });
+  assert.deepEqual((await put({ auto: { focusDim: 12 }, base: { focusDim: 8 } })).body, { ok: true, applied: ['focusDim'], conflicts: {} });
+  assert.deepEqual(saved(), { uiFont: 'Mono', focusDim: 12 });
 
   // A resend of a pref nothing has written: its base is the default.
   assert.deepEqual((await put({ auto: { trashTTLDays: 0 }, base: { trashTTLDays: 30 } })).body, { ok: true, applied: ['trashTTLDays'], conflicts: {} });
@@ -157,7 +157,7 @@ test('a PrefsWrite writes edits, an automatic resend only over its base, a seed 
 
   // Nothing that changes leaves the file as it was.
   const before = fs.statSync(configPath).ino;
-  assert.deepEqual((await put({ edits: { uiFont: 'Mono' }, seeds: { cornerRadius: 12 }, base: { uiFont: 'Geist' } })).body, { ok: true, applied: ['cornerRadius', 'uiFont'], conflicts: {} });
+  assert.deepEqual((await put({ edits: { uiFont: 'Mono' }, seeds: { focusDim: 12 }, base: { uiFont: 'Geist' } })).body, { ok: true, applied: ['focusDim', 'uiFont'], conflicts: {} });
   assert.equal(fs.statSync(configPath).ino, before);
 
   // Pref keys outside SERVER_PREF_KEYS are dropped as before; a UI-only one still needs the app.

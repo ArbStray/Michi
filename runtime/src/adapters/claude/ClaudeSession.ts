@@ -1,6 +1,6 @@
-import { assertToolCatalog, catalogUnavailable, guardError } from '../../core/restrictedCatalog';
+import { assertToolCatalog, catalogUnavailable } from '../../core/restrictedCatalog';
 import { ApprovalCoordinator, chatApprovalOptions, forcedApprovalOptions } from '../../core/approvals';
-import { assertPermissionAnswer, nextInteractionRequestId } from '../../core/pendingInteractions';
+import { nextInteractionRequestId, PendingPermissions } from '../../core/pendingInteractions';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
@@ -11,8 +11,6 @@ import type {
   CancelAck,
   ChatMessage,
   CompactResult,
-  LoadAgentSessionOptions,
-  NewAgentSessionOptions,
   RuntimePermissionBroker,
   RuntimeSessionOwner,
   RuntimeToolProfile,
@@ -48,13 +46,15 @@ import type { ElicitationRequest, ElicitationResult, SDKUserMessage, PermissionM
 import { CLAUDE_MODES, isClaudeWorkMode, type ClaudeWorkMode } from './claudeModes';
 import { resolveClaudeCliModelId } from './claudeModelCatalog';
 import { createTranslator, type ClaudeCompaction } from './claudeEventTranslator';
-import { getClaudeJsonlPath } from './claudeProjectsPath';
+import { providerBoundaryErrorCode } from '../../core/providerTurnError';
+import { claudeConfigBase, claudeProjectSlug, findClaudeTranscript, getClaudeJsonlPath } from './claudeProjectsPath';
+import { claudeCodeModeScripts, claudeTranscriptCodeMode } from './claudeCodeMode';
 import {
   buildClaudeMcpConfig, claudeInitCatalog, claudeLacksRestrictedFlag, claudeLacksToolsFlag, CLAUDE_UP_FRONT_TOOL_META, michiMcpToolName, MICHI_INTERNAL_MCP_NAME,
 } from './claudeMcpConfig';
 import { resolveShowImage, shownImage } from '../../core/showImage';
 import { hostEventSink } from '../../core/hostEventSink';
-import { imageMimeType, prepareAttachments, type ResolvedAttachment } from '../../core/attachments';
+import { prepareAttachments, readInlineImages, type ResolvedAttachment } from '../../core/attachments';
 import { CLAUDE_SDK_TOOL_NAMES, canonicalClaudeToolName } from './claudeToolNames';
 import { CLAUDE_SUBAGENT_TOOLS } from './claudeSubagentTracker';
 import { ClaudeBackgroundTasks } from './claudeBackgroundTasks';
@@ -435,10 +435,7 @@ export class ClaudeSession implements AgentSession {
   private turn: { owner: TurnOwner; nativeEnded: boolean } | null = null;
 
   // Permission state
-  private readonly pendingPermissions = new Map<
-    number,
-    { resolve: (optionId: string | null) => void; timer: NodeJS.Timeout; toolName?: string; forced?: boolean }
-  >();
+  private readonly pendingPermissions = new PendingPermissions();
   /** Questions wait for the user with no time limit: answered, skipped, or ended with the turn or the call. */
   private readonly pendingUserInputs = new Map<
     number,
@@ -669,6 +666,10 @@ export class ClaudeSession implements AgentSession {
     return this.state !== 'disposed' && this.state !== 'crashed';
   }
 
+  get workflowLane(): boolean {
+    return !(this.transport && this.spawnedBare);
+  }
+
   getState(): SessionState {
     return this.state;
   }
@@ -765,6 +766,12 @@ export class ClaudeSession implements AgentSession {
       }
       controller.signal.throwIfAborted();
       await this.refreshAgentRunTools(controller.signal);
+      // Non-image attachments have no stream-json block type, so name them by
+      // path rather than dropping them silently; the CLI can Read them itself.
+      // Images are fitted to the model's limits before the turn starts, so a
+      // cancel while that runs ends the turn here.
+      const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, text);
+      const imageBlocks = await abortable(buildClaudeImageBlocks(imageAttachments, controller.signal), controller.signal);
 
       const skill = input?.skill;
       const skillCommand = skill ? await this.nativeSkillCommand(skill, controller.signal) : null;
@@ -794,9 +801,6 @@ export class ClaudeSession implements AgentSession {
           this.followUpsExperimentMode,
           this.enableFollowUps,
         );
-      // Non-image attachments have no stream-json block type, so name them by
-      // path rather than dropping them silently; the CLI can Read them itself.
-      const { images: imageAttachments, promptNote } = prepareAttachments(input?.attachments, text);
       const modelPrefix = turnContextPrefix(this.host.profile.maintenancePromptPrefix?.(maintenanceContext) ?? '', input);
       const textForModel = modelPrefix + (reminder ? outgoingText + reminder : outgoingText) + promptNote;
 
@@ -811,7 +815,6 @@ export class ClaudeSession implements AgentSession {
       this.firstModelEnvelopeThisTurn = false;
       this.stdinWriteAt = this.perf.now();
       const tStdin = this.stdinWriteAt;
-      const imageBlocks = buildClaudeImageBlocks(imageAttachments);
       if (this.resumePending) {
         this.initTimer = setTimeout(() => this.failProcess(new Error(
           `Claude native restore did not initialize within ${this.options.limits.initTimeoutMs / 1000} seconds. Original session retained; please retry.`,
@@ -862,11 +865,11 @@ export class ClaudeSession implements AgentSession {
           const nativeMessageId = this.getNativeForkAnchor?.();
           if (nativeMessageId) {
             try {
-              this.host.bindings.forkAnchors.saveClaudeForkAnchor({
+              this.host.bindings.forkAnchors.saveForkAnchor({
                 nodeId: this.owner.key, nativeSessionId: this.externalSessionId,
                 assistantMessageId: input.assistantMessageId, userMessageId: input.userMessageId,
                 nativeMessageId, nativeUserMessageId,
-              });
+              }, this.runtimeId);
             } catch (error) {
               this.host.observability.log('warn', 'chat', 'Claude fork anchor could not be persisted', {
                 nodeId: this.owner.key, error: error instanceof Error ? error.message : String(error),
@@ -903,11 +906,6 @@ export class ClaudeSession implements AgentSession {
       this.pendingAssistantBuf = null;
       this.releaseTurn();
     }
-  }
-
-  /** Native identity learned from init or supplied for resume, never a spawn placeholder. */
-  getExternalSessionId(): string | null {
-    return this.externalSessionId;
   }
 
   /**
@@ -977,11 +975,42 @@ export class ClaudeSession implements AgentSession {
     ).value);
   }
 
+  /** A plain chat, or a warm process (which serves only those): what the chat* adapter options apply to. */
+  private isPlainChat(): boolean {
+    return ownerMode(this.owner) === 'interactive' && !this.ephemeral
+      && !this.toolProfile && !this.runtimeProfileHash && !this.permissionBroker;
+  }
+
   /** ClaudeAdapterOptions.chatPromptCacheTtl, for a plain chat or a warm process (which serves only those). */
   private chatPromptCacheTtl(): ClaudePromptCacheTtl | null {
-    const plainChat = ownerMode(this.owner) === 'interactive' && !this.ephemeral
-      && !this.toolProfile && !this.runtimeProfileHash && !this.permissionBroker;
-    return plainChat ? this.options.chatPromptCacheTtl?.() ?? null : null;
+    return this.isPlainChat() ? this.options.chatPromptCacheTtl?.() ?? null : null;
+  }
+
+  /**
+   * Code Mode follows the session (claudeCodeMode.ts): a resume or fork
+   * passes what the transcript it resumes records, since the CLI refuses a
+   * Code Mode session without it; a new plain chat takes
+   * ClaudeAdapterOptions.chatCodeMode. Undefined, for other sessions that
+   * recorded none, leaves the CLI's own choice.
+   */
+  private async spawnCodeMode(resumeSessionId: string | undefined): Promise<boolean | undefined> {
+    if (resumeSessionId) {
+      const file = await findClaudeTranscript(this.options, this.cwd, resumeSessionId, this.ownerUserId);
+      if (file && await claudeTranscriptCodeMode(file)) return true;
+      return this.isPlainChat() ? false : undefined;
+    }
+    return this.isPlainChat() ? this.options.chatCodeMode?.() === true : undefined;
+  }
+
+  /** The session's transcript as the CLI writes it (under the cwd with its symlinks resolved), or null. */
+  private liveTranscript(): string | null {
+    const id = this.externalSessionId;
+    if (!id) return null;
+    const candidates = [getClaudeJsonlPath(this.options, this.cwd, id, this.ownerUserId)];
+    try {
+      candidates.push(path.join(claudeConfigBase(this.options), 'projects', claudeProjectSlug(fs.realpathSync(this.cwd)), `${id}.jsonl`));
+    } catch { /* a cwd that is gone has no transcript to read */ }
+    return candidates.find((file) => fs.existsSync(file)) ?? null;
   }
 
   matchesOwner(owner: RuntimeSessionOwner): boolean {
@@ -1337,8 +1366,7 @@ export class ClaudeSession implements AgentSession {
   }
 
   private clearInteractions(): void {
-    for (const entry of this.pendingPermissions.values()) { clearTimeout(entry.timer); entry.resolve(null); }
-    this.pendingPermissions.clear();
+    this.pendingPermissions.cancelAll();
     for (const entry of this.pendingUserInputs.values()) entry.resolve(null);
     this.pendingUserInputs.clear();
   }
@@ -1416,7 +1444,7 @@ export class ClaudeSession implements AgentSession {
       resumePending: this.resumePending,
       error: error.message,
     });
-    this.queue.push({ kind: 'runtime_error', error: error.message });
+    this.queue.push({ kind: 'runtime_error', error: error.message, code: providerBoundaryErrorCode(error) });
     void this.retireProcess().catch(() => {});
   }
 
@@ -1837,20 +1865,11 @@ export class ClaudeSession implements AgentSession {
   }
 
   respondToPermission(requestId: number, optionId: string): void {
-    assertPermissionAnswer(this.owner, optionId);
-    const entry = this.pendingPermissions.get(requestId);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    this.pendingPermissions.delete(requestId);
-    entry.resolve(optionId);
+    this.pendingPermissions.answer(this.owner, requestId, optionId);
   }
 
   cancelPermission(requestId: number): void {
-    const entry = this.pendingPermissions.get(requestId);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    this.pendingPermissions.delete(requestId);
-    entry.resolve(null);
+    this.pendingPermissions.cancel(requestId);
   }
 
   respondToUserInput(requestId: number, answers: UserInputAnswer[]): void {
@@ -1877,11 +1896,7 @@ export class ClaudeSession implements AgentSession {
     this.translatorHasBackgroundSubagents = null;
 
     // Reject pending permissions
-    for (const [, entry] of this.pendingPermissions) {
-      clearTimeout(entry.timer);
-      entry.resolve(null);
-    }
-    this.pendingPermissions.clear();
+    this.pendingPermissions.cancelAll();
 
     // Reject pending user inputs
     for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
@@ -2060,38 +2075,7 @@ export class ClaudeSession implements AgentSession {
     if (this.state === 'disposed') throw new Error('Claude session was disposed during startup');
     const tSpawnFresh = this.perf.now();
     this.perf.mark('claude:spawn_fresh_start', { sid: this.id });
-    const slot = this.mcpRegistry.create(this.id, this.cwd, this.ownerUserId ?? null, {
-      owner: this.owner,
-      getActivePageTurnAttribution: () => this.getActivePageTurnAttribution(),
-      exposedToolNames: this.toolProfile?.allowedToolNames ? new Set(this.toolProfile.allowedToolNames) : undefined,
-      // The host's tools report their effect (branches, artifacts, images) here.
-      sink: hostEventSink((event) => this.queue.push(event)),
-      ...this.bridgeSlotCallbacks(),
-      onShowImage: (inputPath) => {
-        if (!this.isToolAllowed('show_image')) return { error: 'show_image is not enabled for this session' };
-        const r = resolveShowImage(this.cwd, inputPath);
-        if (!r.ok) return { error: r.error };
-        return shownImage(r);
-      },
-      onAskUser: this.makeOnAskUser(),
-      agentRuns: this.initialAgentRunTools(),
-      agentRunToolNames: this.allowedAgentRunToolNames(),
-      runPermissionBroker: this.permissionBroker,
-      askRunPermission: this.askRunHostPermission,
-      onSubmitAgentResult: this.submitAgentResultCallback(),
-      ...this.assistantSlotExposure(),
-      // Tools the host marks loadUpFront (Michi's memory tools) skip Claude Code's tool search: the model sees their descriptions.
-      upFrontToolMeta: CLAUDE_UP_FRONT_TOOL_META,
-    }, {
-      nodeId: ownerMode(this.owner) === 'interactive' ? this.nodeId : null,
-      workspaceId: this.workspaceId,
-    });
-    this.slotId = slot.slotId;
-
-    const mcpConfig = buildClaudeMcpConfig(this.mcpRegistry.endpoint(slot.slotId), {
-      // The assistant has no ToolSearch to load deferred tools: its Michi tools load up front.
-      alwaysLoad: ownerMode(this.owner) === 'headless' || this.host.profile.isRestricted(this.toolProfile),
-    });
+    const mcpConfig = this.createProcessMcpSlot();
     // claude --session-id requires UUID format; michi nodeIds don't conform.
     // The placeholder is overwritten when system/init reports the real session_id.
     const sessionId = randomUUID();
@@ -2127,6 +2111,16 @@ export class ClaudeSession implements AgentSession {
     this.turnAbort?.signal.throwIfAborted();
     if (this.getState() === 'disposed') throw new Error('Claude session was disposed during startup');
 
+    const mcpConfig = this.createProcessMcpSlot();
+    const forkBoundaryAt = ownerMode(this.owner) === 'interactive'
+      ? this.host.bindings.forkAnchors.readClaudeForkBoundary(this.nodeId, externalSessionId)
+      : null;
+    await this.doSpawn({ resumeSessionId: externalSessionId, mcpConfig, forkBoundaryAt });
+  }
+
+  // ---- Private helpers -------------------------------------------------------
+
+  private createProcessMcpSlot(): string {
     const slot = this.mcpRegistry.create(this.id, this.cwd, this.ownerUserId ?? null, {
       owner: this.owner,
       getActivePageTurnAttribution: () => this.getActivePageTurnAttribution(),
@@ -2155,17 +2149,11 @@ export class ClaudeSession implements AgentSession {
     });
     this.slotId = slot.slotId;
 
-    const mcpConfig = buildClaudeMcpConfig(this.mcpRegistry.endpoint(slot.slotId), {
+    return buildClaudeMcpConfig(this.mcpRegistry.endpoint(slot.slotId), {
       // The assistant has no ToolSearch to load deferred tools: its Michi tools load up front.
       alwaysLoad: ownerMode(this.owner) === 'headless' || this.host.profile.isRestricted(this.toolProfile),
     });
-    const forkBoundaryAt = ownerMode(this.owner) === 'interactive'
-      ? this.host.bindings.forkAnchors.readClaudeForkBoundary(this.nodeId, externalSessionId)
-      : null;
-    await this.doSpawn({ resumeSessionId: externalSessionId, mcpConfig, forkBoundaryAt });
   }
-
-  // ---- Private helpers -------------------------------------------------------
 
   /**
    * `forkBoundaryAt`: when this chat's native session was forked from its
@@ -2198,10 +2186,11 @@ export class ClaudeSession implements AgentSession {
     const isCurrent = () => this.queue === queue && this.state !== 'crashed' && this.state !== 'disposed';
     this.beginBackgroundTasks();
 
-    const translator = createTranslator((ev) => {
+    const forward = (ev: NormalizedEvent) => {
       if (!isCurrent()) return;
       if (this.turnAbort?.signal.aborted && (ev.kind === 'mcp_server_error' || ev.kind === 'runtime_error'
-        || (ev.kind === 'warning' && (ev.source === 'anthropic-api' || ev.source === 'claude-cli')))) return;
+        || ev.kind === 'retry_start' || ev.kind === 'retry_end'
+        || (ev.kind === 'warning' && ev.source === 'claude-cli'))) return;
       // Drive the idle transition from the claude process's own end-of-turn
       // signal (the `result` envelope, which the translator turns into
       // turn_end) rather than from whether the HTTP consumer drains the
@@ -2229,7 +2218,10 @@ export class ClaudeSession implements AgentSession {
       }
       this.queue.push(ev.kind === 'turn_end' && this.turnAbort?.signal.aborted
         ? { ...ev, stopReason: 'cancelled' } : ev);
-    }, {
+    };
+    // Code Mode scripts, which the SDK stream leaves out, as rows of their own.
+    const scripts = claudeCodeModeScripts(() => this.liveTranscript(), forward);
+    const translator = createTranslator(forward, {
       // Background agents live in this process; retireProcess withdraws them.
       onBackgroundSubagents: (ids, running) => { if (isCurrent()) this.reportBackgroundSubagents(ids, running); },
       redirectsSubagent: (id, name) => this.nativeSubagentRedirect(id, name) !== null,
@@ -2386,6 +2378,7 @@ export class ClaudeSession implements AgentSession {
           && typeof envelope['permissionMode'] === 'string') {
           this.observeNativeMode(envelope['permissionMode'] as PermissionMode);
         }
+        scripts.observe(envelope);
         translator.feed(envelope);
     };
 
@@ -2424,6 +2417,9 @@ export class ClaudeSession implements AgentSession {
       const effort = this.effortFor(this.reasoning, this.ownerUserId);
       this.spawnedEffort = effort;
       const promptCacheTtl = this.chatPromptCacheTtl();
+      const codeMode = await this.spawnCodeMode(opts.resumeSessionId);
+      this.turnAbort?.signal.throwIfAborted();
+      if ((this.state as SessionState) === 'disposed') throw new Error('Claude session was disposed during startup');
       const transport = await createClaudeSdkTransport({
         onMessage,
         onError: (error) => { if (!transportReady) startupError = error; else if (isCurrent()) this.failProcess(error); },
@@ -2470,6 +2466,7 @@ export class ClaudeSession implements AgentSession {
         model: this.model,
         effort,
         ...(promptCacheTtl ? { promptCacheTtl } : {}),
+        ...(codeMode !== undefined ? { codeMode } : {}),
         // Opt-in override for multi-profile setups (Michi: agent.claudeConfigDir
         // in ~/.michi/config.json). Undefined for everyone else — claude keeps
         // its ~/.claude default.
@@ -3037,7 +3034,9 @@ export class ClaudeSession implements AgentSession {
     return {
       ...(this.bridge.spawnBranches ? {
         onSpawnBranches: async (topics: Array<{ title: string; prompt: string }>) => {
-          if (!this.isToolAllowed('spawn_branches')) throw new Error('spawn_branches is not enabled for this session');
+          if (!this.isToolAllowed('spawn_branches')) return topics.map(({ title }) => ({ title, error: {
+            code: 'NOT_ALLOWED' as const, message: 'spawn_branches is disabled in this session. Fix: use a session with spawn_branches enabled',
+          } }));
           return this.bridge.spawnBranches!({
             parentChatId: this.id,
             cwd: this.cwd,
@@ -3049,13 +3048,15 @@ export class ClaudeSession implements AgentSession {
       } : {}),
       ...(this.bridge.saveContext ? {
         onSaveArtifact: (name: string, body: string | undefined, path?: string) => {
-          if (!this.isToolAllowed('save_artifact')) return null;
+          if (!this.isToolAllowed('save_artifact')) return { error: { code: 'NOT_ALLOWED' as const,
+            message: `save_artifact for @${name} is disabled in this session. Fix: use a session with save_artifact enabled` } };
           return this.bridge.saveContext!({ cwd: this.cwd, chatId: this.id, ownerUserId: this.ownerUserId, name, body, path });
         },
       } : {}),
       ...(this.bridge.updateContext ? {
         onUpdateArtifact: (name: string, body: string) => {
-          if (!this.isToolAllowed('update_artifact')) return null;
+          if (!this.isToolAllowed('update_artifact')) return { error: { code: 'NOT_ALLOWED' as const,
+            message: `update_artifact for @${name} is disabled in this session. Fix: use a session with update_artifact enabled` } };
           return this.bridge.updateContext!({ cwd: this.cwd, chatId: this.id, ownerUserId: this.ownerUserId, name, body });
         },
       } : {}),
@@ -3063,21 +3064,11 @@ export class ClaudeSession implements AgentSession {
   }
 
   private awaitPermission(requestId: number, toolName?: string, signal?: AbortSignal, forced = false): Promise<string | null> {
-    if (signal?.aborted) return Promise.resolve(null);
-    const abort = () => this.cancelPermission(requestId);
-    signal?.addEventListener('abort', abort, { once: true });
-    // The queue the request was pushed on, so the resolution reaches its turn.
     const queue = this.queue;
-    return new Promise<string | null>((resolve) => {
-      const timer = setTimeout(() => {
-        this.pendingPermissions.delete(requestId);
-        // Unanswered: the tool is denied. Say so, as ACP does, so the host
-        // clears the pending request and no late answer is offered.
-        queue.push({ kind: 'permission_resolved', requestId });
-        resolve(null);
-      }, this.options.limits.approveTimeoutMs);
-      this.pendingPermissions.set(requestId, { resolve, timer, toolName, ...(forced ? { forced } : {}) });
-    }).finally(() => signal?.removeEventListener('abort', abort));
+    return this.pendingPermissions.register(requestId, {
+      toolName, signal, forced, timeoutMs: this.options.limits.approveTimeoutMs,
+      onTimeout: () => queue.push({ kind: 'permission_resolved', requestId }),
+    });
   }
 
   // ---- User input handling (ask_user MCP tool) ------------------------------
@@ -3190,22 +3181,10 @@ function skillContextBlock(prefix: string, context: string, suffix: string): str
   return ((context ? prefix + context : prefix.replace(/\n\n---\n\n$/, '')) + suffix).trim();
 }
 
-/** Read local image attachments into base64 stream-json image blocks. Mirrors
- *  Codex's localImage forwarding. Paths are pre-validated by
- *  partitionAttachments; a file that vanished since then is skipped. */
-function buildClaudeImageBlocks(images: ResolvedAttachment[]): ClaudeImageBlock[] {
-  const blocks: ClaudeImageBlock[] = [];
-  for (const attachment of images) {
-    const mediaType = imageMimeType(attachment.absPath);
-    if (!mediaType) continue;
-    try {
-      const data = fs.readFileSync(attachment.absPath).toString('base64');
-      blocks.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } });
-    } catch {
-      // Unreadable attachment — skip rather than fail the turn.
-    }
-  }
-  return blocks;
+async function buildClaudeImageBlocks(images: ResolvedAttachment[], signal: AbortSignal): Promise<ClaudeImageBlock[]> {
+  return (await readInlineImages(images, { signal })).map(({ mimeType, data }) => ({
+    type: 'image', source: { type: 'base64', media_type: mimeType, data },
+  }));
 }
 
 function formatPermissionDetail(toolName: string, input: unknown): string | undefined {

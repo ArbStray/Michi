@@ -20,8 +20,6 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     // The parent's spawn chip and the spawned nodes.
     case 'agent-spawn':
       return [action.parentNodeId, ...action.nodes.map((spawned) => spawned.nodeId)];
-    case 'clear-positions':
-      return action.nodeIds;
     // applyTreeMessages: the nodes given bodies, and those whose pages carry deferred fields.
     case 'messages-loaded':
       return [...action.nodeIds, ...Object.keys(action.messagesByNode), ...(action.pages ?? []).map((page) => page.nodeId)];
@@ -31,7 +29,6 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'set-ultracode':
     case 'set-service-tier':
     case 'bind-chat':
-    case 'unbind-chat':
     case 'user-send':
     case 'chunk':
     case 'steering-report':
@@ -52,16 +49,12 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'apply-seq':
     case 'active-turn':
     case 'apply-background-seq':
-    case 'block-reset':
     case 'realign-assistant-id':
     case 'history-page-loaded':
     case 'tool-calls-loaded':
     case 'retry-trim':
     case 'heartbeat':
-    case 'set-minimized':
-    case 'set-position':
     case 'consume-links':
-    case 'forget-consumed-link':
     case 'create-digest':
     case 'digest-started':
     case 'digest-chunk':
@@ -110,7 +103,6 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'clear-comments':
     case 'queue-message':
     case 'dequeue-message':
-    case 'flush-queue':
     case 'mark-queue-errored':
     case 'resume-queue':
       return [action.nodeId];

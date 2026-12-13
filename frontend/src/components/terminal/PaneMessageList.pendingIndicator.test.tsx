@@ -29,7 +29,6 @@ function list(value: ChatNodeState, prefs = DEFAULT_PREFS) {
     contentStyle={{}}
     streaming={value.status === 'streaming'}
     onRetryTurn={noop}
-    onEditUserMessage={noop}
     onContinueFollowUp={noop}
     onBranchFollowUp={noop}
   />;

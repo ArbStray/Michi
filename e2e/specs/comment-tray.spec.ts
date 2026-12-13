@@ -290,7 +290,7 @@ test("a sent row's chevron takes 40px on touch, short of the next row and the me
   await msg.scrollIntoViewIfNeeded();
   const rows = msg.locator('.t-ctx-list.is-msg > .t-ctx, .t-ctx.is-msg');
   await expect(rows).toHaveCount(3);
-  await expect(msg.locator('.t-ctx-btn')).toHaveCount(3);
+  await expect(msg.locator('.t-ctx-toggle')).toHaveCount(3);
   // A pointer keeps a one-line row its line's height.
   expect((await rows.last().boundingBox())!.height).toBeLessThan(28);
 
@@ -298,13 +298,17 @@ test("a sent row's chevron takes 40px on touch, short of the next row and the me
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await expect.poll(() => page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)).toBe(true);
   await settled(page, msg);
-  const buttons = await msg.locator('.t-ctx-btn').evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
-  const labels = await msg.locator('.t-ctx-btn').evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
+  const buttons = await msg.locator('.t-ctx-toggle').evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON() as DOMRect));
+  const labels = await msg.locator('.t-ctx-toggle').evaluateAll(els => els.map(el => el.getAttribute('aria-label')));
   expect(labels).toEqual(['Show full comment', 'Show full comment', 'Show full quote']);
   for (let i = 0; i < buttons.length; i++) {
     // The chevron takes a tap 9px under its box.
     expect(await hitAt(page, buttons[i].left + buttons[i].width / 2, buttons[i].bottom + 9)).toBe(labels[i]);
   }
+  // The quote's way back to its passage sits before its chevron, and each keeps its own tap.
+  const back = (await msg.getByRole('button', { name: 'Go to the passage above' }).boundingBox())!;
+  expect(await hitAt(page, back.x + back.width / 2, back.y + back.height / 2)).toBe('Go to the passage above');
+  expect(back.x + back.width + 10).toBeLessThan(buttons[2].left + buttons[2].width / 2);
   for (let i = 0; i + 1 < buttons.length; i++) {
     // Each 40px area (10px past the 20px button) ends where the next one begins.
     expect(buttons[i + 1].top - 10).toBeGreaterThanOrEqual(buttons[i].bottom + 10);

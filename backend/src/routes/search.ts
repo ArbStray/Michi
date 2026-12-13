@@ -1,3 +1,4 @@
+import type { NodeGroupedResult, NodeGroupedSearchResponse } from 'michi-shared';
 import express from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { getDb } from '../services/db';
@@ -22,25 +23,7 @@ interface RawSemanticResult extends SearchResult {
   content: string;
 }
 
-// ── Node-grouped search types ──────────────────────────────────────────────
-
-export interface NodeGroupedSnippet {
-  messageId: string;
-  role: 'user' | 'assistant';
-  snippet: string;
-}
-
-export interface NodeGroupedResult {
-  nodeId: string;
-  nodeTitle: string | null;
-  workspaceId: string;
-  workspaceName: string;
-  treeId: string | null;
-  lastMessageAt: number;
-  totalMatches: number;
-  breadcrumb: string[];
-  snippets: NodeGroupedSnippet[];
-}
+export type { NodeGroupedResult, NodeGroupedSnippet } from 'michi-shared';
 
 export function setupSearchRoutes(): express.Router {
   const router = express.Router();
@@ -68,7 +51,7 @@ export function setupSearchRoutes(): express.Router {
     try {
       if (kind === 'grouped') {
         const results = await runSearch({ kind, ...request }, abandoned.signal);
-        return res.json({ results, totalNodes: results.length });
+        return res.json({ results, totalNodes: results.length } satisfies NodeGroupedSearchResponse);
       }
       const results = await runSearch({ kind, ...request }, abandoned.signal);
       res.json({ results, total: results.length });

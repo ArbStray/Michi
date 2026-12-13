@@ -530,8 +530,7 @@ export class AttentionService {
           fact,
           kind: 'needs_input',
           reason: 'approval',
-          ...approvalAttentionCopy(event.data.title),
-          ...(facts.assistant ? { title: agentNoticeTitle(this.agentName(), 'approval') } : {}),
+          ...approvalAttentionCopy(facts.assistant ? agentNoticeTitle(this.agentName(), 'approval') : facts.title, event.data.title),
         } : null));
         return;
       }
@@ -545,8 +544,7 @@ export class AttentionService {
           fact,
           kind: 'needs_input',
           reason: 'question',
-          ...questionAttentionCopy(question),
-          ...(facts.assistant ? { title: agentNoticeTitle(this.agentName(), 'question') } : {}),
+          ...questionAttentionCopy(facts.assistant ? agentNoticeTitle(this.agentName(), 'question') : facts.title, question),
         } : null));
         return;
       }
@@ -626,8 +624,7 @@ export class AttentionService {
       fact: blockWaitFact(ask.messageId),
       kind: 'needs_input',
       reason: 'question',
-      ...questionAttentionCopy(ask.waiting.title),
-      ...(facts.assistant ? { title: agentNoticeTitle(this.agentName(), 'question') } : {}),
+      ...questionAttentionCopy(facts.assistant ? agentNoticeTitle(this.agentName(), 'question') : facts.title, ask.waiting.title),
     };
   }
 
@@ -742,7 +739,7 @@ export class AttentionService {
         shown.add(key);
         const hosts = this.workflowApprovals.get(key);
         if (hosts) hosts.add(run.id);
-        else this.proposeWorkflowApproval(key, nodeId, approval, run.id);
+        else this.proposeWorkflowApproval(key, nodeId, approval, run.id, run.name);
       }
     }
     for (const key of this.workflowApprovalsByRun.get(run.id) ?? []) {
@@ -758,7 +755,7 @@ export class AttentionService {
     else this.workflowApprovalsByRun.delete(run.id);
   }
 
-  private proposeWorkflowApproval(key: string, nodeId: string, approval: WorkflowApprovalDto, runId: string): void {
+  private proposeWorkflowApproval(key: string, nodeId: string, approval: WorkflowApprovalDto, runId: string, runName: string): void {
     const hosts = new Set([runId]);
     this.workflowApprovals.set(key, hosts);
     this.propose({
@@ -775,8 +772,12 @@ export class AttentionService {
           fact: `approval:${approval.requestedAt}`,
           kind: 'needs_input',
           reason: question ? 'question' : 'approval',
-          title: question ? 'Workflow needs your answer' : isScriptAsk(approval) ? 'Workflow needs you' : 'Workflow approval needed',
-          body: approval.title || 'A workflow step is waiting for your approval',
+          ...(runName.trim()
+            ? question ? questionAttentionCopy(runName, approval.title) : approvalAttentionCopy(runName, approval.title)
+            : {
+              title: question ? 'Workflow needs your answer' : isScriptAsk(approval) ? 'Workflow needs you' : 'Workflow approval needed',
+              body: approval.title || 'A workflow step is waiting for your approval',
+            }),
           target: { type: 'node', nodeId, workspaceId: facts.workspaceId },
           createdAt: this.clock.now(),
         };

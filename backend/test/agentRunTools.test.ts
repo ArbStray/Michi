@@ -146,7 +146,7 @@ function harness(caller: any = { kind: 'conversation', ownerUserId: 'owner-a', w
       const value = runs.get(id) ?? null;
       return { run: value, resultBundle: value?.resultBundle ?? null, stillRunning: !!value && value.status === AgentRunStatus.Running };
     },
-    async input(...args: any[]) { inputs.push(args); return true; },
+    async inputResult(...args: any[]) { inputs.push(args); return { accepted: true }; },
     async respondInteraction(...args: any[]) { answers.push(args); return interactions.get(args[1])?.find((item) => item.id === args[2]) ?? null; },
     async cancel(...args: any[]) { cancels.push(args); return true; },
   };
@@ -326,6 +326,12 @@ describe('generic Agent Run tools', () => {
     assert.equal(h.cancels.length, 0);
   });
 
+  test('send_agent_input names an inaccessible Run and the correct source of its ID', async () => {
+    const result = await harness().bridge.invoke('send_agent_input', { runId: 'absent', text: 'continue' });
+    assert.deepEqual(result, { version: 1, runId: 'absent', accepted: false, reason: 'NOT_FOUND',
+      message: 'Run absent was not found. Fix: use a Run ID returned by spawn_agent.' });
+  });
+
   test('input defaults to queued mode and immediate redirect remains explicit and Attempt-scoped', async () => {
     const h = harness();
     h.runs.set('steer', run('steer', { activeAttemptId: 'attempt-current' }));
@@ -349,8 +355,8 @@ describe('generic Agent Run tools', () => {
         assert.equal('permissionInstructions' in view, false);
       }
       for (const text of ['allow', 'deny', 'allow_always']) {
-        await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text }), /cannot answer/);
-        await assert.rejects(h.bridge.invoke('send_agent_input', { runId: 'asking', text, interactionId: 'perm-1' }), /cannot answer/);
+        assert.equal((await h.bridge.invoke('send_agent_input', { runId: 'asking', text })).reason, 'NOT_ALLOWED');
+        assert.equal((await h.bridge.invoke('send_agent_input', { runId: 'asking', text, interactionId: 'perm-1' })).reason, 'NOT_ALLOWED');
       }
       assert.deepEqual([h.answers, h.inputs], [[], []]);
     });
@@ -378,19 +384,19 @@ describe('generic Agent Run tools', () => {
     const reply = { runId: child.id, interactionId: pending.id, text: 'deny' };
     for (const invalid of [{ text: 'allow and restart' }, { text: '' }, { interactionId: '' }, { interactionId: null },
       { interactionId: ' perm-1 ' }, { interactionId: 'old' }, { expectedAttemptId: 'old' }]) {
-      await assert.rejects(h.bridge.invoke('send_agent_input', { ...reply, ...invalid }));
+      assert.equal((await h.bridge.invoke('send_agent_input', { ...reply, ...invalid })).accepted, false);
     }
     h.interactions.set(child.id, [{ ...pending, attemptId: 'previous-attempt' }]);
-    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    assert.equal((await h.bridge.invoke('send_agent_input', reply)).reason, 'NOT_ALLOWED');
     h.interactions.set(child.id, [{ ...pending, status: 'resolved', resolvedAt: 3 }]);
-    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    assert.equal((await h.bridge.invoke('send_agent_input', reply)).reason, 'NOT_ALLOWED');
     child.status = AgentRunStatus.Running;
     child.waitingReason = null;
-    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    assert.equal((await h.bridge.invoke('send_agent_input', reply)).reason, 'NOT_ALLOWED');
     child.status = AgentRunStatus.Waiting;
     child.waitingReason = AgentRunWaitingReason.UserInput;
     h.interactions.set(child.id, [{ ...pending, kind: 'user_input' }]);
-    await assert.rejects(h.bridge.invoke('send_agent_input', reply), /cannot answer/);
+    assert.equal((await h.bridge.invoke('send_agent_input', reply)).reason, 'NOT_ALLOWED');
     assert.deepEqual([h.answers, h.inputs], [[], []]);
     assert.equal((await h.bridge.invoke('send_agent_input', { runId: child.id, text: 'no' })).delivery, 'answer');
   });
@@ -403,7 +409,7 @@ describe('generic Agent Run tools', () => {
       h.runs.set(child.id, { ...child, ...change });
       const view = await h.bridge.invoke('check_agent', { runId: child.id });
       assert.equal(Object.hasOwn(view.run as object, 'permissionInstructions'), false);
-      await assert.rejects(h.bridge.invoke('send_agent_input', { runId: child.id, interactionId: 'perm-1', text: 'allow' }), /cannot answer/);
+      assert.equal((await h.bridge.invoke('send_agent_input', { runId: child.id, interactionId: 'perm-1', text: 'allow' })).reason, 'NOT_ALLOWED');
     }
     assert.deepEqual([h.answers, h.inputs], [[], []]);
   });

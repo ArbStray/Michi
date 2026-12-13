@@ -10,6 +10,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React, { useEffect } from 'react';
 import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { useResortMotion } from '../../motion/resort';
+vi.mock('../../motion/resort', { spy: true });
 import WorkspaceRow from './WorkspaceRow';
 import WorkspaceTree from './WorkspaceTree';
 import { ChatProvider, useChatNode, useChatStore } from '../../state/chatStore';
@@ -25,7 +27,6 @@ vi.mock('../../services/api', async (importOriginal) => {
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
     fetchWorkspaces: vi.fn().mockResolvedValue([]),
-    fetchWorkspace: vi.fn().mockResolvedValue(null),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -42,7 +43,6 @@ const NOOP_ACTIONS = {
   toggleThread: vi.fn(),
   setThreadExpanded: vi.fn(),
   toggleBranch: vi.fn(),
-  toggleWorkspaceExpand: vi.fn(),
   activateTree: vi.fn(),
   selectProject: vi.fn(),
   createThread: vi.fn(),
@@ -174,15 +174,6 @@ describe('WorkspaceRow unread ring', () => {
     expect(headerRail()).toBeNull();
   });
 
-  // Mounted only while unread, it appeared in one frame; mounted, it scales in.
-  it('keeps the classic row ring mounted while read, so a reply scales it in', async () => {
-    localStorage.setItem('michi:v1:prefs', JSON.stringify({ sidebarRowStyle: 'classic' }));
-    renderHeader(false, { project: { ...project, trees: [{ ...project.trees[0], archivedAt: BEFORE }] }, nodes });
-    await screen.findByTestId('hydrated');
-    expect(headerDot()?.className).toBe('sb-unread-dot sb-unread-dot--inline');
-    expect(headerDot()?.dataset.unread).toBe('none');
-  });
-
   it('drops the mark once the workspace is open and its threads show their own', async () => {
     renderHeader(true);
     const title = await screen.findByText('Unread thread');
@@ -242,13 +233,13 @@ describe('WorkspaceTree filter mode', () => {
       JSON.stringify({ version: 2, projects: [project], nodes, activeProjectId: 'p1' }),
     );
     localStorage.setItem('michi:migrated', '1');
-    render(
+    const view = (filtered: boolean) => (
       <PrefsProvider>
         <ChatProvider>
           <WorkspaceRow
             project={project}
-            workspaceExpanded={false}
-            forceExpand={true}
+            workspaceExpanded
+            forceExpand={filtered}
             activeProjectId={project.id}
             activeTreeId={project.activeTreeId}
             focusedNodeId={null}
@@ -261,9 +252,14 @@ describe('WorkspaceTree filter mode', () => {
             actions={NOOP_ACTIONS}
           />
         </ChatProvider>
-      </PrefsProvider>,
+      </PrefsProvider>
     );
 
+    const { rerender } = render(view(false));
+    await screen.findByText('Read thread');
+    vi.mocked(useResortMotion).mockClear();
+    rerender(view(true));
+    expect(useResortMotion).toHaveBeenCalledWith('t1', true);
     await act(async () => {});
     expect(await screen.findByText('Unread thread')).toBeTruthy();
     expect(screen.queryByText('Read thread')).toBeNull();

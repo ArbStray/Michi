@@ -183,7 +183,7 @@ describe('Pi long tasks over the chat routes', () => {
       })();
       return stream;
     } }));
-    runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null });
+    runtime = new PiRuntime({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } });
     const app = express(); app.use(express.json());
     app.use((req, _res, next) => { (req as any).user = { id: req.headers['x-user'] }; next(); });
     app.use('/api', setupMichiRoutes({} as ChatManager));

@@ -5,6 +5,7 @@ import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract
 import type { NormalizedEvent } from '../src/contract/events';
 import type { RuntimeToolProfile } from '../src/contract/types';
 import { createDefaultHost } from '../src/core/defaultHost';
+import { matchesSessionMcpPolicy } from '../src/core/sessionAcquisition';
 import { CodexRpcError, CodexRpcTimeoutError, type CodexAppServerClient, type ServerRequestHandler } from '../src/adapters/codex/CodexAppServerClient';
 import { CodexRuntime } from '../src/adapters/codex/CodexRuntime';
 import { CODEX_RESTRICTED_SUBAGENT_ERROR, type CodexSession } from '../src/adapters/codex/CodexSession';
@@ -25,6 +26,12 @@ interface FakeOptions {
   /** runtimeStatus mcpServerStatus/list reports for each user server. */
   userStatus?: string;
   configReadError?: Error;
+  statusError?: Error;
+  titleStatuses?: () => unknown;
+  completeChatTurns?: boolean;
+  turnGuard?: () => 'readonly' | 'none';
+  /** mcpServerStatus/list reports a server its thread's last open disabled as disabled (as Codex does). */
+  statusFollowsConfig?: boolean;
   /** thread/start, thread/resume and thread/fork reject a config this returns true for (once). */
   rejectConfig?: (config: Record<string, any>) => Error | null;
   interruptFails?: boolean;
@@ -35,6 +42,7 @@ function fakeAppServer(options: FakeOptions = {}) {
   const perThread = new Map<string, Set<Handler>>();
   const global = new Set<Handler>();
   let threads = 0;
+  let turns = 0;
   const turnIds = new Map<string, string>();
   const users = options.userServers ?? [];
   const emit = (threadId: string, method: string, params: Record<string, unknown>) => {
@@ -42,9 +50,13 @@ function fakeAppServer(options: FakeOptions = {}) {
     for (const handler of global) handler(method, full);
     for (const handler of perThread.get(threadId) ?? []) handler(method, full);
   };
+  const disabledOn = new Map<string, Set<string>>();
   const open = (method: string, params: Record<string, any>, id: string) => {
     const error = options.rejectConfig?.(params.config ?? {});
     if (error) throw error;
+    const servers: Record<string, any> = params.config?.mcp_servers ?? {};
+    disabledOn.set(method === 'thread/resume' ? params.threadId : id,
+      new Set(Object.keys(servers).filter((name) => servers[name]?.enabled === false)));
     return method === 'thread/resume' ? { thread: { id: params.threadId } } : { thread: { id } };
   };
   const client = {
@@ -56,9 +68,12 @@ function fakeAppServer(options: FakeOptions = {}) {
           if (options.configReadError) throw options.configReadError;
           return { config: { mcp_servers: Object.fromEntries(users.map((name) => [name, { command: name }])) }, origins: {} };
         case 'mcpServerStatus/list':
+          if (String(params.threadId).startsWith('title-')) return { data: options.titleStatuses?.() ?? [] };
+          if (options.statusError) throw options.statusError;
           return { data: [
             { name: CODEX_HOST_MCP_SERVER, runtimeStatus: 'connected', tools: {} },
-            ...users.map((name) => ({ name, runtimeStatus: options.userStatus ?? 'disabled', tools: {} })),
+            ...users.map((name) => ({ name, tools: {},
+              runtimeStatus: options.statusFollowsConfig && disabledOn.get(params.threadId)?.has(name) ? 'disabled' : options.userStatus ?? 'disabled' })),
           ] };
         case 'thread/start':
           return open(method, params, params.ephemeral ? `title-${++threads}` : `thread-${++threads}`);
@@ -67,9 +82,9 @@ function fakeAppServer(options: FakeOptions = {}) {
         case 'thread/resume':
           return open(method, params, params.threadId);
         case 'turn/start': {
-          const id = `turn-${params.threadId}`;
+          const id = `turn-${params.threadId}-${++turns}`;
           turnIds.set(params.threadId, id);
-          if (String(params.threadId).startsWith('title-')) {
+          if (options.completeChatTurns || String(params.threadId).startsWith('title-')) {
             queueMicrotask(() => emit(params.threadId, 'turn/completed', { turn: { id, status: 'completed' } }));
           }
           return { turn: { id } };
@@ -115,10 +130,10 @@ function slotProvider(): McpSlotProvider {
   } as unknown as McpSlotProvider;
 }
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const restricted: RuntimeToolProfile = { allowedToolNames: ['read_node'], restricted: true };
 
-function setup(t: TestContext, options: FakeOptions & { nodes?: Array<Record<string, unknown>>; title?: boolean } = {}) {
+function setup(t: TestContext, options: FakeOptions & { nodes?: Array<Record<string, unknown>>; title?: boolean; workspaceMcpServers?: (id: string) => readonly string[] | undefined } = {}) {
   const server = fakeAppServer(options);
   const warnings: Array<{ msg: string; data: unknown }> = [];
   const sink = { debug() {}, info() {}, error() {}, warn: (msg: string, data?: unknown) => { warnings.push({ msg, data }); } };
@@ -126,7 +141,8 @@ function setup(t: TestContext, options: FakeOptions & { nodes?: Array<Record<str
     logLevel: 'warn', logSink: sink, nodes: (options.nodes ?? []) as never,
     ...(options.title ? { ports: { title: { enabled: () => true, prompt: () => '' } } } : {}),
   });
-  const runtime = new CodexRuntime({ host, bridge, mcpSlots: slotProvider() }, { client: server.client });
+  host.permissions.turnGuard = options.turnGuard;
+  const runtime = new CodexRuntime({ host, bridge, workspaceMcpServers: options.workspaceMcpServers, mcpSlots: slotProvider() }, { client: server.client });
   t.after(() => runtime.shutdown());
   return { server, runtime, warnings };
 }
@@ -163,6 +179,163 @@ describe('Codex MCP isolation in ordinary threads', () => {
     assert.equal(server.all('mcpServerStatus/list').length, 3);
     assert.deepEqual(chat.userMcpServers.filter((name) => name !== CODEX_HOST_MCP_SERVER), ['docs-server', 'asana']);
     assert.deepEqual(warnings, []);
+  });
+
+  it('keeps the selected workspace server in chat and isolates other workspaces and title threads', async (t) => {
+    const { server, runtime } = setup(t, { userServers: ['mail', 'other'],
+      workspaceMcpServers: id => id === 'archive' ? ['mail'] : [] });
+    const chat = await runtime.newSession({ sessionId: 'one', workspaceId: 'archive', cwd: os.tmpdir(), model: 'm' }) as CodexSession;
+    await runtime.newSession({ sessionId: 'two', workspaceId: 'elsewhere', cwd: os.tmpdir(), model: 'm' });
+    const [archive, elsewhere] = server.all('thread/start').map(r => r.params.config.mcp_servers);
+    assert.equal(archive.mail, undefined);
+    assert.deepEqual(archive.other, { enabled: false });
+    assert.deepEqual(elsewhere.mail, { enabled: false });
+    assert.ok(chat.userMcpServers.includes('mail'), 'title generation disables even the chat’s selected servers');
+  });
+
+  it('keeps every configured server in a workspace without a selection, but not in background sessions', async (t) => {
+    const { server, runtime } = setup(t, { userServers: ['mail', 'other'], userStatus: 'failed',
+      workspaceMcpServers: id => id === 'archive' ? ['mail'] : id === 'none' ? [] : undefined });
+    const chat = await runtime.newSession({ sessionId: 'one', workspaceId: 'unset', cwd: os.tmpdir(), model: 'm' }) as CodexSession;
+    await runtime.newSession({ sessionId: 'two', workspaceId: 'none', cwd: os.tmpdir(), model: 'm' });
+    await runtime.newSession({ sessionId: 'bg', workspaceId: 'unset', cwd: os.tmpdir(), model: 'm', owner: { mode: 'headless', key: 'bg' } });
+    const [unset, none, background] = server.all('thread/start').map(r => r.params.config.mcp_servers);
+    assert.equal(unset.mail, undefined);
+    assert.equal(unset.other, undefined);
+    assert.deepEqual(chat.getSessionState!().mcpErrors.map(e => e.serverName), ['mail', 'other']);
+    assert.deepEqual(chat.userMcpServers, ['mail', 'other'], 'the title thread still disables them');
+    assert.deepEqual([none.mail, none.other], [{ enabled: false }, { enabled: false }], 'an empty selection keeps none');
+    assert.deepEqual([background.mail, background.other], [{ enabled: false }, { enabled: false }]);
+
+    const hostless = setup(t, { userServers: ['mail'] });
+    await hostless.runtime.newSession({ sessionId: 'three', workspaceId: 'unset', cwd: os.tmpdir(), model: 'm' });
+    assert.deepEqual(hostless.server.find('thread/start')!.params.config.mcp_servers.mail, { enabled: false },
+      'a host without the option keeps none');
+  });
+
+  it('checks the actual thread before a read-only workflow prompt', async (t) => {
+    let readonly = false;
+    const options = { userServers: ['mail'], userStatus: 'connected', completeChatTurns: true, workspaceMcpServers: () => ['mail'],
+      turnGuard: (): 'readonly' | 'none' => readonly ? 'readonly' : 'none', statusError: undefined as Error | undefined };
+    const { server, runtime } = setup(t, options);
+    const chat = await runtime.newSession({ sessionId: 'one', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' }) as CodexSession;
+    const send = async () => {
+      for await (const _ of chat.send('hello')) { /* drain the turn */ }
+    };
+    await send();
+    readonly = true;
+    await assert.rejects(send(), /mail/);
+    options.statusError = new Error('thread status unavailable');
+    await assert.rejects(send(), /thread status unavailable/);
+    assert.equal(server.all('turn/start').length, 1);
+    options.statusError = undefined;
+    options.userStatus = 'disabled';
+    await send();
+    assert.equal(server.all('turn/start').length, 2);
+  });
+
+  it('opens a read-only workflow branch with none of the user\'s servers, even one its workspace selects', async (t) => {
+    // Opened before its step's turn exists, as the workflow's thread executor opens a new branch.
+    let guard: 'readonly' | 'none' = 'none';
+    const { server, runtime } = setup(t, { userServers: ['mail'], userStatus: 'connected', statusFollowsConfig: true,
+      completeChatTurns: true, workspaceMcpServers: () => ['mail'], turnGuard: () => guard });
+    const branch = await runtime.newSession({ sessionId: 'branch', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm', hostMcpOnly: true }) as CodexSession;
+    assert.deepEqual(server.find('thread/start')!.params.config.mcp_servers.mail, { enabled: false });
+    guard = 'readonly';
+    for await (const _ of branch.send('hello')) { /* drain the turn */ }
+    assert.equal(server.all('turn/start').length, 1, 'the read-only step runs');
+
+    guard = 'none';
+    await runtime.newSession({ sessionId: 'chat', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' });
+    assert.equal(server.all('thread/start')[1].params.config.mcp_servers.mail, undefined, 'an ordinary chat keeps its selection');
+  });
+
+  it('reacquires an ordinary live branch for a read-only step before its guard exists, then restores the same chat’s workspace servers', async (t) => {
+    let guard: 'readonly' | 'none' = 'none';
+    const { server, runtime } = setup(t, { userServers: ['mail'], userStatus: 'connected', statusFollowsConfig: true,
+      workspaceMcpServers: () => undefined, completeChatTurns: true, turnGuard: () => guard,
+      nodes: [{ id: 'branch', workspace_id: 'ws', kind: 'chat', status: 'idle', runtime_id: 'codex', external_session_id: 'original' }] });
+    const opts = { sessionId: 'branch', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' };
+    let branch = await runtime.loadSession(opts);
+    const acquire = async (hostMcpOnly: boolean) => {
+      if (matchesSessionMcpPolicy(branch, hostMcpOnly)) return;
+      await runtime.releaseSession(branch.id);
+      branch = await runtime.loadSession({ ...opts, hostMcpOnly });
+    };
+    await acquire(true);
+    guard = 'readonly';
+    for await (const _ of branch.send('Read the invoice')) { /* drain */ }
+    (branch as CodexSession).markCrashed('app-server exited');
+    for await (const _ of branch.send('Read the second invoice')) { /* drain */ }
+    guard = 'none';
+    await acquire(false);
+    for await (const _ of branch.send('Now use mail')) { /* drain */ }
+    assert.deepEqual(server.all('thread/resume').map(({ params }) => [params.threadId, params.config.mcp_servers.mail]), [
+      ['original', undefined], ['original', { enabled: false }], ['original', { enabled: false }], ['original', undefined],
+    ]);
+    assert.deepEqual(server.all('turn/start').map(({ params }) => params.threadId), ['original', 'original', 'original']);
+  });
+
+  it('restores a branch inside a read-only step\'s turn with none of the user\'s servers', async (t) => {
+    const { server, runtime } = setup(t, { userServers: ['mail'], userStatus: 'connected', statusFollowsConfig: true,
+      workspaceMcpServers: () => ['mail'], turnGuard: () => 'readonly',
+      nodes: [{ id: 'branch', workspace_id: 'ws', kind: 'chat', status: 'idle', runtime_id: 'codex', external_session_id: 'thread-old' }] });
+    await runtime.loadSession({ sessionId: 'branch', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' });
+    assert.deepEqual(server.find('thread/resume')!.params.config.mcp_servers.mail, { enabled: false });
+  });
+
+  it('refuses to open a read-only workflow branch whose thread keeps a user server on', async (t) => {
+    const { runtime } = setup(t, { userServers: ['mail'], userStatus: 'connected' });
+    await assert.rejects(runtime.newSession({ sessionId: 'branch', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm', hostMcpOnly: true }),
+      /Codex cannot run this read-only workflow step: MCP servers Michi could not turn off: mail/);
+  });
+
+  for (const [name, titleStatuses] of [
+    ['enabled server', () => [{ name: 'mail', runtimeStatus: 'connected' }]],
+    ['status failure', () => { throw new Error('status unavailable'); }],
+  ] as const) {
+    it(`uses a local title for a read-only step after title thread ${name}`, async (t) => {
+      const { runtime, server } = setup(t, { title: true, completeChatTurns: true, turnGuard: () => 'readonly', titleStatuses });
+      const chat = await runtime.newSession({ sessionId: 'one', cwd: os.tmpdir(), model: 'm' });
+      const titles = [];
+      for await (const event of chat.send('Check the invoice.')) if (event.kind === 'title') titles.push(event.title);
+      assert.deepEqual(server.all('turn/start').map(r => r.params.threadId), [chat.nativeSessionId]);
+      assert.ok(server.find('mcpServerStatus/list', p => p.threadId.startsWith('title-')));
+      assert.deepEqual(titles, ['Check the invoice']);
+    });
+  }
+
+  it('cancels at the MCP session_state before dispatch', async (t) => {
+    const { runtime, server } = setup(t, { title: true, userServers: ['mail'], userStatus: 'failed',
+      completeChatTurns: true, workspaceMcpServers: () => ['mail'] });
+    const chat = await runtime.newSession({ sessionId: 'one', workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' });
+    const turn = chat.send('hello');
+    assert.equal((await turn.next()).value.kind, 'session_state');
+    await chat.cancel();
+    const remaining = [];
+    for await (const event of turn) remaining.push(event);
+    assert.deepEqual(remaining, [{ kind: 'turn_end', stopReason: 'cancelled' }]);
+    assert.equal(server.all('turn/start').length, 0);
+    assert.equal(server.find('thread/start', p => p.ephemeral), undefined);
+  });
+
+  it('publishes selected MCP failures at attachment and clears them after recovery', async (t) => {
+    for (const status of ['failed', 'authenticationRequired']) {
+      const { runtime, server } = setup(t, { userServers: ['mail', 'other'], userStatus: status,
+        workspaceMcpServers: () => ['mail'] });
+      const chat = await runtime.newSession({ sessionId: status, workspaceId: 'ws', cwd: os.tmpdir(), model: 'm' });
+      const errors = chat.getSessionState?.().mcpErrors;
+      assert.deepEqual(errors?.map(e => e.serverName), ['mail']);
+      assert.match(errors![0].error, status === 'failed' ? /fail/i : /auth/i);
+      let updates = 0;
+      const unsubscribe = chat.onSessionState!(() => { updates++; });
+      server.emit('another-thread', 'mcpServer/startupStatus/updated', { name: 'mail', status: 'ready' });
+      assert.equal(updates, 0);
+      server.emit(chat.nativeSessionId!, 'mcpServer/startupStatus/updated', { name: 'mail', status: 'ready' });
+      assert.equal(updates, 1);
+      assert.deepEqual(chat.getSessionState!().mcpErrors, []);
+      unsubscribe();
+    }
   });
 
   it('only warns when a user server is still open, and the chat opens', async (t) => {

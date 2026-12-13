@@ -90,7 +90,7 @@ button.pv-where { cursor: pointer; }
 .pv-sheet { display: flex; flex-direction: column; min-height: 0; }
 .pv-fold { display: flex; align-items: center; gap: 4px; width: calc(100% - 16px); margin: 4px 8px 0; padding: 5px 4px; border: 0; border-radius: var(--ui-radius-sm);
   background: none; font: inherit; font-size: var(--fs-xs); color: var(--term-muted); text-align: left; cursor: pointer; }
-.pv-fold svg { transition: transform 260ms var(--ease-out, ease-out); }
+.pv-fold svg { transition: transform var(--t-soft) var(--t-ease); }
 .pv-fold[aria-expanded='true'] svg { transform: rotate(90deg); }
 
 /* The field a note is written in (NoteItems.tsx) */
@@ -111,16 +111,16 @@ button.pv-where { cursor: pointer; }
 .pv-pin { position: absolute; pointer-events: auto; min-width: 22px; height: 22px; padding: 0 6px; border: 2px solid var(--term-surface);
   border-radius: 11px 11px 11px 2px; background: var(--term-fg); color: var(--term-surface); font: 600 var(--fs-2xs) / 1 var(--ui-font);
   font-variant-numeric: tabular-nums; display: grid; place-items: center; cursor: pointer; box-shadow: var(--term-float-shadow);
-  transform: translate(-2px, calc(-100% + 2px)); transition: transform 60ms ease-out; }
+  transform: translate(-2px, calc(-100% + 2px)); transition: transform var(--t-quick) var(--t-ease); }
 .pv-pin[data-agent] { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
 .pv-pin[data-fit='changed'] { border-style: dashed; }
-.pv-pin[aria-pressed='true'] { transform: translate(-2px, calc(-100% + 2px)) scale(1.1); }
+.pv-pin[aria-pressed='true'] { transform: translate(-2px, calc(-100% + 2px)) scale(var(--pv-pin-scale, 1.1)); }
 .pv-pin[aria-pressed='true'] { outline: 2px solid color-mix(in srgb, var(--term-accent) 45%, transparent); outline-offset: 1px; }
 .pv-pin:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 /* A passage's pin sits in the margin beside its first line; pinnable Markdown keeps a wider right margin for it. */
 .pv-body[data-pins='markdown'] .pv-doc { padding-right: 44px; }
 .pv-pin[data-kind='text'] { border-radius: 11px; transform: translate(-50%, -50%); }
-.pv-pin[data-kind='text'][aria-pressed='true'] { transform: translate(-50%, -50%) scale(1.1); }
+.pv-pin[data-kind='text'][aria-pressed='true'] { transform: translate(-50%, -50%) scale(var(--pv-pin-scale, 1.1)); }
 ::highlight(michi-note) { background-color: color-mix(in srgb, var(--term-accent) 16%, transparent); }
 ::highlight(michi-note-active) { background-color: color-mix(in srgb, var(--term-accent) 32%, transparent); }
 .pv-body[data-picking] .pv-image img { cursor: crosshair; }
@@ -147,10 +147,14 @@ button.pv-where { cursor: pointer; }
   button.pv-where:hover { color: var(--term-accent-text); text-decoration: underline; }
   .pv-repin:hover { text-decoration: underline; }
   .pv-fold:hover { background: var(--term-hover-bg); color: var(--term-fg); }
-  .pv-pin:hover { transform: translate(-2px, calc(-100% + 2px)) scale(1.1); }
-  .pv-pin[data-kind='text']:hover { transform: translate(-50%, -50%) scale(1.1); }
+  .pv-pin:hover { transform: translate(-2px, calc(-100% + 2px)) scale(var(--pv-pin-scale, 1.1)); }
+  .pv-pin[data-kind='text']:hover { transform: translate(-50%, -50%) scale(var(--pv-pin-scale, 1.1)); }
   .pv-selnote__btn:hover { background: var(--term-hover-bg); }
 }
+@media (prefers-reduced-motion: reduce) {
+  .pv-pin { --pv-pin-scale: 1; }
+}
+:root[data-reduce-motion='on'] .pv-pin { --pv-pin-scale: 1; }
 /* Touch: bars and their buttons at ST-21's sizes. */
 @media (pointer: coarse) {
   .pv-bar, .pv-list__head { height: 44px; }

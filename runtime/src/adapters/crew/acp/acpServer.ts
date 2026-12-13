@@ -23,7 +23,6 @@ import {
     messageNotice,
     sanitizeErrorMessage,
     stopReport,
-    translateFrame,
     type AcpUpdate,
     type CrewStopReport,
 } from './crewFrames';
@@ -685,16 +684,16 @@ class CrewAcpServerImpl {
                     continue;
                 }
                 const update = event.kind === 'receipt' ? messageNotice(RECEIPT_NOTICE)
-                    : translateFrame(event.frame,
+                    : projection.frame(event.frame,
                         this.dashboardBaseUrl ? `${this.dashboardBaseUrl}/chat/${encodeURIComponent(sessionId)}?sid=${encodeURIComponent(sessionId)}` : undefined);
                 if (update) this.notifyUpdate(sessionId, update);
             }
             failed = streamError !== undefined;
         } finally {
+            turn.unsubscribe?.();
             approvalController.abort();
             turn.controller.signal.removeEventListener('abort', abortApprovals);
             await approvals;
-            turn.unsubscribe?.();
             await projection.finish(failed || turn.cancelled);
         }
         if (streamError && !turn.cancelled) {

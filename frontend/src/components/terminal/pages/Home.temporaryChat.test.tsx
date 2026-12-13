@@ -1,9 +1,9 @@
+import { MotionGlobalConfig } from 'motion/react';
 /**
  * Home while its temporary-chat switch is on: the hero says what the chat it
  * starts will and won't do, the cards and Home's page are not shown, and the
  * composer (the same one, so a draft stays) is told the chat is temporary.
  */
-import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { HomeCard, HomeCardsDto } from 'michi-shared';
@@ -60,7 +60,7 @@ function answer(extra: Partial<HomeCardsDto> = {}): HomeCardsDto {
 }
 
 const lastComposerProps = () => composer.props.mock.calls.at(-1)?.[0];
-const DETAIL = 'Michi won’t use your memories, and other chats can’t read this one. It stays in your history. This can’t be changed after you send.';
+const DETAIL = 'Memory is off here, and other chats can’t read it. This can’t be changed after you send.';
 
 async function renderHome() {
   const view = render(<TerminalHome onSubmitted={() => {}} />);
@@ -106,6 +106,7 @@ describe('Home with its temporary-chat switch on', () => {
 
   it('switches back and forth with the same composer, so a draft stays', async () => {
     await renderHome();
+    MotionGlobalConfig.skipAnimations = false;
     // Direction B (Q44): the time of day and Jump back in.
     expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^_ Good (morning|afternoon|evening)$/);
     expect(screen.queryAllByTestId('home-recent')).toHaveLength(1);
@@ -114,14 +115,16 @@ describe('Home with its temporary-chat switch on', () => {
 
     act(() => setTemporaryChatDraft(true));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('_ Nothing here goes into memory.');
-    expect(screen.queryAllByTestId('home-recent')).toHaveLength(0);
+    expect(screen.getByTestId('home-recent').closest('[inert]')).toBeTruthy();
     expect(screen.getByTestId('composer')).toBe(input);
     expect(input.getAttribute('data-temporary')).toBe('true');
 
     act(() => setTemporaryChatDraft(false));
     expect(screen.queryAllByTestId('home-recent')).toHaveLength(1);
-    expect(screen.queryByText(DETAIL)).toBeNull();
+    expect(screen.getByText(DETAIL).closest('[inert]')).toBeTruthy();
     expect(screen.getByTestId('composer')).toBe(input);
     expect(composer.mounts).toBe(1);
   });
 });
+
+afterEach(() => { MotionGlobalConfig.skipAnimations = true; });

@@ -1,9 +1,13 @@
+import { WorkspaceChipName } from '../../WorkspaceChipName';
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
 import { BranchIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon } from '../../icons';
 import { useChatProjects } from '../../../../state/chatStore';
 import { isSystemWorkspace } from '../../../../state/assistant/systemWorkspace';
-import { backendConnectionIdForWorkspace } from '../../../../config/backendConnections';
+import { backendConnectionIdForWorkspace, workspaceBackendApiBase } from '../../../../config/backendConnections';
+import { usePhoneLayout } from '../../../../hooks/usePhoneLayout';
+import { usePrefsContext } from '../../../../state/prefs';
+import { DictationButton, useDictationControls, useFocusWithin } from '../../composerDictation';
 import {
   closeNewChatSheet,
   requestSpaceConversation,
@@ -36,7 +40,14 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
     ?? workspaces.find((workspace) => workspace.id === activeProjectId)
     ?? workspaces[0]
     ?? null;
-  const [draft, setDraft] = React.useState<{ value: string; mentions: MentionRecord[] }>({ value: sheet.text, mentions: [] });
+  const label = chosen?.name ?? 'No workspace';
+  const [draft, setDraftState] = React.useState<{ value: string; mentions: MentionRecord[] }>({ value: sheet.text, mentions: [] });
+  // Read at send time: a dictation's final lands and sends in one tick, before a render.
+  const draftRef = React.useRef(draft);
+  const setDraft = React.useCallback((next: { value: string; mentions: MentionRecord[] }) => {
+    draftRef.current = next;
+    setDraftState(next);
+  }, []);
   const [menuAnchor, setMenuAnchor] = React.useState<HTMLButtonElement | null>(null);
   const editorRef = React.useRef<MentionEditorHandle>(null);
   const sectionRef = React.useRef<HTMLElement>(null);
@@ -46,7 +57,7 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
     if (seededSeq.current === sheet.seq) return;
     seededSeq.current = sheet.seq;
     setDraft({ value: sheet.text, mentions: [] });
-  }, [sheet.seq, sheet.text]);
+  }, [setDraft, sheet.seq, sheet.text]);
 
   React.useEffect(() => {
     // A next step far down the page opens the sheet at the page's top.
@@ -71,6 +82,7 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
   const text = draft.value.trim();
   const canStart = Boolean(chosen && text && scope.pageId);
   const start = () => {
+    const text = draftRef.current.value.trim();
     if (!chosen || !text || !scope.pageId) return;
     returnFocus();
     requestSpaceConversation({
@@ -82,11 +94,21 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
     });
   };
 
+  // Dictation as in a pane's composer; shortcuts reach it while it holds focus.
+  const phone = usePhoneLayout();
+  const focusWithin = useFocusWithin();
+  const dictationPrefs = usePrefsContext()?.prefs;
+  const dictationShortcut = dictationPrefs?.dictationShortcut;
+  const dictation = useDictationControls({ base: chosen ? workspaceBackendApiBase(chosen.id) : undefined,
+    focused: focusWithin.focused, editorRef, send: start, phone, shortcut: dictationShortcut, language: dictationPrefs?.dictationLanguage });
+
   return (
     <section
       ref={sectionRef}
       className="space-new-chat"
       aria-label="Start a task"
+      onFocus={focusWithin.onFocus}
+      onBlur={focusWithin.onBlur}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || isImeComposing(event) || menuAnchor || escapeTakenBefore(event.nativeEvent)) return;
         event.preventDefault();
@@ -96,6 +118,7 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
       <ComposerShell
         position="static"
         preBlocks={(
+          <>
           <div className="space-new-chat__head">
             <ChatIcon aria-hidden="true" />
             <b>Start a task</b>
@@ -110,7 +133,7 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
               onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}
             >
               <FolderIcon size="sm" aria-hidden="true" />
-              <span>{chosen?.name ?? 'No workspace'}</span>
+              <WorkspaceChipName label={label} />
               <ChevronDownIcon size="sm" aria-hidden="true" />
             </button>
             <span className="space-new-chat__spacer" />
@@ -118,6 +141,8 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
               <CloseIcon aria-hidden="true" />
             </button>
           </div>
+          {dictation.notice}
+          </>
         )}
         input={(
           <LazyMentionEditor
@@ -130,7 +155,8 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
             artifacts={NONE}
             currentNodeId="__space_new_chat__"
             enableSlash={false}
-            onSubmit={start}
+            placeholder={dictation.listening ? 'Listening…' : undefined}
+            onSubmit={dictation.submitOr(start)}
           />
         )}
         toolbarLeft={(
@@ -142,7 +168,8 @@ export function NewChatSheet({ sheet, scope }: { sheet: NewChatSheetState; scope
         toolbarRight={(
           <>
             <span className="space-new-chat__hint">Follow progress here; the full chat and replies are on the chat page</span>
-            <Button variant="primary" size="sm" disabled={!canStart} onClick={start}>Start</Button>
+            {dictation.button && <DictationButton dictation={dictation.button} phone={phone} />}
+            <Button variant="primary" size="sm" disabled={!canStart && !dictation.active} onClick={dictation.submitOr(start)}>Start</Button>
           </>
         )}
       />

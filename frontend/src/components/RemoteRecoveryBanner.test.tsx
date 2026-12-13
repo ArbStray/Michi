@@ -116,7 +116,7 @@ it('keeps redacted history through retries and removes only the recovered machin
   act(() => { reportRemoteRecoveryFailure(remote, new Error('VPN unavailable')); });
   expect((screen.getByLabelText('Connection log') as HTMLTextAreaElement).value).toContain('attempt 2');
   fireEvent.click(screen.getByRole('button', { name: 'Copy diagnostics' }));
-  await screen.findByText('Diagnostics copied.');
+  expect((await screen.findByText('Diagnostics copied.')).classList.contains('sr-only')).toBe(true);
   expect(copy.mock.calls[0][0]).toContain('VPN unavailable');
   expect(copy.mock.calls[0][0]).not.toContain('private-value');
   act(() => { reportRemoteRecoveryFailure(other, new Error('offline')); });
@@ -142,11 +142,16 @@ it('retries only the chosen machine and disables its action while a retry is in 
     elapseGracePeriod();
     fireEvent.click(screen.getByRole('button', { name: /Remote connection details:/ }));
     const machine = within(screen.getByRole('region', { name: 'Remote recovery: build+' }));
-    fireEvent.click(machine.getByRole('button', { name: 'Try again' }));
+    const retryButton = machine.getByRole('button', { name: 'Try again' });
+    retryButton.focus();
+    fireEvent.click(retryButton);
+    expect(document.activeElement).toBe(retryButton);
+    expect(retryButton.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(retryButton);
     expect(retry).toHaveBeenCalledOnce();
     expect(mocks.recover).not.toHaveBeenCalled();
     expect((retry.mock.calls[0][0] as CustomEvent).detail).toEqual({ connectionId: 'c' });
-    expect((machine.getByRole('button', { name: 'Trying…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(machine.getByRole('button', { name: 'Trying…' }).getAttribute('aria-disabled')).toBe('true');
     expect(getRemoteRecoveryIssues()[1].retrying).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(retry).toHaveBeenCalledOnce();
@@ -169,7 +174,7 @@ it('asks the gateway to recover a loaded SSH machine when no workspace load take
   const machine = within(screen.getByRole('region', { name: 'Remote recovery: build+' }));
   fireEvent.click(machine.getByRole('button', { name: 'Try again' }));
   expect(mocks.recover).toHaveBeenCalledExactlyOnceWith('c');
-  expect((machine.getByRole('button', { name: 'Trying…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(machine.getByRole('button', { name: 'Trying…' }).getAttribute('aria-disabled')).toBe('true');
   // Accepting the request does not settle it: the recovery monitor reports its outcome.
   await act(async () => { accept(); });
   expect(getRemoteRecoveryIssues()[0].retrying).toBe(true);

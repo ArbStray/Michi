@@ -3,9 +3,9 @@ import { formFieldInitialValue } from 'michi-shared';
 import type { PageBlock } from '../content/page/vendor-blocks/shared/desk-blocks';
 import { blankValue, type FieldRaw } from '../content/page/vendor-blocks/src/desk/blocks/catalog/interactive/fieldValues';
 import { CHAT_BLOCK_STRINGS as s } from './chatBlockLocale';
-import { AnswerList, AnswerRow, CantAnswer, CardHead, CardRoot, FormReceipt, PickedBox, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
+import { AnswerList, AnswerRow, CantAnswer, CardHandoff, CardHead, CardRoot, FormReceipt, PickedBox, SendFailedFoot, WaitingFoot } from './ChatBlockCard';
 import { ChatField, chatAnswerOf, fieldProblem, fieldValueText, settledRaw, type OwnAnswer } from './ChatFields';
-import { useChatBlockAnswer, type ChatCardHost } from './useChatBlockAnswer';
+import { useChatBlockAnswer, type ChatCardHost, type ChatBlockAnswer } from './useChatBlockAnswer';
 
 /** A form block as the display catalog reads it (asRichBlock), with the id Michi gave it. */
 export type ChatForm = Extract<PageBlock, { type: 'form' }>;
@@ -19,8 +19,12 @@ export type ChatForm = Extract<PageBlock, { type: 'form' }>;
  * cannot be read is turned back under its field, and focus goes to the
  * first. Submitted, it is a row with every answer listed under it.
  */
-export function ChatFormCard({ form, host }: { form: ChatForm; host: ChatCardHost }) {
-  const answer = useChatBlockAnswer({ block: form, ...host });
+export function ChatFormCard(props: { form: ChatForm; host: ChatCardHost }) {
+  const answer = useChatBlockAnswer({ block: props.form, ...props.host });
+  return <CardHandoff phase={answer.phase} loading={answer.loading}><FormContents {...props} answer={answer} /></CardHandoff>;
+}
+
+function FormContents({ form, answer }: Parameters<typeof ChatFormCard>[0] & { answer: ChatBlockAnswer }) {
   const { fields, title } = form;
   const [raw, setRaw] = useState<FieldRaw[]>(() => fields.map(blankValue));
   const [own, setOwn] = useState<OwnAnswer[]>(() => fields.map(() => null));

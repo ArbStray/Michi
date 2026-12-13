@@ -2,7 +2,7 @@ import type React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react';
 import WorkspaceTree from './WorkspaceTree';
-import { ChatProvider, useChatActions } from '../../state/chatStore';
+import { ChatProvider, useChatActions, useChatProjects } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 
@@ -17,10 +17,13 @@ vi.mock('../../services/api', async (importOriginal) => {
     fetchAllWorkspacesMeta: vi.fn().mockResolvedValue([]),
     fetchTreeMessages: vi.fn().mockResolvedValue([]),
     fetchWorkspaces: vi.fn().mockResolvedValue([]),
-    fetchWorkspace: vi.fn().mockResolvedValue(null),
     warmCwd: vi.fn().mockResolvedValue(undefined),
   };
 });
+
+// jsdom has no CSS.escape; opening another workspace's thread scrolls its row into view with it.
+if (typeof CSS === 'undefined') (globalThis as { CSS?: unknown }).CSS = {};
+if (!CSS.escape) CSS.escape = (value: string) => value;
 
 beforeEach(() => {
   cleanup();
@@ -103,13 +106,6 @@ function renderTree() {
 }
 
 describe('WorkspaceTree', () => {
-  it('leaves the classic row style without the neutral folder glyph', async () => {
-    localStorage.setItem('michi:v1:prefs', JSON.stringify({ sidebarRowStyle: 'classic' }));
-    renderTree();
-    await screen.findByText('Child of A');
-    expect(screen.queryByTestId('workspace-folder-icon')).toBeNull();
-  });
-
   it('closes a branch menu on a second press of its ⋯', async () => {
     renderTree();
     const kebab = await screen.findByRole('button', { name: 'Actions for Child of A' });
@@ -154,21 +150,38 @@ describe('WorkspaceTree', () => {
     }
   });
 
-  it('clicking an expanded but inactive workspace activates without collapsing; a second click on the now-active workspace collapses', async () => {
-    renderTree();
-    // 1. Expand p2 (collapsed → expanded). p2 is now active + expanded.
-    fireEvent.click(await screen.findByText('Other workspace'));
+  it('clicking or pressing Enter on a workspace header only folds it: the active workspace stays', async () => {
+    function ActiveProbe() {
+      const { activeProjectId } = useChatProjects();
+      return <span data-testid="active">{activeProjectId}</span>;
+    }
+    const seed = fixture();
+    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, ...seed, activeProjectId: 'p1' }));
+    localStorage.setItem('michi:migrated', '1');
+    render(
+      <PrefsProvider>
+        <ChatProvider>
+          <WorkspaceTree />
+          <ActiveProbe />
+        </ChatProvider>
+      </PrefsProvider>,
+    );
+    const other = await screen.findByRole('button', { name: 'Other workspace' });
+    fireEvent.click(other);
     expect(await screen.findByText('P2 thread')).toBeTruthy();
-    // 2. Click p1 (expanded, inactive) → just activates, p1 stays expanded
-    //    AND p2 (now inactive) stays expanded.
-    fireEvent.click(screen.getByText('Active workspace'));
-    expect(screen.getByText('Active thread')).toBeTruthy();
-    expect(screen.getByText('P2 thread')).toBeTruthy();
-    // 3. Second click on p1 (now active + expanded) → collapses p1.
+    expect(screen.getByTestId('active').textContent).toBe('p1');
+    // The active workspace folds and unfolds the same way, and p2 keeps its state.
     fireEvent.click(screen.getByText('Active workspace'));
     expect(screen.queryByText('Active thread')).toBeNull();
-    // p2 unaffected.
     expect(screen.getByText('P2 thread')).toBeTruthy();
+    fireEvent.keyDown(other, { key: 'Enter' });
+    expect(screen.queryByText('P2 thread')).toBeNull();
+    fireEvent.keyDown(other, { key: ' ' });
+    expect(screen.getByText('P2 thread')).toBeTruthy();
+    expect(screen.getByTestId('active').textContent).toBe('p1');
+    // Opening one of its threads is what switches.
+    fireEvent.click(screen.getByText('P2 thread'));
+    await waitFor(() => expect(screen.getByTestId('active').textContent).toBe('p2'));
   });
 
   it('switching threads from a thread row keeps every thread expanded as it was', async () => {
@@ -191,10 +204,9 @@ describe('WorkspaceTree', () => {
     expect(await screen.findByText('Child of B')).toBeTruthy();
     expect(screen.getByText('Child of A')).toBeTruthy();
 
-    // Expand the other workspace while keeping p1 active; its active thread
+    // Unfold the other workspace; p1 stays active, and p2's active thread
     // shows expanded by default.
     fireEvent.click(screen.getByText('Other workspace'));
-    fireEvent.click(screen.getByText('Active workspace'));
     expect(await screen.findByText('Child of P2')).toBeTruthy();
 
     // Cross workspace: switching to that thread must not collapse it.
@@ -207,7 +219,7 @@ describe('WorkspaceTree', () => {
 
   it('shows only the five most recent live threads until expanded', async () => {
     const nodes: Record<string, ChatNodeState> = {};
-    const trees = Array.from({ length: 6 }, (_, index) => {
+    const trees = Array.from({ length: 7 }, (_, index) => {
       const n = index + 1;
       const rootNodeId = `root${n}`;
       nodes[rootNodeId] = {
@@ -246,13 +258,56 @@ describe('WorkspaceTree', () => {
     expect(screen.getByText('Thread 5')).toBeTruthy();
     expect(screen.queryByText('Thread 6')).toBeNull();
     // It names what the click brings in.
-    fireEvent.click(screen.getByText('Show 1 more'));
+    fireEvent.click(screen.getByText('Show 2 more'));
     expect(await screen.findByText('Thread 6')).toBeTruthy();
+  });
+
+
+  it('shows the one thread over the limit instead of a row that says "Show 1 more"', async () => {
+    const nodes: Record<string, ChatNodeState> = {};
+    const trees = Array.from({ length: 6 }, (_, index) => {
+      const n = index + 1;
+      const rootNodeId = `root${n}`;
+      nodes[rootNodeId] = {
+        nodeId: rootNodeId,
+        chatId: null,
+        projectId: 'p1',
+        kind: 'chat',
+        title: `Thread ${n}`,
+        messages: [],
+        followUps: [],
+        status: 'idle',
+      };
+      return {
+        id: `t${n}`,
+        rootNodeId,
+        createdAt: n,
+        lastActiveAt: 1000 - n,
+      };
+    });
+    const projects: Project[] = [
+      {
+        id: 'p1',
+        name: 'Active workspace',
+        cwd: '~/x',
+        chatIds: Object.keys(nodes),
+        edges: [],
+        trees,
+        activeTreeId: 't1',
+        createdAt: 0,
+      },
+    ];
+
+    renderTreeWith({ nodes, projects });
+
+    expect(await screen.findByText('Thread 1')).toBeTruthy();
+    expect(screen.getByText('Thread 6')).toBeTruthy();
+    expect(screen.queryByText('Show 1 more')).toBeNull();
   });
 
   it('counts Merged threads separately from regular threads', async () => {
     const nodes: Record<string, ChatNodeState> = {};
-    const regularTrees = Array.from({ length: 6 }, (_, index) => {
+    const regularTrees = Array.from({ length: 7 }, (_, index) => {
       const n = index + 1;
       const rootNodeId = `regular${n}`;
       nodes[rootNodeId] = {
@@ -383,15 +438,16 @@ describe('WorkspaceTree', () => {
   });
 
   // Running work, open panes and pins: earlierWorkspaces.test.ts.
-  it('moves a workspace out of Earlier when it becomes the active one', async () => {
+  it('moves a workspace out of Earlier when one of its threads is opened', async () => {
     const { nodes, projects } = fixture();
     projects[1].trees[0].lastActiveAt = Date.now() - 60 * DAY;
     renderTreeWith({ nodes, projects });
     fireEvent.click(await screen.findByRole('button', { name: 'Earlier, 1 workspace' }));
     const group = screen.getByRole('group', { name: 'Earlier workspaces' });
+    // Its header only unfolds it in place; opening its thread makes it active.
     fireEvent.click(within(group).getByText('Other workspace'));
-    expect(await screen.findByText('P2 thread')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Earlier workspaces' })).toBeNull();
+    fireEvent.click(await within(group).findByText('P2 thread'));
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Earlier workspaces' })).toBeNull());
     expect(screen.queryByRole('button', { name: /^Earlier/ })).toBeNull();
     // Now p1 is the one not active, but it was used today.
     expect(screen.getByText('Active workspace')).toBeTruthy();
@@ -498,9 +554,8 @@ describe('WorkspaceTree collapsed workspace rail', () => {
     actionsRef.current = useChatActions();
     return null;
   }
-  function renderStyled(style: 'classic' | 'square-full') {
+  function renderTreeWithActions() {
     const { nodes, projects } = fixture();
-    localStorage.setItem('michi:v1:prefs', JSON.stringify({ sidebarRowStyle: style }));
     localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
     localStorage.setItem('michi:migrated', '1');
     render(
@@ -515,19 +570,19 @@ describe('WorkspaceTree collapsed workspace rail', () => {
   const rail = (projectId: string) =>
     screen.getByTestId(`workspace-row-${projectId}`).querySelector('[data-context-target]')!.lastElementChild as HTMLElement;
 
-  it.each([['classic', '2px'], ['square-full', '3px']] as const)('runs in the run colour while a chat inside streams (%s)', async (style, right) => {
-    renderStyled(style);
+  it('runs in the run colour while a chat inside streams', async () => {
+    renderTreeWithActions();
     await screen.findByText('Child of A');
     act(() => {
       actionsRef.current!.dispatch({ type: 'user-send', nodeId: 'rootP2', userText: 'hi', assistantId: 'a1' });
     });
     await waitFor(() => expect(rail('p2').style.background).toBe('var(--term-run)'));
     expect(rail('p2').style.color).toBe('var(--term-run)');
-    expect(rail('p2').style.right).toBe(right);
+    expect(rail('p2').style.right).toBe('3px');
   });
 
-  it.each([['classic', 'var(--term-accent)'], ['square-full', 'var(--term-line-s)']] as const)('marks an open pane inside with the threads\' idle rail (%s)', async (style, background) => {
-    renderStyled(style);
+  it('marks an open pane inside with the threads\' idle rail', async () => {
+    renderTreeWithActions();
     await screen.findByText('Child of A');
     act(() => {
       actionsRef.current!.openPane('childA');
@@ -536,7 +591,7 @@ describe('WorkspaceTree collapsed workspace rail', () => {
     });
     fireEvent.click(screen.getByText('Active workspace'));
     await waitFor(() => expect(screen.queryByText('Child of A')).toBeNull());
-    expect(rail('p1').style.background).toBe(background);
+    expect(rail('p1').style.background).toBe('var(--term-line-s)');
   });
 });
 

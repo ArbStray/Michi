@@ -13,7 +13,7 @@ import type { NormalizedEvent } from '../src/services/chatEvents';
 import { chatOwner } from './helpers/owners';
 
 type Mode = 'answer' | 'summary' | 'fail';
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 function deferred() {
   let resolve!: () => void;

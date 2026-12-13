@@ -13,7 +13,7 @@ const run = {
   summary: 'The build is green.', error: null, scheduledOnly: true,
 };
 
-async function boot(page: Page) {
+async function boot(page: Page, prompt = 'Check the nightly build.') {
   await page.addInitScript(() => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, reduceMotion: true }));
     localStorage.setItem('michi:migrated', '1');
@@ -33,7 +33,7 @@ async function boot(page: Page) {
       edges: [],
       messages: [
         { id: 'u0', node_id: 'n-user', role: 'user', content: 'Draft the release notes', seq: 0, created_at: 1 },
-        { id: 'u1', node_id: 'n-run', role: 'user', content: 'Check the nightly build.', seq: 0, created_at: 2,
+        { id: 'u1', node_id: 'n-run', role: 'user', content: prompt, seq: 0, created_at: 2,
           metadata: JSON.stringify({ scheduledJobId: 'job-1' }) },
         { id: 'a1', node_id: 'n-run', role: 'assistant', content: 'The build is green. No new test failures since yesterday.', seq: 1, created_at: 3 },
       ],
@@ -48,7 +48,7 @@ async function boot(page: Page) {
       if (path === '/api/scheduled-jobs') {
         await route.fulfill({ json: {
           jobs: [{
-            id: 'job-1', workspaceId: 'ws-1', name: 'Nightly check', prompt: 'Check the nightly build.',
+            id: 'job-1', workspaceId: 'ws-1', name: 'Nightly check', prompt,
             schedule: { kind: 'every', everySeconds: 86_400 }, enabled: true, autoPaused: false,
             runtimeId: null, providerId: null, modelId: null, reasoning: null, permissionMode: 'trust',
             sessionMode: 'fresh', visibility: 'scheduled', notify: true, timeoutSeconds: 1800, consecutiveFailures: 0,
@@ -85,6 +85,8 @@ test('a Scheduled-only run stays out of the conversations and opens read-only in
   await openArea(page, 'scheduled');
   await page.getByRole('button', { name: 'Open Nightly check', exact: true }).click();
   const detail = page.getByRole('dialog', { name: 'Scheduled job', exact: true });
+  // The job's settings wait under Details, below its runs.
+  await detail.getByRole('button', { name: 'Details', exact: true }).click();
   await expect(detail.getByText('Only in Scheduled')).toBeVisible();
   await detail.getByRole('button', { name: /Succeeded run from .*open run/ }).click();
 
@@ -103,4 +105,38 @@ test('a Scheduled-only run stays out of the conversations and opens read-only in
   await viewer.getByRole('button', { name: 'Nightly check details and runs' }).click();
   await expect(page.getByRole('dialog', { name: 'Scheduled job', exact: true })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('opening a finished run previews its long prompt above the answer', async ({ page }) => {
+  const longPrompt = [
+    'Check the nightly build and summarize its result.',
+    ...Array.from({ length: 12 }, (_, index) => `Check the result of stage ${index + 1}.`),
+    'Include the [build report](https://example.com/build).',
+  ].join('\n');
+  await boot(page, longPrompt);
+  await openArea(page, 'scheduled');
+  await page.getByRole('button', { name: 'Open Nightly check', exact: true }).click();
+  await page.getByRole('button', { name: /Succeeded run from .*open run/ }).click();
+  const viewer = page.getByRole('region', { name: 'Nightly check run', exact: true });
+  const toggle = viewer.getByRole('button', { name: 'Scheduled prompt', exact: true });
+  const prompt = viewer.locator('.mm-plan-result__body');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(prompt).toContainText('Check the nightly build');
+    const height = () => prompt.evaluate(el => el.getBoundingClientRect().height);
+    const preview = await height();
+    const lineHeight = await prompt.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+    expect(preview).toBeCloseTo(3 * lineHeight, 0);
+    await expect(viewer.getByText('No new test failures since yesterday.')).toBeInViewport();
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(height).toBeGreaterThan(preview * 3);
+    await page.keyboard.press('Space');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(height).toBeCloseTo(preview, 0);
+  }
+  await prompt.getByRole('link', { name: 'build report' }).focus();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 });

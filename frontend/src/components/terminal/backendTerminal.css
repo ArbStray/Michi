@@ -3,15 +3,18 @@
   height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 8px; flex-shrink: 0;
   border-bottom: 1px solid var(--term-line); font-size: var(--fs-xs); color: var(--term-muted);
 }
+.backend-terminal__dot { transition: color var(--t-brief) var(--t-ease); }
+.backend-terminal__labels { position: relative; display: inline-flex; justify-content: flex-end; align-items: center; overflow: hidden; }
 .backend-terminal__dot--wait { animation: backend-terminal-breathe var(--t-loop) ease-in-out infinite; }
 .backend-terminal__cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backend-terminal__shared {
-  display: inline-flex; align-items: center; height: 18px; padding: 0 6px; white-space: nowrap;
+  display: inline-flex; align-items: center; height: 18px; margin-right: 8px; padding: 0 6px; white-space: nowrap;
   border: 1px solid var(--term-line); border-radius: var(--ui-radius-pill); color: var(--term-mid);
 }
+.backend-terminal__shared[data-leaving] { position: absolute; left: 0; }
 .backend-terminal__status { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .backend-terminal__body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--term-pane-bg); }
-.backend-terminal__host { flex: 1; min-height: 0; min-width: 0; padding: 8px 8px 4px; transition: opacity var(--t-enter) var(--t-ease); }
+.backend-terminal__host { flex: 1; min-height: 0; min-width: 0; padding: 8px 8px 4px; transition: opacity var(--t-brief) var(--t-ease); }
 .backend-terminal__body[data-dim] .backend-terminal__host { opacity: 0.45; }
 .backend-terminal__host[aria-hidden='true'] { visibility: hidden; }
 .backend-terminal__banner {
@@ -46,6 +49,7 @@
   user-select: none; -webkit-user-select: none; touch-action: manipulation;
 }
 .terminal-keybar__key {
+  transition: opacity var(--t-soft) var(--t-ease);
   flex: 1 1 0; min-width: 0; height: 34px; display: inline-flex; align-items: center; justify-content: center;
   border: 0; border-radius: var(--ui-radius-lg); background: var(--term-alt2); color: var(--term-fg);
   font-family: var(--font-mono); font-size: var(--fs-lg); -webkit-tap-highlight-color: transparent; cursor: pointer;

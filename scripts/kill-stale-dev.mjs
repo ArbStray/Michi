@@ -11,14 +11,17 @@ import { execFileSync, execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import guards from './testGuards.cjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Preflight: checkouts installed before runtime/ became a workspace have no
 // node_modules link for it, so backend imports of michi-runtime would
 // fail with a module-not-found error. Resolved from the repo root, not cwd.
+// The fix is an install in the main checkout and worktree-setup in a worktree,
+// where an install would write through the links into the main checkout.
 if (!existsSync(path.join(REPO_ROOT, 'node_modules', 'michi-runtime'))) {
-  console.error('Missing workspace link for runtime/. Run "npm install" from the repo root (a new workspace was added).');
+  console.error(`Missing workspace link for runtime/ (node_modules/michi-runtime).\nFix: ${guards.setupRecipe(REPO_ROOT)}`);
   process.exit(1);
 }
 

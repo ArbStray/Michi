@@ -185,7 +185,7 @@ test('invalid options are refused when the provider is built', () => {
 test('create: the binding has the given fields and callbacks; the sink reaches the tools, never the binding', async (t) => {
   const { provider } = await start(t);
   const { events, sink } = eventSink();
-  const onSaveArtifact = () => null;
+  const onSaveArtifact = () => { throw new Error('unexpected artifact write'); };
   const slot = provider.create('chat-a', '/work/a', 'user-1', { owner: chat('node-a'), sink, onSaveArtifact }, { nodeId: 'node-a' });
   assert.match(slot.slotId, /^[0-9a-f]{32}$/);
   assert.deepEqual(Object.keys(slot), [

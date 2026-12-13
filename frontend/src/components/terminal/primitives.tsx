@@ -22,6 +22,17 @@ export function Dot({ color, size = 6, pulse = false, extraStyle }: { color: str
   );
 }
 
+const REPEAT_PRESS_MS = 150;
+const lastDisclosurePress = new WeakMap<HTMLButtonElement, number>();
+
+/** Worded disclosures turn once for a pointer press. Keyboard and rapid repeats settle immediately. */
+export function timeDisclosureTurn(event: React.MouseEvent<HTMLButtonElement>) {
+  const button = event.currentTarget;
+  const previous = lastDisclosurePress.get(button);
+  button.toggleAttribute('data-instant-turn', !event.detail || (previous !== undefined && event.timeStamp - previous < REPEAT_PRESS_MS));
+  lastDisclosurePress.set(button, event.timeStamp);
+}
+
 /** A disclosure's one ›, turned a quarter while `open`, in place of a ▸ / ▾ swap (index.css .t-chevron). */
 export function DisclosureChevron({ open, style }: { open: boolean; style?: React.CSSProperties }) {
   return <span aria-hidden className="t-chevron" data-open={open || undefined} style={style}>›</span>;

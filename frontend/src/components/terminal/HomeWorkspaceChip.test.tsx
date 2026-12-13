@@ -1,3 +1,4 @@
+import { MotionGlobalConfig } from 'motion/react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, within } from '@testing-library/react';
 import { HomeWorkspaceChip } from './HomeWorkspaceChip';
@@ -162,3 +163,27 @@ describe('HomeWorkspaceChip', () => {
     expect(screen.getAllByText('No workspace')).toHaveLength(1);
   });
 });
+
+it('keeps the outgoing workspace label out of the chip’s accessible name', () => {
+  fireEvent.pointerDown(document.body);
+  const props = { liveProjects: [], onSelect: vi.fn(), onNewWorkspace: vi.fn() };
+  const { rerender } = render(<HomeWorkspaceChip {...props} active={null} />);
+  rerender(<HomeWorkspaceChip {...props} active={proj('r', 'Release planning')} />);
+  const chip = screen.getByRole('button', { name: 'Release planning' });
+  expect(chip.querySelector('[data-leaving]')?.textContent).toBe('No workspace');
+});
+
+it('swaps the name of the workspace on the same button', () => {
+  MotionGlobalConfig.skipAnimations = false;
+  const active = proj('one', 'First');
+  const next = proj('two', 'Second workspace');
+  const props = { liveProjects: [active, next], onSelect: vi.fn(), onNewWorkspace: vi.fn() };
+  const view = render(<HomeWorkspaceChip {...props} active={active} />);
+  const chip = screen.getByRole('button', { name: active.name });
+  fireEvent.pointerDown(chip);
+  view.rerender(<HomeWorkspaceChip {...props} active={next} />);
+  expect(screen.getByRole('button', { name: next.name })).toBe(chip);
+  expect(chip.querySelector('[inert]')?.textContent).toBe(active.name);
+});
+
+afterEach(() => { MotionGlobalConfig.skipAnimations = true; });

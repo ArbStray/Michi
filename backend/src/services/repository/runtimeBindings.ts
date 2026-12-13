@@ -1,6 +1,5 @@
-// Native session ids on node rows. updateNodeResumeBinding is still in ../dbRepository.ts;
-// its header says why.
 import { getDb } from '../db';
+import { writeNodeResumeBinding, type ResumeBindingFields } from '../nodeResumeBinding';
 
 export function setNodeExternalSessionId(nodeId: string, externalSessionId: string): void {
   const result = getDb().prepare('UPDATE nodes SET external_session_id = ?, acp_session_id = ? WHERE id = ?')
@@ -16,4 +15,8 @@ export function getNodeExternalSessionId(nodeId: string): string | null {
   const row = getDb().prepare('SELECT external_session_id FROM nodes WHERE id = ?')
                      .get(nodeId) as { external_session_id: string | null } | undefined;
   return row?.external_session_id ?? null;
+}
+
+export function updateNodeResumeBinding(nodeId: string, fields: ResumeBindingFields): void {
+  writeNodeResumeBinding(getDb(), nodeId, fields);
 }

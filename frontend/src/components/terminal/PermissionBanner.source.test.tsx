@@ -1,9 +1,33 @@
-import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import PermissionBanner from './PermissionBanner';
 
 describe('PermissionBanner source label', () => {
+  it.each([
+    ['allow_always', 'Always allow covers this tool in this chat only.'],
+    ['allow_session', 'Trust covers all tools until this session is recreated or its permissions change.'],
+  ] as const)('explains %s before its buttons', (kind, note) => {
+    render(<PermissionBanner permission={{ title: 'Bash', options: [
+      { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+      { optionId: 'allow', kind, name: 'Allow' },
+    ] }} onRespond={vi.fn()} />);
+    const explanation = screen.getByText(note);
+    const buttons = screen.getAllByRole('button');
+    expect(explanation.compareDocumentPosition(buttons[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(buttons[1].getAttribute('aria-describedby')).toBe(explanation.id);
+    expect(buttons[0].parentElement?.parentElement?.style.gap).toBe('16px');
+    expect(buttons[0].parentElement?.style.gap).toBe('6px');
+  });
+
+  it('gives Always and Trust separate notes when both choices are offered', () => {
+    render(<PermissionBanner permission={{ title: 'Bash', options: [
+      { optionId: 'always', kind: 'allow_always', name: 'Always' },
+      { optionId: 'trust', kind: 'allow_session', name: 'Trust' },
+    ] }} onRespond={vi.fn()} />);
+    expect(screen.getByText('Always allow covers this tool in this chat only.')).toBeTruthy();
+    expect(screen.getByText('Trust covers all tools until this session is recreated or its permissions change.')).toBeTruthy();
+  });
+
   it.each([false, true])('preserves existing input focus when mounted (readOnly=%s)', (readOnly) => {
     const { rerender } = render(<><input aria-label="Message" />{null}</>);
     const input = screen.getByRole('textbox', { name: 'Message' });

@@ -69,8 +69,8 @@ export function MetaAgentGuardAlert({ failures, onRetry, onChangeRuntime }: {
         </p>
       </div>
       <div className="meta-set__alert-actions">
-        <Button variant="primary" size="sm" disabled={retrying} onClick={() => { void retry(); }}>
-          {retrying ? 'Retrying…' : 'Retry'}
+        <Button busy={retrying} busyLabel="Retrying…" variant="primary" size="sm" onClick={() => { void retry(); }}>
+          Retry
         </Button>
         <Button size="sm" onClick={onChangeRuntime}>Change runtime</Button>
         <Button variant="ghost" size="sm" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen((value) => !value)}>

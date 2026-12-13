@@ -3,7 +3,9 @@
  * model that did not answer writes a neutral synthesis (the user's design of
  * 2026-11-25; the v1 stopgap is 624bf7c90).
  *
- *  - t1…t5 answer once, in parallel and read-only, without seeing each other: no review rounds.
+ *  - t1…t5 answer once without seeing each other's answers. Since 2026-12-10 they may
+ *    write, run commands and publish under the caller chat's permissions. Each writes in
+ *    its branch chat's own worktree in parallel, or takes the shared checkout lock on fallback.
  *  - synth starts fresh and gets only the question, the brief and the answers, labelled
  *    A, B, C… in an order drawn with random() before any answer comes. random() is logged,
  *    so a replay or a retry keeps the order. It may check disputed facts with read-only tools.
@@ -38,6 +40,7 @@ export function compareOnWorkflow(): boolean {
 
 /** The answering roles, in the order a branch added on the plan card takes the first free one. */
 export const COMPARE_BRANCH_KEYS: readonly string[] = ['t1', 't2', 't3', 't4', 't5'];
+export const COMPARE_BRANCH_ACCESS = 'write';
 const PLACEHOLDER: Readonly<Record<string, string>> = { t1: 'claude', t2: 'codex', t3: 'kiro', t4: 'pi', t5: 'claude' };
 
 interface Branch {
@@ -111,7 +114,7 @@ return text
 
 /** The template with these branches as its answering roles, each in its context, and synth. */
 function compareScript(branches: readonly Branch[]): string {
-  const roles = branches.map(({ key, context }) => `    ${key}: { runtime: '${PLACEHOLDER[key]}', executor: 'thread', access: 'read-only', context: '${context}' },`);
+  const roles = branches.map(({ key, context }) => `    ${key}: { runtime: '${PLACEHOLDER[key]}', executor: 'thread', access: '${COMPARE_BRANCH_ACCESS}', isolation: 'worktree', context: '${context}' },`);
   return `export const meta = {
   name: 'compare',
   description: 'Asks up to five models the same question, each on its own, then has a model that did not answer compare the answers without knowing which model wrote which',
@@ -120,13 +123,13 @@ function compareScript(branches: readonly Branch[]): string {
   args: {
     question: 'The question every model answers, self-contained',
     brief: 'Optional context every model gets before the question; the synthesis sees it too',
-    branches: 'The models that answer, 1 to 5: [{key: "t1" to "t5", context: "fork" or "fresh"}]; agents gives each key its model, which the legend names',
+    branches: 'One to five answering chats with the starting chat’s permissions: [{key: "t1" to "t5", context: "fork" or "fresh"}]. The agents field sets their models and the read-only synthesis model',
   },
   agents: {
 ${roles.join('\n')}
     synth: { runtime: 'claude', executor: 'thread', access: 'read-only', context: 'fresh' },
   },
-  limits: { tokens: 4000000, wallMin: 120, agents: 20 },
+  limits: { tokens: 16000000, wallMin: 120, agents: 20 },
   phases: [
     { title: 'Answer', detail: 'Each model answers the question on its own, without seeing the others', agents: [${branches.map(({ key }) => `'${key}'`).join(', ')}] },
     { title: 'Synthesize', detail: 'A model that did not answer compares the answers, labelled A, B, C in a random order, checks disputed facts and recommends', agents: ['synth'] },

@@ -200,7 +200,9 @@ describe('ApiKeyGate', () => {
     store.agentStatusUnreachable = true;
     view = render(<ApiKeyGate />);
 
-    expect(await screen.findByText('Backend not reachable')).toBeTruthy();
+    const notice = await screen.findByText('Backend not reachable');
+    const panel = notice.closest('.ui-modal-panel');
+    expect(panel?.closest('[data-anchor]')?.getAttribute('data-anchor')).toBe('top');
     await act(async () => { screen.getByRole('button', { name: 'Retry' }).click(); });
     expect(store.refreshAgentStatus).toHaveBeenCalledOnce();
     // The reload clears the flag at once; the notice stays, in flight, until the reload gives up.

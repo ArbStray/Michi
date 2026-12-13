@@ -23,7 +23,6 @@ import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveWorkspace } from '../src/services/dbRepository';
 import { applyCompanionCard, proposeCompanionCard, setCompanionCardDeps } from '../src/services/companion/cards';
-import { localDateKey } from '../src/services/companion/clock';
 import {
   addGoal,
   decideCard,

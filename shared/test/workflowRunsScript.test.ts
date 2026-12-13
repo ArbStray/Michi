@@ -148,6 +148,13 @@ test('a malformed script plan, or one beside another view, is dropped', () => {
   assert.equal(parsed({ nodes: [], multiModelGraph: { version: 99, phase: 'proposed', title: 'x' }, scriptPlan: PLAN }).scriptPlan, undefined);
 });
 
+test('a queued Start survives the wire and a deferred workflow snapshot', () => {
+  const run = parsed({ nodes: [], status: 'paused', scriptPlan: { ...PLAN, startRequested: true } });
+  const plan = summarizeWorkflowRun(run).scriptPlan;
+  assert.ok(plan);
+  assert.equal(plan.startRequested, true);
+});
+
 test('a summary and a skeleton leave the plan\'s script to the full copy', () => {
   const run = parsed({ nodes: [], status: 'completed', scriptPlan: { ...PLAN, phase: 'started' } });
   const summary = summarizeWorkflowRun(run);

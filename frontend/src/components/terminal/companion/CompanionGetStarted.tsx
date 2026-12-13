@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import type { CompanionGetStartedDto, CompanionSettings } from 'michi-shared';
 import { Button } from '../../ui/controls';

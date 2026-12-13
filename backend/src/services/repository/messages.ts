@@ -28,6 +28,16 @@ export function listMessages(nodeId: string, userId?: string): MessageRow[] {
   return getDb().prepare('SELECT * FROM messages WHERE node_id = ? ORDER BY seq ASC').all(nodeId) as unknown as MessageRow[];
 }
 
+/** One assistant message of this node by its id, owner-scoped like listMessages. */
+export function getAssistantMessage(nodeId: string, messageId: string, userId?: string): MessageRow | null {
+  const row = process.env.MICHI_CLOUD === '1' && userId !== undefined
+    ? getDb().prepare(
+      "SELECT m.* FROM messages m JOIN nodes n ON m.node_id = n.id JOIN workspaces w ON n.workspace_id = w.id WHERE m.id = ? AND m.node_id = ? AND m.role = 'assistant' AND w.owner_user_id = ?"
+    ).get(messageId, nodeId, userId)
+    : getDb().prepare("SELECT * FROM messages WHERE id = ? AND node_id = ? AND role = 'assistant'").get(messageId, nodeId);
+  return (row as unknown as MessageRow | undefined) ?? null;
+}
+
 export function saveMessage(msg: MessageRow, userId?: string): void {
   if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
     const owned = getDb().prepare(

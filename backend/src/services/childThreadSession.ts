@@ -11,6 +11,7 @@ import { ensureDurableGraphNode, rollbackProvisionalSpawnNode } from './graphCom
 import { log } from './logger';
 import { acquireSessionRestoreLock } from './nativeResume';
 import type { NewThreadProfile } from './threadProfile';
+import { workConversationWorktrees, type WorkConversationWorktree } from './workConversationWorktree';
 
 /**
  * Adds an agent-created child chat and its branch edge to the parent's tree,
@@ -76,18 +77,21 @@ export async function openChildThreadSession(input: {
   profile: NewThreadProfile;
   /** Further writes to the child; a failure rolls them back with it. */
   seed?: () => void;
-  open: () => Promise<AgentSession>;
+  worktree?: { workspaceCwd: string | null; title: string };
+  open: (worktreeCwd?: string) => Promise<AgentSession>;
 }): Promise<{ session: AgentSession; release: () => void }> {
   const { runtime, childNodeId, profile } = input;
   let session: AgentSession | undefined;
   let release: (() => void) | undefined;
   let bound = false;
+  let worktree: WorkConversationWorktree | null = null;
   try {
     getDb().prepare(`UPDATE nodes SET runtime_id = ?, provider_id = ?, model_id = ?, reasoning = ?
        WHERE id = ? AND acp_session_id IS NULL`).run(runtime.id, profile.providerId, profile.modelId, profile.reasoning, childNodeId);
     input.seed?.();
     release = await acquireSessionRestoreLock(childNodeId);
-    session = await input.open();
+    if (input.worktree) worktree = await workConversationWorktrees.prepare({ nodeId: childNodeId, ...input.worktree });
+    session = await input.open(worktree?.sessionCwd);
     updateNodeResumeBinding(childNodeId, {
       acp_session_id: session.nativeSessionId ?? session.id,
       runtime_id: session.runtimeId,
@@ -111,6 +115,7 @@ export async function openChildThreadSession(input: {
     }
     // The rollback refuses a bound node; a failure after binding clears it first.
     if (bound) getDb().prepare('UPDATE nodes SET acp_session_id = NULL, external_session_id = NULL WHERE id = ?').run(childNodeId);
+    if (worktree) await workConversationWorktrees.discard(childNodeId);
     if (!rollbackProvisionalSpawnNode(childNodeId, input.workspaceId, input.owner)) {
       log.warn('chat', 'child thread kept after a failed open', { childNodeId });
     }

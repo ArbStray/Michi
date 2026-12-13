@@ -1,7 +1,7 @@
 import type { FormField, FormFieldValue, ResultBundleV1, UserInputApproval } from 'michi-shared';
 import type { McpHttpEndpoint } from '../mcp-host/types';
 import type { RuntimeSessionOwner, RuntimePermissionBroker } from './types';
-import type { AgentRunToolInvoker, AgentRunToolName, BridgeContextResult } from './tools';
+import type { AgentRunToolInvoker, AgentRunToolName, BranchRefusal, BridgeSaveContextResult, BridgeUpdateContextResult } from './tools';
 
 /**
  * An image show_image displayed: what an onShowImage callback returns and the
@@ -126,11 +126,11 @@ export interface McpSlot {
   /** Host tool extension: spawn_branches is offered only when it is present. */
   onSpawnBranches?: (
     topics: Array<{ title: string; prompt: string }>,
-  ) => Promise<Array<{ title: string; prompt: string; chatId: string }>>;
+  ) => Promise<Array<{ title: string; prompt: string; chatId: string; nodeId?: string } | BranchRefusal>>;
   /** Host tool extension: save_artifact is offered only when it is present. */
-  onSaveArtifact?: (name: string, body: string | undefined, path?: string) => BridgeContextResult | null;
+  onSaveArtifact?: (name: string, body: string | undefined, path?: string) => BridgeSaveContextResult;
   /** Host tool extension: update_artifact is offered only when it is present. */
-  onUpdateArtifact?: (name: string, body: string) => BridgeContextResult | null;
+  onUpdateArtifact?: (name: string, body: string) => BridgeUpdateContextResult;
   /** Host tool extension: show_image is offered only when it is present. */
   onShowImage?: (inputPath: string, caption?: string) => ShownImage | { error: string };
   /** Structured turn metadata callbacks of the host's turn-metadata
@@ -139,12 +139,6 @@ export interface McpSlot {
   onSetFollowUps?: (followUps: string[]) => void;
   /** Host tool extension (turn-metadata protocol). */
   onSetBranchOverview?: (overview: string) => void;
-  /** Runtime end-of-turn marker emitted after set_branch_overview so an
-   * ACP turn can finish with a non-empty model response. Described to the
-   * model as a protocol marker (not a directive) to avoid triggering
-   * prompt-injection defenses. The owning runtime strips it before
-   * exposing assistant text. Host tool extension (turn-metadata protocol). */
-  metadataDoneSentinel?: string;
   /**
    * Host tool extension: ask_user is offered only when it is present.
    * Resolves with the answers keyed by question: a field question's typed
@@ -227,7 +221,6 @@ export interface McpSlotCallbacks {
   onShowImage?: McpSlot['onShowImage'];
   onSetFollowUps?: McpSlot['onSetFollowUps'];
   onSetBranchOverview?: McpSlot['onSetBranchOverview'];
-  metadataDoneSentinel?: McpSlot['metadataDoneSentinel'];
   onAskUser?: McpSlot['onAskUser'];
   agentRuns?: AgentRunToolInvoker;
   agentRunToolNames?: readonly AgentRunToolName[];

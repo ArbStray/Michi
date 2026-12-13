@@ -46,7 +46,7 @@ describe('stored preferences from either copy', () => {
     { sidebarDensity: 'cozy' },
     { notifications: 'loud' },
     { messageFontSize: 40 },
-    { codeBlockStyle: 'x' },
+    { phoneTextSize: 'xl' },
   ])('read %j as the default, whether this browser or the backend holds it', async (stored) => {
     let seen: Prefs | undefined;
     const mount = async () => {

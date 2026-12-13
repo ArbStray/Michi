@@ -158,21 +158,6 @@ function createT10KiroRuntime(): {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Fake Codex runtime for T10 — stateful lifecycle simulation
-// ---------------------------------------------------------------------------
-
-interface CodexSessionState {
-  session: AgentSession;
-  owner: RuntimeSessionOwner;
-  threadId: string;
-  profileHash: string | null;
-  released: boolean;
-  steered: string[];
-}
-
-let codexCounter = 0;
-
 // ===========================================================================
 // 1. Kiro Definition enable → spawn → complete end-to-end
 // ===========================================================================

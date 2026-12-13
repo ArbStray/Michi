@@ -1,5 +1,6 @@
 import { disbandTodayGroup } from '../services/companion/dismissMemory';
 import { assertPublicCompanionSettingsPatch, assertPublicCompanionCheckSources, assertPublicCompanionWatch } from '../services/companion/publicAvailability';
+import { PageWriteError } from '../services/pages/core';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import {
   COMPANION_CHAT_NOTIFICATION_LEVEL_PATH,
@@ -12,6 +13,7 @@ import {
   isCompanionDelegationPatch,
   type CompanionConfigurableSource,
   type CompanionConversationDto,
+  type CompanionEmailRuleDraftDto,
   type CompanionFeedbackReason,
   type CompanionItemAction,
   type CompanionRunUndoResult,
@@ -27,6 +29,7 @@ import {
   companionEvents,
   companionTrayDto,
   encodeCompanionChangedEvent,
+  encodeCompanionCheckEvent,
   type CompanionEventBus,
 } from '../services/companion/delivery';
 import { CompanionError, invalidRequest, notFound } from '../services/companion/errors';
@@ -160,7 +163,7 @@ function handle(fn: (req: Request, res: Response) => Promise<void> | void): Requ
       await fn(req, res);
     } catch (error) {
       if (res.headersSent) return;
-      if (error instanceof CompanionError) {
+      if (error instanceof CompanionError || error instanceof PageWriteError) {
         res.status(error.status).json({ error: error.message, code: error.code });
         return;
       }
@@ -215,6 +218,11 @@ export interface CompanionRouterDeps {
    * tool pool and background model; absent where it does not run here.
    */
   parseWatch?: (text: unknown, signal: AbortSignal) => Promise<CompanionWatchParseDto>;
+  /**
+   * The email rule for a mail the user just muted (emailRules.ts), through
+   * the running Companion's background model; absent where it does not run here.
+   */
+  draftEmailRule?: (itemId: unknown, signal: AbortSignal) => Promise<CompanionEmailRuleDraftDto>;
 }
 
 /**
@@ -227,6 +235,7 @@ export interface CompanionRouterDeps {
  *   PATCH  /companion/settings                  partial CompanionSettings (Pause Michi: paused, pauseFor) → snapshot
  *   POST   /companion/watches/parse             {text} → CompanionWatchParseDto (a CR rule from one sentence, not saved); 400 watch_unclear says why
  *   GET    /companion/watches/teams             → {teams: CompanionWatchTeamDto[]}: the teams the rules name, as last looked up
+ *   GET    /companion/watches/reads             → {reads: CompanionRuleReadDto[]}: each channel's and script's last read
  *   POST   /companion/check                     {sources?} → 202 {queued: true}; 409 not_owner in a process without the scheduler lease
  *   POST   /companion/items/seen                {ids ≤ 100} → 204
  *   POST   /companion/items/:id                 CompanionItemAction → CompanionItemDto
@@ -249,7 +258,8 @@ export interface CompanionRouterDeps {
  *   GET    /companion/tray                      → CompanionTrayDto: the tray menu's data, titles only (DESIGN-v2 §5.1)
  *   PUT    /companion/chat-notification-level   {level: all|approval-only|off} → {level} (the renderer's pref, Settings ›
  *                                               Notifications: what the desktop notifier is sent, services/attention/notificationLevel.ts)
- *   GET    /companion/events                    SSE `companion_changed`; the first frame carries the current revision (reason `status`)
+ *   GET    /companion/events                    SSE `companion_changed`; the first frame carries the current revision (reason `status`);
+ *                                                `companion_check` frames say where a Check now stands (no revision)
  *
  * Michi's notices are attention records (services/companion/notices.ts):
  * windows get them on the background feed, Electron main on its desktop feed
@@ -512,6 +522,10 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
     res.json({ teams: [] });
   }));
 
+  router.get('/companion/watches/reads', handle((_req, res) => {
+    res.json({ reads: [] });
+  }));
+
   router.post('/companion/goals', handle((req, res) => {
     const input = body(req, ['text']);
     if (input.text === undefined) throw invalidRequest('text is required');
@@ -605,6 +619,7 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
     if (!observer.write(encodeCompanionChangedEvent({ type: 'companion_changed', revision, reason: 'status' }))) return;
     observer.addCleanup(events.subscribe({
       changed: (event) => { observer.write(encodeCompanionChangedEvent(event)); },
+      check: (check) => { observer.write(encodeCompanionCheckEvent(check)); },
     }));
     observer.heartbeat(': keepalive\n\n', KEEPALIVE_MS);
   }));

@@ -239,6 +239,19 @@ export function resolveMichiWaitingItem(nodeId: string, live: HomeLiveWaitReader
   return resolveItems([item.id], now).length > 0;
 }
 
+/**
+ * A job's run ending well clears its failed item at once: the scheduler's
+ * event confirms it, as a turn event confirms an answer, so the row does not
+ * read "Retrying…" through two more polls. One whose latest run still failed
+ * (or that runs again) keeps it.
+ */
+export function resolveMichiJobItem(jobId: string, now = Date.now()): boolean {
+  const item = getItemByKey(`michi:job:${jobId}`);
+  if (!item || item.status === 'resolved' || item.status === 'muted' || item.subtype !== 'michi_scheduled_failed') return false;
+  if (failedJobRows(LOCAL_AGENT_OWNER_ID, now, jobId).length > 0) return false;
+  return resolveItems([item.id], now).length > 0;
+}
+
 // ── Observation states ──────────────────────────────────────────────────────
 
 type ConversationSection = 'waiting' | 'stalled' | 'done';
@@ -271,6 +284,8 @@ interface JobState {
   error: string;
   finishedAt: number | null;
   nodeId: string | null;
+  /** A run of it is going, or it is due and waits for a free slot (Today's Retry). */
+  retrying: boolean;
 }
 
 const str = (value: unknown): value is string => typeof value === 'string';
@@ -308,6 +323,7 @@ function readJob(state: Record<string, unknown>): JobState | null {
     error: str(state.error) ? state.error : '',
     finishedAt: num(state.finishedAt) ? state.finishedAt : null,
     nodeId: str(state.nodeId) ? state.nodeId : null,
+    retrying: state.retrying === true,
   };
 }
 
@@ -365,7 +381,7 @@ function draftJob(objectKey: string, state: JobState, now: number): ItemDraft {
     title: oneLine(`Scheduled job "${state.name}" ${verb}`, 200),
     summary: state.error || null,
     target: state.nodeId ? nodeTarget(state.workspaceId, state.nodeId) : null,
-    facts: { jobId: state.jobId, runId: state.runId, workspaceId: state.workspaceId, workspace: state.workspaceName, status: state.status, finishedAt: state.finishedAt },
+    facts: { jobId: state.jobId, runId: state.runId, workspaceId: state.workspaceId, workspace: state.workspaceName, status: state.status, finishedAt: state.finishedAt, retrying: state.retrying },
     observedAt: now,
   };
 }
@@ -383,19 +399,26 @@ interface JobRow {
   error: string | null;
   finished_at: number | null;
   node_id: string | null;
+  retrying: number;
 }
 
-/** The user's enabled jobs (not the Meta agent's maintenance) whose latest finished run failed or timed out. */
-function failedJobRows(owner: string): JobRow[] {
+/**
+ * The user's enabled jobs (not the Meta agent's maintenance) whose latest
+ * finished run failed or timed out, and whether one is being tried again:
+ * a run going, or due now and waiting for a slot (the scheduler's due loop).
+ */
+function failedJobRows(owner: string, now: number, jobId?: string): JobRow[] {
   return getDb().prepare(`SELECT j.id AS job_id,j.name,j.workspace_id,w.name AS workspace_name,w.settings AS workspace_settings,
-        r.id AS run_id,r.status,substr(r.error,1,400) AS error,r.finished_at,r.node_id
+        r.id AS run_id,r.status,substr(r.error,1,400) AS error,r.finished_at,r.node_id,
+        (EXISTS(SELECT 1 FROM scheduled_job_runs a WHERE a.job_id=j.id AND a.status='running')
+          OR (j.auto_paused=0 AND j.next_run_at IS NOT NULL AND j.next_run_at<=?)) AS retrying
       FROM scheduled_jobs j JOIN workspaces w ON w.id=j.workspace_id
       JOIN scheduled_job_runs r ON r.id=(SELECT l.id FROM scheduled_job_runs l WHERE l.job_id=j.id AND l.status<>'running'
         ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
       WHERE j.enabled=1 AND j.execution_kind='scheduled'
         AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND ${OWNER_SQL}
-        AND r.status IN ('failed','timed_out')
-      ORDER BY r.started_at DESC LIMIT ?`).all(...ownerParams(owner), MAX_JOBS) as unknown as JobRow[];
+        AND r.status IN ('failed','timed_out') AND (? IS NULL OR j.id=?)
+      ORDER BY r.started_at DESC LIMIT ?`).all(now, ...ownerParams(owner), jobId ?? null, jobId ?? null, MAX_JOBS) as unknown as JobRow[];
 }
 
 // ── Workers and focus ───────────────────────────────────────────────────────
@@ -602,13 +625,13 @@ class MichiSource implements CompanionMichiSource {
     conversations.sort((a, b) => (b.state.at as number) - (a.state.at as number));
     const complete = conversations.length <= MAX_CONVERSATIONS;
     const kept = conversations.slice(0, MAX_CONVERSATIONS);
-    const jobs = failedJobRows(this.owner)
+    const jobs = failedJobRows(this.owner, now)
       .filter((row) => readableWorkspace(row.workspace_settings))
       .map((row) => {
         const state: JobState = {
           kind: 'job', jobId: row.job_id, name: oneLine(row.name, TITLE_MAX) || 'Scheduled job', workspaceId: row.workspace_id,
           workspaceName: oneLine(row.workspace_name, 80), runId: row.run_id, status: row.status === 'timed_out' ? 'timed_out' : 'failed',
-          error: firstLine(row.error), finishedAt: row.finished_at, nodeId: row.node_id,
+          error: firstLine(row.error), finishedAt: row.finished_at, nodeId: row.node_id, retrying: row.retrying === 1,
         };
         return observe(`michi:job:${row.job_id}`, state, row.run_id, now);
       });

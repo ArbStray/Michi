@@ -19,6 +19,7 @@
  */
 import {
   MULTI_MODEL_LIMITS,
+  workflowCompareModels,
   type MultiModelContext,
   type MultiModelModelPick,
   type MultiModelProposalResult,
@@ -28,7 +29,7 @@ import {
 import { LOCAL_AGENT_OWNER_ID } from '../services/agentOwner';
 import { listedPickEntries, readyListText, resolveReadyPick, type ReadyPickEntry } from '../services/multiModel/readyModels';
 import type { MultiModelModelChoice } from '../services/multiModel/types';
-import { compareOnWorkflow, compareSynthesisCandidates, type CompareModel } from '../services/workflows/builtin/compare';
+import { COMPARE_BRANCH_ACCESS, compareOnWorkflow, compareSynthesisCandidates, type CompareModel } from '../services/workflows/builtin/compare';
 import { configuredWorkflowScriptTools, type WorkflowScriptToolCaller, type WorkflowScriptToolPort } from './workflowScriptTool';
 
 export interface MultiModelToolCaller {
@@ -147,7 +148,7 @@ interface CompareBranch {
 }
 
 const COMPARE_NEXT_HINT = 'The plan card is shown to the user. End your turn now with one short sentence; do not repeat the plan. '
-  + 'If the user presses Start, each model answers on its own and another model writes the synthesis, which comes to this chat as it is '
+  + 'Once the user presses Start and your turn finishes, the branches answer on their own; they can write files, run commands and publish under this chat’s permission mode. A read-only model synthesizes their answers. Its synthesis comes to this chat as it is '
   + 'for the user to read: do not rewrite, summarize or repeat it.';
 
 /** Who a problem of the synthesis role is about, in an error the agent reads. */
@@ -250,7 +251,8 @@ async function proposeCompareWorkflow(caller: MultiModelToolCaller, args: unknow
     throw new MultiModelError('refused', 'Multi-model plans can only be proposed from an ordinary chat', 409);
   }
   if (!workflows) throw new MultiModelError('refused', 'Compare on workflows is not available in this Michi backend', 409);
-  const ready = await port.listReadyModels(caller);
+  const catalog = await port.listReadyModels(caller);
+  const ready = workflowCompareModels(catalog, COMPARE_BRANCH_ACCESS);
   const entries = listedPickEntries(ready);
   const withReadyList = (error: MultiModelError) => {
     const list = readyListText(ready);
@@ -266,7 +268,7 @@ async function proposeCompareWorkflow(caller: MultiModelToolCaller, args: unknow
     ownerUserId: caller.ownerUserId ?? LOCAL_AGENT_OWNER_ID, workspaceId: caller.workspaceId, nodeId: caller.nodeId,
     turnId: caller.turn?.turnId ?? null, isAgentRun: caller.isAgentRun,
   };
-  const candidates = compareSynthesisCandidates(ready, plan.branches.map(({ choice }) => choice));
+  const candidates = compareSynthesisCandidates(workflowCompareModels(catalog, 'read-only'), plan.branches.map(({ choice }) => choice));
   for (const [at, candidate] of candidates.entries()) {
     const synth = synthesisChoice(entries, candidate);
     const input = {
@@ -303,17 +305,19 @@ async function proposeCompareWorkflow(caller: MultiModelToolCaller, args: unknow
       throw code === 'refused' ? failure : withReadyList(failure);
     }
   }
-  throw withReadyList(new MultiModelError('model_unavailable', 'No ready model can write the synthesis', 409));
+  throw new MultiModelError('model_unavailable', 'Compare needs a ready model that can run the read-only synthesis', 409);
 }
 
 /** Handler of list_ready_models. Read-only. */
 export async function listReadyModelsTool(
   caller: MultiModelToolCaller,
   port: Pick<MultiModelToolPort, 'listReadyModels'> | null = configuredPort,
+  forCompare = false,
 ): Promise<MichiToolResult> {
   if (!port) return errorResult(UNAVAILABLE_RESULT);
   try {
-    return jsonResult(await port.listReadyModels(caller));
+    const ready = await port.listReadyModels(caller);
+    return jsonResult(forCompare && compareOnWorkflow() ? workflowCompareModels(ready, COMPARE_BRANCH_ACCESS) : ready);
   } catch (error) {
     return toolError(error);
   }

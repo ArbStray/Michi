@@ -10,6 +10,9 @@ import { CompanionToday } from './CompanionToday';
 import { ChatNodeStoreContext } from '../../../state/chatStore';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import { noteEndedWaits, resetEndedWaitsForTest } from '../../../state/endedWaits';
+import { noteCompanionCheck, resetCompanionCheckForTests } from '../../../state/companion/companionCheck';
+import { RESOLVED_HOLD_MS } from './CompanionCheck';
+import type { CompanionCheckDto, CompanionCheckSource } from 'michi-shared';
 
 const mocks = vi.hoisted(() => ({
   seen: vi.fn(),
@@ -62,6 +65,7 @@ function run(overrides: Partial<CompanionRunDto> = {}): CompanionRunDto {
 let hasFocus: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   resetCompanionPanelForTests();
+  resetCompanionCheckForTests();
   hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   for (const mock of [mocks.seen, mocks.act, mocks.check, mocks.addReminder, mocks.setReminder, mocks.toast, mocks.toast.error]) mock.mockReset();
 });
@@ -70,7 +74,7 @@ afterEach(() => { hasFocus.mockRestore(); resetEndedWaitsForTest(); });
 describe('the Today tab', () => {
   it('counts what waits on the user and is those rows: the header can never disagree with them', () => {
     today();
-    expect(screen.getByRole('heading', { name: '2 waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
     const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
@@ -79,7 +83,7 @@ describe('the Today tab', () => {
     expect(screen.queryByRole('region', { name: 'Today’s brief' })).toBeNull();
   });
 
-  it('lets a conversation’s approval go in the commit that answers it in this window', () => {
+  it('lets a conversation’s approval go as this window answers it, without waiting for a snapshot', async () => {
     const approving = { nodeId: 'n1', messages: [], pendingPermission: { requestId: 1, title: 'git push', options: [] } } as unknown as ChatNodeState;
     let nodes: Record<string, ChatNodeState> = { n1: approving };
     let version = 0;
@@ -105,13 +109,14 @@ describe('the Today tab', () => {
       version += 1;
       listeners.forEach((listener) => listener());
     });
-    expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Push dev')).toBeNull();
-    expect(screen.getByRole('heading', { name: '2 waiting on you' })).toBeTruthy();
+    // The count follows in that commit; the row leaves in one frame (not the user's action: no collapse), once its presence lets go.
+    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Push dev')).toBeNull());
   });
 
   it('says it plainly when nothing waits', () => {
     today({ items: [] });
-    expect(screen.getByRole('heading', { name: 'Nothing is waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
@@ -125,7 +130,7 @@ describe('the Today tab', () => {
     expect(fold.querySelector('.companion-fold__count')?.textContent).toBe('1');
     expect(within(mine).queryByRole('button', { name: /^Merge it/ })).toBeNull();
     fireEvent.click(fold);
-    fireEvent.click(within(mine).getByRole('button', { name: 'Merge it: CR-7' }));
+    fireEvent.click(within(mine).getByRole('button', { name: 'Merge it: CR-7, urgent' }));
     expect(onOpenItem).toHaveBeenCalledWith(expect.objectContaining({ id: 'e' }));
 
     const aside = screen.getByRole('region', { name: 'Everything else' });
@@ -146,7 +151,7 @@ describe('the Today tab', () => {
       ],
     });
     const waiting = screen.getByRole('region', { name: 'Needs you' });
-    expect(screen.getByRole('heading', { name: '4 waiting on you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '4 need you' })).toBeTruthy();
     expect(within(waiting).queryByText('CR-9 is waiting for your review')).toBeNull();
     const spill = within(waiting).getByRole('button', { name: /more need you/ });
     expect(spill.textContent).toContain('1 more need you');
@@ -212,7 +217,7 @@ describe('the Today tab', () => {
       expect(scrolled).toEqual(['d']);
       // Taken once: coming back to Today later does not jump to it again.
       expect(getCompanionPanelState().focusItem).toBeNull();
-      act(() => { vi.advanceTimersByTime(2_000); });
+      act(() => { vi.advanceTimersByTime(1_600); });
       expect(document.querySelector('[data-item-id="d"]')!.hasAttribute('data-focused')).toBe(false);
       // Asked again: highlighted again.
       act(() => openCompanionPanel({ tab: 'today', focusItem: 'd' }));
@@ -233,24 +238,33 @@ describe('the Today tab', () => {
     expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today', focusItem: null });
   });
 
-  it('says how fresh the rows are: the last check, and when a check-in last really looked', async () => {
+  it('says how fresh the rows are: the last check by the ⟳ in the header, when a check-in last really looked under them', async () => {
     mocks.check.mockRejectedValueOnce(new CompanionApiError(409, 'not the owner', { code: 'not_owner' }));
     const looked = new Date();
     looked.setHours(9, 5, 0, 0);
-    const { onOpenSettings } = today({ activity: [run({ finishedAt: looked.getTime() })] });
+    today({ activity: [run({ finishedAt: looked.getTime() })] });
     const activity = screen.getByLabelText('Activity');
-    expect(activity.textContent).toContain('Not checked yet');
     expect(activity.textContent).toContain('Michi looked at 09:05');
     expect(activity.textContent).not.toContain('turns today');
-    fireEvent.click(within(activity).getByRole('button', { name: 'Check now' }));
+    expect(within(activity).queryByRole('button', { name: 'Check now' })).toBeNull();
+    const refresh = screen.getByRole('button', { name: 'Check now' });
+    expect(refresh.textContent).toBe('Check now');
+    fireEvent.click(refresh);
     await waitFor(() => expect(mocks.toast.error).toHaveBeenCalledWith('Another Michi window is doing the checking'));
-    fireEvent.click(within(activity).getByRole('button', { name: 'Activity & settings' }));
-    expect(onOpenSettings).toHaveBeenCalled();
+    // Activity… and Settings are in the panel's ⋯ menu, not a link under the rows.
+    expect(within(activity).queryByRole('button')).toBeNull();
+  });
+
+  it('says how long ago the sources were checked on the ⟳', () => {
+    const base = companionSnapshot().status;
+    today({ status: { ...base, lastCheckAt: Date.now() - 12 * 60_000 } });
+    expect(screen.getByRole('button', { name: 'Check now' }).textContent).toBe('12m ago');
   });
 
   it('says nothing about looking when no check-in has looked yet', () => {
     today({ activity: [run({ outcome: 'error', detail: null, finishedAt: null })] });
-    expect(screen.getByLabelText('Activity').textContent).not.toContain('looked at');
+    expect(screen.queryByLabelText('Activity')).toBeNull();
+    expect(screen.queryByText(/looked at/)).toBeNull();
   });
 });
 
@@ -263,8 +277,8 @@ describe('what Michi can’t do, above everything else', () => {
     const health = screen.getByLabelText('What Michi can’t do');
     expect(health.textContent).toContain('Auth expired, so Michi can’t see your CRs, pipelines, mail and calendar. Refresh your credentials, then check again.');
     fireEvent.click(within(health).getByRole('button', { name: 'Check again' }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Checking now'));
-    expect(mocks.check).toHaveBeenCalledWith(undefined);
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledWith(undefined));
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it('names only the sources the user kept on', () => {
@@ -453,5 +467,109 @@ describe('reminders on Today', () => {
     expect(input.text).toBe('Ping Alex');
     expect(new Date(input.at).getHours()).toBe(9);
     await waitFor(() => expect(within(section).queryByRole('textbox', { name: 'Reminder' })).toBeNull());
+  });
+});
+
+
+/** A check's source as the backend sends it. */
+function lane(kind: CompanionCheckSource['kind'], overrides: Partial<CompanionCheckSource> = {}): CompanionCheckSource {
+  return { kind, state: 'queued', total: null, done: 0, reading: [], detail: null, changed: [], created: [], resolved: [], unchanged: [], ...overrides };
+}
+
+function check(sources: CompanionCheckSource[], overrides: Partial<CompanionCheckDto> = {}): CompanionCheckDto {
+  return { id: 'check-1', seq: 1, startedAt: Date.now() - 2_000, finishedAt: null, sources, look: 'waiting', ...overrides };
+}
+
+const markOf = (title: string) => screen.getByText(title).closest('[data-item-ids]')!.getAttribute('data-check');
+
+describe('the refresh: a Check now shown as it runs', () => {
+  it('marks each row where it stands while the sources read, and the ⟳ is busy', () => {
+    today();
+    act(() => noteCompanionCheck(check([
+      lane('cr', { state: 'running', total: 3, done: 1, reading: ['cr:a:mine'] }),
+      lane('pipeline'),
+      lane('email', { state: 'running' }),
+      lane('calendar', { state: 'ok', unchanged: ['d'] }),
+    ])));
+    const refresh = screen.getByRole('button', { name: 'Checking' });
+    expect(refresh.getAttribute('aria-busy')).toBe('true');
+    expect(refresh.textContent).toBe('Checking…');
+    const strip = screen.getByRole('status');
+    expect(within(strip).getByLabelText('CRs: 1/3').textContent).toContain('1/3');
+    expect(within(strip).getByLabelText('Pipelines: waiting')).toBeTruthy();
+    expect(within(strip).getByLabelText('Calendar: done')).toBeTruthy();
+    expect(within(strip).getByLabelText('Michi: looks after the sources')).toBeTruthy();
+    expect(screen.getAllByLabelText('Reading'), 'one spinner for the CR read now, one for the fold the email waits in; none per email').toHaveLength(2);
+    expect(markOf(CR_ROW)).toBe('reading');
+    expect(within(screen.getByText(CR_ROW).closest<HTMLElement>('[data-item-ids]')!).getByLabelText('Reading')).toBeTruthy();
+    expect(markOf('Checkout failed in production')).toBe('queued');
+    // The email waits in the fold: its source reads every item in one call, so the fold reads with it.
+    expect(screen.getByRole('button', { name: /Tucked away/ }).closest('.companion-fold')!.getAttribute('data-check')).toBe('reading');
+  });
+
+  it('sums up once the sources are done; a count lights its rows', () => {
+    today();
+    act(() => noteCompanionCheck(check([lane('cr', { state: 'ok', changed: ['a'] })], { finishedAt: Date.now(), look: 'waiting' })));
+    expect(within(screen.getByRole('status')).queryByLabelText(/^Michi:/), 'no look said before one starts').toBeNull();
+    act(() => noteCompanionCheck(check([
+      lane('cr', { state: 'ok', changed: ['a'] }),
+      lane('pipeline', { state: 'ok', unchanged: ['b'] }),
+    ], { finishedAt: Date.now(), look: 'running', seq: 2 })));
+    const strip = screen.getByRole('status');
+    expect(within(strip).queryByLabelText(/CRs:/)).toBeNull();
+    expect(strip.textContent).toContain('2 read');
+    expect(within(strip).getByLabelText('Michi: looking')).toBeTruthy();
+    expect(markOf(CR_ROW)).toBe('changed');
+    expect(screen.getByText('Updated')).toBeTruthy();
+    expect(markOf('Checkout failed in production')).toBe('same');
+    expect(screen.getByRole('button', { name: 'Check now' }).getAttribute('aria-busy')).toBeNull();
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 0; });
+    fireEvent.click(within(strip).getByRole('button', { name: '1 updated' }));
+    raf.mockRestore();
+    expect(screen.getByText(CR_ROW).closest('[data-item-ids]')!.hasAttribute('data-focused')).toBe(true);
+  });
+
+  it('says No changes when nothing moved, and which sources it could not read', () => {
+    today();
+    act(() => noteCompanionCheck(check([
+      lane('cr', { state: 'error', detail: 'Auth session expired - refresh your credentials' }),
+      lane('pipeline', { state: 'ok', unchanged: ['b'] }),
+    ], { finishedAt: Date.now(), look: 'none' })));
+    const strip = screen.getByRole('status');
+    expect(strip.textContent).toContain('CRs not read');
+    expect(strip.textContent).not.toContain('No changes');
+    expect(within(strip).queryByLabelText(/^Michi:/)).toBeNull();
+    expect(markOf(CR_ROW)).toBe('unread');
+    expect(screen.getByText('Not read')).toBeTruthy();
+    act(() => noteCompanionCheck(check([lane('pipeline', { state: 'ok', unchanged: ['b'] })], { id: 'check-2', startedAt: Date.now(), finishedAt: Date.now(), look: 'none' })));
+    expect(screen.getByRole('status').textContent).toContain('No changes');
+  });
+
+  it('holds a row the check resolved a moment, struck through, then lets it go in one frame', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const { view } = today();
+      act(() => noteCompanionCheck(check([lane('pipeline', { state: 'running' })])));
+      expect(markOf('Checkout failed in production'), 'read in its source\'s one call: it waits, the lane spins').toBe('batch');
+      act(() => noteCompanionCheck(check([lane('pipeline', { state: 'ok', resolved: ['b'] })], { finishedAt: Date.now(), look: 'none', seq: 2 })));
+      view.rerender(<CompanionToday snapshot={companionSnapshot({ items: items.filter((item) => item.id !== 'b') })} arrivals={{}} onOpenItem={vi.fn()} onAsk={vi.fn()} onOpenSettings={vi.fn()} />);
+      expect(markOf('Checkout failed in production')).toBe('resolved');
+      expect(screen.getByText('Resolved')).toBeTruthy();
+      act(() => { vi.advanceTimersByTime(RESOLVED_HOLD_MS - 50); });
+      expect(markOf('Checkout failed in production')).toBe('resolved');
+      act(() => { vi.advanceTimersByTime(50); });
+      // Its exit is a poll's: no collapse (TR-28); the presence settles on the next frame.
+      vi.useRealTimers();
+      await waitFor(() => expect(screen.queryByText('Checkout failed in production')).toBeNull());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows nothing for a check that never finished, long ago (a restart forgot it)', () => {
+    today();
+    act(() => noteCompanionCheck(check([lane('cr', { state: 'running' })], { startedAt: Date.now() - 7 * 60_000 })));
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText(CR_ROW).closest('[data-item-ids]')!.hasAttribute('data-check')).toBe(false);
   });
 });

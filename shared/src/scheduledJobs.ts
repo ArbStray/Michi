@@ -41,12 +41,29 @@ export const SCHEDULED_ONLY_RETENTION = {
 /** SCHEDULED_ONLY_RETENTION.maxAgeMs in whole days, as the retention text states it. */
 export const SCHEDULED_ONLY_KEPT_DAYS = Math.round(SCHEDULED_ONLY_RETENTION.maxAgeMs / 86_400_000);
 
+/**
+ * Whether a scheduled job's turn may start subagents: Agent Runs
+ * (spawn_agent), branch chats (spawn_branches) and the runtime's own
+ * subagent tool. off: refused, the job works alone. ask: each start asks
+ * the user; a scheduled turn has nobody to ask, so it is refused there and
+ * asks only in a Resume, Continue or Retry the user sent. allow: they start
+ * as in any other chat.
+ */
+export type ScheduledJobAgentRuns = 'off' | 'ask' | 'allow';
+
+export const SCHEDULED_JOB_AGENT_RUNS: readonly ScheduledJobAgentRuns[] = ['off', 'ask', 'allow'];
+
+/** Off until the user turns it on: a scheduled turn runs unattended. */
+export const SCHEDULED_JOB_AGENT_RUNS_DEFAULT: ScheduledJobAgentRuns = 'off';
+
 /** Settings › Background defaults (GET and PATCH /api/scheduled-jobs/settings). */
 export interface ScheduledJobSettings {
   /** Thread mode for a new job that does not name one. */
   sessionMode: ScheduledJobSessionMode;
   /** An agent asks the user before it creates a job. Off by default; other changes always ask. */
   requireCreateApproval: boolean;
+  /** Subagents in every job's turns (ScheduledJobAgentRuns). */
+  agentRuns: ScheduledJobAgentRuns;
 }
 
 export type ScheduledJobRunStatus =
@@ -107,6 +124,15 @@ export interface ScheduledJobRunDto {
   error: string | null;
   /** The run's thread shows only in Scheduled (not moved to its workspace). Absent: false. */
   scheduledOnly?: boolean;
+}
+
+/**
+ * How a retry of a failed job went (POST /scheduled-jobs/:id/retry): it
+ * `started` now, it was `running` already, or every run slot was taken and it
+ * is `queued` as due, to start when one frees up.
+ */
+export interface ScheduledJobRetryResponse {
+  state: 'started' | 'running' | 'queued';
 }
 
 export interface ScheduledJobInput {

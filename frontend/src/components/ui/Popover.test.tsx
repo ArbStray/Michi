@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AnimatePresence, MotionConfig, MotionGlobalConfig } from 'motion/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HoverTip, PopoverSurface, Tooltip } from './Popover';
+import { installTouchContextMenu, LONG_PRESS_MS } from '../../lib/touchContextMenu';
 
 describe('menu surface isolation', () => {
   it('uses solid desktop material for growing menus, fading lists and glass popovers', () => {
@@ -250,9 +251,13 @@ describe('HoverTip', () => {
 // jsdom has no PointerEvent, so fireEvent would drop pointerType.
 class TestPointerEvent extends MouseEvent {
   pointerType: string;
+  isPrimary: boolean;
+  pointerId: number;
   constructor(type: string, init: PointerEventInit = {}) {
     super(type, init);
     this.pointerType = init.pointerType ?? '';
+    this.isPrimary = init.isPrimary ?? false;
+    this.pointerId = init.pointerId ?? 1;
   }
 }
 
@@ -270,6 +275,65 @@ describe('tooltips after a tap', () => {
   afterEach(() => {
     fireEvent.pointerOver(document.body, { pointerType: 'mouse' });
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('shows the name on a long touch and suppresses its release click', () => {
+    vi.useFakeTimers();
+    const onClick = vi.fn();
+    render(<HoverTip label="Copy message"><button onClick={onClick}>Copy</button></HoverTip>);
+    const anchor = screen.getByRole('button');
+    fireEvent.pointerDown(anchor, { pointerType: 'touch', pointerId: 1 });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS); });
+    expect(screen.getByRole('tooltip').textContent).toBe('Copy message');
+    fireEvent.pointerUp(anchor, { pointerType: 'touch', pointerId: 1 });
+    fireEvent.click(anchor, { detail: 1 });
+    expect(onClick).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body, { pointerType: 'touch' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('keeps short taps active with no tooltip, also after a cancelled long press', () => {
+    vi.useFakeTimers();
+    const onClick = vi.fn();
+    render(<HoverTip label="Copy message"><button onClick={onClick}>Copy</button></HoverTip>);
+    const anchor = screen.getByRole('button');
+    fireEvent.pointerDown(anchor, { pointerType: 'touch' });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS); });
+    fireEvent.pointerCancel(anchor, { pointerType: 'touch' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(anchor, { pointerType: 'touch' });
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS - 1); });
+    fireEvent.pointerUp(anchor, { pointerType: 'touch' });
+    fireEvent.click(anchor);
+    fireEvent.mouseEnter(anchor);
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS); });
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('owns a long press inside a row with a context menu and leaves keyboard clicks active', () => {
+    vi.useFakeTimers();
+    const uninstall = installTouchContextMenu();
+    try {
+      const onContextMenu = vi.fn();
+      const onClick = vi.fn();
+      render(<div data-context-target onContextMenu={onContextMenu}>
+        <HoverTip label="Copy message"><button onClick={onClick}>Copy</button></HoverTip>
+      </div>);
+      const anchor = screen.getByRole('button');
+      fireEvent.pointerDown(anchor, { pointerType: 'touch', pointerId: 1, isPrimary: true });
+      act(() => { vi.advanceTimersByTime(LONG_PRESS_MS); });
+      expect(screen.getByRole('tooltip').textContent).toBe('Copy message');
+      expect(onContextMenu).not.toHaveBeenCalled();
+      fireEvent.contextMenu(anchor);
+      expect(onContextMenu).not.toHaveBeenCalled();
+      fireEvent.pointerUp(anchor, { pointerType: 'touch', pointerId: 1 });
+      fireEvent.click(anchor, { detail: 0 });
+      expect(onClick).toHaveBeenCalledOnce();
+    } finally {
+      uninstall();
+    }
   });
 
   it('HoverTip ignores the synthetic hover and focus of a tap', () => {

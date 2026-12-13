@@ -32,8 +32,8 @@ const textOf = (result: CallResult) => result.content.map((part) => part.text ??
 
 const callbacks = (over: Partial<McpSlotCallbacks> = {}): McpSlotCallbacks => ({
     onSpawnBranches: async () => [],
-    onSaveArtifact: () => null,
-    onUpdateArtifact: () => null,
+    onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+    onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
     ...over,
 });
 
@@ -87,9 +87,9 @@ for (const port of [3000, 43117]) {
             assert.equal(kiro.url, `${kiroBaseUrl}/mcp/${slotId}`, `Kiro ${engine}`);
             assert.deepEqual({ type: kiro.type, url: kiro.url, headers: kiro.headers }, endpoint, `Kiro ${engine}`);
         }
-        // Codex builds its entry from endpoint(), keeping the empty headers and its approval mode.
+        // Codex builds its entry from endpoint(), keeping the empty headers, its approval mode and the initial tool list.
         const codex = (buildCodexMcpConfig(endpoint).mcp_servers as Record<string, unknown>).__michi_internal__;
-        assert.deepEqual(codex, { url: `http://127.0.0.1:${port}/api/mcp/${slotId}`, headers: [], default_tools_approval_mode: 'approve' });
+        assert.deepEqual(codex, { url: `http://127.0.0.1:${port}/api/mcp/${slotId}`, headers: [], default_tools_approval_mode: 'approve', omit_tools_from: ['deferred'] });
         // Claude's entry is the endpoint's URL alone: no headers.
         const claude = JSON.parse(buildClaudeMcpConfig(endpoint)).mcpServers[MICHI_INTERNAL_MCP_NAME];
         assert.deepEqual(claude, { type: endpoint.type, url: endpoint.url });
@@ -246,11 +246,11 @@ test("create() hands the session's sink to the slot's tools, which report after 
         },
         onSaveArtifact: (name, body = '') => {
             steps.push('callback save_artifact');
-            return name === 'missing' ? null : { id: 'ctx-1', name, filePath: `.contexts/${name}.md`, size: body.length };
+            return name === 'missing' ? { error: { code: 'NOT_FOUND', message: 'missing artifact. Fix: create it first' } } : { id: 'ctx-1', name, filePath: `.contexts/${name}.md`, size: body.length };
         },
         onUpdateArtifact: (name, body) => {
             steps.push('callback update_artifact');
-            return name === 'missing' ? null : { name, filePath: `.contexts/${name}.md`, size: body.length };
+            return name === 'missing' ? { error: { code: 'NOT_FOUND', message: 'missing artifact. Fix: create it first' } } : { name, filePath: `.contexts/${name}.md`, size: body.length };
         },
         onShowImage: (path) => {
             steps.push('callback show_image');
@@ -352,7 +352,7 @@ test("a Kiro slot's tool events reach only its own ACP session, directly and thr
         bridge: {
             spawnBranches: async () => [],
             saveContext: ({ chatId, name, body = '' }) => ({ id: `ctx-${chatId}`, name, filePath: `.contexts/${name}.md`, size: body.length }),
-            updateContext: () => null,
+            updateContext: () => { throw new Error('unexpected artifact write'); },
         },
         mcpSlots: registry, defaultCwd: cwd, host: michiTestHost(),
     });
@@ -428,8 +428,8 @@ test("a Kiro slot serves a business tool only when the runtime's bridge has its 
             await runtime.shutdown();
         }
     };
-    assert.deepEqual(await served({ spawnBranches: async () => [], saveContext: () => null, updateContext: () => null }), [...effects].sort());
-    assert.deepEqual(await served({ saveContext: () => null }), ['save_artifact']);
+    assert.deepEqual(await served({ spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } }), [...effects].sort());
+    assert.deepEqual(await served({ saveContext: () => { throw new Error('unexpected artifact write'); } }), ['save_artifact']);
     assert.deepEqual(await served({}), []);
 });
 
@@ -440,7 +440,7 @@ test("public ACP tool events and output backfills reach only its own ACP session
     const runtime = new CursorRuntime({
         spawnBranches: async () => [],
         saveContext: ({ chatId, name, body = '' }) => ({ id: `ctx-${chatId}`, name, filePath: `.contexts/${name}.md`, size: body.length }),
-        updateContext: () => null,
+        updateContext: () => { throw new Error('unexpected artifact write'); },
     }, registry, 3000, cwd);
     const rt = runtime as any;
     // Both sessions run on the cwd's one ACP client: only the session id tells them apart.
@@ -501,4 +501,24 @@ test("public ACP tool events and output backfills reach only its own ACP session
         'sid-b artifact_saved routed-b ctx-sid-b',
         'sid-a artifact_saved routed-a ctx-sid-a',
     ]);
+});
+
+test("set_branch_overview answers a Kiro slot with the plain result every slot gets, and no instruction", async (t) => {
+    t.mock.method(dbRepository, 'getNodeSessionBinding', () => null);
+    const { registry, connect } = await startMcpApp(t);
+    const cwd = '/tmp/michi-kiro-overview';
+    const runtime = new AcpAgentRuntime({ bridge: {}, mcpSlots: registry, defaultCwd: cwd, host: michiTestHost() });
+    let slotId: string | undefined;
+    const kiro = registry.create('sid-overview', cwd, null, (runtime as any).makeSlotCallbacks(() => slotId), { nodeId: 'node-kiro-overview' });
+    slotId = kiro.slotId;
+    const other = registry.create('chat-overview', '/tmp', null, callbacks({ onSetBranchOverview: () => {} }), { nodeId: 'node-other-overview' });
+    t.after(async () => {
+        await registry.dispose(kiro.slotId);
+        await registry.dispose(other.slotId);
+        await runtime.shutdown();
+    });
+    const overview = async (id: string) => textOf(await (await connect(registry.endpoint(id).url))
+        .callTool({ name: 'set_branch_overview', arguments: { overview: 'Explained the fix.' } }) as CallResult);
+    assert.equal(await overview(kiro.slotId), 'Branch overview updated.');
+    assert.equal(await overview(other.slotId), 'Branch overview updated.');
 });

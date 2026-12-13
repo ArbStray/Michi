@@ -9,9 +9,8 @@
  * on a database those steps never touched, must reach the same schema except for
  * the column order of the tables named below.
  *
- * After adding a migration, regenerate the snapshot; its diff must contain only
- * that migration's objects:
- *   MICHI_UPDATE_SCHEMA_GOLDEN=1 MICHI_GOLDEN_WRITE_CONFIRM=1 npm run test:file -w backend -- test/schemaSnapshot.test.ts
+ * After adding a migration, regenerate the snapshot with REGENERATE below (a
+ * failure prints it); its diff must contain only that migration's objects.
  */
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,6 +23,8 @@ import { runMigrations } from '../src/services/migrate';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'dataDbSchema.golden.txt');
 const UPDATE = process.env.MICHI_UPDATE_SCHEMA_GOLDEN === '1';
+/** Run from the repository root. The test preload drops the switch without the confirmation. */
+const REGENERATE = 'MICHI_UPDATE_SCHEMA_GOLDEN=1 MICHI_GOLDEN_WRITE_CONFIRM=1 npm run test:file -w backend -- test/schemaSnapshot.test.ts';
 
 /**
  * 0000_baseline.sql declares nodes' columns in another order than V1's CREATE
@@ -155,8 +156,9 @@ function assertSameSchema(actual: string, expected: string, message: string): vo
 test('a fresh data.db has the committed schema', () => {
   const actual = describeSchema(migratedByInitDb(), { columnOrder: true });
   if (UPDATE) fs.writeFileSync(FIXTURE, actual);
-  assert.ok(fs.existsSync(FIXTURE), `missing ${FIXTURE}; regenerate it as the header of this file says`);
-  assertSameSchema(actual, fs.readFileSync(FIXTURE, 'utf8'), 'schema differs from the snapshot; regenerate it only for an intended migration');
+  assert.ok(fs.existsSync(FIXTURE), `missing ${FIXTURE}; regenerate it from the repository root:\n  ${REGENERATE}`);
+  assertSameSchema(actual, fs.readFileSync(FIXTURE, 'utf8'), 'schema differs from the snapshot. Only for an intended migration, regenerate it from the repository root:\n'
+    + `  ${REGENERATE}\nIts diff must contain only that migration's objects`);
 });
 
 test('the SQL migrations alone reach the same schema, column order aside', () => {

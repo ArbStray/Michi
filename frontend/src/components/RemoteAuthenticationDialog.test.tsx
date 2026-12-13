@@ -98,7 +98,10 @@ it('keeps a selectable command and clipboard fallback in the browser', async () 
   requestRemoteAuthentication({ key: 'web-fallback', target: { scope: 'remote', host: 'test-host', user: 'u', port: 2222 } }, true);
   render(<RemoteAuthenticationDialog />);
   fireEvent.click(await screen.findByRole('button', { name: 'Copy command' }));
-  await screen.findByRole('button', { name: 'Copied' });
+  const status = await screen.findByText('Copied');
+  expect(status.getAttribute('role')).toBe('status');
+  expect(status.classList.contains('sr-only')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Copy command' })).toBeTruthy();
   expect(copy).toHaveBeenCalledWith("ssh -tt -p 2222 u@test-host 'example-login --remote'");
 });
 

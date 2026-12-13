@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import {
   PaneInspectionError,
-  type ExecutionRef,
   type PaneDescriptorV1,
   type PaneTarget,
 } from 'michi-shared';
@@ -85,7 +84,6 @@ const BINDING: PaneInspectionToolBinding = {
   backendConnectionId: 'slot-1',
 };
 
-const EXECUTION_REF: ExecutionRef = { kind: 'chat_turn', nodeId: 'n-1', turnId: 't-1' };
 
 // ---------------------------------------------------------------------------
 // Commit #1's case: a stale cursor returns `changed` immediately, rendered correctly, with the

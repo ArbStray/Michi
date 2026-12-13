@@ -17,7 +17,7 @@ export const PI_HARNESS: CapabilityDescriptor = {
   sessionFork: slot("native", "native", "Scoped SDK JSONL branched from the parent leaf when its checkpoint matches SQLite; historical anchors use the text prefix"),
   nativeResume: slot("native", "native", "Scoped SDK JSONL restored only when its checkpoint matches authoritative SQLite history"),
   permissions: slot("michi_simulated", "projected", "michi_policy through the SDK tool_call lifecycle"),
-  sandbox: slot("michi_simulated", "projected", "cwd path sandbox only"),
+  sandbox: slot("michi_simulated", "projected", "File tools check workspace paths. Skill reads can use additional roots. The shell starts in the workspace and has no filesystem isolation."),
   subagents: invisibleSlot(),
   usage: slot("native", "native", "pi-agent-core usage fields"),
 };

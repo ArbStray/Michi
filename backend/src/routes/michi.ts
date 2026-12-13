@@ -9,10 +9,10 @@ import path from "path";
 import fs from "fs";
 import { normalizeWorkspaceCwd } from "../agents/tools/pathSandbox";
 import {
-    getUserSandboxRoot,
     deriveSandboxCwd,
     NotFoundError,
     workspaceSessionCwd,
+    WorkspaceFolderError,
     ownedSandboxCwd,
 } from "../services/workspaceSandbox";
 import { workConversationCwd } from "../services/workConversationWorktree";
@@ -29,10 +29,11 @@ import { chatReplayUnavailable } from './chatReplay';
 import { getRuntime } from "../agents/registry";
 import { descriptorOf } from "michi-runtime/internal/core/descriptors";
 import { getModelReasoningOptions } from '../agents/modelReasoning';
-import { getAgentConfig, resolveModel, resolveReasoning, resolveProvider, recordLastUsedProviderModel } from "../services/agentConfig";
+import { getAgentConfig, resolveModel, resolveProvider, recordLastUsedProviderModel } from "../services/agentConfig";
 import { startupMark } from "../services/startupTrace";
 import { workspaceCwdError } from "../services/workspaceCwd";
 import { importSubdir, placeWorkspaceFile } from "../services/workspaceFiles";
+import { fitImagesForModel } from "michi-runtime/internal/core/imageFit";
 import { log } from "../services/logger";
 import * as sessionRegistry from "../agents/sessionRegistry";
 import { chatOwner } from "../agents/ownerMapping";
@@ -83,6 +84,7 @@ import {
     updateNodeResumeBinding,
     setEdgeForkProvenance,
 } from "../services/dbRepository";
+import { normalizeResumeBinding } from "../services/nodeResumeBinding";
 import type { WorkspaceRow } from "../services/dbRepository";
 import {
     BranchBoundaryError,
@@ -94,6 +96,7 @@ import { multiModelForkBoundary, rebuildInheritance } from "../services/sessionR
 import { ensureRequestedGraphNode } from "./graphPrerequisite";
 import { dbWorker, isDbWorkerReady } from "../services/dbWorkerClient";
 import { acquireSessionRestoreLock, loadNativeSession, NativeResumeFailedError, nativeResumeIdFor } from '../services/nativeResume';
+import { matchesSessionMcpPolicy } from 'michi-runtime/internal/core/sessionAcquisition';
 import { tryForkChatSession } from '../services/nativeFork';
 import { isNativeResumeEnabled } from '../services/agentConfig';
 import { requireWorkspaceOwner, requireChatOwner, requireNodeOwner } from "./middleware/ownership";
@@ -372,7 +375,7 @@ function sendAgentRouteError(res: express.Response, err: unknown): void {
         return;
     }
     if (isConcurrencyError(err)) {
-        const runtimeId = ({ ClaudeConcurrencyError: 'claude', CodexConcurrencyError: 'codex', KiroConcurrencyError: 'kiro' } as Record<string, string>)[(err as Error).name];
+        const runtimeId = (err as { runtimeId?: string }).runtimeId ?? ({ ClaudeConcurrencyError: 'claude', CodexConcurrencyError: 'codex', KiroConcurrencyError: 'kiro' } as Record<string, string>)[(err as Error).name];
         res.status(503).json({
             code: "RUNTIME_SESSIONS_BUSY",
             runtimeId,
@@ -454,21 +457,19 @@ async function persistResumeBinding(
         current_mode_id: session.currentModeId ?? null,
     };
     const row = skipUnchanged ? getNode(nodeId) : null;
-    const externalSessionId = (fields.runtime_id === 'codex' || fields.runtime_id === 'claude')
-        && fields.acp_session_id !== nodeId ? fields.acp_session_id : null;
-    const runtimeEngine = fields.runtime_id === 'kiro' ? fields.runtime_engine ?? 'v2' : null;
+    const binding = normalizeResumeBinding(nodeId, fields);
     // A committed live binding needs no new write. Avoid waiting behind unrelated
     // worker writes on every follow-up; new/changed bindings still await commit.
     if (row
-        && row.acp_session_id === fields.acp_session_id
-        && (row.external_session_id ?? null) === externalSessionId
-        && row.runtime_id === fields.runtime_id
-        && (row.runtime_engine ?? null) === runtimeEngine
-        && (row.provider_id ?? null) === fields.provider_id
-        && (row.model_id ?? null) === fields.model_id
-        && (row.reasoning ?? null) === fields.reasoning
-        && (row.resume_fingerprint ?? null) === fields.resume_fingerprint
-        && (fields.current_mode_id === null || row.current_mode_id === fields.current_mode_id)) return;
+        && row.acp_session_id === binding.acp_session_id
+        && (row.external_session_id ?? null) === binding.external_session_id
+        && row.runtime_id === binding.runtime_id
+        && (row.runtime_engine ?? null) === binding.runtime_engine
+        && (row.provider_id ?? null) === binding.provider_id
+        && (row.model_id ?? null) === binding.model_id
+        && (row.reasoning ?? null) === binding.reasoning
+        && (row.resume_fingerprint ?? null) === binding.resume_fingerprint
+        && (binding.current_mode_id === null || row.current_mode_id === binding.current_mode_id)) return;
     if (isDbWorkerReady()) {
         // The next ensure-session may arrive immediately after cancel. It must
         // observe this binding rather than manufacture another fresh session.
@@ -477,16 +478,7 @@ async function persistResumeBinding(
     }
     // Fallback: synchronous on main thread
     try {
-        updateNodeResumeBinding(nodeId, {
-            acp_session_id: fields.acp_session_id,
-            runtime_id: fields.runtime_id,
-            runtime_engine: fields.runtime_engine,
-            provider_id: fields.provider_id,
-            model_id: fields.model_id,
-            reasoning: fields.reasoning,
-            resume_fingerprint: fields.resume_fingerprint,
-            current_mode_id: fields.current_mode_id,
-        });
+        updateNodeResumeBinding(nodeId, fields);
     } catch (err) {
         console.warn(`Failed to persist resume binding for ${nodeId}:`, err);
         throw err;
@@ -516,13 +508,11 @@ function desktopSourceFile(body: { cwd?: unknown; sourcePath?: unknown } | undef
     }
 }
 
-/** `max` refuses a longer list; without it (contextManifest) a longer one is clamped. */
-function readExtraContexts(raw: unknown, label: string, max?: number): ExtraContext[] | undefined {
+/** The Artifacts a first turn's manifest names; a longer list is clamped. */
+function readContextManifest(raw: unknown, label: string): ExtraContext[] | undefined {
     if (raw === undefined) return undefined;
-    if (!Array.isArray(raw) || (max !== undefined && raw.length > max)) {
-        throw new Error(max === undefined ? `${label} must be an array` : `${label} must be an array of at most ${max} items`);
-    }
-    const items = max === undefined ? clampContextManifest(raw, "ensure-session") : raw;
+    if (!Array.isArray(raw)) throw new Error(`${label} must be an array`);
+    const items = clampContextManifest(raw, "ensure-session");
     for (const item of items) {
         // Link artifacts carry `url` and an empty filePath; file/doc
         // artifacts carry a real filePath. Require exactly one.
@@ -562,7 +552,6 @@ function parseEnsureSessionBody(body: Record<string, unknown>): {
     agentDefinitionId?: string;
     modeId?: string;
     mergeContexts: string[];
-    extraContexts?: ExtraContext[];
     contextManifest?: ExtraContext[];
     artifactCount?: number;
     enableFollowUps: boolean;
@@ -593,12 +582,12 @@ function parseEnsureSessionBody(body: Record<string, unknown>): {
         && (!Array.isArray(body.mergeContexts) || !body.mergeContexts.every((x) => typeof x === "string"))) {
         return invalid("mergeContexts must be an array of strings");
     }
-    let extraContexts: ExtraContext[] | undefined;
+    // An older window may still send `extraContexts` (Artifacts by @name, their files
+    // inlined): mentions go as @page references now, so it is ignored.
     let contextManifest: ExtraContext[] | undefined;
     let artifactCount: number | undefined;
     try {
-        extraContexts = readExtraContexts(body.extraContexts, "extraContexts", 20);
-        contextManifest = readExtraContexts(body.contextManifest, "contextManifest");
+        contextManifest = readContextManifest(body.contextManifest, "contextManifest");
         artifactCount = readArtifactCount(body.artifactCount);
     } catch (err) {
         return invalid((err as Error).message);
@@ -613,12 +602,33 @@ function parseEnsureSessionBody(body: Record<string, unknown>): {
         agentDefinitionId: body.agentDefinitionId as string | undefined,
         modeId: body.modeId as string | undefined,
         mergeContexts: (body.mergeContexts as string[] | undefined) ?? [],
-        extraContexts,
         contextManifest,
         ...(artifactCount !== undefined ? { artifactCount } : {}),
         enableFollowUps: body.enableFollowUps !== false,
         temporary: body.temporary === true,
     };
+}
+
+function validatedWorkspaceFolder(req: express.Request, missingWorkspaceError: string):
+    { cwd: string } | { status: number; body: { error: string; code?: string } } {
+    if (process.env.MICHI_CLOUD === "1") {
+        const userId = req.user!.id;
+        const workspaceId: unknown = req.body?.workspaceId;
+        if (typeof workspaceId !== "string" || !workspaceId) return { status: 400, body: { error: missingWorkspaceError } };
+        const owned = ownedSandboxCwd(userId, workspaceId);
+        return "error" in owned ? { status: owned.status, body: { error: owned.error } } : owned;
+    }
+    const cwd: unknown = req.body?.cwd;
+    const invalid = workspaceCwdError(cwd);
+    return invalid ? { status: 400, body: invalid } : { cwd: cwd as string };
+}
+
+/**
+ * Start fitting an uploaded image to the model's limits now: a Retina
+ * screenshot takes about 1.7 s, which the send would otherwise wait for.
+ */
+function prefitAttachment(subdir: string, file: string): void {
+    if (subdir === ".attachments") void fitImagesForModel([{ absPath: file }]);
 }
 
 export function setupMichiRoutes(chatManager: ChatManager) {
@@ -634,25 +644,13 @@ export function setupMichiRoutes(chatManager: ChatManager) {
     router.post("/workspaces/import-file", requireWorkspaceOwner, (req, res) => {
         // In cloud mode cwd is derived server-side from the workspace's owned
         // sandbox directory; the client-supplied cwd is ignored.
-        let cwd: string;
         const originalName: unknown = req.body?.originalName;
         const content: unknown = req.body?.content;
         const contentBase64: unknown = req.body?.contentBase64;
-        if (process.env.MICHI_CLOUD === "1") {
-            const userId = req.user!.id;
-            const workspaceId: unknown = req.body?.workspaceId;
-            if (typeof workspaceId !== "string" || !workspaceId) {
-                return res.status(400).json({ error: "workspaceId is required" });
-            }
-            const owned = ownedSandboxCwd(userId, workspaceId);
-            if ("error" in owned) return res.status(owned.status).json({ error: owned.error });
-            cwd = owned.cwd;
-        } else {
-            const cwdRaw: unknown = req.body?.cwd;
-            const invalid = workspaceCwdError(cwdRaw);
-            if (invalid) return res.status(400).json(invalid);
-            cwd = cwdRaw as string;
-        }
+        const folder = validatedWorkspaceFolder(req, "workspaceId is required");
+        if ("status" in folder) return res.status(folder.status).json(folder.body);
+        const { cwd } = folder;
+
         if (typeof originalName !== "string" || originalName.length === 0) {
             return res.status(400).json({ error: "originalName required" });
         }
@@ -692,6 +690,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         } catch (err) {
             return res.status(500).json({ error: `write failed: ${(err as Error).message}` });
         }
+        prefitAttachment(subdir, placed.target);
         res.json({ ...placed.file, size: bytes.length });
     });
 
@@ -736,13 +735,15 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         if (source.size > 20_000_000) {
             return res.status(413).json({ error: `file too large (${source.size} bytes; max 20,000,000)` });
         }
-        const placed = placeWorkspaceFile(source.cwd, importSubdir(req.body?.subdir), source.sourcePath);
+        const subdir = importSubdir(req.body?.subdir);
+        const placed = placeWorkspaceFile(source.cwd, subdir, source.sourcePath);
         if ("error" in placed) return res.status(placed.status).json({ error: placed.error });
         try {
             fs.copyFileSync(source.sourcePath, placed.target);
         } catch (err) {
             return res.status(500).json({ error: `copy failed: ${(err as Error).message}` });
         }
+        prefitAttachment(subdir, placed.target);
         res.json({ ...placed.file, size: source.size });
     });
 
@@ -764,23 +765,10 @@ export function setupMichiRoutes(chatManager: ChatManager) {
     router.post("/warm", async (req, res) => {
         const routeStart = Date.now();
         // In cloud mode cwd is derived server-side from workspaceId.
-        let cwd: string;
-        if (process.env.MICHI_CLOUD === "1") {
-            const userId = req.user!.id;
-            const workspaceId: unknown = req.body?.workspaceId;
-            if (typeof workspaceId !== "string" || !workspaceId) {
-                return res.status(400).json({ error: "workspaceId is required in cloud mode" });
-            }
-            const owned = ownedSandboxCwd(userId, workspaceId);
-            if ("error" in owned) return res.status(owned.status).json({ error: owned.error });
-            cwd = owned.cwd;
-        } else {
-            const cwdRaw: unknown = req.body?.cwd;
-            const invalid = workspaceCwdError(cwdRaw);
-            if (invalid) return res.status(400).json(invalid);
-            // The folder ensure-session opens the chat in, so its warm process matches.
-            cwd = normalizeWorkspaceCwd(cwdRaw as string);
-        }
+        const folder = validatedWorkspaceFolder(req, "workspaceId is required in cloud mode");
+        if ("status" in folder) return res.status(folder.status).json(folder.body);
+        // Match the local folder ensure-session opens.
+        const cwd = process.env.MICHI_CLOUD === "1" ? folder.cwd : normalizeWorkspaceCwd(folder.cwd);
 
         const userIdForConfig: string | undefined = process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined;
         const cfg = getAgentConfig(userIdForConfig);
@@ -811,44 +799,27 @@ export function setupMichiRoutes(chatManager: ChatManager) {
     // reachability. Powers the affordance the UI shows after a connection-class
     // turn failure so the user can tell "Kiro is back" from "still broken".
     router.post("/runtime/health", async (req, res) => {
-        let cwd: string;
-        if (process.env.MICHI_CLOUD === "1") {
-            const userId = req.user!.id;
-            const workspaceId: unknown = req.body?.workspaceId;
-            if (typeof workspaceId !== "string" || !workspaceId) {
-                return res.status(400).json({ error: "workspaceId is required in cloud mode" });
-            }
-            const owned = ownedSandboxCwd(userId, workspaceId);
-            if ("error" in owned) return res.status(owned.status).json({ error: owned.error });
-            cwd = owned.cwd;
-        } else {
-            const cwdRaw: unknown = req.body?.cwd;
-            const invalid = workspaceCwdError(cwdRaw);
-            if (invalid) return res.status(400).json(invalid);
-            cwd = cwdRaw as string;
-        }
+        const folder = validatedWorkspaceFolder(req, "workspaceId is required in cloud mode");
+        if ("status" in folder) return res.status(folder.status).json(folder.body);
+        const { cwd } = folder;
 
         const userIdForConfig: string | undefined = process.env.MICHI_CLOUD === "1" ? req.user?.id : undefined;
         const cfg = getAgentConfig(userIdForConfig);
-        // The pane's own runtime when it names a registered one, else the default.
         const requested: unknown = req.body?.runtimeId;
-        const pane = typeof requested === "string" && requested ? getRuntime(requested) : undefined;
-        const runtimeId = pane ? requested as string : cfg.runtime;
-        const runtime = pane ?? getRuntime(cfg.runtime);
+        if (requested !== undefined && (typeof requested !== 'string' || !requested.trim())) {
+            return res.status(400).json({ ok: false, detail: "runtimeId must be a non-empty string" });
+        }
+        const runtimeId = requested ?? cfg.runtime;
+        const runtime = getRuntime(runtimeId);
         if (!runtime) {
-            return res.status(503).json({ ok: false, detail: "no runtime configured" });
+            return res.json({ ok: false, code: "not_registered", detail: `Runtime ${runtimeId} is not registered` });
+        }
+        if (!runtime.checkHealth) {
+            return res.json({ ok: false, code: "unsupported", detail: "This runtime has no connection test" });
         }
         try {
-            if (runtime.checkHealth) {
-                const result = await runtime.checkHealth(cwd, { model: resolveModel(runtimeId, userIdForConfig) });
-                return res.json(result);
-            }
-            // Runtimes without a dedicated probe: warm() spawns/reaches the
-            // backend, so a clean return is a positive liveness signal.
-            if (runtime.capabilities.warmSessions) {
-                await runtime.warm(cwd, { model: resolveModel(runtimeId, userIdForConfig) });
-            }
-            return res.json({ ok: true });
+            const result = await runtime.checkHealth(cwd, { model: resolveModel(runtimeId, userIdForConfig) });
+            return res.json(result);
         } catch (err) {
             return res.json({ ok: false, detail: (err as Error).message });
         }
@@ -1022,7 +993,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const live = sessionRegistry.getSessionForOwner(resolvedNodeId, chatOwner(resolvedNodeId), req.user?.id ?? null);
             const requestedModel = pinned ? pinned.modelId ?? undefined
                 : typeof model === 'string' ? model : switchedTo ? switchedTo.modelId ?? undefined : row?.model_id;
+            // Loading a running workflow branch may attach to its live turn. A later send ensures its own selection.
             const canReuse = live?.runtimeId === runtimeId
+                && (matchesSessionMcpPolicy(live) || turnBusy(resolvedNodeId))
                 && live.nativeEngine === runtime.nativeEngine
                 && (!requestedModel || live.currentModelId === requestedModel)
                 && (live.nativeSessionId ?? live.id) === nativeResumeIdFor(runtime, row)
@@ -1057,7 +1030,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     ...(row?.fresh_context === 1 ? {}
                         : row?.multi_model_run_id ? (forkBoundary ? { branchContext: toBranchContext(forkBoundary) } : {})
                         : { parentChatId: row?.parent_node_id ?? undefined }),
-                    ...(runtime.id === 'pi' ? { replayHistory: transcript } : {
+                    ...(descriptorOf(runtime).topology.historyReplay === 'messages' ? { replayHistory: transcript } : {
                         mergeContexts: [buildCompatibleResumeContext(transcript, { nodeId: resolvedNodeId, title: row?.title ?? null })]
                             .filter((value): value is string => !!value),
                     }),
@@ -1108,7 +1081,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         }
         const parsed = parseEnsureSessionBody(body);
         if ("invalid" in parsed) return res.status(400).json(parsed.invalid);
-        const { model: modelRaw, mergeContexts, extraContexts, contextManifest, artifactCount, enableFollowUps } = parsed;
+        const { model: modelRaw, mergeContexts, contextManifest, artifactCount, enableFollowUps } = parsed;
         const missing = await ensureRequestedGraphNode(req, nodeId, body.graphPrerequisite, { workspaceId: body.workspaceId });
         if (missing) return res.status(missing.status).json(missing.body);
 
@@ -1280,6 +1253,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const decision = chooseResumeStrategy({
                 existingChatId: hasResumeBinding ? nodeId : null,
                 liveSessionMatches: !!liveSession && liveSession.runtimeId === targetSignature.runtimeId
+                    && matchesSessionMcpPolicy(liveSession)
                     && (!persistedBinding || (liveSession.nativeSessionId ?? liveSession.id) === persistedBinding)
                     && (liveSession.runtimeProfileHash ?? null) === (primaryAgent?.profileHash ?? null)
                     && (!existingSignature || existingSignature.reasoning === targetSignature.reasoning)
@@ -1356,7 +1330,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 }
                 session = await tryForkChatSession(runtime, {
                     cwd, parentChatId: effectiveParentChatId, branchContext,
-                    mergeContexts, extraContexts, ...artifactManifestOptions(), enableFollowUps,
+                    mergeContexts, ...artifactManifestOptions(), enableFollowUps,
                     model: targetSignature.modelId, provider: targetSignature.providerId,
                     reasoning: targetSignature.reasoning, sessionId: nodeId, workspaceId,
                     ownerUserId: req.user?.id ?? null, ...primaryAgentSessionOptions(primaryAgent),
@@ -1399,7 +1373,6 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     ...(replaysMessages ? { replayHistory: transcript } : {}),
                     mergeContexts: seededMergeContexts.length > 0 ? seededMergeContexts : undefined,
                     ...(seededMergeContexts.length > mergeContexts.length ? { inheritedMergeContexts: seededMergeContexts.length - mergeContexts.length } : {}),
-                    extraContexts,
                     ...artifactManifestOptions(),
                     enableFollowUps,
                     model: targetSignature.modelId,
@@ -2160,7 +2133,14 @@ export function setupMichiRoutes(chatManager: ChatManager) {
     router.get("/workspaces/:workspaceId/modes", requireWorkspaceOwner, async (req, res) => {
         const workspace = getWorkspace(req.params.workspaceId);
         if (!workspace) return res.status(404).json({ error: "workspace not found" });
-        return sendModeCatalog(req, res, workspaceSessionCwd(workspace, req.user?.id, process.cwd()));
+        let cwd: string;
+        try {
+            cwd = workspaceSessionCwd(workspace, req.user?.id, process.cwd());
+        } catch (err) {
+            if (err instanceof WorkspaceFolderError) return res.status(400).json({ code: err.code, error: err.message });
+            throw err;
+        }
+        return sendModeCatalog(req, res, cwd);
     });
 
     router.get("/chats/:chatId/modes", requireChatOwner, (req, res) => {

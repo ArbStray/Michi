@@ -1,5 +1,6 @@
+import { useOverlaySwap } from '../ui/useOverlaySwap';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
 import type { PermissionOption, UserInputAnswer } from 'michi-shared';
 import { isAssistantConversation, useChatActions, useChatPanes, useChatProjects, useNodesSelector, useStructuralSelector } from '../../state/chatStore';
@@ -16,10 +17,13 @@ import './workflows/runChip.css';
 import { Button } from '../ui/controls';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, useNoticeMinimized } from './shellNoticeParts';
+import { DUR, TRANSITION } from '../../motion/tokens';
+import { useHeightSettle } from '../../motion/useHeightSettle';
 import { permissionChoices, permissionCopy, permissionOptionLabel, permissionTool, type PermissionCopy } from './permissionCopy';
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
 import { HelpIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
+import { isPaneShownInWindow, watchPaneStrip } from '../../state/attention/targetVisibility';
 
 /**
  * Everything that waits on the user, as one queue, in the shell's notice
@@ -43,7 +47,7 @@ import { ApprovalFact } from './chatBlocks/ApprovalBody';
  * indicator that disappears only when the wait is answered. Because the
  * notice shows them, the questions and approvals it holds raise no toast of
  * their own (chatStore's attention paths; Dashboard's for a Run). It leaves
- * out the conversation the user is in (the focused pane, or the one the
+ * out the conversations the user can see (visible panes, or the one the
  * agent's panel shows), whose own card already asks, and returns it if they
  * leave unanswered.
  * It can shrink to a tab; something new that is not in front of the user
@@ -54,6 +58,32 @@ import { ApprovalFact } from './chatBlocks/ApprovalBody';
 
 /** Rows under the head before "All N". */
 const REST_ROWS = 3;
+/** The head block's slot: the leaving block is positioned against it (index.css `.ask-notice-head [data-leaving]`). */
+const HEAD_SLOT: React.CSSProperties = { position: 'relative' };
+const HEAD_FROM = { opacity: 0 };
+const HEAD_IN = { opacity: 1, transition: TRANSITION.enter };
+const HEAD_OUT = { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' as const } };
+
+function NoticeHeadLayer({ children }: { children: React.ReactNode }) {
+  const present = useIsPresent();
+  return (
+    <motion.div initial={HEAD_FROM} animate={HEAD_IN} exit={HEAD_OUT}
+      inert={!present} aria-hidden={!present || undefined} data-leaving={present ? undefined : ''}>
+      {children}
+    </motion.div>
+  );
+}
+
+function NoticeHeadSwap({ headKey, children }: { headKey: string; children: React.ReactNode }) {
+  return (
+    <div style={HEAD_SLOT}>
+      <AnimatePresence initial={false}>
+        <NoticeHeadLayer key={headKey}>{children}</NoticeHeadLayer>
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /** Wait ages are to the minute. */
 const AGE_TICK_MS = 60_000;
 
@@ -140,11 +170,16 @@ export default function AskUserNotice() {
   ].sort(byWaitStart), [waits, runWaits, runTitles]);
   // Every item counts as seen, so going in and out of a conversation never reads as new.
   const keys = useMemo(() => queue.map((item) => item.key), [queue]);
-  const { focusedPane } = useChatPanes();
+  const { openPanes } = useChatPanes();
   const dashboardVisible = usePanePresenceDashboardVisible();
+  const [visibilityRevision, setVisibilityRevision] = useState(0);
+  useEffect(() => {
+    if (!dashboardVisible) return;
+    return watchPaneStrip(() => setVisibilityRevision((value) => value + 1));
+  }, [dashboardVisible, openPanes]);
   const panelShown = useCompanionPanelShownNodeIds();
   const pending = useMemo(() => queue.filter((item) => !panelShown.includes(item.nodeId)
-    && !(dashboardVisible && focusedPane === item.nodeId)), [queue, dashboardVisible, focusedPane, panelShown]);
+    && !isPaneShownInWindow(item.nodeId, openPanes)), [queue, dashboardVisible, openPanes, panelShown, visibilityRevision]);
   const pendingKeys = useMemo(() => new Set(pending.map((item) => item.key)), [pending]);
   // What arrives in the conversation the user is in shows there already: it neither reopens nor speaks.
   const inView = (key: string) => !pendingKeys.has(key);
@@ -213,8 +248,9 @@ export default function AskUserNotice() {
     if (back?.isConnected && active && cardRef.current?.contains(active)) back.focus({ preventScroll: true });
   }, [empty]);
 
+  const swap = useOverlaySwap(minimized ? 'tab' : 'card');
   return (
-    <AnimatePresence initial={false} mode="wait">
+    <AnimatePresence key={swap.generation} initial={false} mode="popLayout" anchorX="right">
       {head && (minimized ? (
         <NoticeMotion key="ask-tab" noticeKey="ask-tab">
           <NoticeTab
@@ -293,21 +329,27 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
     onHold(inside.current.pointer || inside.current.focus);
   };
 
+  // The head becomes the next item's in place (design-ba/g1 #agent-notice-head-swap, owner 2026-11-30):
+  // the old head block fades out as the new one fades in (keyed by the item), both lit the
+  // whole way, and the card's height settles from where it was over DUR.move (useHeightSettle) with the
+  // card clipping meanwhile. No travel: the head is under the pointer. Under reduced motion the fade
+  // stays and the height changes at once.
+  useHeightSettle(cardRef, head.key);
+
   // The keyboard was on an item that left its place (answered, opened elsewhere, or moved up to the
-  // head): it lands on the title, never on the next one's Allow.
+  // head): it lands on the title, never on the next one's Allow. A head that moved on is still in the
+  // document while its block fades out, inert: the keyboard leaves it the same way.
   const focused = useRef<HTMLElement | null>(null);
   const shownKeys = [head.key, ...rows.map((item) => item.key)].join('\n');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = focused.current;
-    if (!was || was.isConnected) return;
+    if (!was || (was.isConnected && !was.closest('[data-leaving]'))) return;
     focused.current = null;
     const active = document.activeElement;
-    if (!active || active === document.body) cardRef.current?.querySelector<HTMLElement>('.shell-notice-title')?.focus();
+    if (!active || active === document.body || active === was || active.closest('[data-leaving]')) {
+      Array.from(cardRef.current?.querySelectorAll<HTMLElement>('.shell-notice-title') ?? []).find((title) => !title.closest('[data-leaving]'))?.focus({ preventScroll: true });
+    }
   }, [shownKeys, cardRef]);
-  const track = {
-    onFocus: (event: React.FocusEvent<HTMLElement>) => { focused.current = event.target; },
-    onBlur: (event: React.FocusEvent<HTMLElement>) => { if (event.target.isConnected) focused.current = null; },
-  };
   const outside = (node: EventTarget | null): node is HTMLElement => node instanceof HTMLElement && !cardRef.current?.contains(node);
 
   // Deny, then Allow once, in the slot's order whatever order the runtime sent them in.
@@ -332,13 +374,17 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
       onPointerEnter={() => held({ pointer: true })}
       onPointerLeave={() => held({ pointer: false })}
       onFocus={(event) => {
+        focused.current = event.target;
         if (outside(event.relatedTarget)) focusBefore.current = event.relatedTarget;
         held({ focus: true });
       }}
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-        // Gone elsewhere on purpose: nothing to come back to.
-        if (outside(event.relatedTarget)) focusBefore.current = null;
+        // A removed or inert head can blur to nowhere before focus is handed to its successor.
+        if ((event.relatedTarget && event.relatedTarget !== document.body) || (event.target.isConnected && !event.target.closest('[inert]'))) {
+          focused.current = null;
+          if (outside(event.relatedTarget)) focusBefore.current = null;
+        }
         held({ focus: false });
       }}
     >
@@ -347,6 +393,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
         className="ask-notice-head"
         onClick={present ? (event) => { if (!(event.target as Element).closest('button')) open(head); } : undefined}
       >
+        <NoticeHeadSwap headKey={head.key}>
         <NoticeHeader
           tone="ask"
           icon={isApproval(head) ? <ShieldIcon /> : <HelpIcon />}
@@ -369,7 +416,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
         {approval?.detail ? <pre className="ask-notice-detail">{approval.detail}</pre> : null}
         {askedRisks.length > 0 && <div className="ask-approval-facts ask-notice-facts">{askedRisks.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}</div>}
         {asked?.body?.code ? <pre className="ask-notice-detail">{asked.body.text}</pre> : null}
-        <div key={head.key} className="shell-notice-foot" {...track}>
+        <div className="shell-notice-foot">
           {asked ? askedChoices.map((choice) => (
             <Button
               key={choice}
@@ -434,6 +481,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
             </Button>
           )}
         </div>
+        </NoticeHeadSwap>
       </div>
       {rows.length > 0 && (
         <div className="ask-notice-rest">
@@ -448,7 +496,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
                     className="t-row-hover t-row-focus ask-notice-row"
                     aria-label={`${title}, ${kindWord(item)}${age ? age.spoken : ''}`}
                     onClick={() => { if (present) open(item); }}
-                    {...track}
+
                   >
                     <span className="ask-notice-row-title">{title}</span>
                     <span className="ask-notice-row-kind"> · {kindWord(item)}</span>

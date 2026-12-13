@@ -58,7 +58,7 @@ vi.mock('../services/api', () => ({
   cancelChat: () => Promise.resolve(),
 }));
 
-import { ChatNodeStoreContext, ChatProvider, useChatActions, useChatProjects, useChatStore } from './chatStore';
+import { ChatNodeStoreContext, ChatProvider, HIGH_FREQ_ACTIONS, UNWATCHED_STREAM_RENDER_MS, useChatActions, useChatProjects, useChatStore } from './chatStore';
 import type { ChatAction, ChatNodeState, Project } from './chatTypes';
 import { PrefsProvider } from './prefs';
 import { useStreamingNodeIds, selectStreamingNodeIds } from './nodeActivity';
@@ -193,13 +193,24 @@ async function hydrated() {
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-/** Dispatch and let the frame pass: streamed actions (HIGH_FREQ_ACTIONS) commit once per animation frame. */
+/**
+ * Dispatch and let its render pass: streamed actions (HIGH_FREQ_ACTIONS) to
+ * nodes no component subscribes to, as here, render together after
+ * UNWATCHED_STREAM_RENDER_MS (timers are faked, and run on with the clock).
+ */
 const dispatch = (action: ChatAction) => act(async () => {
   control.actions!.dispatch(action);
   await nextFrame();
+  if (HIGH_FREQ_ACTIONS.has(action.type)) await vi.advanceTimersByTimeAsync(UNWATCHED_STREAM_RENDER_MS);
 });
 
 describe('node status index in ChatProvider', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();

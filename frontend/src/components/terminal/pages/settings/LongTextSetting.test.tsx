@@ -35,6 +35,7 @@ describe('LongTextSetting in the window', () => {
     render(<Harness onSave={save} />);
     expect(document.querySelector('.settings-row__desc')?.textContent).toBe('Reply in Chinese. Lead with the conclusion.');
     fireEvent.click(screen.getByRole('button', { name: 'Edit your instructions' }));
+    expect(field().closest('[data-reveal]')?.getAttribute('data-reveal')).toBe('arrive');
     expect(document.activeElement).toBe(field());
     expect(screen.queryByRole('button', { name: /Done/ })).toBeNull();
     const saveButton = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
@@ -94,8 +95,11 @@ describe('LongTextSetting on a phone', () => {
     expect(screen.queryByRole('button', { name: 'Edit your instructions' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Your instructions' }));
     const dialog = screen.getByRole('dialog', { name: 'Your instructions' });
+    const sheet = dialog.closest('.long-text-screen')!;
     expect(within(dialog).getByRole('textbox', { name: 'Your instructions' })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(sheet.hasAttribute('inert')).toBe(true);
+    expect(sheet.getAttribute('aria-hidden')).toBe('true');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

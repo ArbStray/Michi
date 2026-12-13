@@ -1,7 +1,10 @@
+import { SettingsNote } from './terminal/pages/settings/SettingsMotion';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { saveAgentOptions, saveProviderKey, verifyProviderKey } from '../services/api';
 import type { VerifyProviderKeyResult } from '../services/api';
 import { providerOptionSuffix, providerRequiresUserKey, shouldPromptForProviderKey, verifyModelFor } from '../lib/providerCapabilities';
+import { useWidthSettle } from '../motion/useWidthSettle';
+import { LabelSwap } from './terminal/agentBlockMotion';
 import { ModalShell } from './ui/ModalShell';
 import { CompanionGlyph } from './terminal/companion/CompanionGlyph';
 import { CheckIcon, ICON_PX } from './terminal/icons';
@@ -10,6 +13,14 @@ import { ErrorDetails } from './ui/ErrorDetails';
 import { isLocalConnectionId } from '../config/backendIdentity';
 import { useChatProjects } from '../state/chatStore';
 import { usePrefs } from '../state/prefs';
+
+function GateBody({ kind, children }: { kind: 'unreachable' | 'key'; children: React.ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
+  useWidthSettle(panel, kind);
+  return <div ref={el => { panel.current = el?.closest<HTMLElement>('.ui-modal-panel') ?? null; }}>
+    <LabelSwap as="div" k={kind}>{children}</LabelSwap>
+  </div>;
+}
 
 /**
  * Capability-driven key gate — the unified Pi (or any BYOK runtime) key window.
@@ -104,8 +115,8 @@ export default function ApiKeyGate() {
   const localBackend = isLocalConnectionId(agentStatusConnectionId);
   if ((agentStatusUnreachable || retrying) && localBackend) {
     return (
-      <ModalShell open onClose={() => {}} title="Michi" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={420} dismissible={false}>
-        <div style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <ModalShell anchor="top" open onClose={() => {}} title="Michi" titleGlyph={<CompanionGlyph size={ICON_PX.sm} />} width={420} dismissible={false}>
+        <GateBody kind="unreachable"><div style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <div style={{ fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-2xl)', fontWeight: 700, color: 'var(--term-fg)' }}>
               Backend not reachable
@@ -120,7 +131,7 @@ export default function ApiKeyGate() {
               Retry
             </Button>
           </div>
-        </div>
+        </div></GateBody>
       </ModalShell>
     );
   }
@@ -134,7 +145,7 @@ export default function ApiKeyGate() {
   // the status the reload brings back.
   // Show when the *active* provider needs a key, even if hasRequiredKey is
   // true because some other provider (e.g. DeepSeek) already has one.
-  const closed = <ModalShell open={false} onClose={() => setDismissed(true)}>{null}</ModalShell>;
+  const closed = <ModalShell anchor="top" open={false} onClose={() => setDismissed(true)}>{null}</ModalShell>;
   if (!status) return closed;
   if (prefs.onboardingCompletedAt == null) return closed;
   if (!status.capabilities.apiKeys) return closed;
@@ -201,14 +212,14 @@ export default function ApiKeyGate() {
   };
 
   return (
-    <ModalShell
+    <ModalShell anchor="top"
       open
       onClose={() => setDismissed(true)}
       title={`Set up ${status.label}`}
       titleGlyph={<CompanionGlyph size={ICON_PX.sm} />}
       width={480}
     >
-      <form onSubmit={handleSubmit}>
+      <GateBody kind="key"><form onSubmit={handleSubmit}>
         <div
           className="term-scrollbar"
           style={{ padding: '18px 18px 20px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}
@@ -278,25 +289,25 @@ export default function ApiKeyGate() {
             />
           </div>
 
-          {error && (
+          <SettingsNote failed>{error && (
             <div>
               <div id={errorId} role="alert" style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-danger-text)' }}>{error.title}</div>
               <ErrorDetails text={error.detail} />
             </div>
-          )}
+          )}</SettingsNote>
 
-          {verifyResult?.ok && (
+          <SettingsNote>{verifyResult?.ok && (
             <div id={verifyId} role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', color: 'var(--term-digest)' }}>
               <CheckIcon size="sm" style={{ verticalAlign: -2, marginRight: 6 }} />
               {`Verified · ${selectedProviderInfo?.label ?? selectedProviderInfo?.id ?? ''}${verifyResult.model ? ` · ${verifyResult.model}` : ''}${verifyResult.latencyMs ? ` · ${verifyResult.latencyMs}ms` : ''}`}
             </div>
-          )}
-          {verifyResult?.ok === false && (
+          )}</SettingsNote>
+          <SettingsNote failed>{verifyResult?.ok === false && (
             <div>
               <div id={verifyId} role="alert" style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-danger-text)' }}>Couldn’t verify the key</div>
               <ErrorDetails text={verifyResult.error} />
             </div>
-          )}
+          )}</SettingsNote>
         </div>
 
         <div
@@ -321,15 +332,15 @@ export default function ApiKeyGate() {
             <Button variant="ghost" onClick={() => setDismissed(true)} disabled={saving || verifying}>
               Cancel
             </Button>
-            <Button onClick={() => void handleVerify()} disabled={!canVerify || verifying || saving}>
-              {verifying ? 'Verifying…' : 'Verify'}
+            <Button busy={verifying} busyLabel="Verifying…" onClick={() => void handleVerify()} disabled={!canVerify || saving}>
+              Verify
             </Button>
-            <Button type="submit" variant="primary" disabled={!canSubmit || saving || verifying}>
-              {saving ? 'Saving…' : selectedHasKey && !key.trim() ? 'Use provider' : 'Get Started'}
+            <Button busy={saving} busyLabel="Saving…" type="submit" variant="primary" disabled={!canSubmit || verifying}>
+              {selectedHasKey && !key.trim() ? 'Use provider' : 'Get Started'}
             </Button>
           </div>
         </div>
-      </form>
+      </form></GateBody>
     </ModalShell>
   );
 }

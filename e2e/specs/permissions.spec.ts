@@ -211,15 +211,17 @@ for (const runtimeId of ['kiro', 'pi', 'claude', 'codex']) {
     await fixture(page, undefined, runtimeId);
     const supportsYolo = runtimeId === 'claude' || runtimeId === 'codex';
     await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).click();
-    await expect(page.getByRole('menuitem')).toHaveCount(supportsYolo ? 3 : 2);
-    await expect(page.getByRole('menuitem', { name: /^YOLO\b/ })).toHaveCount(supportsYolo ? 1 : 0);
+    await expect(page.getByRole('menuitem')).toHaveCount(4);
+    await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(supportsYolo ? 3 : 2);
+    await expect(page.getByRole('menuitem', { name: /^YOLO\b/, disabled: false })).toHaveCount(supportsYolo ? 1 : 0);
     await page.getByRole('menuitem', { name: /^Trust\b/ }).click();
     await expect(page.getByRole('button', { name: 'Permissions: Trust', exact: true })).toBeVisible();
     await send(page);
     await finishTurn(page);
     await page.getByRole('button', { name: 'Permissions: Trust', exact: true }).click();
-    await expect(page.getByRole('menuitem')).toHaveCount(supportsYolo ? 3 : 2);
-    await expect(page.getByRole('menuitem', { name: /^YOLO\b/ })).toHaveCount(supportsYolo ? 1 : 0);
+    await expect(page.getByRole('menuitem')).toHaveCount(4);
+    await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(supportsYolo ? 3 : 2);
+    await expect(page.getByRole('menuitem', { name: /^YOLO\b/, disabled: false })).toHaveCount(supportsYolo ? 1 : 0);
   });
 }
 
@@ -238,7 +240,8 @@ for (const runtimeId of ['kiro', 'pi']) {
 test('a mixed Backend keeps global YOLO for Claude/Codex while Pi chat controls only offer Ask / Trust', async ({ page }) => {
   await fixture(page, { global: false, mode: 'yolo' }, 'pi', ['pi', 'kiro', 'claude', 'codex']);
   await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).click();
-  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByRole('menuitem')).toHaveCount(4);
+    await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(2);
   await page.keyboard.press('Escape');
   const settings = await openSettings(page);
   await settings.getByRole('switch', { name: 'Use global permissions' }).click();
@@ -251,7 +254,9 @@ test('a YOLO draft becomes Trust when switched to Pi and sends the displayed mod
   const state = await fixture(page, undefined, 'codex', ['codex', 'pi']);
   await selectMode(page, 'YOLO');
   const settings = await openSettings(page);
-  await settings.getByRole('combobox', { name: 'Runtime' }).selectOption('pi');
+  await settings.getByRole('button', { name: /^New chats/ }).click();
+  await page.getByRole('button', { name: /^Select runtime:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await expect.poll(() => state.runtimeId).toBe('pi');
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: Trust', exact: true })).toBeVisible();
@@ -259,7 +264,8 @@ test('a YOLO draft becomes Trust when switched to Pi and sends the displayed mod
   expect(state.ensureBodies[0].permissionMode).toBe('trust');
   await finishTurn(page);
   await page.getByRole('button', { name: 'Permissions: Trust', exact: true }).click();
-  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByRole('menuitem')).toHaveCount(4);
+    await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(2);
 });
 
 test('an existing Codex chat keeps YOLO after the default runtime switches to Pi', async ({ page }) => {
@@ -268,9 +274,12 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
   await send(page);
   await finishTurn(page);
   const settings = await openSettings(page);
-  await settings.getByRole('combobox', { name: 'Runtime' }).selectOption('pi');
+  await settings.getByRole('button', { name: /^New chats/ }).click();
+  await page.getByRole('button', { name: /^Select runtime:/ }).click();
+  await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: YOLO', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Permissions: YOLO', exact: true }).click();
-  await expect(page.getByRole('menuitem')).toHaveCount(3);
+  await expect(page.getByRole('menuitem')).toHaveCount(4);
+    await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(3);
 });

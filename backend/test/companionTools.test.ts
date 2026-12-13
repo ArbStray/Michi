@@ -43,9 +43,6 @@ import { registerLiveSession } from './helpers/liveSession';
 import { proposeCompanionCard, setCompanionCardDeps } from '../src/services/companion/cards';
 import { checkinWritesOf, forgetCheckinWrites, noteCheckinWrite } from '../src/services/companion/checkinWrites';
 import { createCheckinNode, startCheckinMemory } from '../src/services/companion/checkinNode';
-import { createMemory, deleteMemory } from '../src/services/memory/memoryService';
-import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
-import { localDateKey } from '../src/services/companion/clock';
 import type { CompanionChangeReason } from '../src/services/companion/delivery';
 import { CompanionError, notOwner } from '../src/services/companion/errors';
 import {
@@ -1261,12 +1258,21 @@ describe('the Companion\'s own tools', () => {
   });
 
   describe('a check-in that changed something must say so (§3.4)', () => {
-    test('nothing_to_do is refused once it changed the user\'s content, with what it changed; its own notes and readings are no change', async () => {
+    test('nothing_to_do is refused once it changed what only a post shows, with what it changed; Today items, its own notes and readings are no such change', async () => {
       const { item } = upsertItem(draft('cr:CR-1'), T0);
+      // Owner, 2026-12-10: Today shows a check-in's item changes with their Undo, so they end quietly.
+      const today = hiddenTurn();
+      assert.equal((await call('companion_update_item', ctx(today), { itemId: item.id, action: 'dismiss', reason: 'Merged' })).isError, false);
+      assert.equal((await call('nothing_to_do', ctx(today), { note: 'quiet' })).isError, false);
+      assert.deepEqual(endCompanionHiddenTurn(today.turnId), { quietNote: 'quiet', quietEnd: true, headline: null });
+
+      // A goal it changed is not on Today: the user hears of it only from a post.
       const checkin = hiddenTurn();
-      assert.equal((await call('companion_update_item', ctx(checkin), { itemId: item.id, action: 'dismiss', reason: 'Merged' })).isError, false);
+      const reworded = addGoal('Ship the auth migration', T0);
+      assert.equal((await call('companion_update_item', ctx(checkin), { itemId: item.id, action: 'restore', reason: 'Reopened' })).isError, false);
+      assert.equal((await call('companion_edit_goal', ctx(checkin), { action: 'reword', goalId: reworded.id, text: 'Ship the auth migration by Friday', reason: 'Date set' })).isError, false);
       assert.deepEqual(await call('nothing_to_do', ctx(checkin), { note: 'quiet' }), {
-        text: 'REFUSED: this check-in dismissed 1 item, and the user must hear about it: say in one line what you changed instead of ending quietly.',
+        text: 'REFUSED: this check-in reworded 1 goal, and the user must hear about it: say in one line what you changed instead of ending quietly.',
         isError: true,
       });
       assert.deepEqual(endCompanionHiddenTurn(checkin.turnId), { quietNote: null, quietEnd: false, headline: null }, 'a refused call ends nothing');

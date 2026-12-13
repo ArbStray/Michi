@@ -99,4 +99,23 @@ describe('HIGH_FREQ_ACTIONS structural invariant', () => {
       expect(userMessages(after.n1)[0]).toBe(userMessages(before.n1)[0]);
     },
   );
+
+  // The store reduces a streamed action on its node alone and holds the
+  // result (heldNodeWrites.ts): reading any other node, or writing one, would
+  // be lost there.
+  it.each(Array.from(HIGH_FREQ_ACTIONS))(
+    '%s reads and writes its own node alone',
+    (type) => {
+      const own = makeNode('n1');
+      const others = { n2: makeNode('n2'), n3: makeNode('n3') };
+      const action = SAMPLE_ACTIONS[type];
+      const whole = reduceNodes({ ...others, n1: own }, action);
+      const alone = reduceNodes({ n1: own }, action);
+
+      expect(whole.n1).toEqual(alone.n1);
+      expect(Object.keys(whole).sort()).toEqual(['n1', 'n2', 'n3']);
+      expect(whole.n2).toBe(others.n2);
+      expect(whole.n3).toBe(others.n3);
+    },
+  );
 });

@@ -19,7 +19,7 @@ export async function threadDeleteContract(t: TestContext): Promise<void> {
   const wire = await wireClient(t);
   const runtime = new CodexRuntime({
     ...codexTestOptions(),
-    bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null },
+    bridge: { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } },
     mcpSlots: fakeMcpRegistry({ create: () => ({ slotId: 'contract-slot' }) as McpSlot, get: () => undefined }, { mcpPort: 0 }),
   }, { client: wire.client });
   t.after(() => runtime.shutdown());

@@ -1,5 +1,5 @@
 import { omitInlineImages } from '../../../contract/toolPayload';
-import { frameText, turnUsage, TOOL_CONTENT_MAX, TOOL_TITLE_MAX, type AcpUpdate, type CrewTurnUsage } from './crewFrames';
+import { frameText, textChunk, translateFrame, turnUsage, TOOL_CONTENT_MAX, TOOL_TITLE_MAX, type AcpUpdate, type CrewTurnUsage } from './crewFrames';
 import type { CrewChatFrame, CrewEvent, CrewGateway, CrewHistoryRow } from './gatewayTypes';
 import { createCrewSubagentFold } from './crewSubagents';
 
@@ -9,6 +9,7 @@ interface Card { id: string; title: string; kind?: string; input?: string; outpu
  * tool_call_id. Never guess by tool title, relative arrival order, or position. */
 export class CrewTurn {
     private closed = false;
+    private thinkingSource?: 'ws' | 'sse';
     private readonly rows = new Map<string, CrewChatFrame>();
     private readonly cards = new Map<string, Card>();
     private readonly rowIds = new Map<string, string>();
@@ -25,6 +26,18 @@ export class CrewTurn {
     constructor(private readonly slot: string, private readonly gateway: CrewGateway,
         private readonly emit: (update: AcpUpdate) => void, private readonly nextId: () => string) {}
 
+    private acceptsThinking(source: 'ws' | 'sse'): boolean {
+        // The transports may split the same reasoning differently. Keep the first valid source for this turn.
+        this.thinkingSource ??= source;
+        return this.thinkingSource === source;
+    }
+
+    frame(frame: CrewChatFrame, dashboardUrl?: string): AcpUpdate | null {
+        const update = translateFrame(frame, dashboardUrl);
+        if (frame.type === 'chunk' && update?.sessionUpdate === 'agent_thought_chunk' && !this.acceptsThinking('sse')) return null;
+        return update;
+    }
+
     event(event: CrewEvent): void {
         if (this.closed) return;
         if (event.type === 'reconnected') { void this.reconcile(); return; }
@@ -33,6 +46,11 @@ export class CrewTurn {
             return;
         }
         if (event.data.slot !== this.slot) return;
+        if (event.type === 'chat_thinking') {
+            const text = event.data.content;
+            if (typeof text === 'string' && text && this.acceptsThinking('ws')) this.emit(textChunk('agent_thought_chunk', text));
+            return;
+        }
         if (event.type === 'context_usage') { this.context(event.data.pct); return; }
         if (event.type === 'todo_update') { this.todo(event.data.todo); return; }
         if (event.type.startsWith('subagent_')) {
@@ -189,10 +207,10 @@ export class CrewTurn {
         }
         if (!cancelled && this.title) this.emit({ sessionUpdate: 'session_info_update', title: this.title });
         // Kiro v2's usage wire shape: the Gateway's turn_stats credits are
-        // kiro-cli's own meteringUsage sum. Sent only with a known context
-        // reading, which the shape requires, and never with invented totals.
-        if (!cancelled && this.usage && this.contextPercentage !== undefined) {
-            this.emit({ sessionUpdate: 'usage_summary', contextUsagePercentage: this.contextPercentage,
+        // kiro-cli's own meteringUsage sum, independent of context occupancy.
+        if (!cancelled && this.usage) {
+            this.emit({ sessionUpdate: 'usage_summary',
+                ...(this.contextPercentage !== undefined ? { contextUsagePercentage: this.contextPercentage } : {}),
                 meteringUsage: [{ value: this.usage.credits, unit: 'credit', unitPlural: 'credits' }],
                 ...(this.usage.turnDurationMs !== undefined ? { turnDurationMs: this.usage.turnDurationMs } : {}) });
         }

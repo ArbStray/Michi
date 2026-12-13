@@ -111,6 +111,10 @@ export function setupScheduledJobRoutes(deps: {
     res.status(202).json(await scheduler().runNow(String(req.params.id)));
   }));
 
+  router.post('/scheduled-jobs/:id/retry', handle((req, res) => {
+    res.status(202).json(scheduler().retry(String(req.params.id)));
+  }));
+
   router.post('/scheduled-jobs/:id/cancel', handle((req, res) => {
     res.json({ cancelled: scheduler().cancelActiveRun(String(req.params.id)) });
   }));

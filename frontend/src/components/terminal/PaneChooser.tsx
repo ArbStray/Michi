@@ -1,29 +1,32 @@
+import { GlyphSwap } from './agentBlockMotion';
+import { lastInputWasKeyboard } from '../../lib/inputModality';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { TerminalListResponse, TerminalSummary } from 'michi-shared';
+import type { TerminalSummary } from 'michi-shared';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { kbd } from '../../lib/platform';
-import type { LauncherPaneItem, PaneLauncherChoice, TerminalPaneItem } from '../../state/paneItems';
+import type { LauncherPaneItem, PaneLauncherChoice } from '../../state/paneItems';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import { useChatActions, useChatPanes, useOptionalChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { nodeDisplayTitle, threadDisplayTitle } from '../../state/displayTitle';
 import { terminalTargetForWorkspace } from '../../state/terminalTarget';
 import { buildTree, type TreeNode } from '../../state/tree';
-import { listTerminals } from '../../services/api/terminals';
 import { BranchIcon, ChatIcon, DiffIcon, FolderOpenIcon, TerminalIcon } from './icons';
+import { TerminalOffNote, useTerminalChoices } from './terminalChoices';
+import { KeyHints, type KeyHint } from '../ui/KeyHints';
 
 const CHOICES: Array<{
   id: PaneLauncherChoice;
   icon: React.ReactNode;
   label: string;
-  description: string;
+  description?: string;
 }> = [
-  { id: 'review', icon: <DiffIcon size="lg" />, label: 'Review', description: 'Inspect workspace changes' },
-  { id: 'terminal', icon: <TerminalIcon size="lg" />, label: 'Terminal', description: 'Start in this workspace' },
-  { id: 'files', icon: <FolderOpenIcon size="lg" />, label: 'Files', description: 'Browse workspace and artifacts' },
+  { id: 'review', icon: <DiffIcon size="lg" />, label: 'Review' },
+  { id: 'terminal', icon: <TerminalIcon size="lg" />, label: 'Terminal' },
+  { id: 'files', icon: <FolderOpenIcon size="lg" />, label: 'Files' },
   // The name the shortcut list gives it (Settings › Keyboard shortcuts), and its keys.
-  { id: 'side-chat', icon: <BranchIcon size="lg" />, label: 'Blank branch', description: `Branch off this thread, empty · ${kbd('mod', 'alt', 'T')}` },
+  { id: 'side-chat', icon: <BranchIcon size="lg" />, label: 'Blank branch', description: `Branch off this thread, empty · ${kbd('shift', 'mod', 'T')}` },
 ];
 
 /** How long after closing the pane that takes over may still focus its composer on its own. */
@@ -83,7 +86,7 @@ function unopenedInThread(nodes: Record<string, ChatNodeState>, project: Project
 const SECTION_STYLE: React.CSSProperties = { fontSize: 'var(--fs-2xs)', color: 'var(--term-muted)', padding: '0 10px', marginBottom: 2, fontFamily: 'var(--ui-font)', letterSpacing: 'var(--ls-wide)', textTransform: 'uppercase' };
 const RULE_STYLE: React.CSSProperties = { borderBottom: '1px solid var(--term-line)', margin: '4px 0' };
 const KEY_STYLE: React.CSSProperties = { minWidth: 18, height: 18, padding: '0 4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--term-line-s)', borderRadius: 'var(--ui-radius-sm)', color: 'var(--term-mid)', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-xs)' };
-const HINTS: Array<[keys: string, label: string]> = [['↑↓', 'move'], ['↵', 'open'], ['1–4', 'pick'], ['esc', 'close']];
+const HINTS: KeyHint[] = [[['↑', '↓'], 'move'], [['↵'], 'open'], [['1–4'], 'pick'], [['esc'], 'close']];
 
 /** A row's ink, cursor and busy look are its .pane-chooser-row class's (index.css). */
 const buttonStyle: React.CSSProperties = {
@@ -120,24 +123,9 @@ function sharedNote(terminal: TerminalSummary, phone: boolean): string {
   return idleMinutes >= 60 ? `idle ${Math.floor(idleMinutes / 60)}h` : idleMinutes >= 1 ? `idle ${idleMinutes}m` : 'running';
 }
 
-/** The backend terminals this workspace can use, when it uses them (state/terminalTarget.ts). */
-function useBackendTerminals(connectionId: string | null): TerminalListResponse | null {
-  const [list, setList] = useState<TerminalListResponse | null>(null);
-  useEffect(() => {
-    setList(null);
-    if (connectionId === null) return;
-    const controller = new AbortController();
-    listTerminals(connectionId, controller.signal).then(setList, (error: unknown) => {
-      if (!controller.signal.aborted) setList({ available: false, reason: 'unsupported', message: error instanceof Error ? error.message : 'Terminals are unavailable.', terminals: [] });
-    });
-    return () => controller.abort();
-  }, [connectionId]);
-  return list;
-}
-
 export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
   const { activateLauncherPane, adoptTerminalPane, adoptBackendTerminal, openNodeInLauncherPane, focusPane, closePane } = useChatActions();
-  const { paneItems, openPanes, focusedPane } = useChatPanes();
+  const { openPanes, focusedPane } = useChatPanes();
   const workspace = useOptionalChatProjects()?.projects.find((project) => project.id === item.projectId);
   const rootRef = useRef<HTMLDivElement>(null);
   const openSet = useMemo(() => new Set(openPanes), [openPanes]);
@@ -151,23 +139,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
   const [pending, setPending] = useState<PaneLauncherChoice | null>(null);
   const [adopting, setAdopting] = useState<string | null>(null);
   const [terminalNote, setTerminalNote] = useState(false);
-  const target = terminalTargetForWorkspace(workspace);
-  const backendConnectionId = target.transport === 'backend' ? target.connectionId : null;
-  const backendTerminals = useBackendTerminals(backendConnectionId);
-  const terminalOff = backendConnectionId !== null && backendTerminals !== null && !backendTerminals.available ? backendTerminals : null;
-
-  const detachedTerminals = useMemo(() => Object.values(paneItems).filter(
-    (entry): entry is TerminalPaneItem =>
-      entry.kind === 'terminal' && !openSet.has(entry.id),
-  ), [paneItems, openSet]);
-
-  // Terminals the backend runs that no pane of this window holds: another
-  // window's, or ones whose pane this window lost (a reload of another tab).
-  const otherTerminals = useMemo(() => {
-    if (!backendTerminals?.available) return [];
-    const held = new Set(Object.values(paneItems).flatMap((entry) => entry.kind === 'terminal' ? [entry.surfaceId] : []));
-    return backendTerminals.terminals.filter((terminal) => !held.has(terminal.terminalId));
-  }, [backendTerminals, paneItems]);
+  const { backendConnectionId, terminalOff, detachedTerminals, otherTerminals } = useTerminalChoices(terminalTargetForWorkspace(workspace));
 
   const choose = async (choice: PaneLauncherChoice) => {
     if (choice === 'terminal' && terminalOff) { setTerminalNote((open) => !open); return; }
@@ -249,7 +221,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
       data-pane-kind="launcher"
       className="terminal-pane"
       onMouseDown={() => focusPane(item.id)}
-      style={{ ...shellStyle, justifyContent: 'center' }}
+      style={{ ...shellStyle, overflowY: 'auto' }}
     >
       <div
         ref={rootRef}
@@ -262,149 +234,147 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
           width: 'min(420px, calc(100% - 48px))',
           margin: '0 auto',
           display: 'grid',
-          gap: 3,
+          height: '100%',
+          gridTemplateRows: 'minmax(12px, 1fr) auto minmax(12px, 1fr)',
         }}
       >
-        {/* ── This thread's conversations no pane shows ── */}
-        {unopened.shown.length > 0 && (
-          <>
-            <div style={SECTION_STYLE}>In this thread, not open</div>
-            {unopened.shown.map((row) => (
+        <div style={{ gridRow: 2, display: 'grid', gap: 3 }}>
+          {/* ── This thread's conversations no pane shows ── */}
+          {unopened.shown.length > 0 && (
+            <>
+              <div style={SECTION_STYLE}>In this thread, not open</div>
+              {unopened.shown.map((row) => (
+                <button
+                  key={row.id}
+                  type="button"
+                  data-chooser-row=""
+                  aria-disabled={busy || undefined}
+                  onClick={() => openHere(row.id)}
+                  className="t-hover-frame pane-chooser-row"
+                  style={{ ...buttonStyle, minHeight: 40 }}
+                >
+                  <span aria-hidden style={{ color: 'var(--chooser-icon)', display: 'grid', placeItems: 'center' }}><ChatIcon size="lg" /></span>
+                  <span style={{ minWidth: 0, fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.title}</span>
+                </button>
+              ))}
+              {unopened.more > 0 ? (
+                <div style={{ padding: '2px 10px 0 50px', color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' }}>
+                  {unopened.more} more in the sidebar
+                </div>
+              ) : null}
+              <div style={RULE_STYLE} />
+            </>
+          )}
+
+          {/* ── Standard choices ── */}
+          {CHOICES.map((choice, index) => {
+            const isPending = pending === choice.id;
+            // A phone with Terminal off, or a backend without terminals: say why instead of opening a pane that cannot start.
+            const off = choice.id === 'terminal' && terminalOff !== null;
+            const description = off ? (terminalOff.reason === 'phone-off' ? 'Off on this phone' : 'Unavailable on this machine') : choice.description;
+            return (
+              <React.Fragment key={choice.id}>
               <button
-                key={row.id}
                 type="button"
                 data-chooser-row=""
                 aria-disabled={busy || undefined}
-                onClick={() => openHere(row.id)}
+                data-chosen={isPending || undefined}
+                data-off={off || undefined}
+                aria-label={choice.label}
+                aria-keyshortcuts={phone ? undefined : String(index + 1)}
+                aria-expanded={off ? terminalNote : undefined}
+                onClick={() => { void choose(choice.id); }}
                 className="t-hover-frame pane-chooser-row"
-                style={{ ...buttonStyle, minHeight: 40 }}
+                style={{ ...buttonStyle, ...(description ? undefined : { minHeight: 40 }), ...(isPending ? CHOSEN : undefined) }}
               >
-                <span aria-hidden style={{ color: 'var(--chooser-icon)', display: 'grid', placeItems: 'center' }}><ChatIcon size="lg" /></span>
-                <span style={{ minWidth: 0, fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.title}</span>
+                <span aria-hidden style={{ color: 'var(--chooser-icon)', display: 'grid', placeItems: 'center' }}>
+                  <GlyphSwap glyph={isPending && !lastInputWasKeyboard() ? 'pending' : choice.id} justify="center">
+                    {isPending ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)' }}>…</span> : choice.icon}
+                  </GlyphSwap>
+                </span>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>{choice.label}</span>
+                  {description && <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{description}</span>}
+                </span>
+                {off ? (
+                  <span style={{ color: 'var(--term-muted)', border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius-pill)', padding: '1px 7px', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>Off</span>
+                ) : phone ? null : (
+                  <kbd aria-hidden style={KEY_STYLE}>{index + 1}</kbd>
+                )}
               </button>
-            ))}
-            {unopened.more > 0 ? (
-              <div style={{ padding: '2px 10px 0 50px', color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' }}>
-                {unopened.more} more in the sidebar
+              {off && terminalNote ? (
+                <TerminalOffNote off={terminalOff} style={{ margin: '2px 10px 4px 50px', padding: '8px 10px', borderLeft: '2px solid var(--term-line-s)', color: 'var(--term-mid)', fontSize: 'var(--fs-sm)', lineHeight: 1.5, fontFamily: 'var(--ui-font)' }} />
+              ) : null}
+              </React.Fragment>
+            );
+          })}
+        </div>
+        {/* Late sections take the bottom spacer row, so their arrival never moves the centred choices. */}
+        <div style={{ gridRow: 3, display: 'grid', gap: 3, alignContent: 'start' }}>
+          {/* ── Detached terminal section ── */}
+          {runningCount > 0 && (
+            <>
+              <div style={RULE_STYLE} />
+              <div style={SECTION_STYLE}>
+                Running terminals
               </div>
-            ) : null}
-            <div style={RULE_STYLE} />
-          </>
-        )}
-
-        {/* ── Detached terminal section ── */}
-        {runningCount > 0 && (
-          <>
-            <div style={SECTION_STYLE}>
-              Running terminals
-            </div>
-            {detachedTerminals.map((term) => {
-              const isAdopting = adopting === term.id;
-              return (
-                <button
-                  key={term.id}
-                  type="button"
-                  aria-disabled={busy || undefined}
-                  data-chosen={isAdopting || undefined}
-                  aria-label={`Resume terminal — ${term.cwd || '~'}`}
-                  onClick={() => adopt(term.id)}
-                  data-chooser-row=""
-                  className="t-hover-frame pane-chooser-row"
-                  style={{ ...buttonStyle, ...(isAdopting ? CHOSEN : undefined) }}
-                >
-                  <span aria-hidden style={{ color: 'var(--term-digest)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', textAlign: 'center' }}>
-                    {isAdopting ? '…' : '●'}
-                  </span>
-                  <span style={{ minWidth: 0 }}>
-                    <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>Terminal</span>
-                    <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {shortCwd(term.cwd)}
+              {detachedTerminals.map((term) => {
+                const isAdopting = adopting === term.id;
+                return (
+                  <button
+                    key={term.id}
+                    type="button"
+                    aria-disabled={busy || undefined}
+                    data-chosen={isAdopting || undefined}
+                    aria-label={`Resume terminal — ${term.cwd || '~'}`}
+                    onClick={() => adopt(term.id)}
+                    data-chooser-row=""
+                    className="t-hover-frame pane-chooser-row"
+                    style={{ ...buttonStyle, ...(isAdopting ? CHOSEN : undefined) }}
+                  >
+                    <span aria-hidden style={{ color: 'var(--term-digest)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', textAlign: 'center' }}>
+                      {isAdopting ? '…' : '●'}
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-            {otherTerminals.map((terminal) => {
-              const isAdopting = adopting === terminal.terminalId;
-              return (
-                <button
-                  key={terminal.terminalId}
-                  type="button"
-                  aria-disabled={busy || undefined}
-                  data-chosen={isAdopting || undefined}
-                  aria-label={`Open terminal — ${terminal.cwd || '~'}`}
-                  onClick={() => adoptBackend(terminal)}
-                  data-chooser-row=""
-                  className="t-hover-frame pane-chooser-row"
-                  style={{ ...buttonStyle, ...(isAdopting ? CHOSEN : undefined) }}
-                >
-                  <span aria-hidden style={{ color: terminal.exited ? 'var(--term-muted)' : 'var(--term-digest)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', textAlign: 'center' }}>
-                    {isAdopting ? '…' : '●'}
-                  </span>
-                  <span style={{ minWidth: 0 }}>
-                    <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>Terminal</span>
-                    <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {shortCwd(terminal.cwd)} · {sharedNote(terminal, phone)}
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>Terminal</span>
+                      <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {shortCwd(term.cwd)}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              );
-            })}
-            <div style={RULE_STYLE} />
-          </>
-        )}
+                  </button>
+                );
+              })}
+              {otherTerminals.map((terminal) => {
+                const isAdopting = adopting === terminal.terminalId;
+                return (
+                  <button
+                    key={terminal.terminalId}
+                    type="button"
+                    aria-disabled={busy || undefined}
+                    data-chosen={isAdopting || undefined}
+                    aria-label={`Open terminal — ${terminal.cwd || '~'}`}
+                    onClick={() => adoptBackend(terminal)}
+                    data-chooser-row=""
+                    className="t-hover-frame pane-chooser-row"
+                    style={{ ...buttonStyle, ...(isAdopting ? CHOSEN : undefined) }}
+                  >
+                    <span aria-hidden style={{ color: terminal.exited ? 'var(--term-muted)' : 'var(--term-digest)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)', textAlign: 'center' }}>
+                      {isAdopting ? '…' : '●'}
+                    </span>
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>Terminal</span>
+                      <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {shortCwd(terminal.cwd)} · {sharedNote(terminal, phone)}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
 
-        {/* ── Standard choices ── */}
-        {CHOICES.map((choice, index) => {
-          const isPending = pending === choice.id;
-          // A phone with Terminal off, or a backend without terminals: say why instead of opening a pane that cannot start.
-          const off = choice.id === 'terminal' && terminalOff !== null;
-          const description = off ? (terminalOff.reason === 'phone-off' ? 'Off on this phone' : 'Unavailable on this machine') : choice.description;
-          return (
-            <React.Fragment key={choice.id}>
-            <button
-              type="button"
-              data-chooser-row=""
-              aria-disabled={busy || undefined}
-              data-chosen={isPending || undefined}
-              data-off={off || undefined}
-              aria-label={choice.label}
-              aria-keyshortcuts={phone ? undefined : String(index + 1)}
-              aria-expanded={off ? terminalNote : undefined}
-              onClick={() => { void choose(choice.id); }}
-              className="t-hover-frame pane-chooser-row"
-              style={{ ...buttonStyle, ...(isPending ? CHOSEN : undefined) }}
-            >
-              <span aria-hidden style={{ color: 'var(--chooser-icon)', display: 'grid', placeItems: 'center' }}>
-                {isPending ? <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-md)' }}>…</span> : choice.icon}
-              </span>
-              <span style={{ minWidth: 0 }}>
-                <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>{choice.label}</span>
-                <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{description}</span>
-              </span>
-              {off ? (
-                <span style={{ color: 'var(--term-muted)', border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius-pill)', padding: '1px 7px', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>Off</span>
-              ) : phone ? null : (
-                <kbd aria-hidden style={KEY_STYLE}>{index + 1}</kbd>
-              )}
-            </button>
-            {off && terminalNote ? (
-              <div role="note" style={{ margin: '2px 10px 4px 50px', padding: '8px 10px', borderLeft: '2px solid var(--term-line-s)', color: 'var(--term-mid)', fontSize: 'var(--fs-sm)', lineHeight: 1.5, fontFamily: 'var(--ui-font)' }}>
-                {terminalOff.reason === 'phone-off'
-                  ? <>Terminals run on the machine Michi runs on, with your account, so phones can&apos;t open them unless you allow it. Turn on <strong>Settings › Phone access › Terminal</strong> on your computer.</>
-                  : terminalOff.message}
-              </div>
-            ) : null}
-            </React.Fragment>
-          );
-        })}
-        {phone ? null : (
-          <div aria-hidden style={{ display: 'flex', gap: 14, padding: '10px 10px 0', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)', fontFamily: 'var(--ui-font)' }}>
-            {HINTS.map(([keys, label]) => (
-              <span key={label}><kbd style={{ color: 'var(--term-mid)', fontFamily: 'inherit', marginRight: 4 }}>{keys}</kbd>{label}</span>
-            ))}
-          </div>
-        )}
+          {phone ? null : <KeyHints aria-hidden hints={HINTS} style={{ padding: '10px 10px 0' }} />}
+        </div>
       </div>
       {recede}
     </div>

@@ -1,11 +1,11 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewSourceRef } from 'michi-shared';
 
 const api = vi.hoisted(() => ({ fetchReviewSource: vi.fn(), fetchReviewFile: vi.fn() }));
 vi.mock('../../../services/api/review', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
-import { invalidateReviewData, REVIEW_DATA_TTL_MS, useReviewDataPort } from './reviewDataPort';
+import { invalidateReviewData, REVIEW_DATA_TTL_MS, useReviewDataPort, useReviewFileDiff, useReviewSource } from './reviewDataPort';
 
 const CR: ReviewSourceRef = { kind: 'cr', crId: 'CR-1', pair: { from: 'base', to: 2 } };
 const OTHER: ReviewSourceRef = { kind: 'cr', crId: 'CR-2', pair: { from: 'base', to: 1 } };
@@ -74,5 +74,36 @@ describe('the review data port', () => {
     expect(api.fetchReviewSource).toHaveBeenCalledTimes(2);
     expect(api.fetchReviewSource).toHaveBeenLastCalledWith(TREE, s);
     expect(api.fetchReviewFile).toHaveBeenCalledWith(TREE, 'a.ts', s);
+  });
+
+  it("an answer the port already holds is loaded on the hook's first render, with no Loading frame and no second read", async () => {
+    const p = port();
+    await p.loadSource(CR, signal());
+    await p.loadFileDiff(CR, 'Pkg/a.ts', signal());
+    expect(p.peekFileDiff!(CR, 'Pkg/a.ts')).toMatchObject({ path: 'Pkg/a.ts' });
+    expect(p.peekFileDiff!(CR, 'Pkg/b.ts')).toBeUndefined();
+    const file = renderHook(() => useReviewFileDiff(p, CR, 'cr:CR-1:base..2', 'Pkg/a.ts'));
+    expect(file.result.current).toEqual({ phase: 'loaded', value: expect.objectContaining({ path: 'Pkg/a.ts' }) });
+    const source = renderHook(() => useReviewSource(p, CR, 'cr:CR-1:base..2'));
+    expect(source.result.current).toEqual({ phase: 'loaded', value: expect.objectContaining({ ref: CR }) });
+    await act(async () => {});
+    expect(file.result.current?.phase).toBe('loaded');
+    expect(api.fetchReviewFile).toHaveBeenCalledTimes(1);
+    expect(api.fetchReviewSource).toHaveBeenCalledTimes(1);
+    // A file not read yet, and every local source, starts loading.
+    expect(renderHook(() => useReviewFileDiff(p, CR, 'cr:CR-1:base..2', 'Pkg/b.ts')).result.current).toEqual({ phase: 'loading' });
+    expect(renderHook(() => useReviewSource(p, TREE, 'worktree:w:HEAD')).result.current).toEqual({ phase: 'loading' });
+  });
+
+  it('a held answer lapses with the TTL and goes with its CR\'s invalidation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const p = port();
+    await p.loadFileDiff(CR, 'Pkg/a.ts', signal());
+    await p.loadFileDiff(OTHER, 'Pkg/a.ts', signal());
+    invalidateReviewData('CR-1');
+    expect(p.peekFileDiff!(CR, 'Pkg/a.ts')).toBeUndefined();
+    expect(p.peekFileDiff!(OTHER, 'Pkg/a.ts')).toBeDefined();
+    vi.setSystemTime(Date.now() + REVIEW_DATA_TTL_MS + 1);
+    expect(p.peekFileDiff!(OTHER, 'Pkg/a.ts')).toBeUndefined();
   });
 });

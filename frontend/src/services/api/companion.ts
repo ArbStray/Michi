@@ -1,5 +1,6 @@
 import {
   COMPANION_BUCKETS,
+  COMPANION_CHECK_SSE_EVENT,
   COMPANION_CHECKIN_KINDS,
   COMPANION_CONFIGURABLE_SOURCES,
   COMPANION_HEARTBEAT_MINUTES,
@@ -7,22 +8,27 @@ import {
   DEFAULT_COMPANION_SETTINGS,
   COMPANION_TRIAGE_CHOICES,
   COMPANION_WATCH_KINDS,
+  COMPANION_WATCH_RELATIONS,
   companionDelegationPath,
   companionWatchId,
   companionRaiseUntil,
   companionRunUndoPath,
   isCompanionChangedEvent,
   isReasoningLevel,
+  parseCompanionCheck,
   parseCompanionPostMetadata,
   type CompanionCheckinChangeDto,
   type CompanionDelegationDto,
   type CompanionDelegationPatch,
+  type CompanionEmailRuleDraftDto,
+  type CompanionEmailRuleDto,
   type CompanionPostChange,
   type CompanionPostChangeAction,
   type CompanionRunUndoResult,
   type CompanionTextOrigin,
   type CompanionCardDto,
   type CompanionChangedEvent,
+  type CompanionCheckDto,
   type CompanionConfigurableSource,
   type CompanionGetStartedDto,
   type CompanionGetStartedInput,
@@ -44,6 +50,7 @@ import {
   type CompanionSourceStatus,
   type CompanionStatusDto,
   type CompanionTarget,
+  type CompanionRuleReadDto,
   type CompanionWatch,
   type CompanionWatchParseDto,
   type CompanionWatchTeamDto,
@@ -118,7 +125,7 @@ const nullableString = (value: unknown): string | null => (isString(value) ? val
 const SEVERITIES = ['now', 'digest', 'silent'] as const;
 const ITEM_STATUSES = ['new', 'seen', 'snoozed', 'dismissed', 'muted', 'resolved'] as const;
 const FEEDBACK_REASONS = ['not_relevant', 'already_handled', 'too_early', 'too_late', 'too_noisy', 'should_have_told_me'] as const;
-const STATES = ['off', 'paused', 'quiet_hours', 'ok', 'degraded'] as const;
+const STATES = ['off', 'paused', 'ok', 'degraded'] as const;
 const SOURCE_STATES = ['ok', 'disabled', 'unavailable', 'error', 'pending'] as const;
 const CARD_STATUSES = ['pending', 'applied', 'dismissed', 'expired', 'failed'] as const;
 const RUN_OUTCOMES = ['running', 'ok', 'spoke', 'quiet', 'skipped', 'error', 'preempted', 'superseded'] as const;
@@ -193,8 +200,12 @@ export function parseCompanionItem(value: unknown): CompanionItemDto | null {
     resolvedAt: nullableNumber(value.resolvedAt),
     raised: parseRaise(value.raised),
     ...(isObject(value.triage) && oneOf(COMPANION_TRIAGE_CHOICES, value.triage.choice)
-      && isString(value.triage.reason) && isString(value.triage.ask) && oneOf(['model', 'filter'] as const, value.triage.by)
-      ? { triage: { choice: value.triage.choice, reason: value.triage.reason, ask: value.triage.ask, by: value.triage.by, ...(isString(value.triage.due) && value.triage.due.trim() ? { due: value.triage.due.trim() } : {}) } } : {}),
+      && isString(value.triage.reason) && isString(value.triage.ask) && oneOf(['model', 'filter', 'rule'] as const, value.triage.by)
+      ? { triage: {
+        choice: value.triage.choice, reason: value.triage.reason, ask: value.triage.ask, by: value.triage.by,
+        ...(isString(value.triage.rule) ? { rule: value.triage.rule } : {}),
+        ...(isString(value.triage.due) && value.triage.due.trim() ? { due: value.triage.due.trim() } : {}),
+      } } : {}),
     ...(oneOf(['sent', 'held'] as const, value.triageNotice) ? { triageNotice: value.triageNotice } : {}),
     ...(parseItemWork(value.work) ? { work: parseItemWork(value.work) } : {}),
   };
@@ -247,6 +258,11 @@ function parseWatches(value: unknown): CompanionWatch[] {
       ...(kind === 'cr.rule' ? {
         authors: Array.isArray(entry.authors) ? entry.authors.filter(isString) : [],
         reviewers: Array.isArray(entry.reviewers) ? entry.reviewers.filter(isString) : [],
+      } : {}),
+      ...(kind === 'cr.script' ? {
+        name: isString(entry.name) ? entry.name : undefined,
+        script: isString(entry.script) ? entry.script : undefined,
+        relation: oneOf(COMPANION_WATCH_RELATIONS, entry.relation) ? entry.relation : undefined,
       } : {}),
       notify: NOTIFY_LEVELS.includes(entry.notify) ? entry.notify as CompanionWatch['notify'] : 'digest',
       origin: entry.origin === 'agent' ? 'agent' : 'user',
@@ -319,6 +335,7 @@ function parseStatus(value: unknown): CompanionStatusDto | null {
     turnsToday: isNumber(value.turnsToday) ? value.turnsToday : 0,
     working: value.working === true,
     ...(value.firstLook === true ? { firstLook: true } : {}),
+    check: parseCompanionCheck(value.check),
   };
 }
 
@@ -584,7 +601,21 @@ export async function parseCompanionWatch(text: string, signal?: AbortSignal): P
   const body = await request('/watches/parse', { method: 'POST', body: { text }, signal });
   const [watch] = isObject(body) ? parseWatches([body.watch]) : [];
   if (!watch || !isObject(body)) throw unexpected();
-  return { watch, teams: parseWatchTeams(body.teams) };
+  const found = isObject(body.found) && isNumber(body.found.count) ? { count: body.found.count } : null;
+  return { watch, teams: parseWatchTeams(body.teams), found };
+}
+
+export async function fetchCompanionWatchReads(): Promise<CompanionRuleReadDto[]> {
+  try {
+    const body = await request('/watches/reads');
+    if (!isObject(body) || !Array.isArray(body.reads)) return [];
+    return body.reads.flatMap((entry) => isObject(entry) && isString(entry.watchId)
+      ? [{ watchId: entry.watchId, at: nullableNumber(entry.at), count: nullableNumber(entry.count), error: nullableString(entry.error) }]
+      : []);
+  } catch (error) {
+    if (error instanceof CompanionApiError && error.status === 404) return [];
+    throw error;
+  }
 }
 
 /** GET /companion/watches/teams: the teams the CR rules name, as Michi last looked them up. */
@@ -667,6 +698,33 @@ export async function saveCompanionRules(rules: string): Promise<string> {
   return body.rules;
 }
 
+function parseEmailRule(value: unknown): CompanionEmailRuleDto | null {
+  if (!isObject(value) || !isString(value.id) || !isString(value.name) || !isString(value.sender) || !isString(value.senderAddress) || !isString(value.subjectHas)) return null;
+  const hitsByDay = Array.isArray(value.hitsByDay) && value.hitsByDay.every(isNumber) ? value.hitsByDay : [];
+  return {
+    id: value.id, name: value.name, sender: value.sender, senderAddress: value.senderAddress, subjectHas: value.subjectHas, action: 'hide',
+    paused: value.paused === true,
+    createdAt: isNumber(value.createdAt) ? value.createdAt : 0,
+    fromItemId: isString(value.fromItemId) ? value.fromItemId : null,
+    hits: isNumber(value.hits) ? value.hits : 0,
+    hitsByDay,
+    lastHitAt: nullableNumber(value.lastHitAt),
+  };
+}
+
+/** POST /companion/email-rules/draft: after "Don't show emails like this", Michi's rule for mail like it, and how many others it hid. */
+export async function draftCompanionEmailRule(itemId: string): Promise<CompanionEmailRuleDraftDto> {
+  const body = await request('/email-rules/draft', { method: 'POST', body: { itemId } });
+  if (!isObject(body) || !isNumber(body.hidden)) throw unexpected();
+  return { rule: parseEmailRule(body.rule), hidden: body.hidden };
+}
+
+/** Deletes a rule; the mail it still hides comes back. */
+export async function deleteCompanionEmailRule(id: string): Promise<number> {
+  const body = await request(`/email-rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return isObject(body) && isNumber(body.restored) ? body.restored : 0;
+}
+
 export async function addCompanionGoal(text: string): Promise<CompanionGoalDto> {
   const goal = parseCompanionGoal(await request('/goals', { method: 'POST', body: { text } }));
   if (!goal) throw unexpected();
@@ -734,6 +792,8 @@ export async function stopCompanionDelegationAutoSend(delegationId: string): Pro
 
 export interface CompanionEventsSubscription {
   onEvent: (event: CompanionChangedEvent) => void;
+  /** Where a Check now stands (COMPANION_CHECK_SSE_EVENT); no snapshot read follows. */
+  onCheck?: (check: CompanionCheckDto) => void;
   onOpen?: () => void;
   /** The feed ended or failed; an SseHttpError carries the HTTP status. Not called after unsubscribe. */
   onDisconnect?: (error?: Error) => void;
@@ -755,10 +815,13 @@ export function subscribeCompanionEvents(options: CompanionEventsSubscription): 
       if (stopped) return;
       options.onOpen?.();
       await readSseStream(response.body.getReader(), (event, data) => {
-        if (event !== 'companion_changed') return;
+        if (event !== 'companion_changed' && event !== COMPANION_CHECK_SSE_EVENT) return;
         let json: unknown;
         try { json = JSON.parse(data); } catch { return; }
-        if (isCompanionChangedEvent(json)) options.onEvent(json);
+        if (event === COMPANION_CHECK_SSE_EVENT) {
+          const check = parseCompanionCheck(json);
+          if (check) options.onCheck?.(check);
+        } else if (isCompanionChangedEvent(json)) options.onEvent(json);
       }, { shouldStop: () => stopped });
     } catch (error) {
       if (!stopped) disconnectError = error instanceof Error ? error : new Error(String(error));

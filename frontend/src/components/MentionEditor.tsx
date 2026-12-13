@@ -36,16 +36,20 @@ import { composerMenusOpenBelow } from './terminal/PaneComposerToolbarLeft';
 import { useMenuConfirm } from './ui/useMenuConfirm';
 import { docToDraft, draftToDoc } from './mentionDoc';
 import { MentionEnter, markMentionEnter } from './mentionEnter';
+import { TypedMentionChips } from './typedMentionChips';
+import { mentionMayStartAfter } from '../lib/typedArtifactMentions';
 import { markComposerEscape } from './composerEscape';
-import { ChatIcon, DocIcon, FileIcon, ImageIcon, LinkIcon } from './terminal/icons';
+import { ChatIcon } from './terminal/icons';
 import { PageKindGlyph } from './terminal/pageview/PageKindGlyph';
 import { useUnifiedPages } from '../state/unifiedPages';
 import { ensurePageDirectory, pageDirectoryKey, readPageDirectory } from '../state/pages/pageDirectory';
 import { useResource } from '../state/pages/resourceCache';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
+import { visibleHeightOf } from '../hooks/useKeyboardInset';
 import { EASE } from '../motion/tokens';
 import { isImeComposing } from '../lib/ime';
+import { beginDictationEdit, DictationDecoration } from '../lib/dictation/editor';
 import { spaceBeforeMention } from './mentionSpacing';
 
 /**
@@ -78,16 +82,10 @@ function adoptPendingDomSelection(view: EditorView): void {
   doc.dispatchEvent(new Event('selectionchange'));
 }
 
-/** Line glyph for a mention row: chat bubble for nodes, per-kind icon for pages, per-type icon for artifacts. */
+/** Line glyph for a mention row: chat bubble for nodes, per-kind icon for pages. */
 function MentionGlyph({ item }: { item: AtMentionItem }) {
   if (item.kind === 'node') return <ChatIcon />;
-  if (item.kind === 'page') return <PageKindGlyph kind={item.pageKind ?? 'page'} />;
-  switch (item.artifactType) {
-    case 'file': return <FileIcon />;
-    case 'image': return <ImageIcon />;
-    case 'link': return <LinkIcon />;
-    default: return <DocIcon />;
-  }
+  return <PageKindGlyph kind={item.pageKind ?? 'page'} />;
 }
 
 /**
@@ -100,6 +98,7 @@ function MentionGlyph({ item }: { item: AtMentionItem }) {
 
 export interface MentionEditorHandle {
   focus: () => void;
+  beginDictation?: () => ReturnType<typeof beginDictationEdit> | undefined;
   /** Type an `@` at the caret (or the end), spaced so the @ picker opens on it. */
   startMention: (at?: 'caret' | 'end') => void;
   /** Underlying TipTap editor, for callers that need imperative access. */
@@ -262,38 +261,24 @@ type PopupState = {
   items: AtMentionItem[];
   command: (item: AtMentionItem) => void;
   rect: DOMRect | null;
-  /** One per `@`: filtering keeps it, a new `@` starts the next. */
-  session: number;
 };
 
 /** Rows ride up into the room the ones above them left (a FLIP on transform). */
 const ROW_SETTLE = { duration: 160, easing: `cubic-bezier(${EASE.drawer.join(', ')})` } as const;
 
 /**
- * How a composer menu's list moves while one query filters it (the @ and the
- * / menus). The list holds the tallest it has been in this `session`, so the
- * menu keeps both edges: it sits on the composer, and a top edge that followed
- * the match count would jump on every key. The height is measured as rendered
- * (after the list's own cap and the room beside the composer), before paint; a
- * new session starts from its natural height. Rows that stop matching leave;
- * the ones below ride up into their room instead of snapping there. Positions
- * are visual (scroll taken off), keyed by `keyOf`, and forgotten when the menu
- * closes. Returns the list's held content height in px (0: none).
+ * How a composer menu's list moves while a query filters it (the @ and the
+ * / menus). The menu fits the rows that match: it shrinks as they leave, so
+ * one match is a one-row menu, not one row above the room the others left.
+ * Rows that stop matching leave; the ones below ride up into their room
+ * instead of snapping there. Positions are visual (scroll taken off), keyed by
+ * `keyOf`, and forgotten when the menu closes.
  */
 function useFilterMotion<T>(
   listRef: RefObject<HTMLUListElement | null>,
   items: readonly T[] | null,
   keyOf: (item: T) => string,
-  session: number,
-): number {
-  const [held, setHeld] = useState({ session: -1, px: 0 });
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!list || !items) return;
-    const px = list.offsetHeight;
-    if (held.session !== session || px > held.px) setHeld({ session, px });
-  }, [listRef, items, session, held]);
-
+): void {
   const tops = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -314,8 +299,6 @@ function useFilterMotion<T>(
     }
     tops.current = next;
   }, [listRef, items, keyOf]);
-
-  return held.session === session ? held.px : 0;
 }
 
 const mentionItemKey = (it: AtMentionItem) => it.id;
@@ -331,7 +314,7 @@ function ComposerSuggestionSurface({ anchor, ...props }: PopoverSurfaceProps & {
     const viewport = window.visualViewport;
     const viewportTop = viewport?.offsetTop ?? 0;
     const top = viewportTop + 8;
-    const bottom = viewportTop + (viewport?.height ?? window.innerHeight) - 8;
+    const bottom = viewportTop + (viewport ? visibleHeightOf(viewport) : window.innerHeight) - 8;
     const aboveEdge = Math.min(rect.top - 6, bottom);
     const belowEdge = Math.max(rect.bottom + 6, top);
     const aboveSpace = aboveEdge - top;
@@ -366,8 +349,7 @@ function SuggestionPopup({
     listRef.current?.children[selected]?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
 
-  // One session per `@`: filtering keeps it, a new `@` starts the next.
-  const heldPx = useFilterMotion(listRef, state?.items ?? null, mentionItemKey, state?.session ?? -1);
+  useFilterMotion(listRef, state?.items ?? null, mentionItemKey);
 
   if (!state || state.items.length === 0 || !anchor) return null;
   const { items, rect } = state;
@@ -386,7 +368,7 @@ function SuggestionPopup({
       maxWidth={`min(${POPUP_MAX}px, calc(100vw - 16px))`}
       aria-label="Mentions"
     >
-      <ul ref={listRef} className="michi-menu-list" style={{ ['--held-list-height' as string]: `${heldPx}px` }}>
+      <ul ref={listRef} className="michi-menu-list">
         {items.map((it, i) => (
           <MenuItem
             key={it.id}
@@ -412,9 +394,6 @@ function SuggestionPopup({
           </MenuItem>
         ))}
       </ul>
-      <div className="michi-menu-footer">
-        ↑↓ navigate · ↵/⇥ accept · esc cancel
-      </div>
     </ComposerSuggestionSurface>
   );
 }
@@ -494,7 +473,6 @@ const isTouchScreen = () => window.matchMedia?.(TOUCH_QUERY).matches ?? false;
 function SlashCommandPopup({
   items,
   query,
-  session,
   selected,
   anchor,
   onHover,
@@ -503,8 +481,6 @@ function SlashCommandPopup({
 }: {
   items: SlashItem[];
   query: string;
-  /** One per opening of the menu (and of the /agent picker): filtering keeps it. */
-  session: number;
   selected: number;
   anchor: HTMLElement | null;
   onHover: (i: number) => void;
@@ -517,7 +493,7 @@ function SlashCommandPopup({
   useLayoutEffect(() => {
     listRef.current?.children[selected]?.scrollIntoView?.({ block: 'nearest' });
   }, [selected]);
-  const heldPx = useFilterMotion(listRef, items, slashItemKey, session);
+  useFilterMotion(listRef, items, slashItemKey);
   if (items.length === 0 || !anchor) return null;
   const rect = anchor.getBoundingClientRect();
   const agents = items[0].source === 'agent';
@@ -537,7 +513,7 @@ function SlashCommandPopup({
       aria-label="Slash commands"
     >
       <div className="michi-slash-body">
-        <ul ref={listRef} className="michi-menu-list" style={{ ['--held-list-height' as string]: `${heldPx}px` }}>
+        <ul ref={listRef} className="michi-menu-list">
           {items.map((it, i) => {
             const name = <SlashName name={it.name} query={query} />;
             const tag = it.tag && <span className="michi-slash-tag">{it.tag}</span>;
@@ -582,9 +558,6 @@ function SlashCommandPopup({
             {active.description && <div className="michi-slash-detail-text">{active.description}</div>}
           </div>
         )}
-      </div>
-      <div className="michi-menu-footer">
-        ↑↓ navigate · ↵/⇥ accept · esc cancel
       </div>
     </ComposerSuggestionSurface>
   );
@@ -655,7 +628,6 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   const [selected, setSelected] = useState(0);
   const selectedRef = useRef(0);
   const popupRef = useRef<PopupState | null>(null);
-  const popupSessionRef = useRef(0);
   const suggestionOpenRef = useRef(false);
   const { blinkingId, confirm, cancel: cancelConfirmation } = useMenuConfirm();
   selectedRef.current = selected;
@@ -668,11 +640,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   };
 
   // ---- /-command state. Driven by the editor's value + caret (not a textarea).
-  const [slashCtx, setSlashCtx] = useState<{ query: string; command?: string; session: number } | null>(null);
-  // The menu that is open (bare `/` or the /agent picker); each opening is a
-  // new session of its filter motion.
-  const slashOpenedRef = useRef<{ command?: string } | null>(null);
-  const slashSessionRef = useRef(0);
+  const [slashCtx, setSlashCtx] = useState<{ query: string; command?: string } | null>(null);
   const [slashSelected, setSlashSelected] = useState(0);
   const slashItems = useMemo<SlashItem[]>(() => {
     if (!enableSlash || !slashCtx) return [];
@@ -707,11 +675,16 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   const extensions = useMemo(
     () => [
       composerStarterKit,
+      DictationDecoration,
       MentionNode.configure({
         HTMLAttributes: { class: 'mention-chip' },
         renderText: ({ node }) => `@${node.attrs.label ?? node.attrs.refId ?? ''}`,
         suggestion: {
           char: '@',
+          // The picker opens after any character but an ASCII letter, digit or
+          // `_`, so `看看@` opens it and `a@b.com` does not.
+          allowedPrefixes: null,
+          allow: ({ state, range }) => mentionMayStartAfter(state.doc.textBetween(Math.max(0, range.from - 1), range.from, undefined, '\ufffc')),
           items: ({ query }) => {
             mentionQueryRef.current = query;
             const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
@@ -719,7 +692,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
           },
           command: ({ editor: ed, range, props: picked }) => {
             const item = picked as unknown as AtMentionItem;
-            const refId = item.kind === 'context' ? item.token : item.token.replace(/^(?:node|page):/, '');
+            const refId = item.token.replace(/^(?:node|page):/, '');
             // The typed `@query` and its on-screen width, read before the
             // insert replaces them, so the chip can grow out of them.
             const typed = ed.state.doc.textBetween(range.from, range.to);
@@ -740,12 +713,10 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
               askPagesRef.current();
               suggestionOpenRef.current = true;
               setSelected(0);
-              popupSessionRef.current += 1;
               setPopup({
                 items: sp.items as AtMentionItem[],
                 command: (it: AtMentionItem) => sp.command(it as unknown as Record<string, unknown>),
                 rect: sp.clientRect?.() ?? null,
-                session: popupSessionRef.current,
               });
             },
             onUpdate: (sp: SuggestionProps) => {
@@ -755,7 +726,6 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
                 items: sp.items as AtMentionItem[],
                 command: (it: AtMentionItem) => sp.command(it as unknown as Record<string, unknown>),
                 rect: sp.clientRect?.() ?? null,
-                session: popupSessionRef.current,
               });
             },
             onKeyDown: (sp: SuggestionKeyDownProps): boolean => {
@@ -795,6 +765,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
         },
       }),
       MentionEnter,
+      TypedMentionChips.configure({ artifacts: () => contextsRef.current }),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -991,10 +962,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
       const matched = matchSlashContext(v, before.length);
       // A skill picked by the name /agent takes arguments, not an agent.
       const ctx = matched?.command === 'agent' && pickedSlashRef.current?.source === 'skill' ? null : matched;
-      const opened = slashOpenedRef.current;
-      if (ctx && (!opened || opened.command !== ctx.command)) slashSessionRef.current += 1;
-      slashOpenedRef.current = ctx;
-      setSlashCtx(ctx && { ...ctx, session: slashSessionRef.current });
+      setSlashCtx(ctx);
       setSlashSelected(0);
     };
     editor.on('update', recompute);
@@ -1002,7 +970,6 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     const blur = () => {
       cancelConfirmation();
       exitSuggestion(editor.view);
-      slashOpenedRef.current = null;
       setSlashCtx(null);
     };
     editor.on('blur', blur);
@@ -1105,6 +1072,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     ref,
     () => ({
       focus: () => editor?.commands.focus(),
+      beginDictation: () => editor && !editor.isDestroyed && editor.isEditable ? beginDictationEdit(editor) : undefined,
       startMention: (at = 'caret') => {
         if (!editor || editor.isDestroyed) return;
         editor.commands.focus(at === 'end' ? 'end' : null);
@@ -1124,7 +1092,6 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
       <SlashCommandPopup
         items={slashItems}
         query={slashCtx?.query ?? ''}
-        session={slashCtx?.session ?? -1}
         selected={slashSelected}
         anchor={hostRef.current}
         onHover={setSlashSelected}

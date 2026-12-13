@@ -1,9 +1,9 @@
 import {
-  applyPageDatabaseOps, parsePageDatabaseOps, rowLocation,
+  CodedToolError, applyPageDatabaseOps, parsePageDatabaseOps, rowLocation,
   type PageDatabase, type PageDatabaseEditOp, type PageDatabaseRow,
   type PageDatabaseView,
 } from 'michi-shared';
-import { MICHI_DB_LIMITS, type MaintenanceReceipt, type MaintenanceResourceRef, type BlockSource } from 'michi-shared';
+import { MICHI_DB_LIMITS, type MaintenanceResourceRef, type BlockSource } from 'michi-shared';
 import type {
   ChangeSource, ChangeTarget, PageChangeDto, PageWriteResult,
   RowLocation, TargetMutation, TargetSnapshot,
@@ -20,7 +20,7 @@ import { pinHumanDatabaseViews } from './componentReferences';
 import { sameCanonical } from './canonicalJson';
 import { dbSnapshot, rowSnapshot } from './changeSnapshots';
 import { assertMaintenanceAuthority, assertMaintenanceResourceCurrent, getMaintenancePlan, getMaintenanceReceipt,
-  maintenanceOperationKey, persistMaintenanceReceiptInTransaction, type AuthorityInput } from './maintenanceRepository';
+  maintenanceOperationKey, receiptMatchesOperation, type MaintenanceReplayOutcome, type StoredMaintenanceReceipt, persistMaintenanceReceiptInTransaction, type AuthorityInput } from './maintenanceRepository';
 
 export interface ApplyUserDatabaseEditsInput {
   databaseId: string;
@@ -70,7 +70,7 @@ function parseAgentOps(raw: unknown): { items: Edit[]; rejected: Rejected[] } {
   raw.forEach((candidate, index) => {
     const parsed = parsePageDatabaseOps([candidate], 'agent');
     if (parsed.ok) items.push({ op: parsed.ops[0]!, index });
-    else rejected.push(rejection(index, 'invalid', parsed.error));
+    else rejected.push(rejection(index, 'invalid', `INVALID_ARGUMENT: Operation ${index}: ${parsed.error}. Fix: supply a valid row operation with the fields required by edit_database.`));
   });
   return { items, rejected };
 }
@@ -113,11 +113,10 @@ function protectRowDelete(row: PageDatabaseRow): boolean { return rowOwned(row);
 function rejection(index: number, reason: Rejected['reason'], message: string): Rejected {
   return { index, reason, message };
 }
-function mapApplyRejection(reason: 'target_missing' | 'revision_conflict'): Rejected['reason'] {
-  return reason === 'target_missing' ? 'missing' : 'stale';
-}
-function isMissingError(message: string): boolean {
-  return /missing|not found|target missing/i.test(message);
+function rowRejection(index: number, rowId: string, reason: 'target_missing' | 'revision_conflict', expected?: number, current?: number): Rejected {
+  return reason === 'target_missing'
+    ? rejection(index, 'missing', `NOT_FOUND: Row ${rowId} does not exist. Fix: read_database and use an existing row ID.`)
+    : rejection(index, 'stale', `CONFLICT: Row ${rowId} expected revision ${expected}, current revision ${current}. Fix: read_database and retry with the current row revision.`);
 }
 
 function assertExpectedDatabaseRevision(database: PageDatabase, revision: number): void {
@@ -235,11 +234,11 @@ function applyAgentDbEditsWithSource(
 
     for (let offset = 0; offset < ops.length; offset += 1) {
       const { op, index } = ops[offset]!;
-      if (op.op === 'row.add') {
-        // Client supplied IDs are deliberately ignored for agent-created rows.
-        const rowId = assignedRowIds?.[assignedRowIndex++] ?? newId('row');
-        const safeOp = { ...op, id: rowId } as PageDatabaseEditOp;
-        try {
+      try {
+        if (op.op === 'row.add') {
+          // Client supplied IDs are deliberately ignored for agent-created rows.
+          const rowId = assignedRowIds?.[assignedRowIndex++] ?? newId('row');
+          const safeOp = { ...op, id: rowId } as PageDatabaseEditOp;
           const result = applyPageDatabaseOps(working, [safeOp], { actor: 'agent', revision: applyRevision, now, newId });
           working = result.database;
           if (result.changed) applyRevision = working.revision + 1;
@@ -249,84 +248,79 @@ function applyAgentDbEditsWithSource(
             beforeByRow.set(rowId, before);
             stepLocations.set(rowId, { before: null, after: stepAfter(working, rowId) });
           }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Invalid row operation';
-          rejected.push(rejection(index, isMissingError(message) ? 'missing' : 'invalid', message));
-        }
-        continue;
-      }
-      if (op.op !== 'row.update' && op.op !== 'row.delete') {
-        rejected.push(rejection(index, 'invalid', 'Only row update and delete operations are supported'));
-        continue;
-      }
-      const rowId = op.id;
-      if (touchedExisting.has(rowId)) {
-        rejected.push(rejection(index, 'invalid', `Duplicate row target ${rowId} in one call`));
-        continue;
-      }
-      const before = rowSnapshot(working, rowId);
-      if (before.kind !== 'row' || !before.exists) {
-        rejected.push(rejection(index, 'missing', `Row ${rowId} does not exist`));
-        continue;
-      }
-      touchedExisting.add(rowId);
-      if (op.expectRev !== before.row.rev) {
-        rejected.push(rejection(index, 'stale', `Row ${rowId} revision changed`));
-        continue;
-      }
-      beforeByRow.set(rowId, rowSnapshot(current, rowId));
-      if (op.op === 'row.delete') {
-        if (protectRowDelete(before.row)) {
-          proposalByRow.set(rowId, { op, before, remove: true, baseRev: before.row.rev });
           continue;
         }
-      }
-      if (op.op === 'row.update') {
-        const unprotectedValues: Record<string, PageDatabaseRow['values'][string]> = {};
-        const protectedValues: Record<string, PageDatabaseRow['values'][string]> = {};
-        for (const [columnId, value] of Object.entries(op.values ?? {})) {
-          if (same(before.row.values[columnId], value)) continue;
-          (before.row.edited[columnId] === undefined ? unprotectedValues : protectedValues)[columnId] = value;
+        if (op.op !== 'row.update' && op.op !== 'row.delete') {
+          rejected.push(rejection(index, 'invalid', `INVALID_ARGUMENT: Unsupported operation ${op.op}. Fix: use row.add, row.update or row.delete.`));
+          continue;
         }
-        const bodyChanges = op.body !== undefined && op.body !== before.row.body;
-        const bodyProtected = bodyChanges && before.row.bodyEditedAt !== null;
-        const unprotectedBody = bodyChanges && !bodyProtected ? op.body : undefined;
-        const protectedBody = bodyProtected ? op.body : undefined;
-        const hasApply = Object.keys(unprotectedValues).length > 0 || unprotectedBody !== undefined;
-        const hasProposal = Object.keys(protectedValues).length > 0 || protectedBody !== undefined;
-        if (hasApply) {
-          const safeOp = { op: 'row.update', id: rowId, expectRev: before.row.rev,
-            ...(Object.keys(unprotectedValues).length ? { values: unprotectedValues } : {}),
-            ...(unprotectedBody === undefined ? {} : { body: unprotectedBody }) } as PageDatabaseEditOp;
-          const result = applyPageDatabaseOps(working, [safeOp], { actor: 'agent', revision: applyRevision, now, newId });
-          if (result.rejectedOps.length) {
-            rejected.push(rejection(index, mapApplyRejection(result.rejectedOps[0]!.reason), 'Row update could not be applied'));
+        const rowId = op.id;
+        if (touchedExisting.has(rowId)) {
+          rejected.push(rejection(index, 'invalid', `INVALID_ARGUMENT: Duplicate row target ${rowId} in one call. Fix: combine edits for this row in one operation.`));
+          continue;
+        }
+        const before = rowSnapshot(working, rowId);
+        if (before.kind !== 'row' || !before.exists) {
+          rejected.push(rowRejection(index, rowId, 'target_missing'));
+          continue;
+        }
+        touchedExisting.add(rowId);
+        if (op.expectRev !== before.row.rev) {
+          rejected.push(rowRejection(index, rowId, 'revision_conflict', op.expectRev, before.row.rev));
+          continue;
+        }
+        beforeByRow.set(rowId, rowSnapshot(current, rowId));
+        if (op.op === 'row.delete') {
+          if (protectRowDelete(before.row)) {
+            proposalByRow.set(rowId, { op, before, remove: true, baseRev: before.row.rev });
             continue;
           }
-          working = result.database;
-          if (result.changed) applyRevision = working.revision + 1;
-          acceptedRowOps.set(rowId, safeOp);
-          stepLocations.set(rowId, { before: before.location, after: stepAfter(working, rowId) });
         }
-        if (hasProposal) proposalByRow.set(rowId, { op, before: rowSnapshot(working, rowId), values: protectedValues,
-          ...(protectedBody === undefined ? {} : { body: protectedBody }),
-          baseRev: working.rows.find((row) => row.id === rowId)?.rev ?? before.row.rev });
-        continue;
-      }
-      try {
-        const safeOp = { ...op } as PageDatabaseEditOp;
-        const result = applyPageDatabaseOps(working, [safeOp], { actor: 'agent', revision: applyRevision, now, newId });
+        if (op.op === 'row.update') {
+          const unprotectedValues: Record<string, PageDatabaseRow['values'][string]> = {};
+          const protectedValues: Record<string, PageDatabaseRow['values'][string]> = {};
+          for (const [columnId, value] of Object.entries(op.values ?? {})) {
+            if (same(before.row.values[columnId], value)) continue;
+            (before.row.edited[columnId] === undefined ? unprotectedValues : protectedValues)[columnId] = value;
+          }
+          const bodyChanges = op.body !== undefined && op.body !== before.row.body;
+          const bodyProtected = bodyChanges && before.row.bodyEditedAt !== null;
+          const unprotectedBody = bodyChanges && !bodyProtected ? op.body : undefined;
+          const protectedBody = bodyProtected ? op.body : undefined;
+          const hasApply = Object.keys(unprotectedValues).length > 0 || unprotectedBody !== undefined;
+          const hasProposal = Object.keys(protectedValues).length > 0 || protectedBody !== undefined;
+          if (hasApply) {
+            const safeOp = { op: 'row.update', id: rowId, expectRev: before.row.rev,
+              ...(Object.keys(unprotectedValues).length ? { values: unprotectedValues } : {}),
+              ...(unprotectedBody === undefined ? {} : { body: unprotectedBody }) } as PageDatabaseEditOp;
+            const result = applyPageDatabaseOps(working, [safeOp], { actor: 'agent', revision: applyRevision, now, newId });
+            if (result.rejectedOps.length) {
+              rejected.push(rowRejection(index, rowId, result.rejectedOps[0]!.reason, op.expectRev, before.row.rev));
+              continue;
+            }
+            working = result.database;
+            if (result.changed) applyRevision = working.revision + 1;
+            acceptedRowOps.set(rowId, safeOp);
+            stepLocations.set(rowId, { before: before.location, after: stepAfter(working, rowId) });
+          }
+          if (hasProposal) proposalByRow.set(rowId, { op, before: rowSnapshot(working, rowId), values: protectedValues,
+            ...(protectedBody === undefined ? {} : { body: protectedBody }),
+            baseRev: working.rows.find((row) => row.id === rowId)?.rev ?? before.row.rev });
+          continue;
+        }
+        const result = applyPageDatabaseOps(working, [op], { actor: 'agent', revision: applyRevision, now, newId });
         if (result.rejectedOps.length) {
-          rejected.push(rejection(index, mapApplyRejection(result.rejectedOps[0]!.reason), 'Row operation could not be applied'));
+          rejected.push(rowRejection(index, rowId, result.rejectedOps[0]!.reason, op.expectRev, before.row.rev));
           continue;
         }
         working = result.database;
         if (result.changed) applyRevision = working.revision + 1;
-        acceptedRowOps.set(rowId, safeOp);
+        acceptedRowOps.set(rowId, op);
         stepLocations.set(rowId, { before: before.location, after: stepAfter(working, rowId) });
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Invalid row operation';
-        rejected.push(rejection(index, isMissingError(message) ? 'missing' : 'invalid', message));
+        if (!(error instanceof CodedToolError)) throw error;
+        rejected.push(rejection(index, error.code === 'NOT_FOUND' ? 'missing' : 'invalid',
+          `${error.code}: ${error.message}. Fix: read_database and correct the row operation before retrying.`));
       }
     }
 
@@ -412,7 +406,7 @@ export function applyComponentDbEdits(input: ApplyComponentDbEditsInput): PageWr
 }
 
 /** Apply a frozen maintenance database row batch and commit its receipt atomically. */
-export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetInput): PageWriteResult & { receipt: MaintenanceReceipt } {
+export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetInput): (PageWriteResult & { receipt: StoredMaintenanceReceipt }) | MaintenanceReplayOutcome {
   return pagesTransaction(() => {
     const now = pageTimestamp(input.now);
     assertMaintenanceAuthority(input);
@@ -424,9 +418,10 @@ export function applyMaintenanceDatabaseSet(input: ApplyMaintenanceDatabaseSetIn
     const key = maintenanceOperationKey(input.jobId, input.sourceTurnId, 'database', input.databaseId, plan.generation);
     const prior = getMaintenanceReceipt(key);
     if (prior) {
-      if (prior.payloadHash !== input.payloadHash || !sameCanonical(prior.payload, input.payload) || !sameCanonical(prior.assignedIds, input.assignedIds)) {
+      if (prior.planId !== input.planId || prior.payloadHash !== input.payloadHash || !receiptMatchesOperation(prior, input.payload, input.assignedIds, input.evidence)) {
         throw new PageWriteError(409, 'stale_revision', 'Maintenance resource already has a different receipt');
       }
+      if (!('result' in prior)) return { outcome: prior.outcome };
       return { ...(prior.result as PageWriteResult), receipt: prior };
     }
     assertMaintenanceResourceCurrent({ workspaceId: input.workspaceId, ownerUserId: input.ownerUserId,

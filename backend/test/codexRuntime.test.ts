@@ -63,8 +63,8 @@ function makeStubMcpRegistry(mcpPort = 3001): FakeMcpRegistry {
 function makeStubBridge(): AgentToolBridge {
   return {
     spawnBranches: async () => [],
-    saveContext: () => null,
-    updateContext: () => null,
+    saveContext: () => { throw new Error('unexpected artifact write'); },
+    updateContext: () => { throw new Error('unexpected artifact write'); },
   };
 }
 
@@ -176,6 +176,7 @@ for (const [label, value, deadlineMs] of [
   };
   let titleTurnStarted = false;
   const client = makeStubClient({ request: async (method: string, params: any) => {
+    if (method === 'mcpServerStatus/list' && params.threadId === 'deadline-title') return { data: [] };
     if (method === 'thread/start') return { thread: { id: params.ephemeral ? 'deadline-title' : 'deadline-main' } };
     if (method === 'turn/start' && params.threadId === 'deadline-title') { titleTurnStarted = true; return {}; }
     if (method === 'turn/start') {
@@ -211,6 +212,7 @@ for (const outcome of ['titled', 'failed'] as const) test(`a chat's title thread
   host.title = { ...host.title, enabled: () => true };
   const titleInputs: string[] = [];
   const client = makeStubClient({ request: async (method: string, params: any) => {
+    if (method === 'mcpServerStatus/list' && params.threadId === 'source-title') return { data: [] };
     if (method === 'thread/start') return { thread: { id: params.ephemeral ? 'source-title' : 'source-main' } };
     if (method === 'turn/start' && params.threadId === 'source-title') {
       titleInputs.push(params.input[0].text);
@@ -622,14 +624,12 @@ test('loadSession without external_session_id throws CodexSessionNotResumableErr
 });
 
 test('daemon exit marks sessions crashed and terminates in-flight drain', async () => {
-  let capturedOnExit: (() => void) | null = null;
-
-  // Build a client that captures the onExit callback so we can trigger it.
+  const exitListeners = new Set<(error: Error) => void>();
   let stubClient!: CodexAppServerClient & { _emit: (threadId: string, method: string, params: Record<string, unknown>) => void };
   stubClient = makeStubClient({
-    onExit: (cb: () => void) => {
-      capturedOnExit = cb;
-      return () => {};
+    onExit: (cb: (error: Error) => void) => {
+      exitListeners.add(cb);
+      return () => { exitListeners.delete(cb); };
     },
     request: async (method: string, rawParams: unknown): Promise<unknown> => {
       const params = rawParams as Record<string, unknown>;
@@ -667,7 +667,7 @@ test('daemon exit marks sessions crashed and terminates in-flight drain', async 
   const drainPromise = (async () => {
     const events: string[] = [];
     for await (const ev of session.send('hello')) {
-      events.push(ev.kind);
+      events.push(ev.kind === 'runtime_error' ? ev.error : ev.kind);
       // Collect events until turn_end
       if (ev.kind === 'turn_end') break;
     }
@@ -678,11 +678,12 @@ test('daemon exit marks sessions crashed and terminates in-flight drain', async 
   await new Promise((r) => setTimeout(r, 10));
 
   // Trigger the daemon exit — this should mark the session crashed
-  assert.ok(capturedOnExit, 'onExit callback should have been registered');
-  (capturedOnExit as () => void)();
+  assert.ok(exitListeners.size > 0);
+  for (const exit of exitListeners) exit(new Error('codex app-server exited (code 19)'));
 
   // The drain should resolve with a turn_end (terminal safety invariant)
   const events = await drainPromise;
+  assert.ok(events.includes('codex app-server exited (code 19)'));
   assert.ok(events.includes('turn_end'), `drain should end with turn_end, got: ${events.join(', ')}`);
 });
 

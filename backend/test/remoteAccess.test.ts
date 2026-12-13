@@ -112,8 +112,8 @@ describe('remote access token middleware', () => {
     const registry = new McpSlotRegistry();
     const slot = registry.create('remote-auth-test', process.cwd(), null, {
       onSpawnBranches: async () => [],
-      onSaveArtifact: () => null,
-      onUpdateArtifact: () => null,
+      onSaveArtifact: () => { throw new Error('unexpected artifact write'); },
+      onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unsupported in test' }),
     });
     mountMcp(router, registry);
@@ -258,7 +258,7 @@ describe('backend listen host', () => {
   });
 
   test("agents' MCP URLs reach a backend listening on ::1", () => {
-    const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => null, onUpdateArtifact: () => null,
+    const callbacks = { onSpawnBranches: async () => [], onSaveArtifact: () => { throw new Error('unexpected artifact write'); }, onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
       onShowImage: () => ({ error: 'unsupported in test' }) };
     const url = (registry: McpSlotRegistry) => registry.endpoint(registry.create('slot', process.cwd(), null, callbacks).slotId).url;
     assert.match(url(new McpSlotRegistry({ mcpPort: 4100, mcpHost: () => '::1' })), /^http:\/\/\[::1\]:4100\/api\/mcp\//);

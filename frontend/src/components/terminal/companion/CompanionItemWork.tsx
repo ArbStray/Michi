@@ -1,5 +1,11 @@
+import { WorkspaceChipName } from '../WorkspaceChipName';
 import React, { createContext, useContext, useId, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
+import { measureSurface, PopoverSurface } from '../../ui/Popover';
+import { GlyphSwap, LabelSwap, RevealOnShow } from '../agentBlockMotion';
+import { useReducedMotion } from '../../../hooks/useReducedMotion';
+import { useFadeOnShow } from '../useFadeOnShow';
+import { SPINNER_DELAY_MS } from '../../../motion/tokens';
+import { useElapsed } from '../../ui/Loading';
 import { toast } from 'sonner';
 import {
   companionIntentOf,
@@ -12,8 +18,8 @@ import { isImeComposing } from '../../../lib/ime';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { CompanionGlyph } from './CompanionGlyph';
 import { CompanionVisibleText } from './CompanionVisibleText';
-import { ChevronDownIcon, CloseIcon, FolderIcon, HandIcon, SpinnerIcon, WarningIcon } from '../icons';
-import { AnimatePresence } from 'motion/react';
+import { ChevronDownIcon, CloseIcon, FolderIcon, HandIcon, WarningIcon } from '../icons';
+import { AnimatePresence, useIsPresent } from 'motion/react';
 import { ComposerShell } from '../ComposerShell';
 import LazyMentionEditor from '../../LazyMentionEditor';
 import type { MentionEditorHandle } from '../../MentionEditor';
@@ -58,6 +64,49 @@ export function companionWorkWords(item: CompanionItemDto, work: CompanionItemWo
 }
 
 /**
+ * The revision of a review whose result is a draft: Michi reviewed the CR as
+ * it stands and the user has published no comment on that revision (the
+ * backend's `reviewedRevision`, absent from an older one). Null otherwise.
+ */
+export function companionWorkDraft(item: CompanionItemDto): number | null {
+  const { work, facts } = item;
+  if (item.subtype !== 'cr_review_requested' && item.subtype !== 'cr_review_stale') return null;
+  if (!work || work.intent !== 'review' || work.state !== 'done' || work.stale) return null;
+  if (facts.reviewedRevision === undefined || facts.reviewedRevision === facts.revision) return null;
+  return typeof facts.revision === 'number' ? facts.revision : null;
+}
+
+/** The word after an item's work: `Older` when the item changed since, `Draft` when its review is not on the CR (owner, 2026-12-09). */
+export function WorkMark({ item }: { item: CompanionItemDto }) {
+  const name = useCompanionName();
+  if (item.work?.stale) return <span className="companion-work__stale">Older</span>;
+  const draft = companionWorkDraft(item);
+  if (draft === null) return null;
+  return <span className="companion-work__stale" data-tone="draft" title={`${name}’s review of rev ${draft} hasn’t been published`}>Draft</span>;
+}
+
+/**
+ * The work line's place under a row's words. A result from before the item's
+ * latest change stays off the row (owner, 2026-12-09): the row says why it is
+ * back, and its menu and a phone's sheet still open that work.
+ */
+export function WorkLineSlot({ item }: { item: CompanionItemDto | null | undefined }) {
+  const reduced = useReducedMotion();
+  const work = item?.work;
+  const show = !!work && !(work.stale && work.state === 'done');
+  const fade = useFadeOnShow(show);
+  const line = show && item && <WorkLine item={item} />;
+  return reduced ? (show && <div className="companion-work-slot" data-fade-in={fade}>{line}</div>)
+    : <RevealOnShow show={show}>{line}</RevealOnShow>;
+}
+
+function WorkSpinner({ startedAt }: { startedAt: number }) {
+  const [delay] = useState(() => Math.max(0, startedAt + SPINNER_DELAY_MS - Date.now()));
+  const elapsed = useElapsed(delay || null);
+  return <span aria-hidden="true" className="agent-spinner" style={{ visibility: !delay || elapsed ? undefined : 'hidden' }} />;
+}
+
+/**
  * The line under a row's words for its work: Michi's glyph and the result,
  * a spinner while it runs, a hand while it waits on the user, a warning when
  * it failed. A press opens the conversation, above the row's own click.
@@ -68,7 +117,7 @@ export function WorkLine({ item }: { item: CompanionItemDto }) {
   const name = useCompanionName();
   if (!work) return null;
   const words = companionWorkWords(item, work);
-  const icon = work.state === 'running' ? <SpinnerIcon size="sm" className="motion-safe:animate-spin" />
+  const icon = work.state === 'running' ? <WorkSpinner key={work.id} startedAt={work.startedAt} />
     : work.state === 'waiting' ? <HandIcon size="sm" />
       : work.state === 'failed' ? <WarningIcon size="sm" />
         : <CompanionGlyph size="sm" />;
@@ -77,9 +126,9 @@ export function WorkLine({ item }: { item: CompanionItemDto }) {
       title={work.stale ? `${words} · from before the latest change` : words}
       aria-label={`${name}: ${words}. Open the conversation`}
       onClick={(event) => { event.stopPropagation(); actions?.openWork(item); }}>
-      {icon}
-      <span className="companion-work__text"><CompanionVisibleText text={words} /></span>
-      {work.stale && <span className="companion-work__stale">Older</span>}
+      <GlyphSwap glyph={work.state}>{icon}</GlyphSwap>
+      <span className="companion-work__text"><LabelSwap k={work.state} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><CompanionVisibleText text={words} /></LabelSwap></span>
+      <WorkMark item={item} />
     </button>
   );
 }
@@ -100,6 +149,7 @@ export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFo
   autoFocus?: boolean;
   inSheet?: boolean;
 }) {
+  const present = useIsPresent();
   const actions = useCompanionWork();
   const [draft, setDraft] = useState<{ value: string; mentions: MentionRecord[] }>({ value: intent.prompt, mentions: [] });
   const [workspaceId, setWorkspaceId] = useState<string | null>(() => actions?.defaultWorkspace(item) ?? null);
@@ -112,6 +162,8 @@ export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFo
     const timer = window.setTimeout(() => editorRef.current?.focus(), 0);
     return () => window.clearTimeout(timer);
   }, [autoFocus]);
+  const chosen = actions?.workspaces.find((workspace) => workspace.id === workspaceId);
+  const label = chosen?.name ?? 'Default workspace';
   if (!actions) return null;
   const text = draft.value.trim();
   const submit = async () => {
@@ -125,9 +177,12 @@ export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFo
       setBusy(false);
     }
   };
-  const chosen = actions.workspaces.find((workspace) => workspace.id === workspaceId);
   return (
     <section className="space-new-chat companion-intent" data-layout={inSheet ? 'sheet' : undefined} aria-labelledby={`${id}-title`}
+      onPointerDown={(event) => {
+        // A portaled workspace menu still belongs to this composer for outside presses.
+        if (!event.currentTarget.contains(event.target as Node)) event.stopPropagation();
+      }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || isImeComposing(event) || menuAnchor) return;
         event.preventDefault();
@@ -147,7 +202,7 @@ export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFo
                   aria-label={`Workspace: ${chosen?.name ?? 'Default workspace'}`}
                   onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}>
                   <FolderIcon size="sm" aria-hidden="true" />
-                  <span>{chosen?.name ?? 'Default workspace'}</span>
+                  <WorkspaceChipName label={label} />
                   <ChevronDownIcon size="sm" aria-hidden="true" />
                 </button>
               </>
@@ -163,7 +218,7 @@ export function IntentComposer({ item, intent, onDone, onCancel = onDone, autoFo
         )}
         toolbarRight={<Button variant="primary" size="sm" busy={busy} busyLabel="Starting…" disabled={!text} onClick={() => { void submit(); }}>Start</Button>}
       />
-      <AnimatePresence>{menuAnchor && (
+      <AnimatePresence>{present && menuAnchor && (
         <ActionMenu key="workspaces" anchor={menuAnchor} label="Start it in" onClose={() => setMenuAnchor(null)}
           items={actions.workspaces.map((workspace) => ({
             id: workspace.id,
@@ -189,7 +244,7 @@ function useOverRow(anchor: HTMLElement | null, place: (rect: DOMRect, size: { w
     const update = () => {
       const surface = ref.current;
       if (!surface) return;
-      const next = placeRef.current(anchor.getBoundingClientRect(), { width: surface.offsetWidth, height: surface.offsetHeight });
+      const next = placeRef.current(anchor.getBoundingClientRect(), measureSurface(surface));
       setPos((current) => (current && current.left === next.left && current.top === next.top ? current : next));
     };
     update();
@@ -233,28 +288,35 @@ export function IntentPopover({ anchor, item, intent, onClose }: {
   intent: CompanionIntent;
   onClose(): void;
 }) {
-  const { ref, style } = useOverRow(anchor, (rect, size) => {
+  const present = useIsPresent();
+  const { ref, style } = useOverRow(present ? anchor : null, (rect, size) => {
     const left = Math.max(8, Math.min(window.innerWidth - size.width - 8, rect.right - size.width));
     const below = rect.bottom + 4;
     const top = below + size.height > window.innerHeight - 8 && rect.top - 4 - size.height >= 8 ? rect.top - 4 - size.height : below;
     return { left, top };
   });
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
+    if (!present) return undefined;
     tellComposers(1);
     return () => tellComposers(-1);
-  }, []);
+  }, [present]);
   React.useEffect(() => {
+    if (!present) return undefined;
     const onDown = (event: PointerEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose();
     };
     // A press that opened it is over by now; the next one outside closes it.
-    const timer = window.setTimeout(() => document.addEventListener('pointerdown', onDown, true), 0);
-    return () => { window.clearTimeout(timer); document.removeEventListener('pointerdown', onDown, true); };
-  }, [onClose, ref]);
-  return createPortal(
-    <div ref={ref} className="companion-intent-pop" data-escape-layer="over" style={style}>
-      <IntentComposer item={item} intent={intent} onDone={onClose} />
-    </div>,
-    document.body,
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [onClose, ref, present]);
+  return (
+    <PopoverSurface ref={ref} className="companion-intent-pop" escapeLayer="over" left={style.left} top={style.top} style={{ visibility: style.visibility, border: 'none', padding: 0, borderRadius: 'var(--term-composer-radius)' }}>
+      <IntentComposer item={item} intent={intent} autoFocus={present} onDone={() => {
+        if (ref.current?.contains(document.activeElement) && !anchor.closest('[inert]')) {
+          anchor.querySelector<HTMLElement>('.companion-hit:not(:disabled)')?.focus({ preventScroll: true });
+        }
+        onClose();
+      }} />
+    </PopoverSurface>
   );
 }

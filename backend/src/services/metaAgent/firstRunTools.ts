@@ -14,7 +14,7 @@ import { FIRST_RUN_LIST_PAGE, firstRunWindowDays, historyListPage, listHistoryCo
 import { homeWritePayloadHash, writeHomePage } from './firstRunWriter';
 import { citedOps, forgetHomeRunReads, noteReadHome, noteReadMessages, readHomeCount, withoutSources, type DroppedSource } from './firstRunSources';
 import { noteFirstRunProgress } from './firstRunHold';
-import { isTopicPageOf, listTopicPages, workspaceHomePageId } from './homeEdit';
+import { isTopicPageOf, listTopicPages, workspaceActivity, workspaceHomePageId } from './homeEdit';
 
 /** The trusted run binding a maintenance send carries (MaintenanceExecutionContext). */
 export interface HomeToolContext {
@@ -144,7 +144,9 @@ export function readWorkspaceHome(context: HomeToolContext, args: Record<string,
   const limit = integer(args.limit, 'limit', 1, PAGE_LIMITS.blocks, PAGE_LIMITS.blocks);
   const page = getMaintenancePageBlocks(home.homePageId, context.ownerUserId, { offset, limit });
   noteReadHome(run.id, home.workspaceId);
-  return fitMaintenancePageRead(page, { workspaceId: home.workspaceId, workspaceName: home.workspaceName });
+  // The first read also carries what the workspace's tile needs beyond the home's words: the page it opens and the days it moved.
+  const tile = offset === 0 ? { homePageId: home.homePageId, ...workspaceActivity(home.homePageId, context.ownerUserId, now) } : {};
+  return fitMaintenancePageRead(page, { workspaceId: home.workspaceId, workspaceName: home.workspaceName, ...tile });
 }
 
 function targetOf(run: HomeRunRecord, args: Record<string, unknown>): string {

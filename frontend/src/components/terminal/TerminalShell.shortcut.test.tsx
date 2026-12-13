@@ -56,6 +56,7 @@ vi.mock('./pages/Map', () => ({ default: () => <div data-testid="map-page" /> })
 
 const closePaneSpy = vi.hoisted(() => vi.fn());
 const createBlankChildSpy = vi.hoisted(() => vi.fn());
+const openTerminalPaneSpy = vi.hoisted(() => vi.fn(() => 'pane:terminal:t1'));
 const clearSelectionSpy = vi.hoisted(() => vi.fn());
 const clearTreeSelectionSpy = vi.hoisted(() => vi.fn());
 const platformState = vi.hoisted(() => ({ isMac: false }));
@@ -105,7 +106,6 @@ vi.mock('../../state/chatStore', async () => {
       selection: storeState.selection,
       hydrated: true,
       treeSelection: storeState.treeSelection,
-      searchHighlightTerm: null,
     }),
     useChatPanes: () => ({
       openPanes: storeState.openPanes,
@@ -121,6 +121,7 @@ vi.mock('../../state/chatStore', async () => {
       closePane: closePaneSpy,
       openPane: () => {},
       createBlankChild: createBlankChildSpy,
+      openTerminalPane: openTerminalPaneSpy,
       restoreLastDeletion: () => null,
       clearSelection: clearSelectionSpy,
       clearTreeSelection: clearTreeSelectionSpy,
@@ -142,7 +143,7 @@ vi.mock('./backgroundWork/BackgroundWorkDrawer', () => ({
 }));
 
 // The useNodesSelector mock above answers {} to every selector; the button has its own tests.
-vi.mock('./backgroundWork/BackgroundWorkButton', () => ({ default: () => null }));
+vi.mock('./backgroundWork/BackgroundWorkButton', () => ({ default: () => null, useBackgroundWorkIndicator: () => null }));
 
 const artifactRequests = vi.hoisted(() => [] as string[]);
 vi.mock('./ArtifactsDrawer', () => ({
@@ -203,6 +204,7 @@ beforeEach(() => {
   panelFake.reset();
   closePaneSpy.mockReset();
   createBlankChildSpy.mockReset();
+  openTerminalPaneSpy.mockClear();
   createBlankChildSpy.mockResolvedValue('child');
   clearSelectionSpy.mockReset();
   clearTreeSelectionSpy.mockReset();
@@ -453,9 +455,9 @@ describe('TerminalShell shortcuts', () => {
     expect(closePaneSpy).toHaveBeenCalledWith('L');
   });
 
-  // Regression: TPane refocuses its composer when a reply finishes, so ⌘⌥T
-  // was swallowed by the isEditable gate at the moment users want to branch.
-  it('Cmd+Option+T branches from the focused pane even when a textarea has focus', () => {
+  // Regression: TPane refocuses its composer when a reply finishes, so the
+  // branch chord was swallowed by the isEditable gate at the moment users want to branch.
+  it('Cmd+Shift+T branches from the focused pane even when a textarea has focus', () => {
     storeState.focusedPane = 'L';
     renderShell();
     const ta = document.createElement('textarea');
@@ -463,8 +465,7 @@ describe('TerminalShell shortcuts', () => {
     ta.focus();
     let notPrevented: boolean;
     try {
-      // macOS reports ⌥T as '†'.
-      notPrevented = fireEvent.keyDown(window, { key: '†', metaKey: true, altKey: true });
+      notPrevented = fireEvent.keyDown(window, { key: 'T', metaKey: true, shiftKey: true });
       // Focus must leave the parent's composer: the new pane mounts already
       // focused, so nothing else moves typing focus out of it.
       expect(document.activeElement).not.toBe(ta);
@@ -474,6 +475,16 @@ describe('TerminalShell shortcuts', () => {
     expect(notPrevented).toBe(false);
     expect(createBlankChildSpy).toHaveBeenCalledTimes(1);
     expect(createBlankChildSpy.mock.calls[0][0]).toBe('L');
+  });
+
+  // One command, one shortcut: the old ⌘⌥T no longer branches.
+  it('Cmd+Option+T no longer branches', () => {
+    storeState.focusedPane = 'L';
+    renderShell();
+    // macOS reports ⌥T as '†'.
+    const notPrevented = fireEvent.keyDown(window, { key: '†', metaKey: true, altKey: true });
+    expect(notPrevented).toBe(true);
+    expect(createBlankChildSpy).not.toHaveBeenCalled();
   });
 
   it('Cmd+T opens Home even when a textarea has focus', () => {
@@ -493,10 +504,10 @@ describe('TerminalShell shortcuts', () => {
   });
 
   // On macOS, Ctrl+T in a text field is the system "transpose characters"
-  // binding. Moving ⌘T/⌘⌥T above the isEditable gate must not steal it.
-  it('leaves macOS Ctrl+T and Ctrl+Option+T to a focused text field', () => {
+  // binding. Moving ⌘T/⇧⌘T above the isEditable gate must not steal it.
+  it('leaves macOS Ctrl+T and Ctrl+Shift+T to a focused text field', () => {
     platformState.isMac = true;
-    // focusedPane alone arms ⌘⌥T; leaving openPanes empty keeps a real TPane
+    // focusedPane alone arms ⇧⌘T; leaving openPanes empty keeps a real TPane
     // (which needs CSS.highlights) out of the dashboard.
     storeState.focusedPane = 'L';
     const { container } = renderShell();
@@ -505,18 +516,55 @@ describe('TerminalShell shortcuts', () => {
     document.body.appendChild(ta);
     ta.focus();
     let ctrlT: boolean;
-    let ctrlOptT: boolean;
+    let ctrlShiftT: boolean;
     try {
       ctrlT = fireEvent.keyDown(window, { key: 't', ctrlKey: true });
-      ctrlOptT = fireEvent.keyDown(window, { key: '†', ctrlKey: true, altKey: true });
+      ctrlShiftT = fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
       expect(document.activeElement).toBe(ta);
     } finally {
       ta.remove();
     }
     expect(ctrlT).toBe(true);
-    expect(ctrlOptT).toBe(true);
+    expect(ctrlShiftT).toBe(true);
     expect(container.querySelector<HTMLElement>('.terminal-topbar')?.dataset.page).toBe('dashboard');
     expect(createBlankChildSpy).not.toHaveBeenCalled();
+  });
+
+  it('Ctrl+` opens the workspace’s terminal, on macOS too and from a text field', () => {
+    platformState.isMac = true;
+    renderShell();
+    const ta = document.createElement('textarea');
+    document.body.appendChild(ta);
+    ta.focus();
+    let notPrevented: boolean;
+    try {
+      notPrevented = fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
+    } finally {
+      ta.remove();
+    }
+    expect(notPrevented).toBe(false);
+    expect(openTerminalPaneSpy).toHaveBeenCalledOnce();
+  });
+
+  it('leaves Ctrl+` to a focused terminal, and ⌘` to the system', () => {
+    platformState.isMac = true;
+    renderShell();
+    const xterm = document.createElement('div');
+    xterm.className = 'xterm';
+    const input = document.createElement('textarea');
+    xterm.appendChild(input);
+    document.body.appendChild(xterm);
+    input.focus();
+    let inTerminal: boolean;
+    try {
+      inTerminal = fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true });
+    } finally {
+      xterm.remove();
+    }
+    const cmdBacktick = fireEvent.keyDown(window, { key: '`', code: 'Backquote', metaKey: true });
+    expect(inTerminal).toBe(true);
+    expect(cmdBacktick).toBe(true);
+    expect(openTerminalPaneSpy).not.toHaveBeenCalled();
   });
 
   const navTo = (page: string) => act(() => { window.dispatchEvent(new CustomEvent('michi:nav-page', { detail: { page } })); });
@@ -589,6 +637,50 @@ describe('TerminalShell shortcuts', () => {
       expect(panelFake.toggles).toHaveLength(3);
     } finally {
       field.remove();
+    }
+  });
+
+  it('⌘J, ⌘K and ⌘, reach the shell from a field that keeps its keys from the page', () => {
+    renderShell();
+    // On Dashboard the native surfaces hide while the palette or Settings is over it.
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    const overlaid = () => document.documentElement.dataset.nativeSurfacesVisible === 'false';
+    const field = document.createElement('input');
+    // As a cell editor or a rename field does (stopPropagation on every key).
+    field.addEventListener('keydown', (event) => event.stopPropagation());
+    document.body.appendChild(field);
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = () => {};
+    try {
+      const press = (key: string) => { field.focus(); fireEvent.keyDown(field, { key, metaKey: true }); };
+      press('j');
+      expect(panelFake.toggles).toEqual(['chat']);
+      expect(overlaid()).toBe(false);
+      press('k');
+      expect(overlaid()).toBe(true);
+      press('k');
+      expect(overlaid()).toBe(false);
+      press(',');
+      expect(overlaid()).toBe(true);
+    } finally {
+      Element.prototype.scrollIntoView = scroll;
+      field.remove();
+    }
+  });
+
+  it('replays the chords the desktop app passes on from an iframe', () => {
+    let pass: ((chord: { key: string; meta: boolean; control: boolean; shift: boolean; alt: boolean }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    window.electron = { onShellShortcut: (handler: typeof pass) => { pass = handler; return unsubscribe; } } as never;
+    try {
+      const { unmount } = renderShell();
+      act(() => pass!({ key: 'j', meta: true, control: false, shift: false, alt: false }));
+      act(() => pass!({ key: 'J', meta: true, control: false, shift: true, alt: false }));
+      expect(panelFake.toggles).toEqual(['chat', 'today']);
+      unmount();
+      expect(unsubscribe).toHaveBeenCalled();
+    } finally {
+      delete window.electron;
     }
   });
 

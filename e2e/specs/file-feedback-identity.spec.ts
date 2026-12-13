@@ -104,7 +104,9 @@ test('selection keeps its destination and read version through focus drift and r
   await selectPassage(page);
   const input = page.getByPlaceholder('your reply to this passage…');
   await input.fill('Please tighten this original passage.');
-  await expect(page.locator('.sel-actions-term-preview')).toContainText(SELECTED);
+  // The passage stays lit in the comment's tone and stands for the quote.
+  await expect(page.locator('.sel-actions-term-highlight-layer[data-tone="comment"]')).toHaveCount(1);
+  await expect(page.locator('.sel-actions-term-preview')).toHaveCount(0);
 
   // Keyboard pane navigation and programmatic sidebar navigation both retain the comment.
   await page.keyboard.press('Control+Tab');
@@ -117,6 +119,8 @@ test('selection keeps its destination and read version through focus drift and r
   await expect(page.getByText('File changed since this selection.', { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe('');
   await expect(page.locator('.sel-actions-term-highlight-layer')).toHaveCount(0);
+  // Nothing is lit once the file reloads, so the composer shows the passage.
+  await expect(page.locator('.sel-actions-term-preview')).toContainText(SELECTED);
   await screenshot(page, 'file-feedback-old-version-composer');
   await page.getByRole('button', { name: /^Save/ }).click();
   const targetPane = page.locator('.terminal-dashboard > [data-node-id="target"]');
@@ -237,8 +241,8 @@ for (const palette of ['monokai', 'gruvbox', 'slate', 'bone']) test(`${palette} 
   }
   await screenshot(page, `file-selection-${palette}`);
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
-  await expect(popup.locator('.sel-actions-term-preview')).toContainText(SELECTED);
-  await expect(popup.locator('.sel-actions-term-footer').getByRole('combobox')).toHaveValue('target');
+  await expect(popup.locator('.sel-actions-term-preview')).toHaveCount(0);
+  await expect(popup.locator('.sel-actions-context').getByRole('combobox')).toHaveValue('target');
   await expect(popup).toHaveCSS('background-color', chatBackground);
   await expect.poll(() => popup.evaluate(el => {
     const box = el.getBoundingClientRect();

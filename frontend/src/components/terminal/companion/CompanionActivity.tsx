@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import type { CompanionDelegationDto, CompanionPostChange, CompanionRunDto } from 'michi-shared';
+import { useState } from 'react';
+import { PAGE_CHANGE_UNDO_MS, type CompanionDelegationDto, type CompanionPostChange, type CompanionRunDto } from 'michi-shared';
 import {
   stopCompanionDelegationAutoSend,
   undoCompanionRun,
@@ -76,13 +76,20 @@ function runChangesText(changes: readonly CompanionPostChange[]): string | null 
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+/** Undo all includes every applied Pages change in this receipt. */
+export function receiptUndoCount(changes: readonly CompanionPostChange[], at: number | undefined): number {
+  if (at !== undefined && Date.now() - at >= PAGE_CHANGE_UNDO_MS && changes.some(change =>
+    (change.kind === 'page' || change.kind === 'database') && change.applied > 0)) return 0;
+  return changes.filter(change => change.kind !== 'send').length;
+}
+
 /** One run: when, what, how it ended, what it changed with Undo all, and its post. */
 function RunRow({ run }: { run: CompanionRunDto }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const changes = runChangesText(run.changes ?? []);
   // A follow-up went out: with nothing else changed, there is nothing for Undo all to take back (D21).
-  const undoable = (run.changes ?? []).some((change) => change.kind !== 'send');
+  const undoable = receiptUndoCount(run.changes ?? [], run.finishedAt ?? run.startedAt) > 0;
   const post = run.postedMessageId ?? null;
   const undo = async () => {
     setBusy(true);

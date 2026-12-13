@@ -39,7 +39,7 @@ export interface ResolvedRole {
   executor: WorkflowRoleExecutor;
   /** Thread roles start fresh or as a fork of the chat; run roles always start fresh. */
   context: WorkflowRoleContext;
-  /** none for read-only roles and threads: they work in this checkout. */
+  /** A writing thread may request its own conversation worktree. */
   isolation: WorkflowRoleIsolation;
   /** An Agent Library definition the role uses. */
   agent?: string;
@@ -216,17 +216,18 @@ export function resolveRole(policy: DelegationPolicyV1 | null, spec: unknown, pa
   const defaultWrites = selection && delegationAccessWrites(selection.access);
   const roleAccess: WorkflowRoleAccess = access ?? (defaultWrites ? 'write' : 'read-only');
   const git = options.workspaceIsGit !== false;
-  const roleIsolation: WorkflowRoleIsolation = isolation ?? (git && roleAccess === 'write' && executor === 'run' ? 'worktree' : 'none');
+  const requestedIsolation = isolation ?? (git && roleAccess === 'write' && executor === 'run' ? 'worktree' : 'none');
+  // Conversation worktrees fall back to the workspace folder when Git is unavailable.
+  const roleIsolation: WorkflowRoleIsolation = !git && executor === 'thread' && roleAccess === 'write' ? 'none' : requestedIsolation;
   if (source?.taskClass && !defaultWrites && roleAccess === 'write') {
     problems.add('access', `taskClass "${source?.taskClass}" reads only under the delegation policy`, 'Leave access out, or use a profile or a runtime for a role that writes');
   } else if (!git && roleIsolation === 'worktree') {
     problems.add('isolation', 'This workspace is not a Git repository, so it has no worktree', 'Leave isolation out: a role that writes works in the checkout');
-  } else if ((git || executor === 'thread') && defaultWrites && roleAccess === 'write' && roleIsolation !== 'worktree') {
+  } else if (defaultWrites && roleAccess === 'write' && (executor === 'thread' || (git && roleIsolation !== 'worktree'))) {
     problems.add(executor === 'thread' ? 'executor' : 'isolation', `taskClass "${source?.taskClass}" writes only in a worktree under the delegation policy`,
-      executor === 'thread' ? 'Use executor "run" (a thread works in this checkout), or access "read-only"' : 'Leave isolation out');
-  } else if (roleIsolation === 'worktree' && (roleAccess === 'read-only' || executor === 'thread')) {
-    problems.add('isolation', roleAccess === 'read-only' ? 'A read-only role needs no worktree' : 'A thread role works in this checkout',
-      roleAccess === 'read-only' ? 'Leave isolation out' : 'Leave isolation out, or set executor to "run"');
+      executor === 'thread' ? 'Use executor "run" to enforce the rule’s write environment, or access "read-only"' : 'Leave isolation out');
+  } else if (roleIsolation === 'worktree' && roleAccess === 'read-only') {
+    problems.add('isolation', 'A read-only role needs no worktree', 'Leave isolation out');
   }
 
   if (problems.list.length || !selection) return { ok: false, problems: problems.list };

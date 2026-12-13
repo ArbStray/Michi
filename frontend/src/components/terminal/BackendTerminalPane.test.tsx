@@ -69,7 +69,7 @@ describe('BackendTerminalPane', () => {
     state.create.mockRejectedValue(new state.TerminalApiError(403, 'terminal_phone_off', 'off'));
     render(<BackendTerminalPane item={item} connectionId="local" />);
     await act(async () => {});
-    expect(screen.getByText('Terminal is off on this phone')).toBeTruthy();
+    expect(screen.getByText('Terminal is off here')).toBeTruthy();
     expect(screen.getByText('off')).toBeTruthy();
     expect(screen.queryByRole('toolbar', { name: 'Terminal keys' })).toBeNull();
     expect(state.links[0].start).not.toHaveBeenCalled();
@@ -90,6 +90,7 @@ describe('BackendTerminalPane', () => {
     expect(terminal.written).toEqual(['hello']);
     expect(screen.getByText('Also on desktop')).toBeTruthy();
     expect(screen.getByText('48×30 · ready')).toBeTruthy();
+    expect(screen.getByText('48×30 · ready').closest('.backend-terminal__labels')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Up' }));
     fireEvent.click(screen.getByRole('button', { name: 'ctrl' }));
@@ -117,6 +118,11 @@ describe('BackendTerminalPane', () => {
     await act(async () => {});
     act(() => state.links[0].handlers.onStatus('reconnecting'));
     expect(screen.getByRole('status').textContent).toMatch(/The shell keeps running on this machine/);
+    expect(screen.getByRole('status').hasAttribute('data-pane-notice-arrived')).toBe(true);
+    act(() => state.links[0].handlers.onStatus('open'));
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => state.links[0].handlers.onStatus('reconnecting'));
+    expect(screen.getByRole('status').hasAttribute('data-pane-notice-arrived')).toBe(false);
     expect(screen.queryByRole('toolbar', { name: 'Terminal keys' })).toBeNull();
   });
 });

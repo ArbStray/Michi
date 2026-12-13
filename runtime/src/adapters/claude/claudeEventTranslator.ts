@@ -7,6 +7,8 @@ import { getClaudeModelEntry } from './claudeModelCatalog';
 import { createClaudeSubagentTracker } from './claudeSubagentTracker';
 import { claudeToolIdentity, MICHI_INTERNAL_MCP_NAME } from './claudeMcpConfig';
 import { createClaudeTaskPlan } from './claudeTaskPlan';
+import { claudeFileChange, singleToolOutput } from './claudeFileChange';
+import { providerBoundaryErrorCode } from '../../core/providerTurnError';
 
 /** The model a turn's context share is measured against until the CLI names its own. */
 export const CLAUDE_FALLBACK_MODEL = 'claude-sonnet-4-6-20250514';
@@ -165,6 +167,27 @@ function claudeApiErrorCategory(code: string | undefined): { category?: RuntimeE
   }
 }
 
+/**
+ * The activity line for a CLI `api_retry` (SDKAPIRetryMessage): why the
+ * request failed and which retry this is. `unknown` is the CLI's category for
+ * a request that got no HTTP response at all.
+ */
+function claudeRetryDetail(env: ClaudeEnvelope): string {
+  const status = typeof env['error_status'] === 'number' ? env['error_status'] : undefined;
+  const attempt = typeof env['attempt'] === 'number' ? env['attempt'] : undefined;
+  const max = typeof env['max_retries'] === 'number' ? env['max_retries'] : undefined;
+  const reasons: Record<string, string> = {
+    rate_limit: 'Rate limited',
+    overloaded: 'API overloaded',
+    authentication_failed: 'Sign-in rejected',
+    cloud_credential_error: 'Cloud credentials unavailable',
+  };
+  const code = typeof env['error'] === 'string' ? env['error'] : '';
+  const reason = reasons[code]
+    ?? (status !== undefined ? `API error ${status}` : env['no_response'] ? 'No response' : 'Connection lost');
+  return `${reason} · retrying${attempt !== undefined ? ` ${attempt}${max !== undefined ? `/${max}` : ''}` : ''}`;
+}
+
 /** Untrusted MCP server text, bounded before it reaches the UI. */
 function boundedMcpText(value: string, max: number): string {
   const text = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
@@ -177,7 +200,6 @@ export interface TranslatorHandle {
   getSessionId: () => string | null;
   /** Last persisted parent assistant envelope in this complete Michi turn. */
   getForkAnchor: () => string | null;
-  getAccumulatedUsage: () => UsageShape;
   /** See ClaudeSubagentTracker.hasBackgroundWork. */
   hasBackgroundSubagents: () => boolean;
   /** See ClaudeSubagentTracker.pendingBackground. */
@@ -230,6 +252,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   const seenUnknownModels = new Set<string>();
   /** The API error code of this turn's synthetic assistant frame, named by the result that follows. */
   let pendingApiError: string | undefined;
+  /** The CLI announced a retry (retry_start) and no model output has arrived since. */
+  let retrying = false;
   /** MCP servers already reported as `${name}:${status}`; one translator serves one CLI process. */
   const reportedMcp = new Set<string>();
 
@@ -261,34 +285,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   // per-agent activity instead of folding subagent output into the parent.
   const subagents = createClaudeSubagentTracker(emit, Date.now, { onBackgroundChange: options.onBackgroundSubagents });
   const taskPlan = createClaudeTaskPlan();
-
-  let accumulatedUsage: UsageShape = {
-    input_tokens: 0,
-    output_tokens: 0,
-    cache_creation_input_tokens: 0,
-    cache_read_input_tokens: 0,
-  };
-
-  function emptyUsage(): UsageShape {
-    return {
-      input_tokens: 0,
-      output_tokens: 0,
-      cache_creation_input_tokens: 0,
-      cache_read_input_tokens: 0,
-    };
-  }
-
-  function mergeUsage(u: UsageShape): void {
-    accumulatedUsage = {
-      input_tokens: (accumulatedUsage.input_tokens ?? 0) + (u.input_tokens ?? 0),
-      output_tokens: (accumulatedUsage.output_tokens ?? 0) + (u.output_tokens ?? 0),
-      cache_creation_input_tokens:
-        (accumulatedUsage.cache_creation_input_tokens ?? 0) +
-        (u.cache_creation_input_tokens ?? 0),
-      cache_read_input_tokens:
-        (accumulatedUsage.cache_read_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-    };
-  }
 
   function checkUnknownModel(name: string): void {
     const { isFallback } = getClaudeModelEntry(name);
@@ -354,6 +350,14 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   function feed(env: ClaudeEnvelope): void {
     const type = env['type'] as string | undefined;
 
+    // A retry ends when the model answers again, a subagent's answer included,
+    // or the turn ends. Retries the CLI absorbs are activity, not warnings: a
+    // turn that runs out of them fails through its result.
+    if (retrying && (type === 'assistant' || type === 'stream_event' || type === 'result')) {
+      retrying = false;
+      emit({ kind: 'retry_end' });
+    }
+
     // Subagent inner turns: the CLI stamps every forwarded subagent message
     // (and its partial stream_event frames) with parent_tool_use_id = the
     // parent Task tool_use id. Route these to the roster/activity surfaces so
@@ -365,6 +369,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       subagents.onChildEnvelope(env, parentToolUseId);
       return;
     }
+
+    const mainThread = !env['isSidechain'] && !env['parent_agent_id'] && !env['agent_id'];
 
     // system envelope
     if (type === 'system') {
@@ -386,8 +392,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       }
 
       if (subtype === 'api_retry') {
-        const error = (env['error'] as string | undefined) ?? 'retry';
-        emit({ kind: 'warning', source: 'anthropic-api', category: 'provider', message: error });
+        retrying = true;
+        emit({ kind: 'retry_start', detail: claudeRetryDetail(env) });
         return;
       }
 
@@ -433,6 +439,21 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
         return;
       }
 
+      if (subtype === 'model_fallback' && mainThread) {
+        const content = env['content'];
+        let message: string;
+        if (typeof content === 'string' && content.trim()) {
+          message = content;
+        } else {
+          const original = env['original_model'];
+          const fallback = env['fallback_model'];
+          if (typeof original !== 'string' || !original.trim() || typeof fallback !== 'string' || !fallback.trim()) return;
+          message = `Switched to ${fallback} because ${original} is not available`;
+        }
+        emit({ kind: 'warning', source: 'claude-cli', category: 'provider', code: subtype, message });
+        return;
+      }
+
       if (subtype === 'informational') {
         const content = env['content'];
         // The SDK uses these banners for visible runtime warnings, including
@@ -454,7 +475,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       // stream_event UUIDs are transient; only the complete parent envelope
       // names a persisted transcript position. A tool cycle may emit several
       // such messages, so retain the final one rather than the first text.
-      const mainThread = !env['isSidechain'] && !env['parent_agent_id'] && !env['agent_id'];
       if (mainThread) {
         forkAnchor = typeof env['uuid'] === 'string' && env['uuid'] ? env['uuid'] : null;
       }
@@ -655,6 +675,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       const content = message['content'];
       if (!Array.isArray(content)) return;
 
+      const output = singleToolOutput(env, content);
       for (const block of content) {
         const b = block as Record<string, unknown>;
         if (b['type'] === 'tool_result') {
@@ -670,6 +691,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
             output: truncateToolOutput(omitInlineImages(resultContent)),
           });
 
+          const change = claudeFileChange(subagents.toolNameForId(toolUseId), b, output);
+          if (change) emit(change);
           const plan = taskPlan.onToolResult(env, toolUseId, !!b['is_error'], typeof resultContent === 'string' ? resultContent : JSON.stringify(resultContent));
           if (plan) emit({ kind: 'plan', entries: plan });
 
@@ -686,8 +709,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
       const subtype = (env['subtype'] as string | undefined) ?? '';
       const contextWindow = reportedContextWindow(env, modelName);
       if (contextWindow !== undefined) contextWindows.set(modelName, contextWindow);
-      const usage = (env['usage'] as UsageShape | undefined) ?? emptyUsage();
-      if (usage) mergeUsage(usage);
 
       const failed = subtype !== 'success' || env['is_error'] === true;
 
@@ -714,7 +735,8 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           ? (typeof env['result'] === 'string' && env['result'].trim()
             ? env['result'].slice(0, 1000) : `Claude API error (${apiError ?? 'unknown'})`)
           : claudeResultErrorText(env);
-        emit({ kind: 'runtime_error', error: text, code: apiError ?? (subtype || 'error'), ...claudeApiErrorCategory(apiError) });
+        const code = apiError ?? providerBoundaryErrorCode(text) ?? (subtype || 'error');
+        emit({ kind: 'runtime_error', error: text, code, ...claudeApiErrorCategory(apiError) });
         emit({ kind: 'turn_end', stopReason: 'error' });
       }
 
@@ -727,7 +749,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
     startTurn,
     getSessionId: () => claudeSessionId,
     getForkAnchor: () => forkAnchor,
-    getAccumulatedUsage: () => ({ ...accumulatedUsage }),
     hasBackgroundSubagents: () => subagents.hasBackgroundWork(),
     pendingBackgroundSubagents: () => subagents.pendingBackground(),
     takeCompaction: () => { const taken = compaction; compaction = null; return taken; },

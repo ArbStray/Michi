@@ -29,7 +29,7 @@ const translatorModule = require('../src/adapters/claude/claudeEventTranslator')
 const claudeBinary = require('../src/adapters/claude/claudeBinary') as typeof import('../src/adapters/claude/claudeBinary');
 const processTree = require('../src/core/processTree') as typeof import('../src/core/processTree');
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 const mcpRegistry = {
   create: () => ({ slotId: 'slot-1' }),
   dispose: async () => {},
@@ -60,6 +60,22 @@ async function spawnOptions(t: TestContext, s: ClaudeSession): Promise<ClaudeSdk
   assert.ok(captured);
   return captured;
 }
+
+it('artifact callbacks report the denied session permission', async t => {
+  let callbacks!: import('../src/contract/mcp').McpSlotCallbacks;
+  const registry = { ...mcpRegistry, create: (_id: string, _cwd: string, _owner: unknown, slot: typeof callbacks) => {
+    callbacks = slot;
+    return { slotId: 'slot-1' };
+  } };
+  const s = session('restricted-artifacts', options(), { mcpRegistry: registry, toolProfile: { allowedToolNames: [] } });
+  try {
+    await spawnOptions(t, s);
+    assert.deepEqual(callbacks.onSaveArtifact!('notes', 'body'), { error: { code: 'NOT_ALLOWED',
+      message: 'save_artifact for @notes is disabled in this session. Fix: use a session with save_artifact enabled' } });
+    assert.deepEqual(callbacks.onUpdateArtifact!('notes', 'body'), { error: { code: 'NOT_ALLOWED',
+      message: 'update_artifact for @notes is disabled in this session. Fix: use a session with update_artifact enabled' } });
+  } finally { await s.dispose(); }
+});
 
 const signal = () => new AbortController().signal;
 

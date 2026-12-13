@@ -2,16 +2,13 @@ import { describe, expect, test } from 'vitest';
 import {
   decodePaneId,
   encodePaneId,
-  parseClampedInt,
   parseExecutionRef,
-  parseInspectPaneRequestV1,
   parseListLimit,
   parsePaneKind,
   parsePaneListScope,
   parsePaneLocator,
   parsePaneTargetArgs,
   parseReadOutputLimitBytes,
-  parseReadPaneOutputRequestV1,
   parseWaitPaneRequestV1,
   parseWaitTimeoutMs,
   parseWaitUntil,
@@ -194,35 +191,6 @@ describe('numeric clamping', () => {
     expect(parseWaitTimeoutMs(PANE_INSPECTION_LIMITS.waitTimeoutMaxMs)).toBe(PANE_INSPECTION_LIMITS.waitTimeoutMaxMs);
     expect(parseWaitTimeoutMs(PANE_INSPECTION_LIMITS.waitTimeoutMaxMs + 5_000)).toBe(PANE_INSPECTION_LIMITS.waitTimeoutMaxMs);
   });
-
-  test('parseClampedInt: generic clamp helper respects min/max/fallback', () => {
-    expect(parseClampedInt(undefined, 'x', 7, 100)).toBe(7);
-    expect(parseClampedInt(50, 'x', 7, 100)).toBe(50);
-    expect(parseClampedInt(500, 'x', 7, 100)).toBe(100);
-    expect(() => parseClampedInt(-1, 'x', 7, 100, 0)).toThrow(PaneInspectionError);
-    expect(() => parseClampedInt(1.1, 'x', 7, 100)).toThrow(PaneInspectionError);
-  });
-});
-
-describe('parseInspectPaneRequestV1', () => {
-  test('accepts a bare locator with no executionRef', () => {
-    expect(parseInspectPaneRequestV1({ nodeId: 'n-1' })).toEqual({
-      version: 1,
-      locator: { nodeId: 'n-1' },
-    });
-  });
-
-  test('accepts an explicit executionRef', () => {
-    expect(parseInspectPaneRequestV1({ nodeId: 'n-1', executionRef: { kind: 'chat_turn', nodeId: 'n-1', turnId: 't-1' } })).toEqual({
-      version: 1,
-      locator: { nodeId: 'n-1' },
-      executionRef: { kind: 'chat_turn', nodeId: 'n-1', turnId: 't-1' },
-    });
-  });
-
-  test('rejects a request with no locator', () => {
-    expect(() => parseInspectPaneRequestV1({})).toThrow(PaneInspectionError);
-  });
 });
 
 describe('parseWaitPaneRequestV1', () => {
@@ -282,9 +250,7 @@ describe('parsePaneTargetArgs: an executionRef and a locator complete each other
     expect(parsePaneTargetArgs({ nodeId: 'n-2', executionRef: chatRef })).toEqual({ locator: { nodeId: 'n-2' }, executionRef: chatRef });
   });
 
-  test('all three request parsers accept the executionRef-only form', () => {
-    expect(parseInspectPaneRequestV1({ executionRef: chatRef }).locator).toEqual({ nodeId: 'n-1' });
-    expect(parseReadPaneOutputRequestV1({ selection: 'execution', executionRef: chatRef }).locator).toEqual({ nodeId: 'n-1' });
+  test('parseWaitPaneRequestV1 accepts the executionRef-only form', () => {
     expect(parseWaitPaneRequestV1({ until: 'terminal', executionRef: chatRef })).toMatchObject({
       locator: { nodeId: 'n-1' }, executionRef: chatRef,
     });

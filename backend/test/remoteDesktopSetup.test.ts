@@ -6,7 +6,9 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 
-import { parseRemoteHost, RemoteDesktopSetup, RemoteDesktopError, runRemoteSsh, shellQuote } from '../src/services/remoteDesktopSetup';
+import {
+  buildRemoteInstallScript, buildRemoteUpdateScript, parseRemoteHost, RemoteDesktopSetup, RemoteDesktopError, runRemoteSsh, shellQuote,
+} from '../src/services/remoteDesktopSetup';
 import { getBackendConnection, listBackendConnections, saveBackendConnection } from '../src/services/backendConnections';
 import { SshTunnelManager } from '../src/services/sshTunnelManager';
 import { RemoteDiagnosticLog } from '../src/services/remoteDiagnostics';
@@ -145,6 +147,28 @@ test('SSH inspection and recovery allow a cold proxy thirty seconds to connect',
     assert.equal(await runRemoteSsh({ sshHost: 'build+' }, 'inspection'), 'connected');
   } finally {
     if (old === undefined) delete process.env.MICHI_SSH_BIN; else process.env.MICHI_SSH_BIN = old;
+  }
+});
+
+// A managed ssh_config can set StrictHostKeyChecking no with UserKnownHostsFile /dev/null for its own
+// hosts. An override on the command line
+// fails with "Host key verification failed." on every connection.
+test('SSH commands and remote git clones leave the host key policy to ssh_config', async () => {
+  const old = process.env.MICHI_SSH_BIN;
+  const file = path.join(dataDir, 'check-ssh-host-key');
+  fs.writeFileSync(file, '#!/bin/sh\ncase " $* " in\n  *StrictHostKeyChecking*) printf "Host key verification failed.\\n" >&2; exit 255 ;;\n  *) cat >/dev/null; printf "connected" ;;\nesac\n', { mode: 0o700 });
+  try {
+    process.env.MICHI_SSH_BIN = file;
+    assert.equal(await runRemoteSsh({ sshHost: 'ds-example' }, 'inspection'), 'connected');
+  } finally {
+    if (old === undefined) delete process.env.MICHI_SSH_BIN; else process.env.MICHI_SSH_BIN = old;
+  }
+  const install = buildRemoteInstallScript('ssh://git.example/pkg/Michi', 'dev', 'attempt');
+  const update = buildRemoteUpdateScript({ repo: '/remote/repo', dataDir: '/remote/data', token: 't'.repeat(32), port: 3000 },
+    'ssh://git.example/pkg/Michi', 'dev', 'a'.repeat(40), 'attempt');
+  for (const script of [install, update]) {
+    assert.match(script, /export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10'/);
+    assert.doesNotMatch(script, /StrictHostKeyChecking/);
   }
 });
 

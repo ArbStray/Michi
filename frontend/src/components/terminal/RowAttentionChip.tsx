@@ -1,3 +1,5 @@
+import { motion } from 'motion/react';
+import { DUR, EASE } from '../../motion/tokens';
 import React from 'react';
 import type { RowAttention } from '../../state/sidebarSelectors';
 import { WORKFLOW_CHIP, WORKFLOW_NEEDS_YOU_CHIP } from './workflows/workflowPresentation';
@@ -42,12 +44,19 @@ export function RowAttentionChip({ attention, sep = false, yields = false }: {
   sep?: boolean;
   yields?: boolean;
 }) {
+  const previous = React.useRef(attention);
+  const arriving = previous.current !== attention;
+  React.useLayoutEffect(() => { previous.current = attention; }, [attention]);
   if (attention === 'none') return null;
   const chip = ATTENTION_CHIP[attention];
   return (
     <>
       {sep && <span aria-hidden className="sb-attn-sep">·</span>}
-      <span
+      <motion.span
+        key={attention}
+        initial={arriving ? { opacity: 0 } : false}
+        animate={{ opacity: 1 }}
+        transition={{ duration: DUR.brief, ease: EASE.out }}
         aria-hidden
         className="sb-attn"
         data-attn={attention}
@@ -55,7 +64,7 @@ export function RowAttentionChip({ attention, sep = false, yields = false }: {
         style={{ ['--sb-attn-fg' as string]: chip.color }}
       >
         {chip.label}
-      </span>
+      </motion.span>
     </>
   );
 }

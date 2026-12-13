@@ -7,7 +7,7 @@ import { useSideColumn } from './useSideColumn';
 import { readWorkspaceFile } from '../../services/workspaceFileReader';
 import { getElectron, type FilePreviewResult, type FileTreeEntry } from '../../lib/electronBridge';
 import { artifactHostPath, isAbsoluteFilePath } from '../../lib/workspaceFilePath';
-import MarkdownContent from '../MarkdownContent';
+import FileMarkdownView from './FileMarkdownView';
 import { DocIcon, ExternalLinkIcon, SearchIcon } from './icons';
 import { DisclosureChevron } from './primitives';
 import { isLocalProject } from '../../config/backendConnections';
@@ -15,6 +15,9 @@ import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
 import { filePreviewKind } from '../../lib/filePreviewKind';
 import { openUnpreviewableFile } from '../../services/openWorkspaceFile';
 import { toast } from 'sonner';
+import { PaneLoadNote, usePaneLoadArrival } from './PaneLoadArrival';
+import { useFirstAppearance } from './paneStatusMotion';
+import { previewImageSize } from './previewImageSize';
 import { LoadingNote } from '../ui/Loading';
 
 type DirectoryState =
@@ -32,7 +35,8 @@ interface FileSelection {
 type PreviewState =
   | { phase: 'empty' }
   | { phase: 'loading' }
-  | { phase: 'loaded'; result: FilePreviewResult }
+  /** `selection` is the file this result is of: it stays on screen while another file's read runs (ST-14). */
+  | { phase: 'loaded'; result: FilePreviewResult; selection: FileSelection; imageSize?: { width: number; height: number } }
   | { phase: 'error'; message: string };
 
 function basename(value: string): string {
@@ -62,6 +66,12 @@ function isTreeMatch(entry: FileTreeEntry, filter: string, directories: Record<s
   if (entry.name.toLocaleLowerCase().includes(filter)) return true;
   if (entry.kind !== 'directory') return false;
   return directories[entry.path]?.entries.some((child) => isTreeMatch(child, filter, directories)) ?? false;
+}
+
+function DirectoryError({ state, padding }: { state?: DirectoryState; padding: string }) {
+  const fade = useFirstAppearance(state?.phase === 'error');
+  if (state?.phase !== 'error') return null;
+  return <div role="alert" data-pane-notice-arrived={fade || undefined} style={{ padding, color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{state.message}</div>;
 }
 
 const TreeRow = memo(function TreeRow({
@@ -118,8 +128,8 @@ const TreeRow = memo(function TreeRow({
       </button>
       {isDirectory && isExpanded ? (
         <div>
-          {state?.phase === 'loading' ? <LoadingNote style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, fontSize: 'var(--fs-xs)' }} label="Loading…" slowAfterMs={false} /> : null}
-          {state?.phase === 'error' ? <div style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{state.message}</div> : null}
+          {state?.phase === 'loading' ? <LoadingNote style={{ padding: `4px 8px 4px ${29 + depth * 14}px`, fontSize: 'var(--fs-xs)' }} label="Loading…" delayed slowAfterMs={false} /> : null}
+          <DirectoryError state={state} padding={`4px 8px 4px ${29 + depth * 14}px`} />
           {state?.entries.map((child) => (
             <TreeRow
               key={child.path}
@@ -141,15 +151,24 @@ const TreeRow = memo(function TreeRow({
 
 function Preview({ selection, project }: { selection: FileSelection | null; project: Project | undefined }) {
   const [state, setState] = useState<PreviewState>({ phase: 'empty' });
-  const [viewMode, setViewMode] = useState<'rendered' | 'source'>('rendered');
+  const contentRef = useRef<HTMLDivElement>(null);
+  const seenLoader = usePaneLoadArrival(contentRef, state.phase === 'loaded', true);
+  const errorFade = useFirstAppearance(state.phase === 'error');
+  // The file whose read is in flight. While a loaded preview is on screen it stays, aria-busy, until this one lands.
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  // Source or rendered, per file: another file opens rendered.
+  const [sourceView, setSourceView] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selection) {
       setState({ phase: 'empty' });
+      setPendingId(null);
       return;
     }
     let active = true;
-    setState({ phase: 'loading' });
+    // Nothing loaded yet: the delayed note's place; otherwise the last preview holds (ST-14).
+    setState((previous) => (previous.phase === 'loaded' ? previous : { phase: 'loading' }));
+    setPendingId(selection.id);
     const load = async (): Promise<FilePreviewResult> => {
       // The host path also reaches a symlink artifact's target outside the workspace.
       const path = selection.absolutePath ?? selection.artifactPath;
@@ -157,11 +176,27 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
       return readWorkspaceFile({ workspaceId: project.id, local: isLocalProject(project), path });
     };
     void load()
-      .then((result) => { if (active) setState({ phase: 'loaded', result }); })
-      .catch((error) => { if (active) setState({ phase: 'error', message: error instanceof Error ? error.message : 'Failed to read file' }); });
+      .then(async (result) => {
+        const imageSize = result.kind === 'image' ? await previewImageSize(result.dataUrl) : undefined;
+        if (!active) return;
+        // One commit: the new content replaces the held one as the busy mark goes.
+        setState({ phase: 'loaded', result, selection, imageSize });
+        setPendingId(null);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setState({ phase: 'error', message: error instanceof Error ? error.message : 'Failed to read file' });
+        setPendingId(null);
+      });
     return () => { active = false; };
   }, [project, selection]);
 
+  const shown = state.phase === 'loaded' ? state.selection : null;
+  const headerFile = shown ?? selection;
+  const externalPath = headerFile?.absolutePath;
+  const headerPath = externalPath ?? headerFile?.artifactPath;
+  const busy = pendingId !== null && state.phase === 'loaded';
+  const viewMode: 'rendered' | 'source' = shown && sourceView === shown.id ? 'source' : 'rendered';
   const extension = state.phase === 'loaded' ? state.result.extension.toLowerCase() : '';
   const previewKind = filePreviewKind(`file.${extension}`);
   const isMarkdown = previewKind === 'markdown';
@@ -171,19 +206,19 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
     <div style={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <div style={{ height: 36, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', borderBottom: '1px solid var(--term-line)' }}>
         <span aria-hidden style={{ color: 'var(--term-muted)' }}>▱</span>
-        <span title={selection?.absolutePath ?? selection?.artifactPath} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: selection ? 'var(--term-mid)' : 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>
-          {selection ? selection.absolutePath ?? selection.artifactPath : '/'}
+        <span title={headerPath} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: headerFile ? 'var(--term-mid)' : 'var(--term-muted)', fontSize: 'var(--fs-sm)' }}>
+          {headerPath ?? '/'}
         </span>
         {state.phase === 'loaded' && state.result.kind === 'text' && (isMarkdown || isHtml) ? (
-          <button type="button" className={`t-text-btn${viewMode === 'source' ? ' is-active' : ''}`} aria-pressed={viewMode === 'source'} onClick={() => setViewMode((value) => value === 'rendered' ? 'source' : 'rendered')}>
+          <button type="button" className={`t-text-btn${viewMode === 'source' ? ' is-active' : ''}`} aria-pressed={viewMode === 'source'} onClick={() => setSourceView(viewMode === 'rendered' ? shown!.id : null)}>
             Source
           </button>
         ) : null}
-        {selection?.absolutePath && getElectron()?.openPath ? (
-          <button type="button" className="t-icon-btn" aria-label="Open file externally" title="Open externally" onClick={() => { void getElectron()?.openPath?.(selection.absolutePath!); }}><ExternalLinkIcon /></button>
+        {externalPath && getElectron()?.openPath ? (
+          <button type="button" className="t-icon-btn" aria-label="Open file externally" title="Open externally" onClick={() => { void getElectron()?.openPath?.(externalPath); }}><ExternalLinkIcon /></button>
         ) : null}
       </div>
-      <div className="term-scrollbar" style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: state.phase === 'loaded' && (state.result.kind === 'pdf' || (isHtml && viewMode === 'rendered')) ? 0 : state.phase === 'loaded' && state.result.kind === 'image' ? 18 : '20px 22px 28px', color: 'var(--term-fg)' }}>
+      <div ref={contentRef} key={shown?.id} className="term-scrollbar" data-files-preview aria-busy={busy || undefined} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: state.phase === 'loaded' && (state.result.kind === 'pdf' || (isHtml && viewMode === 'rendered')) ? 0 : state.phase === 'loaded' && state.result.kind === 'image' ? 18 : '20px 22px 28px', color: 'var(--term-fg)' }}>
         {state.phase === 'empty' ? (
           <div style={{ minHeight: '100%', display: 'grid', placeItems: 'center', color: 'var(--term-muted)', textAlign: 'center' }}>
             <div>
@@ -193,15 +228,15 @@ function Preview({ selection, project }: { selection: FileSelection | null; proj
             </div>
           </div>
         ) : null}
-        {state.phase === 'loading' ? <LoadingNote style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${selection?.label ?? 'file'}…`} resetKey={selection?.label} /> : null}
-        {state.phase === 'error' ? <div style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>{state.message}</div> : null}
-        {state.phase === 'loaded' && state.result.kind === 'pdf' && <FilePdfPreview title={selection?.label ?? 'PDF'} dataUrl={state.result.dataUrl} />}
-        {state.phase === 'loaded' && state.result.kind === 'text' && isHtml && viewMode === 'rendered' && <FileHtmlPreview title={selection?.label ?? 'HTML'} content={state.result.content} />}
+        {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${selection?.label ?? 'file'}…`} resetKey={selection?.id} /> : null}
+        {state.phase === 'error' ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}>{state.message}</div> : null}
+        {state.phase === 'loaded' && state.result.kind === 'pdf' && <FilePdfPreview title={state.selection.label} dataUrl={state.result.dataUrl} />}
+        {state.phase === 'loaded' && state.result.kind === 'text' && isHtml && viewMode === 'rendered' && <FileHtmlPreview title={state.selection.label} content={state.result.content} />}
         {state.phase === 'loaded' && state.result.kind === 'image' ? (
-          <img src={state.result.dataUrl} alt={selection?.label ?? 'Preview'} style={{ display: 'block', maxWidth: '100%', maxHeight: '100%', margin: '0 auto', objectFit: 'contain' }} />
+          <img {...state.imageSize} src={state.result.dataUrl} alt={state.selection.label} style={{ display: 'block', maxWidth: '100%', height: 'auto', maxHeight: '100%', margin: '0 auto', objectFit: 'contain' }} />
         ) : null}
         {state.phase === 'loaded' && state.result.kind === 'text' && isMarkdown && viewMode === 'rendered' ? (
-          <MarkdownContent text={state.result.content} className="prose prose-sm max-w-none wrap-break-word" />
+          <FileMarkdownView text={state.result.content} />
         ) : null}
         {state.phase === 'loaded' && state.result.kind === 'text' && ((!isMarkdown && !isHtml) || viewMode === 'source') ? (
           <pre style={{ margin: 0, minWidth: 'max-content', whiteSpace: 'pre', fontFamily: 'var(--message-code-font, monospace)', fontSize: 'var(--fs-md)', lineHeight: 1.6, color: 'var(--term-mid)', tabSize: 2 }}>{state.result.content}</pre>
@@ -293,7 +328,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
       style={shellStyle}
     >
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'grid', gridTemplateColumns: side.columns }}>
-        <Preview key={selection?.id} selection={selection} project={project} />
+        <Preview selection={selection} project={project} />
         <aside ref={side.columnRef} style={{ position: 'relative', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--term-line)' }}>
           <div style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', padding: '0 9px', borderBottom: '1px solid var(--term-line)' }}>
             <label className="ui-search ui-search--compact">
@@ -311,8 +346,8 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
                 </button>
                 {expanded.has(root) ? (
                   <div>
-                    {directories[root]?.phase === 'loading' ? <LoadingNote style={{ padding: '5px 12px 5px 29px', fontSize: 'var(--fs-xs)' }} label="Loading…" slowAfterMs={false} /> : null}
-                    {directories[root]?.phase === 'error' ? <div style={{ padding: '5px 12px 5px 29px', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>{(directories[root] as Extract<DirectoryState, { phase: 'error' }>).message}</div> : null}
+                    {directories[root]?.phase === 'loading' ? <LoadingNote style={{ padding: '5px 12px 5px 29px', fontSize: 'var(--fs-xs)' }} label="Loading…" delayed slowAfterMs={false} /> : null}
+                    <DirectoryError state={directories[root]} padding="5px 12px 5px 29px" />
                     {directories[root]?.entries.map((entry) => (
                       <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => selectFile({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />
                     ))}

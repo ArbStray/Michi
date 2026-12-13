@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { SAVED_COLLECTION, type BlockSource, type PageBlock, type PageChangeDto, type PageEditOp, type PageSummaryDto } from 'michi-shared';
 import type { PagePaneItem } from '../../../state/paneItems';
 import type { Project } from '../../../state/chatTypes';

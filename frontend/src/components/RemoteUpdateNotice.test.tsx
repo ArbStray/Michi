@@ -24,7 +24,7 @@ it('shows the local and remote versions and updates with progress before clearin
   fireEvent.click(await screen.findByRole('button', { name: 'Update remote Michi' }));
   expect(screen.getByText('Remote aaaaaaa · This app bbbbbbb')).toBeTruthy();
   expect(screen.getByText('Building remotely…')).toBeTruthy();
-  expect((screen.getByRole('button', { name: 'Updating…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Updating…' }).getAttribute('aria-disabled')).toBe('true');
   expect(refreshed).not.toHaveBeenCalled();
   await act(async () => { finish(current); });
   expect(screen.queryByText('Remote Michi is older than this app')).toBeNull();
@@ -52,7 +52,7 @@ it('reopened during an update, follows its progress and outcome instead of offer
     .mockResolvedValueOnce(job({ phase: 'succeeded', stage: 'complete', message: 'Remote Michi is up to date.', result: current as RemoteUpdateJob['result'] }));
   const refreshed = vi.fn();
   render(<RemoteUpdateNotice connectionId="box" name="Build box" onUpdated={refreshed} />);
-  expect((await screen.findByRole('button', { name: 'Updating…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((await screen.findByRole('button', { name: 'Updating…' })).getAttribute('aria-disabled')).toBe('true');
   expect(screen.getByText('Updating remote Michi')).toBeTruthy();
   expect(screen.getByText('Building remotely…')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Update remote Michi' })).toBeNull();
@@ -90,7 +90,7 @@ it('follows the running update when a duplicate request is rejected, without rep
   render(<RemoteUpdateNotice connectionId="box" name="Build box" onUpdated={refreshed} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Update remote Michi' }));
   expect(await screen.findByText('Building remotely…')).toBeTruthy();
-  expect((screen.getByRole('button', { name: 'Updating…' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('button', { name: 'Updating…' }).getAttribute('aria-disabled')).toBe('true');
   expect(screen.queryByRole('alert')).toBeNull();
   await advancePoll();
   expect(screen.getByText('Remote Michi is up to date.')).toBeTruthy();
@@ -116,4 +116,19 @@ it('shows manual guidance for direct connections and hides the action for curren
   mocks.check.mockResolvedValueOnce({ ...older, state: 'different', canUpdate: false });
   rerender(<RemoteUpdateNotice connectionId="other" name="Other" />);
   await vi.waitFor(() => expect(screen.queryByText('Remote Michi is older than this app')).toBeNull());
+});
+
+it('holds the version error and the focused retry button until the new check settles', async () => {
+  let finish!: (value: typeof current) => void;
+  mocks.check.mockRejectedValueOnce(new Error('Check failed')).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<RemoteUpdateNotice connectionId="box" name="Build box" />);
+  const button = await screen.findByRole('button', { name: 'Check version again' });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.getByRole('alert').textContent).toBe('Check failed');
+  expect(screen.getByRole('button', { name: 'Checking…' })).toBe(document.activeElement);
+  fireEvent.click(button);
+  expect(mocks.check).toHaveBeenCalledTimes(2);
+  await act(async () => finish(current));
+  expect(screen.queryByRole('alert')).toBeNull();
 });

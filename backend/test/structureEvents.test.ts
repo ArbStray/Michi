@@ -279,6 +279,21 @@ describe('structure changes recorded by writes', () => {
     ]);
   });
 
+  test('a workspace save reports a change to its Instructions and no other settings change', () => {
+    seed();
+    delivered();
+    const save = (operationId: string, settings: Record<string, unknown>) => applyWorkspaceCommands('ws-1', {
+      operationId,
+      commands: [{ type: 'workspace.upsert', payload: { id: 'ws-1', name: 'One', created_at: 1, updated_at: 5, settings: JSON.stringify(settings) } }],
+    });
+    save('set', { instructions: 'Reply in Japanese.' });
+    assert.deepEqual(delivered(), ['workspace updated ws-1 - - -']);
+    save('toggle', { instructions: 'Reply in Japanese.', aiGlobalContext: false });
+    assert.deepEqual(delivered(), []);
+    save('clear', { aiGlobalContext: false });
+    assert.deepEqual(delivered(), ['workspace updated ws-1 - - -']);
+  });
+
   test('a batch that fails is rolled back and reports nothing', () => {
     seed();
     delivered();

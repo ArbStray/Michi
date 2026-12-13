@@ -7,6 +7,8 @@ import { backendEntityId } from '../../../../config/backendIdentity';
 import type { BackgroundServiceStatus } from 'michi-shared';
 import { KEEP_RUNNING_LABEL } from './residencyCopy';
 import { SettingsLayoutContext } from './settingsPhone';
+import { SPINNER_DELAY_MS } from '../../../../motion/tokens';
+import { resetResourcesForTests } from '../../../../state/pages/resourceCache';
 
 const phoneAccess = vi.hoisted(() => ({ props: [] as Array<{ localStopsOnQuit?: boolean }> }));
 vi.mock('./MobileAccessPanel', () => ({ MobileAccessPanel: (props: { localStopsOnQuit?: boolean }) => { phoneAccess.props.push(props); return null; } }));
@@ -51,6 +53,8 @@ function pick(machine: string, action: string) {
 describe('ConnectionsPane', () => {
   afterEach(() => { act(() => setKnownBackendConnections([])); vi.restoreAllMocks(); });
   beforeEach(() => {
+    // Each machine's last list is remembered for the window; a test starts without one.
+    resetResourcesForTests();
     mocks.list.mockReset().mockResolvedValue([]);
     mocks.test.mockReset().mockResolvedValue({ ok: true, serverId: 'server-1' });
     mocks.save.mockReset().mockResolvedValue({
@@ -119,7 +123,7 @@ describe('ConnectionsPane', () => {
     const row = screen.getByRole('listitem', { name: desktop.name });
     expect(row.querySelector('.remote-machine__sub')!.textContent).toBe('SSH · build+4 workspaces');
     expect(within(row).getByText('Connected')).toBeTruthy();
-    expect(within(screen.getByRole('listitem', { name: 'Local' })).getByText('Built in')).toBeTruthy();
+    expect(within(screen.getByRole('listitem', { name: 'Local' })).getByText('Built-in')).toBeTruthy();
     expect(within(screen.getByRole('listitem', { name: 'Local' })).queryByRole('button', { name: /More actions/ })).toBeNull();
   });
 
@@ -178,17 +182,19 @@ describe('ConnectionsPane', () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
-  it('clears old inventory while refreshing and after failure, and reflects remote rename and deletion', async () => {
+  it('holds the open inventory while refreshing and clears it after failure, and reflects remote rename and deletion', async () => {
     mocks.list.mockResolvedValue([desktop]);
     mocks.workspaces.mockResolvedValueOnce([{ id: 'one', name: 'Old name' }, { id: 'two', name: 'Removed remotely' }]);
     render(<ConnectionsPane projects={[project('stale-local', desktop.id)]} />);
     await screen.findByText('Old name');
     const pending = deferred<Array<{ id: string; name: string }>>();
     mocks.workspaces.mockReturnValueOnce(pending.promise);
+    const count = screen.getByRole('button', { name: '2 workspaces' });
+    fireEvent.click(count);
     pick(desktop.name, 'Refresh workspaces');
-    expect(screen.queryByText('Old name')).toBeNull();
-    expect(screen.queryByText('2 workspaces')).toBeNull();
-    expect(screen.getByText('Reading workspaces…')).toBeTruthy();
+    expect(screen.getByText('Old name').closest('[aria-busy]')?.getAttribute('aria-busy')).toBe('true');
+    expect(count.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByText('Reading workspaces…')).toBeNull();
     await act(async () => pending.resolve([{ id: 'one', name: 'New name' }]));
     expect(await screen.findByText('New name')).toBeTruthy();
     expect(screen.getByText('1 workspace')).toBeTruthy();
@@ -199,6 +205,55 @@ describe('ConnectionsPane', () => {
     expect(screen.queryByText('New name')).toBeNull();
     expect(screen.queryByText('1 workspace')).toBeNull();
     expect(screen.queryByText('0 workspaces')).toBeNull();
+  });
+
+  it('shows a reopened machine’s last list at once and reads it again without saying so', async () => {
+    mocks.list.mockResolvedValue([desktop]);
+    mocks.workspaces.mockResolvedValueOnce([{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }]);
+    const first = render(<ConnectionsPane projects={[]} />);
+    await screen.findByRole('button', { name: '2 workspaces' });
+    first.unmount();
+    const pending = deferred<Array<{ id: string; name: string }>>();
+    mocks.workspaces.mockReturnValueOnce(pending.promise);
+    render(<ConnectionsPane projects={[]} />);
+    const machine = await screen.findByRole('listitem', { name: desktop.name });
+    expect(within(machine).getByRole('button', { name: '2 workspaces' })).toBeTruthy();
+    expect(within(machine).getByText('Connected')).toBeTruthy();
+    // Past the delay after which a wait is named, the read behind the list is still not shown.
+    await act(() => new Promise<void>(resolve => { setTimeout(resolve, SPINNER_DELAY_MS + 50); }));
+    expect(mocks.workspaces).toHaveBeenCalledTimes(2);
+    expect(within(machine).queryByText('Reading workspaces…')).toBeNull();
+    expect(machine.querySelector('.remote-machine__status')!.hasAttribute('aria-busy')).toBe(false);
+    await act(async () => pending.resolve([{ id: 'one', name: 'One' }]));
+    expect(await within(machine).findByRole('button', { name: '1 workspace' })).toBeTruthy();
+  });
+
+  it('reads a reopened machine from the start when its last read failed', async () => {
+    mocks.list.mockResolvedValue([desktop]);
+    mocks.workspaces.mockResolvedValueOnce([{ id: 'one', name: 'One' }]).mockRejectedValueOnce(new Error('Remote backend unavailable'));
+    const first = render(<ConnectionsPane projects={[]} />);
+    await screen.findByRole('button', { name: '1 workspace' });
+    pick(desktop.name, 'Refresh workspaces');
+    await screen.findByText('Can’t reach Build box');
+    first.unmount();
+    mocks.workspaces.mockReturnValueOnce(deferred<never>().promise);
+    render(<ConnectionsPane projects={[]} />);
+    const machine = await screen.findByRole('listitem', { name: desktop.name });
+    expect(within(machine).getByText('Connecting')).toBeTruthy();
+    expect(within(machine).queryByRole('button', { name: '1 workspace' })).toBeNull();
+    expect(await within(machine).findByText('Reading workspaces…')).toBeTruthy();
+  });
+
+  it('reads an edited connection from the start, not from the list its old target answered', async () => {
+    mocks.list.mockResolvedValueOnce([desktop]).mockResolvedValue([{ ...desktop, sshHost: 'replacement', updatedAt: 2 }]);
+    mocks.workspaces.mockResolvedValueOnce([{ id: 'old', name: 'Old host workspace' }]).mockReturnValue(deferred<never>().promise);
+    render(<ConnectionsPane projects={[]} />);
+    await screen.findByRole('button', { name: '1 workspace' });
+    pick(desktop.name, 'Edit');
+    fireEvent.change(screen.getByLabelText('SSH host'), { target: { value: 'replacement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Reading workspaces…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '1 workspace' })).toBeNull();
   });
 
   it('cancels the old target inventory when a saved connection is edited', async () => {

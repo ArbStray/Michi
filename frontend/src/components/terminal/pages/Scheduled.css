@@ -78,10 +78,6 @@
 .sched-row .trash-row-icon { transition: opacity var(--t-soft) ease; }
 .sched-row[data-paused] .trash-row-title { color: var(--term-mid); }
 .sched-row[data-paused] .trash-row-icon { opacity: .6; }
-/* A run's state swapping in place (ScheduledRunSwap): the old and new value share one cell. */
-.sched-swap { display: inline-grid; justify-items: end; align-items: center; }
-.sched-swap__layer { grid-area: 1 / 1; display: inline-flex; align-items: center; }
-.sched-swap__glyph { display: inline-flex; }
 .sched-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .sched-next[data-tone='danger'] { color: var(--term-danger-text); }
 .sched-next[data-tone='active'] { color: var(--term-run); }
@@ -173,6 +169,10 @@
 .sched-detail footer { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; padding: 14px 24px; border-top: 1px solid var(--term-line); }
 .sched-detail-actions { display: flex; gap: 8px; }
 .sched-detail-note { margin: 10px 0 0; color: var(--term-muted); font-size: var(--fs-sm); line-height: 1.55; }
+/* Under the runs, one fold line (FoldLine.tsx) holds the job's settings and prompt. */
+.sched-detail-more { margin-top: 22px; }
+.sched-detail-fold { display: inline-flex; align-items: center; gap: 6px; color: var(--term-muted); font-size: var(--fs-md); }
+.sched-detail-more dl { margin-top: 12px; }
 
 /* ── A run, as its conversation ─────────────────────────────────────────── */
 /* Fills the page like a pane; the bar sits where a composer would. */

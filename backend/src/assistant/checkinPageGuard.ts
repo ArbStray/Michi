@@ -293,10 +293,10 @@ export function heldCheckinPageTitles(pageIds: readonly string[], where: string)
  */
 function checkinWroteDatabaseTitle(databaseId: string): boolean {
   const row = getDb().prepare(`SELECT c.source_node_id AS nodeId FROM page_changes c
-    WHERE c.database_id = ? AND c.application_state = 'applied' AND json_extract(c.before_json, '$.kind') = 'database'
-      AND ((json_extract(c.before_json, '$.database.revision') = 1
+    WHERE c.database_id = ? AND c.application_state = 'applied' AND json_extract(c.target, '$.kind') = 'database'
+      AND ((c.base_rev = 1
           AND c.created_at = (SELECT d.created_at FROM page_databases d WHERE d.id = c.database_id))
-        OR json_extract(c.before_json, '$.database.title') IS NOT json_extract(c.after_json, '$.database.title'))
+        OR c.database_title_changed=1)
     ORDER BY c.seq DESC LIMIT 1`).get(databaseId) as { nodeId: string | null } | undefined;
   return checkinNode(row?.nodeId);
 }

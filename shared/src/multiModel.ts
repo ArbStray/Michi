@@ -10,6 +10,8 @@
  * This module imports nothing from workflowRuns.ts, which imports it.
  */
 import { isChatPermissionMode, type ChatPermissionMode } from './chatPermissions';
+import type { WorkflowRoleAccess } from './workflowScript';
+import { workflowThreadRefusal } from './runtimeContracts';
 import { clampText } from './text';
 
 export const MULTI_MODEL_PHASES = ['proposed', 'running', 'completed', 'failed', 'cancelled', 'interrupted'] as const;
@@ -429,6 +431,7 @@ export interface ReadyModelOption {
 export interface ReadyProviderOption { providerId: string; label: string; models: ReadyModelOption[] }
 export interface ReadyRuntimeOption {
   runtimeId: string;
+  workflowLane?: false;
   /** Short label (no parenthetical). */
   label: string;
   defaultModelId: string | null;
@@ -443,6 +446,13 @@ export interface ReadyModelsDto {
   runtimes: ReadyRuntimeOption[];
   /** The calling chat's own runtime/model, when known. */
   current?: { runtimeId: string; providerId: string | null; modelId: string | null };
+}
+
+/** Ready models for a Compare role, including runtimes with their own permissions for writing roles. */
+export function workflowCompareModels({ runtimes, current, version }: ReadyModelsDto, access: WorkflowRoleAccess = 'read-only'): ReadyModelsDto {
+  const eligible = runtimes.filter((runtime) => !workflowThreadRefusal(runtime.runtimeId, runtime, access));
+  const caller = runtimes.find((runtime) => runtime.runtimeId === current?.runtimeId);
+  return { version, runtimes: eligible, ...(current && (!caller || eligible.includes(caller)) ? { current } : {}) };
 }
 
 const READY_LIMITS = { runtimes: 12, providers: 8, models: 40 } as const;
@@ -478,6 +488,7 @@ export function parseReadyModelsDto(value: unknown): ReadyModelsDto | null {
       defaultModelId: strOrNull(r.defaultModelId),
       defaultProviderId: strOrNull(r.defaultProviderId),
       models: parseReadyModels(r.models),
+      ...(r.workflowLane === false ? { workflowLane: false } : {}),
     };
     if (Array.isArray(r.providers)) {
       runtime.providers = r.providers.flatMap((entry): ReadyProviderOption[] => {

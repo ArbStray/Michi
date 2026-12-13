@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { reviewSourceKey, type ReviewFile, type ReviewSource, type ReviewThread } from 'michi-shared';
+import { reviewSourceKey, type ReviewFile, type ReviewFileDiff, type ReviewSource, type ReviewThread } from 'michi-shared';
 import {
   reviewPaneSource, reviewPaneSourceKey, reviewPaneView,
   type ReviewFileOrder, type ReviewPaneItem, type ReviewPaneSource, type ReviewPaneView,
@@ -9,11 +9,11 @@ import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
 import { useDiffViewPrefs } from '../../state/prefs';
 import { HoverTip } from '../ui/Popover';
 import { Button } from '../ui/controls';
-import { LoadingNote } from '../ui/Loading';
+import { LoadingNote, useElapsed } from '../ui/Loading';
+import { SPINNER_DELAY_MS } from '../../motion/tokens';
 import { Segmented } from '../ui/Segmented';
 import MarkdownContent from '../MarkdownContent';
 import { UNTRUSTED_MARKDOWN } from '../markdownProse';
-import { resultProseVars } from './resultProseVars';
 import { ChevronDownIcon, CloseIcon, ColumnsIcon, KeyboardIcon, LinkIcon, MaximizeIcon, MinimizeIcon, PilcrowIcon, WrapTextIcon } from './icons';
 import { useReviewDataPort, useReviewFileDiff, useReviewSource, type ReviewLoad } from './review/reviewDataPort';
 import { ReviewCrHeader } from './review/ReviewCrHeader';
@@ -22,7 +22,7 @@ import { ReviewFileView } from './review/ReviewFileView';
 import { ReviewThreadCard, reviewThreadElementId } from './review/ReviewThreadCard';
 import { baseName, dirName, isWaitingThread, matchReviewFile, orderReviewFiles, threadsByPath } from './review/reviewModel';
 import { useReadingOrder, useReviewPaneSlots, type ReviewLineComposerProps } from './review/reviewSlots';
-import { viewedScope, viewedState, useViewedMarks } from './review/reviewViewed';
+import { viewedScope, viewedState, useViewedMarks, type ViewedState } from './review/reviewViewed';
 import { setReviewFileCount } from './review/reviewChat';
 import { useElementWidth } from './review/useElementWidth';
 import './review/review.css';
@@ -33,6 +33,17 @@ const COMPACT_BELOW = 640;
 export const WIDENED_CHAT_WIDTH = 320;
 
 const SHORTCUTS = 'j k files · n p changes · v viewed · ] next open thread · s split';
+
+/** A turn's record that lists its files without their diffs (ReviewSource.turnRecord). */
+const DIFFS_GONE: Record<'cleared' | 'too_large', string> = {
+  cleared: 'Cleared after 30 days',
+  too_large: 'Too large to keep',
+};
+
+function diffsGone(source: ReviewSource | null): 'cleared' | 'too_large' | null {
+  const diffs = source?.turnRecord?.diffs;
+  return diffs === 'cleared' || diffs === 'too_large' ? diffs : null;
+}
 
 const LAYOUT_OPTIONS = [
   { value: 'unified' as const, label: 'Unified' },
@@ -141,7 +152,21 @@ export default function ReviewPane({ item, presentation = 'track' }: ReviewPaneP
 
   // Layout, wrap and whitespace are the diff prefs every diff follows; DiffView folds whitespace itself.
   const diffPrefs = useDiffViewPrefs();
-  const diffLoad = useReviewFileDiff(port, loaded?.ref ?? null, loadedKey, currentPath);
+  const gone = diffsGone(loaded);
+  // A record without diffs has none to read.
+  const diffLoad = useReviewFileDiff(port, loaded?.ref ?? null, loadedKey, gone ? null : currentPath);
+  // The file whose head and diff were on screen last: they stay, together, while another file's diff is
+  // fetched (ST-14), so the pane never shows a new head over an old diff or a Loading line in between.
+  // Nothing is held across the Overview, a failed read or another source.
+  const heldRef = useRef<{ loadedKey: string; file: ReviewFile; diff: ReviewFileDiff } | null>(null);
+  useEffect(() => { heldRef.current = null; }, [loadedKey]);
+  useEffect(() => {
+    if (!currentFile || diffLoad?.phase === 'failed' || diffLoad?.phase === 'unavailable') heldRef.current = null;
+    else if (loadedKey && diffLoad?.phase === 'loaded') heldRef.current = { loadedKey, file: currentFile, diff: diffLoad.value };
+  }, [currentFile, diffLoad, loadedKey]);
+  const held = currentFile && diffLoad?.phase === 'loading' && heldRef.current?.loadedKey === loadedKey ? heldRef.current : null;
+  // Past SPINNER_DELAY_MS the hold says it is loading and dims (aria-busy); sooner reads show nothing.
+  const holdSpoken = useElapsed(held ? SPINNER_DELAY_MS : null, currentPath);
   const viewedPaths = useMemo(() => new Set((loaded?.files ?? []).filter((file) => viewedOf(file) === 'viewed').map((file) => file.path)), [loaded, viewedOf]);
 
   // A picked line range opens a draft field only where its draft has a chat to go out through.
@@ -251,7 +276,7 @@ export default function ReviewPane({ item, presentation = 'track' }: ReviewPaneP
       case 's': diffPrefs.set({ layout: diffPrefs.layout === 'split' ? 'unified' : 'split' }); break;
       case ']': nextWaitingThread(); break;
       case 'v': {
-        if (!currentFile) return;
+        if (!currentFile || diffLoad?.phase !== 'loaded') break;
         const marking = viewedOf(currentFile) !== 'viewed';
         toggleViewed(currentFile);
         if (marking) stepFile(1);
@@ -312,25 +337,36 @@ export default function ReviewPane({ item, presentation = 'track' }: ReviewPaneP
         <SourceOverview source={load.value} renderThread={renderThread} />
       </>
     );
+  } else if (gone) {
+    main = (
+      <>
+        <FileHead file={currentFile} viewed={viewedOf(currentFile)} onToggleViewed={toggleViewed} />
+        <div className="review-state">{DIFFS_GONE[gone]}</div>
+      </>
+    );
+  } else if (held) {
+    // The previous file, whole, until the new one's diff lands; no fade or motion here (MO-03: j, k and v drive it).
+    main = (
+      <div className="review-hold" aria-busy={holdSpoken ? 'true' : undefined} data-held-path={held.file.path}>
+        <FileHead file={held.file} viewed={viewedOf(held.file)} onToggleViewed={toggleViewed} />
+        {holdSpoken && <LoadingNote label="Loading diff…" inset="pane" resetKey={currentPath} />}
+        <ReviewFileView
+          file={held.file}
+          diff={held.diff}
+          threads={byPath.get(held.file.path) ?? []}
+          sourceRef={load.value.ref}
+          layout={diffPrefs.layout}
+          wrap={diffPrefs.wrap}
+          ignoreWhitespace={diffPrefs.ignoreWhitespace}
+          renderThread={renderThread}
+        />
+      </div>
+    );
   } else {
     main = (
       <>
-        <div className="review-file-head">
-          <span className="review-status" data-status={currentFile.status}>{currentFile.status}</span>
-          <span className="review-file-head__path" title={currentFile.path}>
-            {currentFile.oldPath && <span className="review-file-head__dir">{currentFile.oldPath} → </span>}
-            {dirName(currentFile.path) && <span className="review-file-head__dir">{dirName(currentFile.path)}/</span>}
-            {baseName(currentFile.path)}
-          </span>
-          {!currentFile.binary && !currentFile.countsUnknown && (
-            <span className="review-stat">
-              <span className="review-stat__add">+{currentFile.additions}</span>
-              <span className="review-stat__del">−{currentFile.deletions}</span>
-            </span>
-          )}
-          <ViewedCheck name={baseName(currentFile.path)} state={viewedOf(currentFile)} onToggle={() => toggleViewed(currentFile)} />
-        </div>
-        {diffLoad?.phase === 'loading' && <LoadingNote label="Loading diff…" inset="pane" resetKey={currentPath} />}
+        <FileHead file={currentFile} viewed={viewedOf(currentFile)} onToggleViewed={toggleViewed} />
+        {diffLoad?.phase === 'loading' && <LoadingNote label="Loading diff…" inset="pane" delayed resetKey={currentPath} />}
         {(diffLoad?.phase === 'unavailable' || diffLoad?.phase === 'failed') && <LoadProblem load={diffLoad} what="diff" />}
         {diffLoad?.phase === 'loaded' && (
           <ReviewFileView
@@ -437,11 +473,32 @@ export default function ReviewPane({ item, presentation = 'track' }: ReviewPaneP
             {tree ?? <TreeState load={load} />}
           </aside>
         )}
-        <div ref={mainRef} className="review-body__main term-scrollbar" tabIndex={0} aria-label={currentFile ? `Diff of ${currentFile.path}` : 'Overview'}>
+        <div ref={mainRef} className="review-body__main term-scrollbar" tabIndex={0} aria-label={currentFile ? `Diff of ${held?.file.path ?? currentFile.path}` : 'Overview'}>
           {main}
         </div>
       </div>
       {recede}
+    </div>
+  );
+}
+
+/** One file's head over its diff: status, path, +/− and its viewed mark. */
+function FileHead({ file, viewed, onToggleViewed }: { file: ReviewFile; viewed: ViewedState; onToggleViewed: (file: ReviewFile) => void }) {
+  return (
+    <div className="review-file-head">
+      <span className="review-status" data-status={file.status}>{file.status}</span>
+      <span className="review-file-head__path" title={file.path}>
+        {file.oldPath && <span className="review-file-head__dir">{file.oldPath} → </span>}
+        {dirName(file.path) && <span className="review-file-head__dir">{dirName(file.path)}/</span>}
+        {baseName(file.path)}
+      </span>
+      {!file.binary && !file.countsUnknown && (
+        <span className="review-stat">
+          <span className="review-stat__add">+{file.additions}</span>
+          <span className="review-stat__del">−{file.deletions}</span>
+        </span>
+      )}
+      <ViewedCheck name={baseName(file.path)} state={viewed} onToggle={() => onToggleViewed(file)} />
     </div>
   );
 }
@@ -458,6 +515,7 @@ function SourceOverview({ source, renderThread }: { source: ReviewSource; render
   const additions = source.files.reduce((sum, file) => sum + file.additions, 0);
   const deletions = source.files.reduce((sum, file) => sum + file.deletions, 0);
   if (!source.files.length && !source.cr) return <div className="review-state">No changes</div>;
+  const gone = diffsGone(source);
   return (
     <div className="review-overview">
       {source.cr && <h2 className="review-overview__title">{source.cr.title}</h2>}
@@ -465,9 +523,10 @@ function SourceOverview({ source, renderThread }: { source: ReviewSource; render
         {source.cr && <span>{source.cr.author}</span>}
         <span>{source.files.length} {source.files.length === 1 ? 'file' : 'files'}</span>
         {!source.files.some((file) => file.countsUnknown) && <span className="review-stat"><span className="review-stat__add">+{additions}</span><span className="review-stat__del">−{deletions}</span></span>}
+        {gone && <span>{DIFFS_GONE[gone]}</span>}
       </div>
       {source.cr?.description && (
-        <MarkdownContent text={source.cr.description} size="sm" features={{ ...UNTRUSTED_MARKDOWN, literalHtml: true }} className="review-overview__desc" style={resultProseVars} />
+        <MarkdownContent text={source.cr.description} size="sm" features={{ ...UNTRUSTED_MARKDOWN, literalHtml: true }} className="review-overview__desc" />
       )}
       {general.length > 0 && <div className="review-diff__threads">{general.map(renderThread)}</div>}
     </div>

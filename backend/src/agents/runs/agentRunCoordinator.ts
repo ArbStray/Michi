@@ -39,6 +39,13 @@ import type {
 import { systemAgentRunClock } from './ports';
 import type { RuntimeRunSpec } from './runtimeRunExecutor';
 
+export type AgentRunInputResult = { accepted: true } | {
+  accepted: false;
+  reason: 'NOT_FOUND' | 'INVALID_STATE' | 'CONFLICT' | 'NOT_ALLOWED' | 'UNAVAILABLE';
+  message: string;
+  activeAttemptId?: string;
+};
+
 interface LiveAttempt {
   ownerUserId: string;
   leaseToken: string;
@@ -285,7 +292,7 @@ export class AgentRunCoordinator {
       this.events.publishCommitted(committed);
     };
     const spec: RuntimeRunSpec = {
-      ...(isDelegatedSubagentRun(run) ? {
+      ...(run.invocationMode === 'delegated' ? {
         inheritedPermissions: inheritedRunPermissions(this.ports.repository.getInheritedPermissions?.(ownerUserId, runId) ?? null),
       } : {}),
       runId, attemptId: attempt.id, workspaceId: run.workspaceId, ownerUserId,
@@ -453,23 +460,42 @@ export class AgentRunCoordinator {
 
   /** Callers sending steering cannot answer a permission through free text. */
   async input(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission = true): Promise<boolean> {
+    const result = await this.inputResult(ownerUserId, runId, request, operationId, answersPermission);
+    if (!result.accepted) {
+      if (result.reason === 'UNAVAILABLE') throw new Error('live Run not found');
+      if (result.reason === 'CONFLICT' && result.activeAttemptId) throw new Error('expected Attempt does not match the active Attempt');
+    }
+    return result.accepted;
+  }
+
+  async inputResult(ownerUserId: string, runId: string, request: AgentRunInputRequestV1, operationId: string, answersPermission = true): Promise<AgentRunInputResult> {
     const run = this.ports.repository.getRun(ownerUserId, runId);
-    if (!run) return false;
+    if (!run) return { accepted: false, reason: 'NOT_FOUND', message: `Run ${runId} was not found. Fix: use a Run ID returned by spawn_agent.` };
     const live = this.live.get(runId);
-    if (isTerminalRunStatus(run.status) || live?.cancelRequested) return false;
-    if (!live || live.ownerUserId !== ownerUserId) throw new Error('live Run not found');
-    if (request.expectedAttemptId && request.expectedAttemptId !== live.attemptId) throw new Error('expected Attempt does not match the active Attempt');
-    if (live.attemptId !== run.activeAttemptId || (run.status !== AgentRunStatus.Running && run.status !== AgentRunStatus.Waiting)) return false;
+    if (isTerminalRunStatus(run.status)) return { accepted: false, reason: 'INVALID_STATE',
+      message: `Run ${runId} already ended (${run.status}). Fix: read its result with check_agent or spawn a new Run.` };
+    if (live?.cancelRequested) return { accepted: false, reason: 'INVALID_STATE',
+      message: `Run ${runId} is being cancelled. Fix: wait_agent for its result or spawn a new Run.` };
+    if (!live || live.ownerUserId !== ownerUserId) return { accepted: false, reason: 'UNAVAILABLE',
+      message: `Run ${runId} has no live attempt (${run.status}). Fix: use check_agent to check whether the Run can receive input.` };
+    if (request.expectedAttemptId && request.expectedAttemptId !== live.attemptId) return { accepted: false, reason: 'CONFLICT', activeAttemptId: live.attemptId,
+      message: `Run ${runId} expected attempt ${request.expectedAttemptId}, active attempt ${live.attemptId}. Fix: check_agent and send input to the current attempt.` };
+    if (live.attemptId !== run.activeAttemptId) return { accepted: false, reason: 'CONFLICT',
+      message: `Run ${runId} live attempt ${live.attemptId} differs from active attempt ${run.activeAttemptId}. Fix: check_agent for the current attempt before sending input.` };
+    if (run.status !== AgentRunStatus.Running && run.status !== AgentRunStatus.Waiting) return { accepted: false, reason: 'INVALID_STATE',
+      message: `Run ${runId} cannot receive input in state ${run.status}. Fix: check_agent and send input when the Run is running or waiting for an answer.` };
     if (live.delegatedPermission.pending) {
-      if (permissionAnswer(request.text)) return false;
+      if (permissionAnswer(request.text)) return { accepted: false, reason: 'NOT_ALLOWED',
+        message: `Run ${runId} cannot accept permission answer ${JSON.stringify(request.text)}. Fix: send task guidance within the Run's permissions.` };
       this.holdSteering(run, live, request, operationId);
-      return true;
+      return { accepted: true };
     }
     const pending = live.answering ?? this.ports.repository.listInteractions?.(ownerUserId, runId)
       .filter((interaction) => interaction.status === 'pending' && interaction.attemptId === live.attemptId
         && run.status === AgentRunStatus.Waiting && matchesRunInteraction(run.waitingReason, interaction.kind)).at(-1);
     if (pending) return this.inputWhileWaiting(run, live, pending, request, operationId, answersPermission);
-    if (run.status === AgentRunStatus.Waiting) return false;
+    if (run.status === AgentRunStatus.Waiting) return { accepted: false, reason: 'INVALID_STATE',
+      message: `Run ${runId} is waiting (${run.waitingReason}) with no pending interaction. Fix: check_agent for the next interaction before answering.` };
     let current = this.requireRun(ownerUserId, runId);
     const queued = this.ports.repository.appendEventAndProject(ownerUserId, runId, current.latestEventSeq, {
       type: AgentRunEventType.SteeringQueued, attemptId: live.attemptId,
@@ -483,21 +509,24 @@ export class AgentRunCoordinator {
       payload: { version: 1, operationId, mode: request.mode },
     });
     this.events.publishCommitted(applied);
-    return true;
+    return { accepted: true };
   }
 
   /** Input while the Run waits for an answer. It answers the question, except
    * that only an explicit answer (permissionAnswer) answers a permission: other
    * text is steering, held until the permission is answered. */
   private async inputWhileWaiting(run: AgentRunDtoV1, live: LiveAttempt,
-    pending: AgentRunInteractionDtoV1, request: AgentRunInputRequestV1, operationId: string, answersPermission: boolean): Promise<boolean> {
+    pending: AgentRunInteractionDtoV1, request: AgentRunInputRequestV1, operationId: string, answersPermission: boolean): Promise<AgentRunInputResult> {
     const decision = pending.kind === 'permission' ? permissionAnswer(request.text) : null;
-    if (pending.kind === 'permission' && isDelegatedSubagentRun(run)) return false;
+    if (pending.kind === 'permission' && isDelegatedSubagentRun(run)) return { accepted: false, reason: 'NOT_ALLOWED',
+      message: `Delegated Run ${run.id} cannot accept input for permission request ${pending.id}. Fix: use check_agent to read the permission outcome.` };
     if (pending.kind !== 'permission' || (answersPermission && decision)) {
-      return !!await this.answerInteraction(run, live, pending, { version: 1, text: request.text }, `${operationId}:interaction`);
+      const answered = await this.answerInteraction(run, live, pending, { version: 1, text: request.text }, `${operationId}:interaction`);
+      return answered ? { accepted: true } : { accepted: false, reason: 'CONFLICT',
+        message: `Run ${run.id} can no longer answer interaction ${pending.id} on attempt ${live.attemptId}. Fix: check_agent before sending another answer.` };
     }
     this.holdSteering(run, live, request, operationId, pending.id);
-    return true;
+    return { accepted: true };
   }
 
   private holdSteering(run: AgentRunDtoV1, live: LiveAttempt, request: AgentRunInputRequestV1,
@@ -533,7 +562,9 @@ export class AgentRunCoordinator {
     const { ownerUserId, id: runId } = run;
     const { attemptId, leaseToken, handle } = live;
     live.delegatedPermission.pending = true;
-    const reason = 'The runtime requested approval outside the delegated permission broker.';
+    // The Run reads this as its tool result and the user under Restricted: say what happened and what to do instead.
+    const reason = 'Refused: a delegated Run cannot leave its sandbox or ask for approval. '
+      + 'Do not retry; Michi commits a worktree Run\'s changes when it finishes, and a check that cannot run here goes in the result.';
     const recorded = this.ports.repository.recordDelegatedPermissionDenial(ownerUserId, runId, attemptId, leaseToken,
       request, reason, `${runId}:denial:${this.nextId('operation')}`);
     if (!recorded) {

@@ -42,6 +42,13 @@ import type { PendingBackendDeletes } from './workspacePersistence';
  * The assistant's system workspace is left to its own flows.
  */
 
+/**
+ * Node fields only the backend sets, which a window never edits or writes
+ * back (serializeNodeRow leaves them out): a re-read takes the backend's
+ * value, a cleared one included, whatever this window holds.
+ */
+export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'originJobId', 'claimedAt'] as const satisfies ReadonlyArray<keyof ChatNodeState>;
+
 /** Questions only the persistence layer can answer (see useWorkspacePersistence). */
 export interface StructureEditGuards {
   /** True when the store's value may be a local edit the backend had not confirmed when the read began. */
@@ -355,9 +362,14 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
         fields.push(field);
       }
       // Server-owned, never edited here or written back: a Scheduled-only
-      // run's thread moved to its workspace (another window) shows at once.
-      const serverOwned = (held.scheduledOnlyJobId ?? null) !== (serverNode.scheduledOnlyJobId ?? null);
-      if (serverOwned) patch.scheduledOnlyJobId = serverNode.scheduledOnlyJobId ?? null;
+      // run's thread moved to its workspace (another window) shows at once,
+      // and so does a run or Michi's conversation the person claimed.
+      let serverOwned = false;
+      for (const field of SERVER_OWNED_NODE_FIELDS) {
+        if ((held[field] ?? null) === (serverNode[field] ?? null)) continue;
+        (patch as Record<string, unknown>)[field] = serverNode[field] ?? null;
+        serverOwned = true;
+      }
       if (fields.length === 0 && !serverOwned) continue;
       // Structural fields only: messages, drafts, streams and queues stay live.
       const updated = { ...held, ...patch };

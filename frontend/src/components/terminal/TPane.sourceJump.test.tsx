@@ -22,6 +22,9 @@ const history = vi.hoisted(() => ({
   loadOlderUntil: vi.fn(), ensureCompleteHistory: vi.fn(),
 }));
 const toastMock = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }));
+// The marks of a passage quoted from m4 (data-quote-keys "b1"), each its top
+// and bottom down the transcript; none unless a test places them.
+const passage = vi.hoisted(() => ({ rects: [] as Array<[number, number]> }));
 
 if (typeof (globalThis as any).CSS === 'undefined') (globalThis as any).CSS = {};
 if (!(globalThis as any).CSS.highlights) (globalThis as any).CSS.highlights = new Map();
@@ -53,6 +56,7 @@ function stubGeometry(scroller: HTMLElement | null) {
   Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => 500 });
   Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 800 });
   Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => geom.scrollTop, set: (v: number) => { geom.scrollTop = v; } });
+  if (passage.rects.length > 0) scroller.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500 } as DOMRect);
 }
 const scrolledTo = (id: string) => () => { focusState.scrolled.push(id); geom.scrollTop = 100; };
 
@@ -91,11 +95,9 @@ vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: {}, setPref: vi.
 vi.mock('../../services/api', () => ({
   // agentDomain (under the pane's Agent Run controls) builds its default API from these when it loads.
   listAgentRuns: vi.fn(async () => ({ runs: [] })),
-  spawnAgentRun: vi.fn(),
   getAgentRunDetail: vi.fn(),
   getAgentRunEvents: vi.fn(),
   subscribeAgentRuns: vi.fn(() => () => {}),
-  sendAgentRunInput: vi.fn(),
   cancelAgentRun: vi.fn(),
   // A queued message keeps its place on the chat (personWaitingBeacon).
   notePersonWaiting: vi.fn(async () => new Response(null, { status: 204 })),
@@ -115,6 +117,11 @@ vi.mock('./PaneMessageList', () => ({
           if (history.unread !== undefined) el.getBoundingClientRect = () => ({ top: (i + 1) * 100 - geom.scrollTop } as DOMRect);
         }}>
           {[0, 1].map((n) => <span key={n} ref={(el) => { if (el) el.scrollIntoView = scrolledTo(`m${i + 1}/${n}`); }}>msg</span>)}
+          {i === 3 && passage.rects.map(([top, bottom], n) => (
+            <span key={`q${n}`} data-quote-keys="other b1" ref={(el) => {
+              if (el) el.getBoundingClientRect = () => ({ top: top - geom.scrollTop, bottom: bottom - geom.scrollTop } as DOMRect);
+            }}>passage</span>
+          ))}
         </div>
       ))}
     </div>
@@ -232,6 +239,7 @@ describe('TPane: jump to a message', () => {
     geom.scroller = null;
     observers.length = 0;
     paneFind.props = null;
+    passage.rects = [];
   });
   afterEach(async () => {
     cleanup();
@@ -241,7 +249,7 @@ describe('TPane: jump to a message', () => {
   });
 
   async function mount() {
-    const { TPane } = await load();
+    const { TPane, nav } = await load();
     const { revealPageSource } = await import('../../state/pages/revealSource');
     const view = render(<TPane nodeId="node1" />);
     await act(async () => { await vi.dynamicImportSettled(); });
@@ -251,7 +259,7 @@ describe('TPane: jump to a message', () => {
       { nodeId: 'node1', assistantId: messageId },
       async () => true,
     );
-    return { ...view, resize, openSource };
+    return { ...view, resize, openSource, nav };
   }
 
   it.each([
@@ -280,6 +288,38 @@ describe('TPane: jump to a message', () => {
     expect(geom.scrollTop).toBe(100);
     resize();
     expect(geom.scrollTop).toBe(100);
+  });
+
+  it('a jump to a quoted passage centres it when it fits and flashes only the passage', async () => {
+    passage.rects = [[400, 420], [440, 460]];
+    const { container, nav } = await mount();
+    await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'b1' }); await vi.advanceTimersByTimeAsync(200); });
+    // 60px of a 500px pane: its top lands at 220.
+    expect(geom.scrollTop).toBe(180);
+    const marks = [...container.querySelectorAll('[data-quote-keys]')];
+    expect(marks.map((m) => m.className)).toEqual(['t-quote-flash', 't-quote-flash']);
+    expect(container.querySelector('[data-msg-id="m4"]')!.classList.contains('t-msg-flash')).toBe(false);
+  });
+
+  it('a passage taller than half the pane starts a quarter down, and one asked for from another pane holds its tint', async () => {
+    passage.rects = [[400, 420], [1000, 1020]];
+    const { container, nav } = await mount();
+    await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'b1', held: true }); await vi.advanceTimersByTimeAsync(200); });
+    expect(geom.scrollTop).toBe(275);
+    const marks = [...container.querySelectorAll('[data-quote-keys]')];
+    expect(marks.every((m) => m.classList.contains('t-quote-flash') && m.classList.contains('is-held'))).toBe(true);
+    // The held tint outlasts the in-view one, then goes.
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(marks.every((m) => m.classList.contains('t-quote-flash'))).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(marks.some((m) => m.classList.contains('t-quote-flash'))).toBe(false);
+  });
+
+  it('a passage no longer marked in its reply flashes the reply', async () => {
+    const { container, nav } = await mount();
+    await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'gone' }); await vi.advanceTimersByTimeAsync(100); });
+    expect(focusState.scrolled).toContain('m4');
+    expect(container.querySelector('[data-msg-id="m4"]')?.classList.contains('t-msg-flash')).toBe(true);
   });
 
   it('a jump from outside the pane flashes the whole message', async () => {

@@ -1,6 +1,7 @@
 import { isPersonChatMessage } from 'michi-shared';
 import type { ChatMessage } from '../../state/chatTypes';
 import type { TurnUsageInfo } from './MessageBlock';
+import type { SteerLayout } from './steerPlacement';
 
 /** Self-turn input ids also identify Michi's messages from before source metadata was recorded. */
 export function isPersonTranscriptMessage(message: ChatMessage): boolean {
@@ -15,6 +16,15 @@ export function isPersonTranscriptMessage(message: ChatMessage): boolean {
  */
 export function isAgentRunWakeInput(message: ChatMessage): boolean {
   return message.role === 'user' && !!message.agentRunWake;
+}
+
+/**
+ * The transcript's list draws no row for an Agent Run wake's prompt, or for
+ * a steered message its reply shows inside (steerLayout). A view put on a
+ * message goes to a row the list draws.
+ */
+export function isLeftOutOfList(message: ChatMessage, steers: SteerLayout): boolean {
+  return steers.inline.has(message.id) || isAgentRunWakeInput(message);
 }
 
 /**

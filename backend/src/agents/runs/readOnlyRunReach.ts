@@ -59,6 +59,26 @@ export interface ReadOnlyRunReachSources {
   michiDirs: readonly string[];
   /** Michi's skill library and its runtime mounts: a Run reads its skills without asking. */
   skillRoots: readonly string[];
+  /** Credential stores an environment variable moved out of their usual place (relocatedCredentialPaths). */
+  relocatedCredentials?: readonly string[];
+}
+
+/**
+ * Credential stores a variable of this process moves: Codex's and Claude's
+ * logins under CODEX_HOME and CLAUDE_CONFIG_DIR, AWS's files, GnuPG's home,
+ * Docker's config and kubeconfigs. Only absolute paths count.
+ */
+export function relocatedCredentialPaths(env: NodeJS.ProcessEnv = process.env): string[] {
+  const under = (dir: string | undefined, file: string) => (dir ? [path.join(dir, file)] : []);
+  return [
+    ...under(env.CODEX_HOME, 'auth.json'),
+    ...under(env.CLAUDE_CONFIG_DIR, '.credentials.json'),
+    ...(env.AWS_SHARED_CREDENTIALS_FILE ? [env.AWS_SHARED_CREDENTIALS_FILE] : []),
+    ...(env.AWS_CONFIG_FILE ? [env.AWS_CONFIG_FILE] : []),
+    ...(env.GNUPGHOME ? [env.GNUPGHOME] : []),
+    ...under(env.DOCKER_CONFIG, 'config.json'),
+    ...(env.KUBECONFIG ? env.KUBECONFIG.split(path.delimiter) : []),
+  ].filter((file) => path.isAbsolute(file));
 }
 
 function defaultReachSources(): ReadOnlyRunReachSources {
@@ -69,6 +89,7 @@ function defaultReachSources(): ReadOnlyRunReachSources {
     krb5ccname: process.env.KRB5CCNAME,
     michiDirs: [path.join(home, '.michi'), process.env.MICHI_DATA_DIR || path.join(home, '.michi'), getMichiConfigPaths().configDir],
     skillRoots: [skillLibraryRoot(), skillMountsRoot()],
+    relocatedCredentials: relocatedCredentialPaths(),
   };
 }
 
@@ -82,7 +103,44 @@ export interface ReadOnlyRunReach {
   readonly deniedPaths: readonly string[];
   /** Folders outside the cwd it reads without asking: skill folders and the other checkouts of its repository. */
   readonly freeRoots: readonly string[];
+  /**
+   * With `secretFiles`: whether every file of the cwd was looked at, so the
+   * secret-named ones (an `.env`, a key) are in deniedPaths. Codex's sandbox
+   * denies paths, not names, so a Run that reaches the internet needs them
+   * named; one whose scan stopped short stays offline.
+   */
+  readonly secretFilesComplete?: boolean;
 }
+
+/** Folders a secret scan does not enter: dependencies, build output, VCS data. */
+const SCAN_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'build', 'dist', 'target', '.next', '.cache']);
+/** How many entries a secret scan reads before giving up (the Run then stays offline). */
+const SCAN_LIMIT = 50_000;
+
+/**
+ * The secret-named files under `root` (isCredentialPath: `.env`, keys,
+ * credentials files), links not followed, skipping SCAN_SKIP folders;
+ * `complete` is false when it stopped at SCAN_LIMIT entries or a folder it
+ * could not read.
+ */
+export function secretFilesUnder(root: string, limit = SCAN_LIMIT): { files: string[]; complete: boolean } {
+  const files: string[] = [];
+  const pending = [root];
+  let seen = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return { files, complete: false }; }
+    for (const entry of entries) {
+      if (++seen > limit) return { files, complete: false };
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (!SCAN_SKIP.has(entry.name)) pending.push(full); continue; }
+      if (isCredentialPath(path.relative(root, full)) || isCredentialPath(entry.name)) files.push(full);
+    }
+  }
+  return { files, complete: true };
+}
+
 
 /** How many symlinks one path may pass through, as on Linux (ELOOP past it). */
 const MAX_LINKS = 40;
@@ -199,7 +257,8 @@ function sameRepositoryCheckouts(cwd: string): string[] {
 }
 
 /** A read-only Run's reach in `cwd`. */
-export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources = defaultReachSources()): ReadOnlyRunReach {
+export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources = defaultReachSources(),
+  options: { secretFiles?: boolean } = {}): ReadOnlyRunReach {
   const root = canonicalPath(cwd);
   const skillRoots = sources.skillRoots.map(canonicalPath);
   const krb5 = sources.krb5ccname?.replace(/^FILE:/, '');
@@ -207,14 +266,17 @@ export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources =
     ...HOME_CREDENTIALS.map((relative) => path.join(sources.home, relative)),
     ...(sources.uid !== null ? [`/tmp/krb5cc_${sources.uid}`] : []),
     ...(krb5 && path.isAbsolute(krb5) ? [krb5] : []),
+    ...(sources.relocatedCredentials ?? []),
   ].map(canonicalPath);
+  const secrets = options.secretFiles ? secretFilesUnder(root) : null;
   const michi = unique(sources.michiDirs.map(canonicalPath))
     .flatMap((dir) => denyAround(dir, [root, ...skillRoots]));
   return {
     cwd: root,
     home: sources.home,
-    deniedPaths: unique([...credentials, ...michi]),
+    deniedPaths: unique([...credentials, ...michi, ...(secrets?.files ?? []).map(canonicalPath)]),
     freeRoots: unique([...skillRoots, ...sameRepositoryCheckouts(root).map(canonicalPath)]),
+    ...(secrets ? { secretFilesComplete: secrets.complete } : {}),
   };
 }
 

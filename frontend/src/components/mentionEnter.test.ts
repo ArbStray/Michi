@@ -2,7 +2,7 @@ import { Editor } from '@tiptap/react';
 import Mention from '@tiptap/extension-mention';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { composerStarterKit } from './MentionEditor';
-import { MENTION_ENTER_MS, MentionEnter, markMentionEnter } from './mentionEnter';
+import { MENTION_ENTER_MS, insertCitation, MentionEnter, markMentionEnter } from './mentionEnter';
 
 let editor: Editor | null = null;
 
@@ -51,6 +51,36 @@ describe('mentionEnter', () => {
     markMentionEnter(ed, at, '@not', 30);
     ed.commands.insertContentAt(1, 'Please ');
     expect(ed.view.dom.querySelector('.mention-chip')?.classList.contains('mention-chip--enter')).toBe(true);
+  });
+
+  it('tints exactly the cited text, maps it through typing and keeps it plain on send', () => {
+    vi.useFakeTimers();
+    const ed = mount();
+    ed.commands.setTextSelection(3);
+    insertCitation(ed, 'notes', ' ');
+    ed.commands.insertContentAt(1, 'First ');
+    expect(ed.view.dom.querySelector('.composer-citation-landing')?.textContent).toBe('@notes ');
+    expect(JSON.stringify(ed.getJSON())).not.toContain('landing');
+    vi.runAllTimers();
+    expect(ed.view.dom.querySelector('.composer-citation-landing')).toBeNull();
+    expect(ed.getText()).toContain(' @notes ');
+  });
+
+  it("cites an Artifact that has a page as that page's chip", () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const PageMention = Mention.extend({
+      addAttributes: () => ({ refId: { default: null }, label: { default: null }, kind: { default: 'context' } }),
+    });
+    editor = new Editor({ element, extensions: [composerStarterKit, PageMention, MentionEnter], content: '<p>Compare</p>' });
+    editor.commands.setTextSelection(8);
+    insertCitation(editor, 'launch_v2', ' ', 'pg-ctx-c1');
+    const paragraph = editor.getJSON().content?.[0]?.content ?? [];
+    expect(paragraph).toEqual([
+      { type: 'text', text: 'Compare ' },
+      { type: 'mention', attrs: { refId: 'pg-ctx-c1', label: 'launch_v2', kind: 'page' } },
+      { type: 'text', text: ' ' },
+    ]);
   });
 
   it('ignores a position that holds no mention', () => {

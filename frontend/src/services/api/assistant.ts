@@ -51,9 +51,6 @@ export type AssistantSettingsPatch = Partial<AssistantSettings> & {
   nodeId?: string;
 };
 
-/** Fired on window after the assistant starts over; `detail` is the new AssistantInfo. */
-export const MICHI_ASSISTANT_RESET_EVENT = 'michi:assistant-reset';
-
 export class AssistantApiError extends Error {
   readonly status: number;
   /** True when this backend has no (usable) assistant: a 404, or an answer of the wrong shape. */

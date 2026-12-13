@@ -14,6 +14,7 @@ import {
   type MichiDbView,
   type MichiDbViewType,
 } from '../databaseModel';
+import { CodedToolError } from '../codedToolError';
 import { isRecord } from '../guards';
 import { parsePageComponentHostConfig } from './components';
 
@@ -202,17 +203,17 @@ const moveAfter = <T extends { id:string }>(list:T[], id:string, after:string|nu
 };
 /** Apply an already validated batch as one immutable native database update. */
 export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageDatabaseEditOp[], options: ApplyPageDatabaseOptions): ApplyPageDatabaseResult {
-  if(!Number.isSafeInteger(options.revision)||options.revision<=database.revision||!Number.isFinite(options.now))throw new Error('invalid next database revision or timestamp');
+  if(!Number.isSafeInteger(options.revision)||options.revision<=database.revision||!Number.isFinite(options.now))throw new CodedToolError('INVALID_ARGUMENT', 'invalid next database revision or timestamp');
   const parsed = parsePageDatabaseOps(ops, options.actor);
-  if (!parsed.ok) throw new Error(parsed.error);
+  if (!parsed.ok) throw new CodedToolError('INVALID_ARGUMENT', parsed.error);
   let columns: PageDatabaseColumn[] = database.columns.map((x): PageDatabaseColumn => ({...x,options:x.options?.map((o)=>({...o}))}));
   let views = database.views.map((x)=>({...x,config:{...x.config,filters:x.config.filters.map((f)=>({...f})),sorts:x.config.sorts.map((s)=>({...s}))}}));
   let rows = database.rows.map((x)=>({...x,values:{...x.values},edited:{...x.edited}}));
   const touchedRows = new Set<string>(); const deletedRows = new Set<string>(); const rejectedOps: ApplyPageDatabaseResult['rejectedOps'] = [];
-  const id=(prefix:'col'|'view'|'row')=>{if(!options.newId)throw new Error('newId is required when adding a database resource');return options.newId(prefix);};
+  const id=(prefix:'col'|'view'|'row')=>{if(!options.newId)throw new CodedToolError('INVALID_ARGUMENT', 'newId is required when adding a database resource');return options.newId(prefix);};
   let applied = false;
   const failOrReject = (opIndex: number, reason: 'target_missing' | 'revision_conflict'): boolean => {
-    if (options.actor === 'user') throw new Error(`${reason} at operation ${opIndex}`);
+    if (options.actor === 'user') throw new CodedToolError(reason === 'target_missing' ? 'NOT_FOUND' : 'CONFLICT', `${reason} at operation ${opIndex}`);
     rejectedOps.push({ index: opIndex, reason });
     return true;
   };
@@ -220,10 +221,10 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
     const op=ops[opIndex]!;
     if (op.op==='column.add') {
       const columnId=op.column.id??id('col');
-      if(columns.some((c)=>c.id===columnId)) throw new Error(`duplicate column id: ${columnId}`);
+      if(columns.some((c)=>c.id===columnId)) throw new CodedToolError('INVALID_ARGUMENT', `duplicate column id: ${columnId}`);
       const col={...op.column,id:columnId} as PageDatabaseColumn;
       const at=op.after===undefined?columns.length:op.after===null?0:columns.findIndex((c)=>c.id===op.after)+1;
-      if(op.after!=null&&at===0) throw new Error(`column anchor missing: ${op.after}`);
+      if(op.after!=null&&at===0) throw new CodedToolError('NOT_FOUND', `column anchor missing: ${op.after}`);
       columns.splice(at,0,col); applied=true;
     }
     else if (op.op==='column.update') {
@@ -246,24 +247,25 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
         return {...view,config};
       });
     }
-    else if (op.op==='column.move') { if(!columns.some((c)=>c.id===op.id))throw new Error(`column target missing: ${op.id}`); if(op.after!==null&&!columns.some((c)=>c.id===op.after))throw new Error(`column anchor missing: ${op.after}`); const moved=moveAfter(columns,op.id,op.after); applied ||= moved!==columns; columns=moved; }
+    else if (op.op==='column.move') { if(!columns.some((c)=>c.id===op.id))throw new CodedToolError('NOT_FOUND', `column target missing: ${op.id}`); if(op.after!==null&&!columns.some((c)=>c.id===op.after))throw new CodedToolError('NOT_FOUND', `column anchor missing: ${op.after}`); const moved=moveAfter(columns,op.id,op.after); applied ||= moved!==columns; columns=moved; }
     else if (op.op==='option.add') {
       if(!columns.some((c)=>c.id===op.id)){failOrReject(opIndex,'target_missing');continue;}
       const column=columns.find((c)=>c.id===op.id)!;
-      if((column.options??[]).some((o)=>o.value===op.option.value)) throw new Error(`duplicate option value: ${op.option.value}`);
-      if((column.options??[]).length>=MICHI_DB_LIMITS.options) throw new Error(`A column holds at most ${MICHI_DB_LIMITS.options} options`);
+      if((column.options??[]).some((o)=>o.value===op.option.value)) throw new CodedToolError('INVALID_ARGUMENT', `duplicate option value: ${op.option.value}`);
+      if((column.options??[]).length>=MICHI_DB_LIMITS.options) throw new CodedToolError('INVALID_ARGUMENT', `A column holds at most ${MICHI_DB_LIMITS.options} options`);
       columns=columns.map((c)=>c.id===op.id?({...c,options:[...(c.options??[]),op.option]}):c);applied=true;
     }
     else if (op.op==='view.save') {
-      const viewId=op.view.id??id('view'); if(views.some((v)=>v.id===viewId)&&op.view.id===undefined)throw new Error(`duplicate view id: ${viewId}`);
+      const viewId=op.view.id??id('view'); if(views.some((v)=>v.id===viewId)&&op.view.id===undefined)throw new CodedToolError('INVALID_ARGUMENT', `duplicate view id: ${viewId}`);
       const at=views.findIndex((x)=>x.id===viewId); const v={...op.view,id:viewId,position:at<0?views.length:views[at]!.position,
         ...(options.actor==='user'?{edit:{at:options.now}}:at<0?{}:views[at]!.edit?{edit:views[at]!.edit}:{})} as PageDatabaseView; if(at<0)views.push(v);else views[at]=v; applied=true;
     }
     else if (op.op==='view.delete') { if(!views.some((v)=>v.id===op.id)){failOrReject(opIndex,'target_missing');continue;} views=views.filter((v)=>v.id!==op.id);applied=true; }
     else if (op.op==='row.add') {
-      const rid=op.id??id('row'); if(rows.some((r)=>r.id===rid))throw new Error(`duplicate row id: ${rid}`);
-      if(op.after!=null&&!rows.some((r)=>r.id===op.after))throw new Error(`row anchor missing: ${op.after}`);
-      const columnIds=new Set(columns.map((c)=>c.id)); if(Object.keys(op.values).some((key)=>!columnIds.has(key)))throw new Error('row contains an unknown column id');
+      const rid=op.id??id('row'); if(rows.some((r)=>r.id===rid))throw new CodedToolError('INVALID_ARGUMENT', `duplicate row id: ${rid}`);
+      if(op.after!=null&&!rows.some((r)=>r.id===op.after))throw new CodedToolError('NOT_FOUND', `row anchor missing: ${op.after}`);
+      const unknownColumn = Object.keys(op.values).find(key => !columns.some(column => column.id === key));
+      if (unknownColumn !== undefined) throw new CodedToolError('INVALID_ARGUMENT', `Row ${rid} contains an unknown column id: ${unknownColumn}`);
       const row:PageDatabaseRow={id:rid,values:{...op.values},...(op.body===undefined?{}:{body:op.body}),position:rows.reduce((top,r)=>Math.max(top,r.position+1),0),updatedAt:options.now,rev:options.revision,edited:{},bodyEditedAt:null};
       if(options.actor==='user'){row.edited=Object.fromEntries(Object.keys(op.values).map((key)=>[key,options.now]));if(op.body!==undefined)row.bodyEditedAt=options.now;}
       rows.push(row); if(op.after!==undefined){const moved=moveAfter(rows,rid,op.after);rows=moved.map((r,index)=>{if(r.id===rid)return {...r,position:index};const prev=rows.find((x)=>x.id===r.id)!;if(prev.position===index)return prev;touchedRows.add(r.id);return {...r,position:index,updatedAt:options.now,rev:options.revision};});} touchedRows.add(rid); applied=true;
@@ -271,7 +273,8 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
     else if (op.op==='row.update') {
       const index=rows.findIndex((r)=>r.id===op.id); if(index<0){failOrReject(opIndex,'target_missing');continue;}
       const prev=rows[index]!; if(op.expectRev!==undefined&&prev.rev!==op.expectRev){failOrReject(opIndex,'revision_conflict');continue;}
-      const columnIds=new Set(columns.map((c)=>c.id)); if(Object.keys(op.values??{}).some((key)=>!columnIds.has(key)))throw new Error('row contains an unknown column id');
+      const unknownColumn = Object.keys(op.values??{}).find(key => !columns.some(column => column.id === key));
+      if (unknownColumn !== undefined) throw new CodedToolError('INVALID_ARGUMENT', `Row ${op.id} contains an unknown column id: ${unknownColumn}`);
       const changedValues:Record<string,MichiDbCellValue>={}; const edited={...prev.edited};
       for(const [key,value] of Object.entries(op.values??{})){
         const valueChanged=JSON.stringify(prev.values[key]??null)!==JSON.stringify(value??null);
@@ -290,15 +293,15 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
       touchedRows.add(op.id); applied=true;
     }
     else if (op.op==='row.delete') { const row=rows.find((r)=>r.id===op.id); if(!row){failOrReject(opIndex,'target_missing');continue;} if(op.expectRev!==undefined&&row.rev!==op.expectRev){failOrReject(opIndex,'revision_conflict');continue;} rows=rows.filter((r)=>r.id!==op.id);deletedRows.add(op.id); applied=true; }
-    else if (op.op==='row.move') { if(!rows.some((r)=>r.id===op.id)){failOrReject(opIndex,'target_missing');continue;} if(op.after!==null&&!rows.some((r)=>r.id===op.after))throw new Error(`row anchor missing: ${op.after}`); const moved=moveAfter(rows,op.id,op.after); rows=moved.map((r,index)=>{const prev=rows.find((x)=>x.id===r.id)!; if(prev.position===index)return prev; touchedRows.add(r.id); applied=true; return {...r,position:index,updatedAt:options.now,rev:options.revision};}); }
+    else if (op.op==='row.move') { if(!rows.some((r)=>r.id===op.id)){failOrReject(opIndex,'target_missing');continue;} if(op.after!==null&&!rows.some((r)=>r.id===op.after))throw new CodedToolError('NOT_FOUND', `row anchor missing: ${op.after}`); const moved=moveAfter(rows,op.id,op.after); rows=moved.map((r,index)=>{const prev=rows.find((x)=>x.id===r.id)!; if(prev.position===index)return prev; touchedRows.add(r.id); applied=true; return {...r,position:index,updatedAt:options.now,rev:options.revision};}); }
   }
-  if(columns.length>MICHI_DB_LIMITS.columns||views.length>MICHI_DB_LIMITS.views||rows.length>MICHI_DB_LIMITS.rows)throw new Error('database resource limit exceeded');
+  if(columns.length>MICHI_DB_LIMITS.columns||views.length>MICHI_DB_LIMITS.views||rows.length>MICHI_DB_LIMITS.rows)throw new CodedToolError('INVALID_ARGUMENT', 'database resource limit exceeded');
   const unique=(ids:string[])=>new Set(ids).size===ids.length;
-  if(!unique(columns.map((x)=>x.id))||!unique(views.map((x)=>x.id))||!unique(rows.map((x)=>x.id)))throw new Error('duplicate resource id');
-  if([...columns,...views,...rows].some((resource)=>!validId(resource.id)))throw new Error('invalid resource id');
+  if(!unique(columns.map((x)=>x.id))||!unique(views.map((x)=>x.id))||!unique(rows.map((x)=>x.id)))throw new CodedToolError('INVALID_ARGUMENT', 'duplicate resource id');
+  if([...columns,...views,...rows].some((resource)=>!validId(resource.id)))throw new CodedToolError('INVALID_ARGUMENT', 'invalid resource id');
   const columnIds=new Set(columns.map((c)=>c.id));
-  for(const row of rows)if(Object.keys(row.values).some((key)=>!columnIds.has(key)))throw new Error(`row ${row.id} references an unknown column`);
-  for(const view of views){const config=view.config;for(const id of [config.group,config.date,config.planDate,config.cover,...(config.visible??[]),...config.filters.map((f)=>f.column),...config.sorts.map((sort)=>sort.column)].filter((x):x is string=>x!==undefined))if(!columnIds.has(id))throw new Error(`view ${view.id} references an unknown column`);}
+  for(const row of rows)if(Object.keys(row.values).some((key)=>!columnIds.has(key)))throw new CodedToolError('INVALID_ARGUMENT', `row ${row.id} references an unknown column`);
+  for(const view of views){const config=view.config;for(const id of [config.group,config.date,config.planDate,config.cover,...(config.visible??[]),...config.filters.map((f)=>f.column),...config.sorts.map((sort)=>sort.column)].filter((x):x is string=>x!==undefined))if(!columnIds.has(id))throw new CodedToolError('INVALID_ARGUMENT', `view ${view.id} references an unknown column`);}
   const changed=applied && (JSON.stringify(columns)!==JSON.stringify(database.columns)||JSON.stringify(views)!==JSON.stringify(database.views)||JSON.stringify(rows)!==JSON.stringify(database.rows));
   return {database:changed?{...database,columns,views,rows,revision:options.revision,updatedAt:options.now}:database,changed,touchedRows:[...touchedRows],deletedRows:[...deletedRows],rejectedOps};
 }

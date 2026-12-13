@@ -141,7 +141,7 @@ describe('useRunningWorkNodeIds', () => {
     const store = nodeStore({});
     const { api } = feedApi();
     const agentApi: AgentDomainApi = {
-      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), cancelRun: vi.fn(),
       subscribe: vi.fn(() => () => {}),
     };
     const agentRun = (backend: string, patch: Partial<AgentRunDtoV1>) => locatedAgentResource(backend, {
@@ -296,7 +296,7 @@ describe('useRunningWorkNodeIds with the backend\'s running-work list', () => {
     const store = nodeStore({ n3: chat('n3', [{ ...inBackground('bg3'), outcome: 'completed' }]) });
     const { api } = feedApi();
     const agentApi: AgentDomainApi = {
-      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), spawnRun: vi.fn(), cancelRun: vi.fn(), sendInput: vi.fn(),
+      listRuns: vi.fn(async () => []), getDetail: vi.fn(), getEvents: vi.fn(), cancelRun: vi.fn(),
       subscribe: vi.fn(() => () => {}),
     };
     const agentRun = (patch: Partial<AgentRunDtoV1>) => locatedAgentResource('local', {

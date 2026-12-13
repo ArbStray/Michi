@@ -18,6 +18,7 @@ import {
   SCHEDULED_JOB_LIMITS,
   type ScheduledJobDto,
   type ScheduledJobPreviewResponse,
+  type ScheduledJobRetryResponse,
   type ScheduledJobRunDto,
   type ScheduledJobRunEvent,
   type ScheduledJobRunEventPhase,
@@ -604,6 +605,27 @@ export class ScheduledJobScheduler {
   async runNow(jobId: string): Promise<ScheduledJobRunDto> {
     const started = this.startNow(jobId);
     if ('run' in started) return started.run;
+    throw new ScheduledJobConflictError(started.message);
+  }
+
+  /**
+   * A failed job tried again (Today's Retry): it starts now as Run now does,
+   * one already running counts as retried, and with every run slot taken a
+   * job the due loop can start is made due now, so it starts as soon as one
+   * frees up (several retried at once never fail on the slot limit).
+   */
+  retry(jobId: string): ScheduledJobRetryResponse {
+    const started = this.startNow(jobId);
+    if ('run' in started) return { state: 'started' };
+    if (started.refused === 'running') return { state: 'running' };
+    const job = started.refused === 'capacity' ? this.repo.getJob(jobId)?.record : undefined;
+    // The due loop's own conditions (listScheduledJobs): a paused, disabled or one-time job would never start from there.
+    if (job && job.executionKind === 'scheduled' && job.enabled && !job.autoPaused && job.nextRunAt !== null && job.schedule.kind !== 'at') {
+      const now = this.clock();
+      if (job.nextRunAt > now) this.repo.updateJob(jobId, { nextRunAt: now, updatedAt: now });
+      this.rearm();
+      return { state: 'queued' };
+    }
     throw new ScheduledJobConflictError(started.message);
   }
 

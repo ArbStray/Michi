@@ -1,8 +1,5 @@
-import fs from "fs";
-import path from "path";
 import { CHAT_BLOCK_LIMITS, plural, sanitizeThreadTitle } from "michi-shared";
 import type { AgentSession, ChatMessage, ExtraContext } from "./types";
-import { isWithinRoot } from "./tools/pathSandbox";
 import { scheduledJobsFeatureEnabled } from "../services/scheduledJobs/feature";
 import { skillsAvailable } from "../services/skills/paths";
 import { enabledLibrarySkills } from "../services/skills/library";
@@ -57,7 +54,7 @@ const AGENT_RUN_TOOLS_LINE = `
 - Agent Runs: \`list_agents\`, \`spawn_agent\`, \`check_agent\`, \`wait_agent\`, \`send_agent_input\`, \`cancel_agent\`, \`watch_agent_runs\`, and \`update_agent_watch\` supervise durable workers without creating conversation branches: a Run shows as a subagent line in this chat, named by its short \`title\`. Use bounded \`wait_agent\` calls only; for longer work spawn with completionMode \`wake\`, or create a Watch with \`wake\` or \`notify\` for Runs spawned without one, and end the turn instead of polling. When a worktree Run returns a Git commit, review it and integrate the requested changes using the project's Git workflow and your existing permissions. You own this step. \`check_agent\` and \`wait_agent\` also take the thread Run id of a branch from \`spawn_agent\` with \`surface: "thread"\`.`;
 
 const MULTI_MODEL_TOOLS_LINE = `
-- Multi-model: \`list_ready_models\` — runtimes and models ready right now. \`propose_multi_model_plan\` — when the user asks for other models' views, propose 1–5 branches (runtime, model, fork or fresh context) that all answer one self-contained prompt. It only shows a plan card; the user may change models and presses Start, then each branch answers on its own, a neutral synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is. End your turn after proposing. Branches of a plan cannot propose one.`;
+- Multi-model: \`list_ready_models\` — runtimes and models ready right now. \`propose_multi_model_plan\` — when the user asks for other models' views, propose 1–5 branches (runtime, model, fork or fresh context) that all answer one self-contained prompt. It only shows a plan card; the user may change models and presses Start, then each branch can write files, run commands and publish under this chat’s permissions. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is. End your turn after proposing. Branches of a plan cannot propose one.`;
 
 /**
  * The Michi assistant's stand-in for the tool list above: its own tools are
@@ -116,7 +113,7 @@ transcripts are separate from learned memory. Respect the current mode and any t
 const STRUCTURED_DECISIONS_INSTRUCTION = `Structured decisions and information gathering:
 - In interactive chat, when show_blocks is available and the user needs to decide several independent items or supply several fields, proactively call show_blocks with one form (at most ${CHAT_BLOCK_LIMITS.formFields} fields; ask the rest after the user answers). Do not first ask whether they want a form, and do not leave the actionable questions only as a numbered prose list.
 - Use select fields for alternatives, number fields for quantities, and brief help text for recommendations and tradeoffs. Offer a defer option in the user's language for decisions that can be deferred. State recommendations; collecting preferences does not itself authorize execution.
-- Set the form's prompt to the next step the user has actually requested. A reply shows at most one block to answer (a form, poll, choice or actions block), as its last step: write the final answer the decisions rest on, metadata lines included, before showing it; after showing it, end the turn and wait for the next user message. Interpret the submitted values and continue only the authorized work.
+- Set the form's prompt to the next step the user has actually requested. A reply shows at most one block to answer (a form, poll, choice or actions block), as its last step: write the final answer the decisions rest on, metadata lines included, before showing it; after showing it, add only one short sentence saying what you are waiting for (the user already sees the answer above, so do not repeat it), then end the turn and wait for the next user message. Interpret the submitted values and continue only the authorized work.
 - Use ask_user for a small clarification that needs an answer before work in this turn can continue, or for a single decision whose options need explaining or a recommendation. This rule takes priority over the general structured-question guidance when a collection of decisions is better handled by a form.
 - Answer ordinary informational questions directly. Do not invent decisions or ask the user to choose engineering details you can reasonably resolve yourself.`;
 
@@ -412,7 +409,6 @@ export interface FirstTurnPrefixInput {
      * them, and the manifest points only to the lookup tools among them.
      */
     artifactTools?: readonly ArtifactToolName[];
-    extraContexts?: ExtraContext[];
     /** Oldest-first ancestor chain. Each entry exposes its history + pendingAssistant. */
     ancestors?: AgentSession[];
     mergeContexts?: string[];
@@ -476,10 +472,6 @@ export function buildFirstTurnPrefix(input: FirstTurnPrefixInput): string {
 
     const manifest = renderArtifactManifest(input.contextManifest ?? [], input.artifactCount, input.artifactTools ?? ARTIFACT_TOOL_NAMES);
     if (manifest) parts.push(manifest);
-
-    if (input.extraContexts && input.extraContexts.length > 0) {
-        parts.push(renderExtraContexts(input.extraContexts, input.cwd));
-    }
 
     const ancestors = input.ancestors ?? [];
     if (ancestors.length > 0) {
@@ -550,40 +542,6 @@ function renderNativeForkNotice(parentNodeId: string, parentTitle?: string | nul
         + "Background work started in that history (workflows, background agents, shell commands) belongs to the parent thread: "
         + "it keeps running there and reports its results there, not here. Do not take it as interrupted, and do not relaunch or resume it here; "
         + `to see its progress, inspect the parent thread (node ${parentNodeId}).`;
-}
-
-function renderExtraContexts(ctxs: ExtraContext[], cwd: string): string {
-    const blocks = ctxs.map((ctx) => {
-        // Link artifact: url-only, no file to read. The agent is NOT told to
-        // fetch it — it reads the URL only if its own tools happen to reach it
-        // (e.g. an internal-docs tool). The bare marker keeps that honest.
-        if (ctx.url) {
-            return `### @${ctx.name}\n\n[Link: ${ctx.url}]`;
-        }
-        if (ctx.kind === "reference" || ctx.kind === "symlink") {
-            // reference = absolute external path; symlink = a cwd-relative path
-            // under .artifacts/ that resolves through a symlink to an external
-            // file. Both are read live by the agent's own filesystem tools
-            // (which follow symlinks) rather than embedded as a stale snapshot.
-            return `### @${ctx.name}\n\n[Referenced file at: ${ctx.filePath}]`;
-        }
-        let content: string;
-        try {
-            const resolved = path.resolve(cwd, ctx.filePath);
-            if (!isWithinRoot(resolved, cwd)) {
-                content = `[access denied: ${ctx.filePath}]`;
-            } else {
-                const stat = fs.statSync(resolved);
-                content = stat.isFile()
-                    ? fs.readFileSync(resolved, "utf-8")
-                    : `[not a file: ${ctx.filePath}]`;
-            }
-        } catch {
-            content = `[file not found: ${ctx.filePath}]`;
-        }
-        return `### @${ctx.name}\n\n${content}`;
-    }).join("\n\n---\n\n");
-    return `\nReference context the user has pinned for this conversation:\n\n${blocks}\n`;
 }
 
 function renderAncestors(ancestors: AgentSession[]): string {

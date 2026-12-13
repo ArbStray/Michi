@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NativeResumeUnavailableError } from '../src/contract/errors';
+import type { AgentTurnInput } from '../src/contract/types';
 import type { RuntimeHost } from '../src/contract/host';
 import type { McpSlot, McpSlotCallbacks, McpSlotProvider } from '../src/contract/mcp';
 import type { NormalizedEvent } from '../src/contract/events';
@@ -28,6 +30,7 @@ interface FakeOptions {
   models?: unknown[];
   /** ensureStarted rejects with this (a failed spawn). */
   startError?: Error;
+  rejectForkAnchor?: boolean;
   /** account/read rejects with this. */
   accountError?: Error;
 }
@@ -36,6 +39,7 @@ function fakeAppServer(options: FakeOptions = {}) {
   const requests: Request[] = [];
   const turnIds = new Map<string, string>();
   const handlers = new Map<string, Set<(method: string, params: Record<string, unknown>) => void>>();
+  const turns = new Map<string, string[]>();
   let threads = 0;
   let shutdowns = 0;
   const emit = (threadId: string, method: string, params: Record<string, unknown>) => {
@@ -57,14 +61,21 @@ function fakeAppServer(options: FakeOptions = {}) {
           ] };
         case 'thread/start':
           return { thread: { id: `thread-${++threads}` } };
-        case 'thread/fork':
-          return { thread: { id: `fork-${++threads}` } };
+        case 'thread/fork': {
+          if (params.lastTurnId && options.rejectForkAnchor) throw new CodexRpcError(method, -32602, 'unknown field lastTurnId');
+          const source = turns.get(params.threadId) ?? [];
+          const copied = params.lastTurnId ? source.slice(0, source.indexOf(params.lastTurnId) + 1) : source;
+          const id = `fork-${++threads}`;
+          turns.set(id, copied);
+          return { thread: { id, turns: copied.map(id => ({ id })) } };
+        }
         case 'thread/resume':
           return { thread: { id: params.threadId }, collaborationMode: options.resumeMode === undefined || options.resumeMode === null
             ? null : { mode: options.resumeMode, settings: { model: 'test-model', reasoning_effort: null, developer_instructions: null } } };
         case 'turn/start': {
           const id = `turn-${params.threadId}-${requests.length}`;
           turnIds.set(params.threadId, id);
+          turns.set(params.threadId, [...(turns.get(params.threadId) ?? []), id]);
           return { turn: { id } };
         }
         case 'model/list':
@@ -95,6 +106,7 @@ function fakeAppServer(options: FakeOptions = {}) {
     requests,
     shutdowns: () => shutdowns,
     turnStarts,
+    turns,
     count: (method: string) => requests.filter((r) => r.method === method).length,
     endTurn: (threadId: string) => emit(threadId, 'turn/completed', { threadId, turn: { id: turnIds.get(threadId), status: 'completed' } }),
   };
@@ -110,7 +122,7 @@ function slotProvider(): McpSlotProvider {
   } as unknown as McpSlotProvider;
 }
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 /**
  * checkAvailability looks up the Codex CLI before it reports the login state.
@@ -140,10 +152,10 @@ function codexRuntime(t: TestContext, options: FakeOptions & { host?: RuntimeHos
 }
 
 /** Runs one turn of `session` to its end, completing it on the fake server once it started. */
-async function runTurn(server: ReturnType<typeof fakeAppServer>, session: CodexSession, text = 'hello') {
+async function runTurn(server: ReturnType<typeof fakeAppServer>, session: CodexSession, text = 'hello', input?: AgentTurnInput) {
   const before = server.turnStarts(session.threadId).length;
   const events: NormalizedEvent[] = [];
-  const drain = (async () => { for await (const event of session.send(text)) events.push(event); })();
+  const drain = (async () => { for await (const event of session.send(text, input)) events.push(event); })();
   for (let i = 0; i < 200 && server.turnStarts(session.threadId).length === before; i += 1) await new Promise((r) => setTimeout(r, 2));
   const turnStart = server.turnStarts(session.threadId).at(-1)!;
   assert.ok(turnStart, 'turn/start was sent');
@@ -480,5 +492,53 @@ describe('Codex Plan-mode output', () => {
     const translator = createCodexTranslator((event) => events.push(event));
     translator.feed('item/completed', plan('  '));
     assert.deepEqual(events, []);
+  });
+});
+
+// The 0.171 app-server probe returned turns through lastTurnId, inclusive.
+describe('Codex historical forks', () => {
+  async function parentWithReplies(t: TestContext, options: FakeOptions = {}) {
+    const host = createDefaultHost({ logLevel: 'silent', workspaces: [{ id: 'ws', owner_user_id: null }],
+      nodes: [{ id: 'parent', workspace_id: 'ws', kind: 'chat', status: 'idle', runtime_id: 'codex', external_session_id: 'thread-1' }] });
+    const { runtime, server } = codexRuntime(t, { host, ...options });
+    const opts = { cwd: os.tmpdir(), model: 'm', workspaceId: 'ws' };
+    const parent = await runtime.newSession({ ...opts, sessionId: 'parent' }) as CodexSession;
+    for (const reply of ['A', 'B']) {
+      await runTurn(server, parent, `remember ${reply}`, { assistantMessageId: `reply-${reply}`, userMessageId: `prompt-${reply}` });
+    }
+    const fork = (anchorMessageId: string, parentChatId = 'parent', sourceNativeSessionId = parent.threadId) =>
+      runtime.forkSession({ ...opts, sessionId: 'child', parentChatId, sourceNativeSessionId, anchorMessageId });
+    return { fork, server, parent };
+  }
+
+  it('copies through reply A and excludes B', async t => {
+    const { fork, server, parent } = await parentWithReplies(t);
+    const child = await fork('reply-A');
+    const [turnA, turnB] = server.turns.get(parent.threadId)!;
+    assert.ok(turnB && turnB !== turnA);
+    assert.equal(server.requests.find(r => r.method === 'thread/fork')?.params.lastTurnId, turnA);
+    assert.deepEqual(server.turns.get(child.nativeSessionId!), [turnA]);
+  });
+
+  for (const [boundary, message, node, thread] of [
+    ['old message without an anchor', 'old-reply', 'parent', 'thread-1'],
+    ['another parent', 'reply-A', 'other-parent', 'thread-1'],
+    ['another native thread', 'reply-A', 'parent', 'other-thread'],
+    ['user message', 'prompt-A', 'parent', 'thread-1'],
+  ]) {
+    it(`selects exact-text fallback for ${boundary} while the bound reply still forks`, async t => {
+      const { fork, server } = await parentWithReplies(t);
+      await assert.rejects(fork(message, node, thread), NativeResumeUnavailableError);
+      assert.equal(server.count('thread/fork'), 0);
+      await fork('reply-A');
+      assert.equal(server.count('thread/fork'), 1);
+    });
+  }
+
+  it('selects text fallback when the server rejects lastTurnId without retrying a latest-state fork', async t => {
+    const { fork, server } = await parentWithReplies(t, { rejectForkAnchor: true });
+    await assert.rejects(fork('reply-A'), NativeResumeUnavailableError);
+    assert.equal(server.count('thread/fork'), 1);
+    assert.ok(server.requests.find(r => r.method === 'thread/fork')?.params.lastTurnId);
   });
 });

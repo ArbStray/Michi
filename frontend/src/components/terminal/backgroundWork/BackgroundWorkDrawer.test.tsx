@@ -13,6 +13,9 @@ import type { OpenBackgroundWorkDetail } from './backgroundWorkEvents';
 import { useZhCnDefaultLocale } from '../../../test/zhCnLocale';
 import { startedCompareRun } from '../multiModel/compareRunTestData';
 
+/** Text a reader sees: a swapping label or BusyLabel keeps its other layer aria-hidden. */
+const visibleText = (el: Element) => { const c = el.cloneNode(true) as Element; c.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove()); return c.textContent; };
+
 const project = vi.hoisted(() => {
   const initial = () => ({
     id: 'ws', name: 'WS', chatIds: ['root', 'child', 'idle', 'unloaded', 'other-root'], createdAt: 0, activeTreeId: 'tree',
@@ -162,7 +165,7 @@ const rowIds = () => subagentRows().map((row) => row.getAttribute('data-subagent
 const rowLabel = (row: HTMLElement) => within(row).getAllByRole('button')[0].getAttribute('aria-label');
 const scopeButton = () => screen.getByRole('button', { name: /^Show background work for/ });
 /** The scope is a menu beside the title. */
-function chooseScope(name: 'This conversation' | 'Whole thread') {
+function chooseScope(name: 'This chat' | 'Whole thread') {
   fireEvent.click(scopeButton());
   fireEvent.click(screen.getByRole('menuitemradio', { name }));
 }
@@ -179,7 +182,7 @@ describe('BackgroundWorkDrawer', () => {
   it('lists this conversation\'s work: a card per workflow, a line per subagent, running first', () => {
     setup({ nodeId: 'root' });
     const dialog = screen.getByRole('dialog', { name: 'Background work' });
-    expect(within(dialog).getByRole('button', { name: 'Show background work for: This conversation' }).getAttribute('aria-haspopup')).toBe('menu');
+    expect(within(dialog).getByRole('button', { name: 'Show background work for: This chat' }).getAttribute('aria-haspopup')).toBe('menu');
     expect(within(dialog).getByTestId('background-work-running').textContent).toBe('3 running');
     // The earlier turn's finished agent is hidden; its background one still runs.
     expect(rowIds()).toEqual(['old-bg', 'latest-running', 'latest-done']);
@@ -192,10 +195,10 @@ describe('BackgroundWorkDrawer', () => {
     // What it does now and what it returned open with its detail: a row is its task, its type and its time.
     expect(running.textContent).not.toContain('Read src/auth.ts');
     expect(running.textContent).not.toMatch(/now ❯|working/);
-    expect(rowLabel(running)).toBe('Explore, working');
+    expect(rowLabel(running)).toBe('Explore, Running');
     expect(done.textContent).not.toContain('Plan ready');
     expect(done.textContent).toContain('3.2s');
-    expect(rowLabel(done)).toBe('Planner, completed');
+    expect(rowLabel(done)).toBe('Planner, Done');
     // Rows stay one line until expanded.
     expect(screen.queryByTestId('subagent-detail')).toBeNull();
 
@@ -244,7 +247,9 @@ describe('BackgroundWorkDrawer', () => {
   it('scopes the whole thread to the requested conversation\'s thread, not the active one', () => {
     project.current = { ...project.initial(), activeTreeId: 'other' };
     setup({ nodeId: 'child' });
+    fireEvent.pointerDown(scopeButton(), { pointerType: 'mouse' });
     chooseScope('Whole thread');
+    expect(scopeButton().querySelector('[data-leaving]')?.textContent).toBe('This chat');
     expect(screen.getAllByTestId('background-work-group').map((group) => group.getAttribute('data-node-id'))).toEqual(['root', 'child', 'unloaded']);
     expect(rowIds()).not.toContain('other-agent');
   });
@@ -364,7 +369,7 @@ describe('BackgroundWorkDrawer', () => {
     const agent = subagentRows()[1];
     expect(agent.getAttribute('data-active')).toBeNull();
     // A row leads with what the agent was asked to do.
-    expect(rowLabel(agent)).toBe('Scan the repo., completed');
+    expect(rowLabel(agent)).toBe('Scan the repo., Done');
     expect(within(agent).getAllByRole('button')[0].getAttribute('aria-expanded')).toBe('true');
     expect(within(agent).getByTestId('subagent-result').textContent).toContain('Scan finished.');
 
@@ -377,7 +382,7 @@ describe('BackgroundWorkDrawer', () => {
     expect(workflow.getAttribute('data-active')).toBeNull();
     expect(within(workflow).getByTestId('workflow-result').textContent).toContain('All read.');
     // The chat card's word for it: Done, with a check.
-    expect(within(workflow).getByTestId('background-workflow-status').textContent).toMatch(/^Done/);
+    expect(visibleText(within(workflow).getByTestId('background-workflow-status'))).toMatch(/^Done/);
     expect(workflow.getAttribute('aria-label')).toMatch(/, done$/);
     expect(shown().getAttribute('aria-expanded')).toBe('true');
     expect(within(workflow).getByTestId('background-workflow-agents')).toBeTruthy();
@@ -429,10 +434,16 @@ describe('BackgroundWorkDrawer', () => {
       expect(within(cards()[0]).getByTestId('result-value').textContent).toContain('doc-0.md');
 
       // A placeholder that scrolls into view mounts its card for good.
-      show(placeholders[0]);
+      const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        return { height: this.dataset.testid === 'background-workflow-row' ? 264 : 0, width: 0, left: 0, right: 0, top: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
+      });
+      try { show(placeholders[0]); } finally { bounds.mockRestore(); }
       expect(cards()).toHaveLength(5);
+      reopen({ nodeId: 'child' }, 2);
+      reopen({ nodeId: 'root' }, 3);
+      expect(screen.getAllByTestId('background-workflow-placeholder')[0].style.minHeight).toBe('264px');
       // Opened on the last card, every card above it mounts at once.
-      reopen({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_5']) } }, 2);
+      reopen({ nodeId: 'root', focus: { kind: 'workflow', runKey: JSON.stringify(['local', 'wfr_5']) } }, 4);
       expect(cards()).toHaveLength(6);
       expect(screen.queryByTestId('background-workflow-placeholder')).toBeNull();
     } finally {
@@ -458,7 +469,7 @@ describe('BackgroundWorkDrawer', () => {
       .toEqual(['latest-running', 'old-bg', 'latest-done']);
     expect(within(root()).getByTestId('background-workflow-row').textContent).toContain('All read.');
 
-    chooseScope('This conversation');
+    chooseScope('This chat');
     expect(rowIds()).toEqual(['latest-running', 'old-bg', 'latest-done']);
     expect(screen.getByTestId('background-workflow-row').textContent).toContain('All read.');
   });
@@ -473,7 +484,7 @@ describe('BackgroundWorkDrawer', () => {
     const row = subagentRows().find((element) => element.getAttribute('data-subagent-id') === 'old-bg')!;
     expect(row.getAttribute('data-active')).toBeNull();
     const toggle = within(row).getByRole('button');
-    expect(toggle.getAttribute('aria-label')).toBe('Scan the repo., stopped: Interrupted: Michi restarted while this subagent was running');
+    expect(toggle.getAttribute('aria-label')).toBe('Scan the repo., Stopped: Interrupted: Michi restarted while this subagent was running');
     expect(within(row).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
     expect(toggle.textContent).not.toContain('exit code 143');
     expect(toggle.textContent).not.toContain('working');
@@ -505,7 +516,7 @@ describe('BackgroundWorkDrawer', () => {
     const row = subagentRows()[1];
     expect(row.getAttribute('data-active')).toBeNull();
     const toggle = within(row).getByRole('button');
-    expect(toggle.getAttribute('aria-label')).toBe(`Scan the repo., stopped: ${SUBAGENT_UNTRACKED_ERROR}`);
+    expect(toggle.getAttribute('aria-label')).toBe(`Scan the repo., Stopped: ${SUBAGENT_UNTRACKED_ERROR}`);
     expect(within(row).getByTestId('subagent-summary-text').getAttribute('data-summary-tone')).toBe('error');
     expect(toggle.textContent).not.toMatch(/in background|working|❯/);
     // No live clock: the 10m since it started is not shown, and nothing ticks.
@@ -578,7 +589,7 @@ describe('BackgroundWorkDrawer', () => {
     const { reopen } = setup({ nodeId: 'root' });
     chooseScope('Whole thread');
     reopen({ nodeId: 'child', focus: { kind: 'subagent', sessionId: 'child-agent' } }, 2);
-    expect(scopeButton().textContent).toContain('This conversation');
+    expect(scopeButton().textContent).toContain('This chat');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(rowIds()).toEqual(['child-agent']);
     expect(within(subagentRows()[0]).getByTestId('subagent-detail')).toBeTruthy();
@@ -620,7 +631,7 @@ describe('BackgroundWorkDrawer', () => {
     act(() => store.set({ ...nodes(), busy: busyChat({ status: 'terminated', outcome: 'completed', result: 'Ran.' }) }));
     // It finished while the user watched: still shown, not folded away.
     expect(rowIds()).toEqual(['run-1']);
-    expect(rowLabel(subagentRows()[0])).toBe('Runner, completed');
+    expect(rowLabel(subagentRows()[0])).toBe('Runner, Done');
     expect(screen.getByTestId('background-work-fold').getAttribute('aria-label')).toBe('3 finished subagents, 1 failed');
     expect(screen.getByTestId('background-subagent-band').getAttribute('aria-expanded')).toBe('true');
     // Nothing runs on the next open: one closed band, everything unfolded under it.
@@ -701,6 +712,24 @@ describe('BackgroundWorkDrawer', () => {
     expect(rowIds()).toEqual(['run-1']);
     fireEvent.click(fold);
     expect(screen.queryByTestId('subagent-detail')).toBeNull();
+  });
+
+  it("leaves a failed agent's error to its opened detail, and keeps its first line on the collapsed row", () => {
+    setup({ nodeId: 'busy', focus: { kind: 'subagent', sessionId: 'done-2' } }, []);
+    const focused = () => subagentRows().find((row) => row.getAttribute('data-subagent-id') === 'done-2')!;
+    const toggle = () => within(focused()).getAllByRole('button')[0];
+    // Opened, the detail under the row has the whole error: the row does not repeat it.
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(within(focused()).getByTestId('subagent-error').textContent).toBe('Boom.');
+    expect(within(focused()).queryByTestId('subagent-summary-text')).toBeNull();
+    expect(toggle().getAttribute('aria-label')).toBe('Try it., Failed');
+
+    fireEvent.click(toggle());
+    expect(within(focused()).queryByTestId('subagent-detail')).toBeNull();
+    const summary = within(focused()).getByTestId('subagent-summary-text');
+    expect(summary.getAttribute('data-summary-tone')).toBe('error');
+    expect(summary.textContent).toBe('Boom.');
+    expect(toggle().getAttribute('aria-label')).toBe('Try it., Failed: Boom.');
   });
 
   describe('finished workflows', () => {
@@ -1095,8 +1124,8 @@ describe('BackgroundWorkDrawer', () => {
         log: [{ at: 60, text: 'alpha done', nodeId: 'alpha' }],
       })], latest);
       expect(within(card()).getByTestId('workflow-result').textContent).toContain('All read.');
-      // Inline code takes the palette's foreground, not the typography plugin's near-black.
-      expect(within(card()).getByTestId('workflow-result').querySelector<HTMLElement>('.prose')?.style.getPropertyValue('--tw-prose-code')).toBe('var(--term-fg)');
+      // The result is .prose, which index.css gives the palette's colours (proseColors.css.test.js).
+      expect(within(card()).getByTestId('workflow-result').querySelector('.prose')).toBeTruthy();
       expect(stageList(card())).toEqual([['alpha', 'done']]);
       expect(api.get).not.toHaveBeenCalled();
       // Open, the card's last line holds its inputs and log; the bulk snapshot may trim them, so the full run is fetched.
@@ -1112,7 +1141,7 @@ describe('BackgroundWorkDrawer', () => {
     it('closes the scope menu on Escape without closing the drawer', () => {
       const { onClose } = setup({ nodeId: 'root' });
       fireEvent.click(scopeButton());
-      expect(screen.getByRole('menuitemradio', { name: 'This conversation' }).getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('menuitemradio', { name: 'This chat' }).getAttribute('aria-checked')).toBe('true');
       expect(screen.getByRole('menuitemradio', { name: 'Whole thread' }).getAttribute('aria-checked')).toBe('false');
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(screen.queryByRole('menu')).toBeNull();

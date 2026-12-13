@@ -1,3 +1,5 @@
+import { BusyLabel } from '../../ui/controls';
+import { RunChip } from '../workflows/RunChip';
 import React, { useId, useMemo, useRef, useState } from 'react';
 import {
   isWorkflowContainerNode,
@@ -20,7 +22,6 @@ import { buttonAt, useFocusAfterAction } from '../../../hooks/useFocusAfterActio
 import '../workflows/runChip.css';
 import './WorkflowWorkCard.css';
 import type { AgentResourceIdentity } from '../../../state/agentIdentity';
-import { resultProseVars } from '../resultProseVars';
 import { firstPlainLine } from '../subagents/subagentPresentation';
 import { formatDurationMs } from '../toolCallGrouping';
 import { useNow } from '../../../hooks/useNow';
@@ -30,6 +31,7 @@ import {
   workflowApprovalsHeading, workflowChipOf, workflowElapsedLabel, workflowNodeActivity, workflowRuntimes, workflowStartedByLabel, workflowTokensLabel,
 } from '../workflows/workflowPresentation';
 import { RuntimeDot, RuntimeNames, runtimeName } from '../workflows/RuntimeDot';
+import { ToolApprovalButtons, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import { WorktreeChanges } from '../workflows/WorktreeChanges';
 import { WorkflowSaveRow } from '../workflows/WorkflowSaveRow';
 import { useWorkflowScriptCommands, type WorkflowScriptRunCommands } from '../workflows/workflowScriptCommands';
@@ -45,7 +47,6 @@ import {
 } from './workflowCardModel';
 import { cardStages, defaultStage, leafStateIn, nodeTree, stageCount, stageRows, stageSubline, stageTally, type CardRow, type CardStage, type NodeTree, type StageState, type StageTally } from './workflowStages';
 import { Band, INNER_RADIUS, SEGMENT_COLOR, SegmentStrip, StateGlyph, WORK_CARD, WORK_CARD_CLASS } from './workCardParts';
-import { CheckIcon, CloseIcon } from '../icons';
 import { DisclosureChevron } from '../primitives';
 import { readResultValue } from './resultValue';
 import { ResultValueView } from './ResultValueView';
@@ -116,16 +117,8 @@ function ReadWhole({ backendConnectionId, id, resource }: { backendConnectionId:
 
 function StatusChip({ run, now }: { run: WorkflowRunDtoV1; now: number }) {
   const chip = workflowChipOf(run);
-  const waits = chip.kind === 'needs-you';
   return (
-    <span data-testid="background-workflow-status" data-chip={chip.kind} className="run-chip" style={{ background: chip.fill, color: chip.color }}>
-      {chip.kind === 'waiting' && <span aria-hidden>◷</span>}
-      {run.status === 'running' && chip.kind !== 'waiting' && <span aria-hidden className={waits ? 'term-dot-i' : 'term-dot-i term-dot-i--run'} />}
-      {run.status === 'completed' && <CheckIcon size="sm" />}
-      {run.status === 'failed' && <CloseIcon size="sm" />}
-      {chip.label}
-      <span className="run-chip__time">{workflowElapsedLabel(run, now)}</span>
-    </span>
+    <RunChip {...chip} time={workflowElapsedLabel(run, now)} testId="background-workflow-status" />
   );
 }
 
@@ -137,6 +130,7 @@ function optionVariant(kind: string | undefined, primary: boolean): 'reject' | '
 
 function CardApproval({ run, approval, busy, onAnswer }: { run: WorkflowRunDtoV1; approval: WorkflowApprovalDto; busy: boolean; onAnswer?: (approvalId: string, optionId: string) => void }) {
   const source = workflowApprovalSource(run, approval);
+  const toolChoices = toolApprovalChoices(approval);
   return (
     <div role="group" aria-label={`${approval.kind === 'question' ? 'Answer needed' : approval.kind && approval.kind !== 'tool' ? 'Decision needed' : 'Approval needed'}: ${approval.title}`}
       data-testid="workflow-approval" data-kind={approval.kind ?? 'tool'} style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
@@ -155,7 +149,7 @@ function CardApproval({ run, approval, busy, onAnswer }: { run: WorkflowRunDtoV1
       )}
       {onAnswer && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {approval.options.map((option, index) => (
+          {toolChoices ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={busy} onAnswer={onAnswer} /> : approval.options.map((option, index) => (
             <button key={option.optionId} type="button" disabled={busy} className="workflow-card-btn" data-variant={optionVariant(option.kind, index === 0)}
               onClick={() => onAnswer(approval.id, option.optionId)}>
               {option.name}
@@ -321,7 +315,7 @@ function LeafDetail({ id, node, runtime, model, now, indent = 0, actions }: { id
         ? <ResultValueView result={value} compact cutNote={runtime === 'claude' ? CUT_NOTE.claudeAgent : CUT_NOTE.step} />
         : json !== undefined
           ? <pre className="term-scrollbar" style={codePanel}>{json}</pre>
-          : <MarkdownContent text={node.result} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />)}
+          : <MarkdownContent text={node.result} size="sm" style={{ fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />)}
       {meta.length > 0 && row('', <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>{meta.join(' · ')}</span>)}
       <StepButtons node={node} actions={actions} />
     </dl>
@@ -658,9 +652,9 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
           </div>
           <div ref={actionsRef} className="wf-head-acts">
             {onAction && run.actions.map((action, index) => (
-              <button key={action} type="button" disabled={!!pending} aria-busy={pending === action || undefined} className="workflow-card-btn"
-                onClick={() => { focusAfter(() => buttonAt(actionsRef.current, index) ?? cardRef.current); onAction(action); }} aria-label={`${ACTION_LABEL[action]} workflow ${run.name}`}>
-                {pending === action ? `${ACTION_LABEL[action]}…` : ACTION_LABEL[action]}
+              <button key={action} type="button" aria-disabled={!!pending || undefined} aria-busy={pending === action || undefined} className="workflow-card-btn"
+                onClick={() => { if (pending) return; focusAfter(() => buttonAt(actionsRef.current, index) ?? cardRef.current); onAction(action); }} aria-label={`${ACTION_LABEL[action]} workflow ${run.name}`}>
+                <BusyLabel busy={pending === action} label={`${ACTION_LABEL[action]}…`}>{ACTION_LABEL[action]}</BusyLabel>
               </button>
             ))}
           </div>
@@ -695,12 +689,12 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
             <div data-testid="workflow-result" style={longResult && !fullResult ? { maxHeight: 220, overflow: 'hidden', maskImage: 'linear-gradient(to bottom, #000 75%, transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 75%, transparent)' } : undefined}>
               {resultValue && !resultAsJson
                 ? report !== undefined
-                  ? <MarkdownContent text={report} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
+                  ? <MarkdownContent text={report} size="sm" style={{ fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
                   : <ResultValueView result={resultValue} cutNote={CUT_NOTE.run} preview={run.partial} />
                 : resultJson !== undefined
                   // The card's clamp and "Show full result" bound it, not a scroll box.
                   ? <pre className="term-scrollbar" style={{ ...codePanel, maxHeight: 'none' }}>{resultJson}</pre>
-                  : <MarkdownContent text={run.result} size="sm" style={{ ...resultProseVars, fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />}
+                  : <MarkdownContent text={run.result} size="sm" style={{ fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />}
             </div>
             {(longResult || resultValue) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>

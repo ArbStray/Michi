@@ -22,7 +22,6 @@ vi.mock('../services/api', () => ({
   listBackendConnections: apiMocks.listBackendConnections,
   fetchTreeMessageSnapshot: vi.fn(async () => ({ messages: [] })),
   fetchTreeMessagePage: vi.fn(async () => ({ messages: [] })),
-  fetchWorkspace: vi.fn(),
   fetchWorkspaces: vi.fn(),
 }));
 

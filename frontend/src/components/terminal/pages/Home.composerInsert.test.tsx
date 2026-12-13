@@ -106,3 +106,15 @@ describe('Michi Home puts prompts into the shared composer', () => {
     expect(store.sendMessage).not.toHaveBeenCalled();
   });
 });
+
+it('settles the cards after an insert changes the composer height and stops on the next key', async () => {
+  await renderHome();
+  const below = document.querySelector<HTMLElement>('.home-below')!;
+  const cancel = vi.fn();
+  below.animate = vi.fn(() => ({ cancel }) as unknown as Animation);
+  vi.spyOn(below, 'getBoundingClientRect').mockImplementation(() => ({ top: composerText() ? 160 : 100 }) as DOMRect);
+  fireEvent.click(screen.getByTestId('home-card'));
+  await waitFor(() => expect(below.animate).toHaveBeenCalledWith([{ transform: 'translateY(-60px)' }, { transform: 'none' }], expect.anything()));
+  fireEvent.keyDown(editorOf().view.dom, { key: 'a' });
+  expect(cancel).toHaveBeenCalledOnce();
+});

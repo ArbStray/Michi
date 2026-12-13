@@ -68,8 +68,10 @@ describe('TerminalTopbar', () => {
     const last = bar.lastElementChild as HTMLElement;
     // jsdom drops -webkit-app-region; the attribute names the box that sets it.
     expect(last.hasAttribute('data-zone1-no-drag')).toBe(true);
-    expect(last.style.left).toBe('0px');
-    expect(last.style.width).toBe((bar.querySelector('.terminal-topbar-controls') as HTMLElement).style.width);
+    // Over the run of buttons only (the browser's brand at 10px through Search),
+    // so the pads around them still drag the window.
+    expect(last.style.left).toBe('10px');
+    expect(last.style.width).toBe('230px');
   });
 
   it('leaves the phone controls uncovered', () => {

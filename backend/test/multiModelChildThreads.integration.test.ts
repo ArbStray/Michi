@@ -17,6 +17,8 @@ import { SqliteMultiModelStore } from '../src/services/multiModel/store';
 import { acquireSessionRestoreLock } from '../src/services/nativeResume';
 import { chatOwner } from './helpers/owners';
 
+import { writeDefaultChatServiceTier } from '../src/services/chatServiceTierPreferences';
+
 const store = new SqliteMultiModelStore();
 let directory: string;
 let calls: Array<{ kind: 'new' | 'fork'; runtimeId: string; opts: NewAgentSessionOptions & { anchorMessageId?: string } }>;
@@ -89,8 +91,14 @@ describe('createChildThread', () => {
 
   const deps = () => ({ defaultCwd: directory, store });
 
+  test('an explicit standard tier clears the new chat’s global Ultrafast default', async () => {
+    writeDefaultChatServiceTier(getDb(), 'ultrafast');
+    (await createChildThread(input({ serviceTier: null }), deps())).release();
+    assert.equal(getNode('n-child')!.service_tier, null);
+  });
+
   test('a fresh child opens with an empty branch context and no parent', async () => {
-    const opened = await createChildThread(input({ context: 'fresh', choice: { ...input({}).choice, runtimeId: 'other' } }), deps());
+    const opened = await createChildThread(input({ serviceTier: 'ultrafast', context: 'fresh', choice: { ...input({}).choice, runtimeId: 'other' } }), deps());
     opened.release();
     assert.equal(opened.forkKind, 'fresh');
     assert.equal(calls.length, 1);
@@ -98,6 +106,7 @@ describe('createChildThread', () => {
     assert.deepEqual(calls[0].opts.branchContext, { parentNodeId: 'caller', kind: 'exact', messages: [] });
     assert.equal(calls[0].opts.parentChatId, undefined);
     const node = getNode('n-child')!;
+    assert.equal(node.service_tier, 'ultrafast');
     assert.deepEqual([node.fresh_context, node.multi_model_run_id, node.parent_node_id, node.tree_id], [1, 'wfr_run', 'caller', 'tree']);
     const edge = getDb().prepare('SELECT fork_kind, fork_boundary_message_id FROM edges WHERE target_node_id = ?').get('n-child') as Record<string, unknown>;
     assert.deepEqual({ ...edge }, { fork_kind: null, fork_boundary_message_id: null });
@@ -115,6 +124,14 @@ describe('createChildThread', () => {
     const edge = getDb().prepare('SELECT fork_kind, fork_boundary_message_id, anchor_message_id FROM edges WHERE target_node_id = ?').get('n-child') as Record<string, unknown>;
     assert.deepEqual({ ...edge }, { fork_kind: 'native', fork_boundary_message_id: 'm-ask', anchor_message_id: null });
     assert.ok(peekLiveSession('n-child'), 'the session is registered');
+  });
+
+  test('a read-only role\'s branch opens keeping only Michi\'s MCP server, fresh or forked; a write role\'s does not', async () => {
+    (await createChildThread(input({ access: 'read-only', context: 'fresh' }), deps())).release();
+    (await createChildThread(input({ access: 'read-only', childNodeId: 'n-fork' }), deps())).release();
+    (await createChildThread(input({ access: 'write', childNodeId: 'n-write' }), deps())).release();
+    (await createChildThread(input({ childNodeId: 'n-plan' }), deps())).release();
+    assert.deepEqual(calls.map((call) => [call.kind, call.opts.hostMcpOnly]), [['new', true], ['fork', true], ['fork', undefined], ['fork', undefined]]);
   });
 
   test('a fork child on another runtime gets the caller up to the ask as text', async () => {

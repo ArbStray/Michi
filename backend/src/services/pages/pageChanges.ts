@@ -1,4 +1,4 @@
-import { blockLocation, changeTargetKey, parsePageBlockInput, parsePageDatabaseOps, retainUserPageSegmentSources, pageViewProblem, rowLocation } from 'michi-shared';
+import { pageChangeUndoAvailable, blockLocation, changeTargetKey, parsePageBlockInput, parsePageDatabaseOps, validatePageComponentProps, retainUserPageSegmentSources, pageViewProblem, rowLocation } from 'michi-shared';
 import type { PageBlock, PageBlockInput, PageDatabase, PageDatabaseRow, PageDatabaseView } from 'michi-shared';
 import { checkinNodeId, companionCheckinTurnId } from 'michi-shared';
 import type {
@@ -197,6 +197,10 @@ function resourceRevision(target: ChangeTarget, owner: string): number {
   return getDatabase(target.databaseId, owner).revision;
 }
 
+function requireUndoBody(change: PageChangeDto, now: number): asserts change is PageChangeDto & { forward: TargetMutation; inverse: TargetMutation } {
+  if (!pageChangeUndoAvailable(change, now)) throw new PageWriteError(409, 'page_change_undo_unavailable', 'Undo is unavailable for this change');
+}
+
 /**
  * Puts back one applied change. A person's own change is put back only by
  * Undo of the batch it made (`allowUser`); reverting one change from the
@@ -210,6 +214,7 @@ function revertRecordedChange(changeId: string, ownerUserId: string, now?: numbe
   return pagesTransaction(() => {
     const timestamp = pageTimestamp(now);
     const change = getChange(changeId, ownerUserId, { write: true });
+    requireUndoBody(change, timestamp);
     if (change.applicationState === 'reverted') return change;
     if (change.applicationState !== 'applied' || (change.proposalState !== null && change.proposalState !== 'accepted') || (change.source.kind === 'user' && !options.allowUser)) throw conflict('Only applied agent changes can be reverted');
     const { workspaceId, head } = transitionGuard(change, ownerUserId, 'undo');
@@ -228,6 +233,7 @@ function redoRecordedChange(changeId: string, ownerUserId: string, now?: number,
   return pagesTransaction(() => {
     const timestamp = pageTimestamp(now);
     const change = getChange(changeId, ownerUserId, { write: true });
+    requireUndoBody(change, timestamp);
     if (change.applicationState === 'applied') return change;
     if (change.applicationState !== 'reverted' || (change.proposalState !== null && change.proposalState !== 'accepted') || (change.source.kind === 'user' && !options.allowUser)) throw conflict('Only reverted agent changes can be redone');
     const { workspaceId, head } = transitionGuard(change, ownerUserId, 'redo');
@@ -241,13 +247,14 @@ function redoRecordedChange(changeId: string, ownerUserId: string, now?: number,
  * The order in which a batch's changes are put back: newest first, except that a deleted
  * row or block that is another deleted item's restoration anchor goes first.
  */
-function revertOrder(records: PageChangeDto[]): PageChangeDto[] {
+function revertOrder(records: PageChangeDto[], now: number): PageChangeDto[] {
   // Reverse change order is normally right, but a deleted row or block may be
   // the recorded restoration anchor for another deleted item in the same batch.
   // Restore those anchors first, while retaining newest-first order otherwise.
   const byTarget = new Map(records.map((record) => [changeTargetKey(record.target), record]));
   const dependencies = new Map(records.map((record) => [record.id, new Set<string>()]));
   for (const record of records) {
+    requireUndoBody(record, now);
     const inverse = record.inverse;
     if ((inverse.kind !== 'block' && inverse.kind !== 'row') || inverse.op !== 'upsert') continue;
     const anchors = inverse.kind === 'block'
@@ -261,7 +268,7 @@ function revertOrder(records: PageChangeDto[]): PageChangeDto[] {
       const anchorChange = anchorKey ? byTarget.get(anchorKey) : undefined;
       if (!anchorChange || anchorChange.id === record.id) continue;
       const anchorInverse = anchorChange.inverse;
-      if ((anchorInverse.kind === 'block' || anchorInverse.kind === 'row') && anchorInverse.op === 'upsert') {
+      if ((anchorInverse?.kind === 'block' || anchorInverse?.kind === 'row') && anchorInverse.op === 'upsert') {
         dependencies.get(record.id)!.add(anchorChange.id);
       }
     }
@@ -288,14 +295,14 @@ function revertOrder(records: PageChangeDto[]): PageChangeDto[] {
 
 export function revertBatch(batchId: string, ownerUserId: string, workspaceId: string, now?: number): { reverted: string[]; conflicts: Array<{changeId:string;message:string}> } {
   const records = listChangeBatch(batchId, ownerUserId, workspaceId).filter((record) => record.applicationState === 'applied');
-  const result = applyHistoryBatch(revertOrder(records), ownerUserId, 'undo', now);
+  const result = applyHistoryBatch(revertOrder(records, pageTimestamp(now)), ownerUserId, 'undo', now);
   return { reverted: result.applied, conflicts: result.conflicts };
 }
 
 /** Redoes what `revertBatch` undid, in the reverse of its order, reporting changes that no longer apply. */
 export function redoBatch(batchId: string, ownerUserId: string, workspaceId: string, now?: number): { redone: string[]; conflicts: Array<{changeId:string;message:string}> } {
   // The reverse of the order Undo used, so anchors are redone after what they anchor.
-  const records = revertOrder(listChangeBatch(batchId, ownerUserId, workspaceId).filter((record) => record.applicationState === 'reverted')).reverse();
+  const records = revertOrder(listChangeBatch(batchId, ownerUserId, workspaceId).filter((record) => record.applicationState === 'reverted'), pageTimestamp(now)).reverse();
   const result = applyHistoryBatch(records, ownerUserId, 'redo', now);
   return { redone: result.applied, conflicts: result.conflicts };
 }
@@ -373,7 +380,7 @@ function databasesMadeBy(records: readonly PageChangeDto[], pages: readonly Made
 const blocksWithoutRevisions = (blocks: readonly PageBlock[]): unknown => canonical(blocks.map(({ rev: _rev, ...block }) => block));
 
 /** Puts a page the run made in the Trash when it is as the run left it once its own changes are undone; anything else keeps it. */
-function takeBackPage(page: MadePage, madeBy: string, owner: string, now: number): TakeBack {
+function takeBackPage(page: MadePage, owner: string, now: number): TakeBack {
   try {
     if (requirePageRecord(page.id, owner, { includeDeleted: true }).deleted_at !== null) return 'gone';
     const current = getPage(page.id, owner, { write: true });
@@ -381,7 +388,7 @@ function takeBackPage(page: MadePage, madeBy: string, owner: string, now: number
       && sameCanonical(blocksWithoutRevisions(current.blocks), blocksWithoutRevisions(page.made.blocks))
       && !hasChildPages(page.id) && !hasStandingChanges({ pageId: page.id }, owner)
       && pageOwnDatabaseIds(page.id).every((databaseId) => !hasStandingChanges({ databaseId }, owner));
-    if (!untouched) return { message: `"${current.title}", which ${madeBy} made, was changed since, so it stays` };
+    if (!untouched) return { message: `"${current.title}", which this check-in made, was changed since, so it stays` };
     deletePage(page.id, owner, { now });
     return 'removed';
   } catch (error) {
@@ -392,14 +399,14 @@ function takeBackPage(page: MadePage, madeBy: string, owner: string, now: number
 }
 
 /** Sets aside a database the run made when nothing else touched it: no rows, no page shows it, as the run first made it. */
-function takeBackDatabase(database: MadeDatabase, madeBy: string, owner: string, now: number): TakeBack {
+function takeBackDatabase(database: MadeDatabase, owner: string, now: number): TakeBack {
   try {
     if (requireDatabaseRecord(database.id, owner, { includeDeleted: true }).deleted_at !== null) return 'gone';
     const current = getDatabase(database.id, owner, { write: true });
     const shape = (value: Pick<PageDatabase, 'title' | 'columns' | 'views'>) => ({ title: value.title, columns: value.columns, views: value.views });
     const untouched = !current.rows.length && !databaseShown(database.id) && !hasStandingChanges({ databaseId: database.id }, owner)
       && sameCanonical(shape(current), shape(database.made));
-    if (!untouched) return { message: `The database "${current.title}", which ${madeBy} made, was changed since, so it stays` };
+    if (!untouched) return { message: `The database "${current.title}", which this check-in made, was changed since, so it stays` };
     setAsideUnshownDatabase(database.id, owner, { now });
     return 'removed';
   } catch (error) {
@@ -421,14 +428,12 @@ interface RecordedRun {
   /** The pages and databases it made. */
   pages: MadePage[];
   databases: MadeDatabase[];
-  /** Who made them, as a conflict's message names it. */
-  madeBy: string;
 }
 
 function checkinRun(runId: string, owner: string): RecordedRun {
   const records = listCheckinRunChanges(runId, owner);
   const pages = pagesMadeBy({ nodeId: checkinNodeId(runId), turnId: companionCheckinTurnId(runId) }, owner);
-  return { records, pages, databases: databasesMadeBy(records, pages, owner), madeBy: 'this check-in' };
+  return { records, pages, databases: databasesMadeBy(records, pages, owner) };
 }
 
 /**
@@ -460,16 +465,17 @@ function runRemaining(run: RecordedRun, owner: string): number {
  * Its suggestions still waiting for review are dismissed either way. What is
  * already undone, reviewed or taken away is skipped, so calling it again is
  * safe and may clear what a conflict left once the person sorts it out.
- * `reload` reads its records again afterwards, for what remains.
  */
-function revertRecordedRun(run: RecordedRun, reload: () => PageChangeDto[], ownerUserId: string, now?: number): RunPageChangesUndo {
+export function revertRunPageChanges(runId: string, ownerUserId: string, now?: number): RunPageChangesUndo {
   const timestamp = pageTimestamp(now);
+  const run = checkinRun(runId, ownerUserId);
   const { records, pages, databases } = run;
   const skipped: string[] = [];
   const batches = new Map<string, PageChangeDto[]>();
   for (const record of records) {
     if (record.applicationState !== 'applied') continue;
     if (!standing(record) || !targetShown(record.target, ownerUserId)) { skipped.push(record.id); continue; }
+    requireUndoBody(record, timestamp);
     batches.set(record.batchId, [...(batches.get(record.batchId) ?? []), record]);
   }
   // One order for everything, by change sequence: a page sits just before the
@@ -498,39 +504,26 @@ function revertRecordedRun(run: RecordedRun, reload: () => PageChangeDto[], owne
   }
   for (const step of steps) {
     if (step.kind === 'batch') {
-      const result = applyHistoryBatch(revertOrder(step.records), ownerUserId, 'undo', timestamp, { stopAtConflict: true });
+      const result = applyHistoryBatch(revertOrder(step.records, timestamp), ownerUserId, 'undo', timestamp, { stopAtConflict: true });
       reverted.push(...result.applied);
       if (result.conflicts.length) { conflicts.push(...result.conflicts); break; }
       continue;
     }
     const id = step.kind === 'page' ? step.page.id : step.database.id;
     const outcome = pagesTransaction(() => (step.kind === 'page'
-      ? takeBackPage(step.page, run.madeBy, ownerUserId, timestamp) : takeBackDatabase(step.database, run.madeBy, ownerUserId, timestamp)));
+      ? takeBackPage(step.page, ownerUserId, timestamp) : takeBackDatabase(step.database, ownerUserId, timestamp)));
     if (outcome === 'removed') removed.push({ kind: step.kind, id });
     else if (outcome !== 'gone') { conflicts.push({ changeId: id, message: outcome.message }); break; }
   }
-  return { reverted, dismissed, conflicts, removed, skipped, remaining: runRemaining({ ...run, records: reload() }, ownerUserId) };
-}
-
-/**
- * "Undo all" on a check-in's receipt (DESIGN-v2 §2.7): revertRecordedRun on
- * what check-in run `runId` recorded and made. W2-G1a's POST
- * /companion/runs/:runId/undo calls it, then reverts the run's Today and goal changes.
- */
-export function revertRunPageChanges(runId: string, ownerUserId: string, now?: number): RunPageChangesUndo {
-  return revertRecordedRun(checkinRun(runId, ownerUserId), () => listCheckinRunChanges(runId, ownerUserId), ownerUserId, now);
+  return { reverted, dismissed, conflicts, removed, skipped, remaining: runRemaining({ ...run, records: listCheckinRunChanges(runId, ownerUserId) }, ownerUserId) };
 }
 
 /** View definitions and their entries may be mutually dependent with the recorded
  * structural anchors. Replay that page's group atomically, checking its final graph;
  * ordinary pages and databases retain independent per-target undo behavior.
- * A block the batch took off one page and put on another (the tidy pass's
- * move, homeEditTools.ts) goes back on one page or the other, never neither:
- * those pages replay as one group too.
  * A change on a page or database in the trash or gone is left as it is and
  * reported as a conflict, so it still counts as applied and its Undo stays
- * (a run's Undo all skips these before, revertRecordedRun); taking a block it
- * moved there off a page that shows it is a conflict too.
+ * (a check-in's Undo all skips these before replay).
  * `stopAtConflict` (a check-in run's Undo all) stops at the first group that
  * fails and counts any page write error as its conflict. */
 function applyHistoryBatch(all: PageChangeDto[], owner: string, action: 'undo' | 'redo', now?: number, options: { stopAtConflict?: boolean } = {}) {
@@ -540,28 +533,11 @@ function applyHistoryBatch(all: PageChangeDto[], owner: string, action: 'undo' |
     if (!shown.has(key)) shown.set(key, targetShown(target, owner));
     return shown.get(key)!;
   };
-  const hiddenBlocks = new Set(all.flatMap((record) => (record.target.kind === 'block' && !isShown(record.target) ? [record.target.blockId] : [])));
   const records = all.filter((record) => isShown(record.target));
-  const strands = (record: PageChangeDto): boolean => {
-    const mutation = action === 'undo' ? record.inverse : record.forward;
-    return record.target.kind === 'block' && hiddenBlocks.has(record.target.blockId) && mutation.kind === 'block' && mutation.op === 'delete';
-  };
-  const joined = new Map<string, string>();
-  const groupOf = (pageId: string): string => { const next = joined.get(pageId); return next === undefined ? pageId : groupOf(next); };
-  const pageOfBlock = new Map<string, string>();
+  const pageGroups = new Map<string, PageChangeDto[]>();
   for (const record of records) if (record.target.kind === 'block') {
-    const { pageId, blockId } = record.target;
-    const other = pageOfBlock.get(blockId);
-    if (other === undefined) pageOfBlock.set(blockId, pageId);
-    else if (groupOf(other) !== groupOf(pageId)) joined.set(groupOf(pageId), groupOf(other));
-  }
-  const pageGroups = new Map<string, { pageIds: Set<string>; records: PageChangeDto[] }>();
-  for (const record of records) if (record.target.kind === 'block') {
-    const key = groupOf(record.target.pageId);
-    const group = pageGroups.get(key) ?? { pageIds: new Set<string>(), records: [] };
-    group.pageIds.add(record.target.pageId);
-    group.records.push(record);
-    pageGroups.set(key, group);
+    const id = record.target.pageId;
+    pageGroups.set(id, [...(pageGroups.get(id) ?? []), record]);
   }
   const liveBlocks = (pageId: string): PageBlock[] => {
     try { return getPage(pageId, owner).blocks; } catch (error) {
@@ -570,25 +546,24 @@ function applyHistoryBatch(all: PageChangeDto[], owner: string, action: 'undo' |
       throw error;
     }
   };
-  const atomicGroups = new Set([...pageGroups].filter(([, group]) => group.pageIds.size > 1
-    || [...group.pageIds].some((id) => liveBlocks(id).some(block => block.type === 'view')) || group.records.some(record =>
+  const atomicPages = new Set([...pageGroups].filter(([id, group]) =>
+    liveBlocks(id).some(block => block.type === 'view') || group.some(record =>
       [record.before, record.after].some(snapshot => snapshot?.kind === 'block' && snapshot.exists && snapshot.block.type === 'view')),
-  ).map(([key]) => key));
+  ).map(([id]) => id));
   const visited = new Set<string>();
   const applied: string[] = [];
   const conflicts: Array<{changeId:string;message:string}> = all.filter((record) => !isShown(record.target)).map((record) => ({
     changeId: record.id, message: `The ${record.target.kind === 'block' ? 'page' : 'database'} it changed is in the trash or gone`,
   }));
   for (const record of records) {
-    const key = record.target.kind === 'block' && atomicGroups.has(groupOf(record.target.pageId)) ? groupOf(record.target.pageId) : null;
-    if (key && visited.has(key)) continue;
-    if (key) visited.add(key);
-    const group = key ? pageGroups.get(key)!.records : [record];
+    const pageId = record.target.kind === 'block' && atomicPages.has(record.target.pageId) ? record.target.pageId : null;
+    if (pageId && visited.has(pageId)) continue;
+    if (pageId) visited.add(pageId);
+    const group = pageId ? pageGroups.get(pageId)! : [record];
     try {
       pagesTransaction(() => {
-        if (group.some(strands)) throw conflict('The page it moved to or from is in the trash');
-        for (const item of group) (action === 'undo' ? revertRecordedChange : redoRecordedChange)(item.id, owner, now, { allowUser: true, deferViewValidation: !!key });
-        for (const pageId of key ? pageGroups.get(key)!.pageIds : []) {
+        for (const item of group) (action === 'undo' ? revertRecordedChange : redoRecordedChange)(item.id, owner, now, { allowUser: true, deferViewValidation: !!pageId });
+        if (pageId) {
           const problem = pageViewProblem(getPage(pageId, owner).blocks);
           if (problem) throw conflict(problem);
         }
@@ -643,6 +618,7 @@ function resolveProposal(changeId: string, owner: string, now?: number, editedIn
     if (action === 'reopen') {
       if (change.proposalState === 'pending') return change;
       if (change.proposalState !== 'dismissed') throw conflict('Only dismissed proposals can be reopened');
+      requireUndoBody(change, timestamp);
       const next = updateChange(change.id, owner, { proposalState: 'pending', resolvedAt: timestamp });
       invalidateTarget(change.target, owner, timestamp);
       return next;
@@ -708,6 +684,7 @@ function invalidateTarget(target: ChangeTarget, owner: string, now: number): voi
 function acceptedMutations(change: PageChangeDto, before: TargetSnapshot, edited: EditableProposal | undefined, now: number, owner: string): {
   before: TargetSnapshot; after: TargetSnapshot; forward: TargetMutation; inverse: TargetMutation;
 } {
+  if (!change.forward || !change.inverse) throw conflict('The proposal has no body');
   if (change.target.kind === 'block') {
     const target = change.target;
     if (change.forward.kind !== 'block') throw conflict();
@@ -819,10 +796,8 @@ function acceptedMutations(change: PageChangeDto, before: TargetSnapshot, edited
     const componentId = config.componentId;
     const propsInput = config.props;
     if (!componentId || propsInput === undefined) throw new PageWriteError(400, 'invalid', 'Invalid custom view component configuration');
-    const version = pageComponents.read(
-      before.database.workspaceId, owner, componentId, config.pinnedVersion,
-    ).version;
-    const props = pageComponents.validateProps(before.database.workspaceId, owner, componentId, version, propsInput);
+    const { version, propsSchema } = pageComponents.read(before.database.workspaceId, owner, componentId, config.pinnedVersion);
+    const props = validatePageComponentProps(propsSchema, propsInput);
     if (props === null) throw new PageWriteError(400, 'invalid', 'Invalid custom view component props');
     const acceptedView: PageDatabaseView = { ...candidate, config: { ...config, pinnedVersion: version, props }, edit: { at: now } };
     const liveDatabase = getDatabase(change.target.databaseId, owner, { write: true });

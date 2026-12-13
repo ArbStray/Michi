@@ -331,10 +331,10 @@ function HeatmapCard({ activity }: { activity: ProfileActivity }) {
       <div className="heatmap-card__top">
         <div className="heatmap-card__title">
           <h3>activity</h3>
-          <em>{formatCompact(activity.totalNodes)} nodes · {formatCompact(activity.totalThreads)} threads · {formatCompact(activity.totalMessages)} messages</em>
+          <em>{formatCompact(activity.totalNodes)} chats · {formatCompact(activity.totalThreads)} threads · {formatCompact(activity.totalMessages)} messages</em>
         </div>
         <div className="seg-toggle" role="tablist" aria-label="Heatmap metric" onKeyDown={onMetricKeyDown}>
-          {METRICS.map((m) => <MetricButton key={m} metric={m} activeMetric={metric} onSelect={setMetric}>{m}</MetricButton>)}
+          {METRICS.map((m) => <MetricButton key={m} metric={m} activeMetric={metric} onSelect={setMetric}>{m === 'nodes' ? 'chats' : m}</MetricButton>)}
         </div>
       </div>
 
@@ -411,14 +411,14 @@ function MetricButton({
 function metricLabel(metric: ActivityMetric): string {
   if (metric === 'messages') return 'messages sent';
   if (metric === 'branches') return 'branches';
-  return 'nodes';
+  return 'chats';
 }
 
 function formatMetricCount(value: number, metric: ActivityMetric): string {
   const formatted = formatCompact(value);
   if (metric === 'messages') return `${formatted} ${value === 1 ? 'message' : 'messages'} sent`;
   if (metric === 'branches') return `${formatted} ${value === 1 ? 'branch' : 'branches'}`;
-  return `${formatted} ${value === 1 ? 'node' : 'nodes'}`;
+  return `${formatted} ${value === 1 ? 'chat' : 'chats'}`;
 }
 
 function formatCompact(value: number): string {
@@ -741,6 +741,7 @@ function AccountSettings({
 
 // ─── brand mark ──────────────────────────────────────────────────────────
 
+/* eslint-disable michi/no-hex-colour -- Google's logo colours, not theme-driven */
 function GoogleGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden>
@@ -751,6 +752,7 @@ function GoogleGlyph() {
     </svg>
   );
 }
+/* eslint-enable michi/no-hex-colour */
 
 // ─── styles (scoped under .profile-page) ──────────────────────────────────
 

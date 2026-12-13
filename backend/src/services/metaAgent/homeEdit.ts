@@ -4,7 +4,7 @@ import { getFirstRun } from '../pages/firstRun';
 import { getLayoutPreferences, listLayoutRules } from '../pages/layoutRules';
 import { pageRole, pageTextBudget, pageTextSize } from '../pages/pageBudget';
 import { createHomeRun, lastHomeEdit, liveHomeRun, setHomeRunFingerprint, type HomeRunRecord } from './firstRunStore';
-import { HOME_WRITE_ORDER_NOTE } from './firstRunWriter';
+import { HOME_WRITE_ORDER_NOTE, SHORT_SENTENCE } from './firstRunWriter';
 
 /**
  * The editor pass. Incremental maintenance writes what each finished
@@ -106,6 +106,22 @@ export function listTopicPages(homePageId: string, ownerUserId: string, now = Da
   });
 }
 
+/** How many days of a workspace's activity its Spaces Home tile draws (topic-map draws the last 14). */
+const TILE_DAYS = 14;
+
+/**
+ * The days a workspace moved, as its Spaces Home tile draws them: the days the conversations behind its home and
+ * its topic pages were written, within the last TILE_DAYS, newest first, and the newest such day of the last 60.
+ */
+export function workspaceActivity(homePageId: string, ownerUserId: string, now = Date.now()): { activity: string[]; lastActive: string | null } {
+  const home = getDb().prepare('SELECT blocks FROM pages WHERE id=? AND owner_user_id=?').get(homePageId, ownerUserId) as { blocks: string } | undefined;
+  const days = new Set(home ? sourceDays(JSON.parse(home.blocks) as PageBlock[], now) : []);
+  for (const topic of listTopicPages(homePageId, ownerUserId, now)) for (const day of topic.activity) days.add(day);
+  const sorted = [...days].sort().reverse();
+  const since = new Date(now - (TILE_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+  return { activity: sorted.filter((day) => day >= since), lastActive: sorted[0] ?? null };
+}
+
 interface PassCheck { pageId: string; revision: number; last: ReturnType<typeof lastHomeEdit>; lastRevision: number }
 
 /** Model-free: whether a page changed since its last pass ended and the wait is over; its size is checked after. */
@@ -190,7 +206,7 @@ export function homeEditPrompt(input: { runId: string; workspaceName: string; wo
     '   - a task waiting on the person only if they must decide, reply or confirm something now; one that waits on someone else or on an agent becomes doing.',
     '   Leave a status a person set (statusSetBy "user"): your change to it becomes a suggestion. Never invent a task, an outcome or a reason.',
     `4. Plan the rest of the home as one maintenance_write_page call (at most ${PAGE_LIMITS.opsPerEdit} operations), in this order:`,
-    '   - a status block: label (a few words) with a tone, and a summary of at most two short sentences on where things stand;',
+    `   - a status block: label (a few words) with a tone, and a summary of at most two sentences (each ${SHORT_SENTENCE}) on where things stand;`,
     '   - a lanes block for who acts next, lanes in this order and named in the page\'s language: what the person decides (who user, tone warn), what the person does by hand (who user), what an agent is doing (who agent, tone info), what waits on others (who other). At most 5 cards a lane, the most blocking first; each card one line, tag = its topic page\'s title, at = when it came up, pageId = its topic page. Draw them from the tidied tasks and the page; leave a lane empty rather than padding it;',
     '   - a topic-map block with one topic per topic page, the most pressing first: title and pageId of the page, state in a few words with a tone (warn: waits on the person; danger: blocked; info: moving; success: done), line = where it stands in one line, open = how many of its things wait on the person, activity = the topic page\'s activity days.',
     '   Delete what is finished, superseded, or older than a week unless it still blocks something, and history the page restates. Where blocks disagree (two statuses of the same thing), keep the newest and delete the rest. Write each fact once.',

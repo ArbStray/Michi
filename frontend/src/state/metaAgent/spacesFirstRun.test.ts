@@ -21,8 +21,6 @@ import {
   firstRunActive,
   firstRunClosed,
   firstRunProgress,
-  isWorkspaceHomeNew,
-  markWorkspaceHomeOpened,
   readSpacesFirstRun,
   resetSpacesFirstRunStore,
   retrySpacesFirstRunNow,
@@ -51,7 +49,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetSpacesFirstRunStore();
   for (const fn of Object.values(api)) fn.mockReset();
-  localStorage.removeItem('michi.spaces-home.opened');
   visibility = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
 });
@@ -245,18 +242,5 @@ describe('useSpacesFirstRun', () => {
     expect(api.retry).toHaveBeenCalledWith('remote-box', 'remote:remote-box:ws-1');
     expect(readSpacesFirstRun('remote-box').data?.workspaces[0].firstRun?.state).toBe('queued');
     expect(readSpacesFirstRun('local').data).toBeNull();
-  });
-});
-
-describe('New on a written workspace home', () => {
-  it('holds until the home is opened after it was written, and not for an empty workspace', () => {
-    expect(isWorkspaceHomeNew('local', 'ws-1', run('done', 3, 3, 50))).toBe(true);
-    expect(isWorkspaceHomeNew('local', 'ws-1', run('done', 0, 0, 50))).toBe(false);
-    expect(isWorkspaceHomeNew('local', 'ws-1', run('reading', 1, 3, 50))).toBe(false);
-    markWorkspaceHomeOpened('local', 'ws-1', 50);
-    expect(isWorkspaceHomeNew('local', 'ws-1', run('done', 3, 3, 50))).toBe(false);
-    expect(isWorkspaceHomeNew('local', 'ws-1', run('done', 3, 3, 60))).toBe(true);
-    expect(isWorkspaceHomeNew('remote', 'ws-1', run('done', 3, 3, 50))).toBe(true);
-    expect(JSON.parse(localStorage.getItem('michi.spaces-home.opened')!)).toEqual({ 'local|ws-1': 50 });
   });
 });

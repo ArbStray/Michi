@@ -1,6 +1,8 @@
 import type { StructuredCompletion, StructuredCompletionUsage } from '../../contract/types';
 import { abortable } from '../../core/runtimeLifecycle';
 import { parseJsonAnswer } from '../../core/structuredAnswer';
+import { CodexAgentMessages } from './codexAgentMessages';
+import { checkToolFreeMcp } from './codexProtocol';
 import type { CodexAppServerClient } from './CodexAppServerClient';
 
 /**
@@ -90,35 +92,44 @@ export async function completeCodexStructured(opts: CodexStructuredOptions): Pro
   }) as Record<string, unknown>;
   const threadId = threadIdOf(started);
   if (!threadId) throw new Error('codex thread/start did not return a threadId');
-  let output = '';
+  const messages = new CodexAgentMessages();
   let usage: StructuredCompletionUsage | null = null;
   let turnId: string | undefined;
   let timer: NodeJS.Timeout | undefined;
   let unsubscribe = () => {};
+  let unsubscribeExit = () => {};
   const interrupt = () => {
     if (turnId) void opts.client.request('turn/interrupt', { threadId, turnId }, 5_000).catch(() => {});
   };
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const completed = new Promise<void>((resolve, reject) => {
-    timer = setTimeout(() => { interrupt(); reject(new Error(`codex structured answer timed out after ${timeoutMs} ms`)); }, timeoutMs);
-    unsubscribe = opts.client.onNotification(threadId, (method, params) => {
-      if (method === 'turn/started') {
-        const id = (params.turn as { id?: string } | undefined)?.id;
-        if (typeof id === 'string') turnId = id;
-        return;
-      }
-      if (method === 'item/agentMessage/delta' && typeof params['delta'] === 'string') { output += params['delta']; return; }
-      if (method === 'thread/tokenUsage/updated') { usage = usageOf(params) ?? usage; return; }
-      if (method !== 'turn/completed') return;
-      const turn = (params['turn'] ?? params) as Record<string, unknown>;
-      if (turn['status'] === 'failed') reject(new Error('codex structured answer turn failed'));
-      else if (turn['status'] === 'interrupted') reject(new Error('codex structured answer was interrupted'));
-      else resolve();
-    });
-  });
   const onAbort = () => interrupt();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    const check = checkToolFreeMcp(opts.client, threadId, 'structured');
+    await (opts.signal ? abortable(check, opts.signal) : check);
+    opts.signal?.throwIfAborted();
+    const completed = new Promise<void>((resolve, reject) => {
+      unsubscribeExit = opts.client.onExit(reject);
+      timer = setTimeout(() => { interrupt(); reject(new Error(`codex structured answer timed out after ${timeoutMs} ms`)); }, timeoutMs);
+      unsubscribe = opts.client.onNotification(threadId, (method, params) => {
+        if (method === 'turn/started') {
+          const id = (params.turn as { id?: string } | undefined)?.id;
+          if (typeof id === 'string') turnId = id;
+          return;
+        }
+        if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') messages.delta(params.itemId, params.delta);
+        if (method === 'item/completed') {
+          const item = params.item as Record<string, unknown> | undefined;
+          if (item?.type === 'agentMessage') messages.complete(item);
+        }
+        if (method === 'thread/tokenUsage/updated') { usage = usageOf(params) ?? usage; return; }
+        if (method !== 'turn/completed') return;
+        const turn = (params['turn'] ?? params) as Record<string, unknown>;
+        if (turn['status'] === 'failed') reject(new Error('codex structured answer turn failed'));
+        else if (turn['status'] === 'interrupted') reject(new Error('codex structured answer was interrupted'));
+        else resolve();
+      });
+    });
     await Promise.all([
       opts.client.request('turn/start', {
         threadId,
@@ -133,10 +144,12 @@ export async function completeCodexStructured(opts: CodexStructuredOptions): Pro
       }),
       opts.signal ? abortable(completed, opts.signal) : completed,
     ]);
+    const output = messages.answer();
     return { value: parseJsonAnswer(output), text: output, model: opts.model, usage };
   } finally {
     if (timer) clearTimeout(timer);
     opts.signal?.removeEventListener('abort', onAbort);
+    unsubscribeExit();
     unsubscribe();
     void opts.client.request('thread/unsubscribe', { threadId }, 2_000).catch(() => {});
   }

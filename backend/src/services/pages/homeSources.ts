@@ -62,8 +62,8 @@ function messageFor(nodeId: string, messageId: string): MessageRow | null {
   const select = 'SELECT id,role,content,created_at FROM messages WHERE node_id=? AND id=?';
   const direct = db.prepare(select).get(nodeId, messageId) as unknown as MessageRow | undefined;
   if (direct) return direct;
-  // Runtime message ids Michi recorded for its own messages (Claude and Kiro fork anchors).
-  const anchored = (db.prepare(`SELECT message_id AS id FROM claude_fork_anchors WHERE node_id=? AND native_message_id=?
+  // Runtime message ids Michi recorded for its own messages.
+  const anchored = (db.prepare(`SELECT message_id AS id FROM native_fork_anchors WHERE node_id=? AND native_message_id=?
       UNION ALL SELECT assistant_message_id AS id FROM kiro_fork_anchors WHERE node_id=? AND native_message_id=? LIMIT 1`)
     .get(nodeId, messageId, nodeId, messageId) as { id: string } | undefined)?.id;
   return anchored ? db.prepare(select).get(nodeId, anchored) as unknown as MessageRow | undefined ?? null : null;

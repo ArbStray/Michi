@@ -11,7 +11,9 @@
 .mm-card.is-plan {
   box-shadow: inset 2px 0 0 var(--term-waiting);
 }
-.mm-card button {
+/* Hand-rolled buttons take the card's type and ink; the Button primitive
+   (.ui-btn: Start, Save rules, Cancel) keeps its own. */
+.mm-card button:not(.ui-btn) {
   font: inherit;
   color: inherit;
 }
@@ -72,8 +74,6 @@
   cursor: not-allowed;
 }
 .mm-card .c-ok { color: var(--term-digest); }
-.mm-card .c-run { color: var(--term-run); }
-.mm-card .c-wait { color: var(--term-waiting-text); }
 .mm-card .c-fail { color: var(--term-danger-text); }
 
 /* header: [kind icon] Title … [status chip] */
@@ -426,7 +426,8 @@
    then a column is at least 176px: three from 560px, four from 752px. The
    answers cap the count and, where three or four fit, leave no last row of
    one (--cb-at2/3/4 from tileStyle, cardTiles.ts). Past a width the columns
-   change in one frame (TR-41). The head and the answer are the column's
+   change in one frame (TR-41); wrapping flex rows, not a grid, as .t-cb-tiles
+   (ChatBlocksView.css) says why. The head and the answer are the column's
    button; what the branch's row shows once it ended follows outside it: the
    step's notice, its Retry and Replace model, then the Runs it spawned
    (StepRunChildren). */
@@ -436,10 +437,11 @@
 }
 .mm-card .mm-cols__grid {
   --mm-cols: 1;
-  display: grid;
-  grid-template-columns: repeat(var(--mm-cols), minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0 16px;
 }
+.mm-card .mm-cols__grid > * { flex: 0 0 calc((100% - (var(--mm-cols) - 1) * 16px) / var(--mm-cols)); }
 @container mm-cols (width >= 400px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at2); } }
 @container mm-cols (width >= 560px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at3); } }
 @container mm-cols (width >= 752px) { .mm-card .mm-cols__grid { --mm-cols: var(--cb-at4); } }
@@ -512,6 +514,25 @@
   padding-top: 4px;
 }
 .mm-card .mm-prow .r1 { flex-wrap: wrap; row-gap: 4px; }
+/* A narrow card (a phone, a narrow pane): the model's name with Replace and
+   Remove on the first line, the context tag and the prompt on the second, so
+   neither the name nor the actions wrap under the avatar (owner pick A2,
+   2026-12-02). A row with no tag (the compare skin) starts its prompt under the name. */
+.mm-card .mm-plan-list { container: mm-plan / inline-size; }
+@container mm-plan (width < 520px) {
+  .mm-card .mm-prow .r1 {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 4px;
+  }
+  .mm-card .mm-prow .r1 > .mm-avatar { grid-row: 1; grid-column: 1; }
+  .mm-card .mm-prow .r1 > .who { grid-row: 1; grid-column: 2 / 4; }
+  .mm-card .mm-prow .r1 > .acts2 { grid-row: 1; grid-column: 4; }
+  .mm-card .mm-prow .r1 > .ctxq { grid-row: 2; grid-column: 2; justify-self: start; }
+  .mm-card .mm-prow .r1 > .prompt { grid-row: 2; grid-column: 3 / -1; }
+  .mm-card .mm-prow .r1:not(:has(> .ctxq)) > .prompt { grid-column: 2 / -1; }
+}
 .mm-card .mm-prow .who { flex: 0 1 auto; max-width: 40%; }
 .mm-card .mm-prow .prompt {
   flex: 1 1 120px;
@@ -632,14 +653,26 @@
    the row's layout (the .t-msg-actions pattern in index.css). The row's
    icon buttons always show there (.t-reveal), at the size of a tap. */
 @media (hover: none) and (pointer: coarse) {
+  /* A card's decision buttons (Start / Cancel, Save rules / Discard) take a tap at 40px, as a chat card's do. */
+  .mm-card .mm-foot__acts .ui-btn:not(.ui-btn--sm) {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px 14px;
+  }
   .mm-card .acts2 .t-icon-btn {
     min-width: 40px;
     min-height: 40px;
     margin: -8px;
   }
+  /* The tag keeps its bordered size; an ::after takes the tap at 40px (the .wf-plan-chip pattern). */
   .mm-card .ctxq {
-    min-height: 40px;
-    margin-block: -8px;
+    position: relative;
+    min-height: 28px;
+  }
+  .mm-card .ctxq::after {
+    content: '';
+    position: absolute;
+    inset: -6px -4px;
   }
   .mm-card .linkbtn,
   .mm-card .addlink {
@@ -656,6 +689,10 @@
 
 /* Inside the body's Reveal, so the space opens and shuts with it. */
 .mm-plan-result__body { margin-top: 6px; }
+.mm-plan-result__body[data-prompt-preview] {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+  max-height: 3lh; overflow: clip;
+}
 .mm-plan-result__line {
   display: inline-flex;
   align-items: center;

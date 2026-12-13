@@ -1,14 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MichiDbEditOp, MichiDbView, MichiDbViewType, PageChangeDto, PageComponentSource, ThreadCardItem } from 'michi-shared';
-import { isTaskDb, taskThreadIds, TASK_COLUMN } from 'michi-shared';
+import { PAGE_CHANGE_UNDO_MS, isTaskDb, taskThreadIds, TASK_COLUMN } from 'michi-shared';
 import { CustomDatabaseView } from './components/CustomDatabaseView';
 import { changePageChange, pageEditFailure } from '../../../services/api/pages';
 import { fetchTaskOrigin } from '../../../services/api/taskDatabase';
 import { useOptionalChatProjects } from '../../../state/chatStore';
 import { openExactSourcePopover, openThreadCard } from '../../../state/sourceNav/sourceNav';
 import { notifyPageChanged } from '../../../state/pages/pageEvents';
-import { batchOutcomeNotice, revertPageBatches, undoPageBatches, UNDO_FAILED, writtenBatchIds } from '../../../state/pages/pageUndo';
+import { undoPageBatches, writtenBatchIds } from '../../../state/pages/pageUndo';
 import { recordUndo } from '../../../state/undoStack';
 import { usePageDatabase } from '../../../state/pages/usePageDatabase';
 import { DatabaseView } from '../content/db/DatabaseView';
@@ -24,8 +23,6 @@ import { workspaceConversations } from './taskConversations';
 import { useTaskUpkeep } from './useTaskUpkeep';
 import { useThreadStates } from './useThreadStates';
 
-/** The toast after Undo on a task board's latest Pages upkeep update. */
-const UPKEEP_UNDONE = 'Undid the Pages upkeep update';
 import './nativeDatabase.css';
 import { Button } from '../../ui/controls';
 
@@ -114,13 +111,17 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
       if (!undoing && batchIds.length) {
         // A reorder is undone by moving the card back as a new edit: reverting the batch would fight the renumbered neighbours.
         const back = options?.undoOps;
+        const undoUntil = (answer?.changes.applied[0]?.createdAt ?? Date.now()) + PAGE_CHANGE_UNDO_MS;
         const revert = undoPageBatches(connectionId, batchIds.map((batchId) => ({
           batchId, workspaceId, changed: [{ backendConnectionId: connectionId, workspaceId, databaseId }],
         })), options?.undo ? 'Move it back yourself.' : 'Change it back yourself.');
         recordUndo({
           label,
           undo: back
-            ? async () => (await saveRef.current?.(back, 'Moved it back', undefined, true)) || "Couldn't undo the move."
+            ? async () => {
+              if (Date.now() >= undoUntil) return false;
+              return (await saveRef.current?.(back, 'Moved it back', undefined, true)) || "Couldn't undo the move.";
+            }
             : async () => {
               try {
                 return await revert();
@@ -145,29 +146,14 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
   }, [connectionId, database, databaseId, edit, ownerReadOnly, refresh, stale, status, workspaceId]);
   saveRef.current = save;
 
-  // Pages upkeep of a task board: its marks, its suggestions, and its latest update with Undo.
+  // Pages upkeep of a task board: its marks, its suggestions, and its latest update.
   const upkeep = useTaskUpkeep({ connectionId, workspaceId, databaseId, revision: database?.revision ?? null, enabled: tasks });
   const refreshUpkeep = upkeep.refresh;
-  const [undoing, setUndoing] = useState(false);
   const afterChange = useCallback(() => {
     refresh();
     refreshUpkeep();
     notifyPageChanged({ backendConnectionId: connectionId, workspaceId, databaseId });
   }, [connectionId, databaseId, refresh, refreshUpkeep, workspaceId]);
-  const undoUpkeep = useCallback(async (batchId: string) => {
-    setUndoing(true);
-    try {
-      // afterChange tells the other views, whatever the outcome.
-      const outcome = await revertPageBatches(connectionId, [{ batchId, workspaceId, changed: [] }]);
-      const notice = batchOutcomeNotice(outcome, 'undone');
-      if (notice) toast.error(notice);
-      else toast(UPKEEP_UNDONE);
-    } catch {
-      toast.error(UNDO_FAILED);
-    }
-    setUndoing(false);
-    afterChange();
-  }, [afterChange, connectionId, workspaceId]);
   const decide = useCallback(async (change: PageChangeDto, action: 'accept' | 'dismiss', edited?: AcceptedPageEdit) => {
     setWriteNotice(null);
     try {
@@ -218,7 +204,7 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
     <div className="native-db-head">
       <h2 className="spaces-home-h2">{title}</h2>
       {tasks && <span className="native-db-head__count michi-doc-mono">{database.rows.length}</span>}
-      <span className="michi-tag native-db-head__tag">{tasks ? 'Tasks' : 'Database'} · {VIEW_TYPE_LABEL[type ?? 'table']} view</span>
+      <span className="michi-tag native-db-head__tag">{VIEW_TYPE_LABEL[type ?? 'table']}</span>
     </div>
   ) : null;
   if (isReadOnly) {
@@ -273,8 +259,6 @@ function NativeDatabase({ databaseId, workspaceId, connectionId, viewId, compact
         <TaskUpkeepLine
           upkeep={upkeep.activity.latestUpkeep}
           now={Date.now()}
-          undoing={undoing}
-          onUndo={() => { void undoUpkeep(upkeep.activity!.latestUpkeep!.batchId); }}
           onOpenSource={openSource}
         />
       )}

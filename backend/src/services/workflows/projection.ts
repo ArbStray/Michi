@@ -442,8 +442,9 @@ export function projectScriptRun(input: ScriptRunProjectionInput): ScriptRunPatc
 }
 
 export interface ScriptPlanViewInput {
+  startRequested?: boolean;
   phase: ScriptRunPhase;
-  /** Whether Start was pressed (or a recipe started on its own): a run cancelled before it is a cancelled plan. */
+  /** Whether execution began. A run cancelled while Start was queued is a cancelled plan. */
   started: boolean;
   planRevision: number;
   meta: WorkflowScriptMetaV1;
@@ -472,6 +473,7 @@ export function scriptPlanView(input: ScriptPlanViewInput): WorkflowScriptPlanVi
   return {
     phase,
     planRevision: input.planRevision,
+    ...(proposed && input.startRequested ? { startRequested: true } : {}),
     phases: input.meta.phases,
     roles: input.roles,
     ...(proposed ? { script: input.script } : {}),

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, type Variants } from 'motion/react';
-import type { BlockSource, MichiPageBlock, PageBlock, PageEditOp, SpaceSummaryDto } from 'michi-shared';
+import type { BlockSource, MichiPageBlock, PageBlock, PageEditOp } from 'michi-shared';
 import { DUR, TRANSITION } from '../../../motion/tokens';
 import { PAGE_COMPONENT_LIMITS, isComponentRecord, validatePageComponentProps } from 'michi-shared';
 import type { JsonSchema, PageComponent } from 'michi-shared';
@@ -15,17 +15,18 @@ import { usePage, type PageApplyResult } from '../../../state/pages/usePage';
 import { pageIsWithin, pageSpaceSubtree, usePageActions } from './usePageActions';
 import NativePageDocument, { companionBlockTarget, spaceBlockTitle, useCompanionTargeting } from './NativePageDocument';
 import { dispatchPageHelperDraft } from '../../../state/pages/pageHelperDraft';
-import { isCompanionActor } from 'michi-shared';
-import { useCompanionName } from '../../../state/companion/companionName';
 import { openCompanionPanel, type CompanionPanelTarget } from '../../../state/companion/companionPanel';
-import { companionActorName } from '../content/db/taskActivity';
 import NativeDatabase from './NativeDatabase';
 import { NativeTaskView } from './NativeTaskView';
 import SpaceOutline from './SpaceOutline';
 import './spaces.css';
+import './pageActions.css';
 import { DocumentShell } from '../content/page/DocumentShell';
 import { MichiMenu } from '../content/page/MichiMenu';
-import { MoreIcon, SettingsIcon } from '../icons';
+import { GridIcon, KanbanIcon, MoreIcon, SettingsIcon, TableIcon } from '../icons';
+import { HoverTip } from '../../ui/Popover';
+import { ModalShell } from '../../ui/ModalShell';
+import { Button } from '../../ui/controls';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { useSpaces } from '../../../state/pages/useSpaces';
 import { formatMichiAgo } from '../content/michiFormat';
@@ -91,18 +92,6 @@ function defaultComponentProps(schema: JsonSchema | null | undefined): Record<st
   return validated;
 }
 
-/**
- * `Page · rabbitholes · created by you`: the Space's workspace and who made
- * it. The user's own agent goes by its name, its background upkeep as
- * "<name> · Pages upkeep" (DESIGN-v2 §1.5, §2.7).
- */
-export function spaceCaption(workspaceName: string, createdBy: SpaceSummaryDto['createdBy'], name: string): string {
-  const by = createdBy === 'user' ? 'created by you'
-    : isCompanionActor(createdBy) ? `created by ${companionActorName(createdBy, name)}`
-    : createdBy === 'agent' ? 'created by an agent' : null;
-  return ['Page', workspaceName, by].filter(Boolean).join(' · ');
-}
-
 /** The line under a Space page's title: pages inside, how many conversations wrote here, when it last changed. */
 export function spaceMetaLine({ pagesInside, parentTitle, conversations, updatedAt, state, now = Date.now() }: {
   pagesInside: number | null;
@@ -121,6 +110,58 @@ export function spaceMetaLine({ pagesInside, parentTitle, conversations, updated
   ].filter(Boolean).join(' · ');
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
+
+/** One question the small dialog asks. `submit` checks or carries out the answer; what it throws shows in the dialog. */
+type FieldPrompt = {
+  id: number;
+  title: string;
+  label: string;
+  value: string;
+  action: string;
+  busyLabel?: string;
+  multiline?: boolean;
+  submit(value: string): Promise<void>;
+  cancel(): void;
+};
+
+/** One field, Cancel and the action, built like the New page dialog (usePageActions). */
+function FieldDialog({ prompt, onClose }: { prompt: FieldPrompt; onClose(): void }) {
+  const [value, setValue] = React.useState(prompt.value);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const running = React.useRef(false);
+  const cancel = () => { if (running.current) return; prompt.cancel(); onClose(); };
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (running.current || !value.trim()) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await prompt.submit(value);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Couldn’t save this.');
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return <ModalShell open onClose={cancel} title={prompt.title} width={420} dismissible={!busy} captureEscape>
+    <form className="page-action-form" onSubmit={(event) => void submit(event)}>
+      <label>{prompt.label}{prompt.multiline
+        ? <textarea className="ui-input" rows={8} spellCheck={false} value={value} disabled={busy} autoFocus onChange={(event) => setValue(event.target.value)} />
+        : <input className="ui-input" value={value} disabled={busy} autoFocus onFocus={(event) => event.target.select()} onChange={(event) => setValue(event.target.value)} />}</label>
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <Button variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
+        <Button busy={busy} busyLabel={prompt.busyLabel} type="submit" variant="primary" disabled={!value.trim()}>{prompt.action}</Button>
+      </footer>
+    </form>
+  </ModalShell>;
+}
+
+const databaseFailure = (error: unknown) => (error instanceof Error ? error.message : 'Could not add the database reference.');
 
 type DatabaseRowRef = { databaseId: string; rowId: string; text: string };
 
@@ -176,12 +217,11 @@ function PanelReveal({ column, children }: { column: () => Element | null; child
   );
 }
 
-function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
+function SpaceView({ route, onBack, onOpenPage, onOpenSource }: {
   route: Extract<SpaceRoute, { type: 'space' }>;
   onBack(): void;
   onOpenPage(route: OpenNativePageRoute): void;
   onOpenSource?: (source: BlockSource & { kind: 'chat' | 'helper' }) => void | boolean | Promise<void | boolean>;
-  changesPanel?: React.ReactNode;
 }) {
   const identity = { backendConnectionId: route.backendConnectionId, workspaceId: route.workspaceId };
   const { openPagePane, revealBackendNode } = useChatActions();
@@ -196,7 +236,6 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
   const pageTree = React.useMemo(() => pageSpaceSubtree(pages ?? [], route.pageId), [pages, route.pageId]);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const companionName = useCompanionName();
   // Thread cards and a conflict's versions open their conversation the way the homes' rows do.
   const { openThread } = useHomeNavigation(route.backendConnectionId, route.pageId);
   // The Spaces sidebar carries the page tree; the outline (Move, headings) opens as a panel from the page menu.
@@ -219,6 +258,14 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
   }, [panel]);
   const layoutRules = useLayoutRulesMenu({ pageId: route.pageId, backendConnectionId: route.backendConnectionId, readOnly });
   const [componentInsertAfter, setComponentInsertAfter] = React.useState<string | null | undefined>(undefined);
+  // Add database: the menu of the workspace's databases, hung where Add below was open.
+  const [databaseMenu, setDatabaseMenu] = React.useState<{ anchor: HTMLElement; afterId: string; databases: Array<{ id: string; title: string }> } | null>(null);
+  const [fieldPrompt, setFieldPrompt] = React.useState<FieldPrompt | null>(null);
+  const fieldPromptSeq = React.useRef(0);
+  /** Asks one thing in the small dialog. Resolves with what `read` made of the answer, or undefined when cancelled; what `read` throws stays in the dialog. */
+  const askField = React.useCallback(<T,>(ask: Pick<FieldPrompt, 'title' | 'label' | 'value' | 'action' | 'busyLabel' | 'multiline'>, read: (value: string) => T | Promise<T>) => new Promise<T | undefined>((resolve) => {
+    setFieldPrompt({ ...ask, id: ++fieldPromptSeq.current, submit: async (value) => { resolve(await read(value)); }, cancel: () => resolve(undefined) });
+  }), []);
 
   const changePage = (pageId: string) => onOpenPage({ pageId, workspaceId: route.workspaceId, backendConnectionId: route.backendConnectionId });
   const pageActions = usePageActions({
@@ -242,19 +289,23 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
       const detail = await readPageComponent(component.id, route.workspaceId, route.backendConnectionId, version);
       if (!detail.component?.enabled || detail.version.version !== version) throw new Error('This component version is no longer available. Refresh the library and try again.');
       const initialProps = defaultComponentProps(detail.version.propsSchema);
-      const propsInput = window.prompt('Component properties (JSON object), validated against its saved schema.', JSON.stringify(initialProps, null, 2));
-      if (propsInput === null) return;
-      let requestedProps: unknown;
-      try { requestedProps = JSON.parse(propsInput); }
-      catch { throw new Error('Component properties must be valid JSON.'); }
-      const props = isComponentRecord(requestedProps) ? validatePageComponentProps(detail.version.propsSchema ?? null, requestedProps) : null;
-      if (!props) throw new Error('Component properties do not match the saved schema or size limit.');
-      const heightInput = window.prompt(`Component height in pixels (${PAGE_COMPONENT_LIMITS.heightMin}–${PAGE_COMPONENT_LIMITS.heightMax}).`, '280');
-      if (heightInput === null) return;
-      const height = Number(heightInput);
-      if (!Number.isSafeInteger(height) || height < PAGE_COMPONENT_LIMITS.heightMin || height > PAGE_COMPONENT_LIMITS.heightMax) {
-        throw new Error(`Component height must be a whole number from ${PAGE_COMPONENT_LIMITS.heightMin} to ${PAGE_COMPONENT_LIMITS.heightMax}.`);
-      }
+      const props = await askField({ title: 'Component properties', label: 'JSON object, validated against the component’s saved schema', value: JSON.stringify(initialProps, null, 2), action: 'Continue', multiline: true }, (propsInput) => {
+        let requestedProps: unknown;
+        try { requestedProps = JSON.parse(propsInput); }
+        catch { throw new Error('Component properties must be valid JSON.'); }
+        const checked = isComponentRecord(requestedProps) ? validatePageComponentProps(detail.version.propsSchema ?? null, requestedProps) : null;
+        if (!checked) throw new Error('Component properties do not match the saved schema or size limit.');
+        return checked;
+      });
+      if (!props) return;
+      const height = await askField({ title: 'Component height', label: `Height in pixels (${PAGE_COMPONENT_LIMITS.heightMin}–${PAGE_COMPONENT_LIMITS.heightMax})`, value: '280', action: 'Insert component' }, (heightInput) => {
+        const asked = Number(heightInput);
+        if (!Number.isSafeInteger(asked) || asked < PAGE_COMPONENT_LIMITS.heightMin || asked > PAGE_COMPONENT_LIMITS.heightMax) {
+          throw new Error(`Component height must be a whole number from ${PAGE_COMPONENT_LIMITS.heightMin} to ${PAGE_COMPONENT_LIMITS.heightMax}.`);
+        }
+        return asked;
+      });
+      if (height === undefined) return;
       await pageState.edit([{
         op: 'insert',
         after: componentInsertAfter === undefined ? page.blocks.at(-1)?.id ?? null : componentInsertAfter,
@@ -298,7 +349,7 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
   // A task board needs the workspace's task database: made first, the first time.
   const { backendConnectionId, workspaceId } = route;
   const taskBoardEntry = React.useCallback((place: (block: { type: 'task-view' }) => Promise<unknown> | void): MichiMenuEntry => ({
-    id: 'native-task-board', label: 'Task board', sub: 'Tasks from this workspace’s conversations', onSelect: () => {
+    id: 'native-task-board', label: 'Task board', glyph: <KanbanIcon />, sub: 'Tasks from this workspace’s conversations', onSelect: () => {
       setActionError(null);
       void (async () => {
         try {
@@ -312,34 +363,40 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
     },
   }), [backendConnectionId, workspaceId]);
   const slotAddEntries = React.useCallback((insert: (block: MichiPageBlock) => void): MichiMenuEntry[] => (readOnly ? [] : [taskBoardEntry(insert)]), [readOnly, taskBoardEntry]);
-  const addEntries = React.useCallback((afterId: string, _anchor: HTMLElement | null): MichiMenuEntry[] => readOnly ? [] : [{
-    id: 'native-component', label: 'Add component', sub: 'Insert a saved workspace component', onSelect: () => {
+  const addEntries = React.useCallback((afterId: string, addAnchor: HTMLElement | null): MichiMenuEntry[] => readOnly ? [] : [{
+    id: 'native-component', label: 'Component', glyph: <GridIcon />, onSelect: () => {
       setComponentInsertAfter(afterId || null);
       setPanel('components');
     },
   }, {
-    id: 'native-database-ref', label: 'Add database', sub: 'Create or link a database', onSelect: () => {
-      const action = window.prompt('Type “new” to create a database, or enter the ID or title of a database in this workspace to link it.');
-      if (!action) return;
+    id: 'native-database-ref', label: 'Database', glyph: <TableIcon />, sub: 'Create or link a database', onSelect: () => {
+      // Add below's editor closes with this pick and takes its button along: the menu hangs from the block it was open under.
+      const anchor = addAnchor?.closest<HTMLElement>('.michi-doc-block') ?? actionsButtonRef.current;
+      setActionError(null);
       void (async () => {
         try {
-          let databaseId = action.trim();
-          if (databaseId.toLowerCase() === 'new') {
-            const title = window.prompt('Name this database', 'New database');
-            if (!title?.trim()) return;
-            const created = await createWorkspaceDatabase(route.workspaceId, { title: title.trim() }, identity);
-            databaseId = created.database.id;
-          } else {
-            const databases = await listWorkspaceDatabases(route.workspaceId, identity);
-            const database = databases.find((candidate) => candidate.id === databaseId || candidate.title.toLowerCase() === databaseId.toLowerCase());
-            if (!database) { setActionError('Choose a database ID or title from this workspace.'); return; }
-            databaseId = database.id;
-          }
-          await pageState.edit([{ op: 'insert', block: { type: 'database-ref', databaseId }, after: afterId }]);
-        } catch (error) { setActionError(error instanceof Error ? error.message : 'Could not add the database reference.'); }
+          const databases = await listWorkspaceDatabases(route.workspaceId, identity);
+          if (anchor?.isConnected) setDatabaseMenu({ anchor, afterId, databases });
+        } catch (error) { setActionError(databaseFailure(error)); }
       })();
     },
   }, taskBoardEntry((block) => pageState.edit([{ op: 'insert', block, after: afterId || null }]))], [identity, pageState, readOnly, route.workspaceId, taskBoardEntry]);
+  const linkDatabase = (databaseId: string, afterId: string) => pageState.edit([{ op: 'insert', block: { type: 'database-ref', databaseId }, after: afterId }]);
+  const databaseMenuEntries = (menu: NonNullable<typeof databaseMenu>): MichiMenuEntry[] => [{
+    id: 'new-database', label: 'New database', onSelect: () => {
+      // A retry after a failed link places the database the first try made, not another.
+      let createdId: string | null = null;
+      void askField({ title: 'New database', label: 'Name', value: 'New database', action: 'Create', busyLabel: 'Creating…' }, async (title) => {
+        createdId ??= (await createWorkspaceDatabase(route.workspaceId, { title: title.trim() }, identity)).database.id;
+        await linkDatabase(createdId, menu.afterId);
+      });
+    },
+  }, ...menu.databases.map((database): MichiMenuEntry => ({
+    id: `database:${database.id}`, label: database.title || 'Untitled database', onSelect: () => {
+      setActionError(null);
+      linkDatabase(database.id, menu.afterId).catch((error: unknown) => setActionError(databaseFailure(error)));
+    },
+  }))];
   // Blocks are the panel's targets: Ask <name>, and a click while the panel is open (DESIGN-v2 §1.3).
   const targeting = useCompanionTargeting(page, spaceBlockTitle, readOnly);
   const openExactSource = (source: { kind: 'chat' | 'helper'; nodeId: string; turnId: string; assistantId: string }) => {
@@ -424,14 +481,13 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
   const pageColumn = React.useCallback(() => docColumn(shellRef.current), []);
 
   const shell = { layout: 'column' as const, className: 'space-doc spaces-home spaces-space', columnClassName: 'spaces-home__doc', scrollerRef: shellRef };
-  const skeletonBars = <div className="michi-doc-skeleton" aria-hidden="true"><span style={{ width: 120, height: 10 }} /><span style={{ width: '46%', height: 24 }} /><span style={{ width: '62%' }} /><span style={{ width: '100%', height: 64 }} /></div>;
+  const skeletonBars = <div className="michi-doc-skeleton" aria-hidden="true"><span style={{ width: '46%', height: 24 }} /><span style={{ width: '62%' }} /><span style={{ width: '100%', height: 64 }} /></div>;
   if (skeleton) return <DocumentShell label="Page" {...shell} busy>{skeletonBars}<p className="sr-only" role="status">Loading page…</p><StillLoading onRetry={pageState.refresh} resetKey={route.pageId} /></DocumentShell>;
   if (pageState.status === 'error' && !page) return <DocumentShell label="Page" {...shell}><p className="michi-doc-unknown michi-doc-retry" role="alert">{pageState.error || 'This page could not be loaded.'} <button type="button" className="michi-doc-link-btn" onClick={pageState.refresh}>Retry</button> <button type="button" className="michi-doc-link-btn" onClick={onBack}>All Pages</button></p></DocumentShell>;
   if (!page) return <DocumentShell label="Page" {...shell}><p className="michi-doc-unknown" role="alert">This page is unavailable. It may have been deleted or disconnected from its backend. <button type="button" className="michi-doc-link-btn" onClick={onBack}>All Pages</button></p></DocumentShell>;
 
   const isRoot = page.id === rootId;
   const summary = isRoot ? spaces?.find((space) => space.id === page.id) ?? null : null;
-  const caption = isRoot ? spaceCaption(workspaceName, summary?.createdBy, companionName) : `Page · ${root?.title ?? workspaceName}`;
   const meta = spaceMetaLine({
     pagesInside: isRoot ? Math.max(0, pageTree.length - 1) : null,
     parentTitle: isRoot ? null : root?.title ?? null,
@@ -464,33 +520,39 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
       width={232}
       align="end"
       entries={[
-        { id: 'settings', label: 'Settings', disabled: readOnly, onSelect: () => setPanel('settings') },
         { id: 'rename', label: 'Rename', disabled: readOnly, onSelect: () => { const summary = pageTree.find((item) => item.id === page.id); if (summary) void rename(summary); } },
         { id: 'child', label: 'Add a page inside', disabled: readOnly, onSelect: () => void createChild(page.id) },
-        { id: 'beside', label: 'Open beside chat', onSelect: openBeside },
         { id: 'pages', label: 'Page outline', sub: 'Move pages and jump to headings', onSelect: () => setPanel('pages') },
         { divider: true, id: 'd1' },
         { id: 'maintenance', label: 'Conversation maintenance', sub: 'Keep this page up to date', disabled: readOnly, onSelect: () => setPanel('maintenance') },
         layoutRules.entry(menuAnchor),
-        { id: 'components', label: 'Components', sub: 'Insert a saved component', disabled: readOnly, onSelect: () => { setComponentInsertAfter(page.blocks.at(-1)?.id ?? null); setPanel('components'); } },
+        { id: 'components', label: 'Components', disabled: readOnly, onSelect: () => { setComponentInsertAfter(page.blocks.at(-1)?.id ?? null); setPanel('components'); } },
         { id: 'activity', label: 'Activity', sub: changes.length ? `${changes.length} changes` : undefined, onSelect: () => setPanel('activity') },
         { divider: true, id: 'd2' },
         { id: 'trash', label: isRoot ? 'Move page to trash' : 'Move to trash', danger: true, disabled: readOnly, onSelect: () => { const summary = pageTree.find((item) => item.id === page.id); if (summary) void trash(summary); } },
       ]}
       onClose={(restore) => { const anchor = menuAnchor; setMenuAnchor(null); if (restore) anchor.focus({ preventScroll: true }); }}
     />}</AnimatePresence>
+    <AnimatePresence>{databaseMenu && <MichiMenu
+      key="add-database"
+      anchor={databaseMenu.anchor}
+      label="Add database"
+      entries={databaseMenuEntries(databaseMenu)}
+      onClose={(restore) => { const { anchor } = databaseMenu; setDatabaseMenu(null); if (restore) anchor.focus({ preventScroll: true }); }}
+    />}</AnimatePresence>
     </>}
   >
     {pageActions.dialog}
+    {/* The dialog that takes over from one just answered (properties, then height) fades in as the other fades out. */}
+    <AnimatePresence>{fieldPrompt && <FieldDialog key={fieldPrompt.id} prompt={fieldPrompt} onClose={() => setFieldPrompt((current) => (current === fieldPrompt ? null : current))} />}</AnimatePresence>
     <NewChatSheetSlot scope={conversationScope} />
     {layoutRules.popover}
     <header className="spaces-home__head">
-      <p className="area-settings__kicker">{caption}</p>
       <div className="spaces-home__title-row michi-doc-title-row">
         <h1 className="spaces-home__title"><CjkWrap text={page.title || 'Untitled page'} /></h1>
         <span className="spaces-home-spacer" />
-        {!readOnly && <button ref={settingsButtonRef} type="button" className="michi-doc-title__open" aria-label="Page settings" onClick={() => setPanel('settings')}><SettingsIcon size="lg" /></button>}
-        <button ref={actionsButtonRef} type="button" className="michi-doc-title__open space-doc__menu" aria-label="Page actions" aria-haspopup="menu" aria-expanded={Boolean(menuAnchor)} onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}><MoreIcon size="lg" /></button>
+        {!readOnly && <HoverTip label="Page settings"><button ref={settingsButtonRef} type="button" className="michi-doc-title__open" aria-label="Page settings" onClick={() => setPanel('settings')}><SettingsIcon size="lg" /></button></HoverTip>}
+        <HoverTip label="Page actions"><button ref={actionsButtonRef} type="button" className="michi-doc-title__open space-doc__menu" aria-label="Page actions" aria-haspopup="menu" aria-expanded={Boolean(menuAnchor)} onClick={(event) => setMenuAnchor(menuAnchor ? null : event.currentTarget)}><MoreIcon size="lg" /></button></HoverTip>
       </div>
       <p className="michi-doc-meta space-doc__source"><CompanionGlyph size={12} /><span>{meta}</span></p>
     </header>
@@ -498,7 +560,6 @@ function SpaceView({ route, onBack, onOpenPage, onOpenSource, changesPanel }: {
     {pageState.stale && <p className="space-doc__notice" role="status">This page is showing its last saved version. Reconnect and retry before editing.</p>}
     {archivedWorkspace && <p className="space-doc__notice" role="status">This workspace is archived. The page is read-only.</p>}
     <PageProgressCards scope={conversationScope} />
-    {changesPanel}
     <AnimatePresence initial={false}>
     {panel === 'pages' && <PanelReveal column={pageColumn} key="pages"><section className="space-panel space-panel--pages" aria-label="Page outline">{panelHeader('Page outline')}<SpaceOutline
       pages={pageTree}

@@ -142,19 +142,19 @@ async function settings(page: Page) {
 
 const EXPECTED: Record<Preset, unknown> = {
   s: {
-    backgroundWork: { title: 11, running: 11, scope: 11, runDescription: 15, subagentName: 15, metaLine: 12 },
-    artifacts: { title: 11, count: 11, name: 15, meta: 12 },
+    backgroundWork: { title: 11, running: 11, scope: 11, runDescription: 14, subagentName: 14, metaLine: 11 },
+    artifacts: { title: 11, count: 11, name: 14, meta: 11 },
     settings: {
-      list: { title: 11, groupLabel: 12, rowLabel: 15, rowValue: 15 },
-      appearance: { rowLabel: 15, rowDescription: 13, optionDescription: 13 },
+      list: { title: 11, groupLabel: 11, rowLabel: 14, rowValue: 14 },
+      appearance: { rowLabel: 14, rowDescription: 12, optionDescription: 12 },
     },
   },
   l: {
-    backgroundWork: { title: 13, running: 13, scope: 13, runDescription: 17, subagentName: 17, metaLine: 14 },
-    artifacts: { title: 13, count: 13, name: 17, meta: 14 },
+    backgroundWork: { title: 12, running: 12, scope: 12, runDescription: 16, subagentName: 16, metaLine: 13 },
+    artifacts: { title: 12, count: 12, name: 16, meta: 13 },
     settings: {
-      list: { title: 13, groupLabel: 14, rowLabel: 17, rowValue: 17 },
-      appearance: { rowLabel: 17, rowDescription: 15, optionDescription: 15 },
+      list: { title: 12, groupLabel: 13, rowLabel: 16, rowValue: 16 },
+      appearance: { rowLabel: 16, rowDescription: 14, optionDescription: 14 },
     },
   },
 };

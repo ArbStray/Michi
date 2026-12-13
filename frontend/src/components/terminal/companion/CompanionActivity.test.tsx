@@ -1,4 +1,3 @@
-import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanionDelegationDto, CompanionRunDto } from 'michi-shared';
@@ -22,7 +21,7 @@ vi.mock('../../../state/companion/companionStore', async (importOriginal) => ({
 }));
 
 function run(id: string, patch: Partial<CompanionRunDto> = {}): CompanionRunDto {
-  return { id, kind: 'heartbeat', trigger: 'interval', outcome: 'spoke', detail: null, startedAt: Date.UTC(2026, 10, 5, 9, 12), finishedAt: null, ...patch };
+  return { id, kind: 'heartbeat', trigger: 'interval', outcome: 'spoke', detail: null, startedAt: Date.now(), finishedAt: null, ...patch };
 }
 function delegation(id: string, patch: Partial<CompanionDelegationDto> = {}): CompanionDelegationDto {
   return {

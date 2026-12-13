@@ -51,7 +51,7 @@ const bridge = {
         fs.writeFileSync(filePath, args.body);
         return { name: args.name, filePath, size: Buffer.byteLength(args.body) };
     },
-    updateContext: () => null,
+    updateContext: () => { throw new Error('unexpected artifact write'); },
 };
 const model = process.env.MICHI_KIRO_ANCHOR_MODEL ?? 'claude-opus-5.5';
 let runtime: AcpAgentRuntime | undefined;

@@ -652,7 +652,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   {
     name: 'start_conversation',
     label: 'Start conversation',
-    description: 'Start a new ordinary conversation in one of the user\'s workspaces and send its first message, when the user asks for work to be done there. '
+    description: 'Start a new ordinary conversation in one of the user\'s workspaces and send its first message: for work that changes files, runs a series of commands or takes many steps, instead of doing it yourself or with subagents. '
       + 'It runs on the user\'s own global runtime settings, not yours, and you do not do its work yourself. '
       + 'Never use it to continue an existing conversation: offer to open that conversation instead, and the user sends from there. '
       + 'Returns the new conversation\'s node id; link it as [title](michi://node/<nodeId>).',

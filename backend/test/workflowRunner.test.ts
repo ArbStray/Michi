@@ -152,6 +152,89 @@ describe('script runner (fake executors)', () => {
   before(setupDb);
   after(closeDb);
 
+  test('starting a workflow from a chat tool’s turn ID saves the reply that anchors its agent steps', async (t) => {
+    const { service, hub } = makeService(new FakeSteps(() => 'done'));
+    t.after(() => service.close());
+    getDb().prepare(`INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('agent-reply', ?, 'assistant', '', 0, 1)`).run(CALLER);
+    getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+      VALUES ('agent-turn', ?, 'agent-reply', 'completed', 1, 1)`).run(CALLER);
+    const proposal = await service.propose({ ...caller(), turnId: 'agent-turn' }, { script: tiny("return await agent('Read')") });
+    await service.start(OWNER, proposal.runId);
+    assert.equal(service.store.get(OWNER, proposal.runId)?.callerMessageId, 'agent-reply');
+    // A run left running would be resumed by the next test's restart.
+    await until(() => runOf(hub, proposal.runId).status === 'completed', 'the anchored run');
+  });
+
+  for (const outcome of ['cancelled', 'error'] as const) {
+    test(`a ${outcome} proposing turn clears Start and leaves the plan startable`, async () => {
+      const turnId = `turn-${outcome}`;
+      let active = turnId;
+      const { service, hub } = makeService(new FakeSteps(answer), { activeCallerTurnId: () => active });
+      try {
+        const { runId } = await service.propose({ ...caller(), turnId }, { script: tiny('return 42') });
+        const waiting = await service.start(OWNER, runId);
+        assert.equal(waiting.scriptPlan?.phase, 'proposed');
+        active = 'a different turn in the same chat';
+        service.callerTurnFinalized({ ownerUserId: OWNER, workspaceId: WORKSPACE, nodeId: CALLER, turnId, outcome });
+        assert.equal(service.store.get(OWNER, runId)!.state.startRequest, undefined);
+        assert.equal(runOf(hub, runId).scriptPlan?.startRequested, undefined);
+        assert.equal((await service.start(OWNER, runId)).scriptPlan?.phase, 'started');
+        await until(() => runOf(hub, runId).status === 'completed', 'the manually started run');
+      } finally {
+        await service.close();
+      }
+    });
+  }
+
+  test('Cancel withdraws a queued Start even when its turn subsequently completes', async () => {
+    const turnId = 'turn-cancel-card';
+    const { service } = makeService(new FakeSteps(answer), { activeCallerTurnId: () => turnId });
+    try {
+      const { runId } = await service.propose({ ...caller(), turnId }, { script: tiny('return 42') });
+      assert.equal((await service.start(OWNER, runId)).scriptPlan?.phase, 'proposed');
+      await service.cancel(OWNER, runId);
+      service.callerTurnFinalized({ ownerUserId: OWNER, workspaceId: WORKSPACE, nodeId: CALLER, turnId, outcome: 'completed' });
+      const run = service.store.get(OWNER, runId)!;
+      assert.equal(run.status, 'cancelled');
+      assert.equal(run.startedAt, null);
+      assert.equal(run.state.startRequest, undefined);
+    } finally {
+      await service.close();
+    }
+  });
+
+  for (const status of ['completed', 'error'] as const) {
+    test(`a restart resolves a queued Start from the caller's ${status} receipt`, async () => {
+      const turnId = `turn-boot-${status}`;
+      const steps = new FakeSteps(answer);
+      const first = makeService(steps, { activeCallerTurnId: () => turnId });
+      let runId: string;
+      try {
+        ({ runId } = await first.service.propose({ ...caller(), turnId }, { script: tiny("return await agent('final', {role:'kiroRev'})") }));
+        assert.equal((await first.service.start(OWNER, runId)).scriptPlan?.phase, 'proposed');
+      } finally {
+        await first.service.close();
+      }
+      getDb().prepare(`INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, 2)`).run(turnId, CALLER, `a-${turnId}`, status);
+      const { service, hub } = makeService(steps);
+      try {
+        service.resumeAtBoot();
+        if (status === 'completed') {
+          await until(() => runOf(hub, runId).status === 'completed', 'the recovered Start');
+          assert.deepEqual(steps.calls.map(call => call.prompt), ['final']);
+        } else {
+          assert.equal(runOf(hub, runId).scriptPlan?.phase, 'proposed');
+          assert.equal(runOf(hub, runId).scriptPlan?.startRequested, undefined);
+          assert.deepEqual(steps.calls, []);
+          await service.cancel(OWNER, runId);
+        }
+      } finally {
+        await service.close();
+      }
+    });
+  }
+
   test('retry of a failed say replays changed consumers and keeps unrelated steps cached across a restart', async () => {
     const steps = new FakeSteps((call) => call.prompt === 'draft' ? undefined : call.prompt);
     const script = tiny(`
@@ -839,7 +922,7 @@ return refused`;
       assert.deepEqual(asked, [[OWNER, WORKSPACE, 'review-loop']]);
       if (proposal.status !== 'proposed') throw new Error('a recipe nobody can be told asked for waits for Start');
       assert.equal(proposal.planRevision, 1);
-      assert.match(proposal.next, /^The plan card shows \/review-loop; it runs when the user presses Start there\./);
+      assert.match(proposal.next, /^The plan card shows \/review-loop\. The user can press Start now\./);
       let plan = runOf(hub, proposal.runId).scriptPlan!;
       assert.deepEqual([plan.phase, plan.script, plan.template], ['proposed', SCRIPT, { name: 'review-loop', source: 'personal', trusted: true }]);
       assert.equal(service.store.get(OWNER, proposal.runId)?.plan.args.task, 'workflow sandbox');

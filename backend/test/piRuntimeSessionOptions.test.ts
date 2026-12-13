@@ -9,7 +9,7 @@ import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeD
 import { clearAllSessions, getSession } from '../src/agents/sessionRegistry';
 import { chatOwner, runOwner } from './helpers/owners';
 
-const bridge = { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null };
+const bridge = { spawnBranches: async () => [], saveContext: () => { throw new Error('unexpected artifact write'); }, updateContext: () => { throw new Error('unexpected artifact write'); } };
 
 test('Pi fresh and loaded sessions honor follow-up options without mutating an acquired live session', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-pi-session-options-'));

@@ -1,3 +1,5 @@
+import { usePaneChromeChange } from './usePaneChromeChange';
+import { GlyphSwap, LabelSwap } from './agentBlockMotion';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import {
@@ -7,7 +9,7 @@ import {
   useStructuralSelector,
 } from '../../state/chatStore';
 import type { PaneItemKind } from '../../state/paneItems';
-import { paneTitle } from '../../state/paneLabels';
+import { paneTitle, paneTitlePhase } from '../../state/paneLabels';
 import { useCloseOtherPanes } from '../../state/closeOtherPanes';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { Dot } from './primitives';
@@ -61,6 +63,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
     (nodesMap) => tabPanes.map((id) => paneTitle(nodesMap[id], paneItems[id], { override: titleOverride })),
     shallowArrayEqual,
   );
+  const titlePhases = useStructuralSelector(nodes => tabPanes.map(id => paneTitlePhase(nodes[id], paneItems[id], titleOverride)), shallowArrayEqual);
   const statuses = useStructuralSelector(
     (nodesMap) => tabPanes.map((id) => {
       const node = nodesMap[id];
@@ -126,6 +129,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
           key={id}
           id={id}
           title={titles[i] || 'Untitled'}
+          titlePhase={titlePhases[i]}
           kind={(kinds[i] ?? 'chat') as TabKind}
           status={statuses[i] ?? 'idle'}
           temporary={temporaries[i] ?? false}
@@ -168,9 +172,10 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
   );
 }
 
-function PaneTab({ id, title, kind, status, temporary, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onClose, onMenu, onReorder }: {
+function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onClose, onMenu, onReorder }: {
   id: string;
   title: string;
+  titlePhase: string;
   kind: TabKind;
   status: string;
   temporary: boolean;
@@ -186,6 +191,8 @@ function PaneTab({ id, title, kind, status, temporary, active, tabStop, menuOpen
   onMenu: (x: number, y: number, toggle?: boolean) => void;
   onReorder: (fromId: string, toId: string) => void;
 }) {
+  const glyph = status === 'streaming' || status === 'error' ? status : 'idle';
+  const change = usePaneChromeChange(glyph);
   const [dropTarget, setDropTarget] = useState(false);
 
   return (
@@ -237,10 +244,14 @@ function PaneTab({ id, title, kind, status, temporary, active, tabStop, menuOpen
         WebkitAppRegion: 'no-drag',
       } as React.CSSProperties}
     >
-      <TabIcon kind={kind} status={status} temporary={temporary} />
+      {(!temporary || status === 'streaming' || status === 'error' || KIND_GLYPH[kind]) && (
+        <GlyphSwap key={change.key} glyph={glyph} justify="center">
+          <TabIcon kind={kind} status={status} temporary={temporary} />
+        </GlyphSwap>
+      )}
       {temporary && <TemporaryChatGlyph size={14} />}
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {title}
+        <LabelSwap k={titlePhase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap>
       </span>
       {active ? (
         <TabButton

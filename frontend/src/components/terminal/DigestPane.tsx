@@ -1,3 +1,4 @@
+import { useFirstAppearance } from './paneStatusMotion';
 import React, { useMemo } from 'react';
 import { useChatStore, useChatNode, useChatNodesSnapshot } from '../../state/chatStore';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
@@ -39,6 +40,7 @@ export default function DigestPane({
     [n?.digest, nodesSnapshot],
   );
 
+  const staleFade = useFirstAppearance(stale.length > 0);
   if (!n || n.kind !== 'digest' || !n.digest) {
     return (
       <div
@@ -121,7 +123,7 @@ export default function DigestPane({
         >
           {title}
         </span>
-        {stale.length > 0 && <Tag color="var(--term-waiting-text)">{stale.length} stale</Tag>}
+        {stale.length > 0 && <span data-pane-notice-arrived={staleFade || undefined}><Tag color="var(--term-waiting-text)">{stale.length} stale</Tag></span>}
         <span style={{ color: 'var(--term-muted)', fontSize: 'var(--fs-xs)' }}>
           {d.status === 'streaming' ? 'streaming…' : formatDigestAge(d.generatedAt)}
         </span>

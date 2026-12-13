@@ -1,7 +1,7 @@
 /**
  * A work conversation's own git worktree (design D18, Q26; lane D,
- * 2026-11-12): a conversation Michi starts (start_conversation from V, or an
- * applied conversation.start card) in a workspace whose folder is a git
+ * 2026-11-12): a conversation Michi starts (start_conversation from V, an
+ * applied conversation.start card, or an isolated workflow thread) in a git
  * repository opens on a worktree of that repository, on a new branch from
  * its current HEAD, under Michi's data directory. Its changes stay off the
  * user's checkout; a merge or push of them waits for the user (the
@@ -147,14 +147,15 @@ export function createWorkConversationWorktrees(deps: {
       return warn('the repository has no commit to branch from', error);
     }
     const branch = workConversationBranch(input.title, nodeId);
-    const root = path.join(dataDir(), 'worktrees');
-    const worktreePath = path.join(root, nodeId);
-    if (fs.existsSync(worktreePath)) return warn(`${worktreePath} already exists`);
+    let worktreePath: string;
     try {
+      const root = path.join(dataDir(), 'worktrees');
+      worktreePath = path.join(root, nodeId);
+      if (fs.existsSync(worktreePath)) return warn(`${worktreePath} already exists`);
       fs.mkdirSync(root, { recursive: true });
       await git(repositoryRoot, ['worktree', 'add', '-b', branch, worktreePath, baseCommit]);
     } catch (error) {
-      return warn('git worktree add failed', error);
+      return warn('the worktree could not be created', error);
     }
     const relative = path.relative(repositoryRoot, workspaceFolder);
     const inside = relative && !relative.startsWith('..') && !path.isAbsolute(relative);

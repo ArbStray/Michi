@@ -6,7 +6,6 @@
  * Companion only) swaps in its words; the header is otherwise the pane's,
  * duration included.
  */
-import React from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { MessageBlock } from './MessageBlock';

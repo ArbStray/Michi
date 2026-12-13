@@ -17,6 +17,7 @@ import { confirmDialog } from '../../ui/ConfirmDialog';
 import { Button, Switch } from '../../ui/controls';
 import { ErrorDetails } from '../../ui/ErrorDetails';
 import { TrashIconButton } from './TrashControls';
+import { GlyphSwap, LabelSwap } from '../agentBlockMotion';
 import { requestSettings } from '../rail/settingsRequests';
 import { SETTINGS_PAGES } from '../rail/settingsPages';
 import { SearchHighlight } from '../../ui/SearchHighlight';
@@ -39,11 +40,10 @@ import { openCompanionPanel } from '../../../state/companion/companionPanel';
 import { useCompanionAssistant, useCompanionOff } from '../../../state/companion/companionStore';
 import { useCompanionName } from '../../../state/companion/companionName';
 import { publishCompanionScheduleWorkspace } from '../../../state/companion/companionScreen';
-import { NEW_SCHEDULED_JOB_EVENT, openScheduledHome, requestScheduledJobDetail, requestScheduledRun, takeNewScheduledJobRequest, useScheduledRoute } from '../scheduled/scheduledNav';
+import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun, useScheduledRoute } from '../scheduled/scheduledNav';
 import { RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, relativePastTime, relativeTime } from '../scheduled/scheduleModel';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
 import { navPageEvent } from '../../../state/appEvents';
-import { RunSwap, SwapGlyph } from './ScheduledRunSwap';
 // Shared row, group, search and icon-button primitives.
 import './Trash.css';
 import './Scheduled.css';
@@ -59,6 +59,8 @@ export const CREATE_WITH_AGENT_LABEL = 'Create with agent';
 // Scheduled's settings have one home, in Settings: this page links there, never a copy (UX-SE-03).
 const SETTINGS_LINK_LABEL = `Settings › ${SETTINGS_PAGES.scheduled.label}`;
 const NO_JOB_IDS: readonly string[] = [];
+/** A run's status and time swap in place (LabelSwap) at the right edge of their column, the old and new value sharing one cell. */
+const SWAP_END: React.CSSProperties = { justifyItems: 'end' };
 
 /** The ": reason" ending of a `Couldn’t <verb> <object>` toast (ST-17), or nothing when the failure gave none. */
 function failureReason(reason: unknown): string {
@@ -141,7 +143,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
       byWorkspace.set(job.workspaceId, list);
     }
     const groups = [...byWorkspace.entries()]
-      .map(([workspaceId, list]) => ({ workspaceId, project: projectById.get(workspaceId) ?? null, jobs: list }))
+      .map(([workspaceId, list]) => ({ workspaceId, project: projectById.get(workspaceId) ?? null, jobs: list.sort((a, b) => a.name.localeCompare(b.name)) }))
       .sort((a, b) => (a.project?.name ?? '~').localeCompare(b.project?.name ?? '~'));
     return machines.map((machine) => ({
       connectionId: machine.connectionId,
@@ -214,19 +216,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
       setOpeningEditor(false);
     }
   };
-  // New job asked for from the sidebar's empty list, while this page shows or
-  // before it did; with nowhere to put a job, the request lapses.
-  const createJobRef = useRef(createJob);
-  createJobRef.current = createJob;
   const canCreateJob = schedulable.length > 0;
-  const listSettled = hydrated && !loading;
-  useEffect(() => {
-    if (!listSettled) return;
-    const open = () => { if (takeNewScheduledJobRequest() && canCreateJob) void createJobRef.current(); };
-    open();
-    window.addEventListener(NEW_SCHEDULED_JOB_EVENT, open);
-    return () => window.removeEventListener(NEW_SCHEDULED_JOB_EVENT, open);
-  }, [listSettled, canCreateJob]);
   const duplicate = (job: ScheduledJobDto) => {
     const initial = formValueFromJob(job, { workspaceId: defaultWorkspaceId });
     const schedule = job.schedule.kind === 'at' && job.schedule.at <= Date.now() ? defaultScheduleDraft() : initial.schedule;
@@ -329,8 +319,8 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
           {!serviceError && service.available && service.status?.supported && !service.status.running && localTotal > 0 && (
             <div className="sched-banner" role="note">
               <span>Jobs only run while Michi is open. Keep Michi running in the background so they run on schedule.</span>
-              <Button size="sm" disabled={service.busy} onClick={() => { void enableService(); }}>
-                {service.busy ? 'Starting…' : 'Run in background'}
+              <Button busy={service.busy} busyLabel="Starting…" size="sm" onClick={() => { void enableService(); }}>
+                Run in background
               </Button>
             </div>
           )}
@@ -374,8 +364,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
           {total === 0 ? (
             <div className="sched-empty">
               <ClockIcon size={30} aria-hidden="true" />
-              <h2>No scheduled jobs</h2>
-              <p>Run a prompt on a schedule. Results appear in the job’s conversation, and Michi lets you know when it finishes.</p>
+              <p>Run a prompt on a schedule.</p>
               {canCreateJob
                 ? <Button variant="primary" size="sm" disabled={openingEditor} onClick={() => void createJob()}><PlusIcon aria-hidden="true" />New job</Button>
                 : <Button size="sm" variant="ghost" onClick={() => onNav?.('workspaces')}>Create a workspace first</Button>}
@@ -503,9 +492,9 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
       } : undefined}>
       <button type="button" className="trash-row-open" aria-label={`Open ${job.name}`} onClick={onOpen}>
         <span className="trash-row-icon">
-          <RunSwap id={running ? 'running' : 'idle'} scale>
+          <GlyphSwap glyph={running ? 'running' : 'idle'} justify="center">
             {running ? <SpinnerIcon size="lg" className="sched-spin" aria-hidden="true" /> : <ClockIcon size="lg" aria-hidden="true" />}
-          </RunSwap>
+          </GlyphSwap>
         </span>
         <span className="trash-row-content">
           <span className="trash-row-title"><SearchHighlight text={job.name} query={query} /></span>
@@ -521,11 +510,15 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
             {/* lastRunAt is stamped when a run starts, so an active run owns it. */}
             {(running || job.lastStatus) && (() => {
               const status = running ? 'running' : job.lastStatus!;
-              return <RunSwap id={status} className="sched-last-status"><SwapGlyph><StatusDot status={status} /></SwapGlyph>{RUN_STATUS_LABELS[status]}</RunSwap>;
+              return (
+                <LabelSwap k={status} style={SWAP_END}>
+                  <span className="sched-last-status"><StatusDot status={status} />{RUN_STATUS_LABELS[status]}{!running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : ''}</span>
+                </LabelSwap>
+              );
             })()}
             {job.lastRunAt && (() => {
               const time = relativePastTime(job.lastRunAt, now);
-              return <RunSwap id={time} className="sched-last-time">{time}</RunSwap>;
+              return <LabelSwap k={time} style={SWAP_END}><span className="sched-last-time">{time}</span></LabelSwap>;
             })()}
           </>
         ) : <span className="sched-last-time">Never run</span>}

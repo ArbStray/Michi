@@ -1,8 +1,7 @@
 import {
-  AGENT_WRITABLE_SETTINGS, CHAT_NOTIFICATION_LEVELS, CLAUDE_SUBAGENT_EFFORTS, MESSAGE_TEXT_SIZES,
+  AGENT_WRITABLE_SETTINGS, CHAT_NOTIFICATION_LEVELS, CLAUDE_SUBAGENT_EFFORTS, DICTATION_LANGUAGES, MESSAGE_TEXT_SIZES,
   SERVER_PREF_DEFAULTS, SERVER_PREF_KEYS, isChatNotificationLevel, isMessageTextSize, isReasoningLevel,
-  type AgentWritableSetting, type ServerPrefKey,
-} from 'michi-shared';
+  type AgentWritableSetting, type ServerPrefKey } from 'michi-shared';
 import { getRuntime, listRuntimes } from '../agents/registry';
 import { getAgentConfig, resolveRuntimeProfile } from './agentConfig';
 import { applyAgentOptions } from './agentOptions';
@@ -30,11 +29,7 @@ const PREFS = {
   composerFontSize: appearance('Composer font size'),
   phoneTextSize: appearance('Phone text size', ['s', 'm', 'l'], '手机字号'),
   sidebarDensity: appearance('Density', ['compact', 'comfortable', 'airy']),
-  sidebarRowStyle: appearance('Sidebar row style', ['classic', 'rounded-inset', 'square-inset', 'square-full']),
   showSidebarTimestamps: appearance('Sidebar timestamps'),
-  cornerRadius: appearance('Corner radius'),
-  codeBlockStyle: appearance('Code block style', ['hairline', 'header']),
-  codeWrap: appearance('Wrap code'),
   focusDim: appearance('Dim unfocused panes'),
   defaultPaneWidth: appearance('Default pane width'),
   paneWidthMode: appearance('Pane width mode', ['fixed', 'half', 'adaptive']),
@@ -50,12 +45,14 @@ const PREFS = {
   expandFollowUpsOnPhone: runtime('Expand follow-ups on phone', 'Open windows'),
   enableAgentRuns: { page: 'Experimental', name: 'Agent Runs', applies: 'Agent Runs on this backend' },
   enableScriptWorkflows: { page: 'Experimental', name: 'Workflows', applies: 'Workflow scripts on this backend, while Agent Runs are on' },
-  enableUnifiedPages: { page: 'Experimental', name: 'Unified pages', applies: 'Artifacts and pages on this backend' },
   reviewAutoRead: { page: 'Experimental', name: 'Read new CR revisions automatically', keywords: 'review CR read 自动 读', applies: 'CRs waiting on your review, on this backend' },
   userInstructions: runtime('Your instructions', 'New chats'),
   claudePromptCacheTtl: { ...runtime('Claude prompt cache', 'New Claude processes'), options: ['5m', '1h'] },
   claudeSubagentModel: runtime('Claude subagent default model', 'New Claude processes'),
   claudeSubagentEffort: { ...runtime('Claude subagent default effort', 'New Claude processes'), options: ['', ...CLAUDE_SUBAGENT_EFFORTS] },
+  claudeCodeMode: { page: 'Experimental', name: 'Claude Code Mode', keywords: 'code mode REPL script javascript 代码模式 脚本', applies: 'New Claude chats on this computer; a chat keeps the mode it started in' },
+  dictationLanguage: { ...runtime('Dictation language', 'The next dictation in any composer'),
+    keywords: 'dictation voice speech language mic 听写 语音 语言', options: ['auto', ...DICTATION_LANGUAGES.map((language) => language.code)] },
 } satisfies Record<ServerPrefKey, SettingInfo>;
 
 interface Setting extends SettingInfo { key: string; value: unknown; source: string; scope: string; writable: boolean }
@@ -67,9 +64,7 @@ function prefValue(key: ServerPrefKey, saved: Record<string, unknown>): { value:
   let valid = value !== undefined && typeof value === typeof fallback;
   if (key === 'messageFontSize' || key === 'composerFontSize') valid = isMessageTextSize(value);
   else if (key === 'singlePaneContentWidth') valid = value === null || (typeof value === 'number' && value >= 480 && value <= 1280);
-  else if (key === 'cornerRadius' && typeof value === 'number') {
-    return { value: Math.min(12, Math.max(0, Math.round(value))), source: 'saved' };
-  } else if (key === 'terminalAccentOverrides') {
+  else if (key === 'terminalAccentOverrides') {
     const colors = Object.entries(value && typeof value === 'object' ? value : {}).filter(([palette, color]) =>
       PREFS.terminalPalette.options?.includes(palette) && typeof color === 'string' && /^#[\da-f]{6}$/i.test(color));
     return { value: Object.fromEntries(colors), source: valid && value !== null ? 'saved' : 'default' };

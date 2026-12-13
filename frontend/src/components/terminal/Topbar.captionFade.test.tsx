@@ -77,8 +77,10 @@ describe('Topbar caption titles and fills', () => {
     expect(fills).not.toBeNull();
     expect(layer!.contains(titles)).toBe(true);
     // Both lie in one box, so the two strips are laid out at the same width.
-    expect(fills!.parentElement).toBe(layer!.parentElement);
-    expect(fills!.parentElement!.style.position).toBe('relative');
+    const fillsLayer = fills!.parentElement!;
+    expect(fillsLayer.hasAttribute('data-caption-fills-layer')).toBe(true);
+    expect(fillsLayer.parentElement).toBe(layer!.parentElement);
+    expect(layer!.parentElement!.style.position).toBe('relative');
     expect([fills!.style.position, fills!.style.inset]).toEqual(['absolute', '0']);
     // The fills come first, so the titles' layer paints over them, and they
     // isolate, so a cell raised by a zoom or an exit stays beneath it.

@@ -51,6 +51,7 @@ export function useArtifactWatch(opts: {
   useEffect(() => {
     if (!enabled || !workspaceId) return;
     // Preserve the test/SSR opt-out used by store tests without a watch server.
+    // eslint-disable-next-line no-restricted-globals -- presence test only; the feed below is openSseFeed
     if (typeof EventSource === 'undefined') return;
     let stopped = false;
     let stopFeed: (() => void) | undefined;

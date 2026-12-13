@@ -113,6 +113,16 @@ export function readNodePermissionSetting(nodeId: string, userId?: string | null
   return { mode, approveForMe: mode === 'ask' && node?.permission_approve_for_me === 1 };
 }
 
+/**
+ * The setting the chat runs under now, global setting first: what its turns,
+ * and a workflow step in a branch it started (turnGuard.ts), ask by. The
+ * Compare card's permission line shows it; readNodePermissionSetting is what
+ * a new branch copies.
+ */
+export function resolveChatPermissionSetting(nodeId: string, userId?: string | null): { mode: ChatPermissionMode; approveForMe: boolean } {
+  return { mode: resolveChatPermissionMode(nodeId, userId), approveForMe: resolveChatApproveForMe(nodeId, userId) };
+}
+
 /** Approve for me is on for this chat: its effective mode is Ask with the flag set. */
 export function resolveChatApproveForMe(nodeId: string, userId?: string | null): boolean {
   const node = getNode(nodeId);

@@ -338,7 +338,7 @@ describe('Delegation wakes its Parent chat end to end', () => {
         for (const tool of ['check_agent', 'wait_agent'] as const) {
           const view = (await tools.invoke(tool, { runId, timeoutMs: 0 })).run as { lastDeniedPermission: { tool: string; reason: string } };
           assert.equal(view.lastDeniedPermission.tool, 'bash');
-          assert.match(view.lastDeniedPermission.reason, /outside the delegated permission broker/);
+          assert.match(view.lastDeniedPermission.reason, /cannot leave its sandbox or ask for approval/);
           assert.equal('pendingPermission' in view, false);
         }
         const finished = completed('Used a cached report');
