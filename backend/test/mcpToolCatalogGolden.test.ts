@@ -31,6 +31,7 @@ import { ensureAssistant } from '../src/assistant/store';
 import { AGENT_RUN_TOOL_NAMES } from '../src/agents/runToolBridge';
 import type { ResultBundleV1 } from 'michi-shared';
 import { chatOwner, runOwner } from './helpers/owners';
+import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'mcpToolCatalog.golden.json');
 
@@ -63,6 +64,8 @@ before(async () => {
     savedEnv.set('MICHI_DATA_DIR', process.env.MICHI_DATA_DIR);
     for (const key of Object.keys(PINNED_ENV)) savedEnv.set(key, process.env[key]);
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-mcp-golden-'));
+    // Settings › Experimental › Agent Runs on, so the catalog includes the tools it adds (edit_custom_agent).
+    customAgentsFeature.apply({ enableAgentRuns: true });
     process.env.MICHI_DATA_DIR = dataDir;
     for (const [key, value] of Object.entries(PINNED_ENV)) {
         if (value === undefined) delete process.env[key];
@@ -84,6 +87,7 @@ after(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     closeDb();
+    customAgentsFeature.apply(null);
     fs.rmSync(dataDir, { recursive: true, force: true });
     for (const [key, value] of savedEnv) {
         if (value === undefined) delete process.env[key];

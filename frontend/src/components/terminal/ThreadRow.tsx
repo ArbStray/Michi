@@ -326,11 +326,8 @@ export default function ThreadRow({
                   : isActive ? '2px solid var(--term-accent)'
                   : '2px solid transparent',
               }),
-          // Shared with classic. Focus/selection is carried by colour (mid → fg)
-          // and the fill, never by weight: the title keeps 400 in every state so
-          // it doesn't widen and re-truncate as the selection moves. Only an
-          // unread root changes weight, alongside its dot (see UnreadDot).
-          color: isActive || selected || menu || ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
+          // The fill marks the current row. Only unread titles change emphasis.
+          color: ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
           fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',

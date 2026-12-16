@@ -24,7 +24,7 @@ export function ClaudeSubagentSection() {
   return (
     <SettingsSection title="Claude subagent defaults">
       <SettingsRow label="Model" labelFor={modelId}
-        tip="For subagents and workflow agents that don't choose their own. Applies to new chats."
+        tip="For subagents and workflow agents that don’t choose their own. Applies to new chats."
         control={<select id={modelId} className="ui-select settings-row__select" value={model}
           disabled={loading && options.length === 0}
           onChange={(e) => setPref('claudeSubagentModel', e.target.value)}>
@@ -32,7 +32,7 @@ export function ClaudeSubagentSection() {
           {options.map((m) => <option key={m.id} value={m.id}>{m.label ?? m.id}</option>)}
         </select>} />
       <SettingsRow label="Effort" labelFor={effortId}
-        tip="Default follows the chat's effort, or the subagent model's own when that differs."
+        tip="Default follows the chat’s effort, or the subagent model’s own when that differs."
         control={<select id={effortId} className="ui-select settings-row__select" value={prefs.claudeSubagentEffort}
           onChange={(e) => setPref('claudeSubagentEffort', e.target.value)}>
           <option value="">Default</option>

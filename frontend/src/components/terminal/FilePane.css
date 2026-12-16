@@ -54,13 +54,11 @@
 }
 
 /* The "Changed on disk" / "Deleted on disk" notice in the header (FilePane.tsx DiskNotice). One that
-   arrives while the pane is on screen fades in over --t-brief on EASE.out's CSS twin and washes once over
-   --t-slow (pane-entrance-bg, index.css: the wash a background pane's caption and the arrival rows use);
-   one present at mount has no data-fresh and renders settled. Under reduced motion the catch-all cuts
-   both (MO-14): the notice stands still. */
+   arrives while the pane is on screen fades in over --t-brief on EASE.out's CSS twin, with no wash behind
+   it; one present at mount has no data-fresh and renders settled. Under reduced motion the catch-all
+   cuts the fade (MO-14): the notice stands still. */
 .file-disk-notice[data-fresh] {
-  /* The wash keeps no fill: once over, the button's own hover fill is back. */
-  animation: fadeIn var(--t-brief) cubic-bezier(0.23, 1, 0.32, 1) both, pane-entrance-bg var(--t-slow) ease-out;
+  animation: fadeIn var(--t-brief) cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 .file-disk-notice--removed {
   color: var(--term-danger-text);

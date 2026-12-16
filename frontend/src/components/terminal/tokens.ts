@@ -246,23 +246,23 @@ export const DARK_PALETTES: ReadonlySet<TerminalPalette> = new Set<TerminalPalet
 // Keep these separate from page tokens so text and native controls remain legible.
 // Black's page is too near black for the derived raise, so it names its own.
 const FLOATING_COLORS: Partial<Record<TerminalPalette, {
-  bg: string; fg: string; mid: string; muted: string; line: string; hover: string; quote: string; action: string;
+  bg: string; fg: string; mid: string; muted: string; line: string; hover: string; quote: string;
 }>> = {
   slate: {
     bg: '#2f3a49', fg: '#eef3f9', mid: '#c2cfdf', muted: '#aabacd',
-    line: '#4f6075', hover: '#3c4b5d', quote: '#26303d', action: '#bfcee2',
+    line: '#4f6075', hover: '#3c4b5d', quote: '#26303d',
   },
   bone: {
     bg: '#39342f', fg: '#f5f0e7', mid: '#d0c5b6', muted: '#bcb0a1',
-    line: '#595147', hover: '#484039', quote: '#302b26', action: '#d9cdbb',
+    line: '#595147', hover: '#484039', quote: '#302b26',
   },
   white: {
     bg: '#2b2b2b', fg: '#f2f2f2', mid: '#cfcfcf', muted: '#b8b8b8',
-    line: '#4a4a4a', hover: '#3a3a3a', quote: '#222222', action: '#d6d6d6',
+    line: '#4a4a4a', hover: '#3a3a3a', quote: '#222222',
   },
   black: {
     bg: '#2a2a2a', fg: '#e8e8e8', mid: '#c4c4c4', muted: '#c4c4c4',
-    line: '#3d3d3d', hover: '#363636', quote: '#1f1f1f', action: '#e8e8e8',
+    line: '#3d3d3d', hover: '#363636', quote: '#1f1f1f',
   },
 };
 
@@ -579,7 +579,5 @@ export function cssVarsFor(
       : 'var(--term-float-shadow)',
     '--sel-bar-color-scheme': 'dark',
     '--sel-bar-quote-bg': floating?.quote ?? 'color-mix(in srgb, var(--term-bg) 45%, var(--sel-bar-bg))',
-    '--sel-bar-action-bg': floating?.action ?? `color-mix(in srgb, ${accent} 35%, ${p.fg})`,
-    '--sel-bar-action-fg': floating?.bg ?? p.bg,
   };
 }

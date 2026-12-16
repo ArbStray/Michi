@@ -99,6 +99,14 @@ export const RUNTIME_OPTION_FIELDS = {
   requiresApiKey: 'boolean',
   /** Chats on this runtime offer Approve for me (Ask plus the runtime's trust classifier). */
   approveForMe: 'true',
+  /**
+   * Whether YOLO gives this runtime full access (true) or runs as Trust
+   * (false). Absent: the runtime does not say; clients keep their table
+   * of the built-in runtimes.
+   */
+  fullAccess: 'boolean',
+  /** The user installed this runtime on the Backend (an ACP Registry agent), not one Michi ships. */
+  userInstalled: 'true',
   /** This runtime lists session modes (the default runtime's `capabilities.modes`, per runtime). */
   modes: 'boolean',
   /** This runtime has no compact command at all (neither its static nor its live descriptor offers one); the / menu leaves /compact out. */
@@ -132,6 +140,17 @@ export interface AgentModelInfo extends ModelReasoningCapabilities {
   isDefault?: boolean;
   /** Speed tiers a chat can pick instead of the standard one (Codex: Ultrafast). Absent: none. */
   serviceTiers?: ModelServiceTier[];
+  /**
+   * false: the runtime's own catalog lists this model's input and image is
+   * not in it (Codex `inputModalities`, Pi's `input`), so an attached image
+   * never reaches the model. Absent: it does, or the catalog does not say.
+   */
+  imageInput?: false;
+}
+
+/** `{ imageInput: false }` for a catalog's input list without image; nothing for one with it or none at all. */
+export function imageInputOf(input: unknown): Pick<AgentModelInfo, 'imageInput'> {
+  return Array.isArray(input) && !input.includes('image') ? { imageInput: false } : {};
 }
 
 /** A speed tier a model serves requests at besides its standard one (Codex `model/list`). */
@@ -272,7 +291,8 @@ function serviceTiers(value: unknown): { serviceTiers?: ModelServiceTier[] } {
 export function normalizeAgentModel(value: unknown): AgentModelInfo | undefined {
   const raw = object(value);
   if (!raw || !string(raw.id) || !raw.id) return undefined;
-  return { id: raw.id, ...reasoning(raw), ...optional('label', raw.label, string), ...optional('description', raw.description, string), ...optional('isDefault', raw.isDefault, boolean), ...serviceTiers(raw.serviceTiers) };
+  return { id: raw.id, ...reasoning(raw), ...optional('label', raw.label, string), ...optional('description', raw.description, string), ...optional('isDefault', raw.isDefault, boolean), ...serviceTiers(raw.serviceTiers),
+    ...(raw.imageInput === false ? { imageInput: false as const } : {}) };
 }
 
 function provider(value: unknown): AgentProviderInfo | undefined {

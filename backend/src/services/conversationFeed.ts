@@ -22,7 +22,16 @@ const readableFrom = (live: string) => `FROM turns t JOIN nodes n ON n.id = t.no
     AND t.status = 'completed' AND t.user_message_id IS NOT NULL`;
 const READABLE_FROM = readableFrom(liveConversationSql({ node: 'n', tree: 'tr' }));
 const READABLE_IN_ANY_TREE = readableFrom(liveNodeSql('n'));
-const READABLE = `${READABLE_FROM} AND t.completion_seq > ? AND t.completion_seq <= ?`;
+
+/** Only Pages upkeep consumes Agent Run handoffs; other readers keep their existing input. */
+export interface ConversationFeedOptions {
+  includeAgentRunWakes?: boolean;
+}
+
+/** For queries over turns aliased as t, including memory's historical backlog count. */
+export const WITHOUT_AGENT_RUN_WAKES_SQL = `AND NOT EXISTS (SELECT 1 FROM messages wake
+  WHERE wake.id = t.user_message_id AND wake.node_id = t.node_id
+    AND json_extract(CASE WHEN json_valid(wake.metadata) THEN wake.metadata ELSE '{}' END, '$.agentRunWake') IS NOT NULL)`;
 
 /**
  * The feed's predicate for a reader that adds conditions of its own
@@ -32,21 +41,25 @@ const READABLE = `${READABLE_FROM} AND t.completion_seq > ? AND t.completion_seq
  * `archivedTrees`: archived threads' turns too (the assistant's: New
  * conversation archives V at once, and what V was told before still waits).
  */
-export function readableTurnsFrom(workspaceId: string, ownerUserId: string | null, options: { archivedTrees?: boolean } = {}): {
+export function readableTurnsFrom(workspaceId: string, ownerUserId: string | null, options: ConversationFeedOptions & { archivedTrees?: boolean } = {}): {
   sql: string; params: Array<string | number | null>;
 } {
-  return { sql: options.archivedTrees ? READABLE_IN_ANY_TREE : READABLE_FROM, params: [workspaceId, process.env.MICHI_CLOUD === '1' ? 1 : 0, ownerUserId] };
+  const from = options.archivedTrees ? READABLE_IN_ANY_TREE : READABLE_FROM;
+  return { sql: `${from} ${options.includeAgentRunWakes ? '' : WITHOUT_AGENT_RUN_WAKES_SQL}`,
+    params: [workspaceId, process.env.MICHI_CLOUD === '1' ? 1 : 0, ownerUserId] };
 }
 
 /**
  * The completed turns in (after, through] that count as conversation input.
  * `from` ends inside its WHERE clause, so callers may append `AND ...` terms
  * (with their arguments after `args`), then GROUP BY / ORDER BY. Every reader of
- * the feed uses this: the scheduler requires maintenance plan sources to be
- * among the turns readConversationUpdates returns.
+ * the feed uses this, with the same options for scheduler batches and their
+ * durable maintenance plan sources.
  */
-export function readableCompletedTurns(input: { workspaceId: string; ownerUserId: string; after: number; through: number }):
+export function readableCompletedTurns(input: { workspaceId: string; ownerUserId: string; after: number; through: number }, options: ConversationFeedOptions = {}):
   { from: string; args: Array<string | number> } {
+  const from = `${READABLE_FROM} ${options.includeAgentRunWakes ? '' : WITHOUT_AGENT_RUN_WAKES_SQL}`;
   const cloud = process.env.MICHI_CLOUD === '1';
-  return { from: READABLE, args: [input.workspaceId, cloud ? 1 : 0, input.ownerUserId, input.after, input.through] };
+  return { from: `${from} AND t.completion_seq > ? AND t.completion_seq <= ?`,
+    args: [input.workspaceId, cloud ? 1 : 0, input.ownerUserId, input.after, input.through] };
 }

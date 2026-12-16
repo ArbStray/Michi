@@ -92,6 +92,13 @@ const nodeIds = new Set<string>();
 
 let generation = 0;
 let inflight: Promise<void> | null = null;
+/**
+ * The highest revision a `companion_changed` frame announced. A read that was
+ * already out when the frame came answers with an older one: it reads again.
+ */
+let announcedRevision = 0;
+/** The revision the last catch-up read started from: one that answers no newer stops, and the poll takes over. */
+let catchUpFrom: number | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let panelVisible = false;
@@ -237,8 +244,19 @@ export function refreshCompanion(): Promise<void> {
       else set({ stale: true });
     })
     .finally(() => {
-      if (mine === generation) inflight = null;
-      if (mine === generation && epoch !== actionEpoch && state.availability === 'available') scheduleCompanionRefresh(0);
+      if (mine !== generation) return;
+      inflight = null;
+      if (state.availability !== 'available') return;
+      const have = confirmed?.revision ?? 0;
+      if (epoch !== actionEpoch) scheduleCompanionRefresh(0);
+      else if (have >= announcedRevision) catchUpFrom = null;
+      else if (state.stale) {
+        // A failed read tries again at the poll's pace, which already runs while the panel shows.
+        if (pollTimer === null) scheduleCompanionRefresh(POLL_MS);
+      } else if (catchUpFrom !== have) {
+        catchUpFrom = have;
+        scheduleCompanionRefresh(0);
+      }
     });
   return inflight;
 }
@@ -260,7 +278,9 @@ export function scheduleCompanionRefresh(delayMs = REFRESH_DEBOUNCE_MS): void {
 
 /** A `companion_changed` frame: read again (debounced) unless this window already has that revision. */
 export function noteCompanionChanged(event: Pick<CompanionChangedEvent, 'revision'>): void {
-  if (confirmed && event.revision === confirmed.revision && !state.stale) return;
+  announcedRevision = Math.max(announcedRevision, event.revision);
+  // Revisions only grow (the backend bumps one counter), so an older frame says nothing new.
+  if (confirmed && event.revision <= confirmed.revision && !state.stale) return;
   scheduleCompanionRefresh();
 }
 
@@ -609,6 +629,8 @@ export function resetCompanionStoreForTests(patch: Partial<CompanionStoreState> 
   panelVisible = false;
   generation += 1;
   inflight = null;
+  announcedRevision = 0;
+  catchUpFrom = null;
   pending.clear();
   actionSeq = 0;
   actionEpoch = 0;

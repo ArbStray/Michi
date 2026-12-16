@@ -22,6 +22,7 @@ vi.mock('../../../services/api', async (importOriginal) => ({
 import PermissionBanner from '../PermissionBanner';
 import type { SubagentInfo } from '../../../state/chatTypes';
 import { SubagentDetail } from '../subagents/SubagentDetail';
+import { SubagentSummaryLine } from '../subagents/SubagentRoster';
 import { AgentRunDetailChanges, AgentRunDetailFoot, AgentRunDetailHead, useAgentRunPermission } from './AgentRunControls';
 import { agentRunSessionId } from './agentRunSubagent';
 
@@ -178,12 +179,55 @@ describe('Agent Run controls', () => {
     expect(screen.getByRole('button', { name: status === AgentRunStatus.Running ? 'Stop' : 'Continue as branch' })).toBeTruthy();
   });
 
-  it('says the runtime and model, the speed and where it works on the footer line, not at the head', () => {
+  it('says the tier it ran on first, then the runtime and model and the speed, on the footer line, not at the head', () => {
     const sessionId = withRun('run-head', { status: AgentRunStatus.Running, serviceTier: { requested: 'ultrafast', actual: 'ultrafast' } });
     render(<><AgentRunDetailHead sessionId={sessionId} /><AgentRunDetailFoot sessionId={sessionId} counted={['12k tokens']} /></>);
     // No approval and no restriction: the head renders nothing.
     expect(screen.queryByTestId('agent-run-detail-head')).toBeNull();
-    expect(within(screen.getByTestId('agent-run-detail-foot')).getByTestId('subagent-meta').textContent).toBe('Codex gpt-6.2-astra · Ultrafast · Git worktree · 12k tokens');
+    const meta = within(screen.getByTestId('agent-run-detail-foot')).getByTestId('subagent-meta');
+    // A Run recorded before the four tiers (its environment says only git_worktree) ran in a worktree of its own.
+    expect(meta.textContent).toBe('Git worktree · Codex gpt-6.2-astra · Ultrafast · 12k tokens');
+    // The line drops what does not fit from its end: the tier leads, in ink.
+    expect(meta.firstElementChild?.textContent).toBe('Git worktree');
+    expect(meta.querySelectorAll('[data-lead]')).toHaveLength(1);
+    expect(meta.firstElementChild?.hasAttribute('data-lead')).toBe(true);
+  });
+
+  const SHARED = { version: 1 as const, kind: 'shared_workspace' as const, cwd: '/work', sourceWorkspaceId: 'ws', snapshotHash: 'h', createdAt: 1 };
+  it.each([
+    { name: 'the workspace read-only', environment: { ...SHARED, access: 'read_only' as const }, foot: 'Read-only', mark: null },
+    { name: 'a worktree of its own', environment: { ...SHARED, kind: 'git_worktree' as const, access: 'read_write' as const, baseCommit: 'abc' }, foot: 'Git worktree', mark: null },
+    { name: 'a worktree, recorded before the four tiers', environment: { kind: 'git_worktree' } as AgentRunDtoV1['executionEnvironment'], foot: 'Git worktree', mark: null },
+    { name: 'the workspace folder, two folders', environment: { ...SHARED, access: 'read_write' as const, writable: ['docs', 'mocks'] }, foot: 'Workspace folder · 2 folders', mark: ['folder', 'Workspace folder'] },
+    { name: 'the whole machine', environment: { ...SHARED, access: 'read_write' as const, reach: 'machine' as const }, foot: 'Full access', mark: ['full', 'Full access'] },
+  ])('a Run in $name: its footer leads with $foot, and its line carries the tier only where changes land at once', ({ environment, foot, mark }) => {
+    const sessionId = withRun('run-tier', { status: AgentRunStatus.Running, executionEnvironment: environment });
+    render(<>
+      <SubagentSummaryLine subagent={runSubagent(sessionId)} name="Mock builds" status="in_progress" glyph={null} className="" />
+      <AgentRunDetailFoot sessionId={sessionId} />
+    </>);
+    expect(screen.getByTestId('subagent-meta').textContent).toBe(`${foot} · Codex gpt-6.2-astra`);
+    expect(screen.getByTestId('subagent-meta').textContent).not.toContain('In place');
+    const marks = within(screen.getByTestId('subagent-summary')).queryAllByTestId('agent-run-tier');
+    if (!mark) { expect(marks).toHaveLength(0); return; }
+    expect(marks).toHaveLength(1);
+    expect([marks[0].dataset.tier, marks[0].querySelector('.sr-only')?.textContent]).toEqual(mark);
+    expect(marks[0].getAttribute('title')).toBe(`${mark[1]} · changes land at once`);
+    expect(marks[0].querySelector('svg')).toBeTruthy();
+    // Between what it does and how it is doing.
+    expect(marks[0].previousElementSibling?.getAttribute('data-testid')).toBe('subagent-summary-text');
+  });
+
+  it('puts no tier on the line of a subagent that is not a Run, or of a Run this window has not read', () => {
+    vi.spyOn(agentDomain, 'useOptionalAgentDomain').mockReturnValue({
+      state: agentDomain.initialAgentDomainState, reconcileRun: vi.fn(), dispatch: vi.fn(), cancel: vi.fn(async () => undefined),
+    } as unknown as agentDomain.AgentDomainContextValue);
+    render(<>
+      <SubagentSummaryLine subagent={runSubagent('claude-task-1')} name="Explore" status="in_progress" glyph={null} className="" />
+      <SubagentSummaryLine subagent={runSubagent(agentRunSessionId({ backendConnectionId: 'local', id: 'unread' }))} name="Exec" status="in_progress" glyph={null} className="" />
+    </>);
+    expect(screen.getAllByTestId('subagent-summary')).toHaveLength(2);
+    expect(screen.queryByTestId('agent-run-tier')).toBeNull();
   });
 
   it('leads a waiting Run’s detail with its request, not with the steps before it', () => {
@@ -220,7 +264,7 @@ describe('Agent Run controls', () => {
     const sessionId = withRun('run-live', { status: AgentRunStatus.Running });
     render(<SubagentDetail subagent={runSubagent(sessionId, { usage: { totalTokens: 12_400 } })} />);
     const detail = screen.getByTestId('subagent-detail');
-    expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Codex gpt-6.2-astra · Git worktree · 12k tokens');
+    expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Git worktree · Codex gpt-6.2-astra · 12k tokens');
     expect(within(detail).getByRole('button', { name: 'Stop' })).toBeTruthy();
     expect(within(detail).queryByRole('button', { name: 'Continue as branch' })).toBeNull();
     // It still runs: no changes to list yet.
@@ -244,7 +288,7 @@ describe('Agent Run controls', () => {
     const after = (node: Element) => changes.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
     expect(after(within(detail).getByTestId('subagent-result'))).toBe(0);
     expect(after(within(detail).getByTestId('subagent-task'))).toBeTruthy();
-    expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Codex gpt-6.2-astra · Git worktree');
+    expect(within(detail).getByTestId('subagent-meta').textContent).toBe('Git worktree · Codex gpt-6.2-astra');
     const branch = within(detail).getByRole('button', { name: 'Continue as branch' });
     // The bordered button, as Stop is.
     expect(branch.className).not.toContain('ui-btn--ghost');

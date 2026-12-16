@@ -19,6 +19,8 @@ import { saveNode, saveWorkspace, updateNodeResumeBinding } from '../src/service
 import { ChatManager } from '../src/services/chatManager';
 import { claudeTestOptions } from './helpers/claudeTestOptions';
 import { runOwner } from './helpers/owners';
+import { michiTestHost } from './helpers/michiTestHost';
+import type { RuntimeHost } from 'michi-runtime';
 
 // No title CLI beside the fixture processes.
 process.env.MICHI_TITLE_MODEL_CLAUDE = 'off';
@@ -97,11 +99,12 @@ describe('ClaudeRuntime idle release', () => {
     dropDb();
   });
 
-  function runtime(sessionIdleTtlMs = TTL) {
-    const options = claudeTestOptions();
+  function runtime(sessionIdleTtlMs = TTL, overrides: { host?: RuntimeHost; maxConcurrent?: number } = {}) {
+    const options = claudeTestOptions(overrides.host ? { host: overrides.host } : {});
     return new ClaudeRuntime({
       ...options,
-      limits: { ...options.limits, sessionIdleTtlMs, pool: { ...options.limits.pool, disabled: true } },
+      limits: { ...options.limits, sessionIdleTtlMs, pool: { ...options.limits.pool, disabled: true },
+        ...(overrides.maxConcurrent ? { maxConcurrent: overrides.maxConcurrent } : {}) },
       bridge: { spawnBranches: async () => [], saveContext: () => null, updateContext: () => null } as any,
       mcpSlots: {
         create: (_parent: string, _cwd: string, _owner: string | null) => ({ slotId: `slot-${Math.random()}` }),
@@ -232,6 +235,25 @@ describe('ClaudeRuntime idle release', () => {
       assert.deepEqual(verdict(off, session, TTL * 100), { action: 'keep', reason: 'disabled' });
     } finally {
       await off.shutdown();
+    }
+  });
+
+  test('neither idle release nor reclaim at the cap takes a chat whose owner turn outlives its visible answer', async () => {
+    const host = michiTestHost();
+    let owning = true;
+    host.backgroundTurns = { ...host.backgroundTurns, isOwnerTurnActive: (id: string) => owning && id === 'n-1' };
+    const rt = runtime(TTL, { host, maxConcurrent: 1 });
+    try {
+      const session: any = await rt.newSession({ sessionId: 'n-1', cwd: tmpDir });
+      assert.deepEqual(verdict(rt, session, TTL * 100), { action: 'keep', reason: 'owner_turn' });
+      await assert.rejects(rt.newSession({ sessionId: 'n-fork', cwd: tmpDir }), { name: 'ClaudeConcurrencyError' });
+      assert.equal(children[0].killed, false, 'the owner turn still cleans up in this process');
+      owning = false;
+      assert.deepEqual(verdict(rt, session, TTL * 100), { action: 'release' });
+      await rt.newSession({ sessionId: 'n-fork', cwd: tmpDir });
+      assert.equal(children[0].killed, true, 'reclaimed once its owner turn ended');
+    } finally {
+      await rt.shutdown();
     }
   });
 

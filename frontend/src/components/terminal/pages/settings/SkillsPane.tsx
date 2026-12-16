@@ -371,7 +371,7 @@ export function SkillsPane() {
   const builtinSection = showBuiltins && <section className="settings-section skills-section" aria-labelledby={builtinId}>
     <div className="settings-section__head">
       <h2 id={builtinId} className="settings-section__title">Built-in</h2>
-      <span className="settings-section__aside">Ship with Michi · read only</span>
+      <span className="settings-section__aside">Ships with Michi · read-only</span>
     </div>
     <ul className="settings-history__card">{builtinRows.map(row)}</ul>
   </section>;

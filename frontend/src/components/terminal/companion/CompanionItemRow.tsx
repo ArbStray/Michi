@@ -32,7 +32,7 @@ import { initialOf, workspaceAccent } from '../workspaceAccent';
 import { CheckMeta, useCompanionCheckMark } from './CompanionCheck';
 import { CompanionGlyph } from './CompanionGlyph';
 import { CompanionVisibleText } from './CompanionVisibleText';
-import { HoverBar, IntentComposer, IntentPopover, WorkLineSlot, WorkMark, companionWorkWords, useComposerOpen, useCompanionWork, workRuns } from './CompanionItemWork';
+import { HoverBar, IntentComposer, IntentPopover, WorkLineSlot, WorkMark, companionWorkWords, useComposerOpen, useCompanionWork, workOpens, workRuns } from './CompanionItemWork';
 import {
   AlarmIcon, ArrowUpRightIcon, BellOffIcon, BellRingIcon, CalendarClockIcon, CalendarIcon, ChatIcon, CheckIcon, ChevronRightIcon,
   DocIcon, FileSearchIcon, HandIcon, HelpIcon, ListChecksIcon, MailIcon, MessageSquarePlusIcon, MessageSquareTextIcon, MoreIcon, NotebookPenIcon,
@@ -596,6 +596,12 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
   const yours = companionYourStep(item);
   const run = (fn: () => unknown) => () => { onClose(); fn(); };
   const close = () => { setComposing(null); setMore(false); setReasons(false); onClose(); };
+  const workBody = item.work && (
+    <>
+      <span className="companion-sheet__work-head"><CompanionGlyph size="sm" />{name} · {item.work.label}<WorkMark item={item} /></span>
+      <span className="companion-sheet__work-text"><CompanionVisibleText text={companionWorkWords(item, item.work)} wrap /></span>
+    </>
+  );
   return (
     <BottomSheet open={open} onClose={close} labelledBy={titleId}>
       <div className="ui-sheet__section companion-sheet__head">
@@ -603,12 +609,10 @@ function ItemSheet({ entry, item, handlers, intents, open, onClose, onOpen, onAs
         {entry.summary && <p className="ui-sheet__body"><CompanionVisibleText text={entry.summary} wrap /></p>}
         {retry?.blocked && !retry.retrying && <p className="ui-sheet__body companion-sheet__blocked">{retry.blocked}</p>}
       </div>
-      {item.work && work && (
-        <button type="button" className="companion-sheet__work" data-state={item.work.state} onClick={run(() => work.openWork(item))}>
-          <span className="companion-sheet__work-head"><CompanionGlyph size="sm" />{name} · {item.work.label}<WorkMark item={item} /></span>
-          <span className="companion-sheet__work-text"><CompanionVisibleText text={companionWorkWords(item, item.work)} wrap /></span>
-        </button>
-      )}
+      {item.work && work && (workOpens(item.work)
+        ? <button type="button" className="companion-sheet__work" data-state={item.work.state} onClick={run(() => work.openWork(item))}>{workBody}</button>
+        // A start that never began has no conversation to open: it only says why.
+        : <div className="companion-sheet__work" data-state={item.work.state}>{workBody}</div>)}
       {composing
         ? <div className="ui-sheet__section"><IntentComposer item={item} intent={composing} autoFocus={false} inSheet onDone={close} onCancel={() => setComposing(null)} /></div>
         : (
@@ -690,7 +694,7 @@ function useEntryView(entry: CompanionTodayEntry, { open, onToggle, onOpen, onAs
     why: single && entry.reason ? { shown: whyShown, toggle: () => setWhyShown((shown) => !shown) } : undefined,
     intents,
     onIntent: (intent) => (phone ? setSheet(true) : setComposing(intent)),
-    onSeeWork: single?.work && work ? () => work.openWork(single) : undefined,
+    onSeeWork: single && workOpens(single.work) && work ? () => work.openWork(single) : undefined,
     onOpen: openItem,
   });
   const [menu, setMenu] = useState<Menu | null>(null);

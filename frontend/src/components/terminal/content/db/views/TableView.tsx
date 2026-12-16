@@ -9,6 +9,7 @@ import { AddColumnButton, ColumnMenu, columnIcon } from '../ColumnMenu';
 import { cellEditable, cellOf, isThreadsDb, shownColumns, startValues, titleColumn, type CellValue } from '../dbModel';
 import { columnName, viewName } from '../dbLabels';
 import { addRowOp, cellEditLabel, cellEditOps } from '../dbOps';
+import { FoldLine } from '../../../FoldLine';
 import { GroupHeading, groupSums, rowTitle, } from './RowBits';
 import type { DbViewProps } from './viewTypes';
 import { isImeComposing } from '../../../../../lib/ime';
@@ -34,7 +35,7 @@ const spotKey = (s: Spot) => `${s.row}\n${s.col}`;
 export const DOUBLE_CLICK_MS = 300;
 
 export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
-  const { db, view, config, groups, groupColumn, prefs, edit, handlers, notice, onFilterPanel } = props;
+  const { db, view, config, groups, groupColumn, prefs, edit, handlers, notice, onFilterPanel, fold } = props;
   const columns = useMemo(() => shownColumns(db, config), [db, config]);
   const title = titleColumn(db);
   const [editing, setEditing] = useState<Spot | null>(null);
@@ -103,7 +104,8 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
   };
 
   const grouped = config.group !== undefined && !!groupColumn;
-  const rows = groups.reduce((n, g) => n + g.rows.length, 0);
+  // A group folded shut still has its rows: the table is not empty.
+  const rows = groups.reduce((n, g) => n + (fold && g.key === fold.key ? g.count : g.rows.length), 0);
   const span = columns.length + 2;
   const visibleIds = useMemo(() => groups.flatMap((g) => g.rows.map((r) => r.id)), [groups]);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => handlers.selected.has(id));
@@ -156,37 +158,36 @@ export function TableView(props: DbViewProps & { onFilterPanel?: () => void }) {
           </tr>
         </thead>
         <tbody>
-          {groups.map((g) => (
-            <React.Fragment key={g.key ?? '\u0000'}>
-              {grouped && (
-                <tr className="michi-db-group-row">
-                  <th colSpan={span} scope="rowgroup">
-                    <GroupHeading
-                      db={db}
-                      column={groupColumn}
-                      group={g}
-                      showCount={prefs.showCounts}
-                      sums={groupSums(db, g, db.columns, prefs.sums)}
-                    />
-                  </th>
-                </tr>
-              )}
-              {g.rows.map((row) => (
-                <TableRow
-                  key={`${g.key ?? ''}\n${row.id}`}
-                  {...props}
-                  row={row}
-                  columns={columns}
-                  editing={editing?.row === row.id ? editing.col : null}
-                  onEdit={(col) => startEdit({ row: row.id, col })}
-                  openLater={openLater}
-                  cancelOpen={cancelOpen}
-                  onSave={(column, value, extra) => save(row, column, value, extra)}
-                  onCancel={(col) => stop({ row: row.id, col })}
-                />
-              ))}
-            </React.Fragment>
-          ))}
+          {groups.map((g) => {
+            const folds = !!fold && g.key === fold.key;
+            // A folding group's count is what its line says, whatever the view shows on the others.
+            const heading = <GroupHeading db={db} column={groupColumn} group={g} showCount={prefs.showCounts || folds} sums={groupSums(db, g, db.columns, prefs.sums)} />;
+            return (
+              <React.Fragment key={g.key ?? '\u0000'}>
+                {grouped && (
+                  <tr className="michi-db-group-row">
+                    <th colSpan={span} scope="rowgroup">
+                      {folds ? <FoldLine className="michi-db-fold" lead={null} open={fold.open} onToggle={fold.toggle}>{heading}</FoldLine> : heading}
+                    </th>
+                  </tr>
+                )}
+                {g.rows.map((row) => (
+                  <TableRow
+                    key={`${g.key ?? ''}\n${row.id}`}
+                    {...props}
+                    row={row}
+                    columns={columns}
+                    editing={editing?.row === row.id ? editing.col : null}
+                    onEdit={(col) => startEdit({ row: row.id, col })}
+                    openLater={openLater}
+                    cancelOpen={cancelOpen}
+                    onSave={(column, value, extra) => save(row, column, value, extra)}
+                    onCancel={(col) => stop({ row: row.id, col })}
+                  />
+                ))}
+              </React.Fragment>
+            );
+          })}
         </tbody>
       </table>
       {rows === 0 && <p className="michi-db-empty">{db.rows.length ? 'Nothing matches these filters' : isThreadsDb(db) ? 'No threads yet' : 'No rows yet'}</p>}

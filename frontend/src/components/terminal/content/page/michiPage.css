@@ -182,9 +182,11 @@
   .michi-doc-block[data-active='true'] > .michi-doc-toolbar { opacity: 1; pointer-events: auto; }
   /* One block's chrome at a time: with the pointer on a block, another that only
      holds focus (a block just added, a button pressed in it) keeps its toolbar
-     and margin out of sight. One with a menu or popover open keeps them. */
-  .michi-doc:has(.michi-doc-block:hover) .michi-doc-block:not(:hover):not([data-active='true']):focus-within > .michi-doc-toolbar { opacity: 0; pointer-events: none; }
-  .michi-doc:has(.michi-doc-block:hover):not(:has(.michi-doc-blocks[data-selecting])) .michi-doc-block:not(:hover):not([data-active='true']):not([data-selected='true']):focus-within > .michi-doc-block__margin { opacity: 0; pointer-events: none; }
+     and margin out of sight. One with a menu or popover open keeps them.
+     `[data-pointer-elsewhere]`: the block holds focus and the pointer is on a
+     block outside it (docPointer.ts). */
+  .michi-doc-block[data-pointer-elsewhere]:not([data-active='true']) > .michi-doc-toolbar { opacity: 0; pointer-events: none; }
+  .michi-doc:not(:has(.michi-doc-blocks[data-selecting])) .michi-doc-block[data-pointer-elsewhere]:not([data-active='true']):not([data-selected='true']) > .michi-doc-block__margin { opacity: 0; pointer-events: none; }
 }
 .michi-doc-toolbar:has(:focus-visible) { opacity: 1; pointer-events: auto; }
 .michi-doc-toolbar__btn {
@@ -438,8 +440,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-pa__today { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--term-fg); opacity: 0.5; }
 .michi-doc-pa__nums { color: var(--term-muted); font-family: var(--font-mono); font-size: var(--fs-md); text-align: right; white-space: nowrap; }
 .michi-doc-pa__row[data-over='true'] .michi-doc-pa__nums { color: var(--term-waiting-text); }
-/* The axis is labelled at a chart axis's size (11px): a scale's own ticks, read beside the bars, not words on their own. */
-.michi-doc-pa__axis { position: relative; height: 14px; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--fs-sm); }
+/* The axis is labelled at the smallest text size (12px): a scale's own ticks, read beside the bars, not words on their own. */
+.michi-doc-pa__axis { position: relative; height: 16px; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--fs-sm); }
 .michi-doc-pa__axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 
 /* thread cards */
@@ -838,7 +840,8 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
   transition: opacity var(--t-quick) var(--t-ease), border-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
 @media (hover: hover) {
-  .michi-doc-slot:is(:hover, :focus-within):not(:has(.michi-doc-slot:is(:hover, :focus-within))) > .michi-doc-slot__add > .michi-doc-slot__add-btn { opacity: 1; pointer-events: auto; }
+  /* `[data-lit]`: the innermost slot under the pointer or holding focus (docPointer.ts). */
+  .michi-doc-slot[data-lit] > .michi-doc-slot__add > .michi-doc-slot__add-btn { opacity: 1; pointer-events: auto; }
   .michi-doc-slot__add-btn:hover { border-color: var(--term-line-s); color: var(--term-fg); }
 }
 .michi-doc-slot__add-btn:focus-visible,
@@ -967,9 +970,12 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 }
 .michi-doc-block[data-reveal-flash] { animation: michi-doc-reveal-flash calc(var(--t-slow, 600ms) * 2 + var(--t-enter, 180ms)) ease-out; }
 /* A block someone else rewrote in place while the page was open (NativePageDocument,
-   blockReveal.ts flashRewritten) is marked as a message the user landed on is:
-   the .t-msg-flash recipe (index.css), there at once, decaying over --t-slow (MO-24). */
-.michi-doc-block[data-rewrite-flash] { animation: t-msg-flash-anim var(--t-slow) ease-out; }
+   blockReveal.ts flashRewritten) is marked: a tint there at once, decaying over --t-slow (MO-24). */
+@keyframes michi-doc-rewrite-flash {
+  0% { background: var(--term-select-f); }
+  100% { background: transparent; }
+}
+.michi-doc-block[data-rewrite-flash] { animation: michi-doc-rewrite-flash var(--t-slow) ease-out; }
 .michi-doc-block[data-editing='true'] { outline-color: transparent; }
 /* Deleted, until the page reads itself again and drops it. */
 .michi-doc-block[data-removing='true'] { opacity: 0.4; outline-color: transparent; }
@@ -1063,8 +1069,9 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 .michi-doc-blocks[data-selecting] > .michi-doc-block:hover > .michi-doc-block__margin > * { opacity: 1; }
 
 .michi-doc-toolbar__sep { width: 1px; height: 14px; margin: 0 2px; background: var(--term-line); }
-/* Over a block inside a container, or over a thread card, only the nearer toolbar shows. */
-.michi-doc-block:has(.michi-doc-block:hover, .michi-doc-thread-wrap:hover) > .michi-doc-toolbar,
+/* Over a block inside a container only the nearer toolbar shows: the
+   innermost block under the pointer carries `[data-pointer]` (docPointer.ts). */
+.michi-doc-block:hover:not([data-pointer]) > .michi-doc-toolbar,
 .michi-doc-block:has(.michi-doc-block[data-active='true']) > .michi-doc-toolbar { opacity: 0; pointer-events: none; }
 .michi-doc-block[data-editing='true'] > .michi-doc-toolbar,
 .michi-doc-block[data-editing='true'] > .michi-doc-block__margin { display: none; }

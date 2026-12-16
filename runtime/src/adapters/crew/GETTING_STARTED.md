@@ -1,8 +1,8 @@
 # Use KiroCrew in Michi
 
-Updated December 3, 2026 for Michi Crew App **0.6.2**. The live acceptance record at the end of this guide used official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
+Updated December 13, 2026 for Michi Crew App **0.6.2**. The live acceptance record at the end of this guide used official KiroCrew **0.9.0-insider.6**. Terminal examples use macOS/Linux syntax.
 
-KiroCrew supplies the backend. After one-time setup, use **Michi** for chats, approvals, model selection, Memory, resume and forks. Keep KiroCrew running. **Michi MCP and sessionApproval are required and included in the App.**
+KiroCrew supplies the backend. After one-time setup, use **Michi** for chats, approvals, model selection, Memory, resume and branches. Keep KiroCrew running. **Michi MCP and sessionApproval are required and included in the App.**
 
 ## 1. Update your Michi installation
 
@@ -64,11 +64,11 @@ After this setup, all daily chats and approvals take place in Michi.
 michi update
 ```
 
-Then open **Apps / Library → Michi Crew Runtime → Sync** in Crew. Sync rereads the recorded `~/.michi/crew-app` source, updates its manifest/template, and preserves the App secret and App data. No App generation or copying is needed for default installations. After Sync, reload **Developer → MCP Management** and approve the new command if it reports **command changed**. The first migration from an App older than **0.6.0** also requires a Gateway restart; later host/launcher/API changes may require another restart, as described by the release.
+Then open **Apps / Library → Michi Crew Runtime → Sync** in Crew. Sync rereads the recorded `~/.michi/crew-app` source, updates its manifest/template, and preserves the App secret and App data. No App generation or copying is needed for default installations. After Sync, reload **Developer → MCP Management**; if the Michi server reports **command changed**, choose **Approve update** on its row. The first migration from an App older than **0.6.0** also requires a Gateway restart; later host/launcher/API changes may require another restart, as described by the release.
 
 An App prepared from a remote backend's `current` link (section 9) needs no Sync after `michi update`. Only when the App files change, which Michi reports with **Sync Crew App**, run the helper again from that link, copy its output into the same registered source, and Sync.
 
-Michi checks the installed App version and displays **Sync Crew App** when it is older than the version included in Michi. It blocks new Crew work until the App is updated; return to Michi after Sync to refresh the check.
+Michi checks the installed App version against the one included in Michi. When it is older, the composer shows **Sync Crew App** in place of its permission switch (hidden while **Use global permissions** is on), and **Settings › Runtime & model › Crew › Crew App** shows both versions and **Update needed**. It blocks new Crew work until the App is updated; return to Michi after Sync to refresh the check.
 
 Already-running MCP connections load updated compatible relay handlers on subsequent requests. In-flight calls finish with the generation they started with. A rebuild gap retains the last working handlers. A change to the host/launcher or handler API still requires a new MCP process; reopen the Crew session or restart its Gateway when the release requests it.
 
@@ -84,21 +84,21 @@ For a source installation, run `npm start` from the built checkout and open the 
 
 In Michi:
 
-1. Open **Settings → Runtime & model** and select **Kiro Crew**, or select it in a new chat's composer Runtime menu.
-2. Choose a model and reasoning level.
-3. Create a new chat and send a message.
+1. Open **Settings › Runtime & model** and pick **Kiro Crew** in **New chats**, or pick it under **Runtime** in a new thread's model picker.
+2. Choose a model and **Thinking effort**.
+3. Start a **New thread** and send a message.
 
 Keep the default **michi-crew** template for the complete Michi integration. Existing sessions retain their template identity when resumed.
 
 The composer can select other Crew templates, but those templates may lack Michi instructions or MCP access. A custom template must retain the Michi prompt/output conventions and the `@michi-crew-runtime:michi` tool reference with its MCP configuration. After changing templates, verify `michi_list_tools` again.
 
-The **michi-crew** template contains the fixed Michi instructions. Messages carry dynamic context and a short output-format reminder. For short tasks, Medium / High reasoning may be more responsive than Extra high / Max; model latency, Memory retrieval, and queued work also affect response time.
+The **michi-crew** template contains the fixed Michi instructions. Messages carry dynamic context and a short output-format reminder. For short tasks, Medium / High may be more responsive than Extra high / Max; model latency, Memory retrieval, and queued work also affect response time. While the model reasons, the reply shows **Thinking…** and the reasoning as it arrives; on Crew 0.14 this can last 10–35 seconds before the answer starts.
 
-In the Crew sidebar, new Michi chats are filed under **Michi Crew / <workspace name>**. The App creates both folders; you can drag **Michi Crew** into one of your own folders. Folders match workspace names, so after a rename new chats go to a new folder while older chats stay put. Forks stay in their parent's folder. Chats whose project directory is in the system temporary directory, such as live tests, stay at the top level. The App cannot delete folders; remove unwanted ones in Crew.
+In the Crew sidebar, new Michi chats are filed under **Michi Crew / <workspace name>**. The App creates both folders; you can drag **Michi Crew** into one of your own folders. Folders match workspace names, so after a rename new chats go to a new folder while older chats stay put. Branches stay in their parent's folder. Chats whose project directory is in the system temporary directory, such as live tests, stay at the top level. The App cannot delete folders; remove unwanted ones in Crew.
 
 ## 5. Choose a Memory mode
 
-When the runtime selected in **Settings → Runtime & model** is **Kiro Crew**, a **Memory** selector appears at the end of that page. It sets the default for **new Crew chats**. Until you choose one, the default is **Read only**: Michi Memory learns from your Michi chats, so Crew recalls what its own memory already holds without adding to it.
+When **New chats** in **Settings › Runtime & model** is set to **Kiro Crew**, that page shows a **Crew** section with a **Memory** selector. It sets the default for **new Crew chats**. Until you choose one, the default is **Read only**: Michi Memory learns from your Michi chats, so Crew recalls what its own memory already holds without adding to it.
 
 | Mode | Behavior |
 | --- | --- |
@@ -106,15 +106,15 @@ When the runtime selected in **Settings → Runtime & model** is **Kiro Crew**, 
 | Read only | Recall saved memory without adding or changing it. |
 | Off | Disable long-term memory reads and writes. |
 
-An established chat keeps its Memory mode. A fork inherits that mode. To use a different mode, change the default and create a new chat.
+An established chat keeps its Memory mode. A branch inherits that mode. To use a different mode, change the default and create a new chat.
 
 Memory is separate from chat history. **Off** does not delete messages; Michi still saves the conversation. The Crew template, governance policy, and bound identity can further restrict Memory tools.
 
 ## 6. Choose how tools are approved
 
-Set the mode in **Michi Settings → Runtime & model → Chats → Use global permissions**:
+Set the mode in **Settings › Runtime & model › Chats › Use global permissions** in Michi:
 
-- **Use global permissions on:** one setting applies across chats; the composer hides its permission switch.
+- **Use global permissions on:** **Permission mode** below it applies to every chat; the composer hides its permission switch.
 - **Use global permissions off:** choose **Ask / Trust** in each chat's composer.
 - **Ask:** pending native tool requests appear as approval cards in Michi.
 - **Trust:** Michi answers pending requests automatically according to its permission policy.
@@ -123,7 +123,7 @@ There is one approval workflow, in Michi. If sessionApproval consent is missing 
 
 Michi's own conversation tools run without a card in every mode, as on the other runtimes: `michi_list_tools`, Michi's reads, a turn's title and follow-ups, questions, thread messages and Memory. A card for another Michi tool called through `michi_call_tool` names that tool, and **Always allow this tool** trusts that one Michi tool.
 
-Crew has no separate Michi YOLO control. A global Michi YOLO preference behaves as Trust for Crew. Crew's own allowlists, governance rules, and global YOLO apply first. If Crew auto-approves an operation, there is no pending request for Michi Ask to intercept.
+Crew has no separate Michi YOLO control. A global Michi YOLO preference behaves as Trust for Crew. In a Crew chat's composer, **Approve for me** and **YOLO** are disabled and marked **Not on Kiro Crew**. Crew's own allowlists, governance rules, and global YOLO apply first. If Crew auto-approves an operation, there is no pending request for Michi Ask to intercept.
 
 | Approval button | Scope |
 | --- | --- |
@@ -132,17 +132,17 @@ Crew has no separate Michi YOLO control. A global Michi YOLO preference behaves 
 | Always allow this tool | Save a grant for this tool in the current Michi chat; it can survive resume. Disabled when the runtime cannot identify the tool reliably. |
 | Trust all tools for this session | Trust tools in the current runtime session. This is temporary, is not saved to the database, and expires when the session is recreated or permission settings are explicitly changed. |
 
-To revoke trust, select **Ask** again. With global permissions enabled, this clears the user's chat tool grants; with per-chat permissions, it clears only that chat's grants. Forks do not inherit these grants.
+To revoke trust, select **Ask** again. With global permissions enabled, this clears the user's chat tool grants; with per-chat permissions, it clears only that chat's grants. Branches do not inherit these grants.
 
-Buttons are neutral gray until hover/focus. There are no dedicated approval shortcuts; use a click or Tab followed by Enter / Space.
+A card leads with the purpose the agent gave for the call, or **Approve <tool>?** when it gave none. A call you deny ends quietly as **denied** on its tool row, not as a failure. Buttons are neutral gray until hover/focus. There are no dedicated approval shortcuts; use a click or Tab followed by Enter / Space.
 
 ## 7. Check that setup works
 
 1. Send a short message in a new Crew chat. Confirm that you receive a reply and a title.
 2. Change Memory to Off, then create a new chat to test that default.
 3. Ask: **“Call michi_list_tools and list the Michi tools available to this chat.”** Confirm a tool result; an installed manifest alone does not prove that routing works.
-4. Select Ask and request a small tool operation in a disposable test directory. Low-risk reads may be auto-approved by Crew. When a card appears, test Allow once, then Deny on a separate request.
-5. Finish a turn, reopen the chat, and try a historical fork to check resume and branching.
+4. Select Ask and request a small tool operation in a disposable test directory. Low-risk reads may be auto-approved by Crew. When a card appears, test Allow once, then Deny on a separate request; the denied call's row reads **denied**.
+5. Finish a turn, reopen the chat, and use **Branch from here** on an earlier message to check resume and branching.
 
 ## 8. Troubleshooting
 
@@ -157,7 +157,7 @@ Buttons are neutral gray until hover/focus. There are no dedicated approval shor
 | MCP uses an old worktree | Check MICHI_CREW_INSTALL_DIR for a custom installation and refresh the registered source described in section 9. |
 | Ask does not show a card | Check sessionApproval consent, App enablement, global/per-chat permissions, and Crew's allowlist/global YOLO. |
 | Changing Memory does not affect an existing chat | The mode is fixed after creation. Change the default, then start a new chat. |
-| Responses are slow | Check reasoning level, queued work, and pending approvals. Try a short message with Medium / High reasoning. |
+| Responses are slow | Check Thinking effort, queued work, and pending approvals. **Thinking…** with reasoning text means the model is still reasoning. Try a short message at Medium / High. |
 
 After changing process-level configuration, restart Michi. Defaults include `CREW_GATEWAY_URL=http://127.0.0.1:5476`, `KIROCREW_HOME=~/.kiro/crew`, and `MICHI_CREW_MCP_DIR=~/.michi/crew-mcp`. Michi and the MCP relay must use the same binding directory. The packaged macOS app reads overrides from `~/.michi/.env`; the setup helper does not load that file. If you customize `MICHI_CREW_MCP_DIR`, pass the same absolute path when preparing the App, for example:
 
@@ -204,7 +204,7 @@ If the registered source points into a code checkout, do not overwrite it with g
 
 ## Current limits and verification scope
 
-Text/thinking, native tool results, model/reasoning/template selection, resume, historical forks, Crew Memory, Michi MCP and approvals in Michi are implemented. Official App callers cannot use **same-turn steer**; busy messages queue for the next turn. Crew compacts automatically, and `/compact` in an idle Michi chat runs Crew's own compaction. Michi shows the subagents Crew starts, but each spawn must be approved on a Crew dashboard tab (Michi cannot answer it, and with no tab open Crew refuses the spawn); there is no Michi control of running subagents. Usage shows Crew's per-turn credits and context %. The adapter does not support image/audio attachments. Private Member Memory inheritance remains unverified.
+Text/thinking, native tool results, model/reasoning/template selection, resume, branches from earlier messages, Crew Memory, Michi MCP and approvals in Michi are implemented. Official App callers cannot use **same-turn steer**; busy messages queue for the next turn. Crew compacts automatically, and `/compact` in an idle Michi chat runs Crew's own compaction. Michi shows the subagents Crew starts, but each spawn must be approved on a Crew dashboard tab (Michi cannot answer it, and with no tab open Crew refuses the spawn); there is no Michi control of running subagents. Usage shows Crew's per-turn credits and context %. Attached images reach the agent as file paths that it opens with `fs_read`, so a custom template needs that tool; audio attachments are not supported. A Gateway error ends the turn with Crew's error message instead of answer text. Private Member Memory inheritance remains unverified.
 
 On October 13, 2026, the production manifest passed official **0.9.0-insider.6** parser/install/Sync checks in an isolated home. The actual installed App was updated through Crew's **Sync** UI. Real model calls verified concurrent MCP isolation, adapter restart/resume, independent fork bindings and refusal for unbound sessions. Default-path startup with spaces and an empty Node PATH, plus same-connection handler updates and rebuild recovery, passed real stdio transport tests. The official broker also loaded a new relay generation during the same real model turn while retaining its host process, then recovered the original generation. Native approval allow/reject/cancel and a clean successor turn passed against an isolated official Gateway. In the actual Michi browser UI, Allow once wrote the expected test file and Deny prevented a separate file from being created. An isolated old App version displayed Sync Crew App, and returning to 0.6.0 restored Ask. Trust button semantics have automated coverage; these two Trust choices were not manually exercised against a real model in this acceptance run.
 

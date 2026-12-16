@@ -68,10 +68,9 @@ describe('accent fills that carry ink', () => {
     // One track for every switch: the Switch button itself, or the decorative track in a row that is the switch.
     expect(rule('index.css', ".ui-switch[aria-checked='true'], [role='switch'][aria-checked='true'] > .ui-switch")).toContain(`background: ${FILL};`);
     expect(rule('index.css', ".ui-switch[aria-checked='true'] .ui-switch__knob, [role='switch'][aria-checked='true'] > .ui-switch .ui-switch__knob")).toContain(`background: ${INK};`);
-    const history = `${T}/pages/settings/history.css`;
-    expect(rule(history, '.settings-history__check:checked, .settings-history__check:indeterminate')).toBe(`border-color: ${FILL}; background: ${FILL};`);
-    expect(rule(history, '.settings-history__check:checked::after')).toContain(`border: solid ${INK};`);
-    expect(rule(history, '.settings-history__check:indeterminate::after')).toContain(`background: ${INK};`);
+    expect(rule('index.css', '.ui-checkbox:checked, .ui-checkbox:indeterminate')).toBe(`border-color: ${FILL}; background: ${FILL};`);
+    expect(rule('index.css', '.ui-checkbox:checked::after')).toContain(`border: solid ${INK};`);
+    expect(rule('index.css', '.ui-checkbox:indeterminate::after')).toContain(`background: ${INK};`);
   });
 
   it('never writes a fixed ink on the bare accent, in any sheet or inline style', () => {

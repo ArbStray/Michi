@@ -56,6 +56,8 @@ async function setup(page: Page, blocks: PageBlock[], seed?: (mock: PagesMockCon
 
 const column = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 const taskCard = (scope: Locator, text: string) => scope.locator('.michi-card', { hasText: text });
+/** The line that opens and folds the Done column; its name carries the count. */
+const doneLine = (page: Page) => column(page, 'Done').getByRole('button', { name: /^Done/ });
 const databaseEdits = (mock: PagesMockController) => mock.writes.filter((write) => write.path === '/databases/tasks-seeded/edits').map((write) => write.body.ops);
 
 /** A pointer drag past dnd-kit's 6px start, onto the middle of the target. */
@@ -94,8 +96,16 @@ test('moves a card by pointer and by keyboard, and puts a move back with Undo', 
   const { mock, errors } = await setup(page, [{ id: 'board', rev: 1, type: 'task-view' }],
     (mock) => seedTasks(mock, [row('t1', { task: 'Write the migration', status: 'todo' }, 0)]));
   await expect(taskCard(column(page, 'To do'), 'Write the migration')).toBeVisible();
+  // Done is folded to its heading: it takes the card and counts it without drawing it.
+  await expect(doneLine(page)).toHaveAttribute('aria-expanded', 'false');
   await drag(page, taskCard(column(page, 'To do'), 'Write the migration'), column(page, 'Done'));
+  await expect(doneLine(page)).toHaveAccessibleName('Done 1');
+  await expect(page.locator('.michi-card', { hasText: 'Write the migration' })).toHaveCount(0);
+  expect(databaseEdits(mock).at(-1)).toEqual([{ op: 'row.update', id: 't1', values: { status: 'done' }, expectRev: expect.any(Number) }]);
+  await doneLine(page).click();
   await expect(taskCard(column(page, 'Done'), 'Write the migration')).toBeVisible();
+  await doneLine(page).click();
+  await expect(taskCard(column(page, 'Done'), 'Write the migration')).toHaveCount(0);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(taskCard(column(page, 'To do'), 'Write the migration')).toBeVisible();
   expect(mock.writes.some((write) => write.path.endsWith('/revert'))).toBe(true);
@@ -114,6 +124,23 @@ test('moves a card by pointer and by keyboard, and puts a move back with Undo', 
   await expect(taskCard(column(page, 'In progress'), 'Write the migration')).toBeVisible();
   await expect(announced).toContainText('Put into “In progress”');
   expect(databaseEdits(mock).at(-1)).toEqual([{ op: 'row.update', id: 't1', values: { status: 'doing' }, expectRev: expect.any(Number) }]);
+
+  // On into the folded Done column: it is still a place to put a card, and focus lands on its line.
+  await taskCard(column(page, 'In progress'), 'Write the migration').focus();
+  await page.keyboard.press('Space');
+  await expect(announced).toContainText('Over “In progress”');
+  for (const [from, to] of [['In progress', 'Waiting on you'], ['Waiting on you', 'Done']]) {
+    await expect(async () => {
+      if ((await announced.textContent())?.includes(from)) await page.keyboard.press('ArrowRight');
+      await expect(announced).toContainText(`Over “${to}”`, { timeout: 500 });
+    }).toPass({ timeout: 5_000 });
+  }
+  await page.keyboard.press('Space');
+  await expect(announced).toContainText('Put into “Done”');
+  await expect(doneLine(page)).toHaveAccessibleName('Done 1');
+  await expect(doneLine(page)).toBeFocused();
+  await expect(page.locator('.michi-card', { hasText: 'Write the migration' })).toHaveCount(0);
+  expect(databaseEdits(mock).at(-1)).toEqual([{ op: 'row.update', id: 't1', values: { status: 'done' }, expectRev: expect.any(Number) }]);
   expect(errors).toEqual([]);
 });
 

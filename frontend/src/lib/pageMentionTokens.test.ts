@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { backendEntityId } from '../config/backendIdentity';
-import { expandMentions } from './mentions';
+import { expandMentions, restoreMentionTokens } from './mentions';
 import {
-  encodePageMentionToken, mentionedPageIds, readPageMentionTokens, replacePageMentionTokens, restorePageMentionTokens,
+  encodePageMentionToken, mentionedPageIds, readPageMentionTokens, replacePageMentionTokens,
   rewritePageMentionsForDisplay,
 } from './pageMentionTokens';
 
@@ -43,7 +43,6 @@ describe('page mention wire tokens', () => {
     ];
     const wire = expandMentions(value, mentions);
     expect(wire).toBe(`${encodePageMentionToken('remote:h:pg-2')} and @page:pg-1`);
-    expect(restorePageMentionTokens('@Plan B and @Plan', mentions)).toBe(wire);
-    expect(restorePageMentionTokens('@Plan', [{ kind: 'node', refId: 'n1', label: 'Plan' }])).toBe('@Plan');
+    expect(restoreMentionTokens('@Plan B and @Plan', mentions).text).toBe(wire);
   });
 });

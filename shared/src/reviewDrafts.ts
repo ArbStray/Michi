@@ -93,6 +93,17 @@ export interface ReviewSendPreview {
   /** Send would refuse: an earlier write's outcome is still unknown, or a Send is running. */
   blocked: null | 'unknown_outcome' | 'send_running';
   digest: string;
+  /**
+   * Set when prepare was asked for one CR (the Review pane's Publish): the tray holds only that CR's
+   * items, and `revision` is the CR's latest revision as read now, which the digest covers.
+   */
+  scope?: ReviewSendScope;
+}
+
+/** A Publish of one CR's items, approved while the CR stood at `revision` (null: unreadable). */
+export interface ReviewSendScope {
+  crId: string;
+  revision: number | null;
 }
 
 export interface ReviewSendRequest {
@@ -102,9 +113,12 @@ export interface ReviewSendRequest {
   /** reviewForeignKey of each review service draft the dialog listed. */
   foreign: string[];
   digest: string;
+  /** The preview's scope, for a Publish of one CR: Send re-reads the CR and stops when its revision moved. */
+  scope?: ReviewSendScope;
 }
 
-export type ReviewSendConflict = 'tray_changed' | 'unknown_outcome' | 'send_running';
+/** revision_changed: a scoped Publish found a newer revision than the one approved, and wrote nothing. */
+export type ReviewSendConflict = 'tray_changed' | 'unknown_outcome' | 'send_running' | 'revision_changed';
 
 export interface ReviewSendItemResult {
   id: string;

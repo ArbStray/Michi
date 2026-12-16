@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MICHI_NOT_WORK_TOOL_ROLES } from 'michi-shared';
 import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { listEnabledBuiltinTools } from '../src/agents/builtinTools';
 import { KIRO_META_AGENT_EXTRA_ALLOWED, kiroMetaAgentConfig } from '../src/agents/kiro/kiroMetaAgent';
@@ -31,7 +32,7 @@ import {
   TURN_METADATA_TOOL_NAMES, assistantToolProfile,
 } from '../src/assistant/policy';
 import { ensureAssistant } from '../src/assistant/store';
-import { MICHI_TOOL_EFFECTS, michiBareToolName, michiToolEffect } from '../src/assistant/toolEffects';
+import { MICHI_TOOL_EFFECTS, MICHI_TOOL_REPLY_ROLES, michiBareToolName, michiToolEffect } from '../src/assistant/toolEffects';
 import { closeDb, initDb } from '../src/services/db';
 import { saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
 import { McpSlotRegistry, buildMcpServerForSlot, type McpSlot } from '../src/services/mcpServer';
@@ -129,6 +130,18 @@ describe('the tool effects register (DESIGN-v2 §2.9)', () => {
     assert.equal(michiToolEffect('companion_edit_goal'), 'michi_write');
     assert.equal(michiToolEffect('companion_session_send'), 'indirect');
     assert.equal(michiToolEffect('not_a_tool'), null);
+  });
+
+  test('every tool says how its call reads in a reply, and the frontend\'s Work fold reads the same list', () => {
+    assert.deepEqual(sorted(Object.keys(MICHI_TOOL_REPLY_ROLES)), sorted(Object.keys(MICHI_TOOL_EFFECTS)));
+    const notWork = Object.fromEntries(Object.entries(MICHI_TOOL_REPLY_ROLES).filter(([, role]) => role !== 'work'));
+    assert.deepEqual({ ...MICHI_NOT_WORK_TOOL_ROLES }, notWork, 'list the register\'s shows and records tools in shared/src/michiToolNames.ts');
+    for (const [name, role] of Object.entries(MICHI_TOOL_REPLY_ROLES)) {
+      const effect = MICHI_TOOL_EFFECTS[name];
+      // Speaking to the user is not work; a call that reads outside, writes files, runs or sends something is.
+      if (effect === 'channel') assert.equal(role, 'shows', `${name} speaks to the user`);
+      if (role !== 'work') assert.ok(effect === 'read' || effect === 'channel' || effect === 'michi_write', `${name} (${effect}) does work`);
+    }
   });
 
   test('a check-in\'s catalog: reads, its three deep reads, Michi-internal writes, cards and nothing_to_do; nothing indirect or outside', () => {

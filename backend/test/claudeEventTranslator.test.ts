@@ -19,7 +19,7 @@ import {
   type SubagentInfo,
 } from 'michi-shared';
 import { CLAUDE_HARNESS } from 'michi-runtime/internal/adapters/claude/claudeDescriptor';
-import { CLAUDE_FALLBACK_MODEL, createTranslator } from 'michi-runtime/internal/adapters/claude/claudeEventTranslator';
+import { CLAUDE_FALLBACK_MODEL, CLAUDE_USAGE_LIMIT_PREFIXES, createTranslator } from 'michi-runtime/internal/adapters/claude/claudeEventTranslator';
 import { DEFAULT_MODELS } from '../src/agents/agentConfig';
 import { NormalizedEvent } from '../src/services/chatEvents';
 import { applyTurnEvent, createDurableTurn, parseChatStreamEvent } from 'michi-shared';
@@ -201,7 +201,8 @@ describe('claudeEventTranslator', () => {
     assert.equal(ev.kind, 'tool_call_update');
     assert.equal(ev.toolCallId, 'toolu_02XYZ');
     assert.equal(ev.status, 'failed');
-    assert.equal(ev.kindType, 'tool');
+    // An update carries a kind only when it changes the call's (core/toolCallEvents.ts).
+    assert.equal(ev.kindType, undefined);
   });
 
   test('tool loops use the latest parent call, excluding turn totals and subagents', () => {
@@ -303,6 +304,73 @@ describe('claudeEventTranslator', () => {
       usage: { input_tokens: 500_000 } });
     const summary = emitted.find((ev) => ev.kind === 'usage_summary') as Extract<NormalizedEvent, { kind: 'usage_summary' }>;
     assert.equal(summary.contextUsagePercentage, 50);
+  });
+
+  describe('usage limits (SDKRateLimitEvent)', () => {
+    const limitText = 'You\'ve hit your limit · resets 3pm (Europe/London)';
+    const failWith = (feed: (env: Record<string, unknown>) => void, text: string) => {
+      feed({ type: 'assistant', error: 'rate_limit', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] } });
+      feed({ type: 'result', subtype: 'success', is_error: true, result: text, usage: {} });
+    };
+    const runtimeError = (emitted: NormalizedEvent[]) =>
+      emitted.find((ev) => ev.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+
+    test('a turn refused at a plan limit the CLI reported rejected is provider_limited, with its reset in epoch ms', () => {
+      const { emitted, feed, startTurn } = makeTranslator();
+      const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+      startTurn();
+      // As the CLI builds it from anthropic-ratelimit-unified-* headers: resetsAt in Unix seconds.
+      feed({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'five_hour' }, uuid: 'u', session_id: 's' });
+      failWith(feed, limitText);
+      const error = runtimeError(emitted);
+      assert.equal(error.code, 'provider_limited');
+      assert.equal(error.resetsAt, resetsAt * 1000);
+      assert.equal(error.error, limitText);
+      assert.deepEqual(emitted.map((ev) => ev.kind), ['usage_summary', 'runtime_error', 'turn_end'], 'the event itself emits nothing');
+    });
+
+    test('the CLI\'s usage-limit wording alone is provider_limited with no reset; a reset already past or allowed again is none', () => {
+      const words = makeTranslator();
+      failWith(words.feed, limitText);
+      assert.equal(runtimeError(words.emitted).code, 'provider_limited');
+      assert.equal(runtimeError(words.emitted).resetsAt, undefined);
+
+      const stale = makeTranslator();
+      stale.feed({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) - 60 } });
+      failWith(stale.feed, limitText);
+      assert.equal(runtimeError(stale.emitted).resetsAt, undefined, 'a reset in the past names none');
+
+      const allowed = makeTranslator();
+      allowed.feed({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 600 } });
+      allowed.feed({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
+      failWith(allowed.feed, 'API Error: 429 slow down');
+      assert.equal(runtimeError(allowed.emitted).code, 'rate_limit', 'requests allowed again: a later 429 is a passing one');
+      assert.equal(runtimeError(allowed.emitted).resetsAt, undefined);
+    });
+
+    test('a 429 with the plan limit rejected is provider_limited even in other words', () => {
+      const { emitted, feed } = makeTranslator();
+      const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+      feed({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt } });
+      failWith(feed, 'API Error: 429 {"type":"rate_limit_error"}');
+      assert.equal(runtimeError(emitted).code, 'provider_limited');
+      assert.equal(runtimeError(emitted).resetsAt, resetsAt * 1000);
+    });
+
+    test('an overload is not a usage limit, whatever the plan state', () => {
+      const { emitted, feed } = makeTranslator();
+      feed({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
+      feed({ type: 'assistant', error: 'overloaded', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'API Error: 529' }] } });
+      feed({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 529 Overloaded', usage: {} });
+      assert.equal(runtimeError(emitted).code, 'overloaded');
+      assert.equal(runtimeError(emitted).resetsAt, undefined);
+    });
+
+    test('the usage-limit wording covers every prefix the SDK exports', async () => {
+      const sdk = await import('@anthropic-ai/claude-agent-sdk') as { USAGE_LIMIT_ERROR_PREFIXES?: readonly string[] };
+      assert.ok(sdk.USAGE_LIMIT_ERROR_PREFIXES?.length, 'the SDK exports USAGE_LIMIT_ERROR_PREFIXES');
+      assert.deepEqual(sdk.USAGE_LIMIT_ERROR_PREFIXES.filter((prefix) => !CLAUDE_USAGE_LIMIT_PREFIXES.includes(prefix)), []);
+    });
   });
 
   test('a subagent\'s API error code is not applied to the main turn\'s later failure', () => {

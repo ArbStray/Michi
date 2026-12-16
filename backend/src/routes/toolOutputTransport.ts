@@ -160,7 +160,7 @@ export const PARSED_INPUT_TOOLS: ReadonlySet<string> = new Set([...PARSED_OUTPUT
 /**
  * A title's first word or a kind that makes a call a file write or edit, by
  * the frontend's rules (lib/turnDiffReceipt.ts mutationKind; toolCallGrouping
- * toolBucketKey): their diff receipts and step lines count the lines of the
+ * toolKind): their diff receipts and step lines count the lines of the
  * written content and the old and new strings.
  */
 export const FILE_MUTATION_WORDS: ReadonlySet<string> = new Set(['write', 'writing', 'edit', 'editing']);

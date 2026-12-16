@@ -1,7 +1,9 @@
 import { extractToolUsePurpose } from "michi-shared";
-import { omitInlineImages, truncateToolOutput, truncateToolPayload } from "michi-runtime/internal/contract/toolPayload";
+import { omitInlineImages, truncateToolOutput } from "michi-runtime/internal/contract/toolPayload";
+import { ToolCallEvents } from "michi-runtime/internal/core/toolCallEvents";
 import { contextFillPercentage } from "michi-runtime/internal/contract/usage";
 import { providerBoundaryErrorCode } from "michi-runtime/internal/core/providerTurnError";
+import { reportUnknownNativeEvent, type NativeEventObservability } from "michi-runtime/internal/core/unknownNativeEvents";
 import type { NormalizedEvent } from "../../services/chatEvents";
 import type { SpawnedBranch } from "../toolBridge";
 import { PI_TODO_TOOL_NAME, todoPlanFromResult } from "./piTodoTool";
@@ -75,7 +77,15 @@ function progressText(partial: any): string | undefined {
 /** How much of a running tool's output its progress line carries (Codex shows the last 200 characters). */
 const PROGRESS_TAIL_CHARS = 200;
 
+// Start/boundary events have no content; tool arguments and final messages
+// already supply the tool-call data, so partial tool JSON is not projected.
+const IGNORED_ASSISTANT_EVENTS = new Set([
+    'start', 'text_start', 'text_end', 'thinking_start', 'thinking_end',
+    'toolcall_start', 'toolcall_delta', 'toolcall_end', 'done', 'error',
+]);
+
 export interface MapperContext {
+    observability?: NativeEventObservability;
     /** Mutated as turns accumulate within one Agent run. */
     cumulative: MappedTurnUsage;
     /** The context the next call sends: the latest call's prompt and output, or the compacted size. */
@@ -87,6 +97,15 @@ export interface MapperContext {
     runStartMs: number;
     /** Provider error captured from the terminal assistant message. */
     terminalError?: string;
+    /** The run's tool call events (made on first use). */
+    toolCalls?: ToolCallEvents;
+    /** Whether Michi's approval turned this call down (PiSession's beforeToolCall): its blocked result ends declined. */
+    declinedToolCall?: (toolCallId: string) => boolean;
+}
+
+/** The run's ToolCallEvents, made on first use. */
+function toolCallsOf(ctx: MapperContext): ToolCallEvents {
+    return (ctx.toolCalls ??= new ToolCallEvents({ declined: ctx.declinedToolCall }));
 }
 
 export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<NormalizedEvent> {
@@ -99,6 +118,8 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                 yield { kind: "chunk", text: e.delta };
             } else if (e.type === "thinking_delta") {
                 yield { kind: "thought", text: e.delta };
+            } else if (!IGNORED_ASSISTANT_EVENTS.has(e.type)) {
+                reportUnknownNativeEvent('pi', `message_update:${String(e.type ?? '<missing>')}`, e, ctx.observability);
             }
             return;
         }
@@ -133,16 +154,14 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
         case "tool_execution_start": {
             const args = event.args;
             const purpose = extractToolUsePurpose(args);
-            yield {
-                kind: "tool_call",
+            yield toolCallsOf(ctx).call({
                 toolCallId: event.toolCallId,
                 title: event.toolName,
                 detail: purpose,
                 status: "pending",
-                kindType: "execute",
-                inputJson: truncateToolPayload(args),
+                input: args,
                 ...toolIdentity(event.toolName),
-            };
+            });
             return;
         }
 
@@ -189,8 +208,10 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                     };
                 }
             } else if (name === "delete_artifact" && !isError) {
-                const d = result?.details?.deleted;
-                if (typeof d?.name === "string" && d.name) {
+                // One call may delete several (piTools.ts): each one's event.
+                const all = result?.details?.deleted;
+                for (const d of Array.isArray(all) ? all : []) {
+                    if (typeof d?.name !== "string" || !d.name) continue;
                     yield {
                         kind: "host_event",
                         type: "artifact_deleted",
@@ -206,16 +227,16 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                 if (entries) yield { kind: "plan", entries };
             }
 
-            yield {
-                kind: "tool_call_update",
+            const error = isError ? extractErrorText(result) : undefined;
+            yield toolCallsOf(ctx).update({
                 toolCallId: event.toolCallId,
                 title: name,
                 status: isError ? "failed" : "completed",
-                detail: isError ? extractErrorText(result) : undefined,
+                ...(error !== undefined ? { detail: error } : {}),
                 // The agent loop keeps the original result for the model; the chip's copy drops its images.
                 output: truncateToolOutput(omitInlineImages(result)),
                 ...toolIdentity(name),
-            };
+            });
             return;
         }
 
@@ -239,7 +260,8 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
                 yield { kind: "runtime_error", error: ctx.terminalError, ...(code ? { code } : {}) };
                 yield { kind: "turn_end", stopReason: "error" };
             } else {
-                yield { kind: "turn_end" };
+                // A run that ends on its own, as every runtime reports it (Claude's, Codex's and ACP's end_turn).
+                yield { kind: "turn_end", stopReason: "end_turn" };
             }
             return;
         }
@@ -268,15 +290,13 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
             // the durable projection reads an `output` as the tool having
             // finished, so a stopped command would be recorded as completed.
             const progress = progressText(event.partialResult);
-            yield {
-                kind: "tool_call_update",
+            yield toolCallsOf(ctx).update({
                 toolCallId: event.toolCallId,
                 title: event.toolName ?? "",
                 status: "in_progress",
-                kindType: "execute",
                 ...(progress ? { detail: progress } : {}),
                 ...toolIdentity(event.toolName),
-            };
+            });
             return;
         }
 
@@ -313,7 +333,13 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
             yield { kind: "retry_end", detail: typeof event.detail === "string" ? event.detail : event.type };
             return;
 
+        // The run clock is set by prompt(); message content arrives in updates/end.
+        case "agent_start":
+        case "message_start":
+            return;
+
         default:
+            reportUnknownNativeEvent('pi', String(event.type ?? '<missing>'), event, ctx.observability);
             return;
     }
 }

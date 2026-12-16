@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { AnimatePresence, PresenceContext, motion, useIsPresent } from 'motion/react';
 import { lastInputWasKeyboard } from '../../../../lib/inputModality';
 import { useReducedMotion } from '../../../../hooks/useReducedMotion';
+import { useStillLayer } from '../../../../motion/reducedMotion';
 import { DUR, EASE, SPINNER_DELAY_MS } from '../../../../motion/tokens';
 import { useWidthSettle } from '../../../../motion/useWidthSettle';
 import { useElapsed } from '../../../ui/Loading';
@@ -92,11 +93,12 @@ function StatusPill({ kind, children }: { kind: string; children: ReactNode }) {
 
 function FadingEditor({ children, scroll }: { children: ReactNode; scroll: { current: boolean } }) {
   const present = useIsPresent();
+  const still = useStillLayer(present);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (scroll.current && ref.current) revealOpened(ref.current, false);
     scroll.current = false;
   }, [scroll]);
-  return <motion.div ref={ref} inert={!present} aria-hidden={!present || undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-    exit={{ opacity: 0 }} transition={{ duration: DUR.brief }}>{children}</motion.div>;
+  return <motion.div ref={ref} inert={!present} aria-hidden={!present || undefined} initial={still ? false : { opacity: 0 }} animate={{ opacity: 1 }}
+    exit={still ? still.exit : { opacity: 0 }} transition={{ duration: DUR.brief }} style={still?.style}>{children}</motion.div>;
 }

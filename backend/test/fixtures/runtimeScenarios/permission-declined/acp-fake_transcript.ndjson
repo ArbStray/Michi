@@ -1,0 +1,11 @@
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:init","method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"michi","version":"1.0.0"}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:init","result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:new","method":"session/new","params":{"cwd":"$cwd","mcpServers":[]}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:new","result":{"sessionId":"native-session"}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:turn","method":"session/prompt","params":{"sessionId":"native-session","prompt":[{"type":"text","text":"Run echo hello after approval."}]}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"tool_call","toolCallId":"native-tool","title":"Run command","kind":"execute","status":"pending","rawInput":{"command":"echo hello"}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":9001,"method":"session/request_permission","params":{"sessionId":"native-session","toolCall":{"toolCallId":"native-tool","title":"echo hello","kind":"execute","status":"pending","rawInput":{"command":"echo hello"}},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"},{"optionId":"always","name":"Always allow","kind":"allow_always"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":9001,"result":{"outcome":{"outcome":"selected","optionId":"reject"}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Not run."}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:turn","result":{"stopReason":"end_turn"}}}
+{"type":"runtime_exit","code":0}

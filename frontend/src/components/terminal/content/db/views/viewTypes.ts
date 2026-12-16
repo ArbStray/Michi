@@ -15,6 +15,13 @@ export interface DbEditOptions {
 /** One edit with its undo-toast label; resolves to whether Michi took it. */
 export type DbEdit = (ops: MichiDbEditOp[], label: string, options?: DbEditOptions) => Promise<boolean>;
 
+/** A group folded to its heading until `toggle` opens it (a task board's Done). */
+export interface DbGroupFold {
+  key: string;
+  open: boolean;
+  toggle: () => void;
+}
+
 /** What every view gets: the rows already filtered, sorted and grouped (applyView), and the ways to act on them. */
 export interface DbViewProps {
   db: MichiDatabase;
@@ -37,4 +44,6 @@ export interface DbViewProps {
    * Shift-click ranges.
    */
   onDrawn?: (ids: string[]) => void;
+  /** The group this view folds, when it folds one: closed, the view draws its heading and no rows. */
+  fold?: DbGroupFold;
 }

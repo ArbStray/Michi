@@ -153,9 +153,9 @@ for (const width of [390, 440]) test(`conversation title menu at ${width}px`, as
   const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
   const menu = page.getByRole('dialog', { name: 'Branches and panes' });
   await trigger.click();
-  await menu.getByRole('button', { name: 'Close Alternative plan' }).click();
+  await expect(menu.getByRole('button', { name: /^Close / })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(trigger).toHaveText('Root note');
+  await expect(trigger).toHaveText('Root note2');
   for (const title of ['Alternative plan', 'Implementation details']) {
     await trigger.click();
     await menu.getByRole('button', { name: title, exact: true }).click();

@@ -141,3 +141,40 @@ describe('turn error action policy', () => {
     expect(apply('a1', 'other-turn')).toBe(node);
   });
 });
+
+describe('a usage limit the provider reported', () => {
+  it('keeps the failed line\'s Retry, and the error frame\'s reset reaches the node until the next send', () => {
+    expect(turnErrorAction('provider_limited')).toBe('rerun-prompt');
+    const node: ChatNodeState = {
+      nodeId: 'n1', kind: 'chat', chatId: 'c1', projectId: 'p1', followUps: [], status: 'streaming',
+      messages: [{ id: 'a1', role: 'assistant', text: '', toolCalls: [], blocks: [], streaming: true, createdAt: 1 }],
+    };
+    const failed = reduceNodes({ n1: node }, {
+      type: 'error', nodeId: 'n1', assistantId: 'a1', message: 'You\'ve hit your limit · resets 3pm',
+      errorKind: 'provider_limited', completedAt: 10, resetsAt: 3_600_000,
+    });
+    expect(failed.n1.errorKind).toBe('provider_limited');
+    expect(failed.n1.errorResetsAt).toBe(3_600_000);
+    const sent = reduceNodes(failed, { type: 'user-send', nodeId: 'n1', userText: 'Try again', assistantId: 'a2' });
+    expect(sent.n1.errorResetsAt).toBeUndefined();
+  });
+
+  it('takes its backend\'s answer about the continuation for the turn it shows failed only, until the next send', () => {
+    const node: ChatNodeState = {
+      nodeId: 'n1', kind: 'chat', chatId: 'c1', projectId: 'p1', followUps: [], status: 'streaming',
+      messages: [{ id: 'a1', role: 'assistant', text: '', toolCalls: [], blocks: [], streaming: true, createdAt: 1 }],
+    };
+    const plan = { reason: 'limited' as const, at: 3_700_000, n: 1, of: 1, resetsAt: 3_600_000 };
+    const failed = reduceNodes({ n1: node }, {
+      type: 'error', nodeId: 'n1', assistantId: 'a1', message: 'limit', errorKind: 'provider_limited', completedAt: 10, turnId: 't1',
+    });
+    expect(failed.n1.errorPlan).toBeUndefined();
+    const planned = reduceNodes(failed, { type: 'error-plan', nodeId: 'n1', turnId: 't1', plan });
+    expect(planned.n1.errorPlan).toEqual(plan);
+    expect(reduceNodes(failed, { type: 'error-plan', nodeId: 'n1', turnId: 'older', plan })).toBe(failed);
+    expect(reduceNodes(planned, { type: 'error-plan', nodeId: 'n1', turnId: 't1', plan: null }).n1.errorPlan).toBeNull();
+    const sent = reduceNodes(planned, { type: 'user-send', nodeId: 'n1', userText: 'Try again', assistantId: 'a2' });
+    expect(sent.n1.errorPlan).toBeUndefined();
+    expect(reduceNodes(sent, { type: 'error-plan', nodeId: 'n1', turnId: 't1', plan })).toBe(sent);
+  });
+});

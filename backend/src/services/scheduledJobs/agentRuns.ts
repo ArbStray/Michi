@@ -9,7 +9,7 @@ import { scheduledJobAgentRuns } from './settings';
  * (spawn_branches, spawn_agent surface "thread") and the runtime's own
  * subagent tool. The one rule every entry asks (fix-the-class):
  *
- * - chatHub.prepareDelegation: a refused turn gets a line saying so instead
+ * - chatTurnContext.prepareDelegation: a refused turn gets a line saying so instead
  *   of the delegation policy;
  * - runToolBridge.spawnAgent and spawnChild.spawnRefusal: a refused turn's
  *   spawn fails at the tool, on every runtime (Codex's MCP calls reach no

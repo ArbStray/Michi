@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openThreadFromSidebar } from '../fixtures/shell';
+import { openThreadFromSidebar, openThreadView } from '../fixtures/shell';
 
 const PROJECT_ID = 'branches-ws';
 const BASE_T = 1_781_000_000_000;
 const LONG_BRANCH_TITLE = 'Multi-device session family revocation across OAuth providers';
 
-/** The branch overview lives in Map › Doc (the topbar Overview button is gone). */
+/** The branch overview lives in Map › Doc. */
 async function openMapDoc(page: Page) {
-  await page.getByRole('button', { name: 'Map', exact: true }).click();
+  await openThreadView(page, 'map');
   await page.getByRole('tab', { name: 'Doc' }).click();
 }
 
@@ -77,7 +77,6 @@ async function seed(page: Page) {
 test('Branches renders only the active thread as a heading-based document', async ({ page }) => {
   await seed(page);
   await page.goto('/');
-  // Home shows no conversation, so the topbar offers Map only once one is open.
   await openThreadFromSidebar(page, 'Authentication redesign');
 
   await openMapDoc(page);

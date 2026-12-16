@@ -115,7 +115,7 @@ function ArrivalRow({ fresh, title, phase, status, onOpen }: {
   return (
     <motion.div initial={arrived ? { opacity: 0, height: reduced ? 'auto' : 0 } : false}
       animate={{ opacity: 1, height: 'auto' }} transition={{ duration: DUR.collapse, ease: EASE.out }} style={{ overflow: 'clip' }}>
-      <button type="button" className="pane-arrival" data-fresh={arrived || undefined} title={title} onClick={onOpen}>
+      <button type="button" className="pane-arrival" title={title} onClick={onOpen}>
         <Dot color={status === 'error' ? 'var(--term-danger)' : status === 'streaming' ? 'var(--term-run)' : 'var(--term-muted)'} pulse={status === 'streaming'} />
         <span className="pane-arrival__title"><LabelSwap k={phase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap></span>
         <LabelSwap key={change.key} k={status}>

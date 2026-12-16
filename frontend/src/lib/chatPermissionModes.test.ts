@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime, chatPermissionModeForRuntime, supportsChatYolo } from './chatPermissionModes';
+import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime, chatPermissionModeForRuntime, declaredFullAccess, supportsChatYolo } from './chatPermissionModes';
 import { chatPermissionChoice, chatPermissionChoiceParts, isChatPermissionSettings } from 'michi-shared';
 
 describe('supportsChatYolo', () => {
@@ -17,6 +17,31 @@ describe('supportsChatYolo', () => {
     expect(chatPermissionModeForRuntime('ask', 'crew')).toBe('ask');
     expect(chatPermissionModeForRuntime('yolo', 'antigravity')).toBe('trust');
     expect(chatPermissionModeForRuntime('yolo', 'claude')).toBe('yolo');
+  });
+});
+
+describe('YOLO by what a runtime declares', () => {
+  const status = { availableRuntimes: [
+    { id: 'acp-goose', label: 'goose', available: true, fullAccess: false, userInstalled: true as const },
+    { id: 'claude', label: 'Claude', available: true },
+  ] };
+
+  it('reads a runtime installed from the ACP Registry by its fullAccess, not its id', () => {
+    expect(declaredFullAccess(status)).toEqual({ 'acp-goose': false });
+    expect(supportsChatYolo('acp-goose', declaredFullAccess(status))).toBe(false);
+    expect(chatPermissionModeForRuntime('yolo', 'acp-goose', declaredFullAccess(status))).toBe('trust');
+    expect(chatPermissionChoiceForRuntime('yolo', 'acp-goose', false, declaredFullAccess(status))).toBe('trust');
+  });
+
+  it('keeps the built-in table for a runtime that does not declare', () => {
+    expect(supportsChatYolo('claude', declaredFullAccess(status))).toBe(true);
+    expect(supportsChatYolo('kiro', declaredFullAccess(status))).toBe(false);
+    expect(declaredFullAccess(null)).toEqual({});
+  });
+
+  it('lets a declaration override the table either way', () => {
+    expect(supportsChatYolo('kiro', { kiro: true })).toBe(true);
+    expect(supportsChatYolo('claude', { claude: false })).toBe(false);
   });
 });
 

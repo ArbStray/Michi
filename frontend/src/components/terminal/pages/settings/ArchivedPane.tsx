@@ -20,6 +20,7 @@ import {
   ConversationPreview, findRowButton, HistoryDetail, HistoryEmpty, HistoryGroup, HistoryLoading, HistoryRow, HistorySearch, HistoryToolbar, SelectionBar,
 } from './HistoryList';
 import { useFocusAfterChange } from './useFocusAfterChange';
+import { useStructureComplete } from '../../../../state/structureCompleteness';
 
 const wsStyle = (id: string) => ({ '--ws-accent': workspaceAccent(id) }) as React.CSSProperties;
 const noun = (entry: ArchiveEntry) => entry.kind === 'tree' ? 'Thread' : 'Chat';
@@ -31,6 +32,7 @@ const noun = (entry: ArchiveEntry) => entry.kind === 'tree' ? 'Thread' : 'Chat';
  */
 export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
   const { projects, hydrated, restoreDeletion, moveDeletionGroupLane, unarchiveTree, archiveTree, archiveNode, deleteTree, revealNode, selectProject, activateTree } = useChatStore();
+  const structureComplete = useStructureComplete();
   const nodes = useChatNodesSnapshot();
   const phone = useSettingsPhone();
   const now = useNow(60_000);
@@ -184,13 +186,14 @@ export function ArchivedPane({ onNav }: { onNav?: (page: PageId) => void }) {
   </div>;
 
   let list: React.ReactNode;
-  if (!hydrated) list = <HistoryLoading label="Loading archived threads" />;
+  // Archived threads come with the full read after a first screen: none yet is not none.
+  if (!hydrated || (!entries.length && !structureComplete)) list = <HistoryLoading label="Loading archived threads" />;
   else if (!entries.length) list = <HistoryEmpty icon={ArchiveIcon} title="Nothing archived">
     Archive a thread from its sidebar menu to keep it here.
   </HistoryEmpty>;
   else if (!matching.length) list = <HistoryEmpty icon={SearchIcon} title="No matching threads"
     action={<Button size="sm" onClick={() => { setQuery(''); setWorkspaceId(null); search.current?.focus(); }}>Show all threads</Button>}>
-    {`Nothing archived matches "${query.trim()}".`}
+    {`Nothing archived matches “${query.trim()}”.`}
   </HistoryEmpty>;
   else list = groups.map(group => <HistoryGroup key={group.project.id} title={group.project.name} count={group.entries.length} countScope={query} population={entries.length}
     badge={<span className="settings-history__badge" style={wsStyle(group.project.id)} aria-hidden="true">{initialOf(group.project.name)}</span>}>

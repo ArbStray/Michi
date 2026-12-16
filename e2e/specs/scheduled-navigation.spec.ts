@@ -33,6 +33,10 @@ async function boot(page: Page) {
         } });
         return true;
       }
+      if (path === '/api/scheduled-jobs/preview') {
+        await route.fulfill({ json: { valid: true, nextRuns: [] } });
+        return true;
+      }
       if (path === '/api/scheduled-jobs/job-1/runs') {
         await route.fulfill({ json: { runs: [] } });
         return true;
@@ -62,3 +66,37 @@ test('ordinary job details and sidebar selection restore together after closing'
   await row.click();
   await expect(dialog).toBeVisible();
 });
+
+for (const width of [1440, 390]) {
+  test.describe(`Unattended editor at ${width}px`, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    test('fixes permissions, thread and visibility and saves the mode', async ({ page }, testInfo) => {
+      await boot(page);
+      await openArea(page, 'scheduled');
+      // A phone opens Scheduled with its list in the drawer, over the page.
+      await (width === 390
+        ? page.locator('.scheduled-side').getByRole('button', { name: 'Morning digest', exact: true })
+        : page.getByRole('button', { name: 'Open Morning digest', exact: true })).click();
+      await page.getByRole('dialog', { name: 'Scheduled job', exact: true }).getByRole('button', { name: 'Edit', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: 'Edit scheduled job', exact: true });
+      await expect(editor.getByRole('radio', { name: 'Interactive', exact: true })).toBeChecked();
+      await editor.getByRole('radio', { name: 'Unattended', exact: true }).check();
+      await expect(editor.getByRole('radiogroup', { name: 'Permissions', exact: true })).toHaveCount(0);
+      await expect(editor.getByRole('radiogroup', { name: 'Thread', exact: true })).toHaveCount(0);
+      await expect(editor.getByRole('radiogroup', { name: 'Runs show', exact: true })).toHaveCount(0);
+      await expect(editor.getByText('Trust · New thread each run · Only in Scheduled', { exact: true })).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: testInfo.outputPath(`unattended-${width}.png`), animations: 'disabled' });
+      await editor.getByRole('radio', { name: 'Interactive', exact: true }).check();
+      await expect(editor.getByRole('radio', { name: 'New thread each run', exact: true })).toBeChecked();
+      await expect(editor.getByRole('radio', { name: 'Only in Scheduled', exact: true })).toBeChecked();
+      await editor.getByRole('radio', { name: 'Unattended', exact: true }).check();
+      const saved = page.waitForRequest((request) => request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/scheduled-jobs/job-1');
+      await page.route('**/api/scheduled-jobs/job-1', async (route) => {
+        await route.fulfill({ json: { ...route.request().postDataJSON(), id: 'job-1' } });
+      });
+      await editor.getByRole('button', { name: 'Save changes', exact: true }).click();
+      expect((await saved).postDataJSON()).toMatchObject({ runMode: 'unattended', permissionMode: 'trust', sessionMode: 'fresh', visibility: 'scheduled' });
+    });
+  });
+}

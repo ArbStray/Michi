@@ -4,6 +4,7 @@ import type { ChatNodeState, Project } from '../../../../state/chatTypes';
 import { TrashPane } from './TrashPane';
 import { SettingsBackContext } from './settingsPhone';
 import { buildTrashSections, deletionBucket, groupByBucket, groupsPastRetention, remainingDays } from '../trashModel';
+import { markStructureComplete, markStructurePartial } from '../../../../state/structureCompleteness';
 
 const state = vi.hoisted(() => ({
   nodes: {} as Record<string, ChatNodeState>,
@@ -160,7 +161,7 @@ describe('Settings › Trash', () => {
     expect(rowKeys()).toEqual(['thread:del-c']);
     fireEvent.change(input, { target: { value: '<no match>' } });
     expect(screen.getByRole('heading', { name: 'No matching items' })).toBeTruthy();
-    expect(screen.getByText('Nothing in Trash matches "<no match>".')).toBeTruthy();
+    expect(screen.getByText('Nothing in Trash matches “<no match>”.')).toBeTruthy();
     fireEvent.keyDown(input, { key: 'Escape' });
     expect((input as HTMLInputElement).value).toBe('');
   });
@@ -288,7 +289,7 @@ describe('Settings › Trash', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete permanently…' }));
     await waitFor(() => expect(state.purgeDeletionAsync).toHaveBeenCalledWith('del-b'));
     expect((screen.getByRole('button', { name: 'Restore Design review' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(state.confirm.mock.calls[0][0].message).toContain('This cannot be undone');
+    expect(state.confirm.mock.calls[0][0].message).toContain('This can’t be undone');
     await act(async () => reject(new Error('Connection unavailable')));
     expect(screen.getByRole('alert').textContent).toContain('Connection unavailable');
     expect(screen.getByRole('button', { name: 'michi notes' })).toBeTruthy();
@@ -335,6 +336,22 @@ describe('Settings › Trash', () => {
     view.rerender(<TrashPane />);
     expect(screen.getByRole('heading', { name: 'Trash is empty' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Empty Trash…' })).toBeNull();
+  });
+
+  it('loads, not empty, while a first screen still waits for the trashed threads', () => {
+    state.nodes = {};
+    state.projects = [];
+    markStructurePartial('local');
+    try {
+      const view = render(<TrashPane />);
+      expect(screen.getByRole('status', { name: 'Loading Trash' })).toBeTruthy();
+      expect(screen.queryByText('Trash is empty')).toBeNull();
+      act(() => markStructureComplete('local'));
+      view.rerender(<TrashPane />);
+      expect(screen.getByRole('heading', { name: 'Trash is empty' })).toBeTruthy();
+    } finally {
+      markStructureComplete('local');
+    }
   });
 
   it('previews an unloaded thread from one page of it, not its workspace\'s bodies', async () => {

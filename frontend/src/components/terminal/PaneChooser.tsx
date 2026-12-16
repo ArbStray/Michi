@@ -10,6 +10,7 @@ import type { LauncherPaneItem, PaneLauncherChoice } from '../../state/paneItems
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import { useChatActions, useChatPanes, useOptionalChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { nodeDisplayTitle, threadDisplayTitle } from '../../state/displayTitle';
+import { isVisibleConversationNode } from '../../state/conversationVisibility';
 import { terminalTargetForWorkspace } from '../../state/terminalTarget';
 import { buildTree, type TreeNode } from '../../state/tree';
 import { BranchIcon, ChatIcon, DiffIcon, FolderOpenIcon, TerminalIcon } from './icons';
@@ -73,7 +74,7 @@ function unopenedInThread(nodes: Record<string, ChatNodeState>, project: Project
   const alive = (id: string) => !!nodes[id] && !nodes[id].deletedAt;
   if (!alive(tree.rootNodeId)) return NO_UNOPENED;
   const ids = treeOrder(buildTree(tree.rootNodeId, project.edges, alive))
-    .filter((id) => nodes[id].kind === 'chat' && !open.has(id));
+    .filter((id) => nodes[id].kind === 'chat' && !open.has(id) && isVisibleConversationNode(nodes[id]));
   return {
     shown: ids.slice(0, MAX_UNOPENED).map((id) => ({
       id,
@@ -297,7 +298,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
                   {description && <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{description}</span>}
                 </span>
                 {off ? (
-                  <span style={{ color: 'var(--term-muted)', border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius-pill)', padding: '1px 7px', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>Off</span>
+                  <span style={{ color: 'var(--term-muted)', border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius)', padding: '1px 7px', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>Off</span>
                 ) : phone ? null : (
                   <kbd aria-hidden style={KEY_STYLE}>{index + 1}</kbd>
                 )}

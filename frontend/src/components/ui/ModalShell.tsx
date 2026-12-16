@@ -523,7 +523,7 @@ function useZoomPanel(
     const frame = s.zoomed && canZoom() ? originBox(zoom.frame) : null;
     if (!frame || !zoom.frame) {
       const fade = panel.animate([{ opacity: now.opacity, transform: now.transform === 'none' ? 'none' : now.transform }, { opacity: 0, transform: 'scale(0.98)' }],
-        { duration: DUR.exit * 1000, easing: ZOOM.fade, fill: 'forwards' });
+        { duration: DUR.exit * 1000, easing: cssBezier(EASE.sticky), fill: 'forwards' });
       whenDone(fade, DUR.exit * 1000, done);
       return;
     }

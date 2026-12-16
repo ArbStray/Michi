@@ -42,7 +42,7 @@ import {
   type OutcomeIcon,
   type SubagentToolInfo,
 } from './toolCallGrouping';
-import { LineDrawerBody, LineFlash, LineGlyphSwap, LineSwap, useLineDrawer } from './agentBlockMotion';
+import { LineDrawerBody, LineGlyphSwap, LineSwap, useLineDrawer } from './agentBlockMotion';
 import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { FindHiddenContext, type FindProbe } from './findFolds';
 import { SubagentSummaryLine } from './subagents/SubagentRoster';
@@ -203,10 +203,10 @@ function Glyph({ name }: { name: LineGlyph }) {
   return <Icon size="lg" className={`agent-line__svg${tone}`} />;
 }
 
-/** The hanging icon slot: kinds scale in and out. */
+/** The hanging icon slot: kinds scale in and out, and a failure arriving shakes it once. */
 function LineIcon({ name }: { name: LineGlyph }) {
   return (
-    <LineGlyphSwap glyph={name} className="agent-line__ico" layerClassName="agent-line__glyph">
+    <LineGlyphSwap glyph={name} shake={name === 'fail'} className="agent-line__ico" layerClassName="agent-line__glyph">
       <Glyph name={name} />
     </LineGlyphSwap>
   );
@@ -351,7 +351,6 @@ function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }
   const verbatim = restKind === 'cmd' || restKind === 'error';
   const content = (
     <>
-      <LineFlash on={view.icon === 'fail'} className="agent-line__flash" />
       <LineIcon name={view.icon} />
       <span className="agent-line__txt">
         <LineSwap k={view.lead} className={`agent-line__lead${view.sentence ? ' is-sentence' : ''}`} layerClassName="agent-line__layer">
@@ -368,6 +367,7 @@ function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }
           className={`agent-line__rest is-${restKind}${view.rest ? '' : ' is-empty'}`}
           layerClassName={`agent-line__layer${verbatim ? ' agent-verbatim' : ''}`}
           translate={verbatim ? 'no' : undefined}
+          findSkip={restKind === 'thought'}
         >
           {view.rest}
         </LineSwap>
@@ -847,7 +847,8 @@ export function LineRun({
   const single = tools.length === 1 && textItems.length === 0 && !delegationToolInfo(tools[0], subagents);
   const drawer = useLineDrawer();
   const bodyId = useId();
-  const findProbe: FindProbe = (query) => items.some((item) => (item.kind === 'text' ? query.text(item.text) : query.tool(item.tool)));
+  // Its text items are thoughts, which find does not search: only its calls may hold a hit.
+  const findProbe: FindProbe = (query) => tools.some(query.tool);
   // Opened, its steps' bodies come before a step is opened.
   const bodies = useDeferredToolBodies();
   const anyDeferred = tools.some((t) => t.deferred);
@@ -995,6 +996,7 @@ function ThoughtBody({ text, streaming, renderProse }: {
     <div
       ref={ref}
       className="agent-line-thought agent-line-thought--body"
+      data-find-skip
       tabIndex={scrollable ? 0 : undefined}
       role={scrollable ? 'region' : undefined}
       aria-label={scrollable ? 'Thought' : undefined}
@@ -1117,7 +1119,7 @@ function StepList({ items, live, recovered, subagents, clockKey, renderProse, th
               const thoughtCls = ['agent-line-steps__thought', thoughtStyle && `agent-line-steps__thought--${thoughtStyle}`, cls].filter(Boolean).join(' ');
               return (
                 <li key={item.key} className={thoughtCls}>
-                  <div className="agent-line-thought">
+                  <div className="agent-line-thought" data-find-skip>
                     {renderProse ? renderProse(item.text, streamingText(item.key), item.key) : <p>{item.text}</p>}
                   </div>
                 </li>

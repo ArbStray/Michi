@@ -5,10 +5,10 @@ import { createContext, useContext } from 'react';
  * freezing a pane renders nothing (motion.md MO-17, MO-25):
  *
  * - `hidden`: a pane hidden in place under `visibility: hidden` (a phone pane
- *   that is not the visible one, a pane hidden by zoom). It still renders per
- *   chunk, and its typewriter snaps to its source like a backgrounded window.
- * - `frozen`: a desktop pane scrolled off the strip, as Dashboard's
- *   IntersectionObserver writes it. Its node subscriptions (useChatNode) keep
+ *   that is not the visible one, a pane hidden by zoom). Its typewriter snaps
+ *   to its source like a backgrounded window.
+ * - `frozen`: a hidden phone pane or a desktop pane scrolled off the strip.
+ *   A pane holding DOM focus stays live. Its node subscriptions (useChatNode) keep
  *   its last node and render nothing, and its typewriter stops; once it is
  *   back it catches up in one render and shows its text at the source.
  *
@@ -46,6 +46,12 @@ export function createPaneShownStore(): PaneShownStore {
     },
   };
   return store;
+}
+
+/** Zoom hides without freezing; phone panes pause node subscriptions too. */
+export function setPaneHidden(store: PaneShownStore, hidden: boolean, phone: boolean, holdsFocus: boolean) {
+  store.setHidden(hidden);
+  if (phone) store.setFrozen(hidden && !holdsFocus);
 }
 
 /** The store of the Dashboard pane a component renders in; null outside one (sidebar rows, the Companion panel). */

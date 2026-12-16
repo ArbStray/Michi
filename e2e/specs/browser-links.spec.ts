@@ -14,8 +14,8 @@ test('links and agent requests follow the saved Browser preference', async ({ pa
     };
   });
   await installMockApi(page, { custom: async route => {
-    if (new URL(route.request().url()).pathname.endsWith('/open-url/claim')) {
-      const request = pendingUrl ? { id: 'agent-request', url: pendingUrl } : null;
+    if (new URL(route.request().url()).pathname.endsWith('/ui-commands/claim')) {
+      const request = pendingUrl ? { kind: 'open_url', id: 'agent-request', url: pendingUrl, expiresAt: Date.now() + 30_000 } : null;
       pendingUrl = null;
       await route.fulfill({ json: { request } });
       return true;

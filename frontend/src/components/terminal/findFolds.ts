@@ -1,6 +1,6 @@
 import { createContext, useContext, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import type { ChatMessage, ToolCallState } from '../../state/chatTypes';
+import type { AssistantBlock, ChatMessage, ToolCallState } from '../../state/chatTypes';
 
 /**
  * ⌘F inside shut blocks. A pane's find reads the transcript's DOM
@@ -8,8 +8,10 @@ import type { ChatMessage, ToolCallState } from '../../state/chatTypes';
  * searches, a shut body that may show the query mounts in place, hidden, so
  * find counts and paints exactly what it would show, in document order.
  * Whether it may is its probe's answer: a cheap test of the data it renders
- * (a call's input and output, a thought's text), so a long transcript's
+ * (a call's input and output, an answer's text), so a long transcript's
  * tool output is tested as data and only bodies with a hit are rendered.
+ * A thought is never searched (owner 2026-12-14): no probe reads one, and
+ * its prose renders data-find-skip, so an open thought holds no hit either.
  * Visiting a match inside one opens it and every shut block around it, as
  * the browser does for hidden="until-found"; they stay open after find
  * closes. Bodies mounted only for find go when the query changes or find
@@ -28,7 +30,7 @@ function pattern(q: string): RegExp {
  * The query find searches for, as shut bodies test it. A probe may say yes
  * to data that renders no hit (it costs a hidden mount), never no to one
  * that does. A call's answer is kept for the query's life, as nested bodies
- * test the same calls again; text is not, or a thought streaming while find
+ * test the same calls again; text is not, or an answer streaming while find
  * is open would keep every version of itself.
  */
 class FindQuery {
@@ -56,10 +58,12 @@ class FindQuery {
     return hit;
   };
 
+  /** The answer text among `blocks`; their thinking is not searched. */
+  readonly answers = (blocks: readonly AssistantBlock[] | undefined): boolean =>
+    (blocks ?? []).some((block) => block.kind === 'answer' && this.text(block.rawText));
+
   readonly message = (m: ChatMessage): boolean =>
-    this.text(m.text) || this.text(m.quotedText)
-    || (m.blocks ?? []).some((block) => (block.kind === 'answer' || block.kind === 'thinking') && this.text(block.rawText))
-    || m.toolCalls.some(this.tool);
+    this.text(m.text) || this.text(m.quotedText) || this.answers(m.blocks) || m.toolCalls.some(this.tool);
 }
 
 /** May a shut body show the query? */

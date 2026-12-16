@@ -3,7 +3,7 @@ import { RESORT_MOVE } from '../../motion/resort';
 import React, { createContext, useEffect, useRef, useState } from 'react';
 import { motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
 import { MinusIcon } from './icons';
-import { DUR, EASE } from '../../motion/tokens';
+import { DUR, EASE, TRANSITION } from '../../motion/tokens';
 
 /**
  * The building blocks every corner notice shares (motion, shrink-to-tab,
@@ -15,7 +15,7 @@ import { DUR, EASE } from '../../motion/tokens';
 export const NoticeAnnounceContext = createContext<(text: string) => void>(() => {});
 
 const SLIDE_IN = { duration: DUR.enter, ease: EASE.out };
-const SLIDE_OUT = { duration: DUR.exit, ease: EASE.drawer };
+const SLIDE_OUT = TRANSITION.exit;
 
 /** A notice slides in from the window's right edge and back out, like a toast. */
 export function NoticeMotion({ ref, children, noticeKey }: { ref?: React.Ref<HTMLDivElement>; children: React.ReactNode; noticeKey: string }) {

@@ -257,6 +257,8 @@ export interface CompanionItemWorkDto {
   endedAt: number | null;
   /** The item changed since (a new revision, another failure): the result may be out of date. */
   stale: boolean;
+  /** Its conversation never began and was removed (failed, `Couldn’t start: …`): the row has no conversation to open. */
+  neverOpened?: true;
 }
 
 /** POST /companion/items/:id/work. */

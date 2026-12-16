@@ -6,7 +6,8 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { log } from '../services/logger';
 import { getDb, runInTransaction } from '../services/db';
-import { readSettingsPrefs, writePrefs, writePrefsChecked } from '../services/prefsConfig';
+import { readSettingsPrefs } from '../services/prefsConfig';
+import { saveServerPrefs, saveServerPrefsChecked } from '../services/prefsApply';
 import { isUiRequest, sendUiTokenRequired } from './middleware/uiToken';
 import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe } from '../services/chatPermissions';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
@@ -18,11 +19,11 @@ import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
   listTrees, saveMessage, getMessageCount,
   loadFullWorkspace, loadAllWorkspaces,
-  loadAllWorkspacesMeta, loadWorkspaceMeta, loadTreeMessageSnapshot, loadTreeMessagePage, MAX_PAGE_MESSAGES,
+  loadAllWorkspacesMeta, loadFirstScreenWorkspacesMeta, loadWorkspaceMeta, loadTreeMessageSnapshot, loadTreeMessagePage, MAX_PAGE_MESSAGES,
   loadMessageToolCalls, MAX_TOOL_CALL_MESSAGES,
   moveTreeToWorkspace,
   getAiGlobalContext, setAiGlobalContext,
-  emptyWorkspaceTrash, purgeWorkspaceNodes,
+  emptyWorkspaceTrash, purgeWorkspaceNodes, discardBlankBranches,
   trimNode, restoreTrimmedNode,
   WorkspaceRow, parseFolders, validateNoNesting, MAX_FOLDERS, FolderEntry,
 } from '../services/dbRepository';
@@ -43,6 +44,7 @@ import { chatHub } from '../agents/chatHub';
 import { dropSessionForOwner, getSessionForOwner } from '../agents/sessionRegistry';
 import { chatOwner } from '../agents/ownerMapping';
 import { getRuntime } from '../agents/registry';
+import { isPhoneRequest } from '../services/accessLog';
 
 /** A node id as Michi mints them (and as assistant links carry them). */
 const NODE_ID_SHAPE = /^[A-Za-z0-9._:~@+=-]{1,128}$/;
@@ -77,6 +79,9 @@ function reservedNodeIdIn(value: unknown, depth = 0): string | null {
   return null;
 }
 
+/** A window discards the blank branch whose pane it closed: one at a time, so this is generous. */
+const MAX_DISCARDED_BLANK_BRANCHES = 100;
+
 function refuseReservedNodeId(res: express.Response, id: string | null): boolean {
   if (!id) return false;
   res.status(400).json({ code: 'reserved_node_id', error: `node id ${id} is reserved for Michi's check-ins` });
@@ -100,7 +105,34 @@ function reservedNodeInTree(treeId: string): string | null {
   return rows.map((row) => row.id).find((id): id is string => typeof id === 'string' && isCheckinNodeId(id)) ?? null;
 }
 
-export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | Promise<void> } = {}): express.Router {
+/** Most threads per workspace a first-screen read keeps by recency. */
+const MAX_FIRST_SCREEN_TREES = 500;
+/** Most thread ids a first-screen read takes (a window's open panes and visible thread). */
+const MAX_FIRST_SCREEN_NODES = 200;
+
+/**
+ * The first-screen part of a `/workspaces/all` query: null when it asks for
+ * none, the selection, or what is wrong with it.
+ */
+function parseFirstScreen(query: Record<string, unknown>, meta: boolean): { trees: number; nodeIds: string[] } | null | string {
+  if (query.firstTrees === undefined && query.nodes === undefined) return null;
+  const trees = Number(query.firstTrees);
+  if (!meta || typeof query.firstTrees !== 'string' || !Number.isSafeInteger(trees) || trees < 1 || trees > MAX_FIRST_SCREEN_TREES) {
+    return 'Invalid first screen parameters';
+  }
+  if (query.nodes === undefined || query.nodes === '') return { trees, nodeIds: [] };
+  if (typeof query.nodes !== 'string') return 'Invalid first screen parameters';
+  const nodeIds = query.nodes.split(',');
+  if (nodeIds.length > MAX_FIRST_SCREEN_NODES || nodeIds.some((id) => !id || id.length > 256)) {
+    return 'Invalid first screen parameters';
+  }
+  return { trees, nodeIds };
+}
+
+export function setupPersistenceRoutes(options: {
+  /** After PUT /prefs saved: applies what the backend acts on itself (server.ts: the runtime switches). */
+  onPrefsWritten?: () => Promise<void>;
+} = {}): express.Router {
   const router = express.Router();
   router.use(requireRequestAccess);
 
@@ -153,6 +185,31 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
     if (treeId !== null && typeof treeId !== 'string') return res.status(400).json({ error: 'treeId required' });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ request: urlOpenRequests.claim({ workspaceId: req.params.id, treeId, ownerUserId: req.user?.id ?? null }) });
+  });
+
+  router.post('/workspaces/:id/ui-commands/claim', requireWorkspaceOwner, (req, res) => {
+    if (process.env.MICHI_CLOUD === '1' && !req.user?.id) return res.status(401).json({ error: 'unauthorized' });
+    const workspace = getWorkspace(req.params.id, req.user?.id);
+    if (!workspace || workspace.archived_at || workspace.deleted_at) return res.status(404).json({ error: 'not_found' });
+    const treeId = req.body?.treeId;
+    if (treeId !== null && typeof treeId !== 'string') return res.status(400).json({ error: 'treeId required' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ request: urlOpenRequests.claimCommand({ workspaceId: req.params.id, treeId, ownerUserId: req.user?.id ?? null }) });
+  });
+
+  router.post('/workspaces/:id/ui-commands/:commandId/ack', requireWorkspaceOwner, (req, res) => {
+    if (process.env.MICHI_CLOUD === '1' && !req.user?.id) return res.status(401).json({ error: 'unauthorized' });
+    if (!getWorkspace(req.params.id, req.user?.id)) return res.status(404).json({ error: 'not_found' });
+    const { treeId, status, reason } = req.body ?? {};
+    if ((treeId !== null && typeof treeId !== 'string') || !['applied', 'failed'].includes(status)
+      || (status === 'failed' && (typeof reason !== 'string' || !reason || reason.length > 1000))) {
+      return res.status(400).json({ error: 'Invalid acknowledgement' });
+    }
+    const accepted = urlOpenRequests.acknowledge(
+      { workspaceId: req.params.id, treeId, ownerUserId: req.user?.id ?? null }, req.params.commandId,
+      status === 'applied' ? { status } : { status, reason },
+    );
+    res.json({ accepted });
   });
 
   router.get('/permissions/settings', (req, res) => {
@@ -350,16 +407,30 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
   //             lazy-load hydration payload; bodies come per-tree below).
   //   &lean=1 → rows also leave out the lean node fields that hold a value,
   //             named in `leanNodeFields` (shared/leanNodeFields); tree pages
-  //             bring them.
+  //             bring them. Implied for a request through phone access: that
+  //             window reads this backend as its local one, across a tunnel.
+  //   &firstTrees=N[&nodes=id,id] → the first screen (loadFirstScreenWorkspacesMeta):
+  //             every workspace, each with its N most recent threads, its
+  //             active one and those of `nodes`; `partial: true` when it left
+  //             trees out, which the window then reads whole.
   //   (default) → full snapshot including every message body (legacy path).
   router.get('/workspaces/all', (req, res) => {
     try {
       const userId: string | undefined = requestOwnerUserId(req);
       const meta = req.query.meta === '1' || req.query.meta === 'true';
-      const lean = meta && (req.query.lean === '1' || req.query.lean === 'true');
+      const lean = meta && (req.query.lean === '1' || req.query.lean === 'true' || isPhoneRequest(req.headers));
+      const firstScreen = parseFirstScreen(req.query, meta);
+      if (typeof firstScreen === 'string') return res.status(400).json({ error: firstScreen });
       // Taken before the read: a structure frame numbered past it may be
       // missing from this snapshot, so the window re-reads (see structureEvents).
       const structureCursor = structureEvents.cursor(userId);
+      if (firstScreen) {
+        const { workspaces, partial } = loadFirstScreenWorkspacesMeta(userId, { lean, firstScreen });
+        return res.json({
+          workspaces, structureCursor, ...(partial ? { partial: true } : {}),
+          ...(lean ? { leanNodeFields: LEAN_NODE_FIELDS } : {}),
+        });
+      }
       const data = meta ? loadAllWorkspacesMeta(userId, { lean }) : loadAllWorkspaces(userId).map(projectMessagesForTransport);
       res.json({ workspaces: data, structureCursor, ...(lean ? { leanNodeFields: LEAN_NODE_FIELDS } : {}) });
     } catch (err) {
@@ -697,6 +768,26 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
     }
   });
 
+  // Discard blank branches a window closed: the ones that still hold nothing
+  // here are tombstoned as a purge does, the rest are left alone. Body:
+  // { nodeIds: string[] }; answers { ok, nodeIds } with the ids discarded.
+  router.post('/workspaces/:id/blank-branches/discard', requireWorkspaceOwner, (req, res) => {
+    try {
+      const requested: unknown[] = Array.isArray(req.body?.nodeIds) ? req.body.nodeIds : [];
+      const nodeIds = requested.filter((nodeId): nodeId is string => typeof nodeId === 'string');
+      if (nodeIds.length > MAX_DISCARDED_BLANK_BRANCHES) return res.status(400).json({ error: `at most ${MAX_DISCARDED_BLANK_BRANCHES} nodes` });
+      if (refuseReservedNodeId(res, nodeIds.find((nodeId) => isCheckinNodeId(nodeId)) ?? null)) return;
+      const discarded = discardBlankBranches(req.params.id, nodeIds);
+      if (discarded.length > 0) log.info('workspace', 'blank branches discarded', { id: req.params.id, requested: nodeIds.length, discarded: discarded.length });
+      res.json({ ok: true, nodeIds: discarded });
+    } catch (err) {
+      log.error('workspace', 'discard blank branches failed', {
+        id: req.params.id, err: (err as Error).message,
+      });
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   // Move a tree (with its nodes and intra-tree edges) to another workspace.
   router.post('/trees/:treeId/move', (req, res) => {
     try {
@@ -891,14 +982,12 @@ export function setupPersistenceRoutes(options: { onPrefsWritten?: () => void | 
         return;
       }
       if (write) {
-        const { applied, conflicts, wrote } = writePrefsChecked(write);
-        if (wrote) await options.onPrefsWritten?.();
+        const { applied, conflicts } = await saveServerPrefsChecked(write, options.onPrefsWritten);
         const result: PrefsWriteResult = { ok: true, applied, conflicts };
         res.json(result);
         return;
       }
-      writePrefs(body);
-      await options.onPrefsWritten?.();
+      await saveServerPrefs(body, undefined, options.onPrefsWritten);
       res.json({ ok: true });
     } catch (err) {
       const mapped = jsonConfigErrorResponse(err);

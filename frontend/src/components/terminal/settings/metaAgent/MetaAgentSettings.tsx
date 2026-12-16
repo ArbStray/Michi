@@ -142,7 +142,7 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
     <>
       <MetaAgentGuardAlert failures={failures} onRetry={retryMetaAgentGuard} onChangeRuntime={changeRuntime} />
       <StoppedAlert info={info} onChangeRuntime={changeRuntime} />
-      <SettingsRow label={BACKGROUND_WORK_LABEL} labelFor={choiceId} tip="Check-ins and Pages upkeep run on this. Your conversations stay on Settings › Runtime & model."
+      <SettingsRow label={BACKGROUND_WORK_LABEL} labelFor={choiceId} tip="Your own chats use Settings › Runtime & model."
         control={(
           <select ref={choiceRef} id={choiceId} className="ui-select settings-row__select meta-runtime-select" value={custom ? 'custom' : 'same'} aria-busy={pending.has('choice')} disabled={pending.size > 0}
             onChange={(event) => { if (event.target.value === 'custom') chooseCustom(); else chooseFollow(); }}>

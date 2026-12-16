@@ -804,6 +804,24 @@ textarea.michi-db-input {
   display: inline-flex;
   align-self: center;
 }
+/* A group's heading as the line that opens and folds it (FoldLine, UX-PD-02): Done on a task board.
+   Its focus ring is drawn inside the line: a board on a page has no room around its columns. */
+.michi-db-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.t-fold-line.michi-db-fold:has(> .t-fold-line__toggle:focus-visible) {
+  outline-offset: -2px;
+}
+.michi-db-col__head .michi-db-fold {
+  margin-left: -4px;
+  padding-left: 4px;
+}
+/* A folding column's cards, in one element that leaves whole when the column folds; it adds no box. */
+.michi-db-col__cards {
+  display: contents;
+}
 .michi-db-group__count,
 .michi-db-group__sum {
   color: var(--term-muted);
@@ -1323,7 +1341,7 @@ textarea.michi-db-input {
   max-width: 100%;
   padding: 1px 7px 1px 5px;
   border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: var(--term-surface);
   color: var(--term-mid);
   font: inherit;
@@ -1435,7 +1453,7 @@ button.michi-db-peek__thread:hover {
 }
 .michi-task-mark {
   padding: 0 6px;
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: color-mix(in srgb, var(--term-accent) 14%, transparent);
   color: var(--term-accent-text);
   font-size: var(--fs-xs);

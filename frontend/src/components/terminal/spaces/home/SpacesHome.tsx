@@ -148,8 +148,8 @@ function SpacesHomeView({ now }: SpacesHomeViewProps) {
         <NewChatSheetSlot scope={homeScope} />
         <header className="spaces-home__head">
           <div className="spaces-home__title-row" data-still="">
-            <h1 id="spaces-home-title" className="spaces-home__title">Pages</h1>
-            <span className="spaces-home__date">{homeDateLabel(now ?? new Date(clock))}</span>
+            <h1 id="spaces-home-title" className="sr-only">Pages</h1>
+            <span className="spaces-home__title">{homeDateLabel(now ?? new Date(clock))}</span>
             <span className="spaces-home-spacer" />
             <Button size="sm" className="spaces-home__update" onClick={update_} disabled={offline || update.phase === 'running'} aria-busy={update.phase === 'running' || undefined}>
               <UpdateIcon size="sm" aria-hidden="true" />Update

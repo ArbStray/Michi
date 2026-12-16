@@ -2,6 +2,7 @@ import { createContext, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SelectionPopup } from '../SelectionActions';
 import { useKeyboardInset } from '../../hooks/useKeyboardInset';
+import { lowerKeyboardFrom } from '../../hooks/useDismissKeyboardOnDrag';
 import { isImeComposing } from '../../lib/ime';
 import type { ReplyQuote } from '../../state/replyQuotes';
 import { Button } from '../ui/controls';
@@ -150,8 +151,10 @@ export function ReplyEditSheet({ reply, edit, onClose }: {
     };
   }, [onClose]);
 
+  // Saving ends the typing, so the keyboard goes down with the sheet (SelectionActions).
   const submit = () => {
     if (saveDisabled) return;
+    lowerKeyboardFrom(sheetRef.current);
     onClose();
     save(edit, reply, body);
   };

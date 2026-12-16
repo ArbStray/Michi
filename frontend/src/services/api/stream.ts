@@ -27,6 +27,7 @@ import type {
 } from 'michi-shared';
 import {
   CHAT_SETTINGS_CHANGED_EVENT,
+  SERVER_PREF_KEYS,
   isScheduledJobRunEvent,
   isScheduledJobsChangedEvent,
   isWorkspaceStructureChangedEvent,
@@ -919,11 +920,11 @@ export function subscribeBackground(
         if (evt === CHAT_SETTINGS_CHANGED_EVENT) {
           try {
             const { key } = JSON.parse(data) as { key?: ChatSettingsChangedKey };
-            if (key === 'runtime' && backendApiBase(connectionId) === activeBackendApiBase()) {
+            if ((key === 'runtime' || key === 'model' || key === 'provider' || key === 'reasoning') && backendApiBase(connectionId) === activeBackendApiBase()) {
               window.dispatchEvent(new Event('michi:reload-agent-status'));
-            } else if ((key === 'notifications' || key === 'messageFontSize' || key === 'prefs') && (!connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID)) {
+            } else if (key && (key === 'prefs' || key === 'memory.mode' || key === 'memory.extraction' || key === 'chat.memory' || (SERVER_PREF_KEYS as readonly string[]).includes(key)) && (!connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID)) {
               // `prefs`: changed outside PUT /prefs (settings sync); state/prefs.tsx reads them all again.
-              window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT));
+              window.dispatchEvent(new CustomEvent(CHAT_SETTINGS_CHANGED_EVENT, { detail: { key } }));
             }
           } catch { /* Ignore malformed control frames. */ }
           return;

@@ -550,6 +550,7 @@ export class AgentRunAssembly {
       failures: [],
     };
     if (!this.enabled) return summary;
+    this.promoteWaitRunsLeftBehind(summary);
     await this.recoverRunnableRuns(summary, true);
     const watchRecovery = await this.watches.recoverStartupWatches();
     summary.watchesEvaluated = watchRecovery.activeEvaluated;
@@ -606,6 +607,7 @@ export class AgentRunAssembly {
       launched: 0, reclaimed: 0, waiting: 0, watchesEvaluated: 0,
       deliveriesRetried: 0, failures: [],
     };
+    this.promoteWaitRunsLeftBehind(recovery);
     await this.recoverRunnableRuns(recovery);
     for (const failure of recovery.failures) {
       log.warn('boot', 'Agent Run lease recovery failed; will retry', failure);
@@ -760,13 +762,40 @@ export class AgentRunAssembly {
   private wakeWaitRunsAfter(turn: TurnFinalizedEvent): void {
     if (!this.enabled || this.stopping || turn.outcome === 'cancelled') return;
     for (const { id, ownerUserId } of this.repository.listActiveWaitRunsForParentTurn(turn.nodeId, turn.turnId)) {
-      const run = this.repository.promoteWaitToWake(ownerUserId, id);
-      const watch = run ? this.watches.watchSpawnedRun(run) : null;
-      if (!watch) continue;
-      // It may have ended, or stopped for an answer, before it joined the Watch: no later event would say so.
-      this.trackBackground(this.watches.evaluate(ownerUserId, watch.id));
-      this.trackBackground(this.watches.attendWaiting(id));
+      try {
+        this.promoteWaitRun(ownerUserId, id);
+      } catch (error) {
+        // It stays wait: maintenance finds it behind its ended turn (promoteWaitRunsLeftBehind).
+        log.warn('boot', 'Agent Run wait-to-wake promotion failed; will retry', { id, error: error instanceof Error ? error.message : String(error) });
+      }
     }
+  }
+
+  /**
+   * A process that died after a Parent turn committed its end and before
+   * wakeWaitRunsAfter ran left that turn's wait Runs wait: nothing would wake
+   * the Parent. Startup and maintenance promote them as the callback would.
+   */
+  private promoteWaitRunsLeftBehind(summary: AgentRunRecoverySummary): void {
+    for (const { id, ownerUserId } of this.repository.listWaitRunsLeftBehindEndedTurns()) {
+      try {
+        this.promoteWaitRun(ownerUserId, id);
+      } catch (error) {
+        summary.failures.push({ id, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
+  /** A wait Run becomes wake and joins its Parent turn's Watch in one transaction, so neither lands alone. */
+  private promoteWaitRun(ownerUserId: string, runId: string): void {
+    const watch = runInTransaction(() => {
+      const run = this.repository.promoteWaitToWake(ownerUserId, runId);
+      return run ? this.watches.watchSpawnedRun(run) : null;
+    });
+    if (!watch) return;
+    // It may have ended, or stopped for an answer, before it joined the Watch: no later event would say so.
+    this.trackBackground(this.watches.evaluate(ownerUserId, watch.id));
+    this.trackBackground(this.watches.attendWaiting(runId));
   }
 
   private async withSpawnAdmission<T>(operation: () => Promise<T>): Promise<T> {

@@ -6,8 +6,9 @@ const NO_MATCHES: Range[] = [];
 
 /**
  * Every occurrence of `q` (already lowercased) in the messages under `root`,
- * in document order. Skipped: a frame's own labels, marked data-find-skip
- * (the speaker label, the time and usage row), which are not what was said;
+ * in document order. Skipped, marked data-find-skip: a frame's own labels
+ * (the speaker label, the time and usage row), which are not what was said,
+ * and an agent's thoughts, which find does not search (owner 2026-12-14);
  * and text never shown on screen, where a hit would be counted but unseen.
  */
 function collectFindRanges(root: Element, q: string): Range[] {
@@ -77,40 +78,4 @@ export function usePaneFindMatches(rootRef: RefObject<HTMLElement | null>, query
     };
   }, [rootRef, query, recollect]);
   return [matches, recollect];
-}
-
-// Briefly flash a DOM Range by overlaying an absolutely-positioned, fading box
-// on top of it. Uses a real stylesheet animation (index.css .t-find-flash) and a
-// rAF loop to keep the box glued to the text while a smooth scroll is in flight,
-// so it works regardless of CSS Custom Highlight API support. Returns a cancel fn.
-export function flashMatchOverlay(range: Range): () => void {
-  if (typeof document === 'undefined' || typeof requestAnimationFrame === 'undefined') {
-    return () => {};
-  }
-  const overlay = document.createElement('div');
-  overlay.className = 't-find-flash';
-  document.body.appendChild(overlay);
-  const startedAt = performance.now();
-  let raf = 0;
-  let done = false;
-  const cleanup = () => {
-    if (done) return;
-    done = true;
-    if (raf) cancelAnimationFrame(raf);
-    overlay.remove();
-  };
-  const position = (now: number) => {
-    const rect = range.getBoundingClientRect();
-    overlay.style.left = `${rect.left}px`;
-    overlay.style.top = `${rect.top}px`;
-    overlay.style.width = `${rect.width}px`;
-    overlay.style.height = `${rect.height}px`;
-    if (now - startedAt < 650) {
-      raf = requestAnimationFrame(position);
-    } else {
-      cleanup();
-    }
-  };
-  raf = requestAnimationFrame(position);
-  return cleanup;
 }

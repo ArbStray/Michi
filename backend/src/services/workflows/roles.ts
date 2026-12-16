@@ -9,9 +9,11 @@ import {
   WORKFLOW_ROLE_EXECUTORS,
   WORKFLOW_ROLE_ISOLATION,
   delegationAccessWrites,
+  defaultDelegationAccess,
   isServiceTierId,
   type AgentPermissionPolicyV1,
   type DelegationPolicyV1,
+  type DelegationAccess,
   type DelegationProfileV1,
   type DelegationScope,
   type ExecutionEnvironmentRequestV1,
@@ -45,6 +47,8 @@ export interface ResolvedRole {
   agent?: string;
   /** The policy rule or profile it came from; null when the role wrote its runtime out. */
   source: { scope: DelegationScope; scopeId: string; revision: number; taskClass: string | null; profileName: string } | null;
+  /** The taskClass ceiling, kept so step isolation cannot widen it. Absent on older saved roles. */
+  delegationCeiling?: DelegationAccess;
   /** A run role's Agent Runs: their environment and permission ceiling. */
   environment: ExecutionEnvironmentRequestV1;
   permissionPolicy: AgentPermissionPolicyV1;
@@ -68,13 +72,12 @@ export function roleEnvironment(access: WorkflowRoleAccess, isolation: WorkflowR
 
 /**
  * Why an agent() call may not ask for `asked` isolation with this role; null
- * when it may. A writing role from a taskClass rule writes only in a worktree
- * (resolveRole lets a rule's role write only when the rule is write),
- * so 'none' would write in the checkout against the delegation policy; in a
- * workspace without Git, where it writes in place already, it may say so.
+ * when it may. A worktree ceiling forbids in-place writes. Older saved
+ * taskClass roles keep that restriction; folder and full ceilings allow them.
  */
 export function stepIsolationRefusal(roleName: string, role: ResolvedRole, asked: unknown): string | null {
   if (asked !== 'none' || role.access !== 'write' || !role.source?.taskClass || role.isolation === 'none') return null;
+  if (role.delegationCeiling === 'folder' || role.delegationCeiling === 'full') return null;
   return `role "${roleName}" (taskClass "${role.source.taskClass}") writes only in a worktree under the delegation policy: leave isolation out`;
 }
 
@@ -166,8 +169,8 @@ function writtenProfile(raw: Record<string, unknown>, problems: Problems): Deleg
  * role's access: a read-only rule makes a read-only role, and a worktree rule
  * lets it write only in a worktree. Defaults: read-only, run, fresh, and a
  * worktree for a run that writes. In a workspace without Git
- * (`workspaceIsGit` false) a run that writes works in the checkout instead,
- * a rule's role too (runWritesInPlace), and asks for no worktree.
+ * (`workspaceIsGit` false) a worktree ceiling reads only; a folder or full
+ * ceiling writes in place. Workflows never get machine reach.
  */
 export function resolveRole(policy: DelegationPolicyV1 | null, spec: unknown, path = 'role',
   options: { workspaceIsGit?: boolean } = {}): RoleResolution {
@@ -213,9 +216,10 @@ export function resolveRole(policy: DelegationPolicyV1 | null, spec: unknown, pa
   if (resolved && !resolved.ok) problems.add(target, resolved.message, resolved.fix);
   const selection = resolved?.ok ? resolved : null;
   const source = selection?.source ?? null;
-  const defaultWrites = selection && delegationAccessWrites(selection.access);
-  const roleAccess: WorkflowRoleAccess = access ?? (defaultWrites ? 'write' : 'read-only');
   const git = options.workspaceIsGit !== false;
+  const defaultWrites = selection && delegationAccessWrites(defaultDelegationAccess(selection.access, git));
+  const readWithoutGit = source?.taskClass && selection?.access === 'worktree' && !git;
+  const roleAccess: WorkflowRoleAccess = readWithoutGit ? 'read-only' : access ?? (defaultWrites ? 'write' : 'read-only');
   const requestedIsolation = isolation ?? (git && roleAccess === 'write' && executor === 'run' ? 'worktree' : 'none');
   // Conversation worktrees fall back to the workspace folder when Git is unavailable.
   const roleIsolation: WorkflowRoleIsolation = !git && executor === 'thread' && roleAccess === 'write' ? 'none' : requestedIsolation;
@@ -223,9 +227,11 @@ export function resolveRole(policy: DelegationPolicyV1 | null, spec: unknown, pa
     problems.add('access', `taskClass "${source?.taskClass}" reads only under the delegation policy`, 'Leave access out, or use a profile or a runtime for a role that writes');
   } else if (!git && roleIsolation === 'worktree') {
     problems.add('isolation', 'This workspace is not a Git repository, so it has no worktree', 'Leave isolation out: a role that writes works in the checkout');
-  } else if (defaultWrites && roleAccess === 'write' && (executor === 'thread' || (git && roleIsolation !== 'worktree'))) {
-    problems.add(executor === 'thread' ? 'executor' : 'isolation', `taskClass "${source?.taskClass}" writes only in a worktree under the delegation policy`,
-      executor === 'thread' ? 'Use executor "run" to enforce the rule’s write environment, or access "read-only"' : 'Leave isolation out');
+  } else if (source?.taskClass && roleAccess === 'write' && executor === 'thread') {
+    problems.add('executor', `taskClass "${source.taskClass}" needs a Run to enforce its write environment`,
+      'Use executor "run" to enforce the rule’s write environment, or access "read-only"');
+  } else if (source?.taskClass && roleAccess === 'write' && selection?.access === 'worktree' && roleIsolation !== 'worktree') {
+    problems.add('isolation', `taskClass "${source.taskClass}" writes only in a worktree under the delegation policy`, 'Leave isolation out');
   } else if (roleIsolation === 'worktree' && roleAccess === 'read-only') {
     problems.add('isolation', 'A read-only role needs no worktree', 'Leave isolation out');
   }
@@ -238,6 +244,7 @@ export function resolveRole(policy: DelegationPolicyV1 | null, spec: unknown, pa
       profile: selection.profile, access: roleAccess, executor, context: context ?? 'fresh', isolation: roleIsolation,
       ...(agent ? { agent } : {}),
       source,
+      ...(source?.taskClass ? { delegationCeiling: selection.access } : {}),
       environment: roleEnvironment(roleAccess, roleIsolation, selection.worktreeBase, selection.writable),
       permissionPolicy: delegatedPermissionPolicy(writes, source ? policy?.limits : undefined),
     },

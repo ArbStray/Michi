@@ -188,7 +188,8 @@ describe('structure re-reads in the persistence layer', () => {
     act(() => result.current.editNode('n2', { paneWidth: 480 }));
     await flush();
     const patch = sentCommands().find((command) => command.type === 'node.patch')!;
-    expect(patch.payload).toMatchObject({ id: 'n2', pane_width: 480, deleted_at: 50, deletion_group_id: 'del-x' });
+    // The adopted trash fields are what the backend holds: only the local edit goes out.
+    expect(patch.payload).toEqual({ id: 'n2', pane_width: 480 });
   });
 
   it('waits for the scan that renders an adoption before taking it as durable', async () => {

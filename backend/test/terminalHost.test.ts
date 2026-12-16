@@ -26,7 +26,7 @@ function harness(options: Partial<TerminalHostOptions> = {}) {
   const host = new TerminalHost({
     spawn: (file, args, opts) => { const pty = new FakePty(file, args, opts); ptys.push(pty); return pty; },
     shell: '/bin/sh',
-    env: { HOME: '/tmp', PATH: '/bin', MICHI_DATA_DIR: '/data', MICHI_REMOTE_TOKEN: 'secret', ELECTRON_RUN_AS_NODE: '1' },
+    env: { HOME: '/tmp', PATH: '/bin', MICHI_DATA_DIR: '/data', MICHI_REMOTE_TOKEN: 'secret', ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'production' },
     now: () => now,
     flushMs: 0,
     ...options,
@@ -58,6 +58,7 @@ test('starts a login shell without the backend secrets and streams its output to
   assert.equal(ptys[0].options.cwd, os.homedir());
   assert.equal(ptys[0].options.env.MICHI_REMOTE_TOKEN, undefined);
   assert.equal(ptys[0].options.env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(ptys[0].options.env.NODE_ENV, undefined);
   assert.equal(ptys[0].options.env.MICHI_DATA_DIR, '/data');
   assert.equal(ptys[0].options.env.TERM, 'xterm-256color');
 
@@ -215,6 +216,12 @@ test('without node-pty, creating a terminal explains why it cannot', () => {
     assert.equal(host.supported, false);
     assert.throws(() => create(host), (error: unknown) => error instanceof TerminalError && error.status === 503 && error.message === 'Build node-pty here.');
   } finally { host.dispose(); }
+});
+
+test("shells never inherit the backend's production NODE_ENV, which makes npm skip devDependencies", () => {
+  assert.deepEqual(terminalEnvironment({ NODE_ENV: 'production', HOME: '/h' }), { HOME: '/h', TERM: 'xterm-256color', COLORTERM: 'truecolor' });
+  // One the person set to anything else is theirs.
+  assert.equal(terminalEnvironment({ NODE_ENV: 'development' }).NODE_ENV, 'development');
 });
 
 test('shells never inherit the backend secrets', () => {

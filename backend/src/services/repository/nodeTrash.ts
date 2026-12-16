@@ -1,12 +1,18 @@
 // Trash: soft delete and restore, single-node trim and its undo, and the purges that
 // tombstone trashed nodes.
-import { edgeRowId, isArchiveGroupId, type TrimSnapshot } from 'michi-shared';
+import { composerDraftIsEmpty, edgeRowId, isArchiveGroupId, type TrimSnapshot } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 import { trashGroupSql } from '../nodeLifecycleSql';
 import { recordStructureChange } from '../structureEvents';
 import { runTombstoneGc } from './tombstones';
 
 export type { TrimSnapshot } from 'michi-shared';
+
+/** Where the nodes of a deletion group are: a restore brings back all of them. */
+export function deletionGroupNodes(groupId: string): Array<{ id: string; workspace_id: string; tree_id: string | null }> {
+  return getDb().prepare('SELECT id, workspace_id, tree_id FROM nodes WHERE deletion_group_id = ? AND purged_at IS NULL')
+    .all(groupId) as Array<{ id: string; workspace_id: string; tree_id: string | null }>;
+}
 
 export function softDeleteNode(id: string, deletedAt: number, groupId: string, userId?: string): void {
   if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
@@ -128,6 +134,45 @@ export function purgeWorkspaceNodes(workspaceId: string, nodeIds: readonly strin
   });
   runTombstoneGc();
   return changed;
+}
+
+/**
+ * Tombstone, as purgeWorkspaceNodes does, the branches among `nodeIds` that
+ * hold nothing: a live chat with a parent and no message, turn, branch, name,
+ * pin or draft in any window, that nothing else was made from or bound to.
+ * A window discards a blank branch when its pane closes (the frontend's
+ * isBlankBranch); this is the check that decides, since a discard cannot be
+ * undone and the window may not hold everything this database does. Returns
+ * the ids it discarded; every other id is left as it is.
+ */
+export function discardBlankBranches(workspaceId: string, nodeIds: readonly string[]): string[] {
+  if (nodeIds.length === 0) return [];
+  return runInTransaction(() => {
+    const placeholders = nodeIds.map(() => '?').join(',');
+    const candidates = getDb().prepare(
+      `SELECT n.id, n.composer_draft FROM nodes n
+       WHERE n.workspace_id = ? AND n.id IN (${placeholders})
+         AND n.purged_at IS NULL AND n.deleted_at IS NULL
+         AND n.kind = 'chat' AND n.parent_node_id IS NOT NULL
+         AND COALESCE(n.title, '') = '' AND n.pinned_at IS NULL AND COALESCE(n.spawned_by_agent, 0) = 0
+         AND n.page_id IS NULL AND n.maintenance_job_id IS NULL AND n.scheduled_only_job_id IS NULL
+         AND n.multi_model_run_id IS NULL AND n.forked_from_node_id IS NULL AND n.digest IS NULL
+         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_node_id = n.id AND c.purged_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.source_node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.target_node_id = n.id
+           AND NOT (COALESCE(e.kind, 'branch') = 'branch' AND e.source_node_id = n.parent_node_id))
+         AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.parent_node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM contexts x WHERE x.origin_node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM scheduled_jobs j WHERE j.persistent_node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.helper_node_id = n.id)
+         AND NOT EXISTS (SELECT 1 FROM review_drafts d WHERE d.chat_node_id = n.id)`,
+    ).all(workspaceId, ...nodeIds) as Array<{ id: string; composer_draft: string | null }>;
+    const blank = candidates.filter((row) => composerDraftIsEmpty(row.composer_draft)).map((row) => row.id);
+    purgeWorkspaceNodes(workspaceId, blank);
+    return blank;
+  });
 }
 
 /**

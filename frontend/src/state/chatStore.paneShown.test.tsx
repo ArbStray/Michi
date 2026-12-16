@@ -2,7 +2,7 @@ import React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ChatNodeStoreContext, useChatNode, type ChatNodeState } from './chatStore';
-import { createPaneShownStore, PaneShownContext } from '../hooks/paneShown';
+import { createPaneShownStore, setPaneHidden, PaneShownContext } from '../hooks/paneShown';
 
 type NodeStore = NonNullable<React.ContextType<typeof ChatNodeStoreContext>>;
 
@@ -75,5 +75,43 @@ describe('useChatNode in a pane off the strip (MO-25)', () => {
     act(() => shown.setFrozen(true));
     act(() => shown.setFrozen(false));
     expect(renders).toBe(before);
+  });
+});
+
+describe('hidden phone pane subscriptions', () => {
+  it('keeps every store update while hidden, then catches up once, including a completed turn', () => {
+    const { store, update } = fakeNodeStore();
+    const shown = createPaneShownStore();
+    let renders = 0;
+    const { result } = renderHook(() => { renders++; return useChatNode('n1'); }, {
+      wrapper: ({ children }) => <ChatNodeStoreContext.Provider value={store}>
+        <PaneShownContext.Provider value={shown}>{children}</PaneShownContext.Provider>
+      </ChatNodeStoreContext.Provider>,
+    });
+    const first = result.current;
+    act(() => setPaneHidden(shown, true, true, false));
+    const before = renders;
+    act(() => update({ title: 'chunk 1' }));
+    act(() => update({ title: 'chunk 2', status: 'idle' }));
+    expect(renders).toBe(before);
+    expect(result.current).toBe(first);
+    act(() => setPaneHidden(shown, false, true, false));
+    expect(result.current?.title).toBe('chunk 2');
+    expect(result.current?.status).toBe('idle');
+    expect(renders).toBe(before + 1);
+    act(() => update({ title: 'live again' }));
+    expect(result.current?.title).toBe('live again');
+  });
+
+  it('keeps a hidden pane with DOM focus live, and leaves desktop zoom hiding unfrozen', () => {
+    const shown = createPaneShownStore();
+    setPaneHidden(shown, true, true, true);
+    expect(shown.frozen).toBe(false);
+    setPaneHidden(shown, true, true, false);
+    expect(shown.frozen).toBe(true);
+    shown.setFrozen(false);
+    setPaneHidden(shown, true, false, false);
+    expect(shown.hidden).toBe(true);
+    expect(shown.frozen).toBe(false);
   });
 });

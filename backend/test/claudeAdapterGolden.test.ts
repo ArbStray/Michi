@@ -49,6 +49,8 @@ const PINNED_ENV: Record<string, string | undefined> = {
   MICHI_CLAUDE_POOL_SESSIONS_PER_CWD: undefined,
   MICHI_CLAUDE_WAIT_FOR_WARM: undefined,
   MICHI_CLAUDE_MAX_CONCURRENT: undefined,
+  // The sidecar title model decides whether the prompt asks for a title line.
+  MICHI_TITLE_MODEL_CLAUDE: undefined,
   CLAUDE_CONFIG_DIR: undefined,
 };
 

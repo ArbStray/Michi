@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv, { type ValidateFunction } from 'ajv';
 import ts from 'typescript';
+import { compatibilityRequests } from './dispositions';
 
 export const baselineDir = process.env.MICHI_CODEX_CONTRACT_BASELINE
   ? path.resolve(process.env.MICHI_CODEX_CONTRACT_BASELINE)
@@ -31,6 +32,26 @@ export function assertSchema(name: string, value: unknown): void {
   const validate = validator(name);
   assert.ok(validate(value), `${name}: ${ajv.errorsText(validate.errors, { separator: '\n' })}`);
 }
+
+/**
+ * A reviewed compatibility method (dispositions.ts compatibilityRequests),
+ * validated against the schema its last official CLI published instead of
+ * the current baseline, which no longer declares it.
+ */
+export function assertCompatibility(method: string, part: 'request' | 'response', value: unknown): void {
+  const entry = compatibilityRequests[method];
+  assert.ok(entry, `${method}: not a reviewed compatibility method`);
+  const key = `compat:${method}:${part}`;
+  let validate = validators.get(key);
+  if (!validate) {
+    validate = ajv.compile(part === 'response' ? entry.response : {
+      type: 'object', required: ['id', 'method', 'params'],
+      properties: { id: { $ref: 'codex#/definitions/v2/RequestId' }, method: { const: method }, params: entry.params },
+    });
+    validators.set(key, validate);
+  }
+  assert.ok(validate(value), `${method} (compatibility ${entry.lastCliVersion}) ${part}: ${ajv.errorsText(validate.errors, { separator: '\n' })}`);
+}
 export function discriminants(name: string, key: string): string[] {
   const definition = schema.definitions[name] ?? schema.definitions.v2[name];
   return definition.oneOf.map((branch: any) => {
@@ -42,8 +63,15 @@ export function discriminants(name: string, key: string): string[] {
 export function tsDiscriminants(name: string, key: string): string[] {
   const source = ts.createSourceFile(`${name}.ts`, readFileSync(path.join(baselineDir, `${name}.ts.txt`), 'utf8'), ts.ScriptTarget.Latest, true);
   const alias = source.statements.find((node): node is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(node) && node.name.text === name);
-  assert.ok(alias && ts.isUnionTypeNode(alias.type), `${name}: missing official TS union`);
-  return alias.type.types.map((branch) => {
+  assert.ok(alias, `${name}: missing official TS alias`);
+  let union: ts.TypeNode = alias.type;
+  // codex 0.175 ThreadItem: `{ startedAtMs, completedAtMs } & (union)`; the shared fields carry no discriminant.
+  if (ts.isIntersectionTypeNode(union)) {
+    const unions = union.types.map((part) => ts.isParenthesizedTypeNode(part) ? part.type : part).filter(ts.isUnionTypeNode);
+    if (unions.length === 1) union = unions[0];
+  }
+  assert.ok(ts.isUnionTypeNode(union), `${name}: missing official TS union`);
+  return union.types.map((branch) => {
     const parts = ts.isIntersectionTypeNode(branch) ? branch.types : [branch];
     for (const part of parts) {
       if (!ts.isTypeLiteralNode(part)) continue;

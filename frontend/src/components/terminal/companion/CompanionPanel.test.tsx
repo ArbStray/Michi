@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CompanionRunDto } from 'michi-shared';
+import type { CompanionRunDto, ScheduledRunTarget } from 'michi-shared';
 import {
   getCompanionPanelState,
   openCompanionPanel,
@@ -12,6 +12,7 @@ import { getAssistantComposer, resetAssistantComposerForTests } from '../../../s
 import { dispatchPageHelperDraft } from '../../../state/pages/pageHelperDraft';
 import { backTarget, hasBackLayer } from '../../../lib/backStack';
 import { assistantInfo, companionItem, companionSnapshot, jsonResponse } from '../../../test/companionFixtures';
+import { onOpenScheduledRunRequest } from '../../../state/attentionOpenRequests';
 import { COMPANION_PANEL_WIDTH_KEY, CompanionPanelHost } from './CompanionPanel';
 import { PANE_DOCK_EVENT } from '../paneMotion';
 import { CompanionTopbarButton } from './CompanionTopbarButton';
@@ -72,6 +73,40 @@ afterEach(() => {
 });
 
 describe('the panel (DESIGN-v2 §1)', () => {
+  it.each([false, true])('opens a failed scheduled run through its Scheduled viewer (narrow: %s)', async (narrow) => {
+    const opened: ScheduledRunTarget[] = [];
+    const stop = onOpenScheduledRunRequest((target) => opened.push(target));
+    const failed = companionItem('job-failure', {
+      source: 'michi', subtype: 'michi_scheduled_failed', bucket: 'needs_you', severity: 'digest', title: 'Nightly check failed',
+      target: { kind: 'node', workspaceId: 'remote:mac:ws', nodeId: 'remote:mac:node' },
+      facts: { jobId: 'job', runId: 'run', workspaceId: 'remote:mac:ws' },
+    });
+    resetCompanionStoreForTests({ snapshot: companionSnapshot({ items: [failed] }), assistant: ready });
+    mocks.reveal.mockClear();
+    try {
+      render(<CompanionPanelHost narrow={narrow} />);
+      await open({ tab: 'today' });
+      fireEvent.click(await screen.findByRole('button', { name: 'See the error: Nightly check failed' }));
+      expect(opened).toEqual([{ jobId: 'remote:mac:job', runId: 'remote:mac:run', workspaceId: 'remote:mac:ws', nodeId: 'remote:mac:node' }]);
+      expect(mocks.reveal).not.toHaveBeenCalled();
+    } finally { stop(); }
+  });
+
+  it('opens the job detail when the failed run never created a thread', async () => {
+    const opened: ScheduledRunTarget[] = [];
+    const stop = onOpenScheduledRunRequest((target) => opened.push(target));
+    resetCompanionStoreForTests({ snapshot: companionSnapshot({ items: [companionItem('no-thread', {
+      source: 'michi', subtype: 'michi_scheduled_failed', bucket: 'needs_you', severity: 'digest', title: 'Failed before starting', target: null,
+      facts: { jobId: 'job', runId: 'run', workspaceId: 'ws' },
+    })] }), assistant: ready });
+    try {
+      render(<CompanionPanelHost narrow={false} />);
+      await open({ tab: 'today' });
+      fireEvent.click(await screen.findByRole('button', { name: 'See the error: Failed before starting' }));
+      expect(opened).toEqual([{ jobId: 'job', runId: 'run', workspaceId: 'ws', nodeId: null }]);
+    } finally { stop(); }
+  });
+
   it.each([false, true])('keeps unread messages on Today and clears them when Chat is seen (narrow: %s)', async (narrow) => {
     render(<><CompanionTopbarButton /><CompanionPanelHost narrow={narrow} /></>);
     await open({ tab: 'today' });

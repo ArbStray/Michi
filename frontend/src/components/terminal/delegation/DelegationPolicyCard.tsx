@@ -1,12 +1,15 @@
 import React from 'react';
-import type { DelegationPolicyBodyV1, DelegationPolicyDraftV1, DelegationPolicyV1 } from '../../../services/api/delegationPolicies';
+import {
+  delegationAccessTakesFolders, type DelegationPolicyBodyV1, type DelegationPolicyDraftV1, type DelegationPolicyV1, type DelegationRuleV1,
+} from '../../../services/api/delegationPolicies';
 import { RUN_CHIP_COLOR } from '../multiModel/multiModelPresentation';
 import { HoverTip } from '../../ui/Popover';
 import { Button } from '../../ui/controls';
 import { formatMessageTime } from '../../../lib/messageTime';
-import { BranchIcon, CheckIcon, CloseIcon, FolderIcon, SubagentIcon } from '../icons';
+import { CheckIcon, CloseIcon, ShieldIcon, SubagentIcon } from '../icons';
 import {
-  ACCESS_LABEL, NATIVE_LABEL, NATIVE_MODES, SCOPE_LABEL, folderCountLabel, limitParts, policyChanges, taskClassLabel, unusedProfiles, type DelegationChange,
+  ACCESS_HELP, ACCESS_ICON, FULL_ACCESS_NOTE, NATIVE_LABEL, NATIVE_MODES, SCOPE_LABEL, accessSummary, limitParts, policyChanges, taskClassLabel, unusedProfiles,
+  type DelegationChange,
 } from './delegationPresentation';
 import { ProfileName, ProfileSummary, ProfileTarget, RuleSummary } from './DelegationSummary';
 import '../workflows/runChip.css';
@@ -25,10 +28,19 @@ export function DelegationKindIcon() {
   return <HoverTip label="Delegation policy"><span className="mm-kind"><SubagentIcon size="lg" /></span></HoverTip>;
 }
 
+/** A route's access as a pill: the tier's glyph and name, then how many folders it is narrowed to; hover lists them, or says what the tier does. */
+function AccessPill({ rule }: { rule: DelegationRuleV1 }) {
+  const Icon = ACCESS_ICON[rule.access];
+  const folders = delegationAccessTakesFolders(rule.access) ? rule.writable ?? [] : [];
+  return <span className="mm-pill" data-access={rule.access} title={folders.length ? folders.join(', ') : ACCESS_HELP[rule.access]}>
+    <Icon size="sm" />{accessSummary(rule.access, rule.writable)}
+  </span>;
+}
+
 /**
  * A rule as a route: its task class as a tag, where it goes (the model's
- * avatar and name, its reasoning and service tier as pills), where it runs, and
- * under it when it applies.
+ * avatar and name, its reasoning and service tier as pills), its access, and
+ * under it when it applies. A Full access route says what still asks.
  */
 function Rules({ policy, connectionId }: { policy: DelegationPolicyBodyV1; connectionId: string }) {
   if (policy.rules.length === 0) return <p className="gsum">No rules</p>;
@@ -43,14 +55,11 @@ function Rules({ policy, connectionId }: { policy: DelegationPolicyBodyV1; conne
               <span className="dp-rest">
                 <span className="dp-arrow" aria-hidden>→</span>
                 {profile ? <ProfileTarget profile={profile} connectionId={connectionId} /> : <span className="dp-model">{rule.profile} (no such profile)</span>}
-                {rule.access === 'write'
-                  ? <span className="mm-pill" title="Runs in its own git worktree"><BranchIcon size="sm" />worktree</span>
-                  : rule.access === 'scoped_write'
-                    ? <span className="mm-pill" title={rule.writable?.join(', ')}><FolderIcon size="sm" />{folderCountLabel(rule.writable?.length ?? 0)}</span>
-                    : <span className="mm-pill">{ACCESS_LABEL[rule.access]}</span>}
+                <AccessPill rule={rule} />
               </span>
             </div>
             {rule.when && <p className="dp-when">{rule.when}</p>}
+            {rule.access === 'full' && <p className="dp-when dp-note"><ShieldIcon size="sm" /><span>{FULL_ACCESS_NOTE}</span></p>}
           </div>
         );
       })}
@@ -70,7 +79,7 @@ function Change({ change, connectionId }: { change: DelegationChange; connection
         <span>
           <RuleSummary {...change.next} connectionId={connectionId} />
           <span className="dp-was"> (was {change.was.profile ? <ProfileSummary profile={change.was.profile} connectionId={connectionId} /> : change.was.rule.profile}
-            {` · ${ACCESS_LABEL[change.was.rule.access]}`})</span>
+            {` · ${accessSummary(change.was.rule.access, change.was.rule.writable)}`})</span>
         </span>
       </>;
     case 'profile':

@@ -107,8 +107,8 @@ export function SpacesHome() {
     <div className="area-settings__doc spaces-home__doc">
       <header className="spaces-home__head">
         <div className="spaces-home__title-row">
-          <h1 id="spaces-home-loading-title" className="spaces-home__title">Pages</h1>
-          <span className="spaces-home__date">{homeDateLabel(new Date())}</span>
+          <h1 id="spaces-home-loading-title" className="sr-only">Pages</h1>
+          <span className="spaces-home__title">{homeDateLabel(new Date())}</span>
         </div>
       </header>
       <LoadingNote className="space-doc__status" label="Loading Pages…" />

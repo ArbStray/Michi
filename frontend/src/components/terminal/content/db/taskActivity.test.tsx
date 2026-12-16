@@ -44,6 +44,8 @@ function Harness({ view }: { view: TaskActivityView }) {
   </LiveThreadsContext.Provider></TaskActivityContext.Provider>;
 }
 const cardOf = (title: string) => screen.getByText(title).closest('.michi-card') as HTMLElement;
+/** Done is folded to its heading until its line is pressed. */
+const openDone = () => fireEvent.click(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: /^Done/ }));
 
 describe('what the agent’s Pages upkeep changed, on a task board', () => {
   it('says it in words, by the agent’s name', () => {
@@ -65,6 +67,7 @@ describe('what the agent’s Pages upkeep changed, on a task board', () => {
 
   it('marks a card New, Updated or Suggestion', () => {
     render(<Harness view={{ markOf: (id) => (id === 't1' ? 'updated' : id === 't2' ? 'new' : null), suggestionsOf: (id) => (id === 't3' ? [suggestion] : []) }} />);
+    openDone();
     expect(cardOf('Ship the release').querySelector('[data-mark="updated"]')?.textContent).toBe('Updated');
     expect(cardOf('Write the release notes').querySelector('[data-mark="new"]')?.textContent).toBe('New');
     expect(cardOf('Review the docs').querySelector('[data-mark="suggestion"]')?.textContent).toBe('Suggestion');
@@ -73,6 +76,7 @@ describe('what the agent’s Pages upkeep changed, on a task board', () => {
 
   it("reads a card's marks out with its title", () => {
     render(<Harness view={{ markOf: (id) => (id === 't1' ? 'updated' : null), suggestionsOf: (id) => (id === 't1' ? [suggestion] : []) }} />);
+    openDone();
     const described = (cardOf('Ship the release').getAttribute('aria-describedby') ?? '').split(' ')
       .map((id) => document.getElementById(id)?.textContent);
     expect(described).toContain('SuggestionUpdated');

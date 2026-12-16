@@ -42,6 +42,9 @@ export default mergeConfig(viteConfig, defineConfig({
     ...commonTest,
     // Keep this limit only at the root so --maxWorkers can override it.
     maxWorkers: Math.min(4, availableParallelism()),
+    // Transformed modules persist in <repo>/node_modules/.experimental-vitest-cache between runs, so a
+    // run of one or a few files skips most of the transform. `vitest --clearCache` empties it.
+    experimental: { fsModuleCache: true },
     forceRerunTriggers: [...configDefaults.forceRerunTriggers, '**/src/setupTests.ts'],
     projects: [
       {

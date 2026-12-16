@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractToolUsePurpose } from 'michi-shared';
+import { extractToolUsePurpose, michiNodeMarkdownLink, toolKindForName } from 'michi-shared';
 import { isHiddenInternalTool, isRunningStatus, prettifyToolTitle, toolDisplayTitle, toolRowDetail } from './toolCallGrouping';
 import type { ToolCallState } from '../../state/chatTypes';
 
@@ -41,13 +41,13 @@ function sub(partial: Partial<SubagentInfo>): SubagentInfo {
 
 describe('subagentTitleMatches', () => {
   it('does not match a non-subagent tool', () => {
-    const tool = { id: 't1', title: 'Bash', status: 'completed', kind: 'bash' };
+    const tool = { id: 't1', title: 'Bash', status: 'completed', kind: 'execute' };
     expect(subagentTitleMatches(tool, sub({}))).toBe(false);
   });
 
   it('does not match when agentType differs and no text overlap', () => {
     const detail = JSON.stringify({ subagent_type: 'Planner', description: 'Build a roadmap' });
-    const tool = { id: 't1', title: 'Agent', status: 'in_progress', kind: 'tool', detail };
+    const tool = { id: 't1', title: 'Agent', status: 'in_progress', kind: 'subagent', detail };
     expect(
       subagentTitleMatches(tool, sub({ agentName: 'Explore', initialQuery: 'something else' })),
     ).toBe(false);
@@ -55,7 +55,7 @@ describe('subagentTitleMatches', () => {
 });
 
 function bashTool(id: string, status = 'completed'): ToolCallState {
-  return { id, title: `Bash cmd-${id}`, status, kind: 'bash' };
+  return { id, title: `Bash cmd-${id}`, status, kind: 'execute' };
 }
 
 import { filterSubagentRelayedTools } from './toolCallGrouping';
@@ -67,7 +67,7 @@ function subagentTool(
   status = 'in_progress',
 ): ToolCallState {
   const detail = JSON.stringify({ subagent_type: agentType, description });
-  return { id, title: 'Agent', status, kind: 'tool', detail };
+  return { id, title: 'Agent', status, kind: 'subagent', detail };
 }
 
 describe('filterSubagentRelayedTools', () => {
@@ -79,7 +79,7 @@ describe('filterSubagentRelayedTools', () => {
     const tools: ToolCallState[] = [
       subagentTool('t1'),
       bashTool('t2', 'running'),
-      { id: 't3', title: 'Glob *.ts', status: 'running', kind: 'glob' },
+      { id: 't3', title: 'Glob *.ts', status: 'running', kind: 'search' },
       { id: 't4', title: 'Read package.json', status: 'completed', kind: 'read' },
     ];
     const result = filterSubagentRelayedTools(tools, subagents);
@@ -181,7 +181,7 @@ describe('summarizeWork — agent block header', () => {
       summarizeWork([
         t('1', 'Read a', 'read'),
         t('2', 'Read b', 'read'),
-        t('3', 'Bash x', 'bash'),
+        t('3', 'Bash x', 'execute'),
         t('4', 'Edit c', 'edit'),
       ]),
     ).toEqual({ text: 'Edited 1 file, ran 1 command, read 2 files', failed: 0 });
@@ -191,9 +191,9 @@ describe('summarizeWork — agent block header', () => {
     expect(
       summarizeWork([
         t('1', 'Read a', 'read'),
-        t('2', 'Glob *', 'glob'),
-        t('3', 'Grep x', 'grep'),
-        t('4', 'Bash x', 'bash'),
+        t('2', 'Glob *', 'search'),
+        t('3', 'Grep x', 'search'),
+        t('4', 'Bash x', 'execute'),
         t('5', 'Edit c', 'edit'),
         t('6', 'Read b', 'read'),
       ]).text,
@@ -211,13 +211,13 @@ describe('summarizeWork — agent block header', () => {
 
   it('counts failures among visible tools', () => {
     expect(
-      summarizeWork([t('1', 'Bash a', 'bash', 'error'), t('2', 'Bash b', 'bash')]),
+      summarizeWork([t('1', 'Bash a', 'execute', 'error'), t('2', 'Bash b', 'execute')]),
     ).toEqual({ text: 'Ran 2 commands', failed: 1 });
   });
 
   it('names a lone unrecognized tool instead of saying "used 1 tool"', () => {
     expect(
-      summarizeWork([{ id: '1', title: 'mcp__michi-tools__list_threads', status: 'completed', kind: 'tool' }]).text,
+      summarizeWork([{ id: '1', title: 'mcp__michi-tools__list_threads', status: 'completed', kind: 'other' }]).text,
     ).toBe('list_threads');
   });
 
@@ -226,7 +226,7 @@ describe('summarizeWork — agent block header', () => {
     expect(
       summarizeWork([
         t('1', 'Read a', 'read'),
-        { id: '2', title: 'Agent', status: 'completed', kind: 'tool', detail },
+        { id: '2', title: 'Agent', status: 'completed', kind: 'subagent', detail },
       ]).text,
     ).toBe('Ran 1 SubAgent, read 1 file');
   });
@@ -263,19 +263,20 @@ import {
   toolRecord,
 } from './toolCallGrouping';
 import { michiToolName } from './michiToolCopy';
+import { indexBackendProjects, setKnownBackendConnections } from '../../config/backendConnections';
 
 const NB = '\u00A0';
 function bash(id: string, command: string, description?: string, status = 'completed', output?: string, ms?: number): ToolCallState {
   return {
-    id, title: 'Bash', kind: 'bash', status, inputJson: JSON.stringify({ command, ...(description ? { description } : {}) }),
+    id, title: 'Bash', kind: 'execute', status, inputJson: JSON.stringify({ command, ...(description ? { description } : {}) }),
     ...(output ? { output } : {}), ...(ms != null ? { startedAt: 0, endedAt: ms } : {}),
   };
 }
 function file(id: string, kind: 'read' | 'edit' | 'write', path: string, status = 'completed', output?: string): ToolCallState {
-  return { id, title: kind === 'read' ? 'Read' : kind === 'edit' ? 'Edit' : 'Write', kind, status, inputJson: JSON.stringify({ file_path: path }), ...(output ? { output } : {}) };
+  return { id, title: kind === 'read' ? 'Read' : kind === 'edit' ? 'Edit' : 'Write', kind: kind === 'read' ? 'read' : 'edit', status, inputJson: JSON.stringify({ file_path: path }), ...(output ? { output } : {}) };
 }
 function grep(id: string, pattern: string): ToolCallState {
-  return { id, title: 'Grep', kind: 'grep', status: 'completed', inputJson: JSON.stringify({ pattern, path: 'frontend/src' }) };
+  return { id, title: 'Grep', kind: 'search', status: 'completed', inputJson: JSON.stringify({ pattern, path: 'frontend/src' }) };
 }
 const DENIED = 'Permission to use Bash with command rm -rf /tmp/x has been denied.';
 // As the backend words it for a chat whose delegation policy redirects (nativeSubagentPolicy.ts).
@@ -307,7 +308,7 @@ describe('step rows', () => {
     expect(stepName(file('5', 'write', 'notes.md')).text).toBe('Create notes.md');
     expect(stepName(grep('6', 'send-motion')).text).toBe('Search for send-motion');
     // A call cut off before its input arrived still reads as words.
-    expect(stepName({ id: '7', title: 'Bash', kind: 'bash', status: 'interrupted' }).text).toBe('Run a command');
+    expect(stepName({ id: '7', title: 'Bash', kind: 'execute', status: 'interrupted' }).text).toBe('Run a command');
     // Running: the same name with an ellipsis.
     expect(stepView({ ...bash('8', 'git push origin dev'), status: 'running' }, false).lead).toBe('Push dev…');
   });
@@ -338,7 +339,7 @@ describe('step rows', () => {
     expect(stepDetail(worktree, roots)).toBe('michi-today-bar-inline/…/companion');
     expect(stepView(worktree, false, roots).rest).toBe('michi-today-bar-inline/…/companion');
     // Searches say where they looked the same way, a tool's and a shell's.
-    const grepIn = (path: string): ToolCallState => ({ id: 'g', title: 'Grep', kind: 'grep', status: 'completed', inputJson: JSON.stringify({ pattern: 'x', path }) });
+    const grepIn = (path: string): ToolCallState => ({ id: 'g', title: 'Grep', kind: 'search', status: 'completed', inputJson: JSON.stringify({ pattern: 'x', path }) });
     expect(stepDetail(grepIn('/home/me/MichiWorkspace/src/Michi/frontend/src/state'), roots)).toBe('in Michi/…/src/state');
     expect(stepDetail(bash('g2', 'rg -n useDock /home/me/MichiWorkspace/src/Michi/frontend/src/state backend/src'), roots)).toBe('in Michi/…/src/state, backend/src');
     // The folder itself, and a path a folder or two inside it, say all of it.
@@ -369,9 +370,11 @@ describe('step rows', () => {
     const e2e = bash('1', 'npm run test:e2e', 'Run send-scroll E2E', 'failed', 'Exit code 1\nError: http://localhost:4173 is already used\nmore');
     expect(stepView(e2e, false)).toMatchObject({ lead: 'Run send-scroll E2E', rest: 'http://localhost:4173 is already used', restKind: 'error', frag: { tone: 'danger', text: `exit${NB}1` }, loud: true });
     expect(stepView(e2e, true)).toMatchObject({ rest: undefined, restKind: 'cmd', frag: { tone: 'calm', text: 'rerun passed' }, loud: false });
-    // Declined: it did not run, and nothing failed.
-    expect(stepView(bash('2', 'rm -rf /tmp/x', 'Remove the scratch dir', 'failed', DENIED), false))
-      .toMatchObject({ lead: 'Remove the scratch dir', rest: undefined, restKind: 'cmd', frag: { tone: 'calm', text: 'denied' }, loud: false });
+    // Declined: it did not run, and nothing failed. Every runtime now says `declined`; a stored row said failed, with the denial in its output.
+    for (const declined of [bash('2', 'rm -rf /tmp/x', 'Remove the scratch dir', 'declined'), bash('2', 'rm -rf /tmp/x', 'Remove the scratch dir', 'failed', DENIED)]) {
+      expect(stepView(declined, false))
+        .toMatchObject({ lead: 'Remove the scratch dir', rest: undefined, restKind: 'cmd', frag: { tone: 'calm', text: 'denied' }, loud: false });
+    }
     expect(stepView(bash('3', 'sleep 60', 'Wait', 'interrupted'), false).frag).toEqual({ tone: 'calm', text: 'stopped' });
     const edit = file('4', 'edit', 'frontend/src/components/terminal/MessageBlock.tsx', 'failed', 'Error: old_string not found in file');
     expect(stepView(edit, false)).toMatchObject({ lead: 'Edit MessageBlock.tsx', rest: 'old_string not found in file', frag: { tone: 'danger', text: 'failed' } });
@@ -412,7 +415,7 @@ describe('step rows', () => {
 describe("Codex's shell calls", () => {
   /** A commandExecution item as Codex sends it: every command inside `/bin/zsh -lc '…'`. */
   const codex = (id: string, command: string, status = 'completed', output?: string): ToolCallState => ({
-    id, title: 'Shell', kind: 'bash', status, detail: command,
+    id, title: 'Shell', kind: 'execute', status, detail: command,
     inputJson: JSON.stringify({ type: 'commandExecution', id, command, cwd: '/repo', commandActions: [{ type: 'unknown', command }] }),
     ...(output ? { output } : {}),
   });
@@ -576,7 +579,7 @@ describe('commandPhrase', () => {
 
 describe("Michi's own tools", () => {
   const michi = (id: string, title: string, input: Record<string, unknown> = {}, extra: Partial<ToolCallState> = {}): ToolCallState =>
-    ({ id, title, kind: 'tool', status: 'completed', inputJson: JSON.stringify(input), ...extra });
+    ({ id, title, kind: 'other', status: 'completed', inputJson: JSON.stringify(input), ...extra });
 
   it('are known by every runtime\'s spelling of their name', () => {
     for (const title of ['mcp____michi_internal____read_node', '@michi/read_node', 'Running: @michi/read_node', 'mcp__michi-tools__read_node', 'michi_internal____read_node', 'read_node']) {
@@ -585,6 +588,60 @@ describe("Michi's own tools", () => {
     for (const title of ['mcp__github__read_node', 'mcp__michigan__read_node', '@michigan/read_node', 'set_title', 'read', 'Bash']) {
       expect(michiToolName(title), title).toBeUndefined();
     }
+  });
+
+  it.each([
+    ['plain text', (text: string) => text],
+    ['JSON string', (text: string) => JSON.stringify(text)],
+    ['MCP content', (text: string) => JSON.stringify({ content: [{ type: 'text', text }] })],
+    ['Kiro items', (text: string) => JSON.stringify({ items: [{ Json: { content: [{ type: 'text', text }] } }] })],
+  ])('names a read_node conversation from its %s result', (_name, wrap) => {
+    const read = michi('r', '@michi/read_node', { nodeId: 'n-1' }, {
+      output: wrap('# [竞品分析](michi://node/n-1) (n-1) — 2 messages\n\nuser: Compare products'),
+    });
+    expect(toolPhrase(read).text).toBe('Read “竞品分析”');
+    expect(stepName(read).text).toBe('Read “竞品分析”');
+  });
+
+  it('merges named read_node conversations using the existing object rule', () => {
+    const first = michi('r1', 'read_node', { nodeId: 'n-1' }, { output: '# [竞品分析](michi://node/n-1) (n-1)' });
+    const second = michi('r2', 'read_node', { nodeId: 'n-2' }, { output: '# [用户研究](michi://node/n-2) (n-2)' });
+    expect(summarizeOutcome([first, second]).lead).toBe('Read “竞品分析” and “用户研究”');
+    expect(summarizeOutcome([first, { ...first, id: 'r3' }]).lead).toBe('Read “竞品分析”');
+  });
+
+  it('uses the same object merge for other named Michi lookups', () => {
+    const searches = ['competitors', 'customers'].map((query, n) => michi(`s${n}`, 'search_messages', { query }));
+    expect(summarizeOutcome(searches).lead).toBe('Searched messages for “competitors” and messages for “customers”');
+  });
+
+  it.each([
+    undefined,
+    'node not found: n-1',
+    '# [(untitled)](michi://node/n-1) (n-1)',
+    'user: Quoted a conversation below\n# [Not the read title](michi://node/n-other) (n-other)',
+  ])('keeps read_node generic when its result has no usable opening node header: %s', (output) => {
+    const read = michi('r1', 'read_node', { nodeId: 'n-1' }, { output });
+    expect(toolPhrase(read).text).toBe('Read a thread');
+    expect(summarizeOutcome([read, { ...read, id: 'r2' }]).lead).toBe(`Read 2${NB}threads`);
+  });
+
+  it('uses the link label as emitted and clips read_node titles to 40 characters', () => {
+    const read = (title: string) => michi('r', 'read_node', { nodeId: 'n-1' }, {
+      output: `# ${michiNodeMarkdownLink(title, 'n-1')} (n-1)`,
+    });
+    expect(toolPhrase(read(' [竞品] 分析\\研究 ')).text).toBe('Read “竞品 分析\\研究”');
+    expect(toolPhrase(read('1234567890123456789012345678901234567890extra')).text)
+      .toBe('Read “123456789012345678901234567890123456789…”');
+  });
+
+  it.each(['read_node', 'read_node_overview'])('names %s after the remote machine prelude as well as locally', (name) => {
+    const header = '# [用户研究](michi://node/remote%3Adev%3An-1) (remote:dev:n-1) — 2 messages';
+    const read = (output: string) => michi('r', name, { nodeId: 'remote:dev:n-1' }, { output });
+    expect(toolPhrase(read(header)).text).toBe('Read “用户研究”');
+    expect(toolPhrase(read(`[Read on devbox, another machine. Ids below route there; pass them on as they are.]\n\n${header}`)).text)
+      .toBe('Read “用户研究”');
+    if (name === 'read_node_overview') expect(toolPhrase(read('No overview available.')).text).toBe('Read a thread overview');
   });
 
   it("hide their turn metadata under every runtime's spelling, and never another server's tool of that name", () => {
@@ -598,6 +655,13 @@ describe("Michi's own tools", () => {
       'mcp__notion__set_title', '@notion/set_title', 'Running: @notion/set_title', 'notion____set_title',
       'mcp__michigan__set_follow_ups', 'notion.set_title', 'set_titles',
     ]) expect(isHiddenInternalTool(title), title).toBe(false);
+  });
+
+  it('name the artifact delete_artifact removed, or count several in one call', () => {
+    const del = (input: Record<string, unknown>) => toolPhrase(michi('d', 'mcp____michi_internal____delete_artifact', input)).text;
+    expect(del({ name: '@notes' })).toBe('Deleted @notes');
+    expect(del({ names: ['notes'] })).toBe('Deleted @notes');
+    expect(del({ names: ['a', 'b', 'c'] })).toBe('Deleted 3 artifacts');
   });
 
   it('name the task class spawn_agent started an agent for, and a proposed delegation policy as a draft', () => {
@@ -629,8 +693,58 @@ describe("Michi's own tools", () => {
     expect(stepView({ ...propose, status: 'running' }, false).lead).toBe('Create a delegation policy draft…');
   });
 
+  it('say a send to another machine was handed there, named by where it went, the same while it runs and once it answered', () => {
+    setKnownBackendConnections([{ id: 'conn-dev', name: 'devbox', transport: 'ssh', sshHost: 'dev', hasToken: true, createdAt: 1, updatedAt: 1 }]);
+    indexBackendProjects([{ id: 'remote:conn-dev:ws-dev', backendConnectionId: 'conn-dev', chatIds: [], name: 'michi-dev' }]);
+    try {
+      const send = (input: Record<string, unknown>, extra: Partial<ToolCallState> = {}) => michi('t', 'mcp____michi_internal____send_to_thread', input, extra);
+      const start = { workspaceId: 'remote:conn-dev:ws-dev', message: 'Run the soak test r4.' };
+      expect(toolPhrase(send(start)).text).toBe('Handed to devbox · New thread in michi-dev');
+      expect(toolPhrase(send(start, { status: 'in_progress' })).text).toBe('Handed to devbox · New thread in michi-dev');
+      // A later state of the request (declined, replied) never renames the row.
+      const answered = (status: string) => JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ status, machine: 'devbox', requestId: 'r1' }) }] });
+      expect(toolPhrase(send(start, { output: answered('declined') })).text).toBe('Handed to devbox · New thread in michi-dev');
+      const existing = { nodeId: 'remote:conn-dev:n-dev-soak', message: 'Rerun r3.' };
+      expect(toolPhrase(send(existing)).text).toBe('Handed to devbox · a thread');
+      const started = JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ status: 'started', machine: 'devbox', target: { nodeId: 'remote:conn-dev:n-dev-soak', title: 'Soak test r3' } }) }] });
+      expect(toolPhrase(send(existing, { output: started })).text).toBe('Handed to devbox · “Soak test r3”');
+      // A thread here is sent to, as before.
+      expect(toolPhrase(send({ nodeId: 'n-local', message: 'Hi' })).text).toBe('Sent a message to a thread');
+    } finally {
+      setKnownBackendConnections([]);
+      indexBackendProjects([]);
+    }
+  });
+
   it('name preview_page in their own words', () => {
     expect(toolPhrase(michi('p', 'mcp____michi_internal____preview_page', { pageId: 'pg-1' })).text).toBe('Opened a page preview');
+  });
+
+  it.each([
+    ['spawn_agent', 'Agent Run'],
+    ['create_scheduled_job', 'Scheduled job'],
+  ])('keeps a remote %s handoff named by its launch input through every result', (tool, kind) => {
+    setKnownBackendConnections([{ id: 'conn-dev', name: 'devbox', transport: 'ssh', sshHost: 'dev', hasToken: true, createdAt: 1, updatedAt: 1 }]);
+    indexBackendProjects([{ id: 'remote:conn-dev:ws-dev', backendConnectionId: 'conn-dev', chatIds: [], name: 'michi-dev' }]);
+    try {
+      const input = { workspaceId: 'remote:conn-dev:ws-dev', name: 'Check build', taskClass: 'research' };
+      for (const status of ['in_progress', 'completed'] as const) {
+        for (const result of ['awaiting_approval', 'completed', 'declined', 'failed']) {
+          const call = michi('t', `mcp____michi_internal____${tool}`, input, {
+            status, output: JSON.stringify({ status: result, target: { title: 'Changed title' } }),
+          });
+          expect(toolPhrase(call).text).toBe(`Handed to devbox · ${kind} in michi-dev`);
+        }
+      }
+      expect(toolPhrase(michi('t', `mcp____michi_internal____${tool}`, { workspaceId: 'remote:missing:ws' })).text)
+        .toBe(`Handed to another machine · ${kind}`);
+    } finally {
+      setKnownBackendConnections([]);
+      indexBackendProjects([]);
+    }
+    expect(toolPhrase(michi('t', 'mcp____michi_internal____spawn_agent', { workspaceId: 'ws' })).text).toBe('Started an agent');
+    expect(toolPhrase(michi('t', 'mcp____michi_internal____create_scheduled_job', { workspaceId: 'ws', name: 'Check build' })).text)
+      .toBe('Created scheduled job “Check build”');
   });
 
   it('say which plan propose_multi_model_plan proposed', () => {
@@ -770,11 +884,13 @@ describe('summarizeOutcome', () => {
   });
 
   it('says a declined call apart from failures: by its name when the run ended on it, else counted', () => {
-    const denied = bash('d', 'git push origin dev', 'Push dev to origin', 'failed', DENIED);
-    expect(summarizeOutcome([verify[0], denied])).toMatchObject({ lead: 'Push dev to origin', rest: '', restKind: 'record', icon: 'push', failed: 0, unrecovered: 0, denied: 1, endedDenied: true });
-    const after = summarizeOutcome([denied, file('e', 'edit', 'a.ts')]);
-    expect(after).toMatchObject({ lead: 'Edited a.ts', failed: 0, unrecovered: 0, denied: 1 });
-    expect(after.endedDenied).toBeUndefined();
+    // `declined` from every runtime; failed with the denial's words in a stored row.
+    for (const denied of [bash('d', 'git push origin dev', 'Push dev to origin', 'declined'), bash('d', 'git push origin dev', 'Push dev to origin', 'failed', DENIED)]) {
+      expect(summarizeOutcome([verify[0], denied])).toMatchObject({ lead: 'Push dev to origin', rest: '', restKind: 'record', icon: 'push', failed: 0, unrecovered: 0, denied: 1, endedDenied: true });
+      const after = summarizeOutcome([denied, file('e', 'edit', 'a.ts')]);
+      expect(after).toMatchObject({ lead: 'Edited a.ts', failed: 0, unrecovered: 0, denied: 1 });
+      expect(after.endedDenied).toBeUndefined();
+    }
   });
 
   it('counts a redirected subagent call apart from failures and leaves it out of the sentence', () => {
@@ -908,14 +1024,15 @@ describe('durations', () => {
 /* ── One classifier for every chrome ── */
 
 import { payloadSubject, toolKind } from './toolCallGrouping';
+import { parseStoredToolCalls } from '../../state/chatHydration';
 
 describe('toolKind', () => {
-  // Shapes as the runtimes send them: Kiro's File Search (kind search, {query}),
-  // Pi's tools (kind execute for every tool, the tool's name as title).
+  // Shapes as the runtimes send them (runtime/src/core/toolCallEvents.ts): Kiro's
+  // File Search (kind search, {query}), Pi's tools (the tool's name as title).
   const kiroSearch = (id: string, query: string): ToolCallState =>
     ({ id, title: 'File Search', kind: 'search', status: 'completed', inputJson: JSON.stringify({ explanation: 'Look', query }) });
   const pi = (id: string, title: string, input: Record<string, unknown>): ToolCallState =>
-    ({ id, title, kind: 'execute', status: 'completed', inputJson: JSON.stringify(input) });
+    ({ id, title, kind: toolKindForName(title), status: 'completed', inputJson: JSON.stringify(input) });
 
   it('classifies a call the same way for its words, its counts and its icon', () => {
     expect(toolKind(kiroSearch('1', '.json'))).toBe('grep');
@@ -930,6 +1047,29 @@ describe('toolKind', () => {
     expect(summarizeWork([pi('1', 'web_search', { query: 'a' }), pi('2', 'web_search', { query: 'b' }), pi('3', 'web_search', { query: 'c' })]).text).toBe('Used 3 tools');
   });
 
+  // The same call as the runtime layer now sends it and as data.db stored it
+  // before (shared toolKinds.ts upgradeStoredToolKind): it reads the same.
+  it('reads a call the same whether it came canonical or from a turn stored before', () => {
+    const codexItem = (command: string) => JSON.stringify({ type: 'commandExecution', id: 'c', command, status: 'completed' });
+    const pairs: Array<[Partial<ToolCallState>, Partial<ToolCallState>, string]> = [
+      [{ title: 'Write', kind: 'edit', inputJson: '{"file_path":"/w/a.ts","content":"x"}' }, { title: 'Write', kind: 'tool', inputJson: '{"file_path":"/w/a.ts","content":"x"}' }, 'write'],
+      [{ title: 'Glob', kind: 'search', inputJson: '{"pattern":"*.ts"}' }, { title: 'Glob', kind: 'tool', inputJson: '{"pattern":"*.ts"}' }, 'glob'],
+      [{ title: 'Grep', kind: 'search', inputJson: '{"pattern":"x"}' }, { title: 'Grep', kind: 'tool', inputJson: '{"pattern":"x"}' }, 'grep'],
+      [{ title: 'Read', kind: 'read', inputJson: '{"file_path":"/w/a.ts"}' }, { title: 'Read', kind: 'tool', inputJson: '{"file_path":"/w/a.ts"}' }, 'read'],
+      [{ title: 'ls', kind: 'search', inputJson: '{"path":"src"}' }, { title: 'ls', kind: 'execute', inputJson: '{"path":"src"}' }, 'glob'],
+      [{ title: 'write', kind: 'edit', inputJson: '{"path":"a","content":"b"}' }, { title: 'write', kind: 'execute', inputJson: '{"path":"a","content":"b"}' }, 'write'],
+      [{ title: 'read_file', kind: 'read', inputJson: '{"path":"a.ts"}' }, { title: 'read_file', inputJson: '{"path":"a.ts"}' }, 'read'],
+      [{ title: 'Shell', kind: 'execute', inputJson: '{"command":"ls"}' }, { title: 'Shell', kind: 'bash', inputJson: codexItem('ls') }, 'bash'],
+      [{ title: 'List src', kind: 'search', inputJson: '{"command":"ls -la src"}' }, { title: 'List src', kind: 'glob', inputJson: codexItem('ls -la src') }, 'bash'],
+      [{ title: 'Bash', kind: 'execute', inputJson: '{"command":"git status"}' }, { title: 'Bash', kind: 'command', inputJson: '{"command":"git status","safety":"read"}' }, 'bash'],
+      [{ title: 'Spawn agent', kind: 'subagent' }, { title: 'Agent', kind: 'tool' }, 'subagent'],
+    ];
+    const row = (id: string, fields: Partial<ToolCallState>) => ({ id, title: '', status: 'completed', ...fields });
+    expect(pairs.map(([now]) => toolKind(row('n', now)))).toEqual(pairs.map(([, , kind]) => kind));
+    const stored = parseStoredToolCalls(JSON.stringify(pairs.map(([, before], i) => row(`s${i}`, before))));
+    expect(stored.map(toolKind)).toEqual(pairs.map(([, , kind]) => kind));
+  });
+
   it('sees a later listing of the same path recover a failed one', () => {
     const failed: ToolCallState = { ...pi('1', 'ls', { path: 'src' }), status: 'error' };
     expect([...findRecoveries([failed, pi('2', 'ls', { path: 'src' })])]).toEqual([['1', '2']]);
@@ -938,7 +1078,7 @@ describe('toolKind', () => {
 
 describe('payloadSubject', () => {
   it('names what a call touched by its kind', () => {
-    expect(payloadSubject({ id: '1', title: 'Bash', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ command: 'ls -la' }) }))
+    expect(payloadSubject({ id: '1', title: 'Bash', kind: 'execute', status: 'completed', inputJson: JSON.stringify({ command: 'ls -la' }) }))
       .toEqual({ kind: 'command', text: 'ls -la' });
     expect(payloadSubject({ id: '2', title: 'File Search', kind: 'search', status: 'completed', inputJson: JSON.stringify({ query: '.json', path: 'src' }) }))
       .toEqual({ kind: 'pattern', text: '.json', within: 'src' });
@@ -948,16 +1088,16 @@ describe('payloadSubject', () => {
 
   it('shows a Code Mode script as written, lines and all', () => {
     const code = 'const [a, b] = await Promise.all([\n  $`ls`.text(),\n  $`pwd`.text(),\n]);';
-    expect(payloadSubject({ id: '1', title: 'REPL', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ code }) }))
+    expect(payloadSubject({ id: '1', title: 'REPL', kind: 'other', status: 'completed', inputJson: JSON.stringify({ code }) }))
       .toEqual({ kind: 'script', text: code });
-    expect(payloadSubject({ id: '2', title: 'REPL', kind: 'tool', status: 'in_progress', detail: '' }), 'its code arrives once it has run')
+    expect(payloadSubject({ id: '2', title: 'REPL', kind: 'other', status: 'in_progress', detail: '' }), 'its code arrives once it has run')
       .toBeUndefined();
   });
 
   it('never calls a query or a URL a path', () => {
-    expect(payloadSubject({ id: '1', title: 'WebSearch', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ query: 'vitest fake timers' }) }))
+    expect(payloadSubject({ id: '1', title: 'WebSearch', kind: 'fetch', status: 'completed', inputJson: JSON.stringify({ query: 'vitest fake timers' }) }))
       .toEqual({ kind: 'detail', text: 'vitest fake timers' });
-    expect(payloadSubject({ id: '2', title: 'web_search', kind: 'execute', status: 'completed', inputJson: JSON.stringify({ query: 'react 19' }) }))
+    expect(payloadSubject({ id: '2', title: 'web_search', kind: 'other', status: 'completed', inputJson: JSON.stringify({ query: 'react 19' }) }))
       .toEqual({ kind: 'detail', text: 'react 19' });
   });
 });
@@ -965,8 +1105,8 @@ describe('payloadSubject', () => {
 
 describe('a Code Mode script in a run', () => {
   it('reads as a script, beside the calls it made', () => {
-    const script: ToolCallState = { id: 'msg-1:script', title: 'REPL', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ code: 'await $`ls`' }) };
-    const call: ToolCallState = { id: 'toolu_cc_a', title: 'Bash', kind: 'tool', status: 'completed', inputJson: JSON.stringify({ command: 'git status' }) };
+    const script: ToolCallState = { id: 'msg-1:script', title: 'REPL', kind: 'other', status: 'completed', inputJson: JSON.stringify({ code: 'await $`ls`' }) };
+    const call: ToolCallState = { id: 'toolu_cc_a', title: 'Bash', kind: 'execute', status: 'completed', inputJson: JSON.stringify({ command: 'git status' }) };
     expect(toolRecord([script, call])).toBe('ran a script, checked git status');
   });
 });

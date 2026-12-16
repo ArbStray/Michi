@@ -20,3 +20,21 @@ export function providerBoundaryErrorCode(error: unknown): TurnErrorCode | undef
   }
   return undefined;
 }
+
+/**
+ * The longest a provider's usage window runs, with a day to spare: Claude's
+ * and Codex's weekly windows. A reset said to be further off is not believed.
+ */
+export const PROVIDER_RESET_HORIZON_MS = 8 * 24 * 60 * 60_000;
+
+/**
+ * A usage window's reset as a provider reports it, in Unix seconds (Claude's
+ * `rate_limit_info.resetsAt`, Codex's `RateLimitWindow.resetsAt`), as epoch
+ * ms. Undefined unless it is a time still ahead and within the horizon: a
+ * stale reading names no reset, and a value in another unit lands outside.
+ */
+export function providerResetAt(seconds: unknown, now = Date.now()): number | undefined {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const at = Math.round(seconds * 1000);
+  return at > now && at <= now + PROVIDER_RESET_HORIZON_MS ? at : undefined;
+}

@@ -198,6 +198,21 @@ describe('pane state', () => {
     harness.unmount();
   });
 
+  it('opens an explicitly targeted workspace terminal without reusing another workspace’s shell', async () => {
+    const harness = renderHook(() => useChatStore());
+    await act(async () => { await harness.result.current.createProject('First'); });
+    const firstWorkspace = harness.result.current.activeProject!.id;
+    let first = '';
+    act(() => { first = harness.result.current.openTerminalPane(firstWorkspace); });
+    await act(async () => { await harness.result.current.createProject('Second'); });
+    const secondWorkspace = harness.result.current.activeProject!.id;
+    let second = '';
+    act(() => { second = harness.result.current.openTerminalPane(secondWorkspace); });
+    expect(second).not.toBe(first);
+    expect(harness.result.current.paneItems[second].projectId).toBe(secondWorkspace);
+    harness.unmount();
+  });
+
   it('appends a background pane without stealing the existing focus', () => {
     const project = {
       id: 'p1', name: 'WS', chatIds: ['parent', 'child'], edges: [], artifacts: [],

@@ -95,6 +95,8 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
   // connection; an offline one's are not shown at all.
   const offline = useOfflineConnections();
   const onlineGroups = useMemo(() => groups.filter(([connectionId]) => !offline.has(connectionId)), [groups, offline]);
+  // Only a single online group knows when the entire list has finished loading empty.
+  const singleOnlineGroup = groups.length === 1 && onlineGroups.length === 1;
   const databases = useWorkspaceDatabases(onlineGroups);
   // All tasks counts the tasks in every reachable workspace's task database.
   const taskCount = databases.items.reduce((sum, database) => sum + (database.role === 'tasks' ? database.rowCount : 0), 0);
@@ -111,7 +113,7 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
       <SidebarScroller className="area-side__grow">
         <div className="area-side__row is-strong is-nav" role="button" tabIndex={0} aria-current={homeCurrent ? 'page' : undefined} onClick={openHome} onKeyDown={keys(openHome)}>
           <HomeIcon aria-hidden="true" />
-          <span className="area-side__label">Pages</span>
+          <span className="area-side__label">Overview</span>
           {homeReading && <span className="agent-spinner" role="img" aria-label={`${name} is reading`} />}
         </div>
         {onOpenAllTasks && (
@@ -121,14 +123,11 @@ export function SpacesSidebar({ current, onOpenHome, onOpenWorkspace, onOpenPage
             {taskCount > 0 && <span className="area-side__count" aria-label={`${taskCount} tasks`}>{taskCount}</span>}
           </div>
         )}
-        <div className="area-side__section">Pages
-          <button type="button" className="area-side__section-btn" aria-label="New page" onClick={onNewSpace}><PlusIcon aria-hidden="true" /></button>
-        </div>
+        {!singleOnlineGroup && <WorkspacesHeading empty={groups.length === 0} onNewSpace={onNewSpace} />}
         {groups.map(([connectionId, list]) => offline.has(connectionId)
           ? <OfflineConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} onOpenWorkspace={onOpenWorkspace} />
           : <ConnectionWorkspaces key={connectionId} connectionId={connectionId} workspaces={list} current={current} expanded={expanded}
-            onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />)}
-        {groups.length === 0 && <div className="area-side__note">No pages yet.</div>}
+            onNewSpace={singleOnlineGroup ? onNewSpace : undefined} onToggle={toggle} onOpenWorkspace={onOpenWorkspace} onOpenPage={onOpenPage} />)}
         <div className="area-side__section">Databases</div>
         <DatabaseRows databases={databases} />
       </SidebarScroller>
@@ -149,7 +148,21 @@ function keys(action: () => void) {
   };
 }
 
-function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onToggle, onOpenWorkspace, onOpenPage }: {
+function WorkspacesHeading({ empty, onNewSpace }: { empty: boolean; onNewSpace: () => void }) {
+  return <>
+    <div className="area-side__section">Workspaces
+      {!empty && <button type="button" className="area-side__section-btn" aria-label="New page" onClick={onNewSpace}><PlusIcon aria-hidden="true" /></button>}
+    </div>
+    {empty && (
+      <button type="button" className="area-side__row is-nav spaces-side__new" onClick={onNewSpace}>
+        <PlusIcon aria-hidden="true" />New page
+      </button>
+    )}
+  </>;
+}
+
+function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onToggle, onOpenWorkspace, onOpenPage, onNewSpace }: {
+  onNewSpace?: () => void;
   connectionId: string;
   workspaces: Project[];
   current: SpacesSidebarCurrent;
@@ -203,10 +216,11 @@ function ConnectionWorkspaces({ connectionId, workspaces, current, expanded, onT
   const status = spaces !== null && homesRead ? 'ready' : spacesStatus === 'error' || workspaceHomes.status === 'error' ? 'error' : 'loading';
   const retry = () => { refreshSpaces(); workspaceHomes.refresh(); };
   return <>
+    {onNewSpace && <WorkspacesHeading empty={status === 'ready' && available.length === 0} onNewSpace={onNewSpace} />}
     <MachineHeading connectionId={connectionId} />
     {shown.map((workspace) => row(workspace, false))}
     {available.length === 0 && (status === 'ready'
-      ? <div className="area-side__note">No pages yet.</div>
+      ? !onNewSpace && <div className="area-side__note">No pages yet.</div>
       : status === 'loading'
         ? <SkeletonList variant="side" label="Loading pages…" onRetry={retry} />
         : <div className="area-side__note" role="alert">Couldn’t read the pages. <Button variant="ghost" size="sm" onClick={retry}>Retry</Button></div>)}

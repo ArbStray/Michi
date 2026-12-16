@@ -74,6 +74,67 @@ describe('BranchQuoteUnderline', () => {
   });
 });
 
+// jsdom has no PointerEvent, so fireEvent would drop the pointer's position.
+class TestPointerEvent extends MouseEvent {
+  pointerType: string;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerType = init.pointerType ?? 'mouse';
+  }
+}
+
+describe('BranchQuoteUnderline card place', () => {
+  const boxes = new Map<string, [number, number, number, number]>([
+    // left, top, width, height
+    ['passage', [40, 100, 200, 20]],
+    ['lead', [20, 100, 700, 20]],
+    ['list', [20, 130, 700, 120]],
+    ['after', [20, 280, 700, 20]],
+  ]);
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const key = this.dataset.box ?? (this.classList.contains('t-branch-anchor-underline') ? 'passage' : '');
+      const box = boxes.get(key);
+      return box ? new DOMRect(...box) : new DOMRect(0, 0, 0, 0);
+    };
+    vi.stubGlobal('PointerEvent', TestPointerEvent);
+  });
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = original;
+    vi.unstubAllGlobals();
+  });
+
+  const renderInProse = () => render(
+    <div className="prose">
+      <p data-box="lead">Open it <BranchQuoteUnderline anchors={oneAnchor}>in place</BranchQuoteUnderline>, with four things:</p>
+      <ol data-box="list"><li>one</li><li>two</li></ol>
+      <p data-box="after">Freed rows keep their jump.</p>
+    </div>,
+  );
+
+  it('opens below the whole block: the paragraph and the list it leads into', async () => {
+    renderInProse();
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'in place' }));
+    const card = await screen.findByRole('group');
+    // The list ends at 250; the card sits 6px below it, covering none of it.
+    expect(card.style.top).toBe('256px');
+  });
+
+  it('stays open while the pointer crosses the block to the card, and closes off it', async () => {
+    renderInProse();
+    const passage = screen.getByRole('button', { name: 'in place' });
+    fireEvent.pointerEnter(passage);
+    await screen.findByRole('group');
+    fireEvent.pointerLeave(passage, { clientX: 100, clientY: 160 });
+    fireEvent.pointerMove(document, { clientX: 100, clientY: 240 });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(screen.queryByRole('group')).toBeTruthy();
+    fireEvent.pointerMove(document, { clientX: 760, clientY: 160 });
+    await waitFor(() => expect(screen.queryByRole('group')).toBeNull());
+  });
+});
+
 describe('BranchQuoteUnderline drawing', () => {
   const draws: { keyframes: Keyframe[]; animation: { onfinish: (() => void) | null; cancel: () => void } }[] = [];
   beforeEach(() => {
@@ -204,5 +265,25 @@ describe('BranchQuoteUnderline editing a reply still in the composer', () => {
     fireEvent.change(field, { target: { value: 'from the phone' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
     expect(edit.saveComment).toHaveBeenCalledWith('c1', 'from the phone');
+  });
+
+  it('on a phone saving from the sheet lowers the keyboard at once', () => {
+    H.phone = true;
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    try {
+      renderWith([draftComment], edits());
+      fireEvent.click(screen.getByRole('button', { name: 'x' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+      const field = document.querySelector<HTMLTextAreaElement>('.sel-actions-term-composer.is-sheet textarea')!;
+      expect(document.activeElement).toBe(field);
+      fireEvent.change(field, { target: { value: 'from the phone' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
+      // The sheet is still fading out; its field has already let go.
+      expect(field.isConnected).toBe(true);
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      delete (window as { visualViewport?: unknown }).visualViewport;
+    }
   });
 });

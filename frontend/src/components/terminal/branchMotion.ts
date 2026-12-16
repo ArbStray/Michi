@@ -3,7 +3,7 @@ import type { ProjectEdge } from '../../state/chatTypes';
 import { PANE_EASE } from './paneMotion';
 import { isBranchEdge } from '../../state/tree';
 import { FRESH_MS } from '../../motion/useFresh';
-import { DUR, EASE } from '../../motion/tokens';
+import { DUR, EASE, cssBezier } from '../../motion/tokens';
 
 /**
  * How a new branch arrives on a phone, which shows one pane at a time.
@@ -12,14 +12,14 @@ import { DUR, EASE } from '../../motion/tokens';
  * go back to. Starting one in the background leaves the screen as it was, so
  * a chip carries it from the tap to the pane switcher, where it now lives.
  * Reopening an existing pane stays instant: that is ordinary navigation.
+ * Under reduced motion none of it plays: the branch is simply there.
  */
 
 const PUSH_MS = 280;
-const REDUCED_PUSH_MS = 150;
 const PARENT_DRIFT = '24%';
 const PARENT_DIM = 0.72;
-const FLIGHT_MS = 360;
-const FLIGHT_EASE = `cubic-bezier(${EASE.inOut.join(', ')})`;
+const FLIGHT_MS = DUR.travel * 1000;
+const FLIGHT_EASE = cssBezier(EASE.expressive);
 const PULSE_MS = 420;
 const RING_MS = 520;
 
@@ -45,14 +45,8 @@ export function branchMotionReduced(): boolean {
  * finishing or cancelling hands visibility and position back to React.
  */
 export function playBranchPush(incoming: HTMLElement, outgoing: HTMLElement, title: Element | null | undefined, previousTitle?: string): () => void {
-  if (!branchMotionAllowed()) return () => {};
+  if (!branchMotionAllowed() || branchMotionReduced()) return () => {};
   const distance = incoming.offsetLeft - outgoing.offsetLeft;
-  if (branchMotionReduced()) {
-    const hold = { transform: `translateX(${distance}px)`, visibility: 'visible' };
-    const parent = outgoing.animate([hold, hold], { duration: REDUCED_PUSH_MS });
-    const fade = incoming.animate([{ opacity: 0, zIndex: 1 }, { opacity: 1, zIndex: 1 }], { duration: REDUCED_PUSH_MS, easing: 'ease' });
-    return () => { fade.cancel(); parent.cancel(); };
-  }
   const timing = { duration: PUSH_MS, easing: PANE_EASE };
   const shadow = 'var(--term-float-shadow)';
   const running = [
@@ -88,13 +82,9 @@ export function playBranchPush(incoming: HTMLElement, outgoing: HTMLElement, tit
 }
 
 /** The switcher acknowledging what just landed in it. */
-export function pulseBranchTarget(target: HTMLElement): void {
-  if (!branchMotionAllowed()) return;
+function pulseBranchTarget(target: HTMLElement): void {
+  if (!branchMotionAllowed() || branchMotionReduced()) return;
   const accent = 'var(--term-accent)';
-  if (branchMotionReduced()) {
-    target.animate([{ color: accent }, { color: accent }], { duration: PULSE_MS });
-    return;
-  }
   // Swells, overshoots back and settles; the accent holds until it has settled.
   target.animate([
     { transform: 'scale(1)', easing: 'ease-out' },

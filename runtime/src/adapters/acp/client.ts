@@ -439,23 +439,11 @@ export class AcpClient {
 
     /**
      * Route one message from the agent. In order, each step may end it:
-     * Michi's own `_michi/permission_resolved`; interceptMessage; any frame of
+     * interceptMessage; any frame of
      * a quarantined session (dropped, a permission request cancelled);
      * requests; replies; session/update; other notifications.
      */
     protected dispatch(msg: AcpIncomingMessage): void {
-        if (msg?.method === '_michi/permission_resolved') {
-            // The agent names its own request: the JSON-RPC id it asked with.
-            const { sessionId, requestId: rpcId } = msg.params ?? {};
-            for (const [requestId, entry] of this.pendingPermissions) {
-                if (entry.rpcId !== rpcId || entry.sessionId !== sessionId) continue;
-                this.pendingPermissions.delete(requestId);
-                this.sessionQueues.get(sessionId)?.push({ update: { sessionUpdate: 'permission_resolved', requestId } });
-                break;
-            }
-            return;
-        }
-
         if (this.interceptMessage(msg)) return;
 
         // An expired cancellation has no safe event boundary. Never let late
@@ -777,6 +765,15 @@ export class AcpClient {
         if (info) this.sessionInfo.set(sessionId, { ...info, models: { ...info.models, currentModelId: modelId } });
     }
 
+    async setConfigOption(sessionId: string, configId: string, value: string | boolean, timeoutMs?: number): Promise<AcpConfigOption[]> {
+        const result = await this.send('session/set_config_option', { sessionId, configId, value }, timeoutMs, sessionId, timeoutMs !== undefined);
+        if (!Array.isArray(result?.configOptions)) throw new ACPError(`${this.displayName} returned no config options after configuration`);
+        this.rememberSessionInfo(sessionId, result);
+        const applied = result.configOptions.find((c: AcpConfigOption) => c.id === configId);
+        if (applied && applied.currentValue !== value) throw new ACPError(`${this.displayName} did not apply config option ${configId}`);
+        return result.configOptions;
+    }
+
     /** A request the core does not define (ACP extension methods are underscored). */
     async extensionRequest(method: string, params: Record<string, unknown>): Promise<any> {
         return this.send(method, params);
@@ -851,17 +848,6 @@ export class AcpClient {
             q.drain();
             for (const update of this.promptPrelude(sessionId)) q.push({ update });
             if (this.observability.streamProbe?.enabled()) this.rawProbeState.delete(sessionId);
-
-            // Yield any buffered context_usage that arrived between turns
-            // (before prompt() was called, so it would have been drained above).
-            const preTurnMeta = this.lastMetadata.get(sessionId);
-            if (preTurnMeta && !preTurnMeta.meteringUsage) {
-                this.lastMetadata.delete(sessionId);
-                q.push({ update: {
-                    sessionUpdate: "context_usage",
-                    contextUsagePercentage: preTurnMeta.contextUsagePercentage,
-                }});
-            }
 
             let lastActivity = Date.now();
             heartbeat = setInterval(() => {
@@ -938,17 +924,8 @@ export class AcpClient {
                     // Yield any buffered usage_summary BEFORE turn_end, because
                     // consumers stop reading at turn_end.
                     const buffered = this.lastMetadata.get(sessionId);
-                    const summary = this.profile.usageSummary?.(buffered, promptResult);
-                    if (summary) {
-                        yield summary;
-                    } else if (buffered?.meteringUsage) {
-                        yield {
-                            sessionUpdate: "usage_summary",
-                            contextUsagePercentage: buffered.contextUsagePercentage,
-                            meteringUsage: buffered.meteringUsage,
-                            turnDurationMs: buffered.turnDurationMs,
-                        };
-                    }
+                    const summary = this.promptUsageSummary(buffered, promptResult);
+                    if (summary) yield summary;
                     this.lastMetadata.delete(sessionId);
                     yield { sessionUpdate: "turn_end", stopReason: stop };
                     return;
@@ -1340,6 +1317,11 @@ export class AcpClient {
     /** A notification other than session/update: the profile's handleNotification sees it. */
     protected handleNotification(msg: AcpIncomingNotification): void {
         this.profile.handleNotification?.(msg, this.handlerContext());
+    }
+
+    /** The flavor owns any nonstandard buffered metering; the core owns turn completion. */
+    protected promptUsageSummary(buffered: Record<string, any> | undefined, result?: Record<string, any>): AcpUpdate | undefined {
+        return this.profile.usageSummary?.(buffered, result);
     }
 
     /** prompt() was called; it has not reserved the session yet. */

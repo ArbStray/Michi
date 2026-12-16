@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { AcpClient } from '../src/adapters/kiro/acpClient';
-import { kiroV2RosterEntry, SUBAGENT_APPROVAL_CANCELLED_ERROR, subagentPermissionTitle } from '../src/adapters/kiro/kiroSubagents';
+import { kiroV2RosterEntry, SUBAGENT_APPROVAL_CANCELLED_ERROR, subagentAsker } from '../src/adapters/kiro/kiroSubagents';
+import { permissionRequestEvent } from '../src/core/approvals';
 
 const OPTIONS = [
     { optionId: 'allow_once', name: 'Yes', kind: 'allow_once' },
@@ -101,9 +102,11 @@ test("cancelling the parent's approvals cancels its subagents' shown and held on
 });
 
 test('approval titles name the subagent asking', () => {
-    assert.equal(subagentPermissionTitle({}, 'Approve shell?'), 'Approve shell?');
-    assert.equal(subagentPermissionTitle({ subagentSessionId: 'C1', subagentName: 'kiro_research' }, 'Running: ls'), 'Running: ls (subagent kiro_research)');
-    assert.equal(subagentPermissionTitle({ subagentSessionId: 'C1' }, 'Running: ls'), 'Running: ls (subagent)');
+    const title = (update: Record<string, unknown>) => permissionRequestEvent({ requestId: 1, toolName: 'bash', options: [],
+        ...(subagentAsker(update) ? { subagent: subagentAsker(update) } : {}) }).title;
+    assert.equal(title({}), 'Approve bash?');
+    assert.equal(title({ subagentSessionId: 'C1', subagentName: 'kiro_research' }), 'Approve bash? (subagent kiro_research)');
+    assert.equal(title({ subagentSessionId: 'C1' }), 'Approve bash? (subagent)');
 });
 
 test("a cancelled subagent approval records the stage as stopped, and why, in the parent's running turn", () => {

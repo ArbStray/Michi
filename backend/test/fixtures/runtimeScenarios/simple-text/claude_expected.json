@@ -1,0 +1,25 @@
+[
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Hello."
+    }
+  },
+  {
+    "event": "usage_summary",
+    "data": {
+      "turnDurationMs": "<time>",
+      "source": "native",
+      "totalTokens": 15,
+      "inputTokens": 10,
+      "cachedInputTokens": 0,
+      "outputTokens": 5
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "end_turn"
+    }
+  }
+]

@@ -415,3 +415,23 @@ describe('reconcileWorkspaceStructure', () => {
     expect(merge(held, [['ws-1', base()]], { complete: true, guards: quiet({ heldByBackendBefore: () => true }) })).toBeNull();
   });
 });
+
+
+it('adopts and clears pending model selections through node sync while preserving an active stream', () => {
+  const initial = base();
+  Object.assign(initial.nodes[0], { runtime_id: 'codex', model_id: 'small', reasoning: 'low' });
+  const local = store(initial);
+  local.nodes.n1.status = 'streaming';
+  local.nodes.n1.activeTurnId = 'in-flight';
+  const changed = base();
+  Object.assign(changed.nodes[0], { runtime_id: 'codex', model_id: 'small', reasoning: 'low',
+    pending_model_change: JSON.stringify({ runtimeId: 'codex', modelId: 'large', reasoning: 'high', source: 'agent' }) });
+  const result = merge(local, [['ws-1', changed]])!;
+  expect(result.nodes.n1.nextModelSelection).toMatchObject({ modelId: 'large', reasoning: 'high' });
+  expect(result.nodes.n1.status).toBe('streaming');
+  expect(result.nodes.n1.activeTurnId).toBe('in-flight');
+  expect(result.nodes.n1.messages).toBe(local.nodes.n1.messages);
+  const cleared = merge({ projects: result.projects, nodes: result.nodes }, [['ws-1', initial]])!;
+  expect(cleared.nodes.n1.nextModelSelection).toMatchObject({ modelId: 'small', reasoning: 'low' });
+  expect(cleared.nodes.n1.activeTurnId).toBe('in-flight');
+});

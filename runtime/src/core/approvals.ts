@@ -1,6 +1,8 @@
 import type { ChatPermissionMode, PermissionOption } from 'michi-shared';
 import { ownerMode, type RuntimeSessionOwner } from '../contract/types';
+import type { NormalizedEvent } from '../contract/events';
 import type { ForcedPermissionAsk, HostPermissionDecision, HostTurnGuard, PermissionCallDetail, PermissionPolicyPort } from '../contract/host';
+import { firstString, permissionDetail, permissionDetailLine } from './permissionPrompt';
 
 // ---------------------------------------------------------------------------
 // Chat approvals
@@ -48,6 +50,83 @@ export function chatApprovalOptions(toolName?: string): PermissionOption[] {
     { optionId: 'allow_always', name: 'Always allow this tool', kind: 'allow_always', ...(!toolName ? { disabled: true } : {}) },
     { optionId: 'allow_session', name: 'Trust all tools for this session', kind: 'allow_session' },
   ];
+}
+
+export type PermissionRequestEvent = Extract<NormalizedEvent, { kind: 'permission_request' }>;
+
+/** What an adapter knows about one approval; permissionRequestEvent turns it into the event. */
+export interface PermissionRequestSpec {
+  requestId: number;
+  /**
+   * The id of the tool call this request gates, as the runtime's tool_call
+   * events carry it: Claude's toolUseID, Codex's itemId, ACP's
+   * toolCall.toolCallId. The frontend finds the call by it to show the
+   * command and its folder. Absent only when the protocol names no call
+   * (a host tool asked from Michi's MCP server).
+   */
+  toolCallId?: string;
+  /**
+   * The adapter's canonical tool name: bash, edit, write, read, or the
+   * tool's own name (canonicalClaudeToolName, canonicalToolNameFromMethod,
+   * kiroBrokerToolName). Undefined when the request names no tool.
+   */
+  toolName?: string;
+  /** The call's arguments. */
+  input?: unknown;
+  options: PermissionOption[];
+  source?: string;
+  /** Why Michi asks (a forced ask's reason, a sandbox escalation): shown first, then a blank line. */
+  reason?: string;
+  /** Lines after the call's own detail (Codex: its working directory and the agent's reason). */
+  notes?: Array<string | undefined>;
+  /**
+   * The agent's own words, used only where Michi has none: its title when
+   * no tool name is known, its detail when the input gives none.
+   */
+  native?: { title?: string; detail?: string };
+  /** A subagent asks; its name, when known, follows the title. */
+  subagent?: { name?: string };
+  /** A plan review (ExitPlanMode, exit_plan_mode): the input's plan is the detail. */
+  review?: 'plan';
+}
+
+/** A request's headline when neither Michi nor the agent names the tool. */
+export const UNNAMED_PERMISSION_TITLE = 'Approve tool use?';
+
+/**
+ * The one `permission_request` event every runtime sends, so the same
+ * approval reads the same on Claude, Codex and ACP agents:
+ * - title: `Approve <canonical tool>?`; `Approve the plan?` for a plan
+ *   review; the agent's own title only when no tool name is known; a
+ *   subagent's request ends in `(subagent <name>)`.
+ * - detail: permissionDetail of the canonical name and input (`Command:
+ *   echo hello`), else the agent's own detail; a reason leads, notes follow.
+ * - toolCallId: the gated call's, when given.
+ * Options are the caller's (chatApprovalOptions, forcedApprovalOptions, a
+ * Run's single-use pair, or the agent's own by kind).
+ */
+export function permissionRequestEvent(spec: PermissionRequestSpec): PermissionRequestEvent {
+  const toolName = spec.toolName?.trim() || undefined;
+  const base = spec.review === 'plan' ? 'Approve the plan?'
+    : toolName ? `Approve ${toolName}?`
+    : spec.native?.title?.trim() || UNNAMED_PERMISSION_TITLE;
+  const subagentName = spec.subagent ? (spec.subagent.name ?? '').split(/\r?\n/)[0].trim().slice(0, 80) : '';
+  const title = spec.subagent ? `${base} (subagent${subagentName ? ` ${subagentName}` : ''})` : base;
+  const args = spec.input && typeof spec.input === 'object' && !Array.isArray(spec.input) ? spec.input as Record<string, unknown> : undefined;
+  const own = spec.review === 'plan'
+    ? (args ? permissionDetailLine('Plan', firstString(args, ['plan', 'planFilePath']), 6000) : undefined)
+    : permissionDetail(toolName ?? '', spec.input);
+  const body = [own ?? (spec.native?.detail?.trim() || undefined), ...(spec.notes ?? [])].filter(Boolean).join('\n');
+  const detail = [spec.reason?.trim(), body].filter(Boolean).join('\n\n');
+  return {
+    kind: 'permission_request',
+    requestId: spec.requestId,
+    ...(spec.toolCallId ? { toolCallId: spec.toolCallId } : {}),
+    title,
+    ...(detail ? { detail } : {}),
+    options: spec.options,
+    ...(spec.source ? { source: spec.source } : {}),
+  };
 }
 
 export interface ApprovalCoordinatorOptions {

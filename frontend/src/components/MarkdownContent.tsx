@@ -33,7 +33,6 @@ const isLoadableImage = (src: string) => loadableImageUrl(src) !== null;
 
 export interface MarkdownFeatureProfile {
   autoDirection?: boolean;
-  cjk?: boolean;
   codeDownload?: boolean;
   codeLineNumbers?: boolean;
   /** true: a finished ```mermaid fence draws as its diagram; while it streams, and if it cannot be drawn, it stays a code block. Default false. */
@@ -406,12 +405,6 @@ function MarkdownContentInner({
     () => (features?.literalHtml ? [remarkMath, remarkCurrencyGuard, remarkLiteralHtml] : [remarkMath, remarkCurrencyGuard]),
     [features?.literalHtml],
   );
-  const cjkRemarkPlugins = useMemo(
-    () => features?.cjk
-      ? [remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough]
-      : [],
-    [features?.cjk],
-  );
   const mayContainRawHtml = renderText.includes('<');
   // Opt-in app links (the assistant's chips); null for every other caller.
   const linkRenderer = useContext(MarkdownLinkRendererContext);
@@ -478,10 +471,6 @@ function MarkdownContentInner({
             if (target) {
               target.dispatchEvent(new Event('michi:markdown-jump', { bubbles: true }));
               target.scrollIntoView({ behavior: 'instant', block: 'center' });
-              target.classList.add('t-msg-flash');
-              target.getAnimations?.().forEach(animation => {
-                if ('animationName' in animation && animation.animationName === 't-msg-flash-anim') animation.currentTime = 0;
-              });
             }
             return;
           }
@@ -538,6 +527,7 @@ function MarkdownContentInner({
           <LegacyCodeBlock
             className={codeClass}
             deferHighlight={revealEnabled}
+            runDisabled={appendStreamingTail || revealEnabled}
             httpsLinksOnly={features?.httpsLinksOnly}
             language={language}
             lineNumbers={features?.codeLineNumbers}
@@ -603,7 +593,7 @@ function MarkdownContentInner({
       style={style}
     >
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, ...cjkRemarkPlugins, remarkCjkAutolinkBoundary, ...remarkPlugins]}
+        remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkCjkFriendlyGfmStrikethrough, remarkCjkAutolinkBoundary, ...remarkPlugins]}
         rehypePlugins={rehypePlugins}
         urlTransform={urlTransform}
         components={{

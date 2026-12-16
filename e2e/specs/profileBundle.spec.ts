@@ -59,7 +59,7 @@ test('exports an encrypted profile, then previews and imports one part by part',
   await section.getByRole('button', { name: 'Preview' }).click();
   await expect(section.getByText('Import into this Michi')).toBeVisible();
   await expect(section.getByText('Arrive paused')).toBeVisible();
-  await section.getByRole('switch', { name: 'Import Companion' }).click();
+  await section.getByRole('checkbox', { name: 'Import Companion' }).uncheck();
   await section.screenshot({ path: testInfo.outputPath('profile-preview.png') });
   expect(imports).toHaveLength(0);
   await section.getByRole('button', { name: 'Import', exact: true }).click();

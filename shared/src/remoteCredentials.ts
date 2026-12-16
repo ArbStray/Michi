@@ -14,8 +14,9 @@ export interface RemoteCredentialProvider {
   localCommand: readonly string[];
   /** Interactive command run on the remote machine for credentials its agents use; null when there is none. */
   remoteCommand: readonly string[] | null;
+  remoteCheckCommand: readonly string[] | null;
   /** Netscape-format cookie file under the remote home whose expiry is checked when connecting. */
-  remoteCookie: { path: string; domain: string } | null;
+  remoteCookie?: { path: string; domain: string } | null;
   /** Agent or runtime error text meaning the remote machine's credentials expired. */
   remoteCredentialError: RegExp | null;
   /** SSH error text meaning this computer's sign-in expired. */
@@ -27,6 +28,7 @@ export const REMOTE_CREDENTIALS: RemoteCredentialProvider = {
   localAction: 'Load your SSH key on this computer',
   localCommand: ['ssh-add'],
   remoteCommand: null,
+  remoteCheckCommand: null,
   remoteCookie: null,
   remoteCredentialError: null,
   localCredentialError: null,

@@ -11,10 +11,14 @@ export type KiroToolNameResolver = (toolCall: Record<string, any> | undefined) =
  * KiroToolCallNames), is read for Michi's tools only: built-in requests keep
  * the names saved grants were made under. Every Michi tool reaches the
  * host's policy by name this way, not only a few listed as built-ins, so
- * one the host gates itself gets no second ACP prompt. */
+ * one the host gates itself gets no second ACP prompt. Kiro v3's tool id
+ * (`_meta.kiro.toolId`, set by kiro-cli) names any other tool, as Kiro
+ * sent it (run_command, fs_write): with a name the request can be granted,
+ * as on every other runtime. It comes before a built-in title because v3
+ * titles a shell request with its command, which may read `write`. */
 export function acpPermissionToolName(toolCall: any, meta?: any, resolveName?: KiroToolNameResolver, calledAs?: string): string | undefined {
     return agentToolName(toolCall, resolveName) ?? providerToolName(toolCall, meta)
-        ?? hostToolRequestName(toolCall, meta, calledAs) ?? builtinTitle(toolCall);
+        ?? hostToolRequestName(toolCall, meta, calledAs) ?? kiroToolId(meta) ?? kiroToolId(toolCall?._meta) ?? builtinTitle(toolCall);
 }
 
 function agentToolName(toolCall: any, resolveName?: KiroToolNameResolver): string | undefined {

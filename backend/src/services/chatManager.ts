@@ -19,7 +19,7 @@ import {
 import { AgentDefinitionService } from "./agentDefinitionService";
 import { getDb } from "./db";
 import { acquireSessionRestoreLock, loadNativeSession, nativeResumeIdFor } from './nativeResume';
-import { buildCompatibleResumeContext, chooseResumeStrategy, normalizeResumeSignature } from './resumeStrategy';
+import { buildCompatibleResumeContext, chooseResumeStrategy, normalizeResumeSignature, signaturesEqual } from './resumeStrategy';
 import { rebuildInheritance } from './sessionRestore';
 import { chatHub } from '../agents/chatHub';
 import { ParentSessionBusyError } from '../agents/requestedTurnStart';
@@ -31,7 +31,7 @@ import { getCompanionSettings } from './companion/settings';
 import { sessionReplayHistory, sessionReplayTranscript } from '../agents/sessionReplayView';
 import { chatOwner } from '../agents/ownerMapping';
 import { workspaceSessionCwd } from './workspaceSandbox';
-import { workConversationCwd } from './workConversationWorktree';
+import { ensureWorkConversationCwd } from './workConversationWorktree';
 import { createHash } from "node:crypto";
 import {
     MAINTENANCE_BOOTSTRAP_INSTRUCTIONS,
@@ -55,6 +55,8 @@ import {
     type WorkspaceStructureChangedEvent,
 } from "michi-shared";
 import { DEFAULT_PLATFORM_POLICY } from "../agents/runs/effectivePermissionPolicy";
+import { persistResumeBinding } from './persistResumeBinding';
+import type { PendingChatModelChange } from 'michi-shared';
 import { chatTargetUnavailable, type ChatTargetUnavailable } from "./chatTarget";
 
 export type { ChatMessage, ExtraContext };
@@ -191,6 +193,7 @@ const RESIDENT_RETRY_MAX_MS = 60 * 60_000;
 const RESIDENT_STABLE_MS = 10 * 60_000;
 
 export class ChatManager {
+    private readonly prewarmAttempts = new Map<string, number>();
     /** The check-in sessions this process opened: what their discard needs, as they were opened. */
     private readonly ephemeralOpened = new Map<string, { cwd: string; profileHash: string | null }>();
     /** keepAssistantResident's restores since one last stayed running, when the next may start, and when the last succeeded. */
@@ -363,6 +366,16 @@ export class ChatManager {
         }
     }
 
+    /** Called at the admitted prompt boundary while its restore lock is held. */
+    async restoreModelSelection(nodeId: string, selection: PendingChatModelChange, ownerUserId: string | null): Promise<AgentSession> {
+        const node = getNode(nodeId);
+        if (!node || node.runtime_id !== selection.runtimeId) throw new Error('Conversation runtime changed');
+        const session = await this.restoreParentSession({ nodeId, workspaceId: node.workspace_id,
+            ownerUserId: ownerUserId ?? LOCAL_AGENT_OWNER_ID }, selection);
+        if (!session) throw new Error('Could not restore the conversation');
+        return session;
+    }
+
     /**
      * Release the live session of a fresh scheduled maintenance node once its
      * run has ended. Only its managed job opens such a node and every run
@@ -388,7 +401,7 @@ export class ChatManager {
 
     /**
      * Release the live chat sessions their runtime lets go when idle
-     * (AgentRuntime.idleRelease; Kiro, Claude). The next message, Watch delivery,
+     * (AgentRuntime.idleRelease; Kiro, Claude, Codex). The next message, Watch delivery,
      * thread message or scheduled run resumes each natively, so a chat
      * keeps its session when its user turned Native Resume off, or when its
      * stored binding does not name that native session. Each release holds
@@ -448,35 +461,50 @@ export class ChatManager {
             if (now() - this.resident.restoredAt >= RESIDENT_STABLE_MS) Object.assign(this.resident, { attempts: 0, retryAt: 0 });
             return false;
         }
-        if (now() < this.resident.retryAt || chatHub.isBusy(nodeId) || michiPause(LOCAL_AGENT_OWNER_ID, now()).paused) return false;
-        const runtime = getRuntime(node.runtime_id ?? "");
-        if (!runtime?.loadSession || !runtime.capabilities.nativeResume || !nativeResumeIdFor(runtime, node)
-            || !isNativeResumeEnabled(runtime.id)) return false;
-        this.resident.attempts += 1;
-        this.resident.retryAt = now() + Math.min(RESIDENT_RETRY_MAX_MS, RESIDENT_RETRY_MS * 2 ** (this.resident.attempts - 1));
-        try {
-            if (live) await this.releaseExitedSession(nodeId, live);
-            const session = await this.ensureParentSession({ ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: node.workspace_id, nodeId });
-            if (session) {
-                this.resident.restoredAt = now();
-                log.info('chat', 'assistant conversation restored in the background', { nodeId, runtimeId: session.runtimeId, attempt: this.resident.attempts });
-            }
-            return !!session;
-        } catch (error) {
-            log.warn('chat', 'assistant conversation background restore failed', {
-                nodeId, attempt: this.resident.attempts, error: error instanceof Error ? error.message : String(error),
-            });
-            return false;
+        // A pause holds Michi's own background work; prewarmNativeSession also serves a person's composer.
+        if (now() < this.resident.retryAt || michiPause(LOCAL_AGENT_OWNER_ID, now()).paused) return false;
+        const result = await this.prewarmNativeSession(nodeId, LOCAL_AGENT_OWNER_ID, now);
+        if (result.prewarmed || result.reason === 'failed') {
+            this.resident.attempts += 1;
+            this.resident.retryAt = now() + Math.min(RESIDENT_RETRY_MAX_MS, RESIDENT_RETRY_MS * 2 ** (this.resident.attempts - 1));
         }
+        if (result.prewarmed) this.resident.restoredAt = now();
+        return result.prewarmed;
     }
 
-    /** Drop a session whose process has exited, under the node's restore lock, unless a turn or another restore took it meanwhile. */
-    private async releaseExitedSession(nodeId: string, session: AgentSession): Promise<void> {
+    /** Best-effort exact resume only. Shares the foreground restore lock and binding path. */
+    async prewarmNativeSession(nodeId: string, ownerUserId: string, now: () => number = Date.now): Promise<{ prewarmed: boolean; reason: string }> {
         const unlock = await acquireSessionRestoreLock(nodeId);
         try {
-            if (sessionRegistry.peekLiveSession(nodeId) !== session || chatHub.isBusy(nodeId)) return;
-            await getRuntime(session.runtimeId)?.releaseSession(session.id, session.owner ?? chatOwner(nodeId));
-            if (sessionRegistry.peekLiveSession(nodeId) === session) sessionRegistry.dropSession(session.id);
+            const skip = (reason: string) => ({ prewarmed: false, reason });
+            if (process.env.MICHI_CLOUD === '1') return skip('cloud');
+            if (chatHub.isShuttingDown()) return skip('shutdown');
+            const node = getNode(nodeId);
+            if (!node || !getWorkspace(node.workspace_id, ownerUserId)) return skip('not_found');
+            if (isCheckinNodeId(nodeId)) return skip('checkin');
+            if (node.maintenance_job_id) return skip('maintenance');
+            const unavailable = chatTargetUnavailable(node);
+            if (unavailable) return skip(unavailable);
+            const live = sessionRegistry.peekLiveSession(nodeId);
+            if (live?.owner?.mode === 'headless') return skip('agent_run');
+            if (live && live.isAlive?.() !== false) return skip('live');
+            if (!chatHub.isFree(nodeId)) return skip('busy');
+            const runtime = getRuntime(node.runtime_id ?? '');
+            if (!runtime?.loadSession || !runtime.capabilities.nativeResume
+                || !nativeResumeIdFor(runtime, node) || !isNativeResumeEnabled(runtime.id, ownerUserId)) return skip('native_unavailable');
+            const at = now();
+            for (const [id, attempted] of this.prewarmAttempts) {
+                if (at - attempted >= 30_000) this.prewarmAttempts.delete(id);
+            }
+            if (this.prewarmAttempts.has(nodeId)) return skip('rate_limited');
+            this.prewarmAttempts.set(nodeId, at);
+            const session = await this.restoreParentSession({ ownerUserId, workspaceId: node.workspace_id, nodeId, nativeOnly: true });
+            if (!session) return skip('not_exact');
+            log.info('chat', 'conversation restored in the background', { nodeId, runtimeId: session.runtimeId });
+            return { prewarmed: true, reason: 'restored' };
+        } catch (error) {
+            log.warn('chat', 'conversation background restore failed', { nodeId, error: error instanceof Error ? error.message : String(error) });
+            return { prewarmed: false, reason: 'failed' };
         } finally {
             unlock();
         }
@@ -723,7 +751,7 @@ export class ChatManager {
         }
     }
 
-    private async restoreParentSession(input: { ownerUserId: string; workspaceId: string; nodeId: string; hostMcpOnly?: boolean; maintenance?: boolean; maintenancePlanId?: string | null }): Promise<AgentSession | null> {
+    private async restoreParentSession(input: { ownerUserId: string; workspaceId: string; nodeId: string; hostMcpOnly?: boolean; maintenance?: boolean; maintenancePlanId?: string | null; nativeOnly?: boolean }, selection?: PendingChatModelChange): Promise<AgentSession | null> {
         // No native resume and no replay for a check-in node, ever.
         refuseCheckinNode(input.nodeId);
         const owner = chatOwner(input.nodeId);
@@ -763,9 +791,11 @@ export class ChatManager {
         }
         const runtime = getRuntime(runtimeId);
         if (!runtime) return null;
-        const model = input.maintenance ? node.model_id ?? null : primaryProfile?.modelId ?? node.model_id ?? null;
-        const provider = input.maintenance ? node.provider_id ?? null : primaryProfile?.providerId ?? node.provider_id ?? null;
-        const reasoning = (input.maintenance ? node.reasoning ?? null : primaryProfile?.reasoning ?? node.reasoning ?? null) as AgentReasoning | null;
+        // An explicit profile's nulls are its defaults, as in ensure-session;
+        // they must not inherit the previous session's model or reasoning.
+        const model = selection ? selection.modelId : primaryProfile ? primaryProfile.modelId ?? null : node.model_id ?? null;
+        const provider = primaryProfile ? primaryProfile.providerId ?? null : node.provider_id ?? null;
+        const reasoning = (selection ? selection.reasoning : primaryProfile ? primaryProfile.reasoning ?? null : node.reasoning ?? null) as AgentReasoning | null;
         // An automatic memory run reads conversation turns, rebuilds the user's profile (memory/userProfile.ts) or tidies
         // Michi's own notes (memory/consolidation.ts): same tools, its own instructions, chosen by the plan's id.
         const planId = typeof input.maintenancePlanId === 'string' ? input.maintenancePlanId : '';
@@ -783,6 +813,9 @@ export class ChatManager {
                     toolProfile: memoryExtractionToolProfile(), profileHash: maintenanceHash,
                 }
                 : { bootstrapInstructions: MAINTENANCE_BOOTSTRAP_INSTRUCTIONS, toolProfile: maintenanceToolProfile(), profileHash: maintenanceHash };
+        // Ordinary Parent restores also repair a removed worktree before
+        // reusing a live session. Speculation waits until exact resume is known.
+        let worktreeCwd = input.maintenance || input.nativeOnly ? null : await ensureWorkConversationCwd(input.nodeId);
         const live = sessionRegistry.getSessionForOwner(input.nodeId, owner, input.ownerUserId);
         const nativeId = nativeResumeIdFor(runtime, node);
         const targetSignature = { runtimeId, runtimeEngine: runtime.nativeEngine, modelId: model, providerId: provider, reasoning };
@@ -798,12 +831,15 @@ export class ChatManager {
             nativeResumeAvailable: !!runtime.loadSession && runtime.capabilities.nativeResume && !!nativeId,
             nativeResumeEnabled: isNativeResumeEnabled(runtimeId, input.ownerUserId),
             nativeResumeSettings: runtime.capabilities.nativeResumeSettings,
-            liveSessionMatches: !!live && live.runtimeId === runtimeId
+            liveSessionMatches: !!live && live.isAlive?.() !== false && live.runtimeId === runtimeId
+                && (!selection || (live.currentModelId ?? model) === model)
                 && (live.nativeSessionId ?? live.id) === nativeId
                 && matchesSessionMcpPolicy(live, input.hostMcpOnly)
                 && (live.runtimeProfileHash ?? null) === (maintenanceHash ?? primaryAgent?.profileHash ?? null)
                 && (!existingSignature || (existingSignature.reasoning === reasoning && existingSignature.modelId === model)),
         });
+        if (input.nativeOnly && (decision.strategy !== 'exact'
+            || !existingSignature || !signaturesEqual(existingSignature, targetSignature))) return null;
         if (decision.strategy === 'live' && live) return live;
         if (input.maintenance && live && (live.runtimeProfileHash ?? null) !== maintenanceHash) {
             throw new Error('A different runtime profile is already bound to this scheduled maintenance node');
@@ -811,14 +847,15 @@ export class ChatManager {
         // Not only a turn holding the session: a person's turn claiming the chat
         // before its begin commits, or a queued self-turn that captured this
         // session, would lose it to the reload too.
-        if (!chatHub.isFree(input.nodeId)) throw new ParentSessionBusyError();
+        if (!selection && !chatHub.isFree(input.nodeId)) throw new ParentSessionBusyError();
+        if (input.nativeOnly) worktreeCwd = await ensureWorkConversationCwd(input.nodeId);
         // Background maintenance holds only Michi's tools: on the desktop it opens in Michi's private
         // folder, so a workspace whose folder is gone keeps its upkeep (its artifact writes still go to
         // the workspace's folder, artifactWriteCwd). A work conversation with its own worktree opens
         // there (D18, Q26), on a resume too. Any other chat needs its workspace's folder:
         // workspaceSessionCwd refuses one that is gone before the live session is let go.
         const cwd = input.maintenance && process.env.MICHI_CLOUD !== "1" ? maintenanceCwd()
-            : workConversationCwd(input.nodeId) ?? workspaceSessionCwd(workspace, input.ownerUserId, this.defaultCwd);
+            : worktreeCwd ?? workspaceSessionCwd(workspace, input.ownerUserId, this.defaultCwd);
         if (live) {
             await getRuntime(live.runtimeId)?.releaseSession(live.id);
             sessionRegistry.dropSession(live.id);
@@ -837,6 +874,10 @@ export class ChatManager {
                 reasoning,
                 ...bootstrap,
             }, nativeId);
+        }
+        if (!session && input.nativeOnly) {
+            log.warn('chat', 'conversation background restore unavailable', { nodeId: input.nodeId, runtimeId });
+            return null;
         }
         if (!session) {
             const userId = process.env.MICHI_CLOUD === "1" ? input.ownerUserId : undefined;
@@ -865,15 +906,10 @@ export class ChatManager {
         }
         sessionRegistry.registerSession(session, input.ownerUserId, owner);
         try {
-            updateNodeResumeBinding(input.nodeId, {
-                acp_session_id: session.nativeSessionId ?? session.id,
-                runtime_id: session.runtimeId,
-                runtime_engine: session.nativeEngine ?? null,
-                provider_id: provider,
-                model_id: session.currentModelId ?? model,
-                reasoning,
-                current_mode_id: session.currentModeId ?? null,
-            });
+            await persistResumeBinding(input.nodeId, session, {
+                runtimeId: session.runtimeId, runtimeEngine: session.nativeEngine,
+                providerId: provider, modelId: input.nativeOnly || primaryProfile ? model : session.currentModelId ?? model, reasoning,
+            }, input.nativeOnly ? node.resume_fingerprint ?? null : null, input.nativeOnly);
         } catch (error) {
             await runtime.releaseSession(session.id);
             sessionRegistry.dropSession(session.id);

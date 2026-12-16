@@ -495,8 +495,8 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--ui-radius-pill);
   background: var(--term-alt2);
   color: var(--term-fg);
@@ -506,15 +506,15 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-crhead__rv:focus-visible, .review-crhead__check:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 .review-crhead__rv-mark {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
+  right: -4px;
+  bottom: -4px;
   display: grid;
   place-items: center;
-  width: 11px;
-  height: 11px;
+  width: 14px;
+  height: 14px;
   border-radius: var(--ui-radius-pill);
   border: 1px solid var(--term-surface);
-  font-size: 7px;
+  font-size: var(--fs-md);
   color: var(--term-bg);
 }
 .review-crhead__rv[data-state='approved'] .review-crhead__rv-mark { background: var(--term-digest); }
@@ -533,6 +533,25 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-crhead__check[data-status='running'] { color: var(--term-run); }
 .review-crhead__check[data-status='skipped'] { color: var(--term-muted); }
 .review-pane[data-review-presentation='sheet'] .review-crhead__check:not([data-status='ok']) { display: none; }
+
+/* The CR's write-back (ReviewCrActions.tsx): at the end of its line after a hairline, or on a phone
+   where the composer would be; its confirm hangs from the button (a sheet on a phone). */
+.review-acts { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding-left: 8px; border-left: 1px solid var(--term-line); }
+.review-acts__anchor { display: inline-flex; }
+.review-actbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--term-line);
+  background: var(--term-surface);
+}
+.review-actbar .ui-btn { min-height: 40px; }
+.review-pub { display: flex; flex-direction: column; outline: none; }
+.review-pub__title { margin: 0; padding: 12px 16px 4px; font-size: var(--fs-md); font-weight: 600; color: var(--term-fg); }
+.review-pub__body { max-height: min(50vh, 320px); overflow: auto; }
+.review-pub__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 12px; }
 
 /* Threads only bots wrote: folded to one row; opened, small, headings as bold text, tables scroll. */
 .review-thread--bot { font-size: var(--fs-sm); }
@@ -561,3 +580,95 @@ button.review-cap__chip:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-thread__body--bot :is(h1, h2, h3, h4, h5, h6) { margin: 4px 0; font-size: inherit; font-weight: 600; line-height: inherit; }
 .review-thread__body--bot table { display: block; max-width: 100%; overflow-x: auto; }
 .review-thread__body--bot :is(th, td) { white-space: nowrap; }
+
+/* The CRs a chat follows, under its caption (ChatCrStrip.tsx): one line each, the Review header's check marks. */
+.cr-strip {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--term-line);
+  font-size: var(--fs-sm);
+  color: var(--term-mid);
+}
+.cr-strip__item { display: flex; align-items: center; min-width: 0; }
+.cr-strip__item + .cr-strip__item { border-top: 1px solid color-mix(in srgb, var(--term-line) 60%, transparent); }
+.cr-strip__row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 12px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) { .cr-strip__row:hover { background: color-mix(in srgb, var(--term-fg) 4%, transparent); } }
+.cr-strip__row:focus-visible, .cr-strip__more:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.cr-strip__icon { flex-shrink: 0; color: var(--term-muted); }
+.cr-strip__id { flex-shrink: 0; font-family: var(--font-mono); color: var(--term-fg); }
+.cr-strip__rev { flex-shrink: 0; font-family: var(--font-mono); color: var(--term-muted); }
+.cr-strip__new { flex-shrink: 0; color: var(--term-waiting-text); white-space: nowrap; }
+.cr-strip__row .review-crhead__check { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cr-strip__chev { margin-left: auto; padding-left: 4px; color: var(--term-muted); }
+.cr-strip__more {
+  flex-shrink: 0;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--term-mid);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+@media (pointer: coarse) { .cr-strip__row { min-height: 40px; } }
+
+/* A CR wake's unfolded source line: its new comments (CrWakeComments.tsx). */
+.cr-wake-comments { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-md); }
+.cr-wake-comment { display: flex; min-width: 0; }
+.cr-wake-comment[data-pending] { align-items: center; gap: 8px; padding: 4px 6px; }
+.cr-wake-comment__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+@media (hover: hover) { .cr-wake-comment__open:hover { background: color-mix(in srgb, var(--term-fg) 5%, transparent); } }
+.cr-wake-comment__open:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.cr-wake-comment .review-crhead__rv { flex-shrink: 0; }
+.cr-wake-comment__where { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--term-accent-text); }
+.cr-wake-comment__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-fg); }
+.cr-wake-comment__bar {
+  width: 180px;
+  height: 8px;
+  border-radius: var(--ui-radius-pill);
+  background: color-mix(in srgb, var(--term-fg) 6%, transparent);
+  animation: t-skeleton-pulse-soft var(--t-loop) ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .cr-wake-comment__bar { animation: none; } }
+@media (hover: none) and (pointer: coarse) {
+  .cr-strip__more, .cr-wake-comment__open { min-height: 40px; }
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .cr-wake-comment__text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}

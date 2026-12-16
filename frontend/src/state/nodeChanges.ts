@@ -43,6 +43,7 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'done':
     case 'recover-original-result':
     case 'error-recovery':
+    case 'error-plan':
     case 'error':
     case 'observer-turn-start':
     case 'turn-start-metadata':

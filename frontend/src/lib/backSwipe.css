@@ -28,12 +28,12 @@
 }
 
 .back-swipe-arrow[data-state='done'] {
-  transition: opacity var(--t-exit) ease-out, transform var(--t-exit) ease-out;
+  transition: opacity var(--t-exit) var(--t-ease-sticky), transform var(--t-exit) var(--t-ease-sticky);
   opacity: 0 !important;
 }
 
 .back-swipe-arrow[data-state='cancelled'] {
-  transition: opacity var(--t-exit) ease-out, transform var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1);
+  transition: opacity var(--t-exit) var(--t-ease-sticky), transform var(--t-enter) cubic-bezier(0.23, 1, 0.32, 1);
   opacity: 0 !important;
   transform: translateX(-40px) !important;
 }

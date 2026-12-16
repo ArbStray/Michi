@@ -37,6 +37,7 @@ import { scheduledJobEvents } from '../scheduledJobs/events';
 import { scheduledJobsFeatureEnabled } from '../scheduledJobs/feature';
 import { ScheduledJobsRepository } from '../scheduledJobs/repository';
 import { parseSchedule } from '../scheduledJobs/schedule';
+import { runModeFields } from '../scheduledJobs/validation';
 import { isWebSearchProviderId } from '../searchProviders';
 import { notifySkillLibraryChanged } from '../skills/events';
 import { skillLibraryRoot, skillsAvailable } from '../skills/paths';
@@ -450,6 +451,10 @@ function planJobs(payload: ProfilePayloadV1, owner: ProfileOwner, targets: Map<s
     if (existing === undefined) { steps.push({ kind: 'skip', note: 'workspace_missing', name: item.name }); continue; }
     // As the scheduler's own validation (scheduledJobs/validation.ts) would store it.
     const name = item.name.trim().slice(0, SCHEDULED_JOB_LIMITS.name).trim();
+    const runMode = item.runMode ?? 'interactive';
+    if (runMode !== 'interactive' && runMode !== 'unattended') {
+      steps.push({ kind: 'skip', note: 'invalid', name }); continue;
+    }
     let schedule;
     try { schedule = parseSchedule(item.schedule, Date.now()); } catch { steps.push({ kind: 'skip', note: 'invalid', name }); continue; }
     if (!PERMISSION_MODES.has(item.permissionMode) || !SESSION_MODES.has(item.sessionMode) || !VISIBILITIES.has(item.visibility)
@@ -457,6 +462,9 @@ function planJobs(payload: ProfilePayloadV1, owner: ProfileOwner, targets: Map<s
       steps.push({ kind: 'skip', note: 'invalid', name });
       continue;
     }
+    try {
+      runModeFields(runMode, { sessionMode: item.sessionMode as never, permissionMode: item.permissionMode as never, visibility: item.visibility as never });
+    } catch { steps.push({ kind: 'skip', note: 'invalid', name }); continue; }
     if (existing && getDb().prepare(`SELECT 1 FROM scheduled_jobs WHERE workspace_id = ? AND execution_kind = 'scheduled'
         AND (owner_user_id IS NULL OR owner_user_id = ?) AND name = ? AND prompt = ?`).get(existing, owner.ownerUserId, name, item.prompt)) {
       steps.push({ kind: 'same', name });
@@ -475,7 +483,7 @@ function planJobs(payload: ProfilePayloadV1, owner: ProfileOwner, targets: Map<s
           schedule: schedule!, runtimeId: item.runtimeId, providerId: item.providerId, modelId: item.modelId, reasoning: item.reasoning,
           // Skipping every approval is a choice made on that machine: here a carried job asks to be trusted at most.
           permissionMode: (item.permissionMode === 'yolo' ? 'trust' : item.permissionMode) as never,
-          sessionMode: item.sessionMode as never, visibility: item.visibility as never,
+          sessionMode: item.sessionMode as never, visibility: item.visibility as never, runMode,
           persistentNodeId: null, notify: item.notify, enabled: false, autoPaused: false, consecutiveFailures: 0,
           timeoutSeconds, nextRunAt: null, lastRunAt: null, lastStatus: null, lastError: null,
           createdAt: ctx.now, updatedAt: ctx.now,

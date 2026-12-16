@@ -1,6 +1,6 @@
 import { invisibleSlot, slot, type CapabilityDescriptor } from 'michi-shared';
 import type { RuntimeDescriptor } from '../../contract/descriptor';
-import { kiroDescriptor, type KiroDescriptorOverride } from '../kiro/kiroDescriptor';
+import { acpPresetDescriptor, type KiroDescriptorOverride } from '../kiro/kiroDescriptor';
 import { ANTIGRAVITY_KIRO_FLAVOR } from './antigravityFlavor';
 
 /**
@@ -24,10 +24,7 @@ export const ANTIGRAVITY_DESCRIPTOR_OVERRIDE: KiroDescriptorOverride = {
     run: null,
 };
 
-/** Antigravity is pinned to one agy process per cwd (engine v2). */
-export const ANTIGRAVITY_STATIC_DESCRIPTOR: RuntimeDescriptor = kiroDescriptor({
-    engine: 'v2', clients: [], mcpSlots: 'per-session', sidecarTitles: false, flavor: ANTIGRAVITY_KIRO_FLAVOR,
-    override: ANTIGRAVITY_DESCRIPTOR_OVERRIDE,
-});
+/** Antigravity is pinned to one agy process per cwd. */
+export const ANTIGRAVITY_STATIC_DESCRIPTOR: RuntimeDescriptor = acpPresetDescriptor(ANTIGRAVITY_KIRO_FLAVOR, ANTIGRAVITY_DESCRIPTOR_OVERRIDE);
 
 export const ANTIGRAVITY_HARNESS: CapabilityDescriptor = ANTIGRAVITY_STATIC_DESCRIPTOR.harness;

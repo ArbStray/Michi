@@ -1,3 +1,4 @@
+import { expectDecisionSize } from '../fixtures/decisionSize';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi, sseBody, type SseEvent } from '../fixtures/mockApi';
 
@@ -176,6 +177,9 @@ test('an approval at the head shows its command, Deny before Allow once, and ans
   await expect(corner.locator('.ask-notice-detail')).toHaveText('git push origin dev');
   const choices = corner.getByRole('button', { name: /^(Deny|Allow once)$/ });
   await expect(choices).toHaveText(['Deny', 'Allow once'].map((label) => new RegExp(`^${label}`)));
+  await expectDecisionSize(choices);
+  // Shrink, one step under the decisions: 28px.
+  expect((await corner.getByRole('button', { name: 'Shrink Needs you' }).boundingBox())!.height).toBeGreaterThanOrEqual(28);
   // Its title opens the conversation, and shows the keyboard its whole ring.
   await corner.getByRole('button', { name: 'Deny' }).focus();
   await page.keyboard.press('Shift+Tab');

@@ -1,4 +1,5 @@
 import type { CompanionCheckinKind, CompanionConfigurableSource, CompanionItemDto, CompanionRunDto, CompanionSnapshotDto } from './companion';
+import { REMOTE_CREDENTIALS } from './remoteCredentials';
 
 /**
  * The agent's one-line status and its badge count, shared so the panel
@@ -26,9 +27,10 @@ export interface CompanionStatusLine {
    */
   stoppable?: true;
   /**
-   * The line names a source Michi can't check ("Can’t check mail"): the
-   * panel's words open Today, whose health line says why and offers Try
-   * again (companionToday.ts). The tray shows the words alone.
+   * The line names a source Michi can't check ("Can’t check mail"), or this
+   * computer's expired sign-in: the panel's words open Today, whose health
+   * line says why and offers Try again or Renew all (companionToday.ts). The
+   * tray shows the words alone.
    */
   opensToday?: true;
 }

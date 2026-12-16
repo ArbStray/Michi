@@ -297,6 +297,11 @@ describe('ModelPane Kiro sidecar title setting', () => {
     view.rerender(<ModelPane activeProjectId={null} />);
     expect(within(screen.getByRole('combobox', { name: 'Permission mode' })).getAllByRole('option').map((option) => option.textContent))
       .toEqual(['Ask', 'Approve for me', 'Trust', 'YOLO']);
+    // Its "?" names the runtimes here that run YOLO as Trust, and says Runs follow the chat (backend/src/docs/permissions.md).
+    const modeRow = screen.getByRole('combobox', { name: 'Permission mode' }).closest('.settings-row') as HTMLElement;
+    fireEvent.click(within(modeRow).getByRole('button', { name: 'More about this setting' }));
+    expect(modeRow.querySelector('.info-tip__text')?.textContent)
+      .toBe('Changes apply to the next turn. Agent Runs follow the chat’s mode within their own access. Kiro run YOLO as Trust.');
 
     prefsOverride = { globalPermissions: false };
     view.rerender(<ModelPane activeProjectId={null} />);
@@ -317,7 +322,7 @@ describe('ModelPane Kiro sidecar title setting', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('says that crossing YOLO restarts Claude chats and stops their workflows, only when Claude is available', () => {
+  it('says under the mode that crossing YOLO restarts Claude chats and stops their workflows, only when Claude is available', () => {
     const status = (runtime: string) => ({
       runtime, label: runtime,
       capabilities: { modes: false, permissions: false, providerModels: false, reasoning: false, apiKeys: false, warmSessions: false, saveContext: false, spawnBranches: false },
@@ -326,10 +331,12 @@ describe('ModelPane Kiro sidecar title setting', () => {
     prefsOverride = { globalPermissions: true, permissionMode: 'yolo' };
     agentStatus = status('claude');
     const { rerender } = render(<ModelPane activeProjectId={null} />);
-    expect(screen.getByText(/restarts it on its next message, which stops any workflow it is running/)).toBeTruthy();
+    const note = screen.getByText('Turning YOLO on or off restarts Claude chats; their running workflows stop.');
+    // Under the control that sets YOLO, not under the global switch.
+    expect(note.closest('.settings-row')?.querySelector('select[aria-label="Permission mode"]')).toBeTruthy();
     agentStatus = status('codex');
     rerender(<ModelPane activeProjectId={null} />);
-    expect(screen.queryByText(/stops any workflow it is running/)).toBeNull();
+    expect(screen.queryByText(/restarts Claude chats/)).toBeNull();
   });
 
   it('renders for the active, available Kiro runtime and enables the preference', () => {

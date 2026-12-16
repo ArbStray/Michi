@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DUR } from '../../motion/tokens';
 import { ResponsiveToolbar } from './ResponsiveToolbar';
 
 afterEach(cleanup);
@@ -68,7 +69,10 @@ describe('closing panel', () => {
       expect(toolbar().hasAttribute('data-open')).toBe(true);
       expect(toolbar().hasAttribute('data-leaving')).toBe(false);
       fireEvent.click(trigger);
-      act(() => { vi.advanceTimersByTime(160); });
+      // The backstop waits out the exit (DUR.exit) before it ends the phase.
+      act(() => { vi.advanceTimersByTime(DUR.exit * 1000); });
+      expect(toolbar().hasAttribute('data-leaving')).toBe(true);
+      act(() => { vi.advanceTimersByTime(50); });
       expect(toolbar().hasAttribute('data-leaving')).toBe(false);
     } finally {
       vi.useRealTimers();

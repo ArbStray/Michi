@@ -47,6 +47,7 @@ describe('chatBlockFollowUps', () => {
       threadMessage: { fromNodeId: 'n2', fromTitle: 'Other', kind: 'reply', hop: 1 },
       scheduledJobId: 'job-1',
       agentRunWake: { kind: 'end', runIds: ['run-1'] },
+      crWake: { cr: 'CR-123456', events: ['comment'] },
     };
     for (const key of CHAT_SENT_BY_MICHI_KEYS) {
       expect(answeredInChat(reply([user('u1', { [key]: sent[key] } as Partial<ChatMessage>)])), key).toBe(false);

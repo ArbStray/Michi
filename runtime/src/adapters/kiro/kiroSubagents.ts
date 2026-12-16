@@ -95,13 +95,14 @@ export function kiroChildToolActivity(subagentSessionId: string, update: Raw): S
 }
 
 /**
- * Title of an approval: a V2 subagent's request (AcpClient forwards it to
- * the parent's turn with `subagentSessionId`) names the subagent asking.
+ * The subagent asking for an approval (permissionRequestEvent's `subagent`):
+ * AcpClient forwards a V2 subagent's request to the parent's turn with
+ * `subagentSessionId`. Undefined: the parent asks.
  */
-export function subagentPermissionTitle(update: Raw, title: string): string {
-  if (!str(update.subagentSessionId)) return title;
+export function subagentAsker(update: Raw): { name?: string } | undefined {
+  if (!str(update.subagentSessionId)) return undefined;
   const name = str(update.subagentName);
-  return `${title} (subagent${name ? ` ${oneLine(name, 80)}` : ''})`;
+  return name ? { name: oneLine(name, 80) } : {};
 }
 
 /** V2: the subagent's `summary` tool carries its final report. */

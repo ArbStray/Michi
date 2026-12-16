@@ -10,7 +10,7 @@ export function BrowserSettingsPane() {
     <SettingsSection title="Browser">
       <SettingsRow
         label="Open links in"
-        tip="Used for links in Michi and links opened by agents with open_url."
+        tip="Also for links agents open."
         description={<ChoiceRows pointer={choice.pointer}>{prefs.linkOpenTarget === 'internal' && 'If Michi Browser is unavailable, links open in your system browser.'}</ChoiceRows>}
         control={<Segmented label="Open links in" value={prefs.linkOpenTarget}
           opts={[{ value: 'internal', label: 'Michi Browser' }, { value: 'external', label: 'System browser' }]}

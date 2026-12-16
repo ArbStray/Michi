@@ -8,7 +8,7 @@ import { visibleMessageText } from '../../state/assistantBlocks';
 import { FollowUpRow } from '../FollowUpRow';
 import { DARK_PALETTES } from './tokens';
 import { MessageBlock, NodeUserInputContext, type FollowUpsToggle, type RetryModelOption, type TurnUsageInfo } from './MessageBlock';
-import { isLeftOutOfList, mergeRunUsage, messageRunPositions } from './messageRuns';
+import { isAgentRunWakeInput, isLeftOutOfList, mergeRunUsage, messageRunPositions } from './messageRuns';
 import { steerLayout, SteerSlotContext } from './steerPlacement';
 import { DiffReceipt } from './DiffReceipt';
 import { MessagesLoadingPlaceholder } from './MessagesLoadingPlaceholder';
@@ -43,7 +43,9 @@ import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import type { MultiModelBranchControls } from './multiModelBranch';
 import { unloadedOlderMessageCount } from '../../state/nodeMessageCount';
-import { ChatIcon, ChevronDownIcon, CloseIcon, SpinnerIcon, WarningIcon } from './icons';
+import { ChevronDownIcon, CloseIcon, SpinnerIcon, WarningIcon } from './icons';
+import { MergeSourcesLine } from './MergeSourcesLine';
+import type { MergeSource } from '../../state/mergeSources';
 import { DeferredToolCallsScope } from '../../state/deferredToolCalls';
 import { useDeferredToolPrefetch } from './deferredToolPrefetch';
 import { turnTaintNoteAt } from '../../state/companion/turnTaintNote';
@@ -61,7 +63,6 @@ function toldMessage(source: ChatMessage, text: string, n: number): ChatMessage 
 
 // The chrome under the messages, memoized: each takes only the fields it
 // shows, so streamed chunks skip it (MO-17).
-const MergeSourcesNotice = React.memo(MergeSourcesNoticeInner);
 const McpServerError = React.memo(McpServerErrorInner);
 const RuntimeWarningBanner = React.memo(RuntimeWarningBannerInner);
 const FollowUpsSection = React.memo(FollowUpsSectionInner);
@@ -151,7 +152,7 @@ interface PaneMessageListProps {
   unreadFrom?: string;
   loadingOlder?: boolean;
   onLoadOlder?: () => void;
-  mergeSourceLabels?: readonly string[];
+  mergeSources?: readonly MergeSource[];
   prefs: Prefs;
   contentStyle: React.CSSProperties;
   streaming: boolean;
@@ -192,6 +193,8 @@ interface PaneMessageListProps {
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void;
   /** Probe backend connectivity for the connection/auth error-tail button. */
   onTestConnection?: () => Promise<RuntimeHealthResult>;
+  /** Don't resume on the failed line: the continuation Michi waits to start is withdrawn. */
+  onDeclineContinuation?: () => Promise<void>;
   /** A transcript to read only: no retry, edit, branch or follow-up actions. */
   readOnly?: boolean;
   /**
@@ -224,7 +227,7 @@ function PaneMessageListInner({
   unreadFrom,
   loadingOlder = false,
   onLoadOlder,
-  mergeSourceLabels,
+  mergeSources,
   prefs,
   contentStyle,
   streaming,
@@ -248,6 +251,7 @@ function PaneMessageListInner({
   contextNames,
   onMentionClick,
   onTestConnection,
+  onDeclineContinuation,
   readOnly = false,
   planStep,
 }: PaneMessageListProps) {
@@ -444,6 +448,17 @@ function PaneMessageListInner({
     () => messageRunPositions(node.messages, inheritedCount > 0 ? inheritedCount : undefined),
     [node.messages, inheritedCount],
   );
+  // The meta line that counts the inline roster once all are Done: its
+  // message's own, or its run's last part when later replies continue it.
+  const rosterMetaId = React.useMemo(() => {
+    if (!inlineSubagents) return undefined;
+    let at = node.messages.findIndex((message) => message.id === inlineSubagents.messageId);
+    while (at >= 0 && runPositions[at]?.runContinues) {
+      at += 1;
+      while (at < node.messages.length && isAgentRunWakeInput(node.messages[at])) at += 1;
+    }
+    return at >= 0 ? node.messages[at]?.id : undefined;
+  }, [inlineSubagents, node.messages, runPositions]);
 
   // The failed plan step's turn: its user message and what follows it.
   const failedStepFrom = planStep && !readOnly ? node.messages.findLastIndex((message) => message.role === 'user') : -1;
@@ -595,6 +610,7 @@ function PaneMessageListInner({
             fresh={!ghost && fresh}
             highlight={sourceReference?.messageId === m.id ? referenceMark : undefined}
             workspaceId={node.projectId}
+            nodeId={node.nodeId}
             backendConnectionId={backendConnectionId}
             index={i}
             taintNote={isUser ? turnTaintNoteAt(node.messages, i) : null}
@@ -607,6 +623,7 @@ function PaneMessageListInner({
             runContinues={run.runContinues}
             actionsAtRest={m.role !== 'user' && i === node.messages.length - 1}
             followUpsToggle={i === node.messages.length - 1 ? followUpsToggle : undefined}
+            rosterSubagents={rosterMetaId === m.id ? inlineSubagents?.subagents : undefined}
             hidePendingIndicator={isStreamingTail && activity !== null}
             onEditSave={m.id === editingMessageId ? (newText) => onEditSave?.(i, newText) : undefined}
             onEditCancel={m.id === editingMessageId ? onEditCancel : undefined}
@@ -639,6 +656,10 @@ function PaneMessageListInner({
             } : undefined}
             onContinue={!readOnly && isLatestAnswer && m.turnEnd && !inFailedStep ? onContinueTurn : undefined}
             onTestConnection={isErrorTail ? onTestConnection : undefined}
+            errorPlan={isErrorTail ? node.errorPlan : undefined}
+            errorSource={isErrorTail ? node.messages[userIdx]?.autoContinue : undefined}
+            errorFailedAt={isErrorTail ? node.errorCompletedAt : undefined}
+            onDeclineContinuation={!readOnly && isErrorTail ? onDeclineContinuation : undefined}
             planStep={isErrorTail && inFailedStep ? planStep : undefined}
             freshContext={isUser && m.threadMessage?.plan ? node.freshContext : undefined}
             showThoughts={prefs.showThoughts}
@@ -688,7 +709,8 @@ function PaneMessageListInner({
             )}
           {/* Agents no delegation chip claims (Crew runs, background
               completions, legacy rosters): one roster, under the newest
-              message that lists one. */}
+              message that lists one. Once all are Done the meta line
+              counts them instead (rosterSubagents). */}
           {inlineSubagents?.messageId === m.id && <MessageSubagents subagents={inlineSubagents.subagents} />}
         </div>
       </React.Fragment>
@@ -793,7 +815,7 @@ function PaneMessageListInner({
           Load older messages
         </button>
       ))}
-      <MergeSourcesNotice mergeSources={node.mergeSources} parentNodeId={node.parentNodeId} sourceLabels={mergeSourceLabels} />
+      {mergeSources && <MergeSourcesLine sources={mergeSources} onMentionClick={onMentionClick} />}
       {!node.historyBefore && !isPlaceholder && mountFrom === 0 && decorations?.leading}
 
       {isPlaceholder && (
@@ -859,7 +881,7 @@ export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   prev.unreadFrom === next.unreadFrom &&
   (prev.mountFrom ?? 0) === (next.mountFrom ?? 0) &&
   (prev.loadingOlder ?? false) === (next.loadingOlder ?? false) &&
-  prev.mergeSourceLabels === next.mergeSourceLabels &&
+  prev.mergeSources === next.mergeSources &&
   prev.prefs === next.prefs &&
   prev.contentStyle === next.contentStyle &&
   prev.streaming === next.streaming &&
@@ -883,44 +905,11 @@ export const PaneMessageList = React.memo(PaneMessageListInner, (prev, next) =>
   prev.onEditSave === next.onEditSave &&
   prev.onEditCancel === next.onEditCancel &&
   prev.onTestConnection === next.onTestConnection &&
+  prev.onDeclineContinuation === next.onDeclineContinuation &&
   prev.planStep === next.planStep,
 );
 
 PaneMessageList.displayName = 'PaneMessageList';
-
-function MergeSourcesNoticeInner({
-  mergeSources,
-  parentNodeId,
-  sourceLabels,
-}: {
-  mergeSources?: readonly string[];
-  parentNodeId?: string;
-  sourceLabels?: readonly string[];
-}) {
-  if ((mergeSources?.length ?? 0) === 0) return null;
-  const sourceIds = [
-    ...(parentNodeId ? [parentNodeId] : []),
-    ...(mergeSources ?? []),
-  ];
-  const allSources = sourceLabels ?? sourceIds;
-
-  return (
-    <div className="t-pre-block tone-mauve" style={{ margin: '0 0 12px 0' }}>
-      <div className="t-pre-block-col">
-        <div className="t-pre-block-cap">
-          synthesizing <b>{allSources.length}</b> threads
-        </div>
-        {allSources.map((label, i) => {
-          return (
-            <div key={`${label}-${i}`} className="t-pre-block-quoted" title={label}>
-              <ChatIcon size="sm" style={{ verticalAlign: 'text-bottom' }} /> {label}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 interface LatestWarning {
   warning: RuntimeWarning;

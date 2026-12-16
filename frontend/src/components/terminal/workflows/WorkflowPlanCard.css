@@ -1,6 +1,7 @@
 /* A script workflow's plan card (WorkflowPlanCard.tsx): the chat's workflow
    card shell (WorkflowRunCard.css) with numbered plain-language steps, model
-   buttons, View script, and Start and Cancel. */
+   buttons, and an action row over a rule (View script, Start and Cancel), as
+   the Compare card's (.mm-foot). */
 .wf-plan-card {
   display: flex;
   flex-direction: column;
@@ -23,13 +24,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 /* Why a saved recipe still waits for Start, and a model that can't run now. */
 .wf-plan-why {
   margin: 0;
   color: var(--term-waiting-text);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.5;
 }
 
@@ -39,20 +40,22 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
+/* A step is body text (--fs-xl); a wrapped line clears the model buttons on the line above. */
 .wf-plan-step {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr);
+  grid-template-columns: 16px minmax(0, 1fr);
   gap: 8px;
+  padding-block: 2px;
   color: var(--term-fg);
-  font-size: var(--fs-md);
-  line-height: 24px;
+  font-size: var(--fs-xl);
+  line-height: 1.55;
 }
 .wf-plan-n {
   color: var(--term-muted);
   font-family: var(--font-mono);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   font-variant-numeric: tabular-nums;
 }
 .wf-plan-by {
@@ -64,15 +67,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 24px;
-  padding: 0 8px;
+  min-height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
   background: var(--term-surface);
   color: var(--term-fg);
   font: inherit;
-  font-size: var(--fs-md);
-  line-height: 22px;
+  font-size: var(--fs-lg);
+  line-height: 26px;
   white-space: nowrap;
   vertical-align: 1px;
   cursor: pointer;
@@ -145,31 +148,20 @@ button.wf-plan-chip:disabled {
   color: var(--term-fg);
 }
 
+/* The action row wraps before a button would squeeze: Start and Cancel go to a line of their own. */
 .wf-plan-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--term-line);
 }
 .wf-plan-spacer { flex: 1; }
-.wf-plan-link {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--term-mid);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-decoration: underline;
-  text-decoration-color: var(--term-line-s);
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .wf-plan-link:hover { color: var(--term-fg); }
-}
 .wf-plan-error {
   color: var(--term-danger-text);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 
 /* Cancelled or replaced: one line. */
@@ -191,12 +183,11 @@ button.wf-plan-chip:disabled {
   font-size: var(--fs-sm);
 }
 
-/* Touch: a chip shows 32px and an ::after grows its hit area to 40 without growing the line (ST-21). */
+/* Touch: a chip shows 32px and an ::after grows its hit area to 40 without growing the line (ST-21).
+   The inset counts from inside the 1px border: 30 + 2 × 5 = 40. */
 @media (pointer: coarse) {
   .wf-plan-chip { position: relative; min-height: 32px; margin-block: 2px; }
-  button.wf-plan-chip::after { content: ''; position: absolute; inset: -4px 0; }
-  .wf-plan-link { min-height: 40px; }
-  .wf-plan-actions .ui-btn { min-width: 40px; min-height: 40px; padding: 8px 14px; }
+  button.wf-plan-chip::after { content: ''; position: absolute; inset: -5px -1px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .wf-plan-chip { transition: none; }

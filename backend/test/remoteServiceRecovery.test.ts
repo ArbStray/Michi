@@ -57,25 +57,31 @@ test('inspection matches the saved identity and uses its owning checkout', () =>
 
 const exampleCredentials: RemoteCredentialProvider = {
   name: 'Example SSO', localAction: 'Refresh Example SSO on this computer', localCommand: ['example-login'],
-  remoteCommand: ['example-login', '--remote'], remoteCookie: { path: '.example-sso/cookie', domain: 'sso.example' },
+  remoteCommand: ['example-login', '--remote'], remoteCheckCommand: ['example-sso-status', '--output', 'json'],
   remoteCredentialError: null, localCredentialError: null,
 };
 
-test('remote credential check reports only cookie expiry and never the cookie value', () => {
-  fs.mkdirSync(path.join(directory, '.example-sso'));
-  const cookie = path.join(directory, '.example-sso/cookie');
+test('remote credential check reports only session expiry and never the session answer', () => {
+  const bin = path.join(directory, '.toolbox/bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const answer = path.join(directory, 'session.json');
   const inspect = () => {
-    const python = `import json, pathlib, time\nhome = pathlib.Path.home()\nresult = dict(runtimeWarnings=[])\n${remoteCredentialCheckPython(exampleCredentials)}print(json.dumps(result))`;
+    const python = `import json, os, pathlib, shutil, subprocess, time\nhome = pathlib.Path.home()\nresult = dict(runtimeWarnings=[])\n${remoteCredentialCheckPython(exampleCredentials)}print(json.dumps(result))`;
     const output = execFileSync('/usr/bin/python3', ['-c', python], { env: { ...process.env, HOME: directory }, encoding: 'utf8' });
-    assert.doesNotMatch(output, /secret-cookie-value/);
+    assert.doesNotMatch(output, /secret-session-value/);
     return JSON.parse(output).runtimeWarnings as string[];
   };
   assert.deepEqual(inspect(), []);
-  fs.writeFileSync(cookie, '# Netscape HTTP Cookie File\n#HttpOnly_.sso.example\tTRUE\t/\tTRUE\t1\tcookie\tsecret-cookie-value\n');
+  fs.writeFileSync(path.join(bin, 'example-sso-status'), `#!/bin/sh\n[ "$1 $2" = "--output json" ] && cat ${JSON.stringify(answer)}\n`, { mode: 0o755 });
+  fs.writeFileSync(answer, JSON.stringify({ is_valid: false, expiration_time: 1, user: 'secret-session-value' }));
   assert.deepEqual(inspect(), [remoteCredentialExpiredWarning(exampleCredentials)]);
-  fs.writeFileSync(cookie, `.sso.example\tTRUE\t/\tTRUE\t${Math.floor(Date.now() / 1000) + 600}\tcookie\tsecret-cookie-value\n`);
+  fs.writeFileSync(answer, JSON.stringify({ is_valid: true, expiration_time: 1, user: 'secret-session-value' }));
+  assert.deepEqual(inspect(), [remoteCredentialExpiredWarning(exampleCredentials)]);
+  fs.writeFileSync(answer, JSON.stringify({ is_valid: true, expiration_time: Math.floor(Date.now() / 1000) + 600, user: 'secret-session-value' }));
   assert.deepEqual(inspect(), []);
-  assert.equal(remoteCredentialCheckPython({ ...exampleCredentials, remoteCookie: null }), '');
+  fs.writeFileSync(answer, 'not json');
+  assert.deepEqual(inspect(), []);
+  assert.equal(remoteCredentialCheckPython({ ...exampleCredentials, remoteCheckCommand: null }), '');
 });
 
 test('initial connect starts an existing stopped build without requesting a fresh install', async () => {

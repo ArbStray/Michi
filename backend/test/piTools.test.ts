@@ -46,6 +46,28 @@ describe("buildPiTools global-context gating", () => {
     const names = buildPiTools(opts() as any).map((t: any) => t.name);
     for (const n of ["list_threads", "search_messages", "read_node", "read_node_overview"]) assert.ok(names.includes(n), `${n} should be present`);
   });
+
+  test("waits for a provider that answers later (another machine's read), passes machine on, and keeps a read that did not run an error", async () => {
+    const seen: unknown[] = [];
+    const later = (text: string, isError?: boolean) => new Promise<{ status: string; text: string; isError?: boolean }>((resolve) =>
+      setTimeout(() => resolve({ status: isError ? "unreachable" : "ok", text, ...(isError ? { isError } : {}) }), 5));
+    configureRuntimeDeps({ historyStore: store as any, agentConfig: baseCfg, dataDir: "/tmp/agent-runtime-test",
+      globalContext: {
+        listThreads: (_ws, _owner, _target, _current, options) => { seen.push(options?.machine); return later("workspaces on devbox"); },
+        searchMessages: (_ws, _owner, _query, _scope, _limit, options) => { seen.push(options?.machine); return later("mini is unreachable", true); },
+        readNode: (_ws, _owner, nodeId) => later(`read ${nodeId}`),
+        readNodeOverview: (_ws, _owner, nodeId) => later(`overview ${nodeId}`),
+      } });
+    const tools = buildPiTools({ ...opts(), workspaceId: "ws" } as any);
+    const run = (name: string, args: Record<string, unknown>) => tools.find((t: any) => t.name === name).execute("id", args);
+    assert.equal((await run("list_threads", { machine: "devbox" })).content[0].text, "workspaces on devbox");
+    const search = await run("search_messages", { query: "plan", machine: "mini" });
+    assert.equal(search.content[0].text, "mini is unreachable");
+    assert.equal(search.isError, true);
+    assert.equal((await run("read_node", { nodeId: "remote:dev:n1" })).content[0].text, "read remote:dev:n1");
+    assert.equal((await run("read_node_overview", { nodeId: "remote:dev:n1" })).content[0].text, "overview remote:dev:n1");
+    assert.deepEqual(seen, ["devbox", "mini"]);
+  });
 });
 
 describe("buildPiTools bridge gating", () => {

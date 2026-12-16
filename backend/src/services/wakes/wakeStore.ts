@@ -20,7 +20,7 @@
  */
 import { getDb, runInTransaction } from '../db';
 
-export const WAKE_SOURCE_KINDS = ['run_end', 'run_question', 'workflow_end', 'thread_reply'] as const;
+export const WAKE_SOURCE_KINDS = ['run_end', 'run_question', 'workflow_end', 'thread_reply', 'cr_change', 'peer_reply'] as const;
 export type WakeSourceKind = (typeof WAKE_SOURCE_KINDS)[number];
 export type WakeState = 'pending' | 'withdrawn' | 'undeliverable';
 
@@ -125,7 +125,10 @@ function dualWrite(wake: WakeRecord, outcome: WakeOutcome, now: number): void {
     }
     case 'run_question':
     case 'workflow_end':
-      // No registration column: the wakes row is the only record.
+    case 'cr_change':
+    case 'peer_reply':
+      // No registration column: the wakes row is the only record (a CR follow's events name the wake, crFollow/store.ts;
+      // a cross-machine reply's record names it, crossMachine/crossMachineWrites.ts).
       return;
     default:
       // A kind a newer build wrote: this build has no registration to keep in step.

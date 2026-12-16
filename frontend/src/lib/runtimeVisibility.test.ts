@@ -29,4 +29,8 @@ describe('filterVisibleRuntimes', () => {
     const available = runtimes.map((runtime) => runtime.id === 'antigravity' ? { ...runtime, available: true } : runtime);
     expect(filterVisibleRuntimes(available, true).map((runtime) => runtime.id)).toEqual(['antigravity', 'claude', 'codex', 'kiro', 'pi']);
   });
+  it('keeps a runtime the user installed visible in restricted builds, by its property', () => {
+    const installed: AgentRuntimeOption[] = [...runtimes, { id: 'acp-goose', label: 'goose', available: true, userInstalled: true }];
+    expect(filterVisibleRuntimes(installed, true).map((runtime) => runtime.id)).toEqual(['claude', 'codex', 'acp-goose', 'kiro', 'pi']);
+  });
 });

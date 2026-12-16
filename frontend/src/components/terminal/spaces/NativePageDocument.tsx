@@ -6,6 +6,7 @@ import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { isCheckinBlockSource, type BlockSource, type PageBlock, type PageDto, type PageEditOp } from 'michi-shared';
 import { BlockFrame, type ApplyResult, type OrphanDraft, type PageChrome } from '../content/page/BlockFrame';
 import { MichiBlock } from '../content/page/MichiBlock';
+import { attachDocPointer } from '../content/page/docPointer';
 import { PageChangedNote, TextBlockEditor } from '../content/page/BlockEditor';
 import type { MichiMenuEntry } from '../content/page/MichiMenu';
 import type { MichiPageBlock } from 'michi-shared';
@@ -599,6 +600,8 @@ function NativePageDocumentContent({
   useLayoutEffect(() => {
     if (!detailView && !visibleBlocks.length && !leaving.length) onEmptySegment?.();
   }, [detailView, leaving.length, onEmptySegment, visibleBlocks.length]);
+  // The document marks the block under the pointer, so its stylesheet needs no :has(:hover) (docPointer.ts).
+  useLayoutEffect(() => attachDocPointer(documentRef.current), []);
 
   // The page title and chrome belong to the document shell around this list.
   return (

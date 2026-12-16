@@ -55,6 +55,7 @@ interface ScenarioResult {
 
 declare global {
   interface Window {
+    __MICHI_PERF_STREAM__?: { advance: (count: number) => Promise<void>; finish: () => void };
     __MICHI_RENDER_COUNTERS__?: {
       enabled?: boolean;
       counts: Record<string, number>;
@@ -279,8 +280,8 @@ function makeSavedState(paneCount: number) {
   };
 }
 
-async function installPerfInit(page: Page, paneCount: number) {
-  await page.addInitScript(({ state, streamingMarkdownBlocks, markdownReinterpretHz, chunkCount }) => {
+async function installPerfInit(page: Page, paneCount: number, controlledStream = false) {
+  await page.addInitScript(({ state, streamingMarkdownBlocks, markdownReinterpretHz, chunkCount, controlledStream }) => {
     window.localStorage.clear();
     window.sessionStorage.clear();
     window.localStorage.setItem('michi:migrated', '1');
@@ -316,25 +317,31 @@ async function installPerfInit(page: Page, paneCount: number) {
               kind: 'tool',
               detail: 'Scanning fixture transcript during streamed turn.',
             })));
-            for (let i = 0; i < chunkCount; i += 1) {
-              const text = i % 12 === 0
-                ? `\n\n### Streaming section ${i / 12 + 1}\n\n- token batch ${i}\n- pane-local update\n\n`
-                : `streamed token batch ${i} with markdown-safe prose. `;
-              controller.enqueue(encoder.encode(frame('chunk', { text })));
-              await new Promise((resolve) => window.setTimeout(resolve, 16));
-            }
-            controller.enqueue(encoder.encode(frame('tool_call_update', {
-              id: 'stream-tool-1',
-              title: 'grep_transcript',
-              status: 'completed',
-              kind: 'tool',
-              detail: 'Finished scanning fixture transcript.',
-            })));
-            controller.enqueue(encoder.encode(frame('follow_ups', {
-              followUps: ['Inspect inactive panes?', 'Check heap?', 'Review scroll trace?'],
-            })));
-            controller.enqueue(encoder.encode(frame('done', { stopReason: 'end_turn' })));
-            controller.close();
+            let chunk = 0;
+            const advance = async (count: number) => {
+              for (let n = 0; n < count; n += 1) {
+                const i = chunk++;
+                const text = i % 12 === 0
+                  ? `\n\n### Streaming section ${i / 12 + 1}\n\n- token batch ${i}\n- pane-local update\n\n`
+                  : `streamed token batch ${i} with markdown-safe prose. `;
+                controller.enqueue(encoder.encode(frame('chunk', { text })));
+                await new Promise((resolve) => window.setTimeout(resolve, 16));
+              }
+            };
+            const finish = () => {
+              controller.enqueue(encoder.encode(frame('tool_call_update', {
+                id: 'stream-tool-1', title: 'grep_transcript', status: 'completed', kind: 'tool',
+                detail: 'Finished scanning fixture transcript.',
+              })));
+              controller.enqueue(encoder.encode(frame('follow_ups', {
+                followUps: ['Inspect inactive panes?', 'Check heap?', 'Review scroll trace?'],
+              })));
+              controller.enqueue(encoder.encode(frame('done', { stopReason: 'end_turn' })));
+              controller.close();
+            };
+            if (controlledStream) { window.__MICHI_PERF_STREAM__ = { advance, finish }; return; }
+            await advance(chunkCount);
+            finish();
           },
         });
         return new Response(stream, {
@@ -346,13 +353,14 @@ async function installPerfInit(page: Page, paneCount: number) {
     };
   }, {
     state: makeSavedState(paneCount),
+    controlledStream,
     chunkCount: LONG ? (MESSAGE_COUNT >= 5000 ? FIVE_THOUSAND_CHUNKS : CHUNK_COUNT) : 96,
     streamingMarkdownBlocks: STREAMING_MARKDOWN_BLOCKS,
     markdownReinterpretHz: MARKDOWN_REINTERPRET_HZ,
   });
 }
 
-async function bootHeavyWorkspace(page: Page, paneCount: number) {
+async function bootHeavyWorkspace(page: Page, paneCount: number, controlledStream = false) {
   await installMockApi(page, LONG ? { custom: async (route) => {
     const pathname = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     let body: unknown;
@@ -363,7 +371,7 @@ async function bootHeavyWorkspace(page: Page, paneCount: number) {
     } else return false;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }); return true;
   } } : {});
-  await installPerfInit(page, paneCount);
+  await installPerfInit(page, paneCount, controlledStream);
   await page.goto('/');
   await page.getByText(`${paneCount} Pane Heavy Perf`).first().waitFor({ state: 'visible', timeout: 15_000 });
   await openHeavyThread(page);
@@ -679,6 +687,38 @@ test('a pane streaming off the strip renders none of its chunks until it scrolls
   }, far);
   await expect(pane(far).getByText('Inspect inactive panes?')).toBeVisible({ timeout: 15_000 });
   expect(await renders()).toBeGreaterThan(offStrip);
+});
+
+test('a hidden phone pane renders no streamed chunks and catches up when shown', async ({ page }) => {
+  test.skip(LONG);
+  await bootHeavyWorkspace(page, 2, true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
+  const show = async (title: string) => {
+    await trigger.click();
+    await page.getByRole('navigation', { name: 'Branches and panes' }).getByRole('button', { name: title, exact: true }).click();
+  };
+  const pane = page.locator('.terminal-pane[data-node-id="n0"]');
+  await show('Heavy pane 0');
+  await submitToPane(page, 'n0', 'stream while hidden on a phone');
+  await expect(pane.locator('[data-streaming-tail="true"]')).toBeVisible();
+  await page.waitForFunction(() => !!window.__MICHI_PERF_STREAM__);
+  await show('Heavy pane 1');
+  await expect(pane).toBeHidden();
+  // Settle the focus/visibility transition before sending only chunk events.
+  await page.waitForTimeout(300);
+  const renders = () => page.evaluate(() => window.__MICHI_RENDER_COUNTERS__?.counts['PaneMessageList:n0'] ?? 0);
+  const frozen = await renders();
+  await page.evaluate(async () => { await window.__MICHI_PERF_STREAM__!.advance(24); });
+  await page.waitForTimeout(100);
+  expect(await renders()).toBe(frozen);
+  await expect(pane.getByText(/streamed token batch 23/)).toHaveCount(0);
+  await page.evaluate(() => window.__MICHI_PERF_STREAM__!.finish());
+  await show('Heavy pane 0');
+  await expect(pane.getByText(/streamed token batch 23/)).toBeVisible();
+  // The finished turn caught up too; a phone folds its follow-ups under Explore further.
+  await expect(pane.getByText('Explore further')).toBeVisible({ timeout: 15_000 });
+  expect(await renders()).toBeGreaterThan(frozen);
 });
 
 test('6 pane heavy scroll and streaming pressure', async ({ page }) => {

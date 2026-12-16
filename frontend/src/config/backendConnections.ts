@@ -24,6 +24,17 @@ const connectionListeners = new Set<() => void>();
 let activeConnectionId = LOCAL_BACKEND_CONNECTION_ID;
 const workspaceConnections = new Map<string, string>();
 const nodeConnections = new Map<string, string>();
+const workspaceNames = new Map<string, string>();
+
+/** A workspace's name as the sidebar has it, for copy that only holds an id (a send to another machine). */
+export function knownWorkspaceName(workspaceId: string): string | undefined {
+  return workspaceNames.get(workspaceId);
+}
+
+/** A saved connection's name: what the user called that machine. */
+export function knownConnectionName(connectionId: string): string | undefined {
+  return knownConnections.find((connection) => connection.id === connectionId)?.name;
+}
 
 export function setKnownBackendConnections(connections: BackendConnectionSummary[]): void {
   knownConnections = [LOCAL_BACKEND_CONNECTION, ...connections.filter((connection) => connection.id !== LOCAL_BACKEND_CONNECTION_ID)];
@@ -61,11 +72,13 @@ export function setActiveBackendConnectionId(connectionId: string | undefined): 
 }
 
 export function indexBackendProjects(
-  projects: Array<{ id: string; backendConnectionId?: string; chatIds: string[] }>,
+  projects: Array<{ id: string; backendConnectionId?: string; chatIds: string[]; name?: string }>,
 ): void {
   workspaceConnections.clear();
   nodeConnections.clear();
+  workspaceNames.clear();
   for (const project of projects) {
+    if (project.name) workspaceNames.set(project.id, project.name);
     const identity = remoteEntityIdentity(project.id);
     if (identity && project.backendConnectionId && identity.connectionId !== project.backendConnectionId) {
       throw new Error('Workspace belongs to a different backend connection');

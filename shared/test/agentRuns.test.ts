@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, isAgentRunTerminal, parseAgentRunBackupFragmentV2, isValidAgentRunTransition, parseAgentRunDtoV1, parseSpawnAgentRunRequestV1, isDelegatedSubagentRun } from '../src/index';
+import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, isAgentRunTerminal, parseAgentRunBackupFragmentV2, isValidAgentRunTransition, parseAgentRunDtoV1, parseSpawnAgentRunRequestV1, isDelegatedSubagentRun, type ParentInvocationAnchorV1 } from '../src/index';
 
 test('an Agent Run is terminal exactly when the state machine leaves it nowhere to go', () => {
   const statuses = Object.values(AgentRunStatus);
@@ -109,4 +109,47 @@ test('writable folders ride on read-write environments only, normalized', () => 
   assert.deepEqual(parseAgentRunDtoV1({ ...run, executionEnvironment: snapshot }).executionEnvironment.writable, ['docs']);
   assert.throws(() => parseAgentRunDtoV1({ ...run, executionEnvironment: { ...run.executionEnvironment, kind: 'shared_workspace', access: 'read_only', writable: ['docs'] } }),
     /executionEnvironment.writable/);
+});
+
+test('the machine reach (full access) rides on a read-write shared workspace without folders only', () => {
+  const request = { ...run, agentId: 'agent', ephemeralDefinition: null, permissionRestriction: null, runTtlMs: null };
+  const parse = (environment: unknown) => parseSpawnAgentRunRequestV1({ ...request, environment }).environment;
+  const full = { version: 1, kind: 'shared_workspace', access: 'read_write', reach: 'machine' };
+  assert.deepEqual(parse(full), full);
+  for (const environment of [
+    { ...full, access: 'read_only' },
+    { ...full, writable: ['docs'] },
+    { ...full, reach: 'everything' },
+    { version: 1, kind: 'git_worktree', reach: 'machine' },
+    { version: 1, kind: 'auto', reach: 'machine' },
+  ]) assert.throws(() => parse(environment), /environment.reach/, JSON.stringify(environment));
+  const snapshot = { ...run.executionEnvironment, kind: 'shared_workspace', access: 'read_write', reach: 'machine' };
+  assert.equal(parseAgentRunDtoV1({ ...run, executionEnvironment: snapshot }).executionEnvironment.reach, 'machine');
+  for (const environment of [{ ...snapshot, access: 'read_only' }, { ...snapshot, writable: ['docs'] }, { ...snapshot, kind: 'git_worktree', baseCommit: 'abc123' }]) {
+    assert.throws(() => parseAgentRunDtoV1({ ...run, executionEnvironment: environment }), /executionEnvironment.reach/, JSON.stringify(environment));
+  }
+});
+
+test('a stored Run whose Parent was deleted reads with no Parent; a spawn request still needs one', () => {
+  const none = { parentRunId: null, parentAttemptId: null, parentNodeId: null, parentTurnId: null, parentMessageId: null, parentToolCallId: null };
+  const anchorsOf = (dto: ParentInvocationAnchorV1) => Object.fromEntries(Object.keys(none).map((key) => [key, dto[key as keyof ParentInvocationAnchorV1]]));
+  const delegated = { ...run, invocationMode: AgentRunInvocationMode.Delegated, status: AgentRunStatus.Completed, completedAt: 200 };
+  // SQLite nulls each Parent column on its own as the chat, its turn or message, or the Parent Run or Attempt goes.
+  for (const left of [
+    { parentToolCallId: 'tool' },
+    { parentTurnId: 'turn', parentToolCallId: 'tool' },
+    { parentNodeId: 'chat', parentTurnId: 'turn', parentToolCallId: 'tool' },
+    { parentAttemptId: 'attempt', parentToolCallId: 'tool' },
+    {},
+  ]) assert.deepEqual(anchorsOf(parseAgentRunDtoV1({ ...delegated, ...none, ...left })), none, JSON.stringify(left));
+  assert.deepEqual(anchorsOf(parseAgentRunDtoV1({ ...delegated, ...none, parentRunId: 'parent', parentToolCallId: 'tool' })),
+    { ...none, parentRunId: 'parent', parentToolCallId: 'tool' });
+  assert.equal(isDelegatedSubagentRun(parseAgentRunDtoV1({ ...delegated, ...none, parentToolCallId: 'tool' })), false);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, ...none, parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'message' }),
+    /manual invocation cannot have Parent anchors/);
+
+  const request = { ...run, invocationMode: AgentRunInvocationMode.Delegated, agentId: 'agent', ephemeralDefinition: null,
+    permissionRestriction: null, runTtlMs: null, environment: { version: 1, kind: 'git_worktree' } };
+  assert.throws(() => parseSpawnAgentRunRequestV1({ ...request, parentToolCallId: 'tool' }), /requires parentMessageId/);
+  assert.throws(() => parseSpawnAgentRunRequestV1(request), /delegated invocation requires a Parent anchor/);
 });

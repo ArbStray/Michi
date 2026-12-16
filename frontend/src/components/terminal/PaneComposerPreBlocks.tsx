@@ -10,7 +10,8 @@ import { fadePreBlock, usePreBlockArrival } from './preBlockArrival';
 import { useFresh } from '../../motion/useFresh';
 import { Button } from '../ui/controls';
 import { AssistantAttachmentsPreBlock } from './assistant/AssistantAttachments';
-import { CloseIcon, CornerDownRightIcon, EditIcon, FileIcon } from './icons';
+import { CloseIcon, CornerDownRightIcon, EditIcon, FileIcon, WarningIcon } from './icons';
+import type { AttachmentModelBlock } from './attachmentModelBlock';
 import { oneLine, sourceMeta } from './ContextItem';
 import { ContextTray } from './ContextTray';
 import { useReviewDrafts } from '../../state/reviewDrafts';
@@ -77,6 +78,10 @@ interface PaneComposerPreBlocksProps {
   onRemovePendingComment: (commentId: string) => void;
   onDismissQuote: () => void;
   onRemovePendingAttachment: (attachmentId: string) => void;
+  /** The attachments the next send's model can't read, held before the send. */
+  attachmentBlock?: AttachmentModelBlock | null;
+  /** Opens the model picker from the block's Switch model. */
+  onSwitchModel?: (trigger: HTMLButtonElement, keyboard: boolean) => void;
 }
 
 export function PaneComposerPreBlocks({
@@ -94,6 +99,8 @@ export function PaneComposerPreBlocks({
   onRemovePendingComment,
   onDismissQuote,
   onRemovePendingAttachment,
+  attachmentBlock,
+  onSwitchModel,
 }: PaneComposerPreBlocksProps) {
   const queued = node.pendingQueued ?? NO_QUEUE;
   // A quote has no timestamp: it is new when it appears after the composer mounted.
@@ -140,28 +147,41 @@ export function PaneComposerPreBlocks({
           : undefined}
       />
 
-      <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={onRemovePendingAttachment} />
+      <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={onRemovePendingAttachment}
+        block={attachmentBlock} onSwitchModel={onSwitchModel} />
     </>
   );
 }
 
-/** The composer's pending attachments: image thumbnails, other files as chips. */
-export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
+/**
+ * The composer's pending attachments: image thumbnails, other files as chips.
+ * Those the next send's model can't read (`block`) are dimmed and marked ⚠,
+ * and a line under them says why, with Switch model and Remove: on a phone,
+ * where the send plate has no tip, it is the only place the reason shows.
+ */
+export function PendingAttachmentRow({ items, workspaceId, onRemove, block, onSwitchModel }: {
   items: readonly PanePendingAttachment[];
   workspaceId?: string;
   onRemove: (attachmentId: string) => void;
+  block?: AttachmentModelBlock | null;
+  onSwitchModel?: (trigger: HTMLButtonElement, keyboard: boolean) => void;
 }) {
   const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
   const arrival = usePreBlockArrival();
   if (items.length === 0) return null;
+  const blocked = (id: string) => !!block?.ids.has(id) || undefined;
+  const mark = <span className="t-att-pending-warn" aria-hidden="true"><WarningIcon size="sm" /></span>;
   return (
+    <>
     <div className="t-att-pending-row">
       {items.map((p) => {
         const thumbSrc = artifactHasImagePreview(p.name) ? attachmentImageUrl(p.workspaceId ?? workspaceId, p) : null;
 
         if (thumbSrc && !broken.has(thumbSrc)) {
           return (
-            <span ref={arrival} key={p.id} title={p.name} className="t-att-pending-item t-reveal-host" style={{ display: 'inline-block' }}>
+            <span ref={arrival} key={p.id} title={p.name} className="t-att-pending-item t-reveal-host" style={{ display: 'inline-block' }}
+              data-blocked={blocked(p.id)}>
+              {blocked(p.id) && mark}
               <img
                 src={thumbSrc}
                 alt={p.name}
@@ -181,8 +201,9 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
         }
 
         return (
-          <span ref={arrival} key={p.id} className="t-att-pending-item t-att-pending-file t-reveal-host" title={p.absPath}>
-            <FileIcon size="sm" style={{ opacity: 0.7, flexShrink: 0 }} />
+          <span ref={arrival} key={p.id} className="t-att-pending-item t-att-pending-file t-reveal-host" title={p.absPath}
+            data-blocked={blocked(p.id)}>
+            {blocked(p.id) ? mark : <FileIcon size="sm" style={{ opacity: 0.7, flexShrink: 0 }} />}
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 }}>
               {p.name}
             </span>
@@ -198,6 +219,16 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove }: {
         );
       })}
     </div>
+    {block && block.ids.size > 0 && (
+      <div className="t-att-pending-block" role="status">
+        <span className="t-att-pending-block-reason"><WarningIcon size="sm" aria-hidden="true" /><span>{block.reason}</span></span>
+        {onSwitchModel && (
+          <Button size="sm" variant="ghost" onClick={(event) => onSwitchModel(event.currentTarget, event.detail === 0)}>Switch model</Button>
+        )}
+        <Button size="sm" variant="ghost" onClick={() => { for (const id of block.ids) onRemove(id); }}>{block.removeLabel}</Button>
+      </div>
+    )}
+    </>
   );
 }
 

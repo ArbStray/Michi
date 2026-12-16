@@ -141,7 +141,7 @@ const TRUSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
  */
 export const MICHI_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   ...PAGE_TOOL_NAMES, ...SCHEDULED_JOB_TOOL_NAMES, ...MEMORY_TOOL_NAMES, ...ARTIFACT_TOOL_NAMES, ...AGENT_RUN_TOOL_NAMES,
-  'read_settings', 'update_settings', 'update_workspace_instructions', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
+  'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
   'list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates',
   'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread',
   'show_to_user', 'list_ready_models', 'propose_multi_model_plan', 'propose_workflow', 'run_workflow', 'list_workflows',
@@ -681,3 +681,19 @@ export function observeTurnTrust(ref: TurnRef, runtimeId: string | undefined, ev
     });
   }
 }
+
+/**
+ * The chat's running turn read content from outside the conversation (an
+ * untrusted source: services/turnTrust.ts), or its live session took in
+ * check-in material on an earlier turn; a read that fails counts as one.
+ */
+export function readOutsideContent(nodeId: string): boolean {
+  try {
+    return activeCompanionTaint(nodeId) !== null || activeTurnTrust(nodeId)?.untrusted === true;
+  } catch {
+    return true;
+  }
+}
+
+/** Why an otherwise direct change asks for single-use approval. */
+export const OUTSIDE_CONTENT_LINE = "Michi asks because this conversation read content from outside it.";

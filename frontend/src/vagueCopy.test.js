@@ -197,6 +197,7 @@ const CODE_COPY = {
   'config/backendIdentity.ts': ['node:', 'node:remote:'],
   'services/api/persistence.ts': ['/nodes/', '/nodes'],
   'services/api/sessions.ts': ['/nodes/'],
+  'services/api/autoContinue.ts': ['/nodes/'],
   'services/serverAttention.ts': [':node:'],
   'services/attention/policy.ts': ['node:'],
   'state/chatStore.tsx': ['/nodes/'],

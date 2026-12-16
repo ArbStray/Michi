@@ -7,6 +7,7 @@ import {
   buildContinuationPrompt,
   conversationEnding,
   createDurableTurn,
+  parseAutoContinuePlan,
   parseAutoContinueSource,
   parseTurnEndMark,
   turnEndMarkOf,
@@ -45,8 +46,33 @@ describe('turn end marks', () => {
     const source = { n: 2, of: 3, reason: 'max_tokens' as const, fromTurnId: 't1' };
     assert.deepEqual(parseAutoContinueSource(source), source);
     assert.equal(parseAutoContinueSource({ ...source, n: 4 }), undefined, 'more than the cap it names');
-    assert.equal(parseAutoContinueSource({ ...source, reason: 'auth' }), undefined);
+    assert.equal(parseAutoContinueSource({ ...source, reason: 'future-reason' }), undefined);
     assert.equal(autoContinueLabel(source), '[auto-continue 2/3 · max_tokens]');
+  });
+
+  test('a usage limit\'s and a throttle\'s continuation: their source line, prompt and the plan their failed answer records', () => {
+    const limited = { n: 1, of: 1, reason: 'limited' as const, fromTurnId: 't1' };
+    assert.deepEqual(parseAutoContinueSource(limited), limited);
+    assert.equal(autoContinueLabel(limited), '[auto-continue 1/1 · limited]');
+    assert.equal(autoContinueLabel({ n: 3, of: 5, reason: 'throttled' }), '[auto-continue 3/5 · throttled]');
+    assert.match(buildContinuationPrompt([{ role: 'user', text: 'Ship it' }], 'limited', 'auto')!, /reached a usage limit, which has reset since/);
+    assert.match(buildContinuationPrompt([{ role: 'user', text: 'Ship it' }], 'throttled', 'auto')!, /turned requests away for a while/);
+    const plan = { reason: 'limited' as const, at: 2_000, n: 1, of: 1, resetsAt: 1_900 };
+    assert.deepEqual(parseAutoContinuePlan(plan), plan);
+    assert.deepEqual(parseAutoContinuePlan({ reason: 'throttled', at: 5, n: 2, of: 5, resetsAt: 'soon' }), { reason: 'throttled', at: 5, n: 2, of: 5 });
+    for (const bad of [null, [], { ...plan, reason: 'quota' }, { ...plan, at: Number.NaN }, { ...plan, n: 2 }, { ...plan, n: 0 }]) {
+      assert.equal(parseAutoContinuePlan(bad), undefined);
+    }
+  });
+
+  test('restart continuation uses the existing source line and checks uncertain side effects', () => {
+    const source = { n: 1, of: 3, reason: 'restart' as const, fromTurnId: 'interrupted' };
+    assert.deepEqual(parseAutoContinueSource(source), source);
+    assert.equal(autoContinueLabel(source), '[auto-continue 1/3 · backend restarted]');
+    const prompt = buildContinuationPrompt([{ role: 'user', text: 'Publish the release' }], 'restart', 'auto')!;
+    assert.match(prompt, /a command or other action it started may have finished or may still be running/);
+    assert.match(prompt, /Before you repeat one that changes state, confirm it did not take effect and is not still running/);
+    assert.match(prompt, /if you cannot tell, say so instead of repeating it/);
   });
 });
 

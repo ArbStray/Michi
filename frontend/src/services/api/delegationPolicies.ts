@@ -1,5 +1,5 @@
 import {
-  delegationAccessOf, DELEGATION_SCOPES, isReasoningLevel, isServiceTierId, readApiError,
+  delegationAccessOf, delegationAccessTakesFolders, DELEGATION_SCOPES, isReasoningLevel, isServiceTierId, readApiError,
   type AgentRunDelegationV1, type DelegationLimitsV1, type DelegationPolicyBodyV1,
   type DelegationPolicyDraftV1 as SharedDraft, type DelegationPolicyV1 as SharedPolicy, type DelegationProfileV1,
   type DelegationRuleV1, type DelegationScope,
@@ -20,7 +20,7 @@ import { isUiTokenRefusal, sendWithUiToken } from './uiToken';
 
 export {
   DELEGATION_ACCESS, DELEGATION_POLICY_LIMITS as DELEGATION_LIMITS, DELEGATION_PROFILE_NAME as PROFILE_NAME, DELEGATION_SCOPES,
-  DELEGATION_TASK_CLASS as TASK_CLASS,
+  DELEGATION_TASK_CLASS as TASK_CLASS, delegationAccessAvailable, delegationAccessTakesFolders,
 } from 'michi-shared';
 export type {
   DelegationAccess, DelegationLimitsV1, DelegationPolicyBodyV1, DelegationProfileV1, DelegationRuleV1, DelegationScope, NativeSubagentMode,
@@ -80,9 +80,10 @@ function parseRule(value: unknown): DelegationRuleV1 | null {
   const raw = record(value);
   const taskClass = text(raw?.taskClass);
   const profile = text(raw?.profile);
+  // A rule saved before the four tiers (write, scoped_write) reads as folder, a scoped one with its folders.
   const access = delegationAccessOf(raw?.access);
   if (!raw || !taskClass || !profile || !access) return null;
-  const writable = writableFolders(raw.writable);
+  const writable = delegationAccessTakesFolders(access) ? writableFolders(raw.writable) : undefined;
   const base = raw.worktreeBase;
   const when = text(raw.when);
   return { taskClass, profile, access, ...(writable ? { writable } : {}),
@@ -238,6 +239,12 @@ export interface DelegationViewV1 {
   usage: DelegationUsageV1 | null;
   /** While the scope has no policy: the nearest one above it, which it follows. */
   inherited: { scope: DelegationScope; policy: DelegationPolicyV1; usage: DelegationUsageV1 | null } | null;
+  /**
+   * Whether the scope's workspace is a Git repository, where the backend's
+   * view says so (a workspace or a chat). Absent, the page offers every tier
+   * without saying which can run here.
+   */
+  workspaceIsGit?: boolean;
 }
 
 /** The scopes above `ref`, as refs, nearest first: a chat follows its workspace's, then the user's. */
@@ -281,6 +288,7 @@ export async function fetchDelegationView(connectionId: string, ref: DelegationS
     usage: parseUsage(raw.usage, operation),
     inherited: inheritedRaw && inheritedScope && inheritedPolicy
       ? { scope: inheritedScope, policy: inheritedPolicy, usage: parseUsage(inheritedRaw.usage, operation) } : null,
+    ...(typeof raw.workspaceIsGit === 'boolean' ? { workspaceIsGit: raw.workspaceIsGit } : {}),
   };
 }
 

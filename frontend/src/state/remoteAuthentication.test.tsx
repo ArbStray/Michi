@@ -4,7 +4,7 @@ import { closeRemoteAuthentication, completeRemoteAuthentication, getRemoteAuthe
 import { indexBackendProjects, setKnownBackendConnections } from '../config/backendConnections';
 vi.mock('../../../shared/src/remoteCredentials', () => ({ REMOTE_CREDENTIALS: {
   name: 'Example SSO', localAction: 'Refresh Example SSO on this computer', localCommand: ['example-login'],
-  remoteCommand: ['example-login', '--remote'], remoteCookie: null,
+  remoteCommand: ['example-login', '--remote'], remoteCheckCommand: null,
   remoteCredentialError: /example-login|example sso.*expired/i, localCredentialError: null,
 } }));
 afterEach(() => { closeRemoteAuthentication(); for (const key of ['runtime:remote', 'incident', 'other']) completeRemoteAuthentication(key); setKnownBackendConnections([]); indexBackendProjects([]); });

@@ -153,7 +153,9 @@ describe('Pi todo tool plan: tool call -> plan event -> persistence -> replay ->
       [entry('Write tests', 'pending'), entry('Implement tool', 'completed')],
       turnOnePlan,
     ], 'one plan per change; the failed update and the list emit none');
-    const todoChips = events.filter((event) => event.event === 'tool_call_update' && event.data.title === 'todo');
+    // Each todo call is named on its tool_call; its end comes on an update of that call.
+    const todoIds = new Set(events.flatMap((event) => event.event === 'tool_call' && event.data.title === 'todo' ? [event.data.toolCallId] : []));
+    const todoChips = events.filter((event) => event.event === 'tool_call_update' && todoIds.has(event.data.toolCallId));
     assert.deepEqual(todoChips.map((event) => (event.data as { status: string }).status),
       ['completed', 'completed', 'completed', 'failed', 'completed'], 'no Ask prompt blocked the tool');
     assert.equal(events.some((event) => event.event === 'permission_request'), false);

@@ -54,4 +54,23 @@ describe('copyImage', () => {
     expect(writeClipboardImage).toHaveBeenCalledWith(bytes.buffer);
     await expect(copyImage(png)).resolves.toBe(false);
   });
+
+  it('frees the canvas that turned another image type into PNG', async () => {
+    // A photo's canvas holds width × height × 4 bytes until it is sized to 0;
+    // iPhone Safari caps the total all canvases may hold.
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({ drawImage: vi.fn() }),
+      toBlob: (done: (png: Blob | null) => void) => done(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })),
+    };
+    vi.stubGlobal('document', { createElement: () => canvas });
+    vi.stubGlobal('Image', class { src = ''; naturalWidth = 3840; naturalHeight = 2160; decode() { return Promise.resolve(); } });
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:photo', revokeObjectURL: vi.fn() });
+    const writeClipboardImage = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('window', { electron: { writeClipboardImage } });
+    await expect(copyImage(new Blob([new Uint8Array([255, 216])], { type: 'image/jpeg' }))).resolves.toBe(true);
+    expect(writeClipboardImage).toHaveBeenCalledTimes(1);
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
+  });
 });

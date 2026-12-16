@@ -758,7 +758,7 @@ table companion_item_work
   | workspace_id TEXT NOT NULL,
   | node_id TEXT NOT NULL,
   | created_at INTEGER NOT NULL
-  | )
+  | , start_error TEXT)
   column 0 id TEXT; pk 1
   column 1 owner_user_id TEXT; not null; default 'local-user'
   column 2 item_id TEXT; not null
@@ -770,6 +770,7 @@ table companion_item_work
   column 8 workspace_id TEXT; not null
   column 9 node_id TEXT; not null
   column 10 created_at INTEGER; not null
+  column 11 start_error TEXT
 index idx_companion_item_work_item on companion_item_work; origin c (owner_user_id, item_id, created_at)
   | CREATE INDEX idx_companion_item_work_item ON companion_item_work(owner_user_id, item_id, created_at DESC)
 index idx_companion_item_work_key on companion_item_work; unique; origin c; partial (owner_user_id, work_key)
@@ -1081,6 +1082,57 @@ index idx_contexts_workspace on contexts; origin c (workspace_id)
   | CREATE INDEX idx_contexts_workspace ON contexts(workspace_id)
 index sqlite_autoindex_contexts_1 on contexts; unique; origin pk (id)
 index sqlite_autoindex_contexts_2 on contexts; unique; origin u (workspace_id, name)
+table cr_follow_events
+  | CREATE TABLE cr_follow_events (
+  | follow_id TEXT NOT NULL REFERENCES cr_follows(id) ON DELETE CASCADE,
+  | event_key TEXT NOT NULL,
+  | wake_id TEXT,
+  | created_at INTEGER NOT NULL,
+  | PRIMARY KEY (follow_id, event_key)
+  | )
+  column 0 follow_id TEXT; not null; pk 1
+  column 1 event_key TEXT; not null; pk 2
+  column 2 wake_id TEXT
+  column 3 created_at INTEGER; not null
+  foreign key 0.0 follow_id -> cr_follows(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_cr_follow_events_wake on cr_follow_events; origin c; partial (wake_id)
+  | CREATE INDEX idx_cr_follow_events_wake ON cr_follow_events (wake_id) WHERE wake_id IS NOT NULL
+index sqlite_autoindex_cr_follow_events_1 on cr_follow_events; unique; origin pk (follow_id, event_key)
+table cr_follows
+  | CREATE TABLE cr_follows (
+  | id TEXT PRIMARY KEY,
+  | owner_user_id TEXT NOT NULL,
+  | workspace_id TEXT NOT NULL,
+  | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+  | cr TEXT NOT NULL,
+  | origin TEXT NOT NULL CHECK (origin IN ('agent', 'user')),
+  | -- The turn that started (or last renewed) the follow.
+  | turn_id TEXT,
+  | state TEXT NOT NULL DEFAULT 'watching' CHECK (state IN ('watching', 'ended')),
+  | ended_reason TEXT,
+  | -- 1 once what the CR already had when the follow began is recorded as seen.
+  | seeded INTEGER NOT NULL DEFAULT 0 CHECK (seeded IN (0, 1)),
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL,
+  | UNIQUE (node_id, cr)
+  | )
+  column 0 id TEXT; pk 1
+  column 1 owner_user_id TEXT; not null
+  column 2 workspace_id TEXT; not null
+  column 3 node_id TEXT; not null
+  column 4 cr TEXT; not null
+  column 5 origin TEXT; not null
+  column 6 turn_id TEXT
+  column 7 state TEXT; not null; default 'watching'
+  column 8 ended_reason TEXT
+  column 9 seeded INTEGER; not null; default 0
+  column 10 created_at INTEGER; not null
+  column 11 updated_at INTEGER; not null
+  foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_cr_follows_watching on cr_follows; origin c; partial (cr)
+  | CREATE INDEX idx_cr_follows_watching ON cr_follows (cr) WHERE state = 'watching'
+index sqlite_autoindex_cr_follows_1 on cr_follows; unique; origin pk (id)
+index sqlite_autoindex_cr_follows_2 on cr_follows; unique; origin u (node_id, cr)
 table delegation_policies
   | CREATE TABLE delegation_policies (
   | id TEXT PRIMARY KEY,
@@ -2307,7 +2359,7 @@ table nodes
   | CHECK (
   | agent_effective_definition IS NULL OR
   | (json_valid(agent_effective_definition) AND json_extract(agent_effective_definition, '$.version') IS NOT NULL)
-  | ), pinned_at INTEGER, runtime_engine TEXT, permission_mode TEXT CHECK (permission_mode IN ('ask', 'trust', 'yolo')), crew_memory_mode TEXT CHECK (crew_memory_mode IN ('persistent', 'incognito', 'temporary')), forked_from_node_id TEXT, fork_boundary_message_id TEXT, inherited_message_count INTEGER NOT NULL DEFAULT 0, page_id TEXT REFERENCES pages(id) ON DELETE SET NULL, maintenance_job_id TEXT, viewed_at INTEGER, permission_approve_for_me INTEGER NOT NULL DEFAULT 0 CHECK (permission_approve_for_me IN (0, 1)), ultracode INTEGER NOT NULL DEFAULT 0 CHECK (ultracode IN (0, 1)), completion_seq INTEGER NOT NULL DEFAULT 0, last_completed_at INTEGER, last_completed_turn_id TEXT, seen_completion_seq INTEGER NOT NULL DEFAULT 0, scheduled_only_job_id TEXT, multi_model_run_id TEXT, fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (fresh_context IN (0, 1)), memory_mode TEXT, service_tier TEXT, origin TEXT CHECK (origin IN ('scheduled', 'michi')), origin_job_id TEXT, claimed_at INTEGER)
+  | ), pinned_at INTEGER, runtime_engine TEXT, permission_mode TEXT CHECK (permission_mode IN ('ask', 'trust', 'yolo')), crew_memory_mode TEXT CHECK (crew_memory_mode IN ('persistent', 'incognito', 'temporary')), forked_from_node_id TEXT, fork_boundary_message_id TEXT, inherited_message_count INTEGER NOT NULL DEFAULT 0, page_id TEXT REFERENCES pages(id) ON DELETE SET NULL, maintenance_job_id TEXT, viewed_at INTEGER, permission_approve_for_me INTEGER NOT NULL DEFAULT 0 CHECK (permission_approve_for_me IN (0, 1)), ultracode INTEGER NOT NULL DEFAULT 0 CHECK (ultracode IN (0, 1)), completion_seq INTEGER NOT NULL DEFAULT 0, last_completed_at INTEGER, last_completed_turn_id TEXT, seen_completion_seq INTEGER NOT NULL DEFAULT 0, scheduled_only_job_id TEXT, multi_model_run_id TEXT, fresh_context INTEGER NOT NULL DEFAULT 0 CHECK (fresh_context IN (0, 1)), memory_mode TEXT, service_tier TEXT, origin TEXT CHECK (origin IN ('scheduled', 'michi')), origin_job_id TEXT, claimed_at INTEGER, pending_model_change TEXT)
   column 0 id TEXT; pk 1
   column 1 workspace_id TEXT; not null
   column 2 tree_id TEXT
@@ -2368,6 +2420,7 @@ table nodes
   column 57 origin TEXT
   column 58 origin_job_id TEXT
   column 59 claimed_at INTEGER
+  column 60 pending_model_change TEXT
   foreign key 0.0 page_id -> pages(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 agent_definition_id -> agent_definitions(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 2.0 parent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
@@ -3334,6 +3387,156 @@ trigger home_summary_page_update on pages
   | UPDATE home_summary_discovery SET input_version=input_version+1
   | WHERE owner_user_id IN (OLD.owner_user_id,NEW.owner_user_id);
   | END
+table peer_inbound_replies
+  | CREATE TABLE peer_inbound_replies (
+  | machine_id TEXT NOT NULL,
+  | request_id TEXT NOT NULL,
+  | seq INTEGER NOT NULL,
+  | wake_id TEXT,
+  | created_at INTEGER NOT NULL,
+  | PRIMARY KEY (machine_id, request_id)
+  | )
+  column 0 machine_id TEXT; not null; pk 1
+  column 1 request_id TEXT; not null; pk 2
+  column 2 seq INTEGER; not null
+  column 3 wake_id TEXT
+  column 4 created_at INTEGER; not null
+index sqlite_autoindex_peer_inbound_replies_1 on peer_inbound_replies; unique; origin pk (machine_id, request_id)
+table peer_inbound_requests
+  | CREATE TABLE "peer_inbound_requests" (
+  | source_machine_id TEXT NOT NULL,
+  | request_id TEXT NOT NULL,
+  | source_machine_name TEXT NOT NULL,
+  | -- The caller's connection to this machine: ids handed back are written as remote:<it>:<id>.
+  | caller_connection_id TEXT NOT NULL,
+  | op TEXT NOT NULL CHECK (op IN ('send_message', 'start_thread', 'start_run', 'create_scheduled_job')),
+  | -- What makes two requests with one id the same write (op, target and text).
+  | args_hash TEXT NOT NULL,
+  | workspace_id TEXT NOT NULL,
+  | node_id TEXT NOT NULL,
+  | tree_id TEXT,
+  | turn_id TEXT NOT NULL,
+  | title TEXT,
+  | text TEXT NOT NULL,
+  | from_node_id TEXT NOT NULL,
+  | from_title TEXT NOT NULL,
+  | hop INTEGER NOT NULL,
+  | reply_returns INTEGER NOT NULL CHECK (reply_returns IN (0, 1)),
+  | -- start_thread: the runtime and permission choice the card named.
+  | runtime_id TEXT,
+  | permission_choice TEXT,
+  | state TEXT NOT NULL CHECK (state IN ('awaiting_approval', 'approved', 'started', 'declined', 'failed')),
+  | detail TEXT,
+  | -- 1 once its reply (or its decline) is in peer_reply_events.
+  | reply_queued INTEGER NOT NULL DEFAULT 0 CHECK (reply_queued IN (0, 1)),
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL,
+  | decided_at INTEGER,
+  | payload TEXT,
+  | entity_id TEXT,
+  | PRIMARY KEY (source_machine_id, request_id)
+  | )
+  column 0 source_machine_id TEXT; not null; pk 1
+  column 1 request_id TEXT; not null; pk 2
+  column 2 source_machine_name TEXT; not null
+  column 3 caller_connection_id TEXT; not null
+  column 4 op TEXT; not null
+  column 5 args_hash TEXT; not null
+  column 6 workspace_id TEXT; not null
+  column 7 node_id TEXT; not null
+  column 8 tree_id TEXT
+  column 9 turn_id TEXT; not null
+  column 10 title TEXT
+  column 11 text TEXT; not null
+  column 12 from_node_id TEXT; not null
+  column 13 from_title TEXT; not null
+  column 14 hop INTEGER; not null
+  column 15 reply_returns INTEGER; not null
+  column 16 runtime_id TEXT
+  column 17 permission_choice TEXT
+  column 18 state TEXT; not null
+  column 19 detail TEXT
+  column 20 reply_queued INTEGER; not null; default 0
+  column 21 created_at INTEGER; not null
+  column 22 updated_at INTEGER; not null
+  column 23 decided_at INTEGER
+  column 24 payload TEXT
+  column 25 entity_id TEXT
+index idx_peer_inbound_open on peer_inbound_requests; origin c; partial (state, updated_at)
+  | CREATE INDEX idx_peer_inbound_open ON peer_inbound_requests (state, updated_at)
+  | WHERE state IN ('awaiting_approval', 'approved') OR (state = 'started' AND reply_returns = 1 AND reply_queued = 0)
+index sqlite_autoindex_peer_inbound_requests_1 on peer_inbound_requests; unique; origin pk (source_machine_id, request_id)
+table peer_outbound_requests
+  | CREATE TABLE "peer_outbound_requests" (
+  | request_id TEXT PRIMARY KEY,
+  | connection_id TEXT NOT NULL,
+  | machine_id TEXT NOT NULL,
+  | op TEXT NOT NULL CHECK (op IN ('send_message', 'start_thread', 'start_run', 'create_scheduled_job')),
+  | -- The request body as sent; a retry sends it again unchanged.
+  | request TEXT NOT NULL,
+  | owner_user_id TEXT,
+  | workspace_id TEXT NOT NULL,
+  | caller_node_id TEXT NOT NULL,
+  | caller_turn_id TEXT,
+  | -- The reply turn's hop (THREAD_WAKE_MAX_HOPS).
+  | reply_hop INTEGER NOT NULL,
+  | wake INTEGER NOT NULL CHECK (wake IN (0, 1)),
+  | state TEXT NOT NULL CHECK (state IN ('unknown', 'awaiting_approval', 'started', 'declined', 'failed', 'replied')),
+  | -- The thread it reached (PeerThreadRefV1, in this machine's reference form).
+  | thread TEXT,
+  | detail TEXT,
+  | created_at INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL,
+  | run TEXT,
+  | job TEXT
+  | )
+  column 0 request_id TEXT; pk 1
+  column 1 connection_id TEXT; not null
+  column 2 machine_id TEXT; not null
+  column 3 op TEXT; not null
+  column 4 request TEXT; not null
+  column 5 owner_user_id TEXT
+  column 6 workspace_id TEXT; not null
+  column 7 caller_node_id TEXT; not null
+  column 8 caller_turn_id TEXT
+  column 9 reply_hop INTEGER; not null
+  column 10 wake INTEGER; not null
+  column 11 state TEXT; not null
+  column 12 thread TEXT
+  column 13 detail TEXT
+  column 14 created_at INTEGER; not null
+  column 15 updated_at INTEGER; not null
+  column 16 run TEXT
+  column 17 job TEXT
+index idx_peer_outbound_open on peer_outbound_requests; origin c; partial (connection_id)
+  | CREATE INDEX idx_peer_outbound_open ON peer_outbound_requests (connection_id)
+  | WHERE state IN ('unknown', 'awaiting_approval', 'started')
+index sqlite_autoindex_peer_outbound_requests_1 on peer_outbound_requests; unique; origin pk (request_id)
+table peer_reply_cursors
+  | CREATE TABLE peer_reply_cursors (
+  | machine_id TEXT PRIMARY KEY,
+  | after_seq INTEGER NOT NULL,
+  | updated_at INTEGER NOT NULL
+  | )
+  column 0 machine_id TEXT; pk 1
+  column 1 after_seq INTEGER; not null
+  column 2 updated_at INTEGER; not null
+index sqlite_autoindex_peer_reply_cursors_1 on peer_reply_cursors; unique; origin pk (machine_id)
+table peer_reply_events
+  | CREATE TABLE peer_reply_events (
+  | seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  | source_machine_id TEXT NOT NULL,
+  | request_id TEXT NOT NULL,
+  | body TEXT NOT NULL,
+  | created_at INTEGER NOT NULL,
+  | UNIQUE (source_machine_id, request_id)
+  | )
+  column 0 seq INTEGER; pk 1
+  column 1 source_machine_id TEXT; not null
+  column 2 request_id TEXT; not null
+  column 3 body TEXT; not null
+  column 4 created_at INTEGER; not null
+index sqlite_autoindex_peer_reply_events_1 on peer_reply_events; unique; origin u (source_machine_id, request_id)
 table review_drafts
   | CREATE TABLE review_drafts (
   | id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),
@@ -3636,7 +3839,8 @@ table scheduled_jobs
   | created_at INTEGER NOT NULL,
   | updated_at INTEGER NOT NULL
   | , conversation_cursor INTEGER, execution_kind TEXT NOT NULL DEFAULT 'scheduled'
-  | CHECK(execution_kind IN ('scheduled','maintenance')), visibility TEXT NOT NULL DEFAULT 'workspace')
+  | CHECK(execution_kind IN ('scheduled','maintenance')), visibility TEXT NOT NULL DEFAULT 'workspace', run_mode TEXT NOT NULL DEFAULT 'interactive'
+  | CHECK (run_mode IN ('interactive', 'unattended')))
   column 0 id TEXT; pk 1
   column 1 owner_user_id TEXT
   column 2 workspace_id TEXT; not null
@@ -3664,6 +3868,7 @@ table scheduled_jobs
   column 24 conversation_cursor INTEGER
   column 25 execution_kind TEXT; not null; default 'scheduled'
   column 26 visibility TEXT; not null; default 'workspace'
+  column 27 run_mode TEXT; not null; default 'interactive'
   foreign key 0.0 persistent_node_id -> nodes(id); on update NO ACTION; on delete SET NULL; match NONE
   foreign key 1.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_scheduled_jobs_due on scheduled_jobs; origin c (enabled, auto_paused, next_run_at)
@@ -3818,6 +4023,31 @@ table turn_changes
 index idx_turn_changes_kept on turn_changes; origin c; partial (created_at)
   | CREATE INDEX idx_turn_changes_kept ON turn_changes(created_at) WHERE state = 'kept'
 index sqlite_autoindex_turn_changes_1 on turn_changes; unique; origin pk (message_id)
+table turn_stream_events
+  | CREATE TABLE turn_stream_events (
+  | turn_id TEXT NOT NULL REFERENCES turns(turn_id) ON DELETE CASCADE,
+  | seq INTEGER NOT NULL,
+  | event_id TEXT NOT NULL,
+  | message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  | first_seq INTEGER NOT NULL,
+  | chunk_lengths TEXT,
+  | payload TEXT NOT NULL,
+  | PRIMARY KEY (turn_id, seq),
+  | CHECK (first_seq <= seq),
+  | CHECK (event_id = turn_id || ':' || seq)
+  | )
+  column 0 turn_id TEXT; not null; pk 1
+  column 1 seq INTEGER; not null; pk 2
+  column 2 event_id TEXT; not null
+  column 3 message_id TEXT; not null
+  column 4 first_seq INTEGER; not null
+  column 5 chunk_lengths TEXT
+  column 6 payload TEXT; not null
+  foreign key 0.0 message_id -> messages(id); on update NO ACTION; on delete CASCADE; match NONE
+  foreign key 1.0 turn_id -> turns(turn_id); on update NO ACTION; on delete CASCADE; match NONE
+index idx_turn_stream_events_message on turn_stream_events; origin c (message_id)
+  | CREATE INDEX idx_turn_stream_events_message ON turn_stream_events(message_id)
+index sqlite_autoindex_turn_stream_events_1 on turn_stream_events; unique; origin pk (turn_id, seq)
 table turn_trust
   | CREATE TABLE turn_trust (
   | node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -3977,7 +4207,7 @@ table work_conversation_worktrees
   | repository_root TEXT NOT NULL,
   | base_commit TEXT NOT NULL,
   | created_at INTEGER NOT NULL
-  | )
+  | , removed_at INTEGER, kept_reason TEXT, checked_at INTEGER)
   column 0 node_id TEXT; pk 1
   column 1 worktree_path TEXT; not null
   column 2 session_cwd TEXT; not null
@@ -3985,6 +4215,9 @@ table work_conversation_worktrees
   column 4 repository_root TEXT; not null
   column 5 base_commit TEXT; not null
   column 6 created_at INTEGER; not null
+  column 7 removed_at INTEGER
+  column 8 kept_reason TEXT
+  column 9 checked_at INTEGER
   foreign key 0.0 node_id -> nodes(id); on update NO ACTION; on delete CASCADE; match NONE
 index sqlite_autoindex_work_conversation_worktrees_1 on work_conversation_worktrees; unique; origin pk (node_id)
 table workflow_effects

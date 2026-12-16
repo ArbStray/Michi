@@ -4,7 +4,7 @@ import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import { useNow } from '../../../hooks/useNow';
 import { useBackgroundTasks } from '../../../state/workflowDomain';
 import { LineGlyphSwap, RevealOnShow } from '../agentBlockMotion';
-import { CheckIcon, ChevronRightIcon } from '../icons';
+import { CheckIcon, ChevronRightIcon, SpinnerIcon } from '../icons';
 import { formatElapsedMs } from '../toolCallGrouping/toolDuration';
 import { commandTitle } from './CommandCard';
 import { openBackgroundWork } from './backgroundWorkEvents';
@@ -81,7 +81,7 @@ export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeI
           <LineGlyphSwap glyph={done ? 'done' : 'running'} className="agent-line__ico" layerClassName="agent-line__glyph">
             {done
               ? <CheckIcon size="sm" className="background-commands-line__check" />
-              : <span className="background-commands-line__dots">{items.slice(0, 2).map((task) => <span key={task.taskId} className="term-dot-i term-dot-i--run" />)}</span>}
+              : <SpinnerIcon size="lg" variant="line" className="agent-line-spin" data-spinner="spinning" />}
           </LineGlyphSwap>
           <span className="agent-line__txt">
             <span className="agent-line__lead"><span className="agent-line__layer">{lead}</span></span>

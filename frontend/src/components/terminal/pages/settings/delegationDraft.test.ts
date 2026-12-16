@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DelegationPolicyBodyV1 } from '../../../../services/api/delegationPolicies';
-import { baseProfileName, compactTokens, draftProblems, limitsLine, newRoute, routeTaskClass, slugTaskClass, toBody, toDraft } from './delegationDraft';
+import { baseProfileName, compactTokens, draftProblems, limitsLine, newRoute, routeIsLimited, routeTaskClass, slugTaskClass, toBody, toDraft } from './delegationDraft';
 
 const SOL = { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'high' as const };
 const body = (patch: Partial<DelegationPolicyBodyV1> = {}): DelegationPolicyBodyV1 => ({
@@ -16,18 +16,37 @@ describe('delegationDraft', () => {
     expect(toBody(toDraft(policy))).toEqual(policy);
   });
 
-  it('round trips a scoped route and only saves fields that apply to its access', () => {
+  it('round trips a route limited to folders and only saves fields that apply to its access', () => {
     const rule = body().rules[0];
-    const scoped = body({ rules: [{ ...rule, access: 'scoped_write', writable: ['docs'], worktreeBase: 'head' }] });
+    const scoped = body({ rules: [{ ...rule, access: 'worktree', writable: ['docs'], worktreeBase: 'head' }] });
     const draft = toDraft(scoped);
+    expect(draft.routes[0].limited).toBe(true);
     expect(toBody(draft)).toEqual(scoped);
-    draft.routes[0].access = 'write';
-    expect(toBody(draft).rules).toEqual([{ ...rule, access: 'write', worktreeBase: 'head' }]);
+    // Folders narrow Git worktree and Workspace folder only; the list waits while another tier is picked.
+    draft.routes[0].access = 'folder';
+    expect(toBody(draft).rules).toEqual([{ ...rule, access: 'folder', writable: ['docs'], worktreeBase: 'head' }]);
+    draft.routes[0].access = 'full';
+    expect(toBody(draft).rules).toEqual([{ ...rule, access: 'full', worktreeBase: 'head' }]);
     draft.routes[0].access = 'read';
     expect(toBody(draft).rules).toEqual([rule]);
-    draft.routes[0].access = 'scoped_write';
+    draft.routes[0].access = 'worktree';
+    expect(toBody(draft).rules[0].writable).toEqual(['docs']);
+    // Limit to folders off: the whole tier, no folders saved.
+    draft.routes[0].limited = false;
+    expect(toBody(draft).rules).toEqual([{ ...rule, access: 'worktree', worktreeBase: 'head' }]);
+    draft.routes[0].limited = true;
     draft.routes[0].writable = [];
     expect(draftProblems(draft)).toEqual(['Add at least one folder.']);
+    draft.routes[0].access = 'full';
+    expect(draftProblems(draft)).toEqual([]);
+  });
+
+  it('a route without folders is not limited, and one limited later saves its folders', () => {
+    const [route] = toDraft(body({ rules: [{ ...body().rules[0], access: 'folder' }] })).routes;
+    expect([route.limited, route.writable, routeIsLimited(route)]).toEqual([false, [], false]);
+    expect(routeIsLimited({ ...route, limited: true })).toBe(true);
+    expect(routeIsLimited({ ...route, limited: true, access: 'read' })).toBe(false);
+    expect(newRoute().limited).toBe(false);
   });
 
   it('keeps a policy that is off off, and writes nothing for one that is on', () => {

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MetaAgentOverview, ScheduledJobBlockedExecution, ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import type { Project } from '../../../state/chatTypes';
+import { StatusDot } from '../scheduled/ScheduledJobDetail';
 import { ScheduledRunPage } from '../scheduled/ScheduledRunPage';
 import { SCHEDULED_JOB_RUN_WINDOW_EVENT } from '../../../state/scheduledRunNotice';
 import TerminalScheduled from './Scheduled';
@@ -269,6 +270,7 @@ describe('Scheduled page', () => {
     { lastStatus: 'failed' as const, consecutiveFailures: 1, expected: 'Failed' },
     { lastStatus: 'succeeded' as const, consecutiveFailures: 0, expected: 'Succeeded' },
   ])('shows $expected for $consecutiveFailures consecutive failures', async ({ expected, ...overrides }) => {
+    state.listRuns.mockResolvedValue([]);
     resetScheduledJobsStore();
     state.jobs = [job(overrides)];
     render(<TerminalScheduled />);
@@ -277,6 +279,7 @@ describe('Scheduled page', () => {
   });
 
   it('keeps an active run separate from its previous failure streak', async () => {
+    state.listRuns.mockResolvedValue([]);
     resetScheduledJobsStore();
     state.jobs = [job({ activeRunId: 'active-run', lastStatus: 'failed', consecutiveFailures: 2 })];
     render(<TerminalScheduled />);
@@ -329,6 +332,7 @@ describe('Scheduled page', () => {
   });
 
   it('lists jobs grouped by workspace with schedule, next run and last result', async () => {
+    state.listRuns.mockResolvedValue([]);
     render(<TerminalScheduled />);
     expect(await screen.findByText('Morning digest')).toBeTruthy();
     expect(screen.getByRole('heading', { name: /michi/ })).toBeTruthy();
@@ -342,6 +346,7 @@ describe('Scheduled page', () => {
   });
 
   it('swaps the run icon and the last run in place when a run starts, leaving one status word and one time behind', async () => {
+    state.listRuns.mockResolvedValue([]);
     resetScheduledJobsStore();
     state.jobs = [job({ lastStatus: 'succeeded', lastRunAt: now - 3_600_000 })];
     render(<TerminalScheduled />);
@@ -364,6 +369,7 @@ describe('Scheduled page', () => {
   });
 
   it('shows an active run in the last-run column instead of the previous result', async () => {
+    state.listRuns.mockResolvedValue([]);
     state.jobs = [
       job({ lastStatus: null, lastRunAt: null, activeRunId: 'run-9' }),
       job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch', lastStatus: 'failed', lastRunAt: now, activeRunId: 'run-10' }),
@@ -392,6 +398,29 @@ describe('Scheduled page', () => {
     render(<TerminalScheduled />);
     expect(await screen.findByText('Due now')).toBeTruthy();
     expect(screen.queryByText(/^Next /)).toBeNull();
+  });
+
+  it('says in the row why a run was skipped or late, and ends the row in its recent runs by shape', async () => {
+    state.jobs = [
+      job({ lastError: 'Skipped the 09:00 run: the last run was still running' }),
+      job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch' }),
+    ];
+    state.listRuns.mockImplementation(async (id: string) => id === 'job-1'
+      ? [state.runs[0], { ...state.runs[0], id: 'run-0', status: 'failed' }]
+      : [{ ...state.runs[0], id: 'run-2', jobId: 'job-2', lateNote: 'Scheduled for 09:00, ran 42 min late' }]);
+    render(<TerminalScheduled />);
+    const skipped = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
+    const late = screen.getByRole('button', { name: 'Open Paper watch' }).closest('.sched-row')!;
+    await waitFor(() => expect(within(late as HTMLElement).getByText('Ran 42 min late')).toBeTruthy());
+    expect(within(skipped as HTMLElement).getByText('Skipped 09:00 · last run still going')).toBeTruthy();
+    // The phone's words wait beside the wide ones; CSS shows one of them.
+    expect(skipped.querySelector('.sched-note-short')?.textContent).toBe('Skipped 09:00 · still going');
+    expect(skipped.querySelector('.trash-row-meta')?.hasAttribute('data-off')).toBe(true);
+    expect(within(skipped as HTMLElement).getByRole('img', { name: 'Recent runs: failed, succeeded, skipped' })).toBeTruthy();
+    expect([...skipped.querySelectorAll('.sched-strip .sched-status-dot')].map((dot) => dot.getAttribute('data-mark')))
+      .toEqual(['failed', null, 'skipped']);
+    expect(late.querySelector('.sched-strip .sched-status-dot')?.hasAttribute('data-late')).toBe(true);
+    expect(screen.queryByText('Next in 3h'), 'the reason takes the next run’s place').toBeNull();
   });
 
   it('shows the empty state with a single primary create action', async () => {
@@ -490,6 +519,29 @@ describe('Scheduled page', () => {
       schedule: { kind: 'every', everySeconds: 7200 }, sessionMode: 'persistent', permissionMode: 'trust', visibility: 'workspace',
     });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('chooses Unattended, hides fixed controls, and keeps those settings when switched back', async () => {
+    state.create.mockImplementation(async (input: Record<string, unknown>) => job({ id: 'job-u', ...input } as Partial<ScheduledJobDto>));
+    render(<TerminalScheduled />);
+    await screen.findByText('Morning digest');
+    fireEvent.click(screen.getByRole('button', { name: /New job/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect((dialog.getByRole('radio', { name: 'Interactive' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(dialog.getByRole('radio', { name: 'Unattended' }));
+    expect(dialog.queryByRole('radiogroup', { name: 'Permissions' })).toBeNull();
+    expect(dialog.queryByRole('radiogroup', { name: 'Thread' })).toBeNull();
+    expect(dialog.queryByRole('radiogroup', { name: 'Runs show' })).toBeNull();
+    expect(dialog.getByText('Trust · New thread each run · Only in Scheduled')).toBeTruthy();
+    fireEvent.click(dialog.getByRole('radio', { name: 'Interactive' }));
+    expect((dialog.getByRole('radio', { name: 'New thread each run' }) as HTMLInputElement).checked).toBe(true);
+    expect((dialog.getByRole('radio', { name: 'Only in Scheduled' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(dialog.getByRole('radio', { name: 'Unattended' }));
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Nightly check' } });
+    fireEvent.change(dialog.getByLabelText('Prompt'), { target: { value: 'Check the build' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Create job' }));
+    await waitFor(() => expect(state.create).toHaveBeenCalledTimes(1));
+    expect(state.create.mock.calls[0][0]).toMatchObject({ runMode: 'unattended', sessionMode: 'fresh', permissionMode: 'trust', visibility: 'scheduled' });
   });
 
   it('uses the saved default when opening a new job', async () => {
@@ -751,5 +803,23 @@ describe('Scheduled page: failures say what failed (UX-CT-03)', () => {
     expect(setBackgroundServiceEnabled).toHaveBeenCalledTimes(2);
     expect(setBackgroundServiceEnabled).toHaveBeenLastCalledWith(true);
     expect(state.confirm).toHaveBeenCalledOnce();
+  });
+});
+
+describe('recent run marks', () => {
+  it.each(['cancelled', 'interrupted'] as const)('%s uses the stopped square', (status) => {
+    const { container } = render(<StatusDot status={status} />);
+    expect(container.querySelector('[data-mark="stopped"] svg rect')).not.toBeNull();
+  });
+
+  it('keeps only marks and time when history arrives, with the history in a tip', async () => {
+    state.jobs = [job({ lastStatus: 'failed', consecutiveFailures: 5 })];
+    render(<TerminalScheduled />);
+    const row = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
+    const strip = await within(row as HTMLElement).findByRole('img', { name: 'Recent runs: succeeded' });
+    expect(row.querySelector('.sched-last-status')?.textContent).toBe('');
+    expect(row.querySelector('.sched-last-time')?.textContent).toBeTruthy();
+    fireEvent.mouseEnter(strip);
+    expect(await screen.findByRole('tooltip')).toHaveProperty('textContent', 'Recent runs: succeeded');
   });
 });

@@ -18,7 +18,7 @@ import type { NormalizedEvent } from '../src/services/chatEvents';
 import { toChatStreamEvent } from '../src/routes/chatStreamEvents';
 import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 import { baselineDir, manifest, schema, assertSchema, validator, discriminants, tsDiscriminants, variableStringLiterals } from './contracts/codex/schema';
-import { notifications, requests, items, consumedEnums, responseTypes, tsOnlyNotifications } from './contracts/codex/dispositions';
+import { notifications, requests, items, consumedEnums, responseTypes, tsOnlyNotifications, compatibilityRequests } from './contracts/codex/dispositions';
 import { activeWire, wireClient, tick, threadId, turnId, turnNotification } from './contracts/codex/wire';
 import { CODEX_EVENT_TRANSLATOR } from './helpers/adapterPaths';
 import { threadDeleteContract } from './contracts/codex/threadDelete';
@@ -63,7 +63,18 @@ contract('inventory and provenance', () => {
   const methods = discriminants('ServerRequest', 'method');
   assert.deepEqual(Object.keys(responseTypes).sort(), methods.sort());
   for (const type of Object.values(responseTypes)) assert.ok(validator(type));
-  for (const method of Object.values(CODEX_SERVER_REQUESTS)) assert.ok(methods.includes(method), `unofficial runtime method: ${method}`);
+  assert.deepEqual(Object.values(CODEX_SERVER_REQUESTS).filter((method) => !methods.includes(method)).sort(), Object.keys(compatibilityRequests).sort(),
+    'runtime methods absent from the official schema are exactly the reviewed compatibility list');
+  const semver = (version: string) => version.split('.').map(Number);
+  const current = semver(manifest.cliVersion);
+  for (const [method, entry] of Object.entries(compatibilityRequests)) {
+    assert.ok(entry.reason.trim().length > 0, `${method}: reason required`);
+    assert.ok(registeredCases.has(entry.test), `${method}: missing test ${entry.test}`);
+    const last = semver(entry.lastCliVersion);
+    assert.ok(last.length === 3 && last.every(Number.isInteger), `${method}: lastCliVersion must be x.y.z`);
+    const order = last.map((part, i) => part - current[i]).find((delta) => delta !== 0) ?? 0;
+    assert.ok(order < 0, `${method}: lastCliVersion ${entry.lastCliVersion} must precede the baseline ${manifest.cliVersion}`);
+  }
   const translator = CODEX_EVENT_TRANSLATOR;
   const officialNotifications = tsDiscriminants('ServerNotification', 'method');
   for (const name of variableStringLiterals(translator, 'N')) assert.ok(officialNotifications.includes(name), `unofficial translator method: ${name}`);
@@ -197,7 +208,10 @@ contract('wire fallback', async (t) => {
     assert.deepEqual(wire.response(id, method).result, { action: 'decline', content: null, _meta: null });
   }
   const now = Math.floor(Date.now() / 1000);
-  wire.send({ id: 'clock', method: 'currentTime/read', params: { threadId } }, 'ServerRequest');
+  // A compatibility method: older CLIs send it, the current official schema does not declare it.
+  const clock = { id: 'clock', method: 'currentTime/read', params: { threadId } };
+  assert.equal(validator('ServerRequest')(clock), false, 'compatibility fixtures are not official-schema fixtures');
+  wire.send(clock, 'compatibility');
   const time = wire.response('clock', 'currentTime/read').result.currentTimeAt;
   assert.ok(time >= now && time <= Math.floor(Date.now() / 1000));
   const unsupported = {
@@ -429,6 +443,41 @@ contract('translator notifications', () => {
   assert.deepEqual(imageChips.map((event) => event.kind === 'tool_call_update' && event.toolName), ['image_gen', 'view_image']);
   const usageEvent = events.find((event) => event.kind === 'context_usage')!;
   assert.equal(usageEvent.contextUsagePercentage, (60_000 - 12_000) / (120_000 - 12_000) * 100);
+});
+
+contract('rate limits', () => {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const run = (snapshots: object[], codexErrorInfo: string) => {
+    const events: NormalizedEvent[] = [];
+    const translator = createCodexTranslator((event) => events.push(event));
+    for (const rateLimits of snapshots) {
+      const message = { method: 'account/rateLimits/updated', params: { rateLimits } };
+      assertSchema('ServerNotification', message);
+      translator.feed(message.method, message.params);
+    }
+    const failed = turnNotification('failed');
+    (failed.params.turn as { error: unknown }).error = { message: 'You\'ve hit your usage limit.', codexErrorInfo };
+    assertSchema('ServerNotification', failed);
+    translator.feed(failed.method, failed.params);
+    assert.equal(events.some((event) => event.kind === 'warning'), false, 'the snapshot is no turn output');
+    return events.find((event) => event.kind === 'runtime_error') as Extract<NormalizedEvent, { kind: 'runtime_error' }>;
+  };
+  const window = (usedPercent: number, resetsAt: number | null) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+  // A sparse update keeps the window it leaves out; the exhausted weekly window resets last.
+  const limited = run([
+    { limitId: 'codex', primary: window(100, nowSeconds + 3600), secondary: window(40, nowSeconds + 86_400) },
+    { limitId: 'codex', primary: null, secondary: window(100, nowSeconds + 2 * 86_400) },
+  ], 'usageLimitExceeded');
+  assert.equal(limited.code, 'provider_limited');
+  assert.equal(limited.resetsAt, (nowSeconds + 2 * 86_400) * 1000);
+  // An exhausted window without a reset time: no reset is guessed.
+  assert.equal(run([{ limitId: 'codex', primary: window(100, null) }], 'usageLimitExceeded').resetsAt, undefined);
+  assert.equal(run([], 'usageLimitExceeded').resetsAt, undefined);
+  for (const info of ['rateLimitExceeded', 'serverOverloaded']) {
+    const throttled = run([{ limitId: 'codex', primary: window(100, nowSeconds + 3600) }], info);
+    assert.equal(throttled.code, 'provider_overloaded');
+    assert.equal(throttled.resetsAt, undefined);
+  }
 });
 
 contract('thread delete', threadDeleteContract);

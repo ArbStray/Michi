@@ -86,6 +86,10 @@ const michi = {
       onGlobalObject('electron'),
     ),
     'no-window-event-source': restrict(`Unexpected use of 'EventSource'. ${EVENT_SOURCE}`, onGlobalObject('EventSource')),
+    'no-mention-label-search': restrict(
+      'Searching text for `@${label}` also hits @Planned for Plan and merges two chats with one title. Use restoreMentionTokens from lib/mentions.',
+      "CallExpression[callee.property.name=/^(split|includes|indexOf|lastIndexOf|replace|replaceAll|startsWith)$/][arguments.0.type='TemplateLiteral'][arguments.0.quasis.0.value.raw='@']",
+    ),
     // A surface placed once at its anchor closes when the anchor moves under
     // it. A listener that closes on any scroll also closes when a pane beside
     // it follows a streaming reply.
@@ -209,6 +213,13 @@ export default tseslint.config(
       // no-restricted-globals reads window.EventSource only where window is a declared global; none are declared here.
       'michi/no-window-event-source': 'error',
     },
+  },
+  {
+    // A sent message's @<label>s go back to tokens in one place, which knows where a label stands whole.
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/lib/mentions.ts'],
+    plugins: { michi },
+    rules: { 'michi/no-mention-label-search': 'error' },
   },
   {
     // One test for "an input method owns this key": isImeComposing (lib/ime.ts)

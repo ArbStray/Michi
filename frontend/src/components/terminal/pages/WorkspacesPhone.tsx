@@ -8,11 +8,11 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  CloudIcon,
   MoreIcon,
   PinIcon,
   PlusIcon,
   SearchIcon,
-  ServerIcon,
   TrashIcon,
 } from '../icons';
 import type { BackendConnectionSummary } from '../../../config/backendConnections';
@@ -214,7 +214,7 @@ function MetaLine({ card, query, machine }: { card: WorkspaceCardData; query: st
         <>
           <span className="ws-phone__sep" aria-hidden="true">·</span>
           <span className="ws-phone__machine">
-            <ServerIcon size="sm" aria-hidden="true" />
+            <CloudIcon size="sm" aria-hidden="true" />
             <Highlight text={machine} q={query} />
           </span>
         </>

@@ -93,3 +93,13 @@ test('the tray\'s minute refresh is quiet when it succeeds; the rest of the Comp
   assert.equal(shouldLogAccess('GET', '/api/companion', 200), true);
   assert.equal(shouldLogAccess('POST', '/api/companion/check', 202), true);
 });
+
+test('cross-machine polls are quiet when they succeed; an answer to a card, and every write, is logged', () => {
+  for (const prefix of ['', '/api']) {
+    assert.equal(shouldLogAccess('GET', `${prefix}/peer-approvals`, 200), false);
+    assert.equal(shouldLogAccess('POST', `${prefix}/peer/v1/replies`, 200), false);
+  }
+  assert.equal(shouldLogAccess('POST', '/api/peer-approvals/mac-id:req-1/decision', 200), true);
+  assert.equal(shouldLogAccess('POST', '/api/peer/v1/write', 200), true);
+  assert.equal(shouldLogAccess('POST', '/api/peer/v1/replies', 500), true, 'a failed pull is still a warning');
+});

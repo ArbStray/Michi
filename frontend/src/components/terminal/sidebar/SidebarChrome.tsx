@@ -14,6 +14,7 @@ import { HoverTip } from '../../ui/Popover';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
 import { NewThreadIcon, SearchIcon } from '../icons';
 import { tabStripKeyTarget } from '../tabKeys';
+import { scrollSidebarListToTop } from '../SidebarScroller';
 
 const VIEWS = [
   { view: 'structure', label: 'By workspace' },
@@ -78,6 +79,11 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
               aria-controls={`${id}-panel`}
               tabIndex={selected ? 0 : -1}
               onClick={event => {
+                // As on a phone's tab bar, the tab already showing takes its list back to the top.
+                if (selected) {
+                  scrollSidebarListToTop(document.getElementById(`${id}-panel`));
+                  return;
+                }
                 const now = performance.now();
                 pointerFade.current = event.detail > 0 && now - lastClick.current >= RAPID_INPUT_MS ? view : null;
                 lastClick.current = now;

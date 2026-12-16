@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapNodeRowScalars } from './chatHydration';
-import { isListedThread, isVisibleConversationNode, pickLandingTreeId } from './conversationVisibility';
+import { isBlankBranch, isListedThread, isVisibleConversationNode, pickLandingTreeId } from './conversationVisibility';
 import landingCases from '../../../backend/test/fixtures/landingTree/cases.json';
 import { serializeNodeRow } from './workspacePersistence';
 import type { ChatNodeState, Project } from './chatTypes';
@@ -49,6 +49,42 @@ describe('Scheduled-only run threads', () => {
     const project: Project = { id: 'workspace', name: 'Workspace', chatIds: ['run'], trees: [], edges: [], activeTreeId: null, createdAt: 1 };
     const node = { nodeId: 'run', projectId: 'workspace', kind: 'chat', chatId: null, messages: [], followUps: [], status: 'idle', scheduledOnlyJobId: 'job-hidden' } as ChatNodeState;
     expect(serializeNodeRow(project, { run: node }, 'run')).not.toHaveProperty('scheduled_only_job_id');
+  });
+});
+
+describe('Blank branches', () => {
+  const blank: Partial<ChatNodeState> = { kind: 'chat', parentNodeId: 'root', status: 'idle', messages: [] };
+
+  it('are branches with nothing in them yet, and no list shows one', () => {
+    expect(isBlankBranch(blank)).toBe(true);
+    expect(isVisibleConversationNode(blank)).toBe(false);
+    // Read from lean metadata, which counted no message for it.
+    expect(isBlankBranch({ ...blank, messagesLoaded: false, messageCount: 0 })).toBe(true);
+  });
+
+  it('are not once anything is in them, or while this window cannot tell', () => {
+    const kept: Partial<ChatNodeState>[] = [
+      { messages: [{ id: 'u', role: 'user', text: 'hi', toolCalls: [] }] },
+      { title: 'Named' },
+      { pinnedAt: 5 },
+      { composerDraft: { value: 'w', mentions: [] } },
+      { status: 'streaming' },
+      { spawnedByAgent: true },
+      { multiModelRunId: 'mm-1' },
+      { deferredNodeFields: ['composer_draft'] },
+      { historyBefore: { seq: 3, id: 'm-3' } },
+      { messagesLoaded: false, messageCount: 2 },
+      { messagesLoaded: false },
+      { messages: undefined },
+      { parentNodeId: undefined },
+      { kind: 'digest' },
+    ];
+    for (const extra of kept) {
+      const node = { ...blank, ...extra } as ChatNodeState;
+      expect(isBlankBranch(node), JSON.stringify(extra)).toBe(false);
+      expect(isVisibleConversationNode(node), JSON.stringify(extra)).toBe(true);
+    }
+    expect(isBlankBranch(undefined)).toBe(false);
   });
 });
 

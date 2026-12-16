@@ -37,6 +37,19 @@ export const ATTENTION_EVENTS = {
 
 export type AttentionEventName = typeof ATTENTION_EVENTS[keyof typeof ATTENTION_EVENTS];
 
+/**
+ * Also on the desktop feed (ATTENTION_DESKTOP_STREAM_PATH): whether this
+ * backend has work in progress (a chat turn, which scheduled runs and
+ * check-ins are too, an Agent Run, a workflow, a background subagent or
+ * command). Sent once on connect and on each change. Electron main keeps the
+ * computer from suspending the app while it is busy (electron/powerSave.ts).
+ */
+export const WORK_ACTIVITY_EVENT = 'work_activity';
+
+export interface WorkActivityEvent {
+  busy: boolean;
+}
+
 export type AttentionKind = 'needs_input' | 'finished' | 'failed';
 
 /** Why a record exists. needs_input: approval | question | needs_you (an

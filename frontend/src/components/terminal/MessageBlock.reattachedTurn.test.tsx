@@ -26,11 +26,13 @@ const runningWorkspace = {
 };
 
 describe('a running tool call in a turn this renderer reattached to', () => {
-  it('shows the agent block live on the running call', () => {
+  // A running call opens `pending` (ToolCallEvents) and may report `in_progress`; either is live.
+  // No kind: an update of a call the stream never opened, or a stored ACP call; its name says what it is.
+  it.each(['in_progress', 'pending'])('shows the agent block live on the running call (%s)', (status) => {
     const { nodes } = hydrateBackendWorkspaces([runningWorkspace]);
     const next = reduceNodes(nodes, {
       type: 'tool-call', nodeId: 'n1', assistantId: 'a1',
-      tool: { id: 't2', title: 'bash', status: 'in_progress' },
+      tool: { id: 't2', title: 'bash', status },
     });
     const { container, getByText } = render(
       <MessageBlock m={next.n1.messages[1]} index={1} isDark={false} copyText={() => ''} showThoughts density="comfortable" />,

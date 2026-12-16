@@ -199,7 +199,7 @@ export function WaitingFoot({ answer, s, sends, sendsId, primary, onSkip }: {
   const failed = errorText(answer.error, s);
   const described = !failed && sends !== undefined && sendsId ? sendsId : undefined;
   const submit = primary && (
-    <Button variant="primary" busy={answer.busy === 'submit'} busyLabel={s.sending} disabled={primary.disabled}
+    <Button variant="primary" size="decision" busy={answer.busy === 'submit'} busyLabel={s.sending} disabled={primary.disabled}
       aria-disabled={answer.busy === 'skip' || undefined} aria-describedby={described}
       onClick={() => { if (!answer.busy) primary.onPress(); }}>
       {primary.label}
@@ -210,7 +210,7 @@ export function WaitingFoot({ answer, s, sends, sendsId, primary, onSkip }: {
       {failed && <FootNote text={failed} urgent />}
       {described && <span id={sendsId} className="t-cb-sr">{sends}</span>}
       <div className="t-cb-foot__actions">
-        <Button variant="ghost" busy={answer.busy === 'skip'} busyLabel={s.skipping} aria-disabled={answer.busy === 'submit' || undefined}
+        <Button variant="ghost" size="decision" busy={answer.busy === 'skip'} busyLabel={s.skipping} aria-disabled={answer.busy === 'submit' || undefined}
           onClick={() => { if (!answer.busy) onSkip(); }}>
           {s.skip}
         </Button>
@@ -230,7 +230,7 @@ export function SendFailedFoot({ answer, s, title }: { answer: ChatBlockAnswer; 
     <div className="t-cb-foot">
       <FootNote key={answer.failedHere ? 'alert' : 'status'} text={s.sendFailed} urgent={answer.failedHere} />
       <div className="t-cb-foot__actions">
-        <Button ref={answer.resendRef} variant="primary" onClick={() => answer.resend(title)}>{s.sendAgain}</Button>
+        <Button ref={answer.resendRef} variant="primary" size="decision" onClick={() => answer.resend(title)}>{s.sendAgain}</Button>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ViewMode } from './chatTypes';
 import { isPaneItem, type PaneItem } from './paneItems';
-import { arrangeBoundPaneMap, boundReviewPaneId, reorderBoundPanes } from './boundReviewPanes';
+import { arrangeBoundPaneMap, boundChatOfPane, boundReviewPaneId, reorderBoundPanes } from './boundReviewPanes';
 export type { ViewMode } from './chatTypes';
 
 type PaneUpdater<T> = T | ((prev: T) => T);
@@ -11,7 +11,7 @@ const PANE_FOCUS_KEY = 'michi:panes:focus';
 const PANE_ITEMS_KEY = 'michi:panes:items:v1';
 const PANE_ZOOM_KEY = 'michi:panes:zoom';
 
-function paneSlotKey(projectId: string, treeId: string | null): string {
+export function paneSlotKey(projectId: string, treeId: string | null): string {
   return `${projectId}::${treeId ?? 'workspace'}`;
 }
 
@@ -43,6 +43,22 @@ export function rememberedPaneTreeIds(projectId: string): string[] {
   ];
   return [...new Set(keys.filter((key) => key.startsWith(prefix) && key !== `${prefix}workspace`)
     .map((key) => key.slice(prefix.length)))];
+}
+
+/**
+ * The threads this window had panes open on or focused, of every slot, from
+ * the pane maps a reload keeps: boot names them in its first-screen read so a
+ * restored pane never points at a thread the store has not loaded. Pane items
+ * (browser, Review) are left out.
+ */
+export function rememberedPaneNodeIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  const items = readPaneItems();
+  const open = Object.values(readPaneMap<Record<string, unknown>>(PANE_OPEN_KEY, {}))
+    .flatMap((panes) => (Array.isArray(panes) ? panes : []));
+  const focused = Object.values(readPaneMap<Record<string, unknown>>(PANE_FOCUS_KEY, {}));
+  return [...new Set([...focused, ...open].filter((id): id is string => typeof id === 'string'
+    && !!id && !(id in items) && boundChatOfPane(id) === null))];
 }
 
 /** The pane that takes the focus when the focused `closedId` closes: the one before it, else the first left. */

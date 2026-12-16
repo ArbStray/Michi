@@ -27,7 +27,7 @@ import {
   recordDelegation,
   snapshotDto,
 } from '../src/services/companion/repository';
-import { createMichiSource, MICHI_ABANDONED_AFTER_MS, resolveMichiJobItem, resolveMichiWaitingItem } from '../src/services/companion/sources/michi';
+import { createMichiSource, MICHI_ABANDONED_AFTER_MS, resolveMichiJobItem, resolveMichiWaitingItem, resolvePeerApprovalItem } from '../src/services/companion/sources/michi';
 import { CompanionEventBus } from '../src/services/companion/delivery';
 import { watchConversationWaiting } from '../src/services/companion/conversationWaiting';
 import { watchScheduledJobItems } from '../src/services/companion/scheduledJobItems';
@@ -331,6 +331,28 @@ describe('Companion Michi source', () => {
     assert.equal(job, undefined);
   });
 
+  test('Today surfaces unattended interruptions and auto-paused failures with Notify off', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO scheduled_jobs (id, workspace_id, name, prompt, schedule, created_at, updated_at, run_mode, notify, auto_paused)
+      VALUES ('job-u', 'ws', 'Nightly check', 'p', '{"kind":"every","everySeconds":3600}', 1, 1, 'unattended', 0, 0)`).run();
+    db.prepare(`INSERT INTO scheduled_job_runs (id, job_id, workspace_id, trigger, status, started_at, finished_at, error, claimed_by)
+      VALUES ('run-u', 'job-u', 'ws', 'scheduled', 'interrupted', ?, ?, 'Michi stopped', 'test')`).run(NOW - HOUR, NOW);
+    let item = (await poll(NOW)).drafts.find((draft) => draft.itemKey === 'michi:job:job-u');
+    assert.ok(item);
+    assert.equal(item.title, 'Scheduled job "Nightly check" was interrupted');
+    db.prepare("UPDATE scheduled_jobs SET run_mode='interactive' WHERE id='job-u'").run();
+    assert.equal((await poll(NOW)).drafts.some((draft) => draft.itemKey === 'michi:job:job-u'), false);
+    db.prepare("UPDATE scheduled_jobs SET run_mode='unattended', auto_paused=1 WHERE id='job-u'").run();
+    db.prepare("UPDATE scheduled_job_runs SET status='failed' WHERE id='run-u'").run();
+    item = (await poll(NOW)).drafts.find((draft) => draft.itemKey === 'michi:job:job-u');
+    assert.ok(item);
+    db.prepare("UPDATE scheduled_jobs SET enabled=0 WHERE id='job-u'").run();
+    assert.equal((await poll(NOW)).drafts.some((draft) => draft.itemKey === 'michi:job:job-u'), false);
+    db.prepare(`UPDATE scheduled_jobs SET schedule='{"kind":"at","at":1}' WHERE id='job-u'`).run();
+    assert.ok((await poll(NOW)).drafts.find((draft) => draft.itemKey === 'michi:job:job-u'),
+      'a one-shot job switched off after running still reports failure with Notify off');
+  });
+
   test('a failed job retried says so while its run goes or waits for a slot, and a run that ends well clears its row at once', async () => {
     const db = getDb();
     db.prepare(`INSERT INTO scheduled_jobs (id, owner_user_id, workspace_id, name, prompt, schedule, created_at, updated_at, next_run_at)
@@ -374,6 +396,68 @@ describe('Companion Michi source', () => {
       assert.equal(getItemByKey('michi:job:job-1')?.status, 'resolved');
       assert.deepEqual(changes, ['items']);
       assert.equal(polls, 1, 'cleared without waiting for a poll');
+    } finally {
+      stop();
+      unsubscribe();
+    }
+  });
+
+  test('a Continue in a failed run\'s own thread retries it there: Retrying while it goes, kept when it fails, cleared at once when it completes', async () => {
+    const db = getDb();
+    const finished = NOW - HOUR;
+    // A reused thread: an earlier run's completed turn, then the run that timed out.
+    seedConversation({ nodeId: 'c-run', workspaceId: 'ws', turns: [
+      { id: 'c-run-old', status: 'completed', startedAt: NOW - 3 * HOUR },
+      { id: 'c-run-t0', status: 'cancelled', startedAt: finished - 30 * MINUTE, completedAt: finished },
+    ] });
+    chat({ status: 'completed', startedAt: NOW - MINUTE }, { nodeId: 'c-other' });
+    db.prepare(`INSERT INTO scheduled_jobs (id, owner_user_id, workspace_id, name, prompt, schedule, created_at, updated_at, next_run_at)
+      VALUES ('job-1', NULL, 'ws', 'Worktree check', 'p', '{"kind":"every","minutes":60}', 1, 1, ?)`).run(NOW + HOUR);
+    db.prepare(`INSERT INTO scheduled_job_runs (id, job_id, workspace_id, node_id, turn_id, trigger, status, started_at, finished_at, error, claimed_by)
+      VALUES ('run-1', 'job-1', 'ws', 'c-run', 'c-run-t0', 'scheduled', 'timed_out', ?, ?, 'Timed out after 30 min', 'test')`).run(finished - 30 * MINUTE, finished);
+    const turn = db.prepare(`INSERT INTO turns(turn_id,node_id,assistant_message_id,status,started_at,completed_at,updated_at) VALUES (?,'c-run',?,?,?,?,?)`);
+    const store = async (now: number) => {
+      const { result, drafts } = await poll(now);
+      applySourcePoll({ source: 'michi', result, drafts, now });
+      return getItemByKey('michi:job:job-1');
+    };
+    let item = await store(NOW);
+    assert.deepEqual([item?.facts.retrying, item?.version], [false, 'run-1'], 'a completed turn from before the run is not a retry');
+
+    turn.run('c-run-t1', 'c-run-t1-a', 'active', NOW + 1, null, NOW + 1);
+    item = await store(NOW + 1);
+    assert.deepEqual([item?.facts.retrying, item?.version, item?.status], [true, 'run-1', 'seen'], 'the same failure, being continued');
+
+    let send!: (chatId: string, event: ChatStreamEvent) => void;
+    const bus = new ScheduledJobEventBus();
+    const events = new CompanionEventBus();
+    const changes: string[] = [];
+    const unsubscribe = events.subscribe({ changed: (event) => { changes.push(event.reason); } });
+    let polls = 0;
+    const stop = watchScheduledJobItems({
+      bus, events, pollSoon: () => { polls += 1; },
+      hub: { subscribeBackground: (subscriber) => { send = subscriber.send; return () => {}; } },
+      resolveJobItem: (jobId) => resolveMichiJobItem(jobId, NOW + 3),
+    });
+    const frame = (event: 'turn_start' | 'done' | 'error', nodeId: string, turnId: string) =>
+      send(nodeId, { event, data: { nodeId, turnId } } as unknown as ChatStreamEvent);
+    try {
+      frame('turn_start', 'c-run', 'c-run-t1');
+      frame('turn_start', 'c-other', 'c-other-t0');
+      frame('done', 'c-other', 'c-other-t0');
+      assert.equal(polls, 1, 'only a turn in a failed run\'s thread moves its row');
+
+      db.prepare("UPDATE turns SET status='error', completed_at=? WHERE turn_id='c-run-t1'").run(NOW + 2);
+      frame('error', 'c-run', 'c-run-t1');
+      assert.deepEqual([getItemByKey('michi:job:job-1')?.status, polls], ['seen', 2], 'a Continue that failed keeps the row');
+      item = await store(NOW + 2);
+      assert.deepEqual([item?.facts.retrying, item?.status], [false, 'seen']);
+
+      turn.run('c-run-t2', 'c-run-t2-a', 'completed', NOW + 3, NOW + 3, NOW + 3);
+      frame('done', 'c-run', 'c-run-t2');
+      assert.equal(getItemByKey('michi:job:job-1')?.status, 'resolved');
+      assert.deepEqual([changes, polls], [['items'], 2], 'cleared without waiting for a poll');
+      assert.equal((await store(NOW + 4))?.status, 'resolved', 'the next poll does not restore it');
     } finally {
       stop();
       unsubscribe();
@@ -524,6 +608,43 @@ describe('Companion Michi source', () => {
     assert.equal(states.get(busy)!.endedAt, null);
     assert.equal(states.get(takenOver)!.userTookOver, true);
     assert.equal(states.has('missing'), false);
+  });
+
+  test('a new thread another machine asks to start waits on Today as an approval, in readable workspaces only, and goes once answered', async () => {
+    const ask = getDb().prepare(`INSERT INTO peer_inbound_requests (source_machine_id,request_id,source_machine_name,caller_connection_id,op,args_hash,
+        workspace_id,node_id,turn_id,text,from_node_id,from_title,hop,reply_returns,state,created_at,updated_at)
+      VALUES ('mac-id',?,'Mac','conn-mac','start_thread','h',?,?,?, 'Run the soak test r4.','n-mac-src','Release prep',1,1,?,?,?)`);
+    ask.run('req-1', 'ws', 'n-new-1', 'peer-1', 'awaiting_approval', NOW - 5 * MINUTE, NOW - 5 * MINUTE);
+    ask.run('req-off', 'ws-off', 'n-new-2', 'peer-2', 'awaiting_approval', NOW - 5 * MINUTE, NOW - 5 * MINUTE);
+    ask.run('req-done', 'ws', 'n-new-3', 'peer-3', 'declined', NOW - 5 * MINUTE, NOW - 5 * MINUTE);
+    const { result, drafts } = await poll();
+    const peers = drafts.filter((draft) => draft.itemKey.startsWith('michi:peer:'));
+    assert.equal(peers.length, 1);
+    const [item] = peers;
+    assert.deepEqual([item.itemKey, item.subtype, item.bucket, item.title, item.summary, item.target],
+      ['michi:peer:mac-id:req-1', 'michi_waiting', 'needs_you', 'Start a thread in sample-project', 'Waiting for your approval: From Mac · “Release prep”', null]);
+    assert.deepEqual([item.facts.peerApproval, item.facts.wait, item.facts.waitingSince], ['mac-id:req-1', 'approval', NOW - 5 * MINUTE]);
+    assert.match(result.detail ?? '', /^1 waiting on you/);
+
+    applySourcePoll({ source: 'michi', result, drafts, now: NOW });
+    assert.notEqual(getItemByKey('michi:peer:mac-id:req-1')?.status ?? 'resolved', 'resolved');
+    getDb().prepare("UPDATE peer_inbound_requests SET state = 'declined' WHERE request_id = 'req-1'").run();
+    assert.equal(resolvePeerApprovalItem('mac-id:req-1', NOW + MINUTE), true);
+    assert.equal(getItemByKey('michi:peer:mac-id:req-1')?.status, 'resolved');
+  });
+
+  test('an Agent Run or a scheduled job another machine asks to create is named as such on Today', async () => {
+    const ask = getDb().prepare(`INSERT INTO peer_inbound_requests (source_machine_id,request_id,source_machine_name,caller_connection_id,op,args_hash,
+        workspace_id,node_id,turn_id,text,from_node_id,from_title,hop,reply_returns,state,created_at,updated_at)
+      VALUES ('mac-id',?,'Mac','conn-mac',?,'h','ws',?,?,'Bisect the flaky spec.','n-mac-src','Release prep',1,1,'awaiting_approval',?,?)`);
+    ask.run('req-run', 'start_run', 'n-run', 'peer-run', NOW - 5 * MINUTE, NOW - 5 * MINUTE);
+    ask.run('req-job', 'create_scheduled_job', 'n-job', 'peer-job', NOW - 4 * MINUTE, NOW - 4 * MINUTE);
+    const { drafts } = await poll();
+    const titles = Object.fromEntries(drafts.filter((draft) => draft.itemKey.startsWith('michi:peer:')).map((draft) => [draft.itemKey, draft.title]));
+    assert.deepEqual(titles, {
+      'michi:peer:mac-id:req-run': 'Start an Agent Run in sample-project',
+      'michi:peer:mac-id:req-job': 'Create a scheduled job in sample-project',
+    });
   });
 
   test('a Michi source turned off reports disabled and observes nothing', async () => {

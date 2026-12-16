@@ -126,7 +126,7 @@ export class AgentDefinitionService {
     };
   }
 
-  private async validateEnable(ownerUserId: string, definition: AgentDefinitionDtoV1): Promise<void> {
+  async validateEnable(ownerUserId: string, definition: AgentDefinitionDtoV1): Promise<void> {
     // Instructions are intentionally NOT validated: an Agent Definition is
     // [permissions, capabilities, when-to-use]; the parent supplies the task
     // (and any method hints) each run, so empty instructions are valid.

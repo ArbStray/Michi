@@ -442,13 +442,9 @@ export function useTrashActions({
     return nextId;
   }, [bumpStructureVersion, nodesRef, setNodes, setProjects]);
 
-  const purgeDeletion = useCallback((groupId: string) => {
-    const ids = new Set<string>();
-    for (const [id, n] of Object.entries(nodesRef.current)) {
-      if (n.deletionGroupId === groupId) ids.add(id);
-    }
+  /** Drop nodes the backend purged from this window: their rows, edges and the trees they root. */
+  const dropPurgedNodes = useCallback((ids: ReadonlySet<string>) => {
     if (ids.size === 0) return;
-
     const held = nodesRef.current;
     setProjects((prev) =>
       prev.map((p) => {
@@ -472,6 +468,14 @@ export function useTrashActions({
     setNodes(next);
     bumpStructureVersion?.();
   }, [bumpStructureVersion, nodesRef, setNodes, setProjects]);
+
+  const purgeDeletion = useCallback((groupId: string) => {
+    const ids = new Set<string>();
+    for (const [id, n] of Object.entries(nodesRef.current)) {
+      if (n.deletionGroupId === groupId) ids.add(id);
+    }
+    dropPurgedNodes(ids);
+  }, [dropPurgedNodes, nodesRef]);
 
   const restoreLastDeletion = useCallback((): string | null => {
     const gidToAt = new Map<string, number>();
@@ -594,6 +598,7 @@ export function useTrashActions({
     restoreDeletion,
     moveDeletionGroupLane,
     purgeDeletion,
+    dropPurgedNodes,
     purgeDeletionAsync,
     restoreLastDeletion,
     emptyTrash,

@@ -1,3 +1,4 @@
+import { turnAdmissionContract } from '../../runtime/test/helpers/turnAdmissionContract';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
@@ -105,7 +106,7 @@ test('Pi compacts an idle session through the SDK and the next turn continues fr
 
   control.mode = 'answer';
   const events = await drain(session.send('Continue'));
-  assert.deepEqual(events.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
   const context = JSON.stringify(requests.at(-1)!.context.messages);
   assert(context.includes('SYNTHETIC SUMMARY'), 'the next request starts from the summary');
   assert.equal(context.includes('Synthetic 0:'), false, 'summarized messages left the model context');
@@ -124,7 +125,7 @@ test('Pi declines compaction while a turn runs and leaves the turn untouched', a
   gate.resolve();
   const events = await turn;
   assert(events.some((event) => event.kind === 'chunk' || event.kind === 'turn_end'));
-  assert.deepEqual(events.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
 });
 
 test('Pi compaction failures report started:false and keep the session usable', async (t) => {
@@ -134,7 +135,7 @@ test('Pi compaction failures report started:false and keep the session usable', 
   assert.equal(failed.started, false);
   assert.match(failed.detail ?? '', /^Compaction failed: .*synthetic provider outage/);
   control.mode = 'answer';
-  assert.deepEqual((await drain(session.send('Still works'))).at(-1), { kind: 'turn_end' });
+  assert.deepEqual((await drain(session.send('Still works'))).at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
 
   const small = await fixture(t, 'pi-compact-small');
   assert.deepEqual(await small.session.compact(), { started: false, detail: 'Compaction failed: Nothing to compact (session too small)' });
@@ -169,4 +170,53 @@ test('only the SDK engine offers manual compaction', async (t) => {
   });
   assert.equal((rollback as { compact?: unknown }).compact, undefined, 'ChatHub reports the agent-core rollback as unsupported');
   await (rollback as PiSession).dispose();
+});
+
+let admissionSequence = 0;
+turnAdmissionContract('Pi', async (t) => {
+  const { session, control, requests } = await fixture(t, `pi-admission-${++admissionSequence}`, longHistory());
+  let gate = deferred();
+  control.mode = 'summary';
+  control.gate = gate.promise;
+  let seen = 0;
+  const started = async () => {
+    const deadline = Date.now() + 2_000;
+    while (requests.length === seen) {
+      assert(Date.now() < deadline, 'Pi sent the native request');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    seen = requests.length;
+  };
+  const finish = () => {
+    gate.resolve();
+    gate = deferred();
+    control.gate = gate.promise;
+    control.mode = 'answer';
+  };
+  return {
+    session, requests: () => requests.length, compactStarted: started,
+    finishCompact: (success: boolean) => { if (!success) session.cancel(); finish(); },
+    turnStarted: started, finishTurn: finish,
+  };
+});
+
+test('Pi keeps the turn owned until its checkpoint finishes', async (t) => {
+  const { session } = await fixture(t, 'pi-checkpoint-admission');
+  const checkpoint = deferred();
+  const entered = deferred();
+  t.mock.method(session as any, 'onTurnSettled', async () => {
+    entered.resolve();
+    await checkpoint.promise;
+  });
+  const turn = drain(session.send('first'));
+  await entered.promise;
+  const overlap = session.send('too early');
+  try {
+    await assert.rejects(overlap.next(), /previous Pi task is still stopping/);
+  } finally {
+    checkpoint.resolve();
+    await overlap.return?.();
+    await turn;
+  }
+  assert.deepEqual((await drain(session.send('after checkpoint'))).at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
 });

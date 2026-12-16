@@ -241,7 +241,7 @@
 - 读过：
   - primary·目录：https://www.quarto.com/books/9780760375167/universal-principles-of-design-updated-and-expanded-third-edition
   - primary（每条开头）：https://www.oreilly.com/library/view/universal-principles-of/9780760375174/xhtml/ch91.xhtml 及 ch170、ch147、ch67、ch189、ch31、ch194、ch92
-- 局限：每条只读到定义与第一段；Highlighting 的指南要点来自 Pocket 版，其中"闪烁只用于警报"与 MO-13 的运行态 pulse 冲突（见冲突表）。
+- 局限：每条只读到定义与第一段；Highlighting 的指南要点来自 Pocket 版，其中"闪烁只用于警报"曾与 MO-13 的运行态 pulse 冲突，2026-12-13 起运行态不再 pulse（见冲突表）。
 
 ### [NDD] The Non-Designer's Design Book
 - 书目：Robin Williams，*The Non-Designer's Design Book*，4th ed.，Peachpit，2014-11，ISBN 978-0-13-396615-2。
@@ -493,7 +493,7 @@ AI 组 corrected 的要点：
 | 详细说明放在选择之后（HALL-09）vs 决策信息在决策点之前（WID-05、YIF-04） | 按 WID / YIF（UX-A11Y-06） | 读屏按 DOM 顺序读，到按钮前要听完约束 |
 | Be very wary of Desktop notifications（PICK）；弹窗只用于删除重要内容、紧急情况或用户明确订阅的内容（CALM-04）vs UX-AT-01 的 ③ 桌面通知 | 只用于不在场时可行动的事，受 Notifications 档位控制 | 方向与 Pickering 一致，只是不完全不用。按 Case，长任务完成要以订阅为前提；All 档可以算订阅，但它是默认档（`shared/src/prefs.ts`），这一点比 Case 宽 |
 | 高密度、to clarify, add detail（TUF）vs 留白（RUI、DVI） | 高频界面按专家密度，低频功能按清晰度（UX-PD-03） | 两种使用状态各取一边 |
-| 闪烁只用于警报（UPD Pocket 版）vs MO-13 允许运行态 pulse | 按 MO-13（owner MO-Q4）；后台行不 pulse（UX-AT-04） | DESIGN.md 优先；pulse 只动 opacity |
+| 闪烁只用于警报（UPD Pocket 版）vs MO-13 允许运行态 pulse | 已不冲突：2026-12-13 起运行态是 spinner，不再 pulse（ux-guidelines §4） | 按 owner 2026-12-13 |
 | transient 回到上次位置（AF-07）、触发器每次做同一件事（SA-02）vs 有新条目时点 Michi 图标进 Today（owner m:gyv1） | 按 owner（UX-PH-01） | 图标上的数量让结果可预测；待观察是否误点 |
 
 ## 核查后改写或本准则不采纳的书本建议

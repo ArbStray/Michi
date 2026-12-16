@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { PageChangeDto, TaskActivity, TaskMark } from 'michi-shared';
 import { fetchTaskActivity } from '../../../services/api/taskDatabase';
-import { subscribePageChanges } from '../../../state/pages/pageEvents';
-import { useVisiblePoll } from '../../../state/visiblePoll';
+import { subscribePageChanges, type PageEventIdentity } from '../../../state/pages/pageEvents';
+import { loadResource, pollResource, resourceKey, useResource } from '../../../state/pages/resourceCache';
 
 /** Tasks opened since the Meta agent changed them, on this computer: a mark goes once its task is opened. */
 const SEEN_KEY = 'michi.task-marks-seen.v1';
@@ -90,31 +90,24 @@ export function useTaskUpkeep({ connectionId, workspaceId, databaseId, revision,
   enabled: boolean;
 }): TaskUpkeepState {
   // The answer belongs to the database it was read for; another database's line is not an answer.
-  const readKey = `${connectionId}\u0000${workspaceId}\u0000${databaseId}`;
-  const [read, setRead] = useState<{ key: string; activity: TaskActivity | null } | null>(null);
-  const activity = read?.key === readKey ? read.activity : null;
-  const [reads, setReads] = useState(0);
+  const readKey = resourceKey('task-activity', connectionId, workspaceId, databaseId);
+  const snapshot = useResource<TaskActivity>(readKey);
+  const activity = enabled ? snapshot.data : null;
   const seenAt = useSyncExternalStore(subscribeOpened, openedNow);
-  const refresh = useCallback(() => setReads((n) => n + 1), []);
+  const refresh = useCallback((changed?: PageEventIdentity, dedupe = false) => {
+    if (!enabled) return;
+    void loadResource(readKey, (signal) => fetchTaskActivity({
+      backendConnectionId: connectionId, workspaceId, databaseId, signal,
+    }), undefined, { dedupe: dedupe || !!changed, version: changed ?? revision });
+  }, [enabled, readKey, connectionId, workspaceId, databaseId, revision]);
 
-  useEffect(() => {
-    if (!enabled) {
-      setRead(null);
-      return undefined;
-    }
-    const controller = new AbortController();
-    void fetchTaskActivity({ backendConnectionId: connectionId, workspaceId, databaseId, signal: controller.signal }).then(
-      (next) => { if (!controller.signal.aborted) setRead({ key: readKey, activity: next }); },
-      () => { /* the board works without it */ },
-    );
-    return () => controller.abort();
-  }, [enabled, connectionId, workspaceId, databaseId, readKey, revision, reads]);
+  useEffect(() => { refresh(undefined, true); }, [refresh]);
 
   useEffect(() => {
     if (!enabled) return undefined;
     return subscribePageChanges({ backendConnectionId: connectionId, workspaceId, databaseId }, refresh);
   }, [enabled, connectionId, workspaceId, databaseId, refresh]);
-  useVisiblePoll(refresh, { intervalMs: REFRESH_MS, enabled });
+  useEffect(() => (enabled ? pollResource(readKey, REFRESH_MS, refresh) : undefined), [enabled, readKey, refresh]);
 
   const marks = useMemo(() => new Map((activity?.marks ?? []).map((mark) => [mark.rowId, mark])), [activity]);
   const suggestions = useMemo(() => {

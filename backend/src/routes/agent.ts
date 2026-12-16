@@ -158,6 +158,9 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
         unavailableReason: availability.available ? undefined : availability.detail,
         requiresApiKey: r.capabilities.apiKeys === true,
         approveForMe: r.approveForMe === true ? true : undefined,
+        // As declared; a runtime that does not say is left to the client's table.
+        fullAccess: typeof r.fullAccess === 'boolean' ? r.fullAccess : undefined,
+        userInstalled: r.userInstalled === true ? true : undefined,
         harness: live?.harness,
         modes: live ? r.capabilities.modes === true : undefined,
         compactCommand: live?.noCompact ? false : undefined,

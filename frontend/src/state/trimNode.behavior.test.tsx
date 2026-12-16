@@ -110,8 +110,11 @@ describe('trimNode (single-node trim)', () => {
     await act(async () => { gId = (await result.current.store.createThread()) ?? ''; });
     let pId = '';
     await act(async () => { pId = await result.current.store.createBlankChild(gId); });
+    // Named: a branch of a blank branch would hang beside it instead.
+    act(() => { result.current.store.renameNode(pId, 'P'); });
     let xId = '';
     await act(async () => { xId = await result.current.store.createBlankChild(pId); });
+    act(() => { result.current.store.renameNode(xId, 'X'); });
     let cId = '';
     await act(async () => { cId = await result.current.store.createBlankChild(xId); });
 

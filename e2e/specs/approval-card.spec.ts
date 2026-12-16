@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expectDecisionSize } from '../fixtures/decisionSize';
+import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
 import { controlledStreamState, installControlledChatStream, pushChatStream } from '../fixtures/controlledChatStream';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
@@ -21,35 +22,41 @@ const approval = {
   note: 'This conversation read outside content',
 };
 
+/** Send a message and have the agent ask for the scheduled job's approval; the card and what it answers. */
+async function openApproval(page: Page) {
+  const responses: Array<Record<string, unknown>> = [];
+  await installMockApi(page, {
+    custom: async (route) => {
+      if (route.request().method() === 'POST' && new URL(route.request().url()).pathname.endsWith('/user-input-response')) {
+        responses.push(route.request().postDataJSON());
+        await route.fulfill({ json: { ok: true } });
+        return true;
+      }
+      return false;
+    },
+  });
+  await installControlledChatStream(page);
+  await bootWithWorkspace(page, 'Approval');
+  await page.locator(COMPOSER_EDITOR).first().fill('Schedule the check-in');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
+  await pushChatStream(page, [{
+    event: 'user_input_request',
+    data: {
+      requestId: 1,
+      interactionId: 'approval:input:1',
+      questions: [{ id: 'q', question, header: 'Schedule', options: [{ label: 'Create' }, { label: 'Cancel' }], multiSelect: false, approval }],
+    },
+  }]);
+
+  const card = page.locator('.ask-card.ask-approval');
+  return { card, responses };
+}
+
 for (const viewport of [{ width: 1100, height: 800 }, { width: 390, height: 844 }]) {
   test(`an approval answers with one press of its choice within a ${viewport.width}px window`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
-    const responses: Array<Record<string, unknown>> = [];
-    await installMockApi(page, {
-      custom: async (route) => {
-        if (route.request().method() === 'POST' && new URL(route.request().url()).pathname.endsWith('/user-input-response')) {
-          responses.push(route.request().postDataJSON());
-          await route.fulfill({ json: { ok: true } });
-          return true;
-        }
-        return false;
-      },
-    });
-    await installControlledChatStream(page);
-    await bootWithWorkspace(page, 'Approval');
-    await page.locator(COMPOSER_EDITOR).first().fill('Schedule the check-in');
-    await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
-    await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
-    await pushChatStream(page, [{
-      event: 'user_input_request',
-      data: {
-        requestId: 1,
-        interactionId: 'approval:input:1',
-        questions: [{ id: 'q', question, header: 'Schedule', options: [{ label: 'Create' }, { label: 'Cancel' }], multiSelect: false, approval }],
-      },
-    }]);
-
-    const card = page.locator('.ask-card.ask-approval');
+    const { card, responses } = await openApproval(page);
     await expect(card.locator('.ask-approval-title')).toHaveText('Create MyTime check-in');
     await expect(card.getByRole('radio')).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Send' })).toHaveCount(0);
@@ -58,6 +65,7 @@ for (const viewport of [{ width: 1100, height: 800 }, { width: 390, height: 844 
     await expect(choices).toHaveCount(2);
     await expect(choices.nth(0)).toHaveAccessibleName('Cancel');
     await expect(choices.nth(1)).toHaveAccessibleName('Create');
+    await expectDecisionSize(choices);
     await expect(card.locator('.ask-approval-week > [data-on]')).toHaveCount(5);
     await expect(card.locator('.ask-approval-fact[data-tone="warn"]')).toContainText('Trust');
     // Nothing spills out of the card at this width.
@@ -73,3 +81,14 @@ for (const viewport of [{ width: 1100, height: 800 }, { width: 390, height: 844 
     expect(JSON.stringify(responses[0])).toContain('"answer":"Create"');
   });
 }
+
+test.describe('on a touch screen', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('its choices are 40px, as every card button is (ST-21)', async ({ page }) => {
+    const { card } = await openApproval(page);
+    const choices = card.locator('.ask-card-actions').getByRole('button');
+    await expect(choices).toHaveCount(2);
+    await expectDecisionSize(choices, true);
+  });
+});

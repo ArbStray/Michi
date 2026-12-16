@@ -6,6 +6,7 @@ import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../se
 import { reduceNodes } from '../../state/chatReducers';
 import type { ChatNodeState, ProjectEdge } from '../../state/chatTypes';
 
+
 function makeNode(): ChatNodeState {
   return {
     nodeId: 'n1', kind: 'chat', chatId: 'c1', projectId: 'p1',
@@ -225,7 +226,7 @@ describe('ThreadRow', () => {
 
     it('keeps the current Activity row clear of its ⋯ in card rows', () => {
       const { rerender } = renderThreadRow({ subtitle: 'Michi', isActive: false });
-      expect(row().style.paddingRight).toBe('16px');
+      expect(row().style.paddingRight).toBe('10px');
       rerender({ isActive: true });
       expect(row().style.paddingRight).toBe('calc(32px)');
     });
@@ -339,10 +340,11 @@ describe('ThreadRow', () => {
       return last.style.position === 'absolute' && last.style.width === '2px' ? last : null;
     };
 
-    it('pulses in the run colour while the thread runs', () => {
+    it('holds the run colour, still, while the thread runs', () => {
       renderThreadRow({ openState: 'streaming' });
       expect(rail()!.style.background).toBe('var(--term-run)');
-      expect(rail()!.className, 'the running dot class, which Reduce motion stops').toContain('term-dot-i--run');
+      expect(rail()!.className, 'no breathing class').toBe('');
+      expect(rail()!.style.animation).toBe('');
       expect(rail()!.style.right).toBe('3px');
     });
 

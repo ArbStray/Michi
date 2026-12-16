@@ -32,6 +32,7 @@ const MICHI_SENT: Record<(typeof CHAT_SENT_BY_MICHI_KEYS)[number], unknown> = {
   threadMessage: { fromNodeId: 'n-other', fromTitle: 'Other' },
   scheduledJobId: 'job-1',
   agentRunWake: { runId: 'run-1' },
+  crWake: { cr: 'CR-123456', events: ['comment'] },
 };
 
 function origins(nodeId: string): Pick<NodeRow, 'origin' | 'origin_job_id' | 'claimed_at'> {
@@ -309,7 +310,8 @@ describe('conversation origin', () => {
     // Prework named only on its first message, then only Michi-sent messages.
     root('prework-unrecorded');
     message('prework-unrecorded', 'user', 10, prework);
-    for (const key of CHAT_SENT_BY_MICHI_KEYS) message('prework-unrecorded', 'user', 20, { [key]: MICHI_SENT[key] });
+    // The keys there were when 0131 ran (it ran on every data.db before a later key, crWake with 0134, could be stored).
+    for (const key of CHAT_SENT_BY_MICHI_KEYS.filter((one) => one !== 'crWake')) message('prework-unrecorded', 'user', 20, { [key]: MICHI_SENT[key] });
     // The user's ✦ on an item, and an ordinary conversation.
     root('sparkle');
     db.prepare(`INSERT INTO companion_item_work (id, item_id, item_version, intent, label, origin, workspace_id, node_id, created_at)

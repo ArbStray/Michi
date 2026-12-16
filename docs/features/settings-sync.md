@@ -26,6 +26,8 @@
 - **shared**：外观（配色、字体、字号、圆角、代码块、侧栏样式等）、通知级别、追问、Kiro 后台标题、Digest、首页推荐、Your instructions。
 - **local**：和屏幕有关的宽度，打开链接的方式，提示音，Trash 保留期，实验开关，只能从界面改的 Workflows，Claude 的 prompt cache 和子代理模型。
 
+已移除的 `messageFont` 不再列入共享设置；旧文件中的值被忽略，正文字体跟随 `uiFont`。
+
 默认模型、权限、助手名称和规则不在 `SERVER_PREF_KEYS` 里，第一版不同步。
 
 ### 时间戳

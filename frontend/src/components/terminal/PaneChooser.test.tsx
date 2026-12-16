@@ -152,6 +152,21 @@ describe('PaneChooser', () => {
     fireEvent.keyDown(document.activeElement!, { key: '1' });
     expect(state.actions.activateLauncherPane).toHaveBeenCalledWith('pane:launcher:1', 'review');
   });
+
+  it('offers no blank branch: it is not a conversation yet', async () => {
+    state.project = {
+      id: 'p1', cwd: '/home/me/Michi',
+      trees: [{ id: 't1', rootNodeId: 'root', name: 'Body rhythm' }],
+      edges: [{ source: 'root', target: 'blank' }, { source: 'root', target: 'b' }],
+    };
+    state.nodes = { root: chat('root', 'root title'), blank: chat('blank', '', { parentNodeId: 'root' }), b: chat('b', 'Table toolbar', { parentNodeId: 'root' }) };
+    state.openPanes = ['root', 'pane:launcher:1'];
+    state.focusedPane = 'pane:launcher:1';
+    render(<PaneChooser item={{ ...launcher, treeId: 't1' }} />);
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Table toolbar' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Untitled' })).toBeNull();
+  });
 });
 
 describe('PaneChooser terminals on a phone', () => {

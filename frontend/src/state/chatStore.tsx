@@ -1,3 +1,4 @@
+import { clearTerminalPaste, terminalHasExited } from './terminalPaste';
 import { filePreviewKind } from '../lib/filePreviewKind';
 import { CHAT_SETTINGS_CHANGED_EVENT } from 'michi-shared';
 import { approvalAttentionCopy, artifactNameKey, artifactTypeForPath, completionAttentionCopy, deriveConversationTitle, parseSlashInvocation, questionAttentionCopy, userMessageIdFor } from 'michi-shared';
@@ -5,6 +6,7 @@ import { formatQuotedSelectionContext } from '../lib/quoteFormat';
 import { isFileFeedbackTargetValid, type FileFeedbackTarget } from './fileFeedback';
 import type { QuoteSource } from '../lib/quoteFormat';
 import { backendFetch } from '../services/api/backendRequest';
+import { useSessionPrewarm } from './useSessionPrewarm';
 import { nextQueuedBatch, executeComposerCommand } from './chatCommands';
 import { buildSlashEntries, liveSlashCommands, pickedSlashEntry, recordedSlashSkill, resolveSlashRun, type SlashEntry } from './slashEntries';
 import { invalidateSkillCatalog, readSkillCatalog, rememberRuntimeLabels, settleSkillCatalog } from './skillCatalog';
@@ -28,6 +30,7 @@ import { runChatStream, type TurnEndReason } from './chatStreamRunner';
 import { inspectOriginalTurn, turnErrorAction } from './turnErrorRecovery';
 import { buildResumePrompt, interruptionCauseOfKind } from './turnInterruption';
 import { createBackgroundTurnBinding } from './observeChatStream';
+import { declineAutoContinue as declineAutoContinueRequest } from '../services/api/autoContinue';
 import { createBackgroundTurnTransport } from './backgroundTurnTransport';
 import { requireRunningWorkConnections } from './runningWorkStore';
 import type { ReplayGapInstall } from '../services/api/stream';
@@ -39,8 +42,8 @@ import { useSidebarPreload } from './useSidebarPreload';
 import { composeQueuedBatch } from './queueFlush';
 import { appendAttachmentsSentinel } from '../lib/composerAttachments';
 import { formatCommentsBlock, joinMessageParts } from '../lib/commentFormat';
-import { restoreNodeMentionTokens } from '../lib/nodeMentionTokens';
-import { mentionedPageIds, restorePageMentionTokens, rewritePageMentionsForDisplay } from '../lib/pageMentionTokens';
+import { restoreMentionTokens } from '../lib/mentions';
+import { mentionedPageIds, rewritePageMentionsForDisplay } from '../lib/pageMentionTokens';
 import { typedArtifactMentionsToTokens } from '../lib/typedArtifactMentions';
 import { notifyPageChanged } from './pages/pageEvents';
 import { readPageDirectory } from './pages/pageDirectory';
@@ -53,6 +56,7 @@ import { paneAfterClose, usePaneState } from './paneState';
 import { WINDOW_ID } from '../config/windowIdentity';
 export { WINDOW_ID } from '../config/windowIdentity';
 import { useFocusedNodeSeen, useShownNodesSeen } from './useCompletionSeen';
+import { useUnreadHold } from './useUnreadHold';
 import { useShownFailuresSeen } from './useFailureSeen';
 import { usePanePresenceIntegration } from './usePanePresenceIntegration';
 import {
@@ -91,7 +95,7 @@ import { NodeMessagesContext } from './nodeMessagesSelfHeal';
 import { useStructureSync } from './useStructureSync';
 import { backendInstalledEntities, mergeWorkspaceSnapshot } from './assistant/workspaceSnapshot';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
-import { isVisibleConversationNode } from './conversationVisibility';
+import { isBlankBranch, isVisibleConversationNode } from './conversationVisibility';
 import { selectableTreeIds } from './sidebarSelectors';
 import { rememberUserWorkspace, userWorkspaceToReturnTo } from './assistant/userWorkspace';
 import { isNodeShownInWindow } from './attention/targetVisibility';
@@ -116,6 +120,7 @@ import { quoteSourceOf } from './assistant/assistantContext';
 import { useContextActions } from './contextActions';
 import { useProjectActions, useTreeActions } from './projectTreeActions';
 import { useExtractNodeTree } from './extractNodeTree';
+import { useDiscardBlankBranch } from './discardBlankBranch';
 import { useTrashActions } from './trashActions';
 import { useUndoableActions } from './undoableActions';
 import { attentionTargetKey, dismissAttention, presentAttention, type AttentionIntent } from '../services/attention/policy';
@@ -144,7 +149,8 @@ import { SCHEDULED_JOB_RUN_WINDOW_EVENT, SCHEDULED_JOBS_CHANGED_WINDOW_EVENT, la
 import { latestReplyIsSilentCollaboration } from './completionFacts';
 import type { StreamHandlers } from '../services/chatStreamEvents';
 import type { CreateChildChatOptions } from './chatTypes';
-import { backendEntityId, mapBackendPayload, remoteEntityIdentity } from '../config/backendIdentity';
+import { backendEntityId, entityConnectionId, mapBackendPayload, remoteEntityIdentity } from '../config/backendIdentity';
+import { revealWhenStructureLoads } from './structureCompleteness';
 import { subscribeSavedArtifactChanges } from './pages/savedArtifactChanges';
 import { mapContextRow } from './chatHydration';
 import { navPageEvent } from './appEvents';
@@ -371,7 +377,7 @@ interface WorkspaceSnapshotActions {
 
 type ExtendedChatContextValue = ChatContextValue & AgentRunPaneActions;
 type ExtendedChatActionsValue = ChatActionsValue & AgentRunPaneActions & WorkspaceSnapshotActions & MessageHistoryActions
-  & BackgroundCatchUpActions;
+  & BackgroundCatchUpActions & { prewarmSession: (nodeId: string) => void };
 
 const ChatContext = createContext<ExtendedChatContextValue | null>(null);
 
@@ -796,6 +802,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   /** Nodes ensured in this renderer. Follow-ups still validate with the backend,
    *  but can use its durable history instead of uploading the transcript again. */
   const boundSessionsRef = useRef<Set<string>>(new Set());
+  const boundSessionAtRef = useRef(new Map<string, number>());
   /** Blank branches of a digest: the digest their first session takes as context. */
   const branchContextFromRef = useRef(new Map<string, string>());
   const backgroundTransportRef = useRef<Map<string, ReturnType<typeof createBackgroundTurnTransport>>>(new Map());
@@ -815,7 +822,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // Navigates to a node's pane (switching workspace / thread when needed) and
   // lands on the Dashboard. Assigned below, once the nav actions exist; held in
   // a ref because the stream handlers are built earlier in this component.
-  const revealNodeRef = useRef<(nodeId: string) => boolean>(() => false);
+  const revealNodeRef = useRef<(nodeId: string, opts?: { workspaceId?: string; messageId?: string }) => boolean>(() => false);
   // Threads created by scheduled runs. In the desktop app their notifications
   // come from Electron main (with click-to-open), so per-turn renderer
   // notifications for them are suppressed to avoid duplicates.
@@ -839,6 +846,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   const sendMessageRef = useRef<(nodeId: string, text: string, meta?: UserSendMeta) => void>(() => {});
 
   const nodesRef = useRef(nodes);
+  const prewarmSession = useSessionPrewarm(nodesRef, boundSessionsRef, boundSessionAtRef);
   // A person's queued messages keep their place ahead of agent turns queued on the chat (personWaitingBeacon).
   usePersonWaitingBeacon(nodes);
   // Draft edits keep structural subscribers quiet, but still need durable saves.
@@ -964,9 +972,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setFocusedNodeIdState(paneId && nodesRef.current[paneId] ? paneId : null);
   }, []);
 
-  const closePaneRaw = useCallback((paneId: string) => {
+  /** useDiscardBlankBranch, made below once workspace mutations exist. */
+  const discardBlankBranchRef = useRef<(nodeId: string) => void>(() => {});
+  const closePaneRaw = useCallback((paneId: string, reason?: 'phone-budget') => {
     const item = paneItemsRef.current[paneId];
     if (item?.kind === 'terminal') {
+      clearTerminalPaste(paneId);
       const target = terminalTargetForPane(item);
       if (target.transport === 'native') getElectron()?.terminalDestroy?.(item.surfaceId);
       // Ends the shell unless another window still shows it.
@@ -982,6 +993,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     closePaneState(paneId);
     if (focusedPane === paneId || focusedPane === review) viewPane(paneAfterClose((slotPanes ?? []).filter((id) => id !== review), paneId));
     else if (focusedNodeId === paneId) viewPane(focusedPane);
+    // An explicit close discards an empty branch; budget eviction only drops its UI.
+    if (!item && reason !== 'phone-budget') discardBlankBranchRef.current(paneId);
     // The assistant's hidden workspace is active only while its conversation
     // is open as a pane: closing that pane (×, ⌘W, ⌘J back to the panel)
     // returns to the user's workspace rather than leaving an empty one no
@@ -1155,12 +1168,16 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const { nodeId } = a;
       const previousNode = heldWritesRef.current!.node(nodeId);
       const nextNode = previousNode ? reduceNodes({ [nodeId]: previousNode }, a)[nodeId] : undefined;
-      noteEndedWaits(nodeId, previousNode, nextNode);
-      if (!previousNode || !nextNode || nextNode === previousNode) return;
-      heldWritesRef.current!.hold(nodeId, nextNode);
-      if (previousNode.composerDraft !== nextNode.composerDraft) dirtyDraftNodeIdsRef.current.add(nodeId);
-      renderStreamedWrite(nodeId);
-      return;
+      // Something put in a blank branch (a draft typed, a message streamed
+      // in) lists it: it is written below as a structural change instead.
+      if (!(previousNode && nextNode && isBlankBranch(previousNode) && !isBlankBranch(nextNode))) {
+        noteEndedWaits(nodeId, previousNode, nextNode);
+        if (!previousNode || !nextNode || nextNode === previousNode) return;
+        heldWritesRef.current!.hold(nodeId, nextNode);
+        if (previousNode.composerDraft !== nextNode.composerDraft) dirtyDraftNodeIdsRef.current.add(nodeId);
+        renderStreamedWrite(nodeId);
+        return;
+      }
     }
     // Compute next from the ref (single source of truth for "latest"),
     // update the ref synchronously, then push to React. The previous pattern
@@ -1220,6 +1237,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   /** A foreground turn or host command owns the node's live state. */
   const nodeBusy = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || commandsInFlightRef.current.has(nodeId), []);
+  /** A send has left the composer: it may still be waiting, with nothing in the node yet. */
+  const sendUnderway = useCallback((nodeId: string) => !!cancelFns.current[nodeId] || preparingSends.current.has(nodeId), []);
 
   /** Put what a backend read brings in into the store: it is already durable, so never written back. */
   const commitBackendInstall = useCallback((result: {
@@ -1423,6 +1442,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         // Back after a disconnect, the backend may be another build: what it
         // advertised is read again before it is relied on (workspacePersistence).
         onReconnect: () => {
+          for (const nodeId of boundSessionAtRef.current.keys()) {
+            const node = nodesRef.current[nodeId];
+            if (!node || backendConnectionIdForWorkspace(node.projectId) === connectionId) boundSessionAtRef.current.delete(nodeId);
+          }
           noteConnectionRecovered(connectionId);
           if (connectionId === LOCAL_BACKEND_CONNECTION_ID) window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT));
           if (connectionId === agentStatusConnectionRef.current) window.dispatchEvent(new Event('michi:reload-agent-status'));
@@ -1629,6 +1652,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       recoveredForegroundReplayRef.current.clear();
     };
   }, [dispatch, hydrated]);
+
+  const heldUnreadTreeId = useUnreadHold(projects, nodes, focusedNodeId);
 
   // When the user moves focus to a node, mark it as viewed so the unread
   // indicator clears. On cleanup (focus departing), re-stamp viewedAt so any
@@ -2312,6 +2337,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           contextManifest,
           artifactCount,
           priorMessages: priorMessagesForResume,
+          manualModelSelection: binding?.manualModelSelection,
           runtimeId: binding?.runtimeId ?? n.runtimeId,
           providerId: binding?.providerId ?? n.providerId,
           modelId: binding?.modelId ?? n.modelId,
@@ -2370,6 +2396,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
             modelId: ensured.modelId, reasoning: ensured.reasoning });
           if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
           boundSessionsRef.current.add(nodeId);
+          boundSessionAtRef.current.set(nodeId, Date.now());
           if (ensured.lastUsedUpdated) refreshAgentStatus();
           return executeComposerCommand(nodeId, command);
         })().then((result) => {
@@ -2460,6 +2487,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         });
         if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
         boundSessionsRef.current.add(nodeId);
+        boundSessionAtRef.current.set(nodeId, Date.now());
         // This send changed the runtime's remembered model. Reload status so
         // other panes switching to that runtime land on it instead of a
         // stale value from the last status load.
@@ -2598,23 +2626,38 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   });
 
   const branchFrom = useCallback((sourceId: string) => {
-    const source = nodesRef.current[sourceId];
+    let source = nodesRef.current[sourceId];
     if (!source) throw new Error('unknown parent node');
     const project = projectsRef.current.find((p) => p.id === source.projectId);
-    const branch = resolveBranchParent(sourceId, project, nodesRef.current);
+    // A blank branch has nothing to branch from: a branch of it hangs where
+    // it does, from the same message, so a blank branch never has branches
+    // (isVisibleConversationNode hides it, and a hidden row hides its own).
+    let fromBlank: { anchorMessageId?: string; contextFromNodeId?: string } | undefined;
+    while (isBlankBranch(source) && source.parentNodeId && nodesRef.current[source.parentNodeId]) {
+      const blankId = source.nodeId;
+      fromBlank = {
+        anchorMessageId: project?.edges.find((edge) => isBranchEdge(edge) && edge.target === blankId)?.anchorMessageId,
+        contextFromNodeId: fromBlank?.contextFromNodeId ?? branchContextFromRef.current.get(blankId),
+      };
+      source = nodesRef.current[source.parentNodeId];
+    }
+    const branch = resolveBranchParent(source.nodeId, project, nodesRef.current);
     if (!branch) throw new Error('No chat to branch from');
-    return { ...branch, projectId: source.projectId };
+    const contextFromNodeId = branch.contextFromNodeId ?? fromBlank?.contextFromNodeId;
+    return { branchParentNodeId: branch.branchParentNodeId, ...(contextFromNodeId ? { contextFromNodeId } : {}), projectId: source.projectId, fromBlank };
   }, []);
 
   const registerBranches = useCallback((branch: ReturnType<typeof branchFrom>, childIds: string[], opts?: CreateChildChatOptions) => {
     const { projectId, branchParentNodeId, contextFromNodeId } = branch;
+    // A branch of a blank branch starts from where that one did (branchFrom).
+    const anchorMessageId = branch.fromBlank ? branch.fromBlank.anchorMessageId : opts?.anchorMessageId;
     for (const nodeId of childIds) {
       if (opts?.primaryAgent) bindPendingPrimaryAgent(nodeId, { workspaceId: projectId, ...opts.primaryAgent });
       if (contextFromNodeId) branchContextFromRef.current.set(nodeId, contextFromNodeId);
       dispatch({ type: 'create', nodeId, projectId, parentNodeId: branchParentNodeId, modeId: opts?.primaryAgent ? undefined : opts?.modeId });
     }
     const createdAt = Date.now();
-    const edges = childIds.map((target) => makeBranchEdge({ source: branchParentNodeId, target, kind: 'branch', anchorMessageId: opts?.anchorMessageId, createdAt }));
+    const edges = childIds.map((target) => makeBranchEdge({ source: branchParentNodeId, target, kind: 'branch', anchorMessageId, createdAt }));
     setProjects((prev) => prev.map((p) => p.id === projectId
       ? { ...p, chatIds: [...p.chatIds, ...childIds], edges: [...p.edges, ...edges] }
       : p));
@@ -2845,8 +2888,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // attached context is recognised by how that block opens.
     const quoteSource = source.quoteSource
       ?? (isSystemWorkspace(projectsRef.current.find((p) => p.id === n.projectId)) ? quoteSourceOf(quote) : undefined);
-    const text = restorePageMentionTokens(restoreNodeMentionTokens(prose, source.mentions), source.mentions);
-    const mentions = source.mentions?.filter((mention) => prose.includes(`@${mention.label}`));
+    const { text, mentions } = restoreMentionTokens(prose, source.mentions);
     return {
       wire: appendAttachmentsSentinel(joinMessageParts(formatCommentsBlock(source.comments ?? []), quote ?? null, text, quoteSource), attachments),
       meta: {
@@ -2855,7 +2897,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
         attachments: attachments.length > 0 ? attachments.map((a) => ({ ...a })) : undefined,
         comments: source.comments,
         displayText: text,
-        ...(mentions?.length ? { mentions } : {}),
+        ...(mentions.length ? { mentions } : {}),
       },
     };
   }, []);
@@ -2944,6 +2986,15 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     (nodeId: string, fromIndex?: number, binding?: SendBindingMeta) => retryLastTurn(nodeId, fromIndex, binding, true),
     [retryLastTurn],
   );
+
+  // Don't resume on a failed line: its backend withdraws the waiting
+  // continuation (routes/autoContinue.ts), then the line is a plain failure.
+  const declineAutoContinue = useCallback(async (nodeId: string) => {
+    const turnId = nodesRef.current[nodeId]?.errorTurnId;
+    if (!turnId) return;
+    await declineAutoContinueRequest(nodeId, turnId);
+    dispatch({ type: 'error-plan', nodeId, turnId, plan: null });
+  }, [dispatch]);
 
   // False when a turn runs on the conversation (this window's or another
   // device's): the edit would cancel and trim that newer turn, so it is not
@@ -3379,11 +3430,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   /** ⌃` and the palette's Open terminal: the Terminal already open beside the
    *  active thread, else a new one in the active workspace (UX-IA-11). */
-  const openTerminalPane = useCallback((): string => {
-    const project = projectsRef.current.find((candidate) => candidate.id === activeProjectId && !candidate.deletedAt);
+  const openTerminalPane = useCallback((workspaceId?: string): string => {
+    const project = projectsRef.current.find((candidate) => candidate.id === (workspaceId ?? activeProjectId) && !candidate.deletedAt);
     // The assistant's workspace is hidden: a terminal there would be out of sight once its pane closes.
     if (!project || isSystemWorkspace(project)) throw new Error('Choose a workspace to open a terminal in');
-    const open = openPanesRef.current.find((id) => paneItemsRef.current[id]?.kind === 'terminal');
+    const open = openPanesRef.current.find((id) => paneItemsRef.current[id]?.kind === 'terminal'
+      && (!workspaceId || (paneItemsRef.current[id]?.projectId === workspaceId && !terminalHasExited(id))));
     if (open) {
       focusPane(open);
       navPageEvent.dispatch({ page: 'dashboard' });
@@ -3597,6 +3649,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     restoreDeletion,
     moveDeletionGroupLane,
     purgeDeletion,
+    dropPurgedNodes,
     purgeDeletionAsync,
     restoreLastDeletion,
     emptyTrash,
@@ -3630,6 +3683,9 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setFocusedNodeId: setFocusedNodeIdState, setSelection: setSelectionState,
     bumpStructureVersion,
   });
+  discardBlankBranchRef.current = useDiscardBlankBranch({
+    nodesRef, commandsInFlightRef, sendUnderway, runWorkspaceMutation, dropPurgedNodes, prunePaneIds,
+  });
 
   const {
     createThread,
@@ -3654,6 +3710,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setNodes,
     setPaneSlot,
     ensurePaneSlot,
+    openPaneInTree,
     setFocusedNodeId: setFocusedNodeIdState,
     selectProject,
     deleteSubtree,
@@ -3681,7 +3738,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     const owner = (opts?.workspaceId
       ? projectsRef.current.find((p) => p.id === opts.workspaceId && p.chatIds.includes(nodeId))
       : undefined) ?? projectsRef.current.find((p) => p.chatIds.includes(nodeId));
-    if (!owner) return false;
+    // Not loaded yet is not gone: after a first screen it opens once the rest is read.
+    if (!owner) return revealWhenStructureLoads(entityConnectionId(opts?.workspaceId ?? nodeId), () => revealNodeRef.current(nodeId, opts));
     // Over the page in a narrow window the panel would hide the conversation: it
     // closes, as for a page opened from it (F1a-review #6). Docked beside the page it stays.
     if (isPhoneLayout()) closeCompanionPanel();
@@ -4103,6 +4161,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       warmFailedError,
       refreshAgentStatus,
       focusedNodeId,
+      heldUnreadTreeId,
       selection,
       hydrated,
       hydrationError,
@@ -4126,6 +4185,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       warmFailedError,
       refreshAgentStatus,
       focusedNodeId,
+      heldUnreadTreeId,
       selection,
       hydrated,
       hydrationError,
@@ -4184,6 +4244,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       retryLastTurn,
       rerunLastTurn,
       resumeLastTurn,
+      declineAutoContinue,
       editAndResend,
       createChildChat,
       createBlankChild,
@@ -4239,6 +4300,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       focusedPane,
       focusNonce,
       focusedNodeId,
+      heldUnreadTreeId,
       setFocusedNodeId,
       viewMode,
       openPane,
@@ -4322,6 +4384,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       retryLastTurn,
       rerunLastTurn,
       resumeLastTurn,
+      declineAutoContinue,
       editAndResend,
       createChildChat,
       createBlankChild,
@@ -4377,6 +4440,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       focusedPane,
       focusNonce,
       focusedNodeId,
+      heldUnreadTreeId,
       setFocusedNodeId,
       viewMode,
       openPane,
@@ -4437,6 +4501,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
 
   const hotActions = useMemo<ExtendedChatActionsValue>(
     () => ({
+      prewarmSession,
       loadOlderMessages,
       loadOlderUntil,
       ensureCompleteHistory,
@@ -4455,6 +4520,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       retryLastTurn,
       rerunLastTurn,
       resumeLastTurn,
+      declineAutoContinue,
       editAndResend,
       createChildChat,
       createBlankChild,
@@ -4476,6 +4542,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       toggleSelection,
       clearSelection,
       restoreLastDeletion,
+      restoreDeletion,
       createThread,
       archiveTree,
       unarchiveTree,
@@ -4533,6 +4600,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       installWorkspaceSnapshot,
     }),
     [
+      prewarmSession,
       loadOlderMessages,
       loadOlderUntil,
       ensureCompleteHistory,
@@ -4552,6 +4620,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       retryLastTurn,
       rerunLastTurn,
       resumeLastTurn,
+      declineAutoContinue,
       editAndResend,
       createChildChat,
       createBlankChild,
@@ -4573,6 +4642,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       toggleSelection,
       clearSelection,
       restoreLastDeletion,
+      restoreDeletion,
       createThread,
       archiveTree,
       unarchiveTree,
@@ -4714,9 +4784,9 @@ export function useStructureVersion(): number {
 }
 
 /**
- * One node, re-rendering when it changes. Inside a Dashboard pane scrolled off
- * the strip (PaneShown, MO-25) it holds still: it keeps returning the node it
- * last returned and drops the node's notifications, and when the pane comes
+ * One node, re-rendering when it changes. Inside a hidden phone pane or a
+ * Dashboard pane scrolled off the strip (PaneShown, MO-25) it holds still:
+ * it keeps returning the last node and drops its notifications. When it comes
  * back it notifies once, so the pane catches up in one render.
  */
 export function useChatNode(nodeId: string): ChatNodeState | undefined {

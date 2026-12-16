@@ -24,6 +24,26 @@ function renderActions(
 }
 
 describe('PaneComposerActions', () => {
+  it('holds Send for an attachment the model can’t read: focusable, aria-disabled, the reason in its tip (UX-RV-02)', async () => {
+    const props = renderActions({ draftHasText: true, sendBlockedReason: 'Remove the image or switch model' });
+    const send = screen.getByRole('button', { name: /^Send\. Remove the image or switch model/ });
+    expect(send.getAttribute('aria-disabled')).toBe('true');
+    expect((send as HTMLButtonElement).disabled, 'not the native disabled, which hides the reason').toBe(false);
+    fireEvent.click(send);
+    expect(props.onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    fireEvent.focus(send);
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Remove the image or switch model');
+  });
+
+  it('Stop is not held by an attachment block', () => {
+    const props = renderActions({ sendMode: 'stop', streaming: true, sendBlockedReason: 'Remove the image or switch model' });
+    const stop = screen.getByRole('button', { name: 'Stop stream' });
+    expect(stop.hasAttribute('aria-disabled')).toBe(false);
+    fireEvent.click(stop);
+    expect(props.onStop).toHaveBeenCalledOnce();
+  });
+
   it('steers from the toolbar and advertises the keyboard shortcut', () => {
     const onSteer = vi.fn();
     renderActions({ steer: { busy: false, onSteer } });

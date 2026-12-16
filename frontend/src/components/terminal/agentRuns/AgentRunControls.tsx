@@ -17,15 +17,17 @@ import { AgentRunInteractionCard, requestWords } from './AgentRunInteractions';
 import { agentRunIdentityOfSession, agentRunPermissionDenial, selectConversationAgentRuns } from './agentRunSubagent';
 import { agentRunNeedsYou } from '../../../state/agentRunParents';
 import { answerAgentRunPermission, requestSource, RUN_PERMISSION_OPTIONS } from './agentRunPermissionWaits';
-import { environmentLabel, runIdentity, runtimeProfileLabel, serviceTierLabel, type LocatedAgentRun } from './agentRunSelectors';
+import { ACCESS_ICON, ACCESS_LABEL, accessLandsAtOnce } from '../delegation/delegationPresentation';
+import { environmentLabel, environmentTier, runIdentity, runtimeProfileLabel, serviceTierLabel, type LocatedAgentRun } from './agentRunSelectors';
 import './agentRuns.css';
 
 /**
  * What only an Agent Run has beside its subagent line: the approvals it waits
  * on (the pane's permission banner, as a native subagent's are, and its
- * Background work detail), and in that detail the worktree changes it made
- * behind a fold row, and the footer line: what runs it, with Stop while it
- * runs and Continue as branch once it ended.
+ * Background work detail), on its line the tier it ran on where its changes
+ * land at once, and in that detail the worktree changes it made behind a
+ * fold row, and the footer line: its tier and what runs it, with Stop while
+ * it runs and Continue as branch once it ended.
  */
 
 const NO_INTERACTIONS: readonly AgentRunInteractionDtoV1[] = [];
@@ -43,6 +45,25 @@ export function useAgentRunOfSession(sessionId: string): { resource: LocatedAgen
   const key = agentResourceKey(identity);
   const resource = domain.state.runs[key];
   return resource ? { resource, events: domain.state.eventsByRun[key], interactions: domain.state.interactionsByRun[key] ?? NO_INTERACTIONS } : null;
+}
+
+/**
+ * On a Run's line: its tier's glyph, only for the two tiers whose changes
+ * land at once (Workspace folder, Full access). A Run that reads, or works
+ * in a worktree, cannot touch the person's files, so its line says nothing.
+ * Nothing for a subagent that is not a Run, or a Run this window has not read.
+ */
+export function AgentRunTierMark({ sessionId }: { sessionId: string }) {
+  const run = useAgentRunOfSession(sessionId)?.resource.value;
+  const tier = run ? environmentTier(run) : null;
+  if (!tier || !accessLandsAtOnce(tier)) return null;
+  const Icon = ACCESS_ICON[tier];
+  return (
+    <span className="agent-run-tier" data-testid="agent-run-tier" data-tier={tier} title={`${ACCESS_LABEL[tier]} · changes land at once`}>
+      <Icon size="sm" />
+      <span className="sr-only">{ACCESS_LABEL[tier]}</span>
+    </span>
+  );
 }
 
 /**
@@ -288,10 +309,11 @@ export function AgentRunDetailHead({ sessionId }: { sessionId: string }) {
 }
 
 /**
- * The detail's footer line for a Run: its runtime and model, its speed and
- * where it works, then `counted` (the detail's own tokens and tool count),
- * beside Stop while it runs or Continue as branch once it ended. A Run this
- * window has not read yet shows `unread`, the line any subagent has.
+ * The detail's footer line for a Run: the tier it ran on first (the line
+ * drops what does not fit from its end), then its runtime and model, its
+ * speed and `counted` (the detail's own tokens and tool count), beside Stop
+ * while it runs or Continue as branch once it ended. A Run this window has
+ * not read yet shows `unread`, the line any subagent has.
  */
 export function AgentRunDetailFoot({ sessionId, counted = NO_ITEMS, unread = NO_ITEMS }: {
   sessionId: string;
@@ -332,7 +354,8 @@ function DetailFoot({ resource, counted }: { resource: LocatedAgentRun; counted:
   return (
     <DetailFooter
       testId="agent-run-detail-foot"
-      items={[runtimeProfileLabel(run), serviceTierLabel(run), environmentLabel(run), ...counted]}
+      lead={environmentLabel(run)}
+      items={[runtimeProfileLabel(run), serviceTierLabel(run), ...counted]}
       action={terminal
         ? <Button size="sm" busy={busy} busyLabel="Creating…" aria-disabled={busy || undefined} onClick={continueAsBranch}>Continue as branch</Button>
         : <Button size="sm" busy={stopping} busyLabel="Stopping…" aria-disabled={stopping || undefined} onClick={stop}>Stop</Button>}

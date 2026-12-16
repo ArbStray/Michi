@@ -1,6 +1,8 @@
-import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, formatTokenCount, isCheckinNodeId, openingFence, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
+import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, type AutoContinuePlan, type AutoContinueSource, type CrWakeSource, formatTokenCount, isCheckinNodeId, openingFence, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
+import { CrWakeComments } from './review/CrWakeComments';
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, animate, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
+import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, EASE } from '../../motion/tokens';
 import { AssistantBlock, ChatMessage, ToolCallState, SubagentInfo, UserInputRequest } from '../../state/chatTypes';
 import { turnErrorAction } from '../../state/turnErrorRecovery';
@@ -13,7 +15,8 @@ import { AgentTurnContext, LineRun, LineWorkFold, MessageAgentRuns, useAgentTurn
 import { splitFinishedTurn } from './workFold';
 import { isPersonTranscriptMessage } from './messageRuns';
 import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
-import { visibleGroupTools } from './subagents/subagentPresentation';
+import { subagentTone, visibleGroupTools } from './subagents/subagentPresentation';
+import { MessageSubagentsMeta } from './subagents/SubagentRoster';
 import { activityWindow, activityWindowMs } from './agentBlockTiming';
 import { ToolCallGroup } from './ToolCallGroup';
 import { TurnReceipts } from './TurnReceipts';
@@ -31,6 +34,8 @@ import { CopyFeedbackGlyph } from './CopyFeedbackGlyph';
 import { useFindReveal, type FindProbe } from './findFolds';
 import type { PlanEntry, RuntimeHealthResult } from '../../services/api';
 import MarkdownContent from '../MarkdownContent';
+import { AnswerRunTargetContext, CodeBlockRunContext, type CodeBlockRunTarget } from '../CodeBlockRunContext';
+import { CodeBlockRunTargetProvider } from '../CodeBlockRunTarget';
 import { MarkdownTableLiveContext } from '../MarkdownFeatureTable';
 import { michiOneLine } from './content/michiPlainText';
 import { QuoteChip } from './QuoteChip';
@@ -61,7 +66,14 @@ import { CHAT_BLOCK_STRINGS } from './chatBlocks/chatBlockLocale';
 import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
-import { focusPaneComposer } from './paneFocus';
+import { focusPaneComposer, openPaneModelPicker } from './paneFocus';
+import { BackoffSteps, autoContinueCaption, authNote, throttledOut, turnMachineName, waitingWords } from './failedTurnWait';
+import { requestRemoteAuthentication } from '../../state/remoteAuthentication';
+import { useBackendConnections } from '../../state/useBackendConnections';
+import { getKnownBackendConnections, isLocalConnectionId } from '../../config/backendConnections';
+import { remoteEntityIdentity } from '../../config/backendIdentity';
+import { openAgentRun } from '../../state/agentRunNotifications';
+import { useNow } from '../../hooks/useNow';
 import { ActionMenu } from '../ui/ActionMenu';
 import { ErrorDetails } from '../ui/ErrorDetails';
 import { Button } from '../ui/controls';
@@ -74,7 +86,7 @@ import { useIsCompanionNodeId } from '../../state/companion/companionStore';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 import { useCompanionName } from '../../state/companion/companionName';
 import { CompanionGlyph } from './companion/CompanionGlyph';
-import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, EditIcon, ForkIcon, LockIcon, PlayIcon, RetryIcon, SubagentIcon, TurningChevronRightIcon } from './icons';
+import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CodeReviewIcon, EditIcon, ForkIcon, KeyIcon, LockIcon, PlayIcon, RetryIcon, ServerIcon, SubagentIcon, TurningChevronRightIcon } from './icons';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { formatMessageTime } from '../../lib/messageTime';
 import { CONTENT_LANG_HEAD, contentLang } from '../../lib/contentLang';
@@ -229,6 +241,7 @@ function MessageActions({
   onBranch,
   usageInfo,
   followUps,
+  subagents,
 }: {
   /** Shown at rest: the latest answer's meta line. */
   pinned?: boolean;
@@ -249,6 +262,8 @@ function MessageActions({
   onBranch?: () => void;
   usageInfo?: TurnUsageInfo | null;
   followUps?: FollowUpsToggle;
+  /** The conversation's inline roster: the meta text counts it once all are Done. */
+  subagents?: readonly SubagentInfo[];
 }) {
   const { result: copyResult, status: copyStatus, copy } = useCopyFeedback();
   const excerpt = useMemo(() => messageExcerpt(message, index, contextNames), [message, index, contextNames]);
@@ -314,12 +329,13 @@ function MessageActions({
           </HoverTip>
         )}
         {answer ? (
-          (time || usageText) && (
+          (time || usageText || !!subagents?.length) && (
             // Parts are joined by a CSS "·" (index.css), so a surface that
             // hides the usage part (the Meta agent window) leaves no stray dot.
             <span className="t-answer-meta__text" title={usageDetails || undefined}>
               {time && <span className="t-answer-meta__part">{time}</span>}
               {usageText && <span className="t-answer-meta__part" data-testid="turn-usage">{usageText}</span>}
+              {subagents && subagents.length > 0 && <MessageSubagentsMeta subagents={subagents} />}
             </span>
           )
         ) : time && (
@@ -572,8 +588,9 @@ function PendingDots({ ref }: { ref?: React.Ref<HTMLDivElement> }) {
  */
 const PendingIndicatorSlot = React.memo(function PendingIndicatorSlot({ show }: { show: boolean }) {
   return (
-    // The positioned parent popLayout needs for the leaving dots.
-    <div style={{ position: 'relative' }}>
+    // The positioned parent popLayout needs for the leaving dots. Always
+    // mounted, so the line chrome's opening-run rule skips it (AgentLineBlocks.css).
+    <div className="t-pending-slot" style={{ position: 'relative' }}>
       <AnimatePresence initial={false} mode="popLayout">
         {show && <PendingDots key="pending" />}
       </AnimatePresence>
@@ -767,6 +784,7 @@ function renderSegments(
     streamingMarkdownBlocks?: boolean;
     /** The last segment is the newest content of a streaming turn. */
     liveTail?: boolean;
+    runTarget?: CodeBlockRunTarget | null;
   },
 ) {
   let chipIdx = 0;
@@ -801,14 +819,15 @@ function renderSegments(
         );
       }
       return (
+        <CodeBlockRunContext.Provider key={`text-${chipIdx}`} value={opts?.streamingMarkdownBlocks || seg.revealTailChars ? null : opts?.runTarget ?? null}>
         <MarkdownContent
-          key={`text-${chipIdx}`}
           text={seg.text}
           size="sm"
           className={isDark ? 'prose-invert' : ''}
           revealTailChars={seg.revealTailChars}
           features={ANSWER_FEATURES}
         />
+        </CodeBlockRunContext.Provider>
       );
     }
     if (seg.kind === 'user-input') {
@@ -865,6 +884,7 @@ function AnswerRunViewInner({
   const { segments, isSmoothing } = useAnswerRunStream(blocks, toolsById, incomingCarry, runtimeId);
   const streaming = blocks.some((b) => b.kind === 'answer' && b.streaming);
   const turnLive = useContext(MarkdownTableLiveContext);
+  const runTarget = useContext(AnswerRunTargetContext);
   // Update follow-up visibility before paint, including a short answer whose
   // final text and metadata arrive together while the parent still sees false.
   useLayoutEffect(() => {
@@ -872,7 +892,7 @@ function AnswerRunViewInner({
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={turnLive || streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail })}
+      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: streaming || isSmoothing, liveTail, runTarget })}
     </MarkdownTableLiveContext.Provider>
   );
 }
@@ -1078,12 +1098,13 @@ function LegacyAssistantBody({
   onSmoothingChange?: (isSmoothing: boolean) => void;
 }) {
   const { segments, isSmoothing } = useVisibleStream(m, runtimeId);
+  const runTarget = useContext(AnswerRunTargetContext);
   useLayoutEffect(() => {
     onSmoothingChange?.(isSmoothing);
   }, [isSmoothing, onSmoothingChange]);
   return (
     <MarkdownTableLiveContext.Provider value={!!m.streaming || isSmoothing}>
-      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing })}
+      {renderSegments(segments, isDark, subagents, { streamingMarkdownBlocks: !!m.streaming || isSmoothing, runTarget })}
     </MarkdownTableLiveContext.Provider>
   );
 }
@@ -1201,8 +1222,7 @@ function BlockAssistantStretch({ settled, turnDurationMs, ...props }: BlockAssis
     return activityWindowMs(span.startedAt, span.endedAt);
   }, [split, turnDurationMs, m.blocks, m.toolCalls]);
   if (!split || !parts) return <BlockAssistantRuns {...props} />;
-  const findWork: FindProbe = (query) => split.tools.some(query.tool)
-    || split.work.some((block) => (block.kind === 'answer' || block.kind === 'thinking') && query.text(block.rawText));
+  const findWork: FindProbe = (query) => split.tools.some(query.tool) || query.answers(split.work);
   return (
     <>
       <LineWorkFold tools={split.tools} notes={split.notes} durationMs={durationMs} subagents={subagents} find={findWork}>
@@ -1682,9 +1702,22 @@ interface RecoveryAction {
  *     and keeps the output.
  *   - connection, sign-in: Retry, with Test connection in the ▾ (a
  *     force-respawn probe).
- *   - overloaded: Retry, with the other models to retry on in the ▾.
+ *   - overloaded or a usage limit: Retry, with the other models to retry
+ *     on and Switch model… in the ▾; a throttle Michi retried five times
+ *     says so.
  *   - refused (403): no action; a retry would be refused again.
  *   - anything else: Turn failed, with the message itself in view.
+ * While Michi waits to continue the turn by itself (`plan`, backend
+ * services/autoContinue.ts) the line is quiet, not red, with a clock: it
+ * waits for a time or a sign-in, not on the user.
+ *   - limited: Usage limit reached · resumes at 14:05, Don't resume, with
+ *     Retry now and the models in the ▾.
+ *   - throttled: Throttled · retrying in 3:42, Retry now; Details draws the
+ *     five backoff steps.
+ *   - auth: Auth expired on <machine> · resumes after sign-in, Sign in
+ *     (the Topbar's sign-in terminal), with Resume now and Don't resume.
+ * Don't resume withdraws the wait on the turn's backend: the line is then
+ * the plain failure.
  */
 function ErrorTail({
   errorMessage,
@@ -1698,10 +1731,24 @@ function ErrorTail({
   planStep,
   runtimeId,
   workspaceId,
+  plan,
+  source,
+  failedAt,
+  backendConnectionId,
+  onDecline,
 }: {
   errorMessage?: string;
   errorKind?: string;
   errorRecovery?: 'checking' | 'unavailable';
+  /** The continuation Michi waits to start for this turn; null or absent: none waits. */
+  plan?: AutoContinuePlan | null;
+  /** The failed turn's request was Michi's continuation of the turn before it. */
+  source?: AutoContinueSource;
+  failedAt?: number;
+  /** The backend the turn ran on: its machine is the one to sign in. */
+  backendConnectionId?: string;
+  /** Don't resume: withdraws the wait on the turn's backend. */
+  onDecline?: () => Promise<void>;
   onRetry?: () => void;
   retryModels?: readonly RetryModelOption[];
   onRetryOnModel?: (modelId: string) => void;
@@ -1718,7 +1765,13 @@ function ErrorTail({
   const [confirmRerun, setConfirmRerun] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<HTMLButtonElement | null>(null);
+  const [declining, setDeclining] = useState<'busy' | 'failed' | undefined>();
   const detailsId = useId();
+  // A plan step's turn is the run's to carry on.
+  const wait = planStep ? undefined : plan ?? undefined;
+  const now = useNow(1000, wait?.reason === 'throttled');
+  const connections = useBackendConnections();
+  const machine = turnMachineName(backendConnectionId, connections);
   // The line ends the transcript, so what a click opens under it would open
   // under the composer: a body opened by hand scrolls itself into view.
   const detailsByClick = useRef(false);
@@ -1755,7 +1808,14 @@ function ErrorTail({
   const checking = errorRecovery === 'checking';
 
   // What failed, then where or what to do first. Connection: we already retried once, so say so.
-  const [what, rest]: [string, string?] = resumable
+  const limitedOrThrottled = errorKind === 'provider_overloaded' || errorKind === 'provider_limited';
+  const [what, rest]: [string, string?] = wait
+    ? waitingWords(wait, now, machine)
+    : throttledOut(source) && (errorKind === 'provider_overloaded' || !errorKind)
+      ? [`Still throttled after ${source!.of} tries`, 'this turn']
+    : errorKind === 'provider_limited'
+      ? ['Usage limit reached', 'this turn']
+    : resumable
     ? credentialsExpired ? [`${runtime} credentials expired`, 'sign in again, then resume'] : ['Turn interrupted', 'Michi restarted']
     : inspectOriginal
     ? errorKind === 'turn_persistence_failed' ? ['Result could not be saved']
@@ -1775,7 +1835,19 @@ function ErrorTail({
   // An unclassified failure's message is its only explanation, so it stays in view; a named cause folds it.
   const named = what !== 'Turn failed';
 
-  const own: RecoveryAction | undefined = planStep
+  const decline = onDecline && (() => {
+    setDeclining('busy');
+    onDecline().then(() => setDeclining(undefined), () => setDeclining('failed'));
+  });
+  // The pane's model chip opens once the menu that offered it has closed.
+  const switchModel = (anchor: HTMLElement | null) => () => { window.setTimeout(() => openPaneModelPicker(anchor), 0); };
+  const waitOwn: RecoveryAction | undefined = !wait ? undefined
+    : wait.reason === 'limited'
+      ? decline && { testId: 'error-tail-decline', label: 'Don’t resume', disabled: declining === 'busy', onClick: decline }
+    : wait.reason === 'throttled'
+      ? onRetry && { testId: 'error-tail-retry', icon: <RetryIcon size="sm" />, label: 'Retry now', onClick: onRetry }
+    : onRetry && { testId: 'error-tail-retry', icon: <PlayIcon size="sm" />, label: 'Resume now', onClick: onRetry };
+  const own: RecoveryAction | undefined = wait ? waitOwn : planStep
     ? planStep.retrying ? { testId: 'error-tail-retry', label: 'Retrying…', disabled: true, onClick: () => {} }
       : planStep.retry && !isAuth && !forbidden
         ? { testId: 'error-tail-retry', icon: <RetryIcon size="sm" />, label: 'Retry', disabled: planStep.busy, onClick: () => planStep.retry?.() }
@@ -1791,35 +1863,53 @@ function ErrorTail({
       }
       : undefined;
   const choices: RecoveryChoice[] = [];
-  if (!planStep && errorKind === 'provider_overloaded' && onRetry && onRetryOnModel) {
-    for (const model of retryModels ?? []) choices.push({ id: `model:${model.id}`, label: `Retry on ${model.label}`, onSelect: () => onRetryOnModel(model.id) });
+  const modelChoices = (withSwitch: boolean) => {
+    if (onRetry && onRetryOnModel) {
+      for (const model of retryModels ?? []) choices.push({ id: `model:${model.id}`, label: `Retry on ${model.label}`, onSelect: () => onRetryOnModel(model.id) });
+    }
+    // While it waits, picking another model for the next send is a way out too.
+    if (withSwitch && onRetry) choices.push({ id: 'switch-model', label: 'Switch model…', onSelect: switchModel(menuAnchor) });
+  };
+  if (wait?.reason === 'limited') {
+    if (onRetry) choices.push({ id: 'retry', label: 'Retry now', onSelect: onRetry });
+    modelChoices(true);
+  } else if (wait?.reason === 'throttled') {
+    modelChoices(true);
+    if (decline) choices.push({ id: 'decline', label: 'Don’t retry', onSelect: decline });
+  } else if (wait) {
+    if (decline) choices.push({ id: 'decline', label: 'Don’t resume', onSelect: decline });
+  } else if (!planStep && limitedOrThrottled) {
+    modelChoices(false);
   }
-  if (inspectOriginal && onRunAgain) choices.push({ id: 'run-again', label: 'Run again…', onSelect: () => { confirmByClick.current = !confirmRerun; setConfirmRerun(true); } });
-  if ((isConnection || isAuth || loginRequired) && onTestConnection) choices.push({ id: 'test-connection', label: 'Test connection', onSelect: () => { void runTest(); } });
+  if (!wait && inspectOriginal && onRunAgain) choices.push({ id: 'run-again', label: 'Run again…', onSelect: () => { confirmByClick.current = !confirmRerun; setConfirmRerun(true); } });
+  if (!wait && (isConnection || isAuth || loginRequired) && onTestConnection) choices.push({ id: 'test-connection', label: 'Test connection', onSelect: () => { void runTest(); } });
   // With no action of its own, the line's button is the first of the other ways.
   const promoted = own ? undefined : choices.shift();
   const shown: RecoveryAction | undefined = own ?? (promoted && {
     testId: `error-tail-${promoted.id}`, label: promoted.label, onClick: promoted.onSelect, disabled: checking || testState === 'testing',
   });
 
-  const note = resumable
+  const note = wait
+    ? wait.reason === 'auth' ? authNote(machine, failedAt) : undefined
+    : resumable
     ? credentialsExpired
       ? 'The agent\'s credentials expired while this task was running. Sign in again first, then Resume carries on from here. The output above is kept and its tool calls may already have taken effect.'
       : 'Michi restarted while this task was running. The output above is kept and its tool calls may already have taken effect. Resume carries on from here; typing a new message works too.'
     : inspectOriginal
       ? 'Existing output is kept. Check the original task before running it again; it may already have performed actions.'
       : undefined;
-  const shownMessage = !resumable && testState !== 'ok' ? errorMessage?.trim() || undefined : undefined;
+  const shownMessage = (wait || !resumable) && testState !== 'ok' ? errorMessage?.trim() || undefined : undefined;
   const raw = named ? shownMessage : undefined;
-  const hasDetails = !!note || !!raw;
+  const backoff = wait?.reason === 'throttled' ? wait : undefined;
+  const hasDetails = !!note || !!raw || !!backoff;
 
   return (
-    <div className="error-tail">
+    <div className="error-tail" data-tone={wait ? 'wait' : undefined}>
       <div className="error-tail__line">
         <span className="error-tail__words">
-          <CloseIcon size="sm" className="error-tail__mark" />
-          {/* The failure answers the user's send: it is announced (ST-17). Its note and raw text wait under Details. */}
-          <span role="alert" data-testid="error-tail-words">
+          {wait ? <ClockIcon size="sm" className="error-tail__mark" /> : <CloseIcon size="sm" className="error-tail__mark" />}
+          {/* The failure answers the user's send: it is announced (ST-17). Its note and raw text wait under Details. A wait is told, not alerted. */}
+          <span role={wait ? 'status' : 'alert'} data-testid="error-tail-words">
             <span className="error-tail__what">{what}</span>
             {rest && <span className="error-tail__rest"><span aria-hidden="true"> · </span>{rest}</span>}
           </span>
@@ -1871,6 +1961,7 @@ function ErrorTail({
           <Reveal show={detailsOpen} scrollOnOpen={detailsByClick}
             find={{ probe: (query) => query.text(`${note ?? ''}\n${raw ?? ''}`), reveal: () => setDetailsOpen(true) }}>
             <div className="error-tail__body">
+              {backoff && <BackoffSteps plan={backoff} />}
               {note && <p>{note}</p>}
               {raw && <pre className="term-scrollbar">{raw}</pre>}
             </div>
@@ -1890,6 +1981,9 @@ function ErrorTail({
           <Button size="sm" onClick={(e) => { e.stopPropagation(); keptRef.current = true; setConfirmRerun(false); }}>Keep current result</Button>
         </div>
       </RevealOnShow>
+      {declining === 'failed' && (
+        <div role="alert" className="error-tail__status" data-tone="danger">Couldn’t reach Michi to cancel it</div>
+      )}
       {planStep?.error && (
         <div role="alert" className="error-tail__status" data-tone="danger">
           Retry failed: {planStep.error}
@@ -1922,6 +2016,7 @@ function ErrorTail({
 interface MessageBlockProps {
   m: ChatMessage;
   workspaceId?: string;
+  nodeId?: string;
   backendConnectionId?: string;
   index: number;
   isDark: boolean;
@@ -1950,6 +2045,13 @@ interface MessageBlockProps {
   onTestConnection?: () => Promise<RuntimeHealthResult>;
   /** Error tail of a failed multi-model plan step: Retry goes through the run (or points to the plan). */
   planStep?: MultiModelBranchControls;
+  /** Error tail: the continuation Michi waits to start for the turn (ChatNodeState.errorPlan). */
+  errorPlan?: AutoContinuePlan | null;
+  /** Error tail: the failed turn's request was Michi's continuation (its user message's autoContinue). */
+  errorSource?: AutoContinueSource;
+  errorFailedAt?: number;
+  /** Error tail: Don't resume. */
+  onDeclineContinuation?: () => Promise<void>;
   /** The branch got no history (the node's fresh_context): a plan prompt's caption says Fresh, whatever it asked. */
   freshContext?: boolean;
   subagents?: readonly SubagentInfo[];
@@ -2024,6 +2126,10 @@ interface MessageBlockProps {
   actionsAtRest?: boolean;
   /** The follow-ups under this answer: its meta line ends in their toggle. */
   followUpsToggle?: FollowUpsToggle;
+  /** The conversation's inline roster (inlineSubagentRoster) when this
+   *  answer's meta line is the one under it: the line counts it once all
+   *  are Done, in place of the Subagents line. */
+  rosterSubagents?: readonly SubagentInfo[];
   /** Hide the in-bubble pending dots because the pane's activity row already
    *  shows a labelled status (e.g. "Restoring original Claude session"). */
   hidePendingIndicator?: boolean;
@@ -2073,6 +2179,11 @@ function TodayItemLink({ itemId }: { itemId: string }) {
   );
 }
 
+/** The CR a CR follow's wake is about, in its source line; it opens the CR. */
+function CrSourceLink({ cr }: { cr: string }) {
+  return <span>{cr}</span>;
+}
+
 /** The chat that spawned this one, in its source line; it opens that chat. */
 function SpawnParentLink({ fromNodeId, fromTitle, onMentionClick }: {
   fromNodeId: string;
@@ -2095,18 +2206,91 @@ function SpawnParentLink({ fromNodeId, fromTitle, onMentionClick }: {
   );
 }
 
+/**
+ * Why a CR wake came, in the words Today's review rows use (owner
+ * 2026-12-09): `↩ Replied` and the comment count, `✕ <analyzer> failed`,
+ * then a conflict, the approval or ready to merge.
+ */
+function crWakeReasons(wake: CrWakeSource): string[] {
+  const reasons: string[] = [];
+  const events = new Set(wake.events);
+  if (events.has('comment')) {
+    reasons.push('↩ Replied');
+    const count = wake.commentCount ?? wake.comments?.length ?? 0;
+    if (count > 0) reasons.push(`${count} ${count === 1 ? 'comment' : 'comments'}`);
+  }
+  if (events.has('analyzer')) {
+    const [first, ...rest] = wake.analyzers ?? [];
+    reasons.push(first ? `✕ ${first}${rest.length > 0 ? ` +${rest.length}` : ''} failed` : '✕ Check failed');
+  }
+  if (events.has('conflict')) reasons.push('✕ Conflict');
+  if (events.has('mergeable')) reasons.push('✓ Ready to merge');
+  else if (events.has('approved')) reasons.push('✓ Approved');
+  return reasons;
+}
+
+const PEER_OUTCOME_WORDS: Record<NonNullable<ThreadMessageSource['outcome']>, string> = {
+  completed: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Stopped', not_started: "Didn't start",
+};
+
+/**
+ * A Run's result names its Run and the thread that holds it on that machine: the title opens
+ * that thread there, with the Run in view, when this window reaches that machine.
+ */
+function peerResultTitle(source: ThreadMessageSource): React.ReactNode {
+  const title = source.fromTitle ?? (source.about === 'agent_run' ? 'Agent Run' : source.about === 'scheduled_job' ? 'Scheduled job' : 'a thread');
+  let run: ReturnType<typeof remoteEntityIdentity> = null;
+  let holder: ReturnType<typeof remoteEntityIdentity> = null;
+  if (source.about === 'agent_run' && source.kind === 'reply' && !source.declined && source.fromRunId) {
+    try {
+      run = remoteEntityIdentity(source.fromRunId);
+      holder = remoteEntityIdentity(source.fromNodeId);
+    } catch { /* Malformed stored reference: the result can still unfold. */ }
+  }
+  if (!run || holder?.connectionId !== run.connectionId || !getKnownBackendConnections().some((item) => item.id === run.connectionId)) return `“${title}”`;
+  const identity = { backendConnectionId: run.connectionId, id: run.id };
+  return <button type="button" className="terminal-message-thread-link" aria-label={`Open ${title} on ${source.fromMachine}`}
+    onClick={(event) => { event.stopPropagation(); openAgentRun(identity, undefined, source.fromNodeId); }}>“{title}”</button>;
+}
+
 function systemInputLine(
   message: ChatMessage,
   ownBubble: boolean,
   onMentionClick?: (name: string, kind: string, nodeId?: string) => void,
-): { icon: React.ReactNode; caption: React.ReactNode; title?: string; open?: true } | undefined {
+): { icon: React.ReactNode; caption: React.ReactNode; title?: string; open?: true; crWake?: CrWakeSource } | undefined {
   if (ownBubble || message.role !== 'user') return undefined;
   const plan = message.threadMessage?.plan;
   if (plan?.step === 'synthesis' || plan?.step === 'addendum' || plan?.step === 'deliver') {
     return { icon: <ForkIcon />, caption: planResultCaption(plan), title: PLAN_SOURCE_TITLE };
   }
+  // A result or message from another machine: one row that unfolds its text. A reply
+  // starts folded; what that machine asks this thread to do starts open.
+  const remote = !plan ? message.threadMessage : undefined;
+  if (remote?.fromMachine) {
+    const reply = remote.kind === 'reply';
+    const outcome = remote.declined ? 'Declined' : reply && remote.about && remote.outcome
+      ? remote.about === 'scheduled_job' && remote.outcome === 'completed' ? 'Created' : PEER_OUTCOME_WORDS[remote.outcome] : undefined;
+    return {
+      icon: <ServerIcon />,
+      caption: <span>From {remote.fromMachine} · {peerResultTitle(remote)}{outcome ? ` · ${outcome}` : ''}</span>,
+      title: remote.declined ? `Declined on ${remote.fromMachine}` : remote.about && reply
+        ? `${remote.about === 'agent_run' ? 'Agent Run' : 'Scheduled job'} on ${remote.fromMachine}${outcome ? ` · ${outcome}` : ''}`
+        : reply ? `A thread on ${remote.fromMachine} answered`
+          : remote.about ? `A thread on ${remote.fromMachine} asked for this Agent Run` : `Sent from a thread on ${remote.fromMachine}`,
+      ...(reply ? {} : { open: true as const }),
+    };
+  }
   if (message.threadMessage || message.companionSend) return undefined; // Their source links head the relayed text.
-  if (message.autoContinue) return { icon: <RetryIcon />, caption: `Automatic continuation ${message.autoContinue.n}/${message.autoContinue.of}` };
+  if (message.crWake) {
+    const reasons = crWakeReasons(message.crWake);
+    return {
+      icon: <CodeReviewIcon />,
+      caption: <span>From <CrSourceLink cr={message.crWake.cr} />{reasons.map((reason) => ` · ${reason}`).join('')}</span>,
+      title: 'A CR this chat follows changed',
+      crWake: message.crWake,
+    };
+  }
+  if (message.autoContinue) return { icon: <RetryIcon />, caption: autoContinueCaption(message.autoContinue) };
   const from = message.startedFrom;
   if (from?.kind === 'today' && from.auto) {
     return { icon: <CompanionGlyph />, caption: <span>From <TodayItemLink itemId={from.itemId} /> · Automatic</span>, title: 'Michi started this for a Today item on its own', open: true };
@@ -2252,16 +2436,18 @@ const EDIT_VISIBLE = { opacity: 1, transition: { duration: DUR.dismiss, ease: EA
 
 function UserMessageLayer({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
+  const still = useStillLayer(present);
   return (
     <motion.div
       className="user-message-layer"
       data-leaving={present ? undefined : ''}
       inert={!present}
       aria-hidden={present ? undefined : true}
-      initial={EDIT_HIDDEN}
+      initial={still ? false : EDIT_HIDDEN}
       animate={EDIT_VISIBLE}
-      exit={EDIT_HIDDEN}
+      exit={still ? still.exit : EDIT_HIDDEN}
       transition={EDIT_FADE}
+      style={still?.style}
     >
       {children}
     </motion.div>
@@ -2271,6 +2457,7 @@ function UserMessageLayer({ children }: { children: React.ReactNode }) {
 function MessageBlockInner({
   m,
   workspaceId,
+  nodeId,
   backendConnectionId,
   index,
   isDark,
@@ -2292,6 +2479,10 @@ function MessageBlockInner({
   onContinue,
   onTestConnection,
   planStep,
+  errorPlan,
+  errorSource,
+  errorFailedAt,
+  onDeclineContinuation,
   freshContext,
   subagents,
   runtimeId,
@@ -2317,6 +2508,7 @@ function MessageBlockInner({
   runContinues,
   actionsAtRest,
   followUpsToggle,
+  rosterSubagents,
   hidePendingIndicator,
   highlight,
   fresh,
@@ -2559,7 +2751,9 @@ function MessageBlockInner({
                 data-density={density}
                 style={{ fontFamily: 'var(--ui-font)', lineHeight: 'var(--message-body-leading)', letterSpacing: 0, color: 'var(--term-fg)', wordBreak: 'break-word' }}
               >
-                <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />
+                {systemLine.crWake
+                  ? <CrWakeComments wake={systemLine.crWake} fallback={<MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />} />
+                  : <MarkdownContent text={userMarkdown(m.text)} size="sm" className={isDark ? 'prose-invert' : ''} features={USER_FEATURES} />}
               </div>
             </Reveal>
           </div>
@@ -2653,6 +2847,7 @@ function MessageBlockInner({
             fontFamily: 'var(--ui-font)',
           }}
         >
+          <CodeBlockRunTargetProvider workspaceId={workspaceId} nodeId={nodeId} messageId={m.id} disabled={!!m.streaming || !!hideActions || !!readOnly}>
           <AgentTurnContext.Provider value={agentTurn}>
           {/* Earlier runs keep their columns while the tail drains. Each run also
               sees its own backlog in the commit that updates its markdown. */}
@@ -2690,6 +2885,7 @@ function MessageBlockInner({
           )}
           </MarkdownTableLiveContext.Provider>
           </AgentTurnContext.Provider>
+          </CodeBlockRunTargetProvider>
         </div>
       )}
       {!isUser && <SteeringReports reports={m.steeringReports} />}
@@ -2718,6 +2914,11 @@ function MessageBlockInner({
           planStep={planStep}
           runtimeId={runtimeId}
           workspaceId={workspaceId}
+          plan={errorPlan}
+          source={errorSource}
+          failedAt={errorFailedAt}
+          backendConnectionId={backendConnectionId}
+          onDecline={onDeclineContinuation}
         />
       </RevealOnShow>
       {turnAnchors && turnAnchors.length > 0 && (
@@ -2748,11 +2949,13 @@ function MessageBlockInner({
       </RevealOnShow>
       {!(m.streaming || hideActions || runContinues || editing || confirmRetry) && (
         isUser ? (
-          // In a pane transcript the row floats under the bubble, over the
+          // In a pane transcript the row floats under the message, over the
           // next line, instead of holding space (.t-user-msg-actions in
-          // index.css). It takes pointers only while its buttons show, so its
-          // box never swallows a click or tap meant for that line.
-          <div className={ownBubble ? 't-user-msg-actions' : undefined} style={{ display: 'flex', justifyContent: ownBubble ? 'flex-end' : 'flex-start' }}>
+          // index.css): at the bubble's right edge, or at the left edge of a
+          // line from elsewhere (a result, a thread message, a wake). It takes
+          // pointers only while its buttons show, so its box never swallows a
+          // click or tap meant for that line.
+          <div className={ownBubble ? 't-user-msg-actions' : 't-user-msg-actions t-user-msg-actions--start'} style={{ display: 'flex', justifyContent: ownBubble ? 'flex-end' : 'flex-start' }}>
             <MessageActions
               message={m}
               index={index}
@@ -2785,6 +2988,7 @@ function MessageBlockInner({
             onBranch={onBranch}
             usageInfo={usageInfo}
             followUps={followUpsToggle}
+            subagents={rosterSubagents}
           />
         )
       )}
@@ -2846,6 +3050,18 @@ function sameItems<T>(a: readonly T[] | undefined, b: readonly T[] | undefined):
   return a.length === b.length && a.every((item, i) => item === b[i]);
 }
 
+/**
+ * The inline roster is rebuilt with each stream chunk: the same agents in
+ * the same tones are the same roster. MessageSubagentsMeta reads each
+ * agent's live tone itself.
+ */
+function sameRoster(a: readonly SubagentInfo[] | undefined, b: readonly SubagentInfo[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a?.length || !b?.length) return !a?.length && !b?.length;
+  return a.length === b.length
+    && a.every((agent, i) => agent.sessionId === b[i].sessionId && subagentTone(agent) === subagentTone(b[i]));
+}
+
 function childAnchorsEqual(
   a: MessageBlockProps['turnAnchors'],
   b: MessageBlockProps['turnAnchors'],
@@ -2875,6 +3091,7 @@ function childAnchorsEqual(
 const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.m === next.m &&
   prev.workspaceId === next.workspaceId &&
+  prev.nodeId === next.nodeId &&
   prev.backendConnectionId === next.backendConnectionId &&
   prev.index === next.index &&
   prev.isDark === next.isDark &&
@@ -2896,6 +3113,10 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   !!prev.onContinue === !!next.onContinue &&
   prev.onTestConnection === next.onTestConnection &&
   prev.planStep === next.planStep &&
+  prev.errorPlan === next.errorPlan &&
+  prev.errorSource === next.errorSource &&
+  prev.errorFailedAt === next.errorFailedAt &&
+  prev.onDeclineContinuation === next.onDeclineContinuation &&
   !!prev.freshContext === !!next.freshContext &&
   prev.subagents === next.subagents &&
   prev.runtimeId === next.runtimeId &&
@@ -2921,6 +3142,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   // A new reply moves "latest" off the previous one, whose `m` is unchanged.
   !!prev.actionsAtRest === !!next.actionsAtRest &&
   prev.followUpsToggle === next.followUpsToggle &&
+  sameRoster(prev.rosterSubagents, next.rosterSubagents) &&
   prev.highlight === next.highlight,
   // `fresh` is left out on purpose: it is read on mount only and turns false
   // a second later, which must not re-render every recent message.

@@ -5,6 +5,7 @@
  * the target workspace (returns 404 to hide existence, same as other routes):
  *   - POST /workspaces/:id/trash/empty
  *   - DELETE /workspaces/:id/nodes
+ *   - POST /workspaces/:id/blank-branches/discard
  *   - POST /workspaces/:id/nodes/:nodeId/trim
  *   - POST /workspaces/:id/nodes/:nodeId/restore-trim
  *
@@ -120,6 +121,14 @@ describe('Cloud-mode IDOR: trash/purge routes reject non-owner', () => {
     assert.equal(ok.status, 200, 'owner should succeed');
 
     const bad = await req('DELETE', '/workspaces/ws-victim/nodes', ATTACKER_ID, { nodeIds: ['node1'] });
+    assert.equal(bad.status, 404, 'non-owner must get 404');
+  });
+
+  test('POST /blank-branches/discard — owner succeeds, attacker gets 404', async () => {
+    const ok = await req('POST', '/workspaces/ws-victim/blank-branches/discard', OWNER_ID, { nodeIds: [] });
+    assert.equal(ok.status, 200, 'owner should succeed');
+
+    const bad = await req('POST', '/workspaces/ws-victim/blank-branches/discard', ATTACKER_ID, { nodeIds: ['node1'] });
     assert.equal(bad.status, 404, 'non-owner must get 404');
   });
 

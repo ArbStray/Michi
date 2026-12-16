@@ -72,9 +72,7 @@ describe('the topbar with the assistant open as a pane', () => {
     await waitFor(() => expect(store.hydrated).toBe(true));
     await act(async () => { await store.createProject('Work', '/work'); });
     act(() => { store.createThread(); });
-    // The thread views: Map (Overview folded into it; Digest is off by default).
-    expect(await screen.findByRole('button', { name: 'Map' })).toBeTruthy();
-    expect(screen.getByText('Pane launcher')).toBeTruthy();
+    expect(await screen.findByText('Pane launcher')).toBeTruthy();
 
     act(() => { actions.installWorkspaceSnapshot(SYSTEM); });
     await waitFor(() => expect(store.projects.some((p) => p.id === 'sys')).toBe(true));

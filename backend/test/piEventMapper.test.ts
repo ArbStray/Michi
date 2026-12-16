@@ -216,7 +216,7 @@ test('successful SDK recovery clears a previous overflow error at the final dura
   [...mapAgentEvent({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop' } }, ctx)];
   const events = [...mapAgentEvent({ type: 'agent_end' }, ctx)];
   assert.equal(events.some(event => event.kind === 'runtime_error'), false);
-  assert.deepEqual(events.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
 });
 
 test('a tool result image reaches the chip as a placeholder; the agent loop keeps its result', () => {
@@ -257,7 +257,7 @@ describe("Pi event mapper failures and live context", () => {
     const recovered = context();
     Array.from(mapAgentEvent(assistant("aborted"), recovered));
     Array.from(mapAgentEvent(assistant("stop"), recovered));
-    assert.deepEqual(Array.from(mapAgentEvent({ type: "agent_end" }, recovered)).at(-1), { kind: "turn_end" });
+    assert.deepEqual(Array.from(mapAgentEvent({ type: "agent_end" }, recovered)).at(-1), { kind: "turn_end", stopReason: "end_turn" });
   });
 
   test("formatPiTurnFailure keeps the message, formats JSON bodies and falls back when empty", () => {

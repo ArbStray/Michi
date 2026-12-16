@@ -257,19 +257,18 @@ async function arriveNotice(page: Page) {
   return { pane, badge };
 }
 
-test('the disk notice fades in with one wash when it arrives beside the path', async ({ page }) => {
+test('the disk notice fades in, with no wash behind it, when it arrives beside the path', async ({ page }) => {
   const { pane, badge } = await arriveNotice(page);
-  // Both animations run on the notice: the brief fade and the slow wash, once each.
+  // One animation runs on the notice: the brief fade, once. Nothing lingers behind it.
   const running = await badge.evaluate((el) => el.getAnimations().map((a) => ({ name: (a as CSSAnimation).animationName, iterations: (a.effect as KeyframeEffect).getTiming().iterations })));
-  expect(running.map((a) => a.name).sort()).toEqual(['fadeIn', 'pane-entrance-bg']);
-  expect(running.every((a) => a.iterations === 1), 'one wash, no loop').toBe(true);
+  expect(running.map((a) => a.name).sort()).toEqual(['fadeIn']);
+  expect(running.every((a) => a.iterations === 1), 'no loop').toBe(true);
   // The fade keeps its fill, so it stays listed once finished: count what still runs.
   await expect.poll(() => badge.evaluate((el) => el.getAnimations().filter((a) => a.playState === 'running').length), { timeout: 3_000 }).toBe(0);
   const frames = await readNoticeFrames(page);
   expect(frames.some((f) => f.opacity < 0.9), 'a frame of the fade').toBe(true);
   expect(frames.at(-1)!.opacity).toBe(1);
-  expect(frames.filter((f) => !isClear(f.bg)).length, 'frames of the wash').toBeGreaterThan(3);
-  expect(isClear(frames.at(-1)!.bg), 'the wash gone').toBe(true);
+  expect(frames.filter((f) => !isClear(f.bg)), 'no wash behind the notice').toEqual([]);
   // The path still stands beside it, shrunk, not pushed off.
   await expect(pane.locator('[title="notes.md"]').first()).toBeVisible();
   // Refresh clears it and the content is re-read in place.

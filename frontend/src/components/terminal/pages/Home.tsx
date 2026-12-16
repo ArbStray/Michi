@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { useStillLayer } from '../../../motion/reducedMotion';
 import { DUR, EASE } from '../../../motion/tokens';
 import { LabelSwap } from '../agentBlockMotion';
 import type { HomeCard } from 'michi-shared';
@@ -37,9 +38,10 @@ const ChatHomeDocument = lazy(loadChatHomeDocument);
 
 function HomeBelowContent({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
-  return <motion.div className="home-below__content" inert={!present} aria-hidden={!present || undefined}
-    initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: DUR.enter, ease: EASE.out } }}
-    exit={{ opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } }}>{children}</motion.div>;
+  const still = useStillLayer(present);
+  return <motion.div className="home-below__content" inert={!present} aria-hidden={!present || undefined} style={still?.style}
+    initial={still ? false : { opacity: 0 }} animate={{ opacity: 1, transition: { duration: DUR.enter, ease: EASE.out } }}
+    exit={still ? still.exit : { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } }}>{children}</motion.div>;
 }
 
 interface HomeProps {
@@ -264,7 +266,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
         overflow: 'auto',
         fontFamily: 'var(--ui-font)',
         color: 'var(--term-fg)',
-        background: 'var(--term-page-bg, var(--term-bg))',
+        background: 'var(--term-surface)',
       }}
     >
       <div className="home-page" aria-busy={pending || undefined} data-arriving={arriving || undefined}>

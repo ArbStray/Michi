@@ -6,12 +6,13 @@ import { CODEX_META_AGENT_UNREMOVABLE_TOOLS, codexMetaAgentCatalog } from './cod
 import type { RuntimeToolProfile } from '../../contract/types';
 import { RuntimeModelCatalog } from '../../core/modelCatalog';
 import { PendingSessionAcquisitions, assertSessionReusable, sessionIdentity } from '../../core/sessionAcquisition';
-import { isReasoningLevel, isServiceTierId, sanitizeReasoningLevels } from 'michi-shared';
+import { imageInputOf, isReasoningLevel, isServiceTierId, sanitizeReasoningLevels } from 'michi-shared';
 import type {
   AgentCapabilities,
   AgentRuntime,
   AgentSession,
   ForkAgentSessionOptions,
+  IdleReleaseVerdict,
   ListRuntimeSkillsOptions,
   LoadAgentSessionOptions,
   ModelInfo,
@@ -28,7 +29,7 @@ import type {
   StructuredCompletion,
   StructuredCompletionOptions,
 } from '../../contract/types';
-import { assertReleaseOwnership } from '../../core/release';
+import { SessionLifecycleOwner, type NativeIdleState } from '../../core/sessionLifecycle';
 import { abortable, withDeadline } from '../../core/runtimeLifecycle';
 import type { RuntimeDescriptor } from '../../contract/descriptor';
 import { CODEX_RUNTIME_DESCRIPTOR } from './codexDescriptor';
@@ -45,7 +46,7 @@ import {
   buildCodexMcpConfig, CODEX_COLLABORATION_MODE_LIST, CODEX_MEMORIES_OFF, CODEX_SERVER_REQUESTS, CODEX_SKILLS_CHANGED,
   CODEX_SKILLS_EXTRA_ROOTS_SET, CODEX_SKILLS_LIST, CODEX_STRUCTURED_BASE_INSTRUCTIONS, CODEX_STRUCTURED_CONFIG_OFF,
   CODEX_STRUCTURED_FEATURES_OFF, CODEX_THREAD_FEATURES_OFF, codexAccountLoginMissing, codexConfiguredMcpServers,
-  codexDisableMcpServers, codexOpenUserMcpServers, threadMcpServers, codexSkillsListing, isCodexModeKind,
+  codexDisableMcpServers, codexJsonObject, codexOpenUserMcpServers, threadMcpServers, codexSkillsListing, isCodexModeKind,
 } from './codexProtocol';
 import { codexRuntimeSkills, codexSkillInput, hostSkillFolders, type CodexSkillInput } from './codexSkills';
 import { CodexSession } from './CodexSession';
@@ -109,8 +110,10 @@ const CODEX_APPROVAL_ALIASES: Record<string, string> = {
 };
 
 const RECOVERY_TIMEOUT_MS = 20_000;
-/** An idle chat session is released after this long; the next message resumes its thread. */
+/** An idle chat session may be released after this long; the next message resumes its thread. Kept at 5 min over the shared 2-min default (owner 2026-12-10). */
 export const CODEX_IDLE_TTL_MS = 5 * 60_000;
+/** How often the main app-server is checked for a replaced Codex CLI (restartReplacedClient). */
+const CODEX_UPGRADE_CHECK_MS = 60_000;
 /**
  * A session that holds background children (CodexSession.hasBackgroundWork)
  * is released once they have been quiet this long (CodexSession.isBackgroundIdleExpired)…
@@ -162,7 +165,7 @@ function codexThreadSandboxParam(session: CodexSession): { sandbox?: 'read-only'
 }
 
 function runProfileOptions(session: CodexSession): CodexRunProfileOptions {
-  return { writableRoots: session.workspaceWritableRoots, privateLoopback: session.privateLoopback, internet: session.internet, workspaceWrite: session.readWriteRun };
+  return { writableRoots: session.workspaceWritableRoots, readOnlyRoots: session.workspaceReadOnlyRoots, privateLoopback: session.privateLoopback, internet: session.internet, workspaceWrite: session.readWriteRun };
 }
 
 // ---- CodexRuntime ------------------------------------------------------------
@@ -283,7 +286,12 @@ export class CodexRuntime implements AgentRuntime {
   private readonly mcpRegistry: McpSlotProvider;
   private readonly host: RuntimeHost;
   private readonly concurrencyCap: number;
-  private readonly idleSweep: ReturnType<typeof setInterval>;
+  /**
+   * One app-server for every session (a shared daemon); an ephemeral
+   * session runs on one of its own. The host's idle sweep releases chats
+   * through idleRelease; this runtime keeps no idle timer of its own.
+   */
+  private readonly lifecycle: SessionLifecycleOwner;
   private readonly binaryPath: string | undefined;
   private readonly approveTimeoutMs: number | undefined;
   private readonly titleTimeoutMs: (() => number) | undefined;
@@ -420,17 +428,25 @@ export class CodexRuntime implements AgentRuntime {
           } : {}),
           ...(isReasoningLevel(m.defaultReasoningEffort) ? { defaultReasoning: m.defaultReasoningEffort } : {}),
           ...codexServiceTiers(m.serviceTiers),
+          ...imageInputOf(m.inputModalities),
         }));
       },
       persist: (models) => options.modelCache?.save(this.id, models),
     });
 
-    this.idleSweep = setInterval(() => {
-      void this.releaseIdleSessions().then(() => this.restartReplacedClient()).catch((err: unknown) => {
-        console.warn('[CodexRuntime] idle session cleanup failed:', err);
-      });
-    }, 60_000);
-    this.idleSweep.unref();
+    this.lifecycle = new SessionLifecycleOwner({
+      topology: 'shared-daemon',
+      nativeResume: this.capabilities.nativeResume,
+      idleTimeoutMs: CODEX_IDLE_TTL_MS,
+      processCap: this.concurrencyCap,
+      turns: () => this.host.backgroundTurns,
+      owner: (id) => this.sessions.get(id)?.owner,
+      acquisitions: this.pendingSessions,
+      nativeIdle: (id, now) => this.nativeIdle(this.sessions.get(id)!, now),
+      dispose: (id) => this.disposeSession(id),
+      onError: (err) => console.warn('[CodexRuntime] lifecycle upkeep failed:', err),
+    });
+    this.lifecycle.every(CODEX_UPGRADE_CHECK_MS, () => this.restartReplacedClient());
 
     this.wireServerRequests(this.client);
 
@@ -706,11 +722,10 @@ export class CodexRuntime implements AgentRuntime {
     if (pending) return compatible(await pending);
     const existing = this.sessions.get(id);
     if (existing) return compatible(existing);
-    const pendingCount = [...this.pendingSessions.keys()].filter((key) => !this.sessions.has(key)).length;
-    if (this.sessions.size + pendingCount >= this.concurrencyCap) {
-      throw new CodexConcurrencyError(`Codex concurrency cap (${this.concurrencyCap}) reached.`);
-    }
-    return this.pendingSessions.acquire(id, create, compatible);
+    // One app-server: the cap counts sessions, and nothing is evicted for a new one.
+    const count = () => this.sessions.size + [...this.pendingSessions.keys()].filter((key) => !this.sessions.has(key)).length;
+    return this.lifecycle.admit(count, null, () => new CodexConcurrencyError(`Codex concurrency cap (${this.concurrencyCap}) reached.`),
+      () => this.pendingSessions.acquire(id, create, compatible));
   }
 
   async forkSession(opts: ForkAgentSessionOptions): Promise<AgentSession> {
@@ -741,6 +756,7 @@ export class CodexRuntime implements AgentRuntime {
       permissionBroker: opts.permissionBroker,
       workspaceAccess: opts.workspaceAccess,
       workspaceWritableRoots: opts.workspaceWritableRoots,
+      workspaceReadOnlyRoots: opts.workspaceReadOnlyRoots,
       workspacePrivateLoopback: opts.workspacePrivateLoopback,
       workspaceInternet: opts.workspaceInternet,
       readOnlyDeniedPaths: opts.readOnlyDeniedPaths,
@@ -877,7 +893,7 @@ export class CodexRuntime implements AgentRuntime {
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
         ...codexThreadSandboxParam(session),
-        config,
+        config: codexJsonObject(config),
         ...(effort ? { reasoningEffort: String(effort) } : {}),
         // Not materialized on disk (P3: no rollout, path null). Its memory
         // mode cannot be set (P3: "ephemeral thread does not support
@@ -1009,7 +1025,7 @@ export class CodexRuntime implements AgentRuntime {
         approvalPolicy: 'on-request',
         approvalsReviewer: 'user',
         ...codexThreadSandboxParam(session),
-        config,
+        config: codexJsonObject(config),
         ...(effort ? { reasoningEffort: String(effort) } : {}),
       }) as Promise<Record<string, unknown>>, (resumeResult) => {
         // Validate that the server echoed back the same threadId
@@ -1086,7 +1102,7 @@ export class CodexRuntime implements AgentRuntime {
         developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, session.owner, session.metaAgentToolProfile),
         approvalPolicy: 'on-request', approvalsReviewer: 'user',
         ...codexThreadSandboxParam(session),
-        config,
+        config: codexJsonObject(config),
         ...(session.effort ? { reasoningEffort: session.effort } : {}),
       }, remaining()) as Promise<{ thread?: { id?: string }; threadId?: string }>, (result) => {
         if ((result.thread?.id ?? result.threadId) !== session.threadId) throw new Error('Codex native recovery returned a different thread identity. Original binding retained.');
@@ -1292,29 +1308,34 @@ export class CodexRuntime implements AgentRuntime {
     }
   }
 
-  private async releaseIdleSessions(): Promise<void> {
-    if (this.recovery) return;
-    const now = Date.now();
-    const releases: Promise<void>[] = [];
-    for (const session of this.sessions.values()) {
-      // Agent Runs own their lifecycle through the Executor. Chat bindings stay
-      // persisted; the next message resumes the original native thread.
-      if (ownerMode(session.owner) !== 'interactive' || this.pendingSessions.has(session.id)) continue;
-      // A background child still runs, or its completion waits for the next
-      // turn: releasing would stop listening to it and lose its outcome. Kept
-      // until its children have been quiet for CODEX_BACKGROUND_IDLE_TTL_MS,
-      // and at most CODEX_BACKGROUND_IDLE_CAP_MS, so a child that never
-      // reports cannot hold the session forever.
-      const expired = session.hasBackgroundWork()
-        ? session.isBackgroundIdleExpired(now, CODEX_BACKGROUND_IDLE_TTL_MS, CODEX_BACKGROUND_IDLE_CAP_MS)
-        : session.isIdleExpired(now, CODEX_IDLE_TTL_MS);
-      if (expired) {
-        // The release barrier prevents acquisition from reusing a session
-        // while native unsubscribe and MCP cleanup are still pending.
-        releases.push(this.releaseSession(session.id));
-      }
+  /**
+   * AgentRuntime contract: whether an idle chat session may be released, as
+   * Codex sees it. Agent Runs own their lifecycle through the Executor; a
+   * chat whose owner turn is active, or that is mid-turn, crashed or being
+   * recovered, is kept; so is an ephemeral one, whose own discard ends it.
+   * The host's sweep then releases it under its restore lock, and the next
+   * message resumes the original native thread.
+   */
+  idleRelease(sessionId: string, now: number): IdleReleaseVerdict {
+    return this.lifecycle.idleRelease(sessionId, now);
+  }
+
+  private nativeIdle(session: CodexSession, now: number): NativeIdleState {
+    if (this.ephemeralServers.has(session.id)) return { blocker: 'ephemeral' };
+    if (this.recovery) return { blocker: 'recovering' };
+    if (session.needsRecovery()) return { blocker: 'needs_recovery' };
+    const since = session.idleSince();
+    if (since === null) return { blocker: 'busy' };
+    // A background child still runs, or its completion waits for the next
+    // turn: releasing would stop listening to it and lose its outcome. Kept
+    // until its children have been quiet for CODEX_BACKGROUND_IDLE_TTL_MS,
+    // and at most CODEX_BACKGROUND_IDLE_CAP_MS, so a child that never
+    // reports cannot hold the session forever.
+    if (session.hasBackgroundWork()) {
+      return session.isBackgroundIdleExpired(now, CODEX_BACKGROUND_IDLE_TTL_MS, CODEX_BACKGROUND_IDLE_CAP_MS)
+        ? { verdict: { action: 'release' } } : { blocker: 'background_work' };
     }
-    await Promise.all(releases);
+    return { since };
   }
 
   /**
@@ -1349,19 +1370,14 @@ export class CodexRuntime implements AgentRuntime {
    * rebound to a different owner.
    */
   async releaseSession(sessionId: string, expectedOwner?: RuntimeSessionOwner): Promise<void> {
-    return this.pendingSessions.release(sessionId, () => this.disposeSession(sessionId, expectedOwner));
+    return this.lifecycle.release(sessionId, expectedOwner, 'manual_shutdown');
   }
 
-  private async disposeSession(sessionId: string, expectedOwner?: RuntimeSessionOwner): Promise<void> {
+  private async disposeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) {
       await this.releasingSessions.get(sessionId);
       return;
-    }
-
-    // Ownership guard: reject if expectedOwner doesn't match.
-    if (expectedOwner) {
-      assertReleaseOwnership(session.owner, expectedOwner);
     }
 
     const threadId = session.threadId;
@@ -1532,18 +1548,25 @@ export class CodexRuntime implements AgentRuntime {
   // ---- shutdown ------------------------------------------------------------
 
   async shutdown(): Promise<void> {
-    clearInterval(this.idleSweep);
     this.unsubscribeSkillRoots?.();
     this.unwatchSkills?.();
     this.unwatchSkills = null;
-    const sessions = [...this.sessions.values()];
-    for (const session of sessions) {
-      await this.releaseSession(session.id);
-    }
-    await Promise.all(this.releasingSessions.values());
-    await Promise.all([...this.ephemeralServers.keys()].map((id) => this.closeEphemeralServer(id)));
-    this.skillsDaemonStopped();
-    await this.client.shutdown();
+    await this.lifecycle.shutdown(
+      async () => {
+        let failure: unknown;
+        for (const session of [...this.sessions.values()]) {
+          await this.lifecycle.release(session.id, undefined, 'server_shutdown').catch((error: unknown) => { failure ??= error; });
+        }
+        await Promise.all(this.releasingSessions.values());
+        if (failure) throw failure;
+      },
+      // Each ephemeral session's own app-server, then the shared one.
+      () => Promise.all([...this.ephemeralServers.keys()].map((id) => this.closeEphemeralServer(id))),
+      () => {
+        this.skillsDaemonStopped();
+        return this.client.shutdown();
+      },
+    );
   }
 
   /** The session owning a thread: its own, or a sub-agent it is running. Children are not registered in threadToSession. */

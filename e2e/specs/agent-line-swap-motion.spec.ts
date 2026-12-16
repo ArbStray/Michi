@@ -14,7 +14,7 @@ import { COMPOSER_EDITOR } from '../fixtures/shell';
  * lands when the test says (the mock's route sends its whole body at once).
  */
 
-interface Frame { t: number; lead: number; rest: number; glyph: number; moving: boolean }
+interface Frame { t: number; lead: number; rest: number; glyph: number; moving: boolean; fading: boolean; doubled: boolean }
 
 async function boot(page: Page, reduce?: 'os' | 'pref') {
   await installMockApi(page);
@@ -58,7 +58,9 @@ async function record(page: Page) {
     w.__frames = [];
     w.__stop = false;
     const t0 = performance.now();
-    const brightest = (els: Element[]) => Math.max(0, ...els.map((el) => Number(getComputedStyle(el).opacity)));
+    // What is drawn: a layer taken out as it leaves (reduced motion) is not.
+    const drawn = (els: Element[]) => els.filter((el) => getComputedStyle(el).display !== 'none').map((el) => Number(getComputedStyle(el).opacity));
+    const brightest = (els: Element[]) => Math.max(0, ...drawn(els));
     const tick = () => {
       const row = document.querySelector<HTMLElement>('.agent-line[data-live]');
       if (row) {
@@ -69,6 +71,9 @@ async function record(page: Page) {
           rest: brightest([...row.querySelectorAll('.agent-line__rest .agent-line__layer')]),
           glyph: brightest([...row.querySelectorAll('.agent-line__ico .agent-line__glyph')]),
           moving: layers.some((el) => { const t = getComputedStyle(el).transform; return t !== 'none' && t !== 'matrix(1, 0, 0, 1, 0, 0)'; }),
+          fading: drawn(layers).some((opacity) => opacity > 0 && opacity < 1),
+          doubled: ['.agent-line__lead .agent-line__layer', '.agent-line__ico .agent-line__glyph']
+            .some((slot) => drawn([...row.querySelectorAll(slot)]).filter((opacity) => opacity > 0).length > 1),
         });
       }
       if (!w.__stop) requestAnimationFrame(tick);
@@ -174,7 +179,7 @@ test('the lead, rest and glyph swap without the line going dark, and the rest di
 
 // A layer decides its reduced form when it mounts, so the setting is on before the line is.
 for (const [trigger, reduce] of [['the OS setting', 'os'], ['Settings › Reduce motion', 'pref']] as const) {
-  test(`under reduced motion from ${trigger}, the swaps keep their fades and nothing travels`, async ({ page }) => {
+  test(`under reduced motion from ${trigger}, each swap is one frame: never dark, never doubled, and nothing fades or travels`, async ({ page }) => {
     const { send, line } = await boot(page, reduce);
     const lead = line.locator('.agent-line__lead .agent-line__layer:not([data-leaving])');
     await send([{ event: 'thought', data: { text: 'Reading the swap primitives first.\n' } }]);
@@ -191,8 +196,10 @@ for (const [trigger, reduce] of [['the OS setting', 'os'], ['Settings › Reduce
     await settled(page);
     const frames = await stop();
     expect(frames.length, 'frames recorded').toBeGreaterThanOrEqual(3);
-    expect(floor(frames, 'lead'), 'the lead never fades out before its successor shows').toBeGreaterThanOrEqual(0.5);
-    expect(floor(frames, 'glyph'), 'the glyph never fades out before its successor shows').toBeGreaterThanOrEqual(0.5);
+    expect(floor(frames, 'lead'), 'the lead is at full ink every frame').toBe(1);
+    expect(floor(frames, 'glyph'), 'the glyph is at full ink every frame').toBe(1);
+    expect(frames.some((f) => f.fading), 'nothing fades').toBe(false);
+    expect(frames.some((f) => f.doubled), 'the old words and glyph are gone in the frame the new ones show').toBe(false);
     expect(frames.some((f) => f.moving), 'nothing travels').toBe(false);
     await send([{ event: 'done', data: { stopReason: 'end_turn' } }]);
     await expect(page.locator('.agent-line[data-live]')).toHaveCount(0);

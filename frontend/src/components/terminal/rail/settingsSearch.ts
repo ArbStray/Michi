@@ -82,7 +82,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Recommendations on Home', description: 'Off shows only the composer, even with a custom Home page.', keywords: ['home', 'pages recommendations', 'recommendations', 'suggestions', 'composer'] },
     ]),
     ...entries('memory', 'Memory', [
-      { label: 'Use memory', description: 'On or off. Michi remembers what you tell it.', keywords: ['remember', 'memories', 'forget', 'turn off'] },
+      { label: 'Use memory', description: 'Michi remembers what you tell it.', keywords: ['remember', 'memories', 'forget', 'turn off'] },
       { label: 'Learn from conversations', description: 'Save what your finished conversations say about you, in the background. Off by default.', keywords: ['automatic memory', 'extraction', 'background', 'learn', 'memories'] },
       { label: 'Your memories', description: 'What agents remember, by topic: search, add, edit, move or delete memories.', keywords: ['remember', 'preferences', 'conventions', 'forget', 'topics', 'about the user', 'profile', 'summary', 'rebuild', 'global', 'workspace', 'imported'] },
       { label: 'Delete all memories', description: 'Every saved memory and About the user. Conversations stay.', keywords: ['reset', 'clear', 'erase', 'forget everything'] },
@@ -104,10 +104,10 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Accent', keywords: ['accent hue', 'highlight', 'color', 'colour', 'rust', 'theme.accent'] },
     ]),
     ...entries('appearance', 'Reading', [
-      { label: 'Density', description: 'Spacing of sidebar rows and messages.', keywords: ['sidebar density', 'message density', 'spacing', 'compact', 'comfortable', 'airy', 'theme.sidebarDensity'] },
-      { label: 'Text size', description: 'Message text, in pixels.', keywords: ['font size', 'message size', 'bigger', 'smaller', 'theme.messageFontSize'] },
+      { label: 'Density', keywords: ['sidebar density', 'message density', 'spacing', 'compact', 'comfortable', 'airy', 'theme.sidebarDensity'] },
+      { label: 'Text size', keywords: ['font size', 'message size', 'bigger', 'smaller', 'theme.messageFontSize'] },
       { label: 'Show thoughts', description: 'Thinking and plan blocks in replies, on this device.', keywords: ['thinking', 'reasoning', 'plan', 'thoughts'] },
-      { label: 'Reduce motion', description: 'Turns off drawer slides and pane transitions, and shows streamed text as it arrives.', keywords: ['animation', 'motion', 'a11y.reduceMotion', 'accessibility'] },
+      { label: 'Reduce motion', description: 'Also shows streamed text as it arrives.', keywords: ['animation', 'motion', 'a11y.reduceMotion', 'accessibility'] },
     ]),
     ...entries('appearance', 'Panes', [
       { label: 'Single-page mode', description: 'One pane at a time; the thread’s other panes become tabs.', keywords: ['tabs', 'panes', 'layout.singlePage'] },
@@ -117,13 +117,13 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Default pane width', keywords: ['panes', 'width', 'layout.paneWidth'] },
     ]),
     ...entries('appearance', 'Advanced', [
-      { label: 'Interface font', description: 'Menus, labels and message text.', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'message font', 'theme.uiFont', 'theme.messageFont'] },
+      { label: 'Interface font', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'message font', 'theme.uiFont'] },
       { label: 'Composer size', keywords: ['font size', 'text size', 'theme.composerFontSize'] },
       { label: 'Sidebar timestamps', keywords: ['sidebar', 'time', 'last active', 'theme.sidebarTimestamps'] },
       { label: 'Window glass', description: 'Turn off if drawers or ⌘K flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
       { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
       { label: 'Single-pane reading width', keywords: ['reading', 'width', 'layout.singlePaneWidth'] },
-      { label: 'Chrome rules', description: 'Lines between panes.', keywords: ['lines', 'hairline', 'borders', 'theme.rules'] },
+      { label: 'Pane dividers', keywords: ['lines', 'hairline', 'borders', 'chrome rules', 'theme.rules'] },
     ]),
     ...entries('notifications', undefined, [
       { label: 'Notify me', description: 'One level for every notification: all, only when something needs you, or off.', keywords: ['notifications', 'notify', 'alerts', 'approval', 'questions', 'needs you', ...AGENT_WORDS] },

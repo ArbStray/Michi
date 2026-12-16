@@ -1,0 +1,25 @@
+[
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Working."
+    }
+  },
+  {
+    "event": "usage_summary",
+    "data": {
+      "turnDurationMs": "<time>",
+      "source": "native",
+      "totalTokens": 2,
+      "inputTokens": 1,
+      "cachedInputTokens": 0,
+      "outputTokens": 1
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "cancelled"
+    }
+  }
+]

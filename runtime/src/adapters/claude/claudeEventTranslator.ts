@@ -1,6 +1,6 @@
-import { extractToolUsePurpose, type SubagentInfo } from 'michi-shared';
+import { extractToolUsePurpose, TURN_ERROR_CODES, type SubagentInfo } from 'michi-shared';
 import { NormalizedEvent, type RuntimeErrorCategory } from '../../contract/events';
-import { omitInlineImages, truncateToolOutput, truncateToolPayload } from '../../contract/toolPayload';
+import { omitInlineImages, truncateToolOutput } from '../../contract/toolPayload';
 import { contextFillPercentage } from '../../contract/usage';
 import { ClaudeEnvelope } from './claudeEnvelopeParser';
 import { getClaudeModelEntry } from './claudeModelCatalog';
@@ -8,7 +8,53 @@ import { createClaudeSubagentTracker } from './claudeSubagentTracker';
 import { claudeToolIdentity, MICHI_INTERNAL_MCP_NAME } from './claudeMcpConfig';
 import { createClaudeTaskPlan } from './claudeTaskPlan';
 import { claudeFileChange, singleToolOutput } from './claudeFileChange';
-import { providerBoundaryErrorCode } from '../../core/providerTurnError';
+import { providerBoundaryErrorCode, providerResetAt } from '../../core/providerTurnError';
+import { reportUnknownNativeEvent, type NativeEventObservability } from '../../core/unknownNativeEvents';
+import { ToolCallEvents } from '../../core/toolCallEvents';
+
+// Checked before child-envelope routing too: subagents must not hide a new
+// native kind just because their output takes a different projection.
+const ENVELOPE_TYPES = new Set(['system', 'assistant', 'user', 'stream_event', 'result', 'rate_limit_event']);
+const SYSTEM_SUBTYPES = new Set([
+  'init', 'api_retry', 'status', 'compact_boundary', 'model_fallback', 'informational',
+  'task_started', 'task_progress', 'task_updated', 'task_notification',
+]);
+const STREAM_TYPES = new Set(['message_start', 'message_delta', 'content_block_start', 'content_block_delta']);
+// Heartbeats and block/message boundaries carry no additional output.
+const IGNORED_ENVELOPE_TYPES = new Set(['keep_alive']);
+const IGNORED_STREAM_TYPES = new Set(['ping', 'content_block_stop', 'message_stop']);
+// Tool arguments are backfilled from the complete assistant; signatures are opaque.
+const IGNORED_DELTA_TYPES = new Set(['input_json_delta', 'signature_delta']);
+const RESULT_SUBTYPES = new Set([
+  'success', 'error_during_execution', 'error_max_turns', 'error_max_budget_usd', 'error_max_structured_output_retries',
+]);
+
+function observeEnvelope(env: ClaudeEnvelope, observability: NativeEventObservability | undefined): void {
+  const type = String(env.type ?? '<missing>');
+  if (type === 'system') {
+    const subtype = String(env.subtype ?? '<missing>');
+    if (!SYSTEM_SUBTYPES.has(subtype)) reportUnknownNativeEvent('claude', `system:${subtype}`, env, observability);
+  } else if (type === 'stream_event') {
+    const event = env.event as Record<string, unknown> | undefined;
+    if (!event) return;
+    const kind = String(event.type ?? '<missing>');
+    if (!STREAM_TYPES.has(kind) && !IGNORED_STREAM_TYPES.has(kind)) {
+      reportUnknownNativeEvent('claude', `stream_event:${kind}`, event, observability);
+    } else if (kind === 'content_block_delta') {
+      const delta = event.delta as Record<string, unknown> | undefined;
+      if (!delta) return;
+      const deltaType = String(delta.type ?? '<missing>');
+      if (deltaType !== 'text_delta' && deltaType !== 'thinking_delta' && !IGNORED_DELTA_TYPES.has(deltaType)) {
+        reportUnknownNativeEvent('claude', `stream_event:content_block_delta:${deltaType}`, delta, observability);
+      }
+    }
+  } else if (type === 'result') {
+    const subtype = String(env.subtype ?? '<missing>');
+    if (!RESULT_SUBTYPES.has(subtype)) reportUnknownNativeEvent('claude', `result:${subtype}`, env, observability);
+  } else if (!ENVELOPE_TYPES.has(type) && !IGNORED_ENVELOPE_TYPES.has(type)) {
+    reportUnknownNativeEvent('claude', type, env, observability);
+  }
+}
 
 /** The model a turn's context share is measured against until the CLI names its own. */
 export const CLAUDE_FALLBACK_MODEL = 'claude-sonnet-4-6-20250514';
@@ -168,6 +214,25 @@ function claudeApiErrorCategory(code: string | undefined): { category?: RuntimeE
 }
 
 /**
+ * How the CLI words a failed turn when a usage limit was reached, not a
+ * passing 429: the SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts, 0.3.337),
+ * kept here because the SDK module loads only with a session
+ * (claudeSdkTransport). claudeEventTranslator.test.ts holds it to the SDK's.
+ */
+export const CLAUDE_USAGE_LIMIT_PREFIXES: readonly string[] = [
+  "You've hit your", "You've reached your", "You're out of usage credits",
+  'Your org is out of usage · add funds to continue', 'Your org is out of usage · contact your admin',
+  "Your seat type doesn't include usage credits", "Your seat type doesn't include usage",
+  'Your usage allocation has been disabled by your admin', "Your group's usage limit is set to $0",
+  'Fable 5 requires usage credits', "You're out of extra usage", "Your seat type doesn't include extra usage",
+];
+
+function claudeUsageLimitText(text: string): boolean {
+  const trimmed = text.trimStart();
+  return CLAUDE_USAGE_LIMIT_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
  * The activity line for a CLI `api_retry` (SDKAPIRetryMessage): why the
  * request failed and which retry this is. `unknown` is the CLI's category for
  * a request that got no HTTP response at all.
@@ -220,6 +285,7 @@ export interface TranslatorHandle {
 }
 
 export interface TranslatorOptions {
+  observability?: NativeEventObservability;
   /** See ClaudeSubagentTrackerOptions.onBackgroundChange. */
   onBackgroundSubagents?: (sessionIds: string[], runningIds: string[]) => void;
   /**
@@ -228,6 +294,8 @@ export interface TranslatorOptions {
    * and the roster gets no entry for it.
    */
   redirectsSubagent?: (toolUseId: string, toolName: string) => boolean;
+  /** Whether Michi's approval turned this call down (claudeToolGate declineToolUse): its error result ends declined. */
+  declinedToolCall?: (toolUseId: string) => boolean;
   /**
    * Asked at each successful `result`. True: the CLI runs another turn for
    * input the host sent during this one (a steer that was not folded in), so
@@ -252,6 +320,14 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   const seenUnknownModels = new Set<string>();
   /** The API error code of this turn's synthetic assistant frame, named by the result that follows. */
   let pendingApiError: string | undefined;
+  /**
+   * The subscription limit the CLI last reported as refusing requests
+   * (rate_limit_event status `rejected`), with its reset in Unix seconds;
+   * null once it reports requests allowed again. The CLI reports a change
+   * only, so it is kept across turns, and the reset is checked against the
+   * clock when a turn fails on it.
+   */
+  let rejectedLimit: { resetsAt?: number } | null = null;
   /** The CLI announced a retry (retry_start) and no model output has arrived since. */
   let retrying = false;
   /** MCP servers already reported as `${name}:${status}`; one translator serves one CLI process. */
@@ -277,6 +353,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   // each tool_call twice and (worse) record textOffset = end-of-message for
   // the late copy, causing chips to pool at the bottom of the transcript.
   const streamedToolUseIds = new Set<string>();
+  const toolCalls = new ToolCallEvents({ declined: options.declinedToolCall });
 
   // In-session subagents (the Agent/Task tool). With --forward-subagent-text
   // the CLI forwards each subagent's messages as top-level envelopes carrying
@@ -348,6 +425,7 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
   }
 
   function feed(env: ClaudeEnvelope): void {
+    observeEnvelope(env, options.observability);
     const type = env['type'] as string | undefined;
 
     // A retry ends when the model answers again, a subagent's answer included,
@@ -356,6 +434,17 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
     if (retrying && (type === 'assistant' || type === 'stream_event' || type === 'result')) {
       retrying = false;
       emit({ kind: 'retry_end' });
+    }
+
+    // SDKRateLimitEvent: the subscription's limit state, for the account, not a turn's output.
+    if (type === 'rate_limit_event') {
+      const info = env['rate_limit_info'];
+      if (info && typeof info === 'object') {
+        const { status, resetsAt } = info as Record<string, unknown>;
+        if (status === 'rejected') rejectedLimit = typeof resetsAt === 'number' ? { resetsAt } : {};
+        else if (status === 'allowed' || status === 'allowed_warning') rejectedLimit = null;
+      }
+      return;
     }
 
     // Subagent inner turns: the CLI stamps every forwarded subagent message
@@ -522,7 +611,6 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           const input = (b['input'] ?? {}) as Record<string, unknown>;
           const detail = extractToolUsePurpose(input)
             ?? Array.from(JSON.stringify(input)).slice(0, 200).join('');
-          const inputJson = truncateToolPayload(input);
           taskPlan.onToolUse(id, name, input);
 
           // A parent-level `Task` (newer CLI: `Agent`) spawns a subagent. Seed
@@ -531,29 +619,9 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           // land. The Task chip itself still renders inline (below) marking the
           // spawn point in the parent transcript.
           if (!(id && options.redirectsSubagent?.(id, name))) subagents.onParentToolUse(id, name, input);
-          if (streamedToolUseIds.has(id)) {
-            emit({
-              kind: 'tool_call_update',
-              toolCallId: id,
-              title: name,
-              status: 'in_progress',
-              kindType: 'tool',
-              detail,
-              inputJson,
-              ...claudeToolIdentity(name),
-            });
-          } else {
-            emit({
-              kind: 'tool_call',
-              toolCallId: id,
-              title: name,
-              status: 'in_progress',
-              kindType: 'tool',
-              detail,
-              inputJson,
-              ...claudeToolIdentity(name),
-            });
-          }
+          // The input is whole now; the call has not run yet (it may wait for approval).
+          const call = { toolCallId: id, title: name, status: 'pending', detail, input, ...claudeToolIdentity(name) };
+          emit(streamedToolUseIds.has(id) ? toolCalls.update(call) : toolCalls.call(call));
         }
       }
 
@@ -610,18 +678,15 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           const name = (block['name'] as string | undefined) ?? '';
           if (id) {
             streamedToolUseIds.add(id);
-            emit({
-              kind: 'tool_call',
+            emit(toolCalls.call({
               toolCallId: id,
               title: name,
-              status: 'in_progress',
-              kindType: 'tool',
               // input is empty here — partial JSON streams in via
               // input_json_delta and the final assistant envelope backfills
               // the full input as `detail` via tool_call_update.
               detail: '',
               ...claudeToolIdentity(name),
-            });
+            }));
           }
         }
         return;
@@ -681,15 +746,12 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
         if (b['type'] === 'tool_result') {
           const toolUseId = (b['tool_use_id'] as string | undefined) ?? '';
           const resultContent = b['content'] ?? '';
-          emit({
-            kind: 'tool_call_update',
+          emit(toolCalls.update({
             toolCallId: toolUseId,
-            title: '',
             status: b['is_error'] ? 'failed' : 'completed',
-            kindType: 'tool',
             // The model already has this result from the CLI; only the chip's copy drops its images.
             output: truncateToolOutput(omitInlineImages(resultContent)),
-          });
+          }));
 
           const change = claudeFileChange(subagents.toolNameForId(toolUseId), b, output);
           if (change) emit(change);
@@ -735,8 +797,13 @@ export function createTranslator(emit: (ev: NormalizedEvent) => void, options: T
           ? (typeof env['result'] === 'string' && env['result'].trim()
             ? env['result'].slice(0, 1000) : `Claude API error (${apiError ?? 'unknown'})`)
           : claudeResultErrorText(env);
-        const code = apiError ?? providerBoundaryErrorCode(text) ?? (subtype || 'error');
-        emit({ kind: 'runtime_error', error: text, code, ...claudeApiErrorCategory(apiError) });
+        // A usage limit, not a passing 429: the CLI's wording says so, or the
+        // subscription reported the limit refusing requests. Its reset comes
+        // only from that report (SDKRateLimitInfo.resetsAt).
+        const limited = claudeUsageLimitText(text) || (apiError === 'rate_limit' && rejectedLimit !== null);
+        const resetsAt = limited ? providerResetAt(rejectedLimit?.resetsAt) : undefined;
+        const code = limited ? TURN_ERROR_CODES.providerLimited : apiError ?? providerBoundaryErrorCode(text) ?? (subtype || 'error');
+        emit({ kind: 'runtime_error', error: text, code, ...claudeApiErrorCategory(apiError), ...(resetsAt !== undefined ? { resetsAt } : {}) });
         emit({ kind: 'turn_end', stopReason: 'error' });
       }
 

@@ -1,15 +1,12 @@
 import { useCallback, useEffect } from 'react';
 import type { PageDatabase, PageDatabaseEditOp, PageWriteResult } from 'michi-shared';
 import { editPageDatabase, fetchPageDatabase, pageEditFailure, type PageApiIdentity } from '../../services/api/pages';
-import { notifyPageChanged, subscribePageChanges } from './pageEvents';
+import { notifyPageChanged, subscribePageChanges, type PageEventIdentity } from './pageEvents';
 import {
-  commitResourceRead,
-  failResourceRead,
+  loadResource,
   pollResource,
   readResource,
   resourceKey,
-  retainResource,
-  startResourceRead,
   useResource,
   writeResource,
 } from './resourceCache';
@@ -35,25 +32,26 @@ export function pageDatabaseResourceKey(connectionId: string, workspaceId: strin
 }
 
 export function usePageDatabase({ backendConnectionId, workspaceId, databaseId, enabled = true }: UsePageDatabaseOptions): UsePageDatabaseResult {
-  const identity: PageApiIdentity = { backendConnectionId, workspaceId };
   const key = pageDatabaseResourceKey(backendConnectionId, workspaceId, databaseId);
   const snapshot = useResource<PageDatabase>(key);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((changed?: PageEventIdentity, dedupe = false) => {
     if (!enabled || !workspaceId || !databaseId) return;
-    const generation = startResourceRead(key);
     const current = readResource<PageDatabase>(key).data;
-    void fetchPageDatabase(databaseId, {
-      ...identity,
-      ...(current ? { since: current.revision } : {}),
-    }).then((database) => {
-      if (database) commitResourceRead(key, generation, database);
-      else if (current) retainResource(key, generation);
-      else failResourceRead(key, generation, new Error('Database returned unchanged before an initial snapshot'));
-    }).catch((error: unknown) => { failResourceRead(key, generation, error); });
+    void loadResource(key, async (signal) => {
+      const database = await fetchPageDatabase(databaseId, {
+        backendConnectionId,
+        workspaceId,
+        signal,
+        ...(current ? { since: current.revision } : {}),
+      });
+      if (database) return database;
+      if (current) return current;
+      throw new Error('Database returned unchanged before an initial snapshot');
+    }, undefined, { dedupe: dedupe || !!changed, version: changed });
   }, [backendConnectionId, databaseId, enabled, key, workspaceId]);
 
-  useEffect(() => { if (enabled) refresh(); }, [enabled, refresh]);
+  useEffect(() => { if (enabled) refresh(undefined, true); }, [enabled, refresh]);
   useEffect(() => {
     if (!enabled) return undefined;
     return subscribePageChanges({ backendConnectionId, workspaceId, databaseId }, refresh);
@@ -66,7 +64,7 @@ export function usePageDatabase({ backendConnectionId, workspaceId, databaseId, 
       throw new Error('Database is not ready for editing');
     }
     try {
-      const answer = await editPageDatabase(databaseId, { revision: current.data.revision, ops }, identity);
+      const answer = await editPageDatabase(databaseId, { revision: current.data.revision, ops }, { backendConnectionId, workspaceId });
       writeResource(key, answer.database);
       notifyPageChanged({ backendConnectionId, workspaceId, databaseId });
       return answer;

@@ -19,6 +19,8 @@ describe('message actions', () => {
     expect(css).toContain(`@media (hover: hover) {\n  .terminal-message-frame:hover .t-msg-actions${EVERY_FRAME_HOVERED} {\n    opacity: 1;\n    pointer-events: auto;`);
     // A user message's row floats over the next line: only its shown buttons take pointers.
     expect(css).toContain('.t-user-msg-actions { pointer-events: none; }');
+    // A line from elsewhere sits at the left: its row floats from that edge.
+    expect(css).toMatch(/\.terminal-message-frame\[data-role='user'\] \.t-user-msg-actions--start \{\s*right: auto;\s*left: 0;/);
   });
 
   it('leave a tap on a control in the message to the control on a touch screen, and stay up for a tap on themselves', () => {

@@ -101,7 +101,7 @@ async function record(page: Page) {
           t: performance.now() - t0,
           height: card.getBoundingClientRect().height,
           // The brightest head block on screen: the one the user sees.
-          headInk: Math.max(0, ...layers.map((el) => Number(getComputedStyle(el).opacity))),
+          headInk: Math.max(0, ...layers.filter((el) => getComputedStyle(el).display !== 'none').map((el) => Number(getComputedStyle(el).opacity))),
           inPlace: layers.every(el => {
             const transform = getComputedStyle(el).transform;
             return transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity;
@@ -156,7 +156,7 @@ test('answering the head cross-fades the next item in without a dark frame, and 
   expect(await corner.evaluate((el) => el.hasAttribute('data-height-settling'))).toBe(false);
 });
 
-for (const trigger of ['os', 'setting'] as const) test(`under reduced motion (${trigger}) the head only fades and the height changes at once`, async ({ page }) => {
+for (const trigger of ['os', 'setting'] as const) test(`under reduced motion (${trigger}) the head and the height change at once: no fade, never dark`, async ({ page }) => {
   const corner = await boot(page, trigger);
   const read = await record(page);
   await corner.getByRole('button', { name: 'Allow once' }).click();
@@ -165,8 +165,9 @@ for (const trigger of ['os', 'setting'] as const) test(`under reduced motion (${
   const frames = await read();
   expect(distinct(frames.map((f) => f.height)).length, 'one jump, no heights between').toBeLessThanOrEqual(2);
   expect(frames.some((f) => f.settling)).toBe(false);
-  expect(frames.some((f) => f.leaving === 1), 'the old head still fades out').toBe(true);
-  expect(Math.min(...frames.map((f) => f.headInk))).toBeGreaterThanOrEqual(0.5);
+  // The new head is at full ink in the frame the old one goes: nothing between.
+  expect([...new Set(frames.map((f) => f.headInk))], 'the head is at full ink every frame').toEqual([1]);
+  expect(frames.at(-1)!.leaving).toBe(0);
 });
 
 

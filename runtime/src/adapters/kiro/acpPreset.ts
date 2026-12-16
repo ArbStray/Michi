@@ -1,5 +1,6 @@
 import { AcpAgentRuntime, type KiroRuntimeOptions } from './AcpAgentRuntime';
 import type { AcpLaunch } from './kiroAcpProfile';
+import { ACP_PRESET_ENGINE } from './kiroDescriptor';
 
 /**
  * AcpAgentRuntime's options less those an ACP preset pins, and less
@@ -10,7 +11,7 @@ import type { AcpLaunch } from './kiroAcpProfile';
  */
 export type AcpPresetRuntimeOptions = Omit<KiroRuntimeOptions,
     'engine' | 'isolatedSession' | 'id' | 'label' | 'flavor' | 'launch' | 'sidecarTitles'
-    | 'descriptorOverride' | 'capabilitiesOverride' | 'checkAvailability' | 'skillRoots'>;
+    | 'descriptorOverride' | 'capabilitiesOverride' | 'checkAvailability' | 'skillRoots' | 'fullAccess' | 'userInstalled'>;
 
 /** What one ACP agent's preset pins over AcpAgentRuntime's options. */
 export interface AcpPreset extends Required<Pick<KiroRuntimeOptions,
@@ -21,6 +22,8 @@ export interface AcpPreset extends Required<Pick<KiroRuntimeOptions,
     missingMessage: string;
     /** The launch's protocol flags and cancel watchdog. */
     launch: Pick<AcpLaunch, 'standardFork' | 'standardAcp' | 'cancelTimeoutMs'>;
+    /** AgentRuntime.fullAccess and userInstalled; absent: undeclared. */
+    traits?: Pick<KiroRuntimeOptions, 'fullAccess' | 'userInstalled'>;
 }
 
 /**
@@ -58,7 +61,7 @@ function lazyAcpLaunch(preset: AcpPreset, env: (() => NodeJS.ProcessEnv) | undef
 export function createAcpPresetRuntime(preset: AcpPreset, options: AcpPresetRuntimeOptions): AcpAgentRuntime {
     return new AcpAgentRuntime({
         ...options,
-        engine: 'v2',
+        engine: ACP_PRESET_ENGINE,
         id: preset.id,
         label: preset.label,
         flavor: preset.flavor,
@@ -68,5 +71,7 @@ export function createAcpPresetRuntime(preset: AcpPreset, options: AcpPresetRunt
         capabilitiesOverride: preset.capabilitiesOverride,
         checkAvailability: preset.checkAvailability,
         skillRoots: preset.skillRoots,
+        fullAccess: preset.traits?.fullAccess,
+        userInstalled: preset.traits?.userInstalled,
     });
 }

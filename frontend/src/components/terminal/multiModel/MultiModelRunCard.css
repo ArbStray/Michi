@@ -25,6 +25,8 @@
   background: currentColor;
   flex-shrink: 0;
 }
+/* Running: the dot's place holds the spinner (index.css .term-dot-i--run). */
+.mm-card .dot.term-dot-i--run { background: transparent; }
 .mm-card .ellip {
   min-width: 0;
   overflow: hidden;
@@ -36,15 +38,27 @@
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
+/* An ask's answers: the card's button size (.workflow-run-card .ui-btn); a long one wraps inside itself. */
 .mm-card .qbtn {
+  flex-shrink: 0;
+  max-width: 100%;
+  min-height: 32px;
   border: 1px solid var(--term-line-s);
   border-radius: var(--ui-radius);
   background: var(--term-surface);
-  padding: 4px 10px;
-  font-size: var(--fs-sm);
+  padding: 6px 14px;
+  font-size: var(--fs-lg);
+  line-height: 1.2;
   cursor: pointer;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+@media (pointer: coarse) {
+  .mm-card .qbtn { min-height: 40px; }
+}
+/* The reset above gives a hand-rolled button the card's size; these keep their own. */
+.mm-card button.qbtn { font-size: var(--fs-lg); }
+.mm-card button.ctxq { font-size: var(--fs-md); }
+.mm-card button.addlink { font-size: var(--fs-lg); }
 .mm-card .qbtn.warn {
   border-color: transparent;
   background: var(--term-select);
@@ -59,12 +73,13 @@
   .mm-card .qbtn:not(:disabled):hover { border-color: var(--term-muted); }
   .mm-card .qbtn.warn:not(:disabled):hover { border-color: transparent; opacity: 0.9; }
 }
+/* A text link in a row's line (Retry, Replace model, Stop) takes the line's size. */
 .mm-card .linkbtn {
   border: 0;
   background: transparent;
   padding: 0;
   color: var(--term-fg);
-  font-size: var(--fs-sm);
+  font-size: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
@@ -104,13 +119,13 @@
   gap: 4px 10px;
   margin: 4px 0 0;
   color: var(--term-mid);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.5;
 }
 .mm-card .alert {
   margin: 8px 0 0;
   color: var(--term-danger-text);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
 }
 
 /* footer: meta at the left, actions at the right */
@@ -131,15 +146,19 @@
   gap: 4px 8px;
   min-width: 0;
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
+/* The actions wrap among themselves before one squeezes (a phone, a narrow pane). */
 .mm-card .mm-foot__acts {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   margin-left: auto;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* stepper: a bar and a label row per step; a started step opens its rows */
@@ -211,7 +230,7 @@
   gap: 4px;
   min-width: 0;
   margin-top: 6px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   line-height: 1.4;
 }
 .mm-card .mm-seg .name {
@@ -229,7 +248,7 @@
   padding-left: 4px;
   flex-shrink: 0;
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -251,7 +270,7 @@
   gap: 4px 8px;
   margin: 10px 0 0;
   color: var(--term-mid);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.5;
 }
 .mm-card .mm-synth .linkbtn { font-size: inherit; }
@@ -264,7 +283,7 @@
 }
 .mm-card .who {
   min-width: 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   color: var(--term-mid);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -307,7 +326,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -320,7 +339,7 @@
 .mm-card .trow .st.idle { color: var(--term-muted); }
 .mm-card .trow .t {
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   min-width: 42px;
@@ -328,7 +347,7 @@
 }
 .mm-card .trow .line {
   margin: 4px 0 0 30px;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   line-height: 1.5;
   color: var(--term-mid);
   min-width: 0;
@@ -341,7 +360,7 @@
 .mm-card .trow .line.now {
   display: block;
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--term-muted);
 }
 .mm-card .trow .line.now .k { color: var(--term-run); }
@@ -351,13 +370,16 @@
 .mm-card .trow .line.fixl,
 .mm-card .trow .line.wait { display: block; }
 /* How the step went, though it did not fail (an approval the runtime denied after waiting). */
+/* A line that holds a control does not clip it: a finger's padding (below)
+   reaches past the line's box, and a clip there drops those presses on the
+   row around it. Its text clips itself (.ellip), or wraps in full (.fixl, .wait). */
+.mm-card .trow .line:has(button) { overflow: visible; }
 .mm-card .trow .line.notice {
   margin-top: 2px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--term-waiting-text);
 }
 .mm-card .fixl { cursor: auto; }
-.mm-card .fixl .linkbtn { font-size: var(--fs-sm); }
 /* The compare skin's row whose line ends in its control (Stop, Replace model):
    the text gives way to one line, the control stays whole. */
 .mm-card .trow .line.acts {
@@ -380,7 +402,7 @@
   cursor: auto;
 }
 .mm-card .apl .ak {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--term-waiting-text);
   font-weight: 500;
 }
@@ -391,7 +413,7 @@
   padding: 0;
   background: transparent;
   text-align: left;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.5;
   font-family: var(--font-mono);
   color: var(--term-fg);
@@ -409,12 +431,14 @@
 }
 .mm-card .apl .bb {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-left: auto;
+  max-width: 100%;
 }
 .mm-card .apl .note {
   flex-basis: 100%;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--term-muted);
 }
 
@@ -475,21 +499,21 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--term-mid);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   line-height: 1.5;
 }
 .mm-card .mm-col__text.is-quiet { color: var(--term-muted); }
 .mm-card .mm-col__text.c-fail { color: var(--term-danger-text); }
 /* The step's notice, in the role its row gives it (.trow .line.notice). */
 .mm-card .mm-col__notice {
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--term-waiting-text);
   overflow-wrap: anywhere;
 }
 .mm-card .mm-col__fix {
   color: var(--term-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   line-height: 1.5;
   cursor: auto;
 }
@@ -527,7 +551,8 @@
     row-gap: 4px;
   }
   .mm-card .mm-prow .r1 > .mm-avatar { grid-row: 1; grid-column: 1; }
-  .mm-card .mm-prow .r1 > .who { grid-row: 1; grid-column: 2 / 4; }
+  /* The name has its line to itself up to the actions: not the wide row's 40% cap. */
+  .mm-card .mm-prow .r1 > .who { grid-row: 1; grid-column: 2 / 4; max-width: none; }
   .mm-card .mm-prow .r1 > .acts2 { grid-row: 1; grid-column: 4; }
   .mm-card .mm-prow .r1 > .ctxq { grid-row: 2; grid-column: 2; justify-self: start; }
   .mm-card .mm-prow .r1 > .prompt { grid-row: 2; grid-column: 3 / -1; }
@@ -537,14 +562,14 @@
 .mm-card .mm-prow .prompt {
   flex: 1 1 120px;
   color: var(--term-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
 }
 /* A small tag-sized control beside the prompt, not a full button (coarse pointers grow it below). */
 .mm-card .ctxq {
   flex-shrink: 0;
-  min-height: 24px;
-  padding: 2px 8px;
-  font-size: var(--fs-sm);
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: var(--fs-md);
   color: var(--term-mid);
 }
 .mm-card .ctxq[aria-expanded='true'] {
@@ -553,7 +578,7 @@
 }
 .mm-card .ctxx {
   margin: 2px 0 0 30px;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--term-muted);
 }
 .mm-card .acts2 {
@@ -571,7 +596,7 @@
   border: 0;
   background: transparent;
   padding: 2px 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   color: var(--term-muted);
   cursor: pointer;
 }
@@ -600,9 +625,9 @@
   gap: 6px;
   padding: 2px 8px;
   border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   color: var(--term-mid);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   white-space: nowrap;
 }
 
@@ -614,7 +639,7 @@
   align-items: baseline;
   gap: 8px;
   color: var(--term-fg);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   font-weight: 500;
 }
 .mm-card .mm-sublabel .sub {
@@ -629,7 +654,7 @@
 .mm-card .mm-notice {
   margin-top: 8px;
   color: var(--term-waiting-text);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   line-height: 1.5;
 }
 
@@ -653,18 +678,18 @@
    the row's layout (the .t-msg-actions pattern in index.css). The row's
    icon buttons always show there (.t-reveal), at the size of a tap. */
 @media (hover: none) and (pointer: coarse) {
-  /* A card's decision buttons (Start / Cancel, Save rules / Discard) take a tap at 40px, as a chat card's do. */
-  .mm-card .mm-foot__acts .ui-btn:not(.ui-btn--sm) {
-    min-width: 40px;
-    min-height: 40px;
-    padding: 8px 14px;
-  }
+  /* Side by side, the two take 40px each without overlapping: a press on
+     Replace never lands on Remove. Only their outer edges reach out. */
   .mm-card .acts2 .t-icon-btn {
     min-width: 40px;
     min-height: 40px;
-    margin: -8px;
+    margin: -8px 0;
   }
-  /* The tag keeps its bordered size; an ::after takes the tap at 40px (the .wf-plan-chip pattern). */
+  .mm-card .acts2 .t-icon-btn:first-child { margin-inline-start: -8px; }
+  .mm-card .acts2 .t-icon-btn:last-child { margin-inline-end: -8px; }
+  /* The tag keeps its bordered size; an ::after takes the tap at 40px (the
+     .wf-plan-chip pattern). The inset counts from inside the 1px border:
+     26 + 2 × 7 = 40. */
   .mm-card .ctxq {
     position: relative;
     min-height: 28px;
@@ -672,7 +697,7 @@
   .mm-card .ctxq::after {
     content: '';
     position: absolute;
-    inset: -6px -4px;
+    inset: -7px -5px;
   }
   .mm-card .linkbtn,
   .mm-card .addlink {
@@ -680,10 +705,25 @@
     padding: 12px 8px;
     margin: -12px -8px;
   }
-  .mm-card .addlink { margin: -10px -8px -12px 22px; }
+  /* Starts 2px under the end of Fresh's tap area (.ctxq::after, 6px below
+     the tag's edge), so a rounded pixel between them never goes to Add model. */
+  .mm-card .addlink { min-height: 0; padding-top: 0; margin: 2px -8px -12px 22px; }
+  /* A row's own link (Retry, Replace model, Stop) is 40px: its line takes
+     7px more over it and 3px more under, so the link reaches up to the row's
+     head and down to the row's edge and no further (the row grows 10px).
+     4px on either side, so two links with a " · " between them never share
+     a point; it is drawn over that " · " and the line's text. */
+  .mm-card .trow .line:has(button) { padding-block: 7px 3px; }
+  .mm-card .trow .line .linkbtn {
+    position: relative;
+    min-height: 0;
+    padding: 11px 4px;
+    margin: -11px -4px;
+  }
+  /* Down to the first row's edge, not into its head. */
   .mm-card .mm-seg button.body {
-    padding-block: 16px;
-    margin-block: -16px;
+    padding-block: 16px 8px;
+    margin-block: -16px -8px;
   }
 }
 
@@ -704,6 +744,25 @@
   display: inline-flex;
   color: var(--term-mauve);
 }
+/* A merge thread's sources (MergeSourcesLine): the same line as "From …", above the first message. */
+.mm-merge-sources { margin-bottom: 8px; }
+.mm-merge-source {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 0 2px 20px;
+  font-size: var(--fs-sm);
+}
+.mm-merge-source > .terminal-message-thread-link { flex: none; }
+.mm-merge-source__ask {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--term-mid);
+}
+.mm-merge-source__count { flex: none; color: var(--term-muted); }
 .mm-plan-caption-icon {
   display: inline-flex;
   margin-right: 4px;

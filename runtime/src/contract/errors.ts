@@ -10,21 +10,23 @@ export class NativeResumeUnavailableError extends Error {
 
 /**
  * The failure a session reported with a runtime_error event, thrown where a
- * host's turn loop stops on it. Keeps the event's code, category and
- * retryable, when the runtime gave them, so the host need not infer them from
- * the message.
+ * host's turn loop stops on it. Keeps the event's code, category, retryable
+ * and resetsAt, when the runtime gave them, so the host need not infer them
+ * from the message.
  */
 export class ReportedRuntimeError extends Error {
   // Declared only: under every target an absent field is not an own property.
   declare readonly code?: string;
   declare readonly category?: RuntimeErrorCategory;
   declare readonly retryable?: boolean;
-  constructor(event: { error: string; code?: string; category?: RuntimeErrorCategory; retryable?: boolean }) {
+  declare readonly resetsAt?: number;
+  constructor(event: { error: string; code?: string; category?: RuntimeErrorCategory; retryable?: boolean; resetsAt?: number }) {
     super(event.error);
     this.name = 'ReportedRuntimeError';
     if (event.code !== undefined) this.code = event.code;
     if (event.category !== undefined) this.category = event.category;
     if (event.retryable !== undefined) this.retryable = event.retryable;
+    if (event.resetsAt !== undefined) this.resetsAt = event.resetsAt;
   }
 }
 

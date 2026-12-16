@@ -122,7 +122,8 @@ describe('codexEventTranslator', () => {
     feed('item/started', { item: { id: 'notion', type: 'mcpToolCall', server: 'notion', tool: 'set_title' } });
     feed('item/completed', { item: { id: 'notion', type: 'mcpToolCall', server: 'notion', tool: 'set_title', status: 'completed' } });
     assert.deepEqual(emitted.filter((ev) => ev.kind === 'tool_call' || ev.kind === 'tool_call_update').map((ev) => (ev as AnyEv).title),
-      ['read_node', 'mcp__notion__set_title', 'mcp__notion__set_title']);
+      // The update keeps the title it opened with: "" (core/toolCallEvents.ts).
+      ['read_node', 'mcp__notion__set_title', '']);
   });
 
   test('an MCP result image reaches the chip as a placeholder; the item is untouched', () => {
@@ -290,7 +291,8 @@ describe('codexEventTranslator', () => {
     assert.equal(ev['kind'], 'tool_call_update');
     assert.equal(ev['toolCallId'], 'item-001');
     assert.equal(ev['status'], 'in_progress');
-    assert.equal(ev['kindType'], 'read');
+    assert.equal((emitted[0] as unknown as AnyEv)['kindType'], 'read');
+    assert.equal(ev['kindType'], undefined, 'an update carries a kind only when it changes');
     assert.ok(typeof ev['detail'] === 'string' && (ev['detail'] as string).includes('stdout'));
   });
 
@@ -438,13 +440,10 @@ describe('codexEventTranslator', () => {
     feed('item/started', { item });
     feed('item/completed', { item });
     assert.deepEqual(emitted.map((e) => e.kind), ['tool_call', 'tool_call_update']);
-    for (const ev of emitted as unknown as AnyEv[]) {
-      assert.equal(ev['kindType'], 'read');
-      assert.equal(ev['toolName'], 'view_image');
-      assert.equal(ev['title'], 'View image login.png');
-    }
-    assert.equal((emitted[0] as unknown as AnyEv)['status'], 'in_progress');
-    assert.equal((emitted[1] as unknown as AnyEv)['status'], 'completed');
+    for (const ev of emitted as unknown as AnyEv[]) assert.equal(ev['toolName'], 'view_image');
+    const [call, update] = emitted as unknown as AnyEv[];
+    assert.deepEqual([call!['kindType'], call!['title'], call!['status']], ['read', 'View image login.png', 'pending']);
+    assert.deepEqual([update!['kindType'], update!['title'], update!['status']], [undefined, '', 'completed']);
   });
 
   test('imageGeneration chip never carries the image bytes, and fails on a failure', () => {
@@ -456,9 +455,10 @@ describe('codexEventTranslator', () => {
     feed('item/completed', { item: { ...item, id: 'g2', status: 'failed', failure: { message: 'blocked' } } });
     const updates = emitted.filter((e) => e.kind === 'tool_call_update') as unknown as AnyEv[];
     assert.equal(updates.length, 2);
+    // g1's update keeps g1's title and kind (""); g2 opens with its completion.
+    assert.deepEqual(emitted.map((ev) => [(ev as unknown as AnyEv)['title'], (ev as unknown as AnyEv)['kindType']]),
+      [['Generate image', 'other'], ['', undefined], ['Generate image', 'other']]);
     for (const ev of emitted as unknown as AnyEv[]) {
-      assert.equal(ev['title'], 'Generate image');
-      assert.equal(ev['kindType'], 'tool');
       assert.equal(ev['toolName'], 'image_gen');
       assert.equal(ev['detail'], 'a red fox');
       assert.ok(!String(ev['output'] ?? '').includes('QUJD'));

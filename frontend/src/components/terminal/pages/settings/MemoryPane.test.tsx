@@ -406,7 +406,7 @@ describe('Settings › Memory', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     const row = toggle.closest('.settings-row') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'More about this setting' }));
-    expect(row.textContent).toContain('Agents read your memories and save what you tell them. Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home.');
+    expect(row.textContent).toContain('Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home.');
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle.hasAttribute('aria-disabled')).toBe(false));
     expect(api.saveMemorySettings).toHaveBeenCalledWith('off');

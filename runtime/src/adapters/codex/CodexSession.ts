@@ -1,3 +1,4 @@
+import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from '../../core/turnAdmission';
 import { ApprovalCoordinator, chatApprovalOptions, forcedApprovalOptions } from '../../core/approvals';
 import { nextInteractionRequestId, PendingPermissions } from '../../core/pendingInteractions';
 import { randomUUID } from 'node:crypto';
@@ -45,7 +46,10 @@ import { formElicitationContent, formElicitationFields } from '../../core/formEl
 import { askUserAnswers } from '../../mcp-host/askUser';
 import { codexChatTurnPolicy, codexRunTurnPolicy } from './codexTurnPolicy';
 import { CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck } from './codexRestrictedProfile';
-import { CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, isCodexModeKind, threadMcpServers, type CodexMcpStatus, CODEX_HOST_MCP_SERVER } from './codexProtocol';
+import {
+  CODEX_MEMORIES_OFF, CODEX_THREAD_FEATURES_OFF, codexDisableMcpServers, codexTextInput, isCodexModeKind, threadMcpServers,
+  type CodexMcpStatus, CODEX_HOST_MCP_SERVER, type NotificationParamsOf, type ParamsOf, type ServerNotification, type v2,
+} from './codexProtocol';
 import { codexSpawnSignal, codexSpawnedThreadIds } from './codexCollab';
 import type { CodexHostText } from './CodexRuntime';
 import { importCodexGeneratedImage } from './codexGeneratedImage';
@@ -69,6 +73,7 @@ import { codexStartedTurnId, codexTitleText, codexTurnInput, codexTurnServiceTie
 import {
   codexChildNarration,
   codexChildControlTitle,
+  codexChildName,
   codexChildThreadInfo,
   codexChildToolActivity,
   codexChildTurnEndPatch,
@@ -130,6 +135,7 @@ export interface CodexSessionDeps {
   /** RuntimeSessionBootstrapOptions.workspaceAccess, readOnlyDeniedPaths and nativeShell; a headless owner's only. */
   workspaceAccess?: 'read_only' | 'read_write';
   workspaceWritableRoots?: readonly string[];
+  workspaceReadOnlyRoots?: readonly string[];
   workspacePrivateLoopback?: boolean;
   workspaceInternet?: boolean;
   readOnlyDeniedPaths?: readonly string[];
@@ -207,6 +213,8 @@ export class CodexSession implements AgentSession {
   /** An Agent Run's access to its cwd (workspaceAccess); undefined for a chat. */
   private readonly workspaceAccess: 'read_only' | 'read_write' | undefined;
   readonly workspaceWritableRoots?: readonly string[];
+  /** Folders inside the writable roots it reads but never changes (workspaceReadOnlyRoots). */
+  readonly workspaceReadOnlyRoots?: readonly string[];
   /** A read-write Run's commands get a loopback of their own behind Codex's network proxy (workspacePrivateLoopback). */
   readonly privateLoopback: boolean;
   /** A headless Run's commands reach the internet through Codex's network proxy, never this machine (workspaceInternet). */
@@ -453,6 +461,7 @@ export class CodexSession implements AgentSession {
     this.permissionBroker = deps.permissionBroker;
     this.workspaceAccess = this.interactive ? undefined : deps.workspaceAccess;
     this.workspaceWritableRoots = this.workspaceAccess === 'read_write' ? deps.workspaceWritableRoots : undefined;
+    this.workspaceReadOnlyRoots = this.workspaceWritableRoots ? deps.workspaceReadOnlyRoots : undefined;
     this.privateLoopback = this.workspaceAccess === 'read_write' && deps.workspacePrivateLoopback === true;
     this.internet = this.workspaceAccess !== undefined && deps.workspaceInternet === true;
     this.readOnlyDeniedPaths = this.workspaceAccess !== undefined ? deps.readOnlyDeniedPaths : undefined;
@@ -657,7 +666,8 @@ export class CodexSession implements AgentSession {
         modeId: this.currentModeId,
         modelId: this.currentModelId,
         ...(this.outputSchema ? { outputSchema: this.outputSchema } : {}),
-      })).then(
+        // codexTurnStartParams spreads Michi's turn policy and string effort/tier (codexTurnRequest.ts).
+      }) as v2.TurnStartParams).then(
         (result) => {
           const turnId = codexStartedTurnId(result);
           if (turnId && this.turnAbort === controller && !this.nativeSettled) {
@@ -764,7 +774,7 @@ export class CodexSession implements AgentSession {
       if (pendingTurnEnd && this.subagentBlocked && pendingTurnEnd.stopReason === 'cancelled') {
         pendingTurnEnd = { kind: 'turn_end', stopReason: 'error' };
       }
-      if (pendingTurnEnd?.stopReason === 'completed' && !controller.signal.aborted && this.interactive
+      if (pendingTurnEnd?.stopReason === 'end_turn' && !controller.signal.aborted && this.interactive
         && input?.assistantMessageId && this.activeNativeTurnId && this.nativeSettled) {
         try {
           this.host.bindings.forkAnchors.saveForkAnchor({
@@ -874,6 +884,14 @@ export class CodexSession implements AgentSession {
     ready.resolve(id);
   }
 
+  private get turnActivity(): TurnActivity {
+    return {
+      active: !!this.turnAbort && !this.nativeSettled, owned: this.turnLock !== null,
+      compacting: this.queueOwner === 'idle_compaction',
+      stopping: this.cancelRequested || this.turnAbort?.signal.aborted,
+    };
+  }
+
   async steer(text: string): Promise<SteerResult> {
     const turn = this.turnAbort;
     if (!turn || this.state === 'disposed' || this.state === 'crashed') return { accepted: false, reason: 'not_in_turn' };
@@ -894,18 +912,17 @@ export class CodexSession implements AgentSession {
         }
       }
     }
-    if (!expectedTurnId || this.turnAbort !== turn || this.cancelRequested || this.nativeSettled) {
+    if (!expectedTurnId || this.turnAbort !== turn || !canSteerTurn(this.turnActivity)) {
       return { accepted: false, reason: 'not_in_turn' };
     }
     try {
       const result = await this.client.request('turn/steer', {
         threadId: this.threadId,
         expectedTurnId,
-        input: [{ type: 'text', text }],
+        input: [codexTextInput(text)],
       });
-      const turnId = result && typeof result === 'object' && typeof (result as { turnId?: unknown }).turnId === 'string'
-        ? (result as { turnId: string }).turnId
-        : expectedTurnId;
+      // TurnSteerResponse; checked, as an app-server answer is not validated.
+      const turnId = result && typeof result === 'object' && typeof result.turnId === 'string' ? result.turnId : expectedTurnId;
       return { accepted: true, pending: true, turnId };
     } catch (err) {
       this.host.observability.log('warn', 'chat', 'codex turn/steer failed', {
@@ -924,7 +941,9 @@ export class CodexSession implements AgentSession {
    * into it (Codex refuses that with activeTurnNotSteerable).
    */
   async compact(): Promise<CompactResult> {
-    if (this.turnLock || this.state === 'in_turn') {
+    const admission = compactionAdmission(this.turnActivity, { compactDuringTurn: true });
+    if (admission === 'busy') return { started: false };
+    if (admission === 'in_turn') {
       try {
         await this.client.request('thread/compact/start', { threadId: this.threadId });
         return { started: true };
@@ -1014,8 +1033,9 @@ export class CodexSession implements AgentSession {
   async alignNativeFork(): Promise<{ threadId?: string }> {
     try {
       const result = await this.client.request('thread/fork', { threadId: this.threadId });
-      const forked = result && typeof result === 'object' && typeof (result as { thread?: { id?: unknown } }).thread === 'object'
-        ? (result as { thread: { id?: unknown } }).thread.id
+      const forked = result && typeof result === 'object' && typeof result.thread === 'object'
+        ? (result.thread as { id?: unknown }).id
+        // schema: ThreadForkResponse has no top-level threadId (only thread.id); kept for older app-servers.
         : (result as { threadId?: unknown } | null)?.threadId;
       if (typeof forked === 'string' && forked) {
         this.alignedForkThreadId = forked;
@@ -1218,7 +1238,7 @@ export class CodexSession implements AgentSession {
       // using the standard approval flow (which routes through Run
       // interactions), but still never persist a grant.
       const requestId = nextInteractionRequestId();
-      this.queue.push(this.labelledForChild(codexPermissionRequest(requestId, method, params, toolName, codexRunAskOptions(), 'outside_sandbox'), params));
+      this.queue.push(codexPermissionRequest(requestId, params, toolName, codexRunAskOptions(), { access: 'outside_sandbox', ...this.askingChild(params) }));
       const result = await this.awaitPermission(requestId, signal);
       if (!isCurrent()) { respond({ decision: 'decline' }); return; }
       // As for Claude and Pi, allow_always approves only this request.
@@ -1253,9 +1273,8 @@ export class CodexSession implements AgentSession {
     // ask (the host's consequence rules) approves this one call only.
     const requestId = nextInteractionRequestId();
     const forced = carriedAsk ?? this.approvals.forcedAsk(this.owner, this.ownerUserId, toolName, true, undefined, call);
-    const request = codexPermissionRequest(requestId, method, params, toolName, forced ? forcedApprovalOptions() : chatApprovalOptions(toolName));
-    if (forced && request.kind === 'permission_request') request.detail = [forced.reason, request.detail].filter(Boolean).join('\n\n');
-    this.queue.push(this.labelledForChild(request, params));
+    this.queue.push(codexPermissionRequest(requestId, params, toolName, forced ? forcedApprovalOptions() : chatApprovalOptions(toolName),
+      { ...(forced ? { reason: forced.reason } : {}), ...this.askingChild(params) }));
 
     const result = await this.awaitPermission(requestId, signal, toolName, forced !== null);
 
@@ -1310,10 +1329,11 @@ export class CodexSession implements AgentSession {
 
   isBusy(): boolean { return this.state === 'in_turn' || (this.state !== 'crashed' && !!this.turnLock); }
   touch(): void { this.lastUsedAt = Date.now(); }
-  isIdleExpired(now: number, ttlMs: number): boolean {
+  /** Its last use while idle, else null (CodexRuntime.idleRelease). */
+  idleSince(): number | null {
     // A terminal notification can mark the state idle before send() finishes.
     // Keep the session until its consumer has drained and released the turn lock.
-    return this.state === 'idle' && !this.turnLock && now - this.lastUsedAt >= ttlMs;
+    return this.state === 'idle' && !this.turnLock ? this.lastUsedAt : null;
   }
 
   /**
@@ -1350,9 +1370,10 @@ export class CodexSession implements AgentSession {
     return typeof threadId === 'string' && threadId !== this.threadId ? this.childThreadInfos.get(threadId) : undefined;
   }
 
-  private labelledForChild(ev: NormalizedEvent, params: Record<string, unknown>): NormalizedEvent {
+  /** The sub-agent thread a request comes from, for its card (codexPermissionRequest). */
+  private askingChild(params: Record<string, unknown>): { subagent?: string } {
     const child = this.childOf(params);
-    return child && ev.kind === 'permission_request' ? { ...ev, title: codexChildControlTitle(ev.title, child) } : ev;
+    return child ? { subagent: codexChildName(child) } : {};
   }
 
   private controlIsCurrent(params: Record<string, unknown> = {}): () => boolean {
@@ -1507,7 +1528,8 @@ export class CodexSession implements AgentSession {
           const turn = this.turnAbort;
           if (!turn || turn.signal.aborted || this.interactionAbort.signal.aborted || signal?.aborted) return false;
           const requestId = nextInteractionRequestId();
-          this.queue.push(codexPermissionRequest(requestId, tool, input, tool, codexRunAskOptions()));
+          // A tool of Michi's MCP server, asked at host dispatch: MCP names no tool call.
+          this.queue.push(codexPermissionRequest(requestId, input, tool, codexRunAskOptions()));
           const lifetime = signal ? AbortSignal.any([turn.signal, signal]) : turn.signal;
           const answer = await this.awaitPermission(requestId, lifetime);
           return turn === this.turnAbort && !lifetime.aborted && (answer === 'allow_once' || answer === 'allow_always');
@@ -1559,7 +1581,8 @@ export class CodexSession implements AgentSession {
       agentRuns,
       agentRunToolNames: agentRuns && allowed ? AGENT_RUN_TOOL_NAMES.filter(name => allowed.includes(name)) : undefined,
     });
-    await abortable(this.client.request('config/mcpServer/reload', null, 10_000), signal);
+    // schema: the TS types say no params (undefined); Michi sends null, which protocol.schema.json allows ({ type: 'null' }).
+    await abortable(this.client.request('config/mcpServer/reload', null as unknown as ParamsOf<'config/mcpServer/reload'>, 10_000), signal);
     this.agentRunCatalogAvailable = available;
   }
 
@@ -1587,21 +1610,26 @@ export class CodexSession implements AgentSession {
         this.syncBackgroundSubagents();
       }
       this.queue.push(ev);
-    }, { structuredOutput: !!this.outputSchema });
+    }, { structuredOutput: !!this.outputSchema, observability: this.host.observability });
     this.markTranslatorTurnStart = translator.startTurn;
 
     this.unsubscribeNotification = this.client.onNotification(
       this.threadId,
       (method, params) => {
-        if (method === 'mcpServer/startupStatus/updated' && typeof params.name === 'string' && params.name !== CODEX_HOST_MCP_SERVER) {
-          if (this.selectedMcpServers.has(params.name)) {
-            if (params.status === 'ready') this.mcpErrors.delete(params.name);
-            else if (params.status === 'failed') this.mcpErrors.set(params.name, typeof params.error === 'string' ? params.error
-              : params.failureReason === 'reauthenticationRequired' ? 'Authentication required' : 'MCP server connection failed');
-            else return;
-            for (const notify of this.stateListeners) notify();
+        // The generated params of `method`; the wire is not validated, so fields are still checked.
+        const notification = { method, params } as ServerNotification;
+        if (notification.method === 'mcpServer/startupStatus/updated') {
+          const status = notification.params;
+          if (typeof status.name === 'string' && status.name !== CODEX_HOST_MCP_SERVER) {
+            if (this.selectedMcpServers.has(status.name)) {
+              if (status.status === 'ready') this.mcpErrors.delete(status.name);
+              else if (status.status === 'failed') this.mcpErrors.set(status.name, typeof status.error === 'string' ? status.error
+                : status.failureReason === 'reauthenticationRequired' ? 'Authentication required' : 'MCP server connection failed');
+              else return;
+              for (const notify of this.stateListeners) notify();
+            }
+            return;
           }
-          return;
         }
         if (this.state === 'crashed' || this.state === 'disposed' || this.nativeSettled) return;
         const turn = params.turn as { id?: string; status?: string } | undefined;
@@ -1639,7 +1667,7 @@ export class CodexSession implements AgentSession {
     this.unsubGlobalNotification = this.client.onGlobalNotification((method, params) => {
       if (this.isAssistant) this.stopRestrictedChildTurn(method, params);
       if (method === 'thread/started') {
-        this.handleChildThreadStarted(params);
+        this.handleChildThreadStarted(params as NotificationParamsOf<'thread/started'>);
       } else if (method === 'thread/status/changed' || method === 'thread/closed') {
         this.handleChildThreadLifecycle(method, params);
       }
@@ -1748,7 +1776,8 @@ export class CodexSession implements AgentSession {
 
   // ---- Child subagent thread handling ----------------------------------------
 
-  private handleChildThreadStarted(params: Record<string, unknown>): void {
+  private handleChildThreadStarted(params: NotificationParamsOf<'thread/started'>): void {
+    // schema: ThreadStartedNotification always nests `thread`; a flat thread is still read.
     const thread = (params['thread'] ?? params) as Record<string, unknown>;
     const parentId = typeof thread['parentThreadId'] === 'string' ? thread['parentThreadId'] : null;
     if (parentId !== this.threadId) return; // Not our child
@@ -1974,7 +2003,7 @@ export class CodexSession implements AgentSession {
         answer = '';
         childError = undefined;
       }
-    });
+    }, { observability: this.host.observability });
     childTranslator.startTurn();
 
     const unsub = this.client.onNotification(childId, (childMethod, childParams) => {
@@ -2070,7 +2099,7 @@ export class CodexSession implements AgentSession {
 
   /** The holder of the turn lock is the one consumer of `queue` (queueOwner). */
   private async acquireTurnLock(owner: 'turn' | 'idle_compaction'): Promise<void> {
-    if (this.turnLock) {
+    if (!canStartTurn({ active: false, owned: this.turnLock !== null })) {
       throw Object.assign(new Error('Session is busy with an in-flight turn'), {
         code: 'ESESSION_BUSY',
       });

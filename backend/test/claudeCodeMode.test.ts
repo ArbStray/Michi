@@ -115,13 +115,15 @@ describe('the scripts behind a step', () => {
     scripts.observe(stream({ type: 'message_start', message: { id: 'msg-1' } }));
     scripts.observe(stream({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_cc_a', name: 'Bash', input: {} } }));
     scripts.observe(stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_cc_b', name: 'Bash', input: {} } }));
-    assert.deepEqual(events, [{ kind: 'tool_call', toolCallId: 'msg-1:script', title: 'REPL', status: 'in_progress', kindType: 'tool', detail: '', toolName: 'REPL' }]);
+    // The row's first event names it; ToolCallEvents opens every call pending, with its ACP kind.
+    assert.deepEqual(events, [{ kind: 'tool_call', toolCallId: 'msg-1:script', title: 'REPL', status: 'pending', kindType: 'other', detail: '', toolName: 'REPL' }]);
     const code = 'const [a, b] = await Promise.all([$`ls`.text(), $`pwd`.text()]);\n({ a, b })';
     fs.appendFileSync(file, scriptEntries('msg-1', 'repl-1', code, ['toolu_cc_a', 'toolu_cc_b']).map((entry) => JSON.stringify(entry)).join('\n') + '\n');
     scripts.observe(stream({ type: 'message_start', message: { id: 'msg-2' } }));
     assert.equal(events.length, 2);
+    // An update's title is "" when the row already shows it: every consumer keeps the title it has.
     assert.deepEqual(events[1], {
-      kind: 'tool_call_update', toolCallId: 'msg-1:script', title: 'REPL', status: 'completed', kindType: 'tool', toolName: 'REPL',
+      kind: 'tool_call_update', toolCallId: 'msg-1:script', title: '', status: 'completed', toolName: 'REPL',
       inputJson: JSON.stringify({ code }),
     });
   });
@@ -134,7 +136,8 @@ describe('the scripts behind a step', () => {
     scripts.observe(stream({ type: 'message_start', message: { id: 'msg-2' } }));
     assert.equal(events.length, 1, 'kept open while the transcript may still come');
     scripts.observe({ type: 'result', subtype: 'success' });
-    assert.deepEqual(events[1], { kind: 'tool_call_update', toolCallId: 'msg-1:script', title: 'REPL', status: 'completed', kindType: 'tool', toolName: 'REPL' });
+    assert.equal((events[0] as { title?: string }).title, 'REPL', 'the row opened with its title');
+    assert.deepEqual(events[1], { kind: 'tool_call_update', toolCallId: 'msg-1:script', title: '', status: 'completed', toolName: 'REPL' });
   });
 
   test('ordinary calls and a subagent\'s frames open no row', () => {

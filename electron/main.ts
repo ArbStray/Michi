@@ -68,6 +68,7 @@ import {
   type CompanionTarget,
 } from './attentionNotifications';
 import { SystemPresenceReporter } from './systemPresence';
+import { preventSleepMode, SleepBlocker } from './powerSave';
 import { appendLogLine, formatLogLine } from './logFile';
 import { mergeFeatureList, michiDisabledFeatures } from './chromiumFeatures';
 import { readWindowGlass, writeWindowGlass } from './windowGlass';
@@ -241,30 +242,21 @@ ${backendBootExit
 const LAUNCH_CWD = process.env.MICHI_LAUNCH_CWD || process.cwd();
 startupMark('electron_main_start', { isDev, launchCwd: LAUNCH_CWD });
 
-// Power-save blocker — prevents macOS/Windows from sleeping while Michi is
-// running (useful during long agent sessions). Controlled exclusively via
-// ~/.michi/config.json top-level key "preventSleep": true. No UI toggle.
-let powerSaveBlockerId: number | null = null;
+// Sleep blocker (powerSave.ts): the system does not suspend Michi while the
+// backend has work in progress (work_activity on the desktop feed below); the
+// display may still sleep. ~/.michi/config.json "preventSleep" (no UI) still
+// decides for a user who set it: true always, false never.
+const sleepBlocker = new SleepBlocker({
+  blocker: powerSaveBlocker,
+  log: (message, meta) => elog('INFO', 'power', message, meta),
+});
 
-function readPreventSleep(): boolean {
+function readPreventSleepMode(): ReturnType<typeof preventSleepMode> {
   try {
     const cfgPath = path.join(os.homedir(), '.michi', 'config.json');
-    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    return raw?.preventSleep === true;
+    return preventSleepMode(JSON.parse(fs.readFileSync(cfgPath, 'utf8')));
   } catch {
-    return false;
-  }
-}
-
-function applyPowerSaveBlocker(): void {
-  const wanted = readPreventSleep();
-  if (wanted && powerSaveBlockerId === null) {
-    powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
-    elog('INFO', 'power', 'powerSaveBlocker started', { id: powerSaveBlockerId });
-  } else if (!wanted && powerSaveBlockerId !== null) {
-    powerSaveBlocker.stop(powerSaveBlockerId);
-    elog('INFO', 'power', 'powerSaveBlocker stopped', { id: powerSaveBlockerId });
-    powerSaveBlockerId = null;
+    return preventSleepMode(null);
   }
 }
 
@@ -1342,6 +1334,9 @@ const attentionFeed = new AttentionDesktopFeed({
   onConnected: () => trayController.scheduleRefresh(),
   // The tray's refresh signal (DESIGN-v2 §5.1).
   onChanged: () => trayController.scheduleRefresh(),
+  // The sleep blocker follows the backend's work; a feed that is gone says nothing is running.
+  onWorkActivity: (busy) => sleepBlocker.setBusy(busy),
+  onDisconnected: () => sleepBlocker.setBusy(false),
   log: (level, message, meta) => elog(level, 'attention', message, meta),
 });
 
@@ -2541,7 +2536,7 @@ app.whenReady().then(async () => {
   });
   elog('INFO', 'boot', 'app ready', { isDev, isPackaged: app.isPackaged, logDir: LOG_DIR, launchCwd: LAUNCH_CWD });
   startupMark('electron_app_ready', { isDev, isPackaged: app.isPackaged, logDir: LOG_DIR });
-  applyPowerSaveBlocker();
+  sleepBlocker.setMode(readPreventSleepMode());
   // Windows shows and groups toasts under the app's id (package.json build.appId).
   if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID);
   const requestedMode = startupMode({

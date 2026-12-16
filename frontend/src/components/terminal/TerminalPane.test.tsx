@@ -5,11 +5,13 @@ import type { ITerminalOptions } from '@xterm/xterm';
 import type { TerminalPalette } from '../../state/prefs';
 import TerminalPane from './TerminalPane';
 import { PALETTES } from './tokens';
+import { clearTerminalPaste, pasteIntoTerminal } from '../../state/terminalPaste';
 
 const state = vi.hoisted(() => ({
   prefs: { terminalPalette: 'bone' as TerminalPalette, terminalAccentOverrides: {} },
-  instances: [] as { options: ITerminalOptions; dispose: ReturnType<typeof vi.fn> }[],
+  instances: [] as { options: ITerminalOptions; dispose: ReturnType<typeof vi.fn>; providers: unknown[] }[],
   create: vi.fn(async () => ({ data: '' })),
+  write: vi.fn(),
 }));
 vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: state.prefs }) }));
 vi.mock('../../state/chatStore', () => ({
@@ -17,7 +19,7 @@ vi.mock('../../state/chatStore', () => ({
 }));
 vi.mock('../../hooks/usePaneShellStyle', () => ({ usePaneShellStyle: () => ({}) }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: () => ({
-  terminalCreate: state.create, terminalWrite: vi.fn(), terminalResize: vi.fn(),
+  terminalCreate: state.create, terminalWrite: state.write, terminalResize: vi.fn(),
 }) }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
@@ -26,6 +28,9 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   constructor(options: ITerminalOptions) { this.options = options; state.instances.push(this); }
   loadAddon() {}
   open() {}
+  providers: unknown[] = [];
+  registerLinkProvider(provider: unknown) { this.providers.push(provider); return { dispose: () => { this.providers = this.providers.filter((p) => p !== provider); } }; }
+  parser = { registerOscHandler: () => ({ dispose() {} }) };
   onData() { return { dispose: vi.fn() }; }
   write() {}
   focus() {}
@@ -35,9 +40,18 @@ const item = {
   createdAt: 1, surfaceId: 'surface-1', cwd: '/tmp', title: 'Terminal',
 };
 
-afterEach(() => { vi.unstubAllGlobals(); state.instances.length = 0; state.create.mockClear(); });
+afterEach(() => { clearTerminalPaste(item.id); vi.unstubAllGlobals(); state.instances.length = 0; state.create.mockClear(); state.write.mockClear(); });
 
 describe('TerminalPane theme updates', () => {
+  it('hands a queued command to the native terminal as bracketed paste without Enter', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    const paste = pasteIntoTerminal(item.id, 'echo hello');
+    const view = render(<TerminalPane item={item} />);
+    await act(async () => { await paste; });
+    expect(state.write).toHaveBeenCalledExactlyOnceWith(item.surfaceId, '\x1b[200~echo hello\x1b[201~');
+    view.unmount();
+  });
   it('updates all four palettes and accent without reconnecting or disposing the terminal', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     vi.stubGlobal('requestAnimationFrame', vi.fn());
@@ -67,6 +81,17 @@ describe('TerminalPane theme updates', () => {
     expect(terminal.dispose).not.toHaveBeenCalled();
     view.unmount();
     expect(terminal.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('makes the addresses and file paths in its output links', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    const view = render(<TerminalPane item={item} />);
+    await act(async () => {});
+    const terminal = state.instances[0];
+    expect(terminal.providers).toHaveLength(1);
+    view.unmount();
+    expect(terminal.providers).toHaveLength(0);
   });
 });
 

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { delegationGrantWithin, type DelegationPolicyV1, type DelegationProfileV1 } from 'michi-shared';
+import { defaultDelegationAccess, type DelegationPolicyV1, type DelegationProfileV1 } from 'michi-shared';
 import { requestAgentOwnerOrNull } from '../services/agentOwner';
 import { customAgentsFeature } from '../services/customAgentsFeatureGate';
 import { effectiveDelegationPolicyForChat } from '../services/delegationPolicies';
-import { chatWorkspaceIsGit, requestedDelegationGrant } from '../services/runs/callerContext';
+import { chatWorkspaceIsGit, profileSpawnGrant, requestedDelegationGrant } from '../services/runs/callerContext';
 import { log } from '../services/logger';
 import { isRunOwner } from './ownerMapping';
 import type { AgentSession } from './types';
@@ -66,16 +66,18 @@ function profileLabel(profile: DelegationProfileV1): string {
 /** The policy as a turn states it: one line per rule, then the policy's limits and the user's guidance. */
 export function delegationBlock(policy: DelegationPolicyV1, options: { workspaceIsGit?: boolean } = {}): string {
   const rules = policy.rules.map((rule) => {
-    let where = 'reading the workspace only';
+    const access = defaultDelegationAccess(rule.access, options.workspaceIsGit !== false);
+    let where = `ceiling ${rule.access}; without access: reading the workspace only`;
     let narrow = '';
     if (rule.access !== 'read') {
-      const worktree = 'in a git worktree whose changes you review and integrate';
-      where = rule.access === 'write' ? `up to write: ${worktree}`
-        : `up to scoped_write: writes only in ${rule.writable!.join(', ')}, ${worktree} (in place when the workspace has no Git)`;
-      if (rule.worktreeBase === 'head') where += ', starting from the last commit without uncommitted changes';
-      narrow = ' For less, pass "access": "read" (reads in the workspace folder)';
-      if (rule.access === 'write') narrow += ' or "scoped_write" with "writable": ["folder/"]';
-      narrow += '.';
+      const place = access === 'worktree' ? 'a Git worktree; review and integrate its commit'
+        : access === 'folder' ? 'in place in the workspace folder' : 'read only (no Git)';
+      where = `ceiling ${rule.access}${rule.writable ? ` in ${rule.writable.join(', ')}` : ''}; without access: ${place}`;
+      if (access === 'worktree' && rule.worktreeBase === 'head') where += ', from the last commit';
+      narrow = rule.access === 'folder' || rule.access === 'full'
+        ? ' Pass "access": "folder" for in-place writes, ignored files too, or "read" for less.'
+        : ' Pass "access": "read" for less.';
+      if (rule.access === 'full') narrow += ' Pass "access": "full" to write the home and temp folders too.';
     }
     const call = JSON.stringify({ taskClass: rule.taskClass, title: '…', task: '…' });
     return `- ${rule.taskClass}: spawn_agent ${call} runs ${profileLabel(policy.profiles[rule.profile])}, ${where}.${narrow}${rule.when ? ` When: ${rule.when}` : ''}`;
@@ -124,15 +126,14 @@ export function isThreadSpawn(input: unknown): boolean {
 /**
  * Whether spawn_agent with these arguments starts a Run the policy already
  * settles, as spawnAgentRequest.ts resolves it: its one target is a
- * taskClass the policy has a rule for, or a profile with the access
- * (default read) one of the policy's rules gives that profile; and it
+ * taskClass the policy has a rule for, or a profile within what a rule gives it (profileSpawnGrant); and it
  * leaves the environment to the policy. A taskClass may narrow its rule. An agentId, an ephemeralDefinition, a call the spawn would
  * refuse, and input with a key spawn_agent does not take (a relay's wrapper
  * around the arguments that run, say) are outside it. surface "headless"
  * is the default said aloud. surface "thread" opens spawn_branches' branch
  * chats, so it is never covered here: it asks wherever spawn_branches asks.
  */
-function spawnFollowsPolicy(policy: DelegationPolicyV1, input: unknown): boolean {
+function spawnFollowsPolicy(policy: DelegationPolicyV1, input: unknown, workspaceIsGit: boolean): boolean {
   const args = record(input);
   if (args?.surface === 'thread') return false;
   if (!args || args.environment !== undefined || (args.surface !== undefined && args.surface !== 'headless')) return false;
@@ -143,13 +144,12 @@ function spawnFollowsPolicy(policy: DelegationPolicyV1, input: unknown): boolean
     const taskClass = trimmed(args.taskClass);
     const rule = policy.rules.find((rule) => rule.taskClass === taskClass);
     if (!rule) return false;
-    const asked = requestedDelegationGrant(args, rule);
-    return asked.ok && delegationGrantWithin(asked, rule);
+    return requestedDelegationGrant(args, rule, workspaceIsGit).ok;
   }
   if (targets[0] !== 'profile') return false;
   const profile = trimmed(args.profile);
-  const asked = requestedDelegationGrant(args, { access: 'read' });
-  return asked.ok && policy.rules.some((rule) => rule.profile === profile && rule.access === asked.access && delegationGrantWithin(asked, rule));
+  if (!profile || !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return false;
+  return profileSpawnGrant(args, policy, profile, workspaceIsGit).ok;
 }
 
 export class DelegationInjector {
@@ -195,7 +195,7 @@ export class DelegationInjector {
       if (!this.isEnabled()) return false;
       const owner = requestAgentOwnerOrNull(ownerUserId);
       const policy = owner ? this.policyFor(owner, nodeId) : null;
-      return policy !== null && spawnFollowsPolicy(policy, input);
+      return policy !== null && owner !== null && spawnFollowsPolicy(policy, input, this.workspaceIsGit(owner, nodeId) !== false);
     } catch (error) {
       log.warn('chat', 'Delegation policy not read for a spawn; it asks', {
         nodeId,

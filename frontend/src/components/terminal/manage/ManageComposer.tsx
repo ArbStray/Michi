@@ -1,6 +1,6 @@
 import { usePermissionPreferences } from '../../../hooks/usePermissionPreferences';
 import { ComposerPermissionControl } from '../ComposerPermissionControl';
-import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime } from '../../../lib/chatPermissionModes';
+import { approveForMeRuntimeIds, chatPermissionChoiceForRuntime, declaredFullAccess } from '../../../lib/chatPermissionModes';
 import { chatPermissionChoiceParts } from 'michi-shared';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import { DUR, EASE, cssBezier } from '../../../motion/tokens';
@@ -410,7 +410,8 @@ function ScopedManageComposer({
     .filter((entry) => entry.source === 'skill'), [catalog, slashRuntimeId, slashRuntimeLabel]);
   const permissionRuntime = pendingPrimaryAgent?.definition.runtimeProfile.runtimeId ?? manageResolvedBinding.runtime;
   const approveRuntimeIds = approveForMeRuntimeIds(agentStatus);
-  const effectivePermissionMode = chatPermissionChoiceForRuntime(permissionMode, permissionRuntime, approveRuntimeIds.includes(permissionRuntime));
+  const fullAccess = declaredFullAccess(agentStatus);
+  const effectivePermissionMode = chatPermissionChoiceForRuntime(permissionMode, permissionRuntime, approveRuntimeIds.includes(permissionRuntime), fullAccess);
   // What the picker shows, which a send follows.
   const composerEffort = resolveComposerReasoning(picker.binding, agentStatus, picker.capabilities, picker.models, picker.providers);
   const shownCapabilities = picker.capabilities
@@ -746,7 +747,7 @@ function ScopedManageComposer({
   // The toolbar shortens the chip as it narrows.
   const permissionControl = permissionPreferences.global ? null : (
     <ComposerPermissionControl apiBase={workspaceBackendApiBase(workspaceId)} mode={permissionMode}
-      runtimeIds={[permissionRuntime]} approveForMeRuntimeIds={approveRuntimeIds} compact={toolbarTier > 0}
+      runtimeIds={[permissionRuntime]} approveForMeRuntimeIds={approveRuntimeIds} fullAccess={fullAccess} compact={toolbarTier > 0}
       disabled={submitting || permissionPreferences.loading} onChange={setPermissionMode} />
   );
   const modelTrigger = (

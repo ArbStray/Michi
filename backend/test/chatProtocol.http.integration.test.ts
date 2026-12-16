@@ -14,6 +14,8 @@ import { chatHub } from '../src/agents/chatHub';
 import { setupMichiRoutes } from '../src/routes/michi';
 import type { ChatManager } from '../src/services/chatManager';
 import type { AgentSession } from '../src/agents/types';
+import { pruneTurnStreamEvents } from '../src/services/turnStreamEvents';
+import { mainThreadDb } from '../src/services/turnPersistence.mainAdapter';
 
 async function waitFor(predicate: () => boolean): Promise<void> {
   for (let i = 0; i < 200; i++) {
@@ -114,10 +116,21 @@ test('real HTTP and SQLite retain consecutive answers/skip with stable IDs and d
   assert.deepEqual(replay.assistantMessage.blocks, blocks);
   assert.deepEqual(replay.assistantMessage.toolCalls, storedTools);
   assert.equal(events.at(-1)?.event, 'done');
-  // Simulate an evicted memory ring and disposed provider session. The live
-  // replay is gone; the stream says so instead of hanging.
+  // Simulate an evicted memory ring and disposed provider session. The replay
+  // then comes from SQLite, and rebuilds the same answer the row holds.
   const noMemoryReplay = t.mock.method(chatHub, 'subscribeTurn', () => null);
   clearAllSessions();
+  const storedResponse = await fetch(`${base}/stream?fromTurnId=protocol-http-turn&fromSeq=0`, { headers: { 'x-user': 'alice' } });
+  assert.equal(storedResponse.status, 200);
+  const stored = parseSse(await storedResponse.text());
+  const storedReplay = stored.reduce(applyTurnEvent, createDurableTurn({ turnId: started.turnId, assistantId: started.assistantId, nodeId: session.id, workspaceId: 'ws-protocol-http', displayUserText: 'Ask two questions', startedAt: 1 }));
+  assert.deepEqual(storedReplay.assistantMessage.blocks, blocks);
+  assert.deepEqual(storedReplay.assistantMessage.toolCalls, storedTools);
+  assert.equal(stored.at(-1)?.event, 'done');
+  assert.equal(stored.at(-1)?.data.seq, events.at(-1)?.data.seq);
+  assert.ok(stored.every(event => event.data.turnId === started.turnId && event.data.assistantId === started.assistantId));
+  // Once retention dropped those rows the stream says so instead of hanging.
+  assert.equal(pruneTurnStreamEvents(mainThreadDb, Number.MAX_SAFE_INTEGER, 20).changed, 1);
   const goneResponse = await fetch(`${base}/stream?fromTurnId=protocol-http-turn&fromSeq=0`, { headers: { 'x-user': 'alice' } });
   assert.equal(goneResponse.status, 410);
   assert.equal((await goneResponse.json() as { code?: string }).code, 'turn_replay_unavailable');

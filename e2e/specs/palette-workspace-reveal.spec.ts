@@ -81,3 +81,39 @@ test('a workspace near the end of the list comes as far up as the list scrolls',
   })).toBe(0);
   expect((await placeInList(page, '[data-testid="workspace-row-ws-10"]')).pastBottom).toBeLessThanOrEqual(0);
 });
+
+// Recent has no workspace headers. ⌘K to a workspace used to scroll it down to the conversation that
+// workspace last had open, which Home does not show. The list stays where the user was reading it.
+test('⌘K to a workspace leaves Recent where it was', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  // Sandbox's conversations are an hour old, below every other workspace's, and it last had its oldest open.
+  const sandboxOld = workspaces.map((w) => (w.workspace.id !== 'ws-11' ? w : {
+    ...w,
+    workspace: { ...w.workspace, active_tree_id: 't-11-3' },
+    trees: w.trees.map((tree, t) => ({ ...tree, last_active_at: now - 3_600_000 - t * 1000 })),
+  }));
+  await installMockApi(page, { workspaces: sandboxOld });
+  await page.addInitScript(() => {
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false, sidebarView: 'activity' }));
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'ws-11::t-11-3': ['n-11-3'] }));
+    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'ws-11::t-11-3': 'n-11-3' }));
+  });
+  await page.goto('/');
+  await page.locator('.terminal-sidebar [data-sidebar-row="n-0-0"]').waitFor();
+  // Past Recent's first 20 rows: only the switch's focus on it renders this row.
+  await expect(page.locator('.terminal-sidebar [data-sidebar-row="n-11-3"]')).toHaveCount(0);
+
+  await jumpTo(page, 'Sandbox');
+  await page.locator('.terminal-sidebar [data-sidebar-row="n-11-3"]').waitFor({ state: 'attached' });
+  // Half a second of frames after the switch focused it: the list never moves.
+  const scrollTops = await page.evaluate(async () => {
+    const view = document.querySelector('.terminal-sidebar .sb-scroller__view')!;
+    const seen: number[] = [];
+    for (let frame = 0; frame < 30; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      seen.push(Math.round(view.scrollTop));
+    }
+    return seen;
+  });
+  expect(Math.max(...scrollTops)).toBe(0);
+});

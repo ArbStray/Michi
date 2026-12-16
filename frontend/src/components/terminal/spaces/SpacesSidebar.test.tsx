@@ -125,6 +125,16 @@ describe('SpacesSidebar', () => {
     machines.offline = new Set();
   });
 
+  it('offers one labeled create action when workspaces exist but have no pages', () => {
+    data.spaces = [];
+    data.homes = [];
+    const { onNewSpace } = renderSidebar();
+    const create = screen.getByRole('button', { name: 'New page' });
+    expect(create.textContent).toBe('New page');
+    fireEvent.click(create);
+    expect(onNewSpace).toHaveBeenCalledOnce();
+  });
+
   it('says its lists are loading, or could not be read, rather than empty', () => {
     data.spaces = null as unknown as typeof data.spaces;
     data.homes = null;
@@ -179,12 +189,12 @@ describe('SpacesSidebar', () => {
     expect(props.onOpenWorkspace).toHaveBeenCalledWith({ workspaceId: 'remote:box:ws-r', backendConnectionId: 'box' });
   });
 
-  it('starts with Home, then Spaces and Databases', async () => {
+  it('starts with Overview, then Workspaces and Databases', async () => {
     renderSidebar();
-    const home = screen.getByRole('button', { name: /^Pages(?: .*is reading)?$/ });
+    const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
     expect(home.getAttribute('aria-current')).toBe('page');
-    expect(home.textContent).toBe('Pages');
-    expect(screen.getByText('Pages', { selector: '.area-side__section' })).toBeTruthy();
+    expect(home.textContent).toBe('Overview');
+    expect(screen.getByText('Workspaces', { selector: '.area-side__section' })).toBeTruthy();
     expect(screen.getByText('Databases')).toBeTruthy();
     expect(await screen.findByText('Launch list')).toBeTruthy();
   });
@@ -263,7 +273,7 @@ describe('SpacesSidebar', () => {
     data.homes = null;
     data.firstRun = status(run('ws-a', 'reading', 12, 21), run('ws-b', 'queued', 0, 17));
     renderSidebar();
-    const home = screen.getByRole('button', { name: /^Pages(?: .*is reading)?$/ });
+    const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
     expect(home.querySelector('.agent-spinner')).not.toBeNull();
     // Named after the agent, never "Meta agent" (DESIGN-v2 §1.5).
     expect(home.querySelector('.agent-spinner')!.getAttribute('aria-label')).toBe('Michi is reading');
@@ -279,7 +289,7 @@ describe('SpacesSidebar', () => {
       data.firstRun = { ...status(run('ws-a', 'done', 21, 21), run('ws-b', 'done', 17, 17), summary), closed: true };
       const view = render(<SpacesSidebar current={{ kind: 'home' }} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()}
  onNewSpace={vi.fn()} />);
-      const home = screen.getByRole('button', { name: /^Pages(?: .*is reading)?$/ });
+      const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
       expect(home.querySelector('.agent-spinner')).toBeNull();
       view.unmount();
     }
@@ -380,7 +390,7 @@ describe('SpacesSidebar', () => {
   it('marks All tasks current while it is shown', () => {
     renderSidebar({ current: { kind: 'all-tasks' }, onOpenAllTasks: vi.fn() });
     expect(screen.getByRole('button', { name: /^All tasks/ }).getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('button', { name: /^Pages(?: .*is reading)?$/ }).getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ }).getAttribute('aria-current')).toBeNull();
   });
 
   it('has no All tasks where nothing opens it', () => {

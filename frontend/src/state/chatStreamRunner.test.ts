@@ -19,7 +19,7 @@ import { resetTurnPageReceiptInvalidationForTests } from '../lib/turnPageReceipt
 import { subscribePageChanges } from './pages/pageEvents';
 vi.mock('../../../shared/src/remoteCredentials', () => ({ REMOTE_CREDENTIALS: {
   name: 'Example SSO', localAction: 'Refresh Example SSO on this computer', localCommand: ['example-login'],
-  remoteCommand: ['example-login', '--remote'], remoteCookie: null,
+  remoteCommand: ['example-login', '--remote'], remoteCheckCommand: null,
   remoteCredentialError: /example-login|example sso.*expired/i, localCredentialError: null,
 } }));
 

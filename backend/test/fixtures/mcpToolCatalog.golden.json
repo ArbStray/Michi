@@ -645,7 +645,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, paneRules, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -658,9 +658,44 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "homeRecommendations",
+                      "linkOpenTarget",
+                      "terminalPalette",
+                      "terminalAccentOverrides",
+                      "uiFont",
                       "messageFontSize",
+                      "composerFontSize",
+                      "phoneTextSize",
+                      "sidebarDensity",
+                      "showSidebarTimestamps",
+                      "focusDim",
+                      "defaultPaneWidth",
+                      "paneWidthMode",
+                      "singlePaneContentWidth",
+                      "paneRules",
                       "notifications",
-                      "runtime"
+                      "notificationSounds",
+                      "trashTTLDays",
+                      "digestEnabled",
+                      "enableKiroSidecarTitles",
+                      "enableFollowUps",
+                      "followUpCount",
+                      "expandFollowUpsOnPhone",
+                      "enableAgentRuns",
+                      "reviewAutoRead",
+                      "claudePromptCacheTtl",
+                      "claudeSubagentModel",
+                      "claudeSubagentEffort",
+                      "dictationLanguage",
+                      "runtime",
+                      "model",
+                      "provider",
+                      "reasoning",
+                      "memory.mode",
+                      "memory.extraction",
+                      "chat.memory",
+                      "chat.model",
+                      "chat.reasoning"
                     ]
                   },
                   "expected": {
@@ -690,6 +725,52 @@
         }
       },
       {
+        "name": "manage_threads",
+        "description": "Manage threads in this conversation's own workspace through an open Michi window. Use thread ids from list_threads (not node ids). Rename, pin, unpin, archive, unarchive, move to Trash or restore from Trash; workspace supports rename, pin and unpin. Trash always asks the user on a single-use card, and so does every change after this turn read outside content. Cannot archive or trash this turn's thread. Archived threads are read-only until unarchived. Only ordinary, non-temporary user-sent chat turns; no Agent Runs. The window must take the command within 30 seconds.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "enum": [
+                "thread",
+                "workspace"
+              ]
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "rename",
+                "pin",
+                "unpin",
+                "archive",
+                "unarchive",
+                "trash",
+                "restore"
+              ]
+            },
+            "threadId": {
+              "type": "string",
+              "description": "Thread (tree) id from list_threads, required for target thread."
+            },
+            "name": {
+              "type": "string",
+              "description": "New name, required for rename."
+            }
+          },
+          "required": [
+            "target",
+            "operation"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "update_workspace_instructions",
         "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
         "inputSchema": {
@@ -708,6 +789,104 @@
         "annotations": {
           "readOnlyHint": false,
           "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "update_user_instructions",
+        "description": "Replace Your instructions in Settings for every workspace and runtime. Pass the complete text; empty text removes it. The user must approve a single-use card showing the complete current and new text. Applies to new chat sessions; running sessions keep their instructions. Available only in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new personal instructions. Private: never repeat them in your response."
+            }
+          },
+          "required": [
+            "instructions"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_skill",
+        "description": "Create, update or delete a library skill, or enable/disable a built-in skill. Every change needs the user's single-use approval. Create/update take the complete SKILL.md, including name and description frontmatter and body. No bundled files; skills with bundled files must be deleted manually. Enable/disable target built-in skills only. Available only in a user-sent turn of an ordinary, non-temporary chat on a backend with a local skill library.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "description": "The skill name."
+            },
+            "content": {
+              "type": "string",
+              "description": "Complete SKILL.md for create/update only."
+            }
+          },
+          "required": [
+            "action",
+            "name"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_custom_agent",
+        "description": "List the Custom Agent definitions this workspace can use, or create, update, delete, enable or disable one. Every change needs the user's single-use approval. Create takes fields with at least name and runtimeProfile; update takes only the fields to change. A new agent may read, search, browse and save artifacts; only the user can let one write files, run shell commands or take external actions without asking, so set those to ask or deny. Available only while Agent Runs are on, in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "list",
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "agentId": {
+              "type": "string",
+              "description": "Definition id from list; for update, delete, enable and disable."
+            },
+            "fields": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {},
+              "description": "create/update: name, description, instructions, scope (workspace or global), runtimeProfile {version:1,runtimeId,providerId?,modelId?,reasoning?,modeId?}, fallbackChain, toolRefs, skillRefs, mcpServerRefs, permissionPolicy {version:1,preset:research|build|custom,categories:{read|search|browse|artifact_write|filesystem_write|shell_exec|external_action|spawn_agent: allow|ask|deny},maxDelegationDepth,maxConcurrentRuns,maxWallTimeMs,maxAttempts}, contextPolicy, defaultRunTtlMs."
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
           "openWorldHint": false
         }
       },
@@ -990,11 +1169,15 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "Defaults to current."
+              "description": "Defaults to current. Another machine's workspace id (remote:…) lists its threads there."
             },
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: without workspaceId, list the workspaces you may read on that connected machine (its name), or on every machine ('all')."
             }
           },
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -1027,6 +1210,10 @@
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: search that connected machine (its name), or every machine ('all'), instead of scope. Results name each machine; ids of another machine route there."
             }
           },
           "required": [
@@ -1416,13 +1603,21 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send a message to another chat thread in this workspace. Sends directly by default for coordination within the user's task, including progress reports and replies to a parent. Do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "nodeId": {
               "type": "string",
-              "description": "Target chat node id (\"n-...\") in this workspace."
+              "description": "Target chat node id (\"n-...\") in this workspace, or a thread reference of another machine (\"remote:...\"). Not with workspaceId."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "Another machine's workspace reference (\"remote:...\"): start a new thread there. Not with nodeId."
+            },
+            "title": {
+              "type": "string",
+              "description": "With workspaceId: the new thread's title. Defaults to the first line of text."
             },
             "text": {
               "type": "string",
@@ -1448,7 +1643,6 @@
             }
           },
           "required": [
-            "nodeId",
             "text"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -1456,7 +1650,7 @@
       },
       {
         "name": "show_to_user",
-        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, or what only the sender needs. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
+        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, what only the sender needs, or what the user already said or saw in the sending thread. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1635,6 +1829,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -1642,7 +1844,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
+              "description": "Tool permissions while the job runs. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
             },
             "sessionMode": {
               "type": "string",
@@ -1671,6 +1873,10 @@
             "timeoutSeconds": {
               "type": "number",
               "description": "Per-run time limit in seconds, 60 to 86400 (default 1800)."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
             }
           },
           "required": [
@@ -1732,6 +1938,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -1739,7 +1953,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended."
+              "description": "Tool permissions while the job runs."
             },
             "sessionMode": {
               "type": "string",
@@ -2066,19 +2280,25 @@
       },
       {
         "name": "delete_artifact",
-        "description": "Delete one artifact from this workspace's Artifacts by its @name, only when the user asks you to. This removes its registration, as the Artifacts drawer's Delete does: it leaves the drawer and can no longer be @-mentioned. Its file is never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register the file again, use save_artifact with its path.",
+        "description": "Delete artifacts from this workspace's Artifacts by their @names, only when the user asks you to: name for one, names for several (at most 50), which the user confirms on one card listing every one. Deleting several, pass them in one call rather than one call each. This removes their registration, as the Artifacts drawer's Delete does: they leave the drawer and can no longer be @-mentioned. Files are never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register a file again, use save_artifact with its path.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string",
               "minLength": 1,
-              "description": "The artifact's name, as in @name, from list_artifacts or search_artifacts."
+              "description": "One artifact's name, as in @name, from list_artifacts or search_artifacts."
+            },
+            "names": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Several artifacts' names, at most 50, all confirmed on one card. Pass name or names, not both."
             }
           },
-          "required": [
-            "name"
-          ],
           "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "annotations": {
@@ -2336,6 +2556,10 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "workspaceId": {
+              "type": "string",
+              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
+            },
             "surface": {
               "type": "string",
               "enum": [
@@ -2355,17 +2579,18 @@
               "type": "string",
               "enum": [
                 "read",
-                "scoped_write",
-                "write"
+                "worktree",
+                "folder",
+                "full"
               ],
-              "description": "With taskClass: its rule's access or less. With profile: default read."
+              "description": "With taskClass: its rule's access or less; left out, the lowest tier that writes here (a Git worktree, or in place without Git). folder writes in place, ignored files such as mocks/ too; full may also write the home and temp folders. With profile: read unless it asks for what a rule gives that profile."
             },
             "writable": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "With access scoped_write: folders relative to the workspace it may write, such as [\"docs/\"]; within its rule's folders."
+              "description": "With access worktree or folder: folders relative to the workspace it may write, such as [\"docs/\"]; within its rule's folders."
             },
             "title": {
               "type": "string",
@@ -2712,11 +2937,15 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "Defaults to current."
+              "description": "Defaults to current. Another machine's workspace id (remote:…) lists its threads there."
             },
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: without workspaceId, list the workspaces you may read on that connected machine (its name), or on every machine ('all')."
             }
           },
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -2749,6 +2978,10 @@
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: search that connected machine (its name), or every machine ('all'), instead of scope. Results name each machine; ids of another machine route there."
             }
           },
           "required": [
@@ -3122,7 +3355,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, paneRules, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3135,9 +3368,44 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "homeRecommendations",
+                      "linkOpenTarget",
+                      "terminalPalette",
+                      "terminalAccentOverrides",
+                      "uiFont",
                       "messageFontSize",
+                      "composerFontSize",
+                      "phoneTextSize",
+                      "sidebarDensity",
+                      "showSidebarTimestamps",
+                      "focusDim",
+                      "defaultPaneWidth",
+                      "paneWidthMode",
+                      "singlePaneContentWidth",
+                      "paneRules",
                       "notifications",
-                      "runtime"
+                      "notificationSounds",
+                      "trashTTLDays",
+                      "digestEnabled",
+                      "enableKiroSidecarTitles",
+                      "enableFollowUps",
+                      "followUpCount",
+                      "expandFollowUpsOnPhone",
+                      "enableAgentRuns",
+                      "reviewAutoRead",
+                      "claudePromptCacheTtl",
+                      "claudeSubagentModel",
+                      "claudeSubagentEffort",
+                      "dictationLanguage",
+                      "runtime",
+                      "model",
+                      "provider",
+                      "reasoning",
+                      "memory.mode",
+                      "memory.extraction",
+                      "chat.memory",
+                      "chat.model",
+                      "chat.reasoning"
                     ]
                   },
                   "expected": {
@@ -3271,7 +3539,12 @@
         "description": "List the user's Michi workspaces as JSON: id, name, folder, whether archived, how many threads each has (open and archived), and aiNavigation: false where the user turned off \"Let AI navigate this workspace\", whose threads you cannot read. Start here to find where work lives; pass a workspace id to list_threads, list_panes or search_messages.",
         "inputSchema": {
           "type": "object",
-          "properties": {},
+          "properties": {
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: that connected machine's name, or 'all' for this machine and every connected one. Its ids (remote:…) work as they are in the other thread tools and route there."
+            }
+          },
           "$schema": "http://json-schema.org/draft-07/schema#"
         }
       },
@@ -3309,6 +3582,10 @@
             "limit": {
               "type": "number",
               "description": "1..50, default 10."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: that connected machine's name, or 'all' for this machine and every connected one. Its ids (remote:…) work as they are in the other thread tools and route there."
             }
           },
           "required": [
@@ -4372,10 +4649,6 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "workspaceId": {
-              "type": "string",
-              "description": "The workspace the job runs in, from list_workspaces."
-            },
             "name": {
               "type": "string",
               "description": "Short name shown on the Scheduled page (max 120 characters)."
@@ -4417,6 +4690,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -4424,7 +4705,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
+              "description": "Tool permissions while the job runs. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
             },
             "sessionMode": {
               "type": "string",
@@ -4453,13 +4734,17 @@
             "timeoutSeconds": {
               "type": "number",
               "description": "Per-run time limit in seconds, 60 to 86400 (default 1800)."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "The workspace the job runs in, from list_workspaces. A remote reference asks the user on that machine and returns the creation result here."
             }
           },
           "required": [
-            "workspaceId",
             "name",
             "prompt",
-            "schedule"
+            "schedule",
+            "workspaceId"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
         }
@@ -4515,6 +4800,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -4522,7 +4815,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended."
+              "description": "Tool permissions while the job runs."
             },
             "sessionMode": {
               "type": "string",
@@ -6113,7 +6406,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, paneRules, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6126,9 +6419,44 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "homeRecommendations",
+                      "linkOpenTarget",
+                      "terminalPalette",
+                      "terminalAccentOverrides",
+                      "uiFont",
                       "messageFontSize",
+                      "composerFontSize",
+                      "phoneTextSize",
+                      "sidebarDensity",
+                      "showSidebarTimestamps",
+                      "focusDim",
+                      "defaultPaneWidth",
+                      "paneWidthMode",
+                      "singlePaneContentWidth",
+                      "paneRules",
                       "notifications",
-                      "runtime"
+                      "notificationSounds",
+                      "trashTTLDays",
+                      "digestEnabled",
+                      "enableKiroSidecarTitles",
+                      "enableFollowUps",
+                      "followUpCount",
+                      "expandFollowUpsOnPhone",
+                      "enableAgentRuns",
+                      "reviewAutoRead",
+                      "claudePromptCacheTtl",
+                      "claudeSubagentModel",
+                      "claudeSubagentEffort",
+                      "dictationLanguage",
+                      "runtime",
+                      "model",
+                      "provider",
+                      "reasoning",
+                      "memory.mode",
+                      "memory.extraction",
+                      "chat.memory",
+                      "chat.model",
+                      "chat.reasoning"
                     ]
                   },
                   "expected": {
@@ -6164,6 +6492,58 @@
         }
       },
       {
+        "name": "manage_threads",
+        "description": "Manage threads in this conversation's own workspace through an open Michi window. Use thread ids from list_threads (not node ids). Rename, pin, unpin, archive, unarchive, move to Trash or restore from Trash; workspace supports rename, pin and unpin. Trash always asks the user on a single-use card, and so does every change after this turn read outside content. Cannot archive or trash this turn's thread. Archived threads are read-only until unarchived. Only ordinary, non-temporary user-sent chat turns; no Agent Runs. The window must take the command within 30 seconds.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "enum": [
+                "thread",
+                "workspace"
+              ]
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "rename",
+                "pin",
+                "unpin",
+                "archive",
+                "unarchive",
+                "trash",
+                "restore"
+              ]
+            },
+            "threadId": {
+              "type": "string",
+              "description": "Thread (tree) id from list_threads, required for target thread."
+            },
+            "name": {
+              "type": "string",
+              "description": "New name, required for rename."
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Current ACP SessionID from the latest Michi session context."
+            }
+          },
+          "required": [
+            "target",
+            "operation",
+            "session_id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "update_workspace_instructions",
         "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
         "inputSchema": {
@@ -6188,6 +6568,122 @@
         "annotations": {
           "readOnlyHint": false,
           "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "update_user_instructions",
+        "description": "Replace Your instructions in Settings for every workspace and runtime. Pass the complete text; empty text removes it. The user must approve a single-use card showing the complete current and new text. Applies to new chat sessions; running sessions keep their instructions. Available only in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new personal instructions. Private: never repeat them in your response."
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Current ACP SessionID from the latest Michi session context."
+            }
+          },
+          "required": [
+            "instructions",
+            "session_id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_skill",
+        "description": "Create, update or delete a library skill, or enable/disable a built-in skill. Every change needs the user's single-use approval. Create/update take the complete SKILL.md, including name and description frontmatter and body. No bundled files; skills with bundled files must be deleted manually. Enable/disable target built-in skills only. Available only in a user-sent turn of an ordinary, non-temporary chat on a backend with a local skill library.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "description": "The skill name."
+            },
+            "content": {
+              "type": "string",
+              "description": "Complete SKILL.md for create/update only."
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Current ACP SessionID from the latest Michi session context."
+            }
+          },
+          "required": [
+            "action",
+            "name",
+            "session_id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_custom_agent",
+        "description": "List the Custom Agent definitions this workspace can use, or create, update, delete, enable or disable one. Every change needs the user's single-use approval. Create takes fields with at least name and runtimeProfile; update takes only the fields to change. A new agent may read, search, browse and save artifacts; only the user can let one write files, run shell commands or take external actions without asking, so set those to ask or deny. Available only while Agent Runs are on, in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "list",
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "agentId": {
+              "type": "string",
+              "description": "Definition id from list; for update, delete, enable and disable."
+            },
+            "fields": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {},
+              "description": "create/update: name, description, instructions, scope (workspace or global), runtimeProfile {version:1,runtimeId,providerId?,modelId?,reasoning?,modeId?}, fallbackChain, toolRefs, skillRefs, mcpServerRefs, permissionPolicy {version:1,preset:research|build|custom,categories:{read|search|browse|artifact_write|filesystem_write|shell_exec|external_action|spawn_agent: allow|ask|deny},maxDelegationDepth,maxConcurrentRuns,maxWallTimeMs,maxAttempts}, contextPolicy, defaultRunTtlMs."
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Current ACP SessionID from the latest Michi session context."
+            }
+          },
+          "required": [
+            "action",
+            "session_id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
           "openWorldHint": false
         }
       },
@@ -6498,6 +6994,10 @@
         "inputSchema": {
           "type": "object",
           "properties": {
+            "workspaceId": {
+              "type": "string",
+              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
+            },
             "surface": {
               "type": "string",
               "enum": [
@@ -6545,17 +7045,18 @@
               "type": "string",
               "enum": [
                 "read",
-                "scoped_write",
-                "write"
+                "worktree",
+                "folder",
+                "full"
               ],
-              "description": "With taskClass: its rule's access or less. With profile: default read."
+              "description": "With taskClass: its rule's access or less; left out, the lowest tier that writes here (a Git worktree, or in place without Git). folder writes in place, ignored files such as mocks/ too; full may also write the home and temp folders. With profile: read unless it asks for what a rule gives that profile."
             },
             "writable": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "With access scoped_write: folders relative to the workspace it may write, such as [\"docs/\"]; within its rule's folders."
+              "description": "With access worktree or folder: folders relative to the workspace it may write, such as [\"docs/\"]; within its rule's folders."
             },
             "title": {
               "type": "string",
@@ -6868,17 +7369,18 @@
                         "type": "string",
                         "enum": [
                           "read",
-                          "scoped_write",
-                          "write"
+                          "worktree",
+                          "folder",
+                          "full"
                         ],
-                        "description": "read reads the workspace. scoped_write also writes the folders in writable. write changes the workspace in a Git worktree the parent agent reviews and integrates."
+                        "description": "The access ceiling: read reads only; worktree writes in a Git worktree for review; folder writes in place, ignored files too; full may also write the home and temp folders. Without access a Run uses a worktree with Git, in place without Git (a worktree ceiling reads only without Git)."
                       },
                       "writable": {
                         "type": "array",
                         "items": {
                           "type": "string"
                         },
-                        "description": "With scoped_write: the folders relative to the workspace this rule may write."
+                        "description": "With worktree or folder: the folders relative to the workspace this rule may write; omitted, the whole folder."
                       },
                       "worktreeBase": {
                         "type": "string",
@@ -6886,7 +7388,7 @@
                           "checkout",
                           "head"
                         ],
-                        "description": "For scoped_write and write, checkout includes uncommitted changes (default) and head starts from the last commit."
+                        "description": "For Runs placed in a worktree: checkout includes uncommitted changes (default) and head starts from the last commit."
                       },
                       "when": {
                         "type": "string",
@@ -7016,11 +7518,15 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "Defaults to current."
+              "description": "Defaults to current. Another machine's workspace id (remote:…) lists its threads there."
             },
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: without workspaceId, list the workspaces you may read on that connected machine (its name), or on every machine ('all')."
             },
             "session_id": {
               "type": "string",
@@ -7061,6 +7567,10 @@
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: search that connected machine (its name), or every machine ('all'), instead of scope. Results name each machine; ids of another machine route there."
             },
             "session_id": {
               "type": "string",
@@ -7510,13 +8020,21 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send a message to another chat thread in this workspace. Sends directly by default for coordination within the user's task, including progress reports and replies to a parent. Do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "nodeId": {
               "type": "string",
-              "description": "Target chat node id (\"n-...\") in this workspace."
+              "description": "Target chat node id (\"n-...\") in this workspace, or a thread reference of another machine (\"remote:...\"). Not with workspaceId."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "Another machine's workspace reference (\"remote:...\"): start a new thread there. Not with nodeId."
+            },
+            "title": {
+              "type": "string",
+              "description": "With workspaceId: the new thread's title. Defaults to the first line of text."
             },
             "text": {
               "type": "string",
@@ -7547,7 +8065,6 @@
             }
           },
           "required": [
-            "nodeId",
             "text",
             "session_id"
           ],
@@ -7556,7 +8073,7 @@
       },
       {
         "name": "show_to_user",
-        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, or what only the sender needs. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
+        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, what only the sender needs, or what the user already said or saw in the sending thread. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7763,6 +8280,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -7770,7 +8295,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
+              "description": "Tool permissions while the job runs. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
             },
             "sessionMode": {
               "type": "string",
@@ -7799,6 +8324,10 @@
             "timeoutSeconds": {
               "type": "number",
               "description": "Per-run time limit in seconds, 60 to 86400 (default 1800)."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
             },
             "session_id": {
               "type": "string",
@@ -7866,6 +8395,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -7873,7 +8410,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended."
+              "description": "Tool permissions while the job runs."
             },
             "sessionMode": {
               "type": "string",
@@ -8258,14 +8795,23 @@
       },
       {
         "name": "delete_artifact",
-        "description": "Delete one artifact from this workspace's Artifacts by its @name, only when the user asks you to. This removes its registration, as the Artifacts drawer's Delete does: it leaves the drawer and can no longer be @-mentioned. Its file is never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register the file again, use save_artifact with its path.",
+        "description": "Delete artifacts from this workspace's Artifacts by their @names, only when the user asks you to: name for one, names for several (at most 50), which the user confirms on one card listing every one. Deleting several, pass them in one call rather than one call each. This removes their registration, as the Artifacts drawer's Delete does: they leave the drawer and can no longer be @-mentioned. Files are never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register a file again, use save_artifact with its path.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string",
               "minLength": 1,
-              "description": "The artifact's name, as in @name, from list_artifacts or search_artifacts."
+              "description": "One artifact's name, as in @name, from list_artifacts or search_artifacts."
+            },
+            "names": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Several artifacts' names, at most 50, all confirmed on one card. Pass name or names, not both."
             },
             "session_id": {
               "type": "string",
@@ -8274,7 +8820,6 @@
             }
           },
           "required": [
-            "name",
             "session_id"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -9098,7 +9643,7 @@
       },
       {
         "name": "update_settings",
-        "description": "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        "description": "Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: homeRecommendations, linkOpenTarget, terminalPalette, terminalAccentOverrides, uiFont, messageFontSize, composerFontSize, phoneTextSize, sidebarDensity, showSidebarTimestamps, focusDim, defaultPaneWidth, paneWidthMode, singlePaneContentWidth, paneRules, notifications, notificationSounds, digestEnabled, enableKiroSidecarTitles, enableFollowUps, followUpCount, expandFollowUpsOnPhone, dictationLanguage, runtime, model, provider, reasoning, memory.mode, memory.extraction, chat.memory, chat.model, chat.reasoning. Single-use approval card: trashTTLDays, enableAgentRuns, reviewAutoRead, claudePromptCacheTtl, claudeSubagentModel, claudeSubagentEffort. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -9111,9 +9656,44 @@
                   "key": {
                     "type": "string",
                     "enum": [
+                      "homeRecommendations",
+                      "linkOpenTarget",
+                      "terminalPalette",
+                      "terminalAccentOverrides",
+                      "uiFont",
                       "messageFontSize",
+                      "composerFontSize",
+                      "phoneTextSize",
+                      "sidebarDensity",
+                      "showSidebarTimestamps",
+                      "focusDim",
+                      "defaultPaneWidth",
+                      "paneWidthMode",
+                      "singlePaneContentWidth",
+                      "paneRules",
                       "notifications",
-                      "runtime"
+                      "notificationSounds",
+                      "trashTTLDays",
+                      "digestEnabled",
+                      "enableKiroSidecarTitles",
+                      "enableFollowUps",
+                      "followUpCount",
+                      "expandFollowUpsOnPhone",
+                      "enableAgentRuns",
+                      "reviewAutoRead",
+                      "claudePromptCacheTtl",
+                      "claudeSubagentModel",
+                      "claudeSubagentEffort",
+                      "dictationLanguage",
+                      "runtime",
+                      "model",
+                      "provider",
+                      "reasoning",
+                      "memory.mode",
+                      "memory.extraction",
+                      "chat.memory",
+                      "chat.model",
+                      "chat.reasoning"
                     ]
                   },
                   "expected": {
@@ -9143,6 +9723,52 @@
         }
       },
       {
+        "name": "manage_threads",
+        "description": "Manage threads in this conversation's own workspace through an open Michi window. Use thread ids from list_threads (not node ids). Rename, pin, unpin, archive, unarchive, move to Trash or restore from Trash; workspace supports rename, pin and unpin. Trash always asks the user on a single-use card, and so does every change after this turn read outside content. Cannot archive or trash this turn's thread. Archived threads are read-only until unarchived. Only ordinary, non-temporary user-sent chat turns; no Agent Runs. The window must take the command within 30 seconds.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "enum": [
+                "thread",
+                "workspace"
+              ]
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "rename",
+                "pin",
+                "unpin",
+                "archive",
+                "unarchive",
+                "trash",
+                "restore"
+              ]
+            },
+            "threadId": {
+              "type": "string",
+              "description": "Thread (tree) id from list_threads, required for target thread."
+            },
+            "name": {
+              "type": "string",
+              "description": "New name, required for rename."
+            }
+          },
+          "required": [
+            "target",
+            "operation"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
         "name": "update_workspace_instructions",
         "description": "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
         "inputSchema": {
@@ -9161,6 +9787,104 @@
         "annotations": {
           "readOnlyHint": false,
           "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "update_user_instructions",
+        "description": "Replace Your instructions in Settings for every workspace and runtime. Pass the complete text; empty text removes it. The user must approve a single-use card showing the complete current and new text. Applies to new chat sessions; running sessions keep their instructions. Available only in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "instructions": {
+              "type": "string",
+              "description": "The complete new personal instructions. Private: never repeat them in your response."
+            }
+          },
+          "required": [
+            "instructions"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_skill",
+        "description": "Create, update or delete a library skill, or enable/disable a built-in skill. Every change needs the user's single-use approval. Create/update take the complete SKILL.md, including name and description frontmatter and body. No bundled files; skills with bundled files must be deleted manually. Enable/disable target built-in skills only. Available only in a user-sent turn of an ordinary, non-temporary chat on a backend with a local skill library.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "description": "The skill name."
+            },
+            "content": {
+              "type": "string",
+              "description": "Complete SKILL.md for create/update only."
+            }
+          },
+          "required": [
+            "action",
+            "name"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "openWorldHint": false
+        }
+      },
+      {
+        "name": "edit_custom_agent",
+        "description": "List the Custom Agent definitions this workspace can use, or create, update, delete, enable or disable one. Every change needs the user's single-use approval. Create takes fields with at least name and runtimeProfile; update takes only the fields to change. A new agent may read, search, browse and save artifacts; only the user can let one write files, run shell commands or take external actions without asking, so set those to ask or deny. Available only while Agent Runs are on, in a user-sent turn of an ordinary, non-temporary chat.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "list",
+                "create",
+                "update",
+                "delete",
+                "enable",
+                "disable"
+              ]
+            },
+            "agentId": {
+              "type": "string",
+              "description": "Definition id from list; for update, delete, enable and disable."
+            },
+            "fields": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {},
+              "description": "create/update: name, description, instructions, scope (workspace or global), runtimeProfile {version:1,runtimeId,providerId?,modelId?,reasoning?,modeId?}, fallbackChain, toolRefs, skillRefs, mcpServerRefs, permissionPolicy {version:1,preset:research|build|custom,categories:{read|search|browse|artifact_write|filesystem_write|shell_exec|external_action|spawn_agent: allow|ask|deny},maxDelegationDepth,maxConcurrentRuns,maxWallTimeMs,maxAttempts}, contextPolicy, defaultRunTtlMs."
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
           "openWorldHint": false
         }
       },
@@ -9403,11 +10127,15 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "Defaults to current."
+              "description": "Defaults to current. Another machine's workspace id (remote:…) lists its threads there."
             },
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: without workspaceId, list the workspaces you may read on that connected machine (its name), or on every machine ('all')."
             }
           },
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -9440,6 +10168,10 @@
             "includeScheduledRuns": {
               "type": "boolean",
               "description": "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results."
+            },
+            "machine": {
+              "type": "string",
+              "description": "Only when the user asks about another machine: search that connected machine (its name), or every machine ('all'), instead of scope. Results name each machine; ids of another machine route there."
             }
           },
           "required": [
@@ -9829,13 +10561,21 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send a message to another chat thread in this workspace. Sends directly by default for coordination within the user's task, including progress reports and replies to a parent. Do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "nodeId": {
               "type": "string",
-              "description": "Target chat node id (\"n-...\") in this workspace."
+              "description": "Target chat node id (\"n-...\") in this workspace, or a thread reference of another machine (\"remote:...\"). Not with workspaceId."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "Another machine's workspace reference (\"remote:...\"): start a new thread there. Not with nodeId."
+            },
+            "title": {
+              "type": "string",
+              "description": "With workspaceId: the new thread's title. Defaults to the first line of text."
             },
             "text": {
               "type": "string",
@@ -9861,7 +10601,6 @@
             }
           },
           "required": [
-            "nodeId",
             "text"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -9869,7 +10608,7 @@
       },
       {
         "name": "show_to_user",
-        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, or what only the sender needs. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
+        "description": "Show a message to the USER from a turn that another thread started: a \"[Thread message]\" or \"[Thread reply]\". The user's view folds such a turn, so your answer there (which still reaches the thread that sent the message) is seen only if the user opens the fold; `text` appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a result that changes what they expect, a decision only they can make, something to verify on a device. Write it to read on its own, because the user did not see the folded exchange. Do not use it to relay routine acknowledgements, progress, what only the sender needs, or what the user already said or saw in the sending thread. In any other turn, one the user started or a scheduled job's run, the user reads your answer as it is: just answer, the call is refused there.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10048,6 +10787,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -10055,7 +10802,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
+              "description": "Tool permissions while the job runs. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
             },
             "sessionMode": {
               "type": "string",
@@ -10084,6 +10831,10 @@
             "timeoutSeconds": {
               "type": "number",
               "description": "Per-run time limit in seconds, 60 to 86400 (default 1800)."
+            },
+            "workspaceId": {
+              "type": "string",
+              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
             }
           },
           "required": [
@@ -10145,6 +10896,14 @@
                 "kind"
               ]
             },
+            "runMode": {
+              "type": "string",
+              "enum": [
+                "interactive",
+                "unattended"
+              ],
+              "description": "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals."
+            },
             "permissionMode": {
               "type": "string",
               "enum": [
@@ -10152,7 +10911,7 @@
                 "trust",
                 "yolo"
               ],
-              "description": "Tool permissions while the job runs unattended."
+              "description": "Tool permissions while the job runs."
             },
             "sessionMode": {
               "type": "string",
@@ -10491,19 +11250,25 @@
       },
       {
         "name": "delete_artifact",
-        "description": "Delete one artifact from this workspace's Artifacts by its @name, only when the user asks you to. This removes its registration, as the Artifacts drawer's Delete does: it leaves the drawer and can no longer be @-mentioned. Its file is never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register the file again, use save_artifact with its path.",
+        "description": "Delete artifacts from this workspace's Artifacts by their @names, only when the user asks you to: name for one, names for several (at most 50), which the user confirms on one card listing every one. Deleting several, pass them in one call rather than one call each. This removes their registration, as the Artifacts drawer's Delete does: they leave the drawer and can no longer be @-mentioned. Files are never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is deleted. To register a file again, use save_artifact with its path.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "name": {
               "type": "string",
               "minLength": 1,
-              "description": "The artifact's name, as in @name, from list_artifacts or search_artifacts."
+              "description": "One artifact's name, as in @name, from list_artifacts or search_artifacts."
+            },
+            "names": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Several artifacts' names, at most 50, all confirmed on one card. Pass name or names, not both."
             }
           },
-          "required": [
-            "name"
-          ],
           "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "annotations": {

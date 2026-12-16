@@ -1,52 +1,14 @@
 // Remote entities have connection-scoped renderer identities. Servers only see
 // their original IDs; losing UI metadata can never turn a remote ID into Local.
-const PREFIX = 'remote:';
+// The codec is shared with the backend's cross-machine tools (shared/src/entityAddress.ts).
+import {
+  LOCAL_BACKEND_CONNECTION_ID, backendEntityId, namesRemoteEntity, serverEntityId,
+} from 'michi-shared';
 
-export const LOCAL_BACKEND_CONNECTION_ID = 'local';
-
-/** A missing connection id means this machine's backend, as backendApiBase reads it. */
-export function isLocalConnectionId(connectionId?: string | null): boolean {
-  return !connectionId || connectionId === LOCAL_BACKEND_CONNECTION_ID;
-}
-
-export function remoteEntityIdentity(id: string): { connectionId: string; id: string } | null {
-  if (!id.startsWith(PREFIX)) return null;
-  const separator = id.indexOf(':', PREFIX.length);
-  if (separator < 0) throw new Error('Malformed remote entity identity');
-  const connectionId = decodeURIComponent(id.slice(PREFIX.length, separator));
-  const serverId = decodeURIComponent(id.slice(separator + 1));
-  if (isLocalConnectionId(connectionId) || !serverId) throw new Error('Malformed remote entity identity');
-  return { connectionId, id: serverId };
-}
-
-/** The connection a renderer id belongs to: its `remote:` prefix's, else this machine's. */
-export function entityConnectionId(id: string): string {
-  return remoteEntityIdentity(id)?.connectionId ?? LOCAL_BACKEND_CONNECTION_ID;
-}
-
-/** Fail-closed: any `remote:` id, a malformed one included, is not this machine's. */
-export function namesRemoteEntity(id: string): boolean {
-  return id.startsWith(PREFIX);
-}
-
-export function backendEntityId(connectionId: string, id: string): string {
-  if (!id || connectionId === LOCAL_BACKEND_CONNECTION_ID) return id;
-  const existing = remoteEntityIdentity(id);
-  if (existing) {
-    if (existing.connectionId !== connectionId) throw new Error('Entity belongs to a different backend connection');
-    return id;
-  }
-  return `${PREFIX}${encodeURIComponent(connectionId)}:${encodeURIComponent(id)}`;
-}
-
-export function serverEntityId(id: string, connectionId?: string): string {
-  const identity = remoteEntityIdentity(id);
-  if (!identity) return id;
-  if (connectionId !== undefined && identity.connectionId !== connectionId) {
-    throw new Error('Entity belongs to a different backend connection');
-  }
-  return identity.id;
-}
+export {
+  LOCAL_BACKEND_CONNECTION_ID, backendEntityId, entityConnectionId, isLocalConnectionId, namesRemoteEntity,
+  remoteEntityIdentity, serverEntityId,
+} from 'michi-shared';
 
 export function connectionIdFromApiUrl(url: string): string {
   const match = /\/backend-connections\/([^/]+)\/proxy(?:\/|\?|$)/.exec(url);
@@ -113,13 +75,13 @@ export function backendRequestUrl(input: string): string {
   const mappedPath = path.split('/').map((part, index, parts) => {
     if (!entityRoutes.has(parts[index - 1])) return part;
     const decoded = decodeURIComponent(part);
-    return decoded.startsWith(PREFIX) ? encodeURIComponent(serverEntityId(decoded, connectionId)) : part;
+    return namesRemoteEntity(decoded) ? encodeURIComponent(serverEntityId(decoded, connectionId)) : part;
   }).join('/');
   if (query === undefined) return mappedPath;
   const params = new URLSearchParams(query);
   let changed = false;
   for (const [key, value] of params) {
-    if (entityFields.has(key) && value.startsWith(PREFIX)) { params.set(key, serverEntityId(value, connectionId)); changed = true; }
+    if (entityFields.has(key) && namesRemoteEntity(value)) { params.set(key, serverEntityId(value, connectionId)); changed = true; }
     else if (key === 'paneId' && value.startsWith('node:remote:')) {
       params.set(key, `node:${serverEntityId(value.slice(5), connectionId)}`); changed = true;
     } else if (key === 'cursors' || key === 'executionRef') {

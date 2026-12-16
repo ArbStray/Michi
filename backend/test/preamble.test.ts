@@ -30,6 +30,23 @@ import { customAgentsFeature } from '../src/services/customAgentsFeatureGate';
 import { skillLibraryRoot, skillStatePath } from '../src/services/skills/paths';
 
 describe('buildStableSystemPrompt', () => {
+    test('a runtime that titles the chat beside the turn gets no title line; the others keep theirs, byte for byte', () => {
+        const tools = artifactToolsForProfile(undefined);
+        for (const [mode, withTitle, without] of [
+            ['sentinel', '- Do not emit [TITLE:], [BRANCH-OVERVIEW:], or [FOLLOW-UP n/3:] sentinel lines', '- Do not emit [BRANCH-OVERVIEW:] or [FOLLOW-UP n/3:] sentinel lines'],
+            ['sentinel-followups-tool-overview', '- Do not emit [TITLE:] or [FOLLOW-UP n/3:] sentinel lines', '- Do not emit [FOLLOW-UP n/3:] sentinel lines'],
+        ] as const) {
+            const titled = buildStableSystemPrompt(mode, true, true, undefined, tools);
+            assert.equal(buildStableSystemPrompt(mode, true, true, undefined, tools, true), titled);
+            assert.match(titled, /\[TITLE: 4-8 word summary\]/);
+            assert.ok(titled.includes(withTitle), mode);
+            const untitled = buildStableSystemPrompt(mode, true, true, undefined, tools, false);
+            assert.doesNotMatch(untitled, /\[TITLE: 4-8 word summary\]|renders it as the thread title/);
+            assert.ok(untitled.includes('Required final answer metadata:\n- Write no [TITLE:] line: Michi titles the thread itself.\n- Near the end of the final answer'), mode);
+            assert.ok(untitled.includes(without), mode);
+            assert.match(untitled, /\[FOLLOW-UP 1\/3:/);
+        }
+    });
     test('SDK sessions permit native questions without replacing legacy runtime instructions', () => {
         assert.match(buildStableSystemPrompt('sentinel', true, true), /Use AskUserQuestion or the Michi ask_user tool/);
         assert.doesNotMatch(buildStableSystemPrompt('sentinel', true), /Use AskUserQuestion or the Michi ask_user tool/);

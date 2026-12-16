@@ -8,22 +8,9 @@ import {
 import { isPhoneRequest } from '../services/accessLog';
 import { createSseObserver } from '../services/httpSse';
 import { TerminalError, type TerminalHost } from '../services/terminalHost';
+import { terminalAccessDenial, TERMINAL_ACCESS_MESSAGES, TERMINAL_CLIENT_ID, type TerminalAccess } from './terminalAccess';
 
-const CLIENT_ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const KEEPALIVE_MS = 15_000;
-
-export interface TerminalAccess {
-  /** Signed-in or multi-user backends run no terminals. */
-  hosted: boolean;
-  /** Settings › Phone access › Terminal on this machine. */
-  phoneAllowed(): boolean;
-}
-
-const MESSAGES: Record<TerminalUnavailableReason, string> = {
-  'phone-off': 'Terminals are off for phone access on this machine. Turn them on in Settings › Phone access › Terminal on your computer.',
-  hosted: 'Terminals are not available on hosted Michi backends.',
-  unsupported: '',
-};
 
 /**
  * Terminals run as the backend's user with its full access. Every route
@@ -34,17 +21,17 @@ const MESSAGES: Record<TerminalUnavailableReason, string> = {
 export function setupTerminalRoutes(host: TerminalHost, access: TerminalAccess): express.Router {
   const router = express.Router();
   const denial = (req: express.Request): TerminalUnavailableReason | null => {
-    if (access.hosted) return 'hosted';
-    if (isPhoneRequest(req.headers) && !access.phoneAllowed()) return 'phone-off';
+    const reason = terminalAccessDenial(req, access);
+    if (reason) return reason;
     if (!host.supported) return 'unsupported';
     return null;
   };
-  const message = (reason: TerminalUnavailableReason) => MESSAGES[reason] || host.unsupportedReason;
+  const message = (reason: TerminalUnavailableReason) => reason === 'unsupported' ? host.unsupportedReason : TERMINAL_ACCESS_MESSAGES[reason];
   const fail = (res: express.Response, error: unknown) => {
     if (error instanceof TerminalError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
     res.status(500).json({ error: (error as Error).message || 'Terminal request failed' });
   };
-  const clientId = (value: unknown): string | null => typeof value === 'string' && CLIENT_ID.test(value) ? value : null;
+  const clientId = (value: unknown): string | null => typeof value === 'string' && TERMINAL_CLIENT_ID.test(value) ? value : null;
 
   router.use('/terminals', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');

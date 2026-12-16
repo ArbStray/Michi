@@ -5,4 +5,6 @@ export interface PiModelInfo extends ModelReasoningCapabilities {
     model_name: string;
     description?: string;
     context_window_tokens?: number;
+    /** false: the catalog's `input` lists no image (AgentModelInfo.imageInput). */
+    imageInput?: false;
 }

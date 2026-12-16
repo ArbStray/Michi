@@ -44,7 +44,7 @@
 
 .michi-menu-scope[data-menu='pages'] .pg-pick {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
   grid-template-areas: 'kind title time' 'kind meta time';
   align-items: center;
   column-gap: 10px;

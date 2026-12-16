@@ -1,6 +1,6 @@
 # Design generated components for Michi Pages
 
-Applies to: native Page composition and the current generated-component sandbox. Source checked: 2026-11-12. This guide records the design conventions and the APIs that actually exist. It does not add a component SDK, style validator or automatic preview tool. Read `pages-and-components` for the source/call contract.
+Applies to: native Page composition and the current generated-component sandbox. Source checked: 2026-12-13. This guide records the design conventions and the APIs that actually exist. It does not add a component SDK, style validator or automatic preview tool. Read `pages-and-components` for the source/call contract.
 
 ## Choose the smallest supported building block
 
@@ -86,6 +86,6 @@ A fuller implementation would share radius/type/spacing tokens with native Pages
 
 Those primitives, extra tokens and automated design checks are **not** implemented. They should be introduced with explicit compatibility/version handling so existing saved components retain their behavior.
 
-Each workspace can have one native task database, shown with the `task-view` block (Board, Table and Needs you views; **All tasks** shows them across local workspaces; agents use `open_task_database`, `list_tasks` and `edit_database`; see `pages-and-components`). Overview and Milestones aggregation over the task database is not implemented. The static `metrics` and `milestones` blocks show supplied content, not live task aggregates, and must not be described as that feature.
+Each workspace can have one native task database, shown with the `task-view` block (Board, Table and Needs you views; **All tasks** shows them across the workspaces on this computer and on reachable remote machines; agents use `open_task_database`, `list_tasks` and `edit_database`; see `pages-and-components`). Overview and Milestones aggregation over the task database is not implemented. The static `metrics` and `milestones` blocks show supplied content, not live task aggregates, and must not be described as that feature.
 
 Related documents: `pages-and-components`, `pages-maintenance`, `permissions`, `privacy-and-data`, `troubleshooting`.

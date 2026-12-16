@@ -27,7 +27,6 @@ vi.mock('../../services/api', async (importOriginal) => ({
 const selection = vi.hoisted(() => ({
   branchAs: undefined as undefined | 'branch' | 'new-chat',
   onBranch: null as null | ((quote: string, prompt: string, anchor?: string) => void | boolean),
-  onQuote: null as null | ((quote: string, range?: Range) => void),
   onComment: null as null | ((quote: string, body: string, range?: Range) => void),
 }));
 vi.mock('../SelectionActions', async (importOriginal) => ({
@@ -35,12 +34,10 @@ vi.mock('../SelectionActions', async (importOriginal) => ({
   default: (props: {
     branchAs?: 'branch' | 'new-chat';
     onBranch: (quote: string, prompt: string, anchor?: string) => void | boolean;
-    onQuote: (quote: string, range?: Range) => void;
     onComment: (quote: string, body: string, range?: Range) => void;
   }) => {
     selection.branchAs = props.branchAs;
     selection.onBranch = props.onBranch;
-    selection.onQuote = props.onQuote;
     selection.onComment = props.onComment;
     return null;
   },
@@ -297,7 +294,7 @@ describe('TPane — the assistant context', () => {
     expect(takeCompanionPostReply(nodeId)).toBe('cmp-post-r1');
   });
 
-  it('quoting or commenting on a selection inside a post marks the message as a reply to it (DESIGN-v2 D8)', async () => {
+  it('commenting on a selection inside a post marks the message as a reply to it (DESIGN-v2 D8)', async () => {
     embeddedNodeId = null;
     const nodeId = await mount();
     act(() => {
@@ -312,14 +309,12 @@ describe('TPane — the assistant context', () => {
       return element!;
     });
     const inPost = () => { const range = document.createRange(); range.selectNodeContents(post); return range; };
-    act(() => selection.onQuote!('Ship the fix', inPost()));
-    expect(takeCompanionPostReply(nodeId)).toBe('cmp-post-r2');
     act(() => selection.onComment!('CR-7', 'Is this safe?', inPost()));
     expect(takeCompanionPostReply(nodeId)).toBe('cmp-post-r2');
     // A selection outside any post marks nothing.
     const outside = document.createRange();
     outside.selectNodeContents(document.body);
-    act(() => selection.onQuote!('anything', outside));
+    act(() => selection.onComment!('anything', 'Why?', outside));
     expect(takeCompanionPostReply(nodeId)).toBeNull();
   });
 });

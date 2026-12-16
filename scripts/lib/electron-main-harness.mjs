@@ -107,6 +107,10 @@ function createBackend() {
     pushResolved(id) {
       for (const res of streams) res.write(`event: attention_resolved\ndata: ${JSON.stringify({ id, reason: 'answered' })}\n\n`);
     },
+    /** The backend is busy or idle now (work_activity on the desktop feed). */
+    pushWorkActivity(busy) {
+      for (const res of streams) res.write(`event: work_activity\ndata: ${JSON.stringify({ busy })}\n\n`);
+    },
     /** The agent's data changed (companion_changed on the desktop feed). */
     pushChanged(revision, reason = 'items') {
       for (const res of streams) res.write(`event: companion_changed\ndata: ${JSON.stringify({ type: 'companion_changed', revision, reason })}\n\n`);

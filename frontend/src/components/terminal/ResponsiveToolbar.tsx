@@ -1,10 +1,11 @@
 import './mobile.css';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
+import { DUR } from '../../motion/tokens';
 import { MoreIcon } from './icons';
 
-/** Backstop for a skipped transitionend: the panel's exit runs 110ms (mobile.css). */
-const LEAVE_FALLBACK_MS = 160;
+/** Backstop for a skipped transitionend: the panel's exit runs DUR.exit (mobile.css, --t-exit). */
+const LEAVE_FALLBACK_MS = DUR.exit * 1000 + 50;
 
 function reducedMotion() {
   return prefersReducedMotion();

@@ -15,6 +15,11 @@ const line = () => screen.queryByTestId('background-commands-line');
 afterEach(() => { vi.useRealTimers(); });
 
 describe('BackgroundCommandsLineView', () => {
+  it.each([1, 2, 4])('shows one running indicator for %i commands', (count) => {
+    render(<BackgroundCommandsLineView nodeId="n1" tasks={Array.from({ length: count }, (_, index) => task(String(index)))} streaming={false} />);
+    expect(line()?.querySelectorAll('.agent-line-spin, .term-dot-i--run')).toHaveLength(1);
+  });
+
   it('names one running command with its elapsed time and opens the drawer on it', () => {
     vi.useFakeTimers({ now: START + 192_000 });
     const opened: OpenBackgroundWorkDetail[] = [];
@@ -38,22 +43,26 @@ describe('BackgroundCommandsLineView', () => {
   });
 
   it('counts several running commands, leaves out ended ones, and hides while a turn streams', () => {
+    vi.useFakeTimers({ now: START + 62_000 });
     const tasks = [task('a'), task('b', { kind: 'monitor' }), task('c', { status: 'failed', endedAt: START + 1 })];
     const view = render(<BackgroundCommandsLineView nodeId="n1" tasks={tasks} streaming={false} />);
     expect(line()?.textContent).toBe('2 commandsRun a, Run b');
+    view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={[{ ...tasks[0], status: 'completed' }, tasks[1], tasks[2]]} streaming={false} />);
+    expect(line()?.textContent).toBe('Run b1m 2s');
+    expect(line()?.querySelectorAll('[data-spinner]')).toHaveLength(1);
     view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={tasks} streaming />);
     expect(line()).toBeNull();
   });
 
   it('shows a check for a while when its commands completed, and goes at once when one failed', () => {
     vi.useFakeTimers({ now: START + 60_000 });
-    // The leaving dots are only there while motion runs.
+    // The leaving spinner is only there while motion runs.
     MotionGlobalConfig.skipAnimations = false;
     onTestFinished(() => { MotionGlobalConfig.skipAnimations = true; });
     const view = render(<BackgroundCommandsLineView nodeId="n1" tasks={[task('a')]} streaming={false} />);
     view.rerender(<BackgroundCommandsLineView nodeId="n1" tasks={[task('a', { status: 'completed', endedAt: START + 61_000 })]} streaming={false} />);
     expect(line()?.dataset.state).toBe('done');
-    expect(line()?.querySelector('[data-leaving] .background-commands-line__dots')).not.toBeNull();
+    expect(line()?.querySelector('[data-leaving] [data-spinner]')).not.toBeNull();
     expect(line()?.textContent).toBe('Run a1m 1s');
     act(() => { vi.advanceTimersByTime(COMMAND_DONE_HOLD_MS); });
     expect(line()).toBeNull();

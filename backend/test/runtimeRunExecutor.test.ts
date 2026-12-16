@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -502,6 +503,91 @@ for (const runtimeId of ['pi', 'codex'] as const) {
       for (const command of ['echo key >> .ssh/authorized_keys', 'rm -rf .aws', 'cat ~/.aws/credentials', 'cp notes/outside.txt .michi/data.db']) {
         assert.equal(await decide('bash', { command }), 'deny', command);
       }
+    } finally {
+      fx.cleanup();
+    }
+  });
+}
+
+for (const runtimeId of ['pi', 'claude', 'kiro', 'codex'] as const) {
+  test(`a full ${runtimeId} Run writes outside cwd, keeps protected paths closed, and refuses sandbox escape`, async () => {
+    const fx = reachFixture();
+    try {
+      const open = async (reach?: 'machine') => {
+        const runtime = runtimeOf(runtimeId);
+        const run = spec(runtimeId);
+        run.executionEnvironment = { ...run.executionEnvironment, cwd: fx.worktree, access: 'read_write', ...(reach && { reach }) };
+        run.effectiveDefinition.permissionPolicy.categories = {
+          ...WRITES, [AgentPolicyCategory.Read]: AgentPolicyDecision.Allow,
+          [AgentPolicyCategory.ExternalAction]: AgentPolicyDecision.Allow,
+        };
+        const executor = new RuntimeRunExecutor({ resolveRuntime: () => runtime, registry: defaultRegistry(), platform: 'linux',
+          readOnlyReach: (cwd) => readOnlyRunReach(cwd, fx.sources) });
+        assert.equal((await (await executor.start(run, async () => {})).completion).status, 'completed');
+        return runtime.options!;
+      };
+      const full = await open('machine');
+      const folder = await open();
+      assert.equal(full.cwd, fx.worktree);
+      assert.equal(full.workspaceAccess, 'read_write');
+      // Not "/": Codex's bubblewrap cannot mask /.git there (live probe, 2026-12-11).
+      assert.deepEqual(full.workspaceWritableRoots, [...new Set([fx.worktree, fx.realHome, fs.realpathSync(os.tmpdir())])]);
+      assert.equal(folder.workspaceWritableRoots, undefined);
+      const michi = fs.realpathSync(path.join(fx.home, '.michi'));
+      assert.deepEqual(full.workspaceReadOnlyRoots, [michi]);
+      assert.equal(folder.workspaceReadOnlyRoots, undefined);
+      assert.equal(full.workspacePrivateLoopback, folder.workspacePrivateLoopback);
+      assert.equal(full.workspaceInternet, folder.workspaceInternet);
+      const denied = readOnlyRunReach(fx.worktree, fx.sources).deniedPaths;
+      if (runtimeId === 'codex') assert.deepEqual(full.readOnlyDeniedPaths, denied);
+      const decide = (options: NewAgentSessionOptions, toolName: string, input: Record<string, unknown>, outsideSandbox?: true) =>
+        options.permissionBroker!.requestPermission({
+          owner: options.owner!, ownerUserId: 'owner-1', workspaceId: 'workspace-1', toolName, input, ...(outsideSandbox ? { outsideSandbox } : {}),
+        });
+      for (const file of [path.join(fx.outside, 'new.txt'), '../new.txt', 'notes-link/new.txt']) {
+        assert.equal(await decide(full, 'write', { file_path: file }), 'allow_once', file);
+        assert.equal(await decide(folder, 'write', { file_path: file }), 'ask', `folder: ${file}`);
+      }
+      // Past its cwd, home and temp folders, a full Run asks, as Codex's sandbox would refuse it.
+      for (const file of ['/opt/michi-full-outside/new.txt', '/etc/michi-full-outside.conf']) {
+        assert.equal(await decide(full, 'write', { file_path: file }), 'ask', file);
+        assert.equal(await decide(full, 'edit', { path: file }), 'ask', `edit ${file}`);
+      }
+      assert.equal(await decide(full, 'write', { file_path: path.join(fx.realHome, 'notes', 'new.txt') }), 'allow_once', 'home');
+      // A shell command that names a place past the tier's roots asks too: cwd and temp for a folder Run, home as well for a full one.
+      const tmp = fs.realpathSync(os.tmpdir());
+      for (const command of ['touch /opt/michi-x', 'cp notes.txt /opt/michi-x', 'echo x > /opt/michi-x', 'cd /opt && touch michi-x',
+        'mkdir -p /var/michi-x', 'sh -c "touch /opt/michi-x"', 'npm run build -- --out=/opt/michi-x']) {
+        assert.equal(await decide(full, 'bash', { command }), 'ask', `full: ${command}`);
+        assert.equal(await decide(folder, 'bash', { command }), 'ask', `folder: ${command}`);
+      }
+      for (const command of ['touch notes/new.txt', `echo x > ${tmp}/michi-shell-roots.log`, 'npm test 2>/dev/null', 'git commit -m "fix /opt paths"',
+        `cd ${tmp} && touch michi-shell-roots`]) {
+        assert.equal(await decide(full, 'bash', { command }), 'allow_once', `full: ${command}`);
+        assert.equal(await decide(folder, 'bash', { command }), 'allow_once', `folder: ${command}`);
+      }
+      assert.equal(await decide(full, 'bash', { command: 'touch ~/notes/new.txt' }), 'allow_once', 'full: home');
+      assert.equal(await decide(full, 'bash', { command: 'touch /etc/michi-x', cwd: fx.worktree }), 'ask', 'full: /etc');
+      for (const root of denied) {
+        const file = path.join(root, 'new.txt');
+        for (const tool of ['read', 'write', 'edit']) {
+          assert.equal(await decide(full, tool, { path: file }), 'deny', `${tool}: ${file}`);
+        }
+        for (const command of [`touch ${JSON.stringify(file)}`, `cat ${JSON.stringify(file)}`,
+          `mv notes.txt ${JSON.stringify(file)}`, `rm -rf ${JSON.stringify(root)}`]) {
+          assert.equal(await decide(full, 'bash', { command }), 'deny', command);
+        }
+      }
+      // Michi's own folders: read, never changed, whoever approves.
+      for (const file of [path.join(michi, 'skills', 'review', 'SKILL.md'), path.join(michi, 'new-skill', 'SKILL.md')]) {
+        assert.equal(await decide(full, 'write', { file_path: file }), 'deny', file);
+        assert.equal(await decide(full, 'bash', { command: `touch ${JSON.stringify(file)}` }), 'deny', `touch ${file}`);
+      }
+      assert.notEqual(await decide(full, 'read', { path: path.join(michi, 'skills', 'review', 'SKILL.md') }), 'deny');
+      for (const command of ['git push origin main', 'npm publish', 'rm -rf /opt/project', 'curl https://example.com']) {
+        assert.equal(await decide(full, 'bash', { command }), 'ask', command);
+      }
+      assert.equal(await decide(full, 'bash', { command: 'touch new.txt' }, true), 'deny');
     } finally {
       fx.cleanup();
     }

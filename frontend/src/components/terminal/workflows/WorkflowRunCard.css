@@ -14,6 +14,31 @@
   padding: 12px 14px;
 }
 
+/* A card's buttons (Start, Cancel, View script, an approval's answers, a
+   Compare's Stop): 32px and --fs-lg with a mouse, 40px on touch (ST-21); a
+   small one 28px. A label longer than the card wraps inside its button: it
+   keeps its one-line width until that would pass the card's edge, and its
+   row wraps before it squeezes (the "no text past a button" check in
+   e2e/specs/card-buttons.spec.ts). */
+.workflow-run-card .ui-btn {
+  flex-shrink: 0;
+  max-width: 100%;
+  min-height: var(--btn-decision-h);
+  padding: var(--btn-decision-pad);
+  font-size: var(--btn-decision-fs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.workflow-run-card .ui-btn--sm {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: var(--fs-md);
+}
+@media (pointer: coarse) {
+  .workflow-run-card .ui-btn--sm { min-height: 36px; }
+}
+
 /* The whole card opens the run; its › is the keyboard target. */
 .workflow-run-card--opens {
   cursor: pointer;
@@ -77,7 +102,7 @@
 .workflow-run-card__description {
   margin: 4px 0 0;
   color: var(--term-mid);
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.55;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -106,7 +131,7 @@
 }
 .workflow-run-card__count {
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -120,11 +145,11 @@
   align-items: baseline;
   gap: 7px;
   margin-top: 9px;
-  padding: 6px 9px;
+  padding: 8px 10px;
   border-radius: min(6px, var(--term-composer-radius));
   background: color-mix(in srgb, var(--term-alt) 55%, transparent);
   font-family: var(--font-mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   min-width: 0;
 }
 .workflow-run-card__caret {
@@ -149,19 +174,23 @@
 
 .workflow-run-card__detail {
   margin: 9px 0 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-lg);
   line-height: 1.5;
 }
 
+/* The footer is the card's action row, over a rule as the Compare card's
+   (.mm-foot): what ran at the left, › at the right. */
 .workflow-run-card__foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--term-line);
   min-width: 0;
   color: var(--term-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 .workflow-run-card__sep {
@@ -170,19 +199,27 @@
 .workflow-run-card__mono {
   font-variant-numeric: tabular-nums;
 }
-/* The › reads as a cue; its padding gives the keyboard target a usable box. */
+/* The › is a 32px box, 40 on touch; the whole card opens the run as well. */
 .workflow-run-card__open {
-  margin: -6px -8px -6px auto;
-  padding: 4px 8px;
-  border: 0;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: -2px 0 -2px auto;
+  padding: 0;
+  border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
   background: transparent;
-  color: var(--term-muted);
+  color: var(--term-mid);
   font: inherit;
   font-size: var(--fs-xl);
   line-height: 1;
   cursor: pointer;
   transition: transform var(--t-soft) var(--t-ease), color var(--t-soft) var(--t-ease);
+}
+@media (pointer: coarse) {
+  .workflow-run-card__open { width: 40px; height: 40px; margin-block: -6px; }
 }
 .workflow-run-card__open:focus-visible {
   outline: var(--focus-ring);
@@ -429,36 +466,6 @@ button.workflow-fold__head > .workflow-fold__summary--run { padding-right: 28px;
 .workflow-action[aria-busy='true'] {
   opacity: 1;
   cursor: progress;
-}
-
-/* An approval's answers (WorkflowApprovals): allow first and firm, reject quiet. */
-.workflow-approval-option {
-  height: 22px;
-  padding: 0 9px;
-  border: 1px solid var(--term-line);
-  background: var(--term-surface);
-  color: var(--term-fg);
-  font-family: var(--ui-font);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  transition: color var(--t-quick) var(--t-ease);
-}
-/* The resting-band tint, not --term-alt, which marks hover and selection. */
-.workflow-approval-option[data-variant='primary'] {
-  background: color-mix(in srgb, var(--term-fg) 4%, transparent);
-  font-weight: 600;
-}
-.workflow-approval-option[data-variant='reject'] {
-  color: var(--term-mid);
-}
-@media (hover: hover) {
-  .workflow-approval-option:hover:not(:disabled) {
-    color: var(--term-fg);
-  }
-}
-.workflow-approval-option:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* The run pane's quiet toggles: a step's task and result, the script's show and hide. */

@@ -1,17 +1,37 @@
 import type { ChatNodeState, Tree } from './chatTypes';
 
+type BlankBranchFields = Pick<ChatNodeState, 'kind' | 'parentNodeId' | 'spawnedByAgent' | 'multiModelRunId'
+  | 'title' | 'pinnedAt' | 'status' | 'composerDraft' | 'deferredNodeFields'
+  | 'messages' | 'messagesLoaded' | 'messageCount' | 'historyBefore'>;
+
+/**
+ * A branch with nothing in it: a person made it (a Blank branch, ⇧⌘T) and it
+ * has no message (none loaded, none the server counted), draft, name or pin,
+ * and no turn running. It is not a conversation yet: no list shows it, and
+ * closing its pane discards it (discardBlankBranch.ts). What this window does
+ * not hold (a deferred draft, an unloaded count) counts as something.
+ */
+export function isBlankBranch(node: Partial<BlankBranchFields> | null | undefined): boolean {
+  if (!node || node.kind !== 'chat' || !node.parentNodeId) return false;
+  if (node.spawnedByAgent || node.multiModelRunId || node.title || node.pinnedAt || node.composerDraft) return false;
+  if ((node.status ?? 'idle') !== 'idle' || node.deferredNodeFields?.includes('composer_draft')) return false;
+  if (!node.messages || node.messages.length > 0 || node.historyBefore) return false;
+  return node.messagesLoaded !== false || node.messageCount === 0;
+}
+
 /** Whether a hydrated node belongs in ordinary conversation surfaces.
  * Page helpers remain in authoritative workspace state for embedded rendering,
  * but are hidden until promoted (the backend clears `page_id` on promotion).
  * Meta agent maintenance transcripts stay in state too, reachable from
  * Scheduled, and are never shown among the user's conversations. So do
  * Scheduled-only runs' threads, until the user moves one to its workspace
- * (the backend clears `scheduled_only_job_id`).
+ * (the backend clears `scheduled_only_job_id`), and blank branches, until
+ * something is in them (isBlankBranch).
  * System workspace policy remains enforced by each surface as before. */
 export function isVisibleConversationNode(
-  node: Pick<ChatNodeState, 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'> | null | undefined,
+  node: (Pick<ChatNodeState, 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'> & Partial<BlankBranchFields>) | null | undefined,
 ): boolean {
-  return !node?.pageId && !node?.maintenanceJobId && !node?.scheduledOnlyJobId;
+  return !node?.pageId && !node?.maintenanceJobId && !node?.scheduledOnlyJobId && !isBlankBranch(node);
 }
 
 type ThreadRoot = Pick<ChatNodeState, 'deletedAt' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'>;

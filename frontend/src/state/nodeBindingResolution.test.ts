@@ -64,3 +64,25 @@ describe('resolveNodeBinding', () => {
     });
   });
 });
+
+
+describe('the next-turn model selection', () => {
+  const bound = node({ runtimeId: 'kiro', modelId: 'kiro-model-a', reasoning: 'low',
+    nextModelSelection: { runtimeId: 'kiro', modelId: 'kiro-model-b', reasoning: 'high' } });
+
+  it('shows the durable pending model and effort while the live binding stays unchanged', () => {
+    expect(resolveNodeBinding(bound, status)).toMatchObject({ model: 'kiro-model-b', reasoning: 'high' });
+    expect(bound.modelId).toBe('kiro-model-a');
+    expect(bound.reasoning).toBe('low');
+  });
+
+  it('keeps the user picker choice above the agent selection', () => {
+    expect(resolveNodeBinding(bound, status, { model: 'person-model', reasoning: 'medium' }))
+      .toMatchObject({ model: 'person-model', reasoning: 'medium' });
+  });
+
+  it('never carries a pending selection into another runtime', () => {
+    expect(resolveNodeBinding(bound, status, { runtime: 'codex' }))
+      .toMatchObject({ runtime: 'codex', model: undefined, reasoning: undefined });
+  });
+});

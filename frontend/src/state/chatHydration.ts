@@ -1,4 +1,4 @@
-import { isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinueSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, workspaceSystemOf } from 'michi-shared';
+import { isReasoningLevel, parsePendingChatModelChange, isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinuePlan, parseAutoContinueSource, parseCrWakeSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, upgradeStoredToolCall, workspaceSystemOf } from 'michi-shared';
 import { WINDOW_ID } from '../config/windowIdentity';
 import { backendEntityId, mapBackendPayload, serverEntityId } from '../config/backendIdentity';
 import { finalizeAssistantBlocks, migrateAssistantToBlocks, parseAssistantBlocks } from './assistantBlocks';
@@ -163,7 +163,8 @@ function parseToolCalls(raw: unknown): ToolCallState[] {
     const t = item as Record<string, unknown>;
     const id = asString(t.id) ?? asString(t.toolCallId);
     if (!id) return [];
-    return [{
+    // Turns stored before the runtime layer normalized kinds keep their runtime's own: read them as the vocabulary's.
+    return [upgradeStoredToolCall({
       id,
       title: asString(t.title) ?? '',
       status: asString(t.status) ?? '',
@@ -176,7 +177,7 @@ function parseToolCalls(raw: unknown): ToolCallState[] {
       endedAt: asOptionalNumber(t.endedAt),
       ...(t.deferred === true ? { deferred: true } : {}),
       ...(t.hasOutput === true ? { hasOutput: true } : {}),
-    }];
+    })];
   });
 }
 
@@ -232,6 +233,7 @@ function parseComposerDraft(raw: unknown): ComposerDraft | undefined {
           typeof m.end !== 'number' ||
           (m.kind !== 'context' && m.kind !== 'node') ||
           typeof m.refId !== 'string' ||
+          // A link chip's refId is the smart link it names (MentionKind 'link').
           typeof m.label !== 'string'
         ) {
           return [];
@@ -568,10 +570,10 @@ function latestTurnState(row: Record<string, unknown>): Partial<ChatNodeState> {
     status: row.status === 'error' ? 'error' : 'idle',
     activeTurnId: undefined,
     error: undefined, errorKind: undefined, errorTurnId: undefined,
-    errorCompletedAt: undefined, errorRecovery: undefined, errorRecoverable: undefined,
+    errorCompletedAt: undefined, errorResetsAt: undefined, errorPlan: undefined, errorRecovery: undefined, errorRecoverable: undefined,
     ...(row.status === 'error' ? persistedErrorState({
       last_turn_id: turnId, last_turn_status: 'error',
-      last_turn_error: row.error, last_turn_completed_at: row.completed_at,
+      last_turn_error: row.error, last_turn_completed_at: row.completed_at, last_turn_plan: row.plan,
     }) : {}),
   };
 }
@@ -668,6 +670,7 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
   const turnEnd = role === 'assistant' ? parseTurnEndMark(metadata.turnEnd) : undefined;
   const autoContinue = role === 'user' ? parseAutoContinueSource(metadata.autoContinue) : undefined;
   const agentRunWake = role === 'user' ? parseAgentRunWakeSource(metadata.agentRunWake) : undefined;
+  const crWake = role === 'user' ? parseCrWakeSource(metadata.crWake) : undefined;
   const startedFrom = role === 'user' ? parseStartedFromSource(metadata.startedFrom) : undefined;
   const baseMsg: ChatMessage = {
     id: asString(row.id) ?? `${nodeId}-${asNumber(row.seq, fallbackSeq)}`,
@@ -684,6 +687,7 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
     ...(turnEnd ? { turnEnd } : {}),
     ...(autoContinue ? { autoContinue } : {}),
     ...(agentRunWake ? { agentRunWake } : {}),
+    ...(crWake ? { crWake } : {}),
     ...(startedFrom ? { startedFrom } : {}),
     ...(role === 'user' && metadata.steered === true ? { steered: true } : {}),
     ...(role === 'user' && typeof metadata.scheduledJobId === 'string' && metadata.scheduledJobId
@@ -726,6 +730,16 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
   return role === 'assistant' ? finalizeAssistantBlocks(migrateAssistantToBlocks(baseMsg)) : baseMsg;
 }
 
+/** The answer's autoContinuePlan as the receipt carries it (JSON text), or null when none waits. */
+function storedPlan(value: unknown): ChatNodeState['errorPlan'] {
+  if (typeof value !== 'string') return parseAutoContinuePlan(value) ?? null;
+  try {
+    return parseAutoContinuePlan(JSON.parse(value)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Classify a persisted error node from its latest turn receipt.
  *
@@ -749,7 +763,7 @@ function persistedErrorState(row: Record<string, unknown>): Partial<ChatNodeStat
     }
     if (reason) {
       const errorKind = classifiedErrorKind(undefined, reason);
-      return { ...(errorKind ? { errorKind } : {}), errorTurnId: turnId, error: reason, errorCompletedAt: completedAt };
+      return { ...(errorKind ? { errorKind } : {}), errorTurnId: turnId, error: reason, errorCompletedAt: completedAt, errorPlan: storedPlan(row.last_turn_plan) };
     }
   }
   return { errorKind: 'turn_outcome_unknown', error: 'The previous turn outcome could not be confirmed.' };
@@ -807,6 +821,10 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
     runtimeId: inferRuntimeId(row, nodeId),
     providerId: asString(row.provider_id) ?? null,
     modelId: asString(row.model_id) ?? null,
+    nextModelSelection: parsePendingChatModelChange(row.pending_model_change) ?? (asString(row.runtime_id) ? {
+      runtimeId: asString(row.runtime_id)!, modelId: asString(row.model_id) ?? null,
+      reasoning: isReasoningLevel(row.reasoning) ? row.reasoning : null,
+    } : null),
     reasoning: asString(row.reasoning) as ChatNodeState['reasoning'] ?? null,
     resumeFingerprint: asString(row.resume_fingerprint) ?? null,
     parentNodeId: asString(row.parent_node_id),

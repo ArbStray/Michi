@@ -161,7 +161,7 @@ describe('TPane retry binding', () => {
     expect(retryLastTurn).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Retry on Sonnet' }));
     expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', 2, {
-      runtimeId: 'kiro', providerId: undefined, modelId: 'sonnet', reasoning: 'high',
+      manualModelSelection: true, runtimeId: 'kiro', providerId: undefined, modelId: 'sonnet', reasoning: 'high',
     });
   });
 
@@ -172,7 +172,7 @@ describe('TPane retry binding', () => {
     expect((screen.getByRole('button', { name: 'Send (Enter)' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('error-tail-retry'));
     expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', 0, {
-      runtimeId: 'kiro', providerId: undefined, modelId: 'claude-opus-5.5', reasoning: 'high',
+      manualModelSelection: false, runtimeId: 'kiro', providerId: undefined, modelId: 'claude-opus-5.5', reasoning: 'high',
     });
   });
 });

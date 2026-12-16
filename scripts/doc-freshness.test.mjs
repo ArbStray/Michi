@@ -5,9 +5,9 @@ import { dirname, join, posix } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// The living docs (AGENTS.md, READMEs, docs/*.md, docs/features/*.md and the
-// in-app help) are what agents follow, and stale pointers fixed in them by hand
-// came back within days. This checks what can be checked mechanically:
+// The living docs (AGENTS.md, READMEs, docs/*.md, docs/features/*.md, the
+// in-app help and the agent skills in agent-skills/) are what agents follow,
+// and stale pointers fixed in them by hand came back within days. This checks what can be checked mechanically:
 // backticked repo paths, relative links, `npm run` script names, no `npm exec`
 // of node, and that every root scripts test runs under some package.json
 // script. Dated records keep the paths and commands of their day.
@@ -40,6 +40,7 @@ const livingDocs = files.filter((file) => (
   || /^docs\/[^/]+\.md$/.test(file)
   || /^docs\/features\/[^/]+\.md$/.test(file)
   || /^backend\/src\/docs\/[^/]+\.md$/.test(file)
+  || /^agent-skills\/.+\.md$/.test(file)
 ) && !DATED.some((pattern) => pattern.test(file))).sort();
 
 const rootPackage = JSON.parse(read('package.json'));
@@ -186,6 +187,19 @@ function npmExecNode(text) {
     .map(({ line }) => line);
 }
 
+const TRAILING_PUNCTUATION = /[.,;:)'"\]、，。；：）」』】》”’]+$/;
+
+/** A path with its line numbers and the punctuation around them taken off:
+ *  `x.ts:12,`, `x.ts:533、:548` and `x.ts:3-9).` all give `x.ts`. */
+function withoutLocation(word) {
+  let path = word;
+  for (let before = ''; before !== path;) {
+    before = path;
+    path = path.replace(TRAILING_PUNCTUATION, '').replace(/:\d+(?:[-:]\d+)?$/, '');
+  }
+  return path;
+}
+
 function checkDoc(doc, text) {
   const { code, prose } = splitMarkdown(text);
   const starts = lineStarts(text);
@@ -195,11 +209,7 @@ function checkDoc(doc, text) {
     // A directory tree names each entry relative to the one above it.
     if (/^[\s|`]*(?:[|`]--|[├└]──)/.test(span.text)) continue;
     for (const word of span.text.matchAll(/\S+/g)) {
-      const path = word[0]
-        .replace(/^[("'[]+/, '')
-        .replace(/[#?].*$/, '')
-        .replace(/:\d+(?:[-:]\d+)?$/, '')
-        .replace(/[.,;:)'"\]]+$/, '');
+      const path = withoutLocation(word[0].replace(/^[("'[]+/, '').replace(/[#?].*$/, ''));
       if (!path.includes('/') || !topDirs.has(path.split('/')[0]) || /[<>{}$%@]|\.\.\.|…|YYYY/.test(path)) continue;
       if (pathExists(path) || pathExists(posix.join(dir, path))) continue;
       paths.push({ line: lineAt(starts, span.offset + word.index), ref: path.replace(/\/+$/, '') });
@@ -237,7 +247,7 @@ test('AGENTS.md stays within its line ceiling', () => {
 });
 
 test('the living docs are found and the dated records are not', () => {
-  for (const doc of ['AGENTS.md', 'README.md', 'docs/user-guide.md', 'docs/features/README.md', 'backend/src/docs/help.md']) {
+  for (const doc of ['AGENTS.md', 'README.md', 'docs/user-guide.md', 'docs/features/README.md', 'backend/src/docs/help.md', 'agent-skills/fix-the-class/SKILL.md']) {
     assert.ok(livingDocs.includes(doc), doc);
   }
   assert.deepEqual(livingDocs.filter((doc) => DATED.some((pattern) => pattern.test(doc))), []);
@@ -299,9 +309,11 @@ test('the checks catch a missing path, a broken link, an unknown script and npm 
     '|-- backend/',
     '|   |-- scripts/build.mjs',
     '```',
+    '`docs/features/README.md:3、`, `docs/features/README.md:3,` and `docs/features/README.md:3、:9` exist.',
+    '`scripts/no-such-file.mjs:7、` does not.',
   ].join('\n');
   const found = checkDoc('docs/example.md', doc);
-  assert.deepEqual(found.paths, [{ line: 1, ref: 'scripts/no-such-file.mjs' }, { line: 12, ref: 'backend/.env' }]);
+  assert.deepEqual(found.paths, [{ line: 1, ref: 'scripts/no-such-file.mjs' }, { line: 12, ref: 'backend/.env' }, { line: 18, ref: 'scripts/no-such-file.mjs' }]);
   assert.ok(absentEntry({ doc: 'docs/example.md', ref: 'backend/.env' }));
   assert.ok(absentEntry({ doc: 'docs/example.md', ref: 'backend/dist/server.js' }));
   assert.equal(absentEntry({ doc: 'docs/example.md', ref: 'shared/project-work.ts' }), undefined);

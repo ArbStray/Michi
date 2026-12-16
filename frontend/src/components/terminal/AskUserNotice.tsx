@@ -2,7 +2,7 @@ import { useOverlaySwap } from '../ui/useOverlaySwap';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
-import type { PermissionOption, UserInputAnswer } from 'michi-shared';
+import type { PermissionOption, UserInputAnswer, UserInputApprovalFact } from 'michi-shared';
 import { isAssistantConversation, useChatActions, useChatPanes, useChatProjects, useNodesSelector, useStructuralSelector } from '../../state/chatStore';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { usePendingWaits } from '../../state/nodeStatusHooks';
@@ -17,13 +17,16 @@ import './workflows/runChip.css';
 import { Button } from '../ui/controls';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, useNoticeMinimized } from './shellNoticeParts';
+import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, TRANSITION } from '../../motion/tokens';
 import { useHeightSettle } from '../../motion/useHeightSettle';
 import { permissionChoices, permissionCopy, permissionOptionLabel, permissionTool, type PermissionCopy } from './permissionCopy';
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
-import { HelpIcon, ShieldIcon } from './icons';
+import { HelpIcon, LaptopIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
 import { isPaneShownInWindow, watchPaneStrip } from '../../state/attention/targetVisibility';
+import { answerPeerApproval, onShowPeerApproval, usePeerApprovals, type PeerApprovalWait } from '../../state/peerApprovals';
+import { LOCAL_BACKEND_CONNECTION_ID, remoteConnectionIdsOf } from '../../config/backendConnections';
 
 /**
  * Everything that waits on the user, as one queue, in the shell's notice
@@ -66,8 +69,9 @@ const HEAD_OUT = { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linea
 
 function NoticeHeadLayer({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
+  const still = useStillLayer(present);
   return (
-    <motion.div initial={HEAD_FROM} animate={HEAD_IN} exit={HEAD_OUT}
+    <motion.div initial={still ? false : HEAD_FROM} animate={HEAD_IN} exit={still ? still.exit : HEAD_OUT} style={still?.style}
       inert={!present} aria-hidden={!present || undefined} data-leaving={present ? undefined : ''}>
       {children}
     </motion.div>
@@ -101,7 +105,34 @@ interface QueueItem {
   toolCallId?: string;
   run?: AgentRunPermissionWait;
   approval?: PendingWait['approval'];
+  /** Something another machine asks to create (peerApprovals.ts), answered here only. */
+  peer?: PeerApprovalWait;
 }
+
+/** A peer approval as the queue holds it: the machine asked, what it asks, and the first message. */
+function peerItem(peer: PeerApprovalWait): QueueItem {
+  const { approval } = peer;
+  const action = approval.kind === 'agent_run' ? 'Start an Agent Run'
+    : approval.kind === 'scheduled_job' ? 'Create a scheduled job' : 'Start a thread';
+  const detail = [approval.lead, approval.text].filter(Boolean).join(' · ');
+  return {
+    key: peer.key, kind: 'approval', nodeId: '', title: approval.machineName || 'Another machine',
+    text: `${action} in ${approval.workspaceName || 'a workspace'}`, since: approval.createdAt, anchorMessageId: null,
+    options: RUN_PERMISSION_OPTIONS, ...(detail ? { detail } : {}), peer,
+  };
+}
+
+/** The permission chip carries the target's ordered facts; older backends send runtime and mode. */
+function peerPermissionFact(peer: PeerApprovalWait): UserInputApprovalFact {
+  const mode = peer.approval.permissionLabel || 'Ask';
+  return {
+    icon: 'permissions',
+    text: (peer.approval.traits ?? [peer.approval.runtimeLabel, mode]).filter(Boolean).join(' · '),
+    ...(mode === 'YOLO' ? { tone: 'danger' as const } : mode === 'Trust' ? { tone: 'warn' as const } : {}),
+  };
+}
+
+const clockOf = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** An item the notice answers itself: a tool approval, or a question that is one of Michi's own approvals. */
 const isApproval = (item: QueueItem) => item.kind === 'approval' || !!item.approval;
@@ -132,7 +163,7 @@ function useRunTitles(runs: readonly AgentRunPermissionWait[]): readonly string[
  * (permissionCopy); an Agent Run's request, its title and detail.
  */
 function useApprovalCopy(head: QueueItem | null, projects: readonly { id: string; cwd?: string }[]): PermissionCopy | null {
-  const nodeId = head?.kind === 'approval' && !head.run ? head.nodeId : null;
+  const nodeId = head?.kind === 'approval' && !head.run && !head.peer ? head.nodeId : null;
   const toolCallId = head?.toolCallId;
   const tool = useNodesSelector(useCallback((nodes: Record<string, ChatNodeState>) => (
     nodeId ? permissionTool(nodes[nodeId]?.messages ?? [], toolCallId) : undefined
@@ -140,7 +171,7 @@ function useApprovalCopy(head: QueueItem | null, projects: readonly { id: string
   const projectId = useNodesSelector(useCallback((nodes: Record<string, ChatNodeState>) => (nodeId ? nodes[nodeId]?.projectId : undefined), [nodeId]));
   if (head?.kind !== 'approval') return null;
   const request = { title: head.text, ...(head.detail ? { detail: head.detail } : {}) };
-  if (head.run) return { headline: request.title, detail: request.detail };
+  if (head.run || head.peer) return { headline: request.title, detail: request.detail };
   return permissionCopy(request, tool, projects.find((project) => project.id === projectId)?.cwd);
 }
 
@@ -161,13 +192,19 @@ export default function AskUserNotice() {
   const waits = usePendingWaits();
   const runWaits = useAgentRunPermissionWaits();
   const runTitles = useRunTitles(runWaits);
+  // The agent's own conversation goes by its name, not a thread title (§1.5).
+  const { projects } = useChatProjects();
+  // This machine's backend and every other one whose workspaces this window shows.
+  const peerConnections = useMemo(() => [LOCAL_BACKEND_CONNECTION_ID, ...remoteConnectionIdsOf(projects)], [projects]);
+  const peerWaits = usePeerApprovals(peerConnections);
   const queue = useMemo<QueueItem[]>(() => [
     ...waits.map((wait) => ({ ...wait, key: waitKey(wait) })),
     ...runWaits.map((run, index) => ({
       key: run.key, kind: 'approval' as const, nodeId: run.nodeId, title: runTitles[index] ?? '', text: run.text, since: run.since,
       anchorMessageId: null, options: RUN_PERMISSION_OPTIONS, ...(run.source ? { source: run.source } : {}), ...(run.detail ? { detail: run.detail } : {}), run,
     })),
-  ].sort(byWaitStart), [waits, runWaits, runTitles]);
+    ...peerWaits.map(peerItem),
+  ].sort(byWaitStart), [waits, runWaits, runTitles, peerWaits]);
   // Every item counts as seen, so going in and out of a conversation never reads as new.
   const keys = useMemo(() => queue.map((item) => item.key), [queue]);
   const { openPanes } = useChatPanes();
@@ -178,17 +215,16 @@ export default function AskUserNotice() {
     return watchPaneStrip(() => setVisibilityRevision((value) => value + 1));
   }, [dashboardVisible, openPanes]);
   const panelShown = useCompanionPanelShownNodeIds();
-  const pending = useMemo(() => queue.filter((item) => !panelShown.includes(item.nodeId)
-    && !isPaneShownInWindow(item.nodeId, openPanes)), [queue, dashboardVisible, openPanes, panelShown, visibilityRevision]);
+  // A peer approval has no conversation to show it: only this card asks.
+  const pending = useMemo(() => queue.filter((item) => !!item.peer || (!panelShown.includes(item.nodeId)
+    && !isPaneShownInWindow(item.nodeId, openPanes))), [queue, dashboardVisible, openPanes, panelShown, visibilityRevision]);
   const pendingKeys = useMemo(() => new Set(pending.map((item) => item.key)), [pending]);
   // What arrives in the conversation the user is in shows there already: it neither reopens nor speaks.
   const inView = (key: string) => !pendingKeys.has(key);
   const { minimized, minimize, expand, focus, focusDone } = useNoticeMinimized(keys, { storageKey: 'ask', quiet: inView });
-  // The agent's own conversation goes by its name, not a thread title (§1.5).
-  const { projects } = useChatProjects();
   const name = useCompanionName();
   const labelFor = useCallback((target: QueueItem) => (
-    isAssistantConversation(projects, target.nodeId) ? name : target.title || 'Untitled thread'
+    target.peer ? target.title : isAssistantConversation(projects, target.nodeId) ? name : target.title || 'Untitled thread'
   ), [name, projects]);
   useAnnounceNew(keys, (fresh) => {
     const newest = pending.filter((item) => fresh.includes(item.key)).at(-1);
@@ -202,7 +238,11 @@ export default function AskUserNotice() {
   if (cursor.current && !keys.includes(cursor.current)) cursor.current = null;
   // While the pointer or the keyboard is on the card, its head stays put (TR-28).
   const [held, setHeld] = useState<string | null>(null);
-  const head = pending.length > 0 ? pickHead(pending, queue, held, cursor.current) : null;
+  // A peer approval asked for by its Today row, or its row here: it comes to the head.
+  const [wanted, setWanted] = useState<string | null>(null);
+  const wantedItem = wanted ? pending.find((item) => item.key === wanted) : undefined;
+  useEffect(() => { if (wanted && !keys.includes(wanted)) setWanted(null); }, [wanted, keys]);
+  const head = pending.length > 0 ? (held ? pickHead(pending, queue, held, cursor.current) : wantedItem ?? pickHead(pending, queue, held, cursor.current)) : null;
   const approval = useApprovalCopy(head, projects);
   const hold = useCallback((on: boolean) => setHeld(on && head ? head.key : null), [head]);
   // The held one was answered or opened: the card holds the head that took its place.
@@ -214,10 +254,20 @@ export default function AskUserNotice() {
   // another thread), never in a pane of its hidden workspace: revealNode
   // routes its conversation there, as its notifications do (DESIGN-v2 §1.2).
   const open = useCallback((target: QueueItem) => {
+    // A peer approval has no conversation to open: its row brings it to the head, where it is answered.
+    if (target.peer) { setWanted(target.key); return; }
     cursor.current = target.key;
     if (phone) minimize(false);
     revealNode(target.nodeId, { messageId: target.anchorMessageId ?? undefined });
   }, [revealNode, phone, minimize]);
+  // Today's row for one (CompanionPanel): the card opens with it at the head.
+  const peerKeys = useMemo(() => new Map(peerWaits.map((wait) => [wait.approval.id, wait.key])), [peerWaits]);
+  useEffect(() => onShowPeerApproval((approvalId) => {
+    const key = peerKeys.get(approvalId);
+    if (!key) return;
+    setWanted(key);
+    expand();
+  }), [peerKeys, expand]);
   // The slot's own answer, from here: the pane's permission slot and this notice let it go together.
   // Its buttons stay busy until the wait leaves the queue, or the answer fails.
   const [sending, setSending] = useState<Sending | null>(null);
@@ -228,8 +278,10 @@ export default function AskUserNotice() {
     setSending({ key: target.key, optionId });
     const asked = target.approval;
     const answers: UserInputAnswer[] = asked ? [{ ...(asked.id !== undefined ? { id: asked.id } : {}), question: asked.question, answer: optionId }] : [];
-    const landed = target.run
-      ? answerRun(target.run, optionId).then(() => true, () => { toast.error('Couldn’t send your answer. Try again.'); return false; })
+    const failed = () => { toast.error('Couldn’t send your answer. Try again.'); return false; };
+    const landed = target.peer ? answerPeerApproval(target.peer, optionId).then(() => true, failed)
+      : target.run
+      ? answerRun(target.run, optionId).then(() => true, failed)
       : asked ? resolveUserInputRequest(target.nodeId, answers)
       : resolvePermission(target.nodeId, optionId);
     void landed.then((ok) => { if (!ok) setSending((current) => (current?.key === target.key ? null : current)); });
@@ -291,6 +343,8 @@ interface Sending { key: string; optionId: string }
 
 function ageOf(item: QueueItem, now: number): { text: string; spoken: string } | undefined {
   if (item.since === null) return undefined;
+  // Another machine's request says when it was asked, as a permission card's head does: "devbox · 2:03 AM".
+  if (item.peer) return { text: clockOf(item.since), spoken: `, asked at ${clockOf(item.since)}` };
   const waited = Math.max(0, now - item.since);
   return { text: formatWaitAge(waited), spoken: `, waiting ${spokenWaitAge(waited)}` };
 }
@@ -399,7 +453,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           icon={isApproval(head) ? <ShieldIcon /> : <HelpIcon />}
           title={label}
           // An approval's buttons answer it; its title opens the conversation (a question's Answer does).
-          titleAction={isApproval(head) ? { label: `Open ${label}`, onClick: () => { if (present) open(head); } } : undefined}
+          titleAction={isApproval(head) && !head.peer ? { label: `Open ${label}`, onClick: () => { if (present) open(head); } } : undefined}
           meta={ageOf(head, now)}
           status={(
             <span className="run-chip" style={{ color: WORKFLOW_NEEDS_YOU_CHIP.color, background: WORKFLOW_NEEDS_YOU_CHIP.fill }}>
@@ -413,7 +467,13 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           onFocused={onFocused}
         />
         {text ? <p className="shell-notice-text ask-notice-question">{text}</p> : null}
-        {approval?.detail ? <pre className="ask-notice-detail">{approval.detail}</pre> : null}
+        {head.peer ? (
+          <p className="shell-notice-muted ask-notice-from">
+            From <LaptopIcon size="sm" /> {head.peer.approval.fromMachine || 'another machine'}{head.peer.approval.fromTitle ? ` · “${head.peer.approval.fromTitle}”` : ''}
+          </p>
+        ) : null}
+        {approval?.detail ? <pre className={`ask-notice-detail${head.peer ? ' ask-notice-detail--prose' : ''}`}>{approval.detail}</pre> : null}
+        {head.peer ? <div className="ask-approval-facts ask-notice-facts"><ApprovalFact fact={peerPermissionFact(head.peer)} /></div> : null}
         {askedRisks.length > 0 && <div className="ask-approval-facts ask-notice-facts">{askedRisks.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}</div>}
         {asked?.body?.code ? <pre className="ask-notice-detail">{asked.body.text}</pre> : null}
         <div className="shell-notice-foot">
@@ -421,7 +481,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
             <Button
               key={choice}
               variant="secondary"
-              size="sm"
+              size="decision"
               className="ask-notice-cta"
               danger={choice === asked.approve && asked.danger}
               busy={sending === choice}
@@ -437,7 +497,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           )) : head.kind === 'question' ? (
             <Button
               variant="primary"
-              size="sm"
+              size="decision"
               className="ask-notice-cta"
               aria-label={`Open ${label} and answer the agent's question`}
               onClick={(e) => {
@@ -450,8 +510,8 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           ) : choices.map((option) => (
             <Button
               key={option.optionId}
-              variant="secondary"
-              size="sm"
+              variant={head.peer && option.kind === 'allow_once' ? 'primary' : 'secondary'}
+              size="decision"
               className="ask-notice-cta"
               disabled={option.disabled}
               busy={sending === option.optionId}
@@ -471,7 +531,7 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           {rest.length > REST_ROWS && (
             <Button
               variant="ghost"
-              size="sm"
+              size="decision"
               className="shell-notice-end"
               aria-expanded={showAll}
               aria-controls={listId}

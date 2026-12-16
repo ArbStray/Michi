@@ -19,6 +19,7 @@ const api = vi.hoisted(() => {
   });
   return {
     raw,
+    fetchAllWorkspacesMeta: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => [raw([['t1', 'n1']])]),
     subscribeBackground: vi.fn((..._args: unknown[]) => () => {}),
     fetchWorkspaceStructure: vi.fn(),
     applyWorkspaceCommands: vi.fn(async (..._args: unknown[]) => {}),
@@ -39,7 +40,7 @@ vi.mock('../services/api', () => ({
     protocolVersion: 2, authoritativeTurnPersistence: true, durableNodePrerequisite: true,
     explicitCommands: true, backgroundWorkspaceSync: false, legacySyncAccepted: true,
   }),
-  fetchAllWorkspacesMeta: () => Promise.resolve([api.raw([['t1', 'n1']])]),
+  fetchAllWorkspacesMeta: api.fetchAllWorkspacesMeta,
   fetchTreeMessages: () => Promise.resolve([]),
   fetchTreeMessagePage: () => Promise.resolve({ messages: [] }),
   listBackendConnections: () => Promise.resolve([]),
@@ -49,7 +50,10 @@ vi.mock('../services/api', () => ({
 }));
 
 
-import { ChatProvider, useChatStore } from './chatStore';
+import { ChatProvider, useChatPanes, useChatStore } from './chatStore';
+import { isStructureComplete, resetStructureCompletenessForTests } from './structureCompleteness';
+import { activeProjectKey, LEGACY_STATE_KEY } from './workspacePersistence';
+import { WINDOW_ID } from '../config/windowIdentity';
 import { PrefsProvider } from './prefs';
 
 Object.defineProperty(window, 'matchMedia', {
@@ -75,6 +79,9 @@ describe('ChatProvider and the structure feed', () => {
     api.subscribeBackground.mockClear();
     api.fetchWorkspaceStructure.mockReset();
     api.applyWorkspaceCommands.mockClear();
+    api.fetchAllWorkspacesMeta.mockReset().mockResolvedValue([api.raw([['t1', 'n1']])]);
+    sessionStorage.clear();
+    resetStructureCompletenessForTests();
   });
 
   it('merges a thread another window made, leaving the active tree and focus', async () => {
@@ -108,5 +115,66 @@ describe('ChatProvider and the structure feed', () => {
     // What came from the backend is not written back to it.
     await new Promise((resolve) => setTimeout(resolve, 2_300));
     expect(api.applyWorkspaceCommands).not.toHaveBeenCalled();
+  });
+
+  it('paints the first screen, then reads the rest: older threads arrive, a pane on one stays, nothing is written back', async () => {
+    // The window, last on ws-1, left a pane open on a thread from an old tree.
+    localStorage.setItem(activeProjectKey(LEGACY_STATE_KEY, WINDOW_ID), 'ws-1');
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'ws-1::t1': ['n1', 'n-old'] }));
+    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'ws-1::t1': 'n-old' }));
+    let releaseFull: () => void = () => {};
+    const fullRead = new Promise<void>((resolve) => { releaseFull = resolve; });
+    api.fetchAllWorkspacesMeta.mockImplementation(async (...args: unknown[]) => {
+      const options = args[2] as { firstScreen?: { nodeIds: string[] } } | undefined;
+      if (options?.firstScreen) return [{ ...api.raw([['t1', 'n1']]), firstScreen: true }];
+      await fullRead;
+      return [api.raw([['t1', 'n1'], ['t-mid', 'n-mid'], ['t-old', 'n-old']])];
+    });
+    const { result } = renderHook(() => ({ store: useChatStore(), panes: useChatPanes() }), { wrapper });
+    await waitFor(() => expect(result.current.store.activeProject?.id).toBe('ws-1'));
+    const [connectionId, , firstOptions] = api.fetchAllWorkspacesMeta.mock.calls[0];
+    expect(connectionId).toBe('local');
+    expect(firstOptions).toEqual({ firstScreen: { nodeIds: expect.arrayContaining(['n1', 'n-old']) } });
+    // First paint: the first screen only, flagged as such; the pane stays open.
+    expect(result.current.store.activeProject?.trees.map((tree) => tree.id)).toEqual(['t1']);
+    expect(isStructureComplete('local')).toBe(false);
+    expect(result.current.panes.openPanes).toEqual(['n1', 'n-old']);
+
+    await waitFor(() => expect(api.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(2));
+    expect(api.fetchAllWorkspacesMeta.mock.calls[1]).toEqual(['local']);
+    act(() => releaseFull());
+    await waitFor(() => expect(result.current.store.activeProject?.trees.map((tree) => tree.id)).toEqual(['t1', 't-mid', 't-old']));
+    expect(isStructureComplete('local')).toBe(true);
+    expect(result.current.store.activeProject?.chatIds).toEqual(['n1', 'n-mid', 'n-old']);
+    expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
+    expect(result.current.panes.openPanes).toEqual(['n1', 'n-old']);
+
+    // What came from the backend is not written back to it.
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect(api.applyWorkspaceCommands).not.toHaveBeenCalled();
+  });
+
+  it('opens a thread asked for before the rest was read, once it is', async () => {
+    localStorage.setItem(activeProjectKey(LEGACY_STATE_KEY, WINDOW_ID), 'ws-1');
+    let releaseFull: () => void = () => {};
+    const fullRead = new Promise<void>((resolve) => { releaseFull = resolve; });
+    api.fetchAllWorkspacesMeta.mockImplementation(async (...args: unknown[]) => {
+      if ((args[2] as { firstScreen?: unknown } | undefined)?.firstScreen) return [{ ...api.raw([['t1', 'n1']]), firstScreen: true }];
+      await fullRead;
+      return [api.raw([['t1', 'n1'], ['t-old', 'n-old']])];
+    });
+    const { result } = renderHook(() => ({ store: useChatStore(), panes: useChatPanes() }), { wrapper });
+    await waitFor(() => expect(result.current.store.activeProject?.id).toBe('ws-1'));
+    // A notification or link for a thread the first screen left out: taken, not dropped.
+    let taken = false;
+    act(() => { taken = result.current.store.revealNode('n-old'); });
+    expect(taken).toBe(true);
+    expect(result.current.store.activeProject?.activeTreeId).toBe('t1');
+    act(() => releaseFull());
+    await waitFor(() => expect(result.current.store.activeProject?.activeTreeId).toBe('t-old'));
+    expect(result.current.panes.openPanes).toEqual(['n-old']);
+    // Whole now: a thread the store lacks is gone.
+    act(() => { taken = result.current.store.revealNode('n-never'); });
+    expect(taken).toBe(false);
   });
 });

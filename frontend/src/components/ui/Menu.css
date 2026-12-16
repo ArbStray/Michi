@@ -197,7 +197,7 @@
 .michi-menu-chevron { flex-shrink: 0; display: inline-flex; margin-right: -2px; color: var(--term-muted); }
 :is(.michi-menu, .michi-menu-scope) .ui-menu-item[aria-expanded='true'] { background: var(--term-hover-bg, var(--term-alt)); }
 /* Where a row leads, at its end: the palette's Recent rows name their workspace. */
-.michi-menu-where { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.michi-menu-where { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
 .michi-menu-pinned { flex-shrink: 0; border-top: 1px solid var(--term-line); margin-top: 4px; padding-top: 4px; }
 .michi-menu-search { flex-shrink: 0; border-bottom: 1px solid var(--term-line); margin-bottom: 4px; }
 .michi-menu-search input {

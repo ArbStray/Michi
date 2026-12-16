@@ -177,7 +177,7 @@ describe('reduceNodes agent-spawn', () => {
     const message = spawn([{ id: 'a1-b-0', kind: 'answer', rawText: 'before', streaming: true }]);
     const tool = message.toolCalls[0]!;
     expect(tool).toMatchObject({
-      title: 'Spawned 2 branches', status: 'completed', kind: 'spawn_branches',
+      title: 'Spawned 2 branches', status: 'completed', kind: 'other',
       detail: 'Try A, Try B', output: '→ Try A\n→ Try B', textOffset: 6,
     });
     expect(message.blocks).toEqual([

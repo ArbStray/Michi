@@ -14,3 +14,4 @@ export type {
     AcpMcpAttach, AcpMcpCapabilities, AcpMcpServer, AcpPermissionRequest, AcpProfile, AcpPromptBlock,
     AcpPromptCapabilities, AcpRpcErrorPayload, AcpSessionInfo, AcpSessionOptions, AcpUpdate, AcpUserAnswer,
 } from './types';
+export type { AcpFlavor } from './flavor';

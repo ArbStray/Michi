@@ -1,13 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PaneTabStrip from './PaneTabStrip';
 
-const actions = vi.hoisted(() => ({ focusPane: vi.fn(), title: 'Alpha', status: 'idle' }));
+const actions = vi.hoisted(() => ({
+  focusPane: vi.fn(), title: 'Alpha', status: 'idle',
+  tabPanes: ['a', 'b', 'c'] as string[] | undefined, focusedPane: 'a' as string | null,
+}));
 vi.mock('../../state/chatStore', () => ({
   chatLabel: () => 'Untitled',
   shallowArrayEqual: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((value, i) => value === b[i]),
   useChatActions: () => ({ focusPane: actions.focusPane, closePane: () => {}, reorderPane: () => {} }),
-  useChatPanes: () => ({ tabPanes: ['a', 'b', 'c'], focusedPane: 'a', paneItems: {} }),
+  useChatPanes: () => ({ tabPanes: actions.tabPanes, focusedPane: actions.focusedPane, paneItems: {} }),
   useStructuralSelector: (select: (nodes: Record<string, unknown>) => unknown) => select({
     a: { nodeId: 'a', title: actions.title, status: actions.status },
     b: { nodeId: 'b', title: 'Beta' },
@@ -23,6 +26,8 @@ beforeEach(() => {
   actions.focusPane.mockClear();
   actions.title = 'Alpha';
   actions.status = 'idle';
+  actions.tabPanes = ['a', 'b', 'c'];
+  actions.focusedPane = 'a';
   Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
 });
 
@@ -46,6 +51,40 @@ describe('PaneTabStrip', () => {
     fireEvent.keyDown(gamma, { key: 'Home' });
     expect(actions.focusPane).toHaveBeenLastCalledWith('a');
     expect(document.activeElement).toBe(alpha);
+  });
+
+  it('shows a zoomed strip\'s panes as tabs, its zoomed pane selected, and ends the zoom from a double-click, its ⤡ or the menu', async () => {
+    // Split mode: the store has no tabs, and focus is on a browser item.
+    actions.tabPanes = undefined;
+    actions.focusedPane = 'browser';
+    const onExit = vi.fn();
+    render(<PaneTabStrip leftInset={0} zoom={{ pane: 'b', panes: ['a', 'b', 'c'], onExit }} />);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map(tab => tab.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
+
+    fireEvent.click(tabs[2]);
+    expect(actions.focusPane).toHaveBeenLastCalledWith('c');
+    // The × of a tab is not its title: double-clicking it closes, nothing more.
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Close Gamma' }));
+    expect(onExit).not.toHaveBeenCalled();
+    fireEvent.doubleClick(tabs[2]);
+    expect(onExit).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit zoom' }));
+    expect(onExit).toHaveBeenCalledTimes(2);
+
+    fireEvent.contextMenu(tabs[0]);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Exit zoom/ }));
+    // The menu runs its item after its confirm blink.
+    await waitFor(() => expect(onExit).toHaveBeenCalledTimes(3));
+  });
+
+  it('has no zoom to end in single-page mode', () => {
+    render(<PaneTabStrip leftInset={0} />);
+    fireEvent.doubleClick(screen.getAllByRole('tab')[1]);
+    expect(screen.queryByRole('button', { name: 'Exit zoom' })).toBeNull();
+    fireEvent.contextMenu(screen.getAllByRole('tab')[1]);
+    expect(screen.queryByRole('menuitem', { name: /Exit zoom/ })).toBeNull();
   });
 });
 

@@ -288,7 +288,7 @@ function Excerpt({ text, tail }: { text: string; tail: boolean }) {
       <div ref={box} data-testid="multi-model-excerpt-body" data-clipped={clipped || undefined}
         style={{ maxHeight: EXCERPT_MAX_HEIGHT, overflow: 'hidden', ...(tail ? { display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } : {}), maskImage: fade, WebkitMaskImage: fade }}>
         <MarkdownContent text={shown} size="sm" style={{ fontSize: 'var(--fs-md)', lineHeight: 1.55, flexShrink: 0 }} />
-        {tail && <span aria-hidden data-testid="multi-model-live-caret" className="agent-glyph-run" style={{ flexShrink: 0, color: 'var(--term-run)', lineHeight: 1.2 }}>▍</span>}
+        {tail && <span aria-hidden data-testid="multi-model-live-caret" style={{ flexShrink: 0, color: 'var(--term-run)', lineHeight: 1.2 }}>▍</span>}
       </div>
     </div>
   );
@@ -330,7 +330,7 @@ function ThreadRow({ run, thread, index, first, open, onToggle, now, actions }: 
           <span style={{ ...ellipsis, flex: 1, fontSize: 'var(--fs-md)', color: 'var(--term-mid)' }}><Who thread={thread} /></span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0, fontSize: 'var(--fs-xs)', color: TONE_COLOR[icon.tone], whiteSpace: 'nowrap' }}>
             {icon.icon === 'dot'
-              ? <span aria-hidden className={step.status === 'running' ? 'term-dot-i term-dot-i--run' : 'term-dot-i'} style={{ width: 6, height: 6, background: 'currentColor', opacity: 1 }} />
+              ? <span aria-hidden className={step.status === 'running' ? 'term-dot-i term-dot-i--run' : 'term-dot-i'} style={{ width: 6, height: 6, ...(step.status === 'running' ? {} : { background: 'currentColor' }), opacity: 1 }} />
               : typeof icon.icon === 'string' ? <span aria-hidden>{icon.icon}</span> : <icon.icon size="sm" />}
             {label}
           </span>
@@ -374,18 +374,23 @@ function ThreadRow({ run, thread, index, first, open, onToggle, now, actions }: 
   );
 }
 
+/** The mark's side, and the least width of one that holds a number. */
+const STEP_MARK = 15;
+
 function StepMark({ state, number }: { state: StepState; number: number }) {
   const base: React.CSSProperties = {
-    position: 'absolute', left: 0, top: 1, width: 15, height: 15, boxSizing: 'border-box', display: 'grid', placeItems: 'center',
+    position: 'absolute', left: 0, top: 1, width: STEP_MARK, height: STEP_MARK, boxSizing: 'border-box', display: 'grid', placeItems: 'center',
     border: '1px solid var(--term-line-s)', borderRadius: 'var(--ui-radius-pill)', background: 'var(--term-surface)',
     fontFamily: MONO, fontSize: 'var(--fs-2xs)', fontWeight: 500, lineHeight: 1, color: 'var(--term-mid)',
   };
-  if (state === 'done') return <span aria-hidden style={{ ...base, background: 'var(--term-digest-f)', color: 'var(--term-digest)', borderColor: 'color-mix(in srgb, var(--term-digest) 40%, transparent)' }}><CheckIcon size="sm" /></span>;
-  if (state === 'running') return <span aria-hidden style={{ ...base, borderColor: 'var(--term-run)', color: 'var(--term-run)', boxShadow: '0 0 0 3px color-mix(in srgb, var(--term-run) 18%, transparent)' }}>{number}</span>;
-  if (state === 'failed') return <span aria-hidden style={{ ...base, color: 'var(--term-danger-text)' }}><CloseIcon size="sm" /></span>;
+  // A number sets the width: one digit leaves the circle as it is, two widen it, still centred on the line to the next step.
+  const numbered: React.CSSProperties = { ...base, left: STEP_MARK / 2, transform: 'translateX(-50%)', width: 'auto', minWidth: STEP_MARK, padding: '0 2px', whiteSpace: 'nowrap' };
+  if (state === 'done') return <span aria-hidden data-testid="multi-model-step-mark" style={{ ...base, background: 'var(--term-digest-f)', color: 'var(--term-digest)', borderColor: 'color-mix(in srgb, var(--term-digest) 40%, transparent)' }}><CheckIcon size="sm" /></span>;
+  if (state === 'running') return <span aria-hidden data-testid="multi-model-step-mark" style={{ ...numbered, borderColor: 'var(--term-run)', color: 'var(--term-run)', boxShadow: '0 0 0 3px color-mix(in srgb, var(--term-run) 18%, transparent)' }}>{number}</span>;
+  if (state === 'failed') return <span aria-hidden data-testid="multi-model-step-mark" style={{ ...base, color: 'var(--term-danger-text)' }}><CloseIcon size="sm" /></span>;
   // An intentional stop is not an error: a neutral mark, as the rows' StopIcon.
-  if (state === 'stopped') return <span aria-hidden style={{ ...base, color: 'var(--term-muted)' }}><StopIcon size="sm" /></span>;
-  return <span aria-hidden style={{ ...base, color: 'var(--term-faint)' }}>{number}</span>;
+  if (state === 'stopped') return <span aria-hidden data-testid="multi-model-step-mark" style={{ ...base, color: 'var(--term-muted)' }}><StopIcon size="sm" /></span>;
+  return <span aria-hidden data-testid="multi-model-step-mark" style={{ ...numbered, color: 'var(--term-faint)' }}>{number}</span>;
 }
 
 /** One numbered step of the vertical list: its mark, the line to the next step, a header and a body. */

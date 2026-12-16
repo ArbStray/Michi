@@ -404,6 +404,31 @@ describe('PaneComposerPreBlocks pending attachments', () => {
     expect(screen.getByTitle(diagram.absPath).textContent).toContain('png');
   });
 
+  it('dims and marks an image the model can’t read, says why under the row, and offers Switch model and Remove', () => {
+    const notes = { id: 'a2', name: 'notes.txt', absPath: '/w/.attachments/notes.txt' };
+    const onSwitchModel = vi.fn();
+    const props = renderQueue({ node: { nodeId: 'n1', kind: 'chat', chatId: 'chat-1', projectId: 'ws1', messages: [], followUps: [], status: 'idle' }, workspaceId: 'ws-assistant', pendingAttachments: [diagram, notes], onSwitchModel,
+      attachmentBlock: { ids: new Set(['a1']), reason: 'GPT-5 Codex can’t read images', removeLabel: 'Remove image' } });
+    const image = screen.getByRole('img', { name: 'diagram.png' }).closest('.t-att-pending-item')!;
+    expect(image.hasAttribute('data-blocked')).toBe(true);
+    expect(image.querySelector('.t-att-pending-warn')).toBeTruthy();
+    expect(screen.getByTitle(notes.absPath).hasAttribute('data-blocked'), 'a file goes as its path').toBe(false);
+    const line = screen.getByRole('status');
+    expect(line.classList.contains('t-att-pending-block')).toBe(true);
+    expect(line.textContent).toContain('GPT-5 Codex can’t read images');
+    fireEvent.click(within(line).getByRole('button', { name: 'Switch model' }));
+    expect(onSwitchModel).toHaveBeenCalledOnce();
+    fireEvent.click(within(line).getByRole('button', { name: 'Remove image' }));
+    expect(props.onRemovePendingAttachment).toHaveBeenCalledWith('a1');
+    expect(props.onRemovePendingAttachment).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing and marks nothing without a block', () => {
+    renderQueue({ node: { nodeId: 'n1', kind: 'chat', chatId: 'chat-1', projectId: 'ws1', messages: [], followUps: [], status: 'idle' }, workspaceId: 'ws-assistant', pendingAttachments: [diagram], attachmentBlock: null });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(document.querySelector('[data-blocked]')).toBeNull();
+  });
+
   it.each([
     ['an image', { id: 'a1', name: 'diagram.png', absPath: '/w/.attachments/diagram.png', relPath: '.attachments/diagram.png' }],
     ['a file', { id: 'a1', name: 'notes.txt', absPath: '/w/.attachments/notes.txt', relPath: '.attachments/notes.txt' }],

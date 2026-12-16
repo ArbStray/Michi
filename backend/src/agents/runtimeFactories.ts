@@ -16,6 +16,11 @@ import { michiClaudeAdapterOptions } from "./michiClaudeOptions";
 import { AcpAgentRuntime } from "michi-runtime/internal/adapters/kiro/AcpAgentRuntime";
 import { resolveKiroEngine } from "michi-runtime/internal/adapters/kiro/kiroProtocol";
 import { createCrewRuntime } from "michi-runtime/internal/adapters/crew/crewRuntime";
+import { createAcpRegistryRuntime } from "michi-runtime/internal/adapters/acpRegistry/registryRuntime";
+import { ACP_REGISTRY_ALLOW_TOKEN, registryRuntimeId } from "michi-runtime/internal/adapters/acpRegistry/runtimeIds";
+import { acpAgentsRoot, type AcpAgentReceipt } from "michi-runtime/internal/adapters/acpRegistry/receipts";
+import { UNKNOWN_RUNTIME_DESCRIPTOR } from "michi-runtime/internal/core/descriptors";
+
 import { crewEnvOptions, kiroEnvOptions, kiroSkillOptions } from "./michiKiroOptions";
 import { CodexRuntime, type CodexAdapterOptions } from "michi-runtime/internal/adapters/codex/index";
 import { michiCodexHostText, michiCodexSkillOptions } from "./michiCodexOptions";
@@ -175,6 +180,41 @@ export const RUNTIME_FACTORIES: readonly RuntimeFactory[] = [
 ];
 
 /**
+ * The environment a registry agent, its npm install and its bzip2 get: the
+ * agent environment, and in the Electron app what lets the app's own binary
+ * run an npx agent's script as Node.
+ */
+export function registryAgentSpawnEnv(): NodeJS.ProcessEnv {
+    return { ...agentSpawnEnv(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) };
+}
+
+/**
+ * The factory of one installed ACP Registry agent (agents/acpRegistryAgents.ts
+ * calls it per receipt): the ACP preset's options as Antigravity takes them,
+ * with the receipt and the agents directory under `dataDir`. It has no
+ * static descriptor of its own: without an instance it is unknown, as any
+ * runtime no factory table names.
+ */
+export function acpRegistryRuntimeFactory(receipt: AcpAgentReceipt, dataDir: string): RuntimeFactory {
+    return {
+        id: registryRuntimeId(receipt.id),
+        staticDescriptor: UNKNOWN_RUNTIME_DESCRIPTOR,
+        create: (deps) => createAcpRegistryRuntime({
+            ...kiroEnvOptions(),
+            host: deps.host,
+            bridge: deps.bridge,
+            mcpSlots: deps.mcpRegistry,
+            defaultCwd: deps.defaultCwd,
+            modelCache: deps.modelCache,
+            root: acpAgentsRoot(dataDir),
+            receipt,
+            nodeBin: process.execPath,
+            spawnEnv: registryAgentSpawnEnv,
+        }),
+    };
+}
+
+/**
  * The Codex adapter's options from `env`, parsed as the adapter itself did
  * before it took options. The app-server child gets `env` less the backend's
  * own (agentSpawnEnv); the binary cache still follows MICHI_DATA_DIR, read
@@ -228,7 +268,9 @@ export function getEnabledFactories(): readonly RuntimeFactory[] {
         // this slot before Google moved AI Pro users to Antigravity.
         .map((id) => id === "gemini" ? "antigravity" : id);
     const known = new Set(RUNTIME_FACTORIES.map((f) => f.id));
-    const unknown = requested.filter((id) => !known.has(id));
+    // `acp-registry` allows ACP Registry agents (agents/acpRegistryAgents.ts); it names no factory.
+    const registryAllowed = requested.includes(ACP_REGISTRY_ALLOW_TOKEN);
+    const unknown = requested.filter((id) => !known.has(id) && id !== ACP_REGISTRY_ALLOW_TOKEN);
     if (unknown.length) {
         console.warn(
             `[runtimeFactories] MICHI_ENABLED_RUNTIMES contains unknown ids: ${unknown.join(", ")} (known: ${[...known].join(", ")}) — ignoring`,
@@ -236,7 +278,7 @@ export function getEnabledFactories(): readonly RuntimeFactory[] {
     }
     const enabled = new Set(requested.filter((id) => known.has(id)));
     const filtered = RUNTIME_FACTORIES.filter((f) => enabled.has(f.id));
-    if (filtered.length === 0) {
+    if (filtered.length === 0 && !registryAllowed) {
         throw new Error(
             `MICHI_ENABLED_RUNTIMES='${env}' matched no known runtimes (available: ${[...known].join(", ")})`,
         );

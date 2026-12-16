@@ -70,10 +70,13 @@ const pipeline = (failing: boolean): ItemDraft => ({
 
 let tmpDir: string;
 let starts: Array<{ workspaceId: string; title: string; text: string; startedFrom: StartedFromSource }>;
+/** While set, each start's session stays opening until the test settles it. */
+let holdBegin = false;
+let begins: Array<{ resolve(): void; reject(error: Error): void }>;
 let bus: CompanionEventBus;
 let changes: string[];
 
-/** The fake start: the conversation exists with its first turn running. */
+/** The fake start: the conversation exists with its first turn running, and has begun unless the test holds it. */
 function startsConversations(fail?: string): void {
   setCompanionItemWorkDeps({
     events: bus,
@@ -82,10 +85,13 @@ function startsConversations(fail?: string): void {
       starts.push(input);
       const nodeId = `n-work-${starts.length}`;
       seedConversation({ nodeId, workspaceId: input.workspaceId, title: input.title, turns: [{ status: 'active', startedAt: NOW, userText: input.text }] });
-      return { workspaceId: input.workspaceId, nodeId, title: input.title };
+      const begun = holdBegin ? new Promise<void>((resolve, reject) => { begins.push({ resolve, reject }); }) : Promise.resolve();
+      return { workspaceId: input.workspaceId, nodeId, title: input.title, begun };
     },
   });
 }
+
+const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 function finish(nodeId: string, reply: string, at = NOW + 5 * MINUTE): void {
   getDb().prepare("UPDATE turns SET status = 'completed', completed_at = ?, updated_at = ? WHERE node_id = ?").run(at, at, nodeId);
@@ -117,6 +123,8 @@ describe('Handing a Today item to Michi', () => {
     insert.run('ws', 'Project', null, null, 5);
     insert.run('ws-sys', 'Assistant', null, JSON.stringify({ system: 'assistant' }), 9);
     starts = [];
+    begins = [];
+    holdBegin = false;
     changes = [];
     bus = new CompanionEventBus({ current: () => 0, bump: () => { changes.push('bump'); return changes.length; } });
     startsConversations();
@@ -248,6 +256,40 @@ describe('Handing a Today item to Michi', () => {
     assert.equal(starts.length, 0);
   });
 
+  test('the user’s ✦ answers before the session opens, and a session that never opened says why on the row (owner, 2026-12-11)', async () => {
+    holdBegin = true;
+    const { item } = upsertItem(review(), NOW);
+    const work = await startItemWork({ itemId: item.id, intent: 'review', text: 'Review it', origin: 'user', now: NOW });
+    assert.deepEqual([work.state, begins.length, changes.length], ['running', 1, 1], 'it answers while the session is still opening');
+
+    begins[0].reject(new Error('codex is not signed in'));
+    await settled();
+    const failed = workOf(item.id)!;
+    assert.deepEqual([failed.state, failed.summary, failed.neverOpened, failed.nodeId], ['failed', 'Couldn’t start: codex is not signed in', true, 'n-work-1']);
+    assert.equal(changes.length, 2, 'the row moves again');
+
+    // The ✦ is the user's again: the next start is the row's work.
+    holdBegin = false;
+    await startItemWork({ itemId: item.id, intent: 'review', text: 'Review it', origin: 'user', now: NOW + MINUTE });
+    assert.deepEqual([workOf(item.id)?.state, workOf(item.id)?.neverOpened], ['running', undefined]);
+  });
+
+  test('Michi’s own step waits for its conversation to begin: one that did not leaves nothing on the row and its key for the next poll', async () => {
+    turnCompanionOn();
+    holdBegin = true;
+    const { item } = upsertItem(review(), NOW);
+    const run = runCompanionPrework(NOW);
+    await settled();
+    assert.equal(workOf(item.id), null, 'nothing shows before it began');
+    begins[0].reject(new Error('codex is not signed in'));
+    assert.equal(await run, 0);
+    assert.equal(workOf(item.id), null);
+
+    holdBegin = false;
+    assert.equal(await runCompanionPrework(NOW + MINUTE), 1, 'the same revision starts again');
+    assert.equal(workOf(item.id)?.origin, 'prework');
+  });
+
   test('Michi reviews a CR asked of the user and finds why a pipeline fails by itself: once each, while it is on, two at a time', async () => {
     turnCompanionOn();
     const cr = upsertItem(review(), NOW).item;
@@ -341,6 +383,27 @@ describe('Handing a Today item to Michi', () => {
     upsertItem({ ...posted(20), facts: { ...facts, sourceName: 'CRs in my ticket emails', relation: 'asks' } }, at + 18 * MINUTE);
     assert.equal(await runCompanionPrework(at + 19 * MINUTE), 1);
     assert.equal(starts.at(-1)?.title, 'Review · CR-820');
+  });
+
+  test('a first look waits on nothing older than three days, but a new revision or failure of an item already worked on starts however old it is (owner, 2026-12-11)', async () => {
+    turnCompanionOn();
+    const DAY = 24 * 60 * MINUTE;
+    upsertItem(review(1), NOW);
+    upsertItem(pipeline(true), NOW);
+    assert.equal(await runCompanionPrework(NOW), 2);
+    finish('n-work-1', 'ok');
+    finish('n-work-2', 'ok');
+
+    // Four days on, a CR Michi never looked at is no news, though a revision and a failure on what it worked on are.
+    const later = NOW + 4 * DAY;
+    upsertItem({ ...review(1), itemKey: 'cr:CR-777:review', facts: { ...review(1).facts, cr: 'CR-777' }, title: 'Review requested: CR-777' }, NOW);
+    upsertItem(review(2), later);
+    upsertItem({ ...pipeline(true), version: 'f2' }, later);
+    assert.equal(await runCompanionPrework(later + MINUTE), 2);
+    assert.deepEqual(starts.slice(2).map((start) => start.title).sort(), ['Find the cause · MyService', 'Review · CR-123']);
+    finish('n-work-3', 'ok', later + 2 * MINUTE);
+    finish('n-work-4', 'ok', later + 2 * MINUTE);
+    assert.equal(await runCompanionPrework(later + 3 * MINUTE), 0, 'CR-777 gets no first look');
   });
 
   test('each source’s switch stops Michi starting on its items, and only its own', async () => {

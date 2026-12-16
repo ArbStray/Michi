@@ -44,7 +44,7 @@ test('Pages opens on its Home, a workspace home opens from the sidebar, and ⌘J
   await expect(home.getByRole('heading', { name: 'Pages', level: 1 })).toBeVisible();
   await expect(home.getByText('Two threads moved overnight.')).toBeVisible();
   const sidebar = page.locator('.spaces-side');
-  await expect(sidebar.getByRole('button', { name: 'Pages', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(sidebar.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page');
 
   // A workspace row opens that workspace's home.
   await sidebar.getByRole('button', { name: /^Release work/ }).click();

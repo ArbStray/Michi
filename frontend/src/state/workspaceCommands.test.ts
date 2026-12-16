@@ -151,6 +151,28 @@ describe('explicit workspace command projection', () => {
     expect(manual.commands[1].payload.title).toBe('User rename');
   });
 
+  it('patches only the fields that differ from what the backend holds, so another window\'s newer values stay', () => {
+    const { project, nodes } = fixture();
+    nodes.n1 = { ...nodes.n1, title: 'T0', titleNeedsPersistence: true, paneWidth: 400, position: { x: 10, y: 20 } };
+    const delta = emptyWorkspaceDirtyDelta();
+    delta.nodeIds.add('n1');
+    const known = new Map(buildExplicitWorkspaceCommands(project, nodes, delta, new Map(), 'window-a').nodeProjectionUpdates);
+
+    // Another window renamed and resized it; this one has not read that yet, and pins it.
+    const pinned = { n1: { ...nodes.n1, pinnedAt: 5 } };
+    const batch = buildExplicitWorkspaceCommands(project, pinned, delta, known, 'window-a');
+    expect(batch.commands.find((command) => command.type === 'node.patch')?.payload).toEqual({ id: 'n1', pinned_at: 5 });
+    // What the backend holds once it lands: the whole row, as this window renders it.
+    expect(JSON.parse(batch.nodeProjectionUpdates.get('n1')!)).toMatchObject({ title: 'T0', pane_width: 400, pinned_at: 5 });
+
+    const drafted = { n1: { ...pinned.n1, composerDraft: { value: 'typed', mentions: [] } } };
+    const draftPatch = buildExplicitWorkspaceCommands(project, drafted, delta, known, 'window-a')
+      .commands.find((command) => command.type === 'node.patch')?.payload;
+    expect(draftPatch).toMatchObject({ id: 'n1', pinned_at: 5, composer_draft_window_id: 'window-a' });
+    expect(draftPatch).not.toHaveProperty('title');
+    expect(JSON.parse(String(draftPatch?.composer_draft)).value).toBe('typed');
+  });
+
   it('writes a newer view mark as a patch of its own, after the upsert that creates the node', () => {
     const { project, nodes } = fixture();
     const reply = { id: 'a1', role: 'assistant' as const, text: 'Done', toolCalls: [] };

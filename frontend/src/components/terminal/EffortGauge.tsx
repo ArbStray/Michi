@@ -7,8 +7,9 @@ import { EffortGaugeIcon, effortGaugeParts, type IconProps } from './icons';
 /**
  * The effort dial with a needle that moves: when `value` changes, the needle
  * and its filled arc spring there together (SPRING.snappy, no overshoot). A
- * change mid-swing turns the needle with the speed it has, so a drag across
- * the levels reads as one sweep. The first render is settled (MO-01), and
+ * change mid-swing turns the needle from where it is, starting at rest:
+ * SPRING.snappy is time-defined (visualDuration), and motion gives such
+ * springs no inherited velocity. The first render is settled (MO-01), and
  * under reduced motion the needle lands at once.
  *
  * React draws the parts once; the spring redraws them without re-rendering,
@@ -36,7 +37,7 @@ export function EffortGauge({ value, ...rest }: IconProps & { value: number }) {
       shown.jump(value);
       return;
     }
-    // A motion value starts each animation with the velocity it has.
+    // Starts from the needle's current angle; the time-defined spring drops its velocity.
     animate(shown, value, SPRING.snappy);
   }, [shown, value]);
 

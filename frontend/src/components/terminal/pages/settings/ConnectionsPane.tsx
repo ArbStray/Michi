@@ -198,7 +198,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
         </div>
         <div className="remote-connection-form">
           {!draft.id && <p className="remote-connection-form__hint">
-            For a machine already running Michi. Enter its connection details below.
+            For a machine already running Michi.
           </p>}
           <Field label="Name">
             <input ref={nameRef} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="build-server" />

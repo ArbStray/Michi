@@ -337,7 +337,7 @@ function SettingsBody({ snapshot, name, unavailable }: { snapshot: CompanionSnap
         <SettingsRow label={name} status={on ? line.text : 'Off'}
           description={on
             ? 'Check-ins, Pages upkeep and checks of your sources.'
-            : "Off · changes below apply when it's on"}
+            : 'Changes below apply when it’s on.'}
           control={<SavingSwitch on={on} label={name}
             save={(next) => patch({ paused: !next })} />} />
         <SettingsRow label="Name" labelFor={nameId}
@@ -469,7 +469,7 @@ function RuleWho({ watch, teams }: { watch: CompanionWatch; teams: WatchTeams })
 
 function RuleRead({ read }: { read?: CompanionRuleReadDto }) {
   if (!read) return null;
-  if (read.error !== null) return <p className="settings-row__note companion-rule-read" data-error>Couldn't read · {read.error} · kept {read.count ?? 0} CRs</p>;
+  if (read.error !== null) return <p className="settings-row__note companion-rule-read" data-error>Couldn’t read · {read.error} · kept {read.count ?? 0} CRs</p>;
   if (read.at === null || read.count === null) return null;
   return <p className="settings-row__note companion-rule-read">{companionAgo(read.at, Date.now())} · {read.count} CRs</p>;
 }

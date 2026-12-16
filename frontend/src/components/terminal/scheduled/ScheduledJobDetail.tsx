@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { ChatIcon, ChevronRightIcon, ClockIcon, EditIcon, PlayIcon, StopIcon, TrashIcon } from '../icons';
+import { ChatIcon, ChevronRightIcon, ClockIcon, CloseIcon, EditIcon, PlayIcon, StopIcon, TrashIcon } from '../icons';
 import type { ScheduledJobDto, ScheduledJobRunDto } from 'michi-shared';
 import { ModalShell } from '../../ui/ModalShell';
 import { Button } from '../../ui/controls';
@@ -19,8 +19,23 @@ import {
   runStatusTone,
 } from './scheduleModel';
 
-export function StatusDot({ status }: { status: ScheduledJobRunDto['status'] | null }) {
-  return <span className="sched-status-dot" data-tone={runStatusTone(status)} aria-hidden="true" />;
+/**
+ * A run's status in the shapes of the status family (ST-19), so it reads
+ * without colour (UX-ST-07): a dot, the failure's ×, a hollow ring for a
+ * skipped run, the stopped square for cancellation or interruption.
+ * A run that started late wears a ring around its mark.
+ */
+export function StatusDot({ status, skipped = false, late = false }: { status: ScheduledJobRunDto['status'] | null; skipped?: boolean; late?: boolean }) {
+  const tone = skipped ? 'muted' : runStatusTone(status);
+  const failed = tone === 'error';
+  const stopped = status === 'cancelled' || status === 'interrupted';
+  return (
+    <span className={tone === 'active' ? 'sched-status-dot term-dot-i--run' : 'sched-status-dot'} data-tone={tone} data-mark={skipped ? 'skipped' : failed ? 'failed' : stopped ? 'stopped' : undefined}
+      data-late={late || undefined} aria-hidden="true">
+      {failed && <CloseIcon size={8} />}
+      {stopped && !skipped && <StopIcon size={11} filled />}
+    </span>
+  );
 }
 
 export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = false, now, busy, runBlocked = false, onClose, onEdit, onRunNow, onCancelRun, onDelete, onOpenRun }: {
@@ -102,6 +117,7 @@ export function ScheduledJobDetail({ job, workspaceName, workspaceArchived = fal
                 <dl>
                   <dt>Workspace</dt><dd>{workspaceName}</dd>
                   <dt>Agent</dt><dd>{runtime ? [runtime, job.modelId].filter(Boolean).join(' · ') : 'Default from Settings'}</dd>
+                  <dt>Run mode</dt><dd>{job.runMode === 'unattended' ? 'Unattended' : 'Interactive'}</dd>
                   <dt>Permissions</dt><dd>{permission}</dd>
                   <dt>Thread</dt><dd>{job.sessionMode === 'persistent' ? 'One ongoing thread' : 'New thread each run'}</dd>
                   <dt>Runs show</dt><dd>{job.visibility === 'scheduled' ? 'Only in Scheduled' : 'In the workspace'}</dd>

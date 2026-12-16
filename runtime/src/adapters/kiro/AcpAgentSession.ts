@@ -1,7 +1,7 @@
+import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from '../../core/turnAdmission';
 import { isRunExternalTool } from '../../contract/tools';
-import { permissionDetail } from '../../core/permissionPrompt';
 import { nextInteractionRequestId } from '../../core/pendingInteractions';
-import { ApprovalCoordinator, chatApprovalOptions } from '../../core/approvals';
+import { ApprovalCoordinator, chatApprovalOptions, permissionRequestEvent, type PermissionRequestEvent } from '../../core/approvals';
 import { acpPermissionToolName, acpToolIdentity, kiroBrokerToolName, KiroToolCallNames, type KiroToolNameResolver } from './kiroToolNames';
 import { isHeadlessOwner, isInteractiveOwner } from './kiroOwner';
 import { interactiveOwner } from '../../contract/types';
@@ -26,7 +26,7 @@ import {
     kiroV2RosterEntry,
     kiroV2SummaryResult,
     kiroV3DelegationEntry,
-    subagentPermissionTitle,
+    subagentAsker,
 } from "./kiroSubagents";
 import type {
     AgentSession,
@@ -40,8 +40,9 @@ import type {
     RuntimeSessionOwner,
     RuntimeToolProfile,
 } from "../../contract/types";
-import type { NormalizedEvent } from "../../contract/events";
-import { omitInlineImages, TOOL_PAYLOAD_MAX, truncateToolOutput } from "../../contract/toolPayload";
+import type { NormalizedEvent, PermissionOption } from "../../contract/events";
+import { omitInlineImages, truncateToolOutput } from "../../contract/toolPayload";
+import { ToolCallEvents } from "../../core/toolCallEvents";
 import { ACPError, ACPRequestNotSentError, type AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acpClient";
 import type { AcpAgentRuntime } from "./AcpAgentRuntime";
 import { KIRO_FLAVOR, type AcpAgentFlavor } from "./acpAgentFlavor";
@@ -52,12 +53,21 @@ import { expandSkillPrompt, skillHistoryText } from "../../core/skills";
 import { turnContextPrefix } from "../../core/turnText";
 import { classifyAcpError, isRetryable, KiroCancelRecoveryBusyError, needsRespawn, retryReason, toErrorKind } from "./acpErrors";
 import { providerBoundaryErrorCode } from "../../core/providerTurnError";
+import { reportUnknownNativeEvent } from "../../core/unknownNativeEvents";
 import { HEARTBEAT_INTERVAL_MS } from "../../core/constants";
 import { kiroRequestDetail } from "../../core/workflows/kiroWorkflowBridge";
 import { bindMaintenanceTurn, pageAttributionFor } from "../../core/maintenanceTurn";
 
 /** How often a cancel recovery blocked by a busy peer checks again. */
 const CANCEL_RECOVERY_POLL_MS = 500;
+
+// Updates a turn deliberately shows nothing for: the user's own echo (the
+// host records it) and mode/config/command changes, which the ACP client
+// records as session state (acp/client.ts, kiro/acpClient.ts). Any other
+// unhandled kind is reported (core/unknownNativeEvents).
+const IGNORED_SESSION_UPDATES = new Set([
+    'user_message_chunk', 'current_mode_update', 'config_option_update', 'available_commands_update',
+]);
 
 async function buildKiroImageBlocks(images: ResolvedAttachment[], signal: AbortSignal): Promise<AcpPromptBlock[]> {
     return (await readInlineImages(images, { signal })).map((image) => ({ type: "image", ...image }));
@@ -247,13 +257,15 @@ export class AcpAgentSession implements AgentSession {
     }>();
     /** The tool call of each approval shown and not yet answered, by requestId (see settleDeclinedToolCall). */
     private readonly permissionToolCalls = new Map<number, string>();
-    /** Tool calls whose approval was declined; standard ACP also keeps their non-terminal updates failed. */
+    /** Tool calls whose approval was declined this turn: ToolCallEvents ends them declined. */
     private readonly declinedToolCalls = new Set<string>();
     public readonly runtimeProfileHash?: string | null;
     public parentChatId?: string;
     private history: ChatMessage[] = [];
     private pendingAssistantBuf: string[] | undefined;
     private activeTurn: AbortController | null = null;
+    private nativeTurnEnded = false;
+    private compacting = false;
     private activePageTurnAttribution: { turnId: string; assistantId: string } | null = null;
     private enableFollowUps: boolean;
     private readonly toolProfile?: RuntimeToolProfile;
@@ -278,9 +290,9 @@ export class AcpAgentSession implements AgentSession {
         return this.lastUsedAt;
     }
 
-    /** A turn of ours or one Kiro started on its own is still being read. */
+    /** A prompt, a native self-turn or an idle compaction still owns the session. */
     hasActiveTurn(): boolean {
-        return this.activeTurn !== null || this.agentTurn !== null;
+        return !canStartTurn(this.turnActivity);
     }
 
     getActivePageTurnAttribution(): KiroPageTurnAttribution | null {
@@ -380,15 +392,42 @@ export class AcpAgentSession implements AgentSession {
     }
 
     /**
-     * A standard ACP agent (agy 1.4.12) ends its turn when an approval is
-     * declined and never gives that tool call a terminal status, so its
-     * card would stay running: mark it failed.
+     * The card for an ACP request_permission (permissionRequestEvent). It
+     * gates `toolCall.toolCallId`. `toolName` is canonical; without one the
+     * agent's own title is shown. The detail is read from the call's
+     * arguments (on v3 they come on the tool_call update only), else from
+     * what the agent sent (kiroRequestDetail: a plan's text, a consent).
+     */
+    private permissionRequest(update: AcpUpdate, toolName: string | undefined, options: PermissionOption[],
+        toolCallNames: KiroToolCallNames, input?: unknown, reason?: string): PermissionRequestEvent {
+        const toolCallId = typeof update.toolCall?.toolCallId === 'string' ? update.toolCall.toolCallId : undefined;
+        const subagent = subagentAsker(update);
+        const nativeTitle = this.toolTitle(update.toolCall);
+        const nativeDetail = kiroRequestDetail({ toolCall: update.toolCall, meta: update._meta });
+        return permissionRequestEvent({
+            requestId: update.requestId,
+            ...(toolCallId ? { toolCallId } : {}),
+            toolName,
+            input: input ?? update.toolCall?.rawInput ?? toolCallNames.call(toolCallId).rawInput,
+            options,
+            source: "acp_permission",
+            ...(reason ? { reason } : {}),
+            native: { ...(nativeTitle ? { title: nativeTitle } : {}), ...(nativeDetail ? { detail: nativeDetail } : {}) },
+            ...(subagent ? { subagent } : {}),
+        });
+    }
+
+    /**
+     * The call's approval was declined: its updates end `declined`
+     * (ToolCallEvents). A standard ACP agent (agy 1.4.12) ends its turn
+     * when an approval is declined and never gives that tool call a terminal
+     * status, so its card would stay running: end it declined.
      */
     private settleDeclinedToolCall(toolCallId: unknown): void {
         if (typeof toolCallId !== 'string' || !toolCallId) return;
         this.declinedToolCalls.add(toolCallId);
         if (!this.standardAcp) return;
-        this.runtime.getClient?.(this.cwd)?.injectUpdate(this.nativeSessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+        this.runtime.getClient?.(this.cwd)?.injectUpdate(this.nativeSessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'declined' });
     }
 
     private rememberPermissionToolCall(update: AcpUpdate): void {
@@ -488,7 +527,18 @@ export class AcpAgentSession implements AgentSession {
         return this.runtime.getClient?.(this.cwd)?.announcePrompt?.(this.nativeSessionId) ?? (() => {});
     }
 
+    private get turnActivity(): TurnActivity {
+        return {
+            active: (!!this.activeTurn && !this.nativeTurnEnded) || !!this.agentTurn,
+            owned: this.activeTurn !== null || this.agentTurn !== null, compacting: this.compacting,
+            stopping: this.activeTurn?.signal.aborted || this.agentTurn?.signal.aborted,
+        };
+    }
+
     async *send(text: string, input?: AgentTurnInput): AsyncIterableIterator<NormalizedEvent> {
+        if (!canStartTurn(this.turnActivity)) {
+            throw Object.assign(new Error('Session is busy with an in-flight turn'), { code: 'ESESSION_BUSY' });
+        }
         const metaAgent = this.runtime.host.profile.isRestricted(this.toolProfile);
         const maintenanceContext = this.maintenanceContextForSend(input);
         // Kiro V3 leaves a typed `/skill` to the model, and Crew and
@@ -504,6 +554,7 @@ export class AcpAgentSession implements AgentSession {
         this.turnGuarded = this.approvals.turnGuard(this.owner, this.ownerUserId) !== 'none';
         const turn = new AbortController();
         this.activeTurn = turn;
+        this.nativeTurnEnded = false;
         this.touch();
         this.pendingCancelAck = null;
         const pageTurnAttribution = pageAttributionFor(input, this.owner);
@@ -533,13 +584,14 @@ export class AcpAgentSession implements AgentSession {
             ? `${this.firstMessagePreamble}\n${textForModel}`
             : textForModel;
         this.firstMessagePreamble = null;
-        const imageBlocks = linkImages ? buildImageLinkBlocks(imageAttachments) : await buildKiroImageBlocks(imageAttachments, turn.signal);
         const buf: string[] = [];
         this.pendingAssistantBuf = buf;
         try {
             this.activePageTurnAttribution = pageTurnAttribution;
             this.activeMaintenanceExecutionContext = maintenanceContext;
+            const imageBlocks = linkImages ? buildImageLinkBlocks(imageAttachments) : await buildKiroImageBlocks(imageAttachments, turn.signal);
             for await (const ev of this.streamUpdates(transportText, imageBlocks, turn.signal)) {
+                if (ev.kind === 'turn_end') this.nativeTurnEnded = true;
                 if (ev.kind === "chunk") buf.push(ev.text);
                 if (ev.kind === 'turn_end' && ev.stopReason !== 'cancelled' && ev.stopReason !== 'error' && input?.assistantMessageId) {
                     await this.runtime.recordForkAnchor?.(this.id, this.nativeSessionId, input);
@@ -1010,6 +1062,8 @@ export class AcpAgentSession implements AgentSession {
         // What kiro-cli named this turn's tool calls; v2 permission requests carry no name.
         const resolveToolName = this.toolNameResolver;
         const toolCallNames = new KiroToolCallNames(undefined, resolveToolName);
+        // A call whose approval was declined ends declined (ToolCallEvents), on Kiro, Crew, agy and ACP alike.
+        const toolCalls = new ToolCallEvents({ declined: (toolCallId) => this.declinedToolCalls.has(toolCallId) });
         // A terminal call keeps only its ID, so repeated updates cannot emit its changes twice.
         const changesByCall = new Map<string, Map<string, FileChange> | null>();
         const flush = (): NormalizedEvent[] => [
@@ -1071,9 +1125,6 @@ export class AcpAgentSession implements AgentSession {
                 const rawInput = update.rawInput;
                 const toolTitle = this.toolTitle(update) || "";
                 const purpose = extractToolUsePurpose(rawInput);
-                const inputStr = rawInput != null
-                    ? (typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput))
-                    : undefined;
                 const contentOutput = Array.isArray(update.content) ? update.content
                     .flatMap((block: any) => block?.type === 'content' && block.content?.type === 'text'
                         ? [block.content.text] : block?.type === 'diff' ? [JSON.stringify(block)] : [])
@@ -1085,19 +1136,15 @@ export class AcpAgentSession implements AgentSession {
                     : contentOutput) || undefined;
                 const outputStr = rawOutputStr || undefined;
                 const delegation = isKiroDelegation(update);
-                // agy keeps reporting a declined call as in_progress after the decline.
-                const declined = this.standardAcp && this.declinedToolCalls.has(update.toolCallId)
-                    && update.status !== 'completed' && update.status !== 'failed';
-                yield {
-                    kind,
+                const call = {
                     toolCallId: update.toolCallId || "",
                     title: toolTitle,
-                    status: declined ? 'failed' : update.status || "",
+                    status: update.status || "",
                     // V3 delegation chips carry the explicit subagent kind so
                     // the UI renders them as subagent cards.
-                    kindType: delegation ? 'subagent' : update.kind || undefined,
+                    kind: delegation ? 'subagent' : update.kind || undefined,
                     detail: purpose,
-                    inputJson: inputStr && inputStr.length > TOOL_PAYLOAD_MAX ? inputStr.slice(0, TOOL_PAYLOAD_MAX) : inputStr,
+                    input: rawInput ?? undefined,
                     output: outputStr ? truncateToolOutput(outputStr) : outputStr,
                     ...acpToolIdentity(update, {
                         resolveName: resolveToolName,
@@ -1105,6 +1152,7 @@ export class AcpAgentSession implements AgentSession {
                         mcpName: this.flavor.tools?.mcpName,
                     }),
                 };
+                yield kind === "tool_call" ? toolCalls.call(call) : toolCalls.update(call);
                 if (delegation) {
                     const entry = kiroV3DelegationEntry(update);
                     if (entry) {
@@ -1193,15 +1241,7 @@ export class AcpAgentSession implements AgentSession {
                         // "ask" — surface as a Run interaction so the Executor/UI
                         // can handle it. Yield the permission_request event.
                         this.rememberPermissionToolCall(update);
-                        yield {
-                            kind: "permission_request" as const,
-                            requestId: update.requestId,
-                            toolCallId: update.toolCall?.toolCallId,
-                            title: subagentPermissionTitle(update, this.toolTitle(update.toolCall) ?? "Tool call"),
-                            detail: kiroRequestDetail({ toolCall: update.toolCall, meta: update._meta }),
-                            options: rawOptions,
-                            source: "acp_permission",
-                        };
+                        yield this.permissionRequest(update, toolName === 'unknown' ? undefined : toolName, rawOptions, toolCallNames);
                     }
                 } else {
                     const options = (Array.isArray(update.options) ? update.options : []).filter(
@@ -1238,15 +1278,10 @@ export class AcpAgentSession implements AgentSession {
                     }
                     this.pendingChatPermissions.set(update.requestId, { toolName, allowOptionId: allow?.optionId, options, signal, ...(forced ? { forced: true } : {}) });
                     this.rememberPermissionToolCall(update);
-                    yield {
-                        kind: "permission_request" as const,
-                        requestId: update.requestId,
-                        toolCallId: update.toolCall?.toolCallId,
-                        title: subagentPermissionTitle(update, toolName ? `Approve ${toolName}?` : this.toolTitle(update.toolCall) ?? "Tool call"),
-                        detail: [forced?.reason, kiroRequestDetail({ toolCall: update.toolCall, meta: update._meta })].filter(Boolean).join('\n\n') || undefined,
-                        options,
-                        source: "acp_permission",
-                    };
+                    // The card names the tool as the Run broker does (canonical), whatever name the grant is kept under.
+                    const shownName = relayed?.name ?? kiroBrokerToolName(update.toolCall, update._meta, toolCallNames.get(update.toolCall?.toolCallId), resolveToolName);
+                    yield this.permissionRequest(update, shownName === 'unknown' ? undefined : shownName, options, toolCallNames,
+                        relayed?.input, forced?.reason);
                 }
             } else if (kind === "subagent_list_update" && update.michi === true) {
                 // Crew's adapter already speaks the shared roster contract.
@@ -1339,9 +1374,11 @@ export class AcpAgentSession implements AgentSession {
                     serverName: String(update.serverName ?? ""),
                     error: String(update.error ?? ""),
                 };
-            } else if (kind === 'warning' && typeof update.message === 'string') {
-                yield { kind: 'warning' as const, source: String(update.source ?? 'kiro'), category: 'provider' as const,
-                    message: update.message, ...(typeof update.code === 'string' ? { code: update.code } : {}) };
+            } else if (kind === 'warning') {
+                if (typeof update.message === 'string') {
+                    yield { kind: 'warning' as const, source: String(update.source ?? 'kiro'), category: 'provider' as const,
+                        message: update.message, ...(typeof update.code === 'string' ? { code: update.code } : {}) };
+                }
             } else if (kind === 'runtime_error') {
                 const error = String(update.error ?? 'Kiro reported an error');
                 const code = providerBoundaryErrorCode(update) ?? providerBoundaryErrorCode(error);
@@ -1362,6 +1399,8 @@ export class AcpAgentSession implements AgentSession {
                     yield* flush();
                     yield { kind: "turn_end", stopReason: update.stopReason };
                     break;
+                } else if (!IGNORED_SESSION_UPDATES.has(kind)) {
+                    reportUnknownNativeEvent(this.runtimeId, String(kind ?? '<missing>'), update, this.runtime.host.observability);
                 }
             }
         } catch (err) {
@@ -1428,7 +1467,7 @@ export class AcpAgentSession implements AgentSession {
 
     async steer(text: string): Promise<SteerResult> {
         const turn = this.activeTurn;
-        if (!turn || turn.signal.aborted || !text.trim()) return { accepted: false, reason: 'no_active_turn' };
+        if (!turn || !canSteerTurn(this.turnActivity) || !text.trim()) return { accepted: false, reason: 'no_active_turn' };
         if (this.runtime.host.profile.isRestricted(this.toolProfile) && text.trimStart().startsWith('/')) return { accepted: false, reason: 'not_queued' };
         const c = this.runtime.getClient(this.cwd);
         if (!c) return { accepted: false, reason: 'client_not_running' };
@@ -1456,11 +1495,12 @@ export class AcpAgentSession implements AgentSession {
         command: string,
         args?: Record<string, unknown>,
     ): Promise<{ success: boolean; message?: string; data?: unknown }> {
-        const c = await this.runtime.ensureClient(this.cwd);
         if (command === 'compact') {
             const instructions = args?.instructions ?? args?.value;
-            return c.compact(this.nativeSessionId, typeof instructions === 'string' ? instructions : undefined);
+            const result = await this.compact(typeof instructions === 'string' ? instructions : undefined);
+            return { success: result.started, message: result.detail };
         }
+        const c = await this.runtime.ensureClient(this.cwd);
         if (this.runtime.host.profile.isRestricted(this.toolProfile)) return { success: false, message: this.commandsOffMessage() };
         return c.executeCommand(this.nativeSessionId, command, args);
     }
@@ -1472,12 +1512,17 @@ export class AcpAgentSession implements AgentSession {
 
     /** Wait for native completion, including v2's asynchronous status event. */
     async compact(instructions?: string): Promise<CompactResult> {
-        const client = await this.runtime.ensureClient(this.cwd);
-        const result = await client.compact(this.nativeSessionId, instructions);
-        if (!result.success) {
-            return { started: false, detail: result.message };
+        const admission = compactionAdmission(this.turnActivity, { compactDuringTurn: true });
+        if (admission === 'busy') return { started: false };
+        this.compacting = true;
+        try {
+            const client = await this.runtime.ensureClient(this.cwd);
+            const result = await client.compact(this.nativeSessionId, instructions);
+            if (!result.success) return { started: false, detail: result.message };
+            return { started: true, completed: true, detail: result.message };
+        } finally {
+            this.compacting = false;
         }
-        return { started: true, completed: true, detail: result.message };
     }
 
     async setMode(modeId: string): Promise<void> {
@@ -1490,7 +1535,7 @@ export class AcpAgentSession implements AgentSession {
         await this.runtime.setModel(this.nativeSessionId, modelId);
     }
 
-    private readonly hostPermissions = new Map<number, { event: Extract<NormalizedEvent, { kind: 'permission_request' }>; resolve: (allowed: boolean) => void }>();
+    private readonly hostPermissions = new Map<number, { event: PermissionRequestEvent; resolve: (allowed: boolean) => void }>();
 
     async askRunHostPermission(tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean> {
         const turn = this.activeTurn;
@@ -1500,8 +1545,9 @@ export class AcpAgentSession implements AgentSession {
         const abort = () => this.hostPermissions.get(requestId)?.resolve(false);
         try {
             return await new Promise<boolean>(resolve => {
-                this.hostPermissions.set(requestId, { resolve, event: { kind: 'permission_request', requestId, title: `Approve ${tool}?`,
-                    detail: permissionDetail(tool, input), options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] } });
+                // A tool of Michi's MCP server, asked at host dispatch: MCP names no tool call.
+                this.hostPermissions.set(requestId, { resolve, event: permissionRequestEvent({ requestId, toolName: tool, input,
+                    options: [{ optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Deny', kind: 'reject_once' }] }) });
                 lifetime.addEventListener('abort', abort, { once: true });
                 if (!this.runtime.getClient(this.cwd)?.injectUpdate(this.nativeSessionId, { sessionUpdate: 'run_host_permission', requestId })) resolve(false);
             });

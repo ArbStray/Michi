@@ -189,9 +189,11 @@ describe('Kiro V2 subagent approvals (kiro-cli 2.35.1 wire)', () => {
     const { client, updates, writes } = routeApprovals(frames, parent);
     assert.deepEqual(writes, [], 'AcpClient no longer cancels the child request');
     const events = await sendWith(updates, 'ask', client);
-    const approvals = events.filter((event) => event.kind === 'permission_request') as Array<{ title: string; toolCallId?: string }>;
+    const approvals = events.filter((event) => event.kind === 'permission_request') as Array<{ title: string; detail?: string; toolCallId?: string }>;
     assert.equal(approvals.length, 1);
-    assert.equal(approvals[0].title, 'Running: echo PROBE_OK_42 (subagent probe)');
+    // The child's tool_call update named it shell: the card names the canonical tool, as on every runtime, and shows the command.
+    assert.equal(approvals[0].title, 'Approve bash? (subagent probe)');
+    assert.equal(approvals[0].detail, 'Command: echo PROBE_OK_42');
     assert.equal(approvals[0].toolCallId, 'toolu_bdrk_01JHAg8bDMGKehtKviZHH8Qr');
     assert.deepEqual(writes, [], 'Ask waits for the user');
   });

@@ -393,6 +393,46 @@ test('a row opens the Background work drawer, and Side by side opens the branche
   expect(errors).toEqual([]);
 });
 
+test('a step number keeps its 15px circle, and a two-digit number widens the mark around the line to the next step', async ({ page }) => {
+  const { message, errors, push } = await openChat(page);
+  push(started());
+  const card = message.getByTestId('multi-model-card');
+  await expect(card).toHaveAttribute('data-phase', 'running', { timeout: 10_000 });
+  await card.getByTestId('mm-row').first().click();
+  const drawer = page.getByRole('dialog', { name: 'Background work' });
+  const numbered = drawer.getByTestId('multi-model-step-mark').filter({ hasText: /^\d$/ }).first();
+  await expect(numbered).toBeVisible();
+  // Followed by a name of its own: its number changes below.
+  await numbered.evaluate((el) => el.setAttribute('data-measured', ''));
+  const mark = drawer.locator('[data-measured]');
+  const measure = () => mark.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const digits = range.getBoundingClientRect();
+    const line = el.parentElement!.querySelector(':scope > span[aria-hidden]:not([data-testid])')!.getBoundingClientRect();
+    return {
+      width: box.width, height: box.height, centre: box.left + box.width / 2, line: line.left + line.width / 2,
+      // Room between the digits and the mark's edge, its 1px border included.
+      left: digits.left - box.left, right: box.right - digits.right,
+    };
+  });
+  // The drawer has finished opening once the mark holds its size.
+  await expect.poll(async () => (await measure()).width).toBe(15);
+  const one = await measure();
+  expect(one.height).toBe(15);
+  expect(Math.abs(one.centre - one.line)).toBeLessThanOrEqual(0.5);
+
+  // No plan has ten steps (two review rounds at most), so the number is put in by hand.
+  await mark.evaluate((el) => { el.textContent = '12'; });
+  const two = await measure();
+  expect(two.height).toBe(15);
+  expect(two.width).toBeGreaterThan(15);
+  expect(Math.min(two.left, two.right)).toBeGreaterThanOrEqual(2.5);
+  expect(Math.abs(two.centre - two.line)).toBeLessThanOrEqual(0.5);
+  expect(errors).toEqual([]);
+});
+
 test('once every branch has ended, the answers sit side by side, a branch\'s spawned Run in its column', async ({ page }, info) => {
   const branch = runSummary('mm-branch-1', { nodeId: 'mm-c1' });
   const title = 'Check the cursor writes';

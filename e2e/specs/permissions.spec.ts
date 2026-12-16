@@ -1,3 +1,4 @@
+import { expectDecisionSize } from '../fixtures/decisionSize';
 import { test, expect, type Page } from '@playwright/test';
 import { installMockApi, bootWithWorkspace, sseBody } from '../fixtures/mockApi';
 import type { ChatPermissionSettings } from 'michi-shared';
@@ -139,6 +140,7 @@ for (const [button, optionId] of [['Allow once', 'provider-allow-once'], ['Alway
   test(`manual ${button} preserves the provider option ID`, async ({ page }) => {
     const state = await fixture(page); await send(page);
     await requestPermission(page, 'michi_policy');
+    await expectDecisionSize(page.locator('.t-permission-choice'));
     await page.getByRole('button', { name: new RegExp(`^${button}`) }).click();
     await expect.poll(() => state.responses).toEqual([{ requestId: 401, optionId }]);
   });
@@ -282,4 +284,46 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
   await page.getByRole('button', { name: 'Permissions: YOLO', exact: true }).click();
   await expect(page.getByRole('menuitem')).toHaveCount(4);
     await expect(page.getByRole('menuitem', { disabled: false })).toHaveCount(3);
+});
+
+/**
+ * A narrow banner (a phone, a narrow pane) lays its choices out as the
+ * corner card does: Deny and Allow once share the first row, half each, and
+ * each grant that lasts (Always allow this tool, Trust all tools) has a row
+ * of its own (owner pick C, 2026-12-13). A wide banner keeps them on one row.
+ */
+async function choiceRows(page: Page): Promise<string[][]> {
+  return page.locator('.t-permission-choice').evaluateAll((buttons) => {
+    const rows = new Map<number, Array<{ x: number; label: string }>>();
+    for (const el of buttons) {
+      const box = el.getBoundingClientRect();
+      const top = Math.round(box.top);
+      rows.set(top, [...(rows.get(top) ?? []), { x: box.left, label: (el.textContent ?? '').trim() }]);
+    }
+    return [...rows.entries()].sort(([a], [b]) => a - b).map(([, row]) => row.sort((a, b) => a.x - b.x).map((item) => item.label));
+  });
+}
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('a narrow banner puts Deny and Allow once on one row and each lasting grant on its own', async ({ page }) => {
+    await fixture(page); await send(page);
+    await requestPermission(page, 'michi_policy');
+    await expect(page.locator('.t-permission-choice')).toHaveCount(4);
+    expect(await choiceRows(page)).toEqual([['Deny', 'Allow once'], ['Always allow this tool'], ['Trust all tools for this session']]);
+    // The pair splits the row; a lasting grant spans it; none wraps its label.
+    const [deny, once, always] = await Promise.all(['Deny', 'Allow once', 'Always allow this tool'].map((name) => page.getByRole('button', { name, exact: true }).boundingBox()));
+    expect(Math.abs(deny!.width - once!.width)).toBeLessThanOrEqual(1);
+    expect(always!.width).toBeGreaterThan(deny!.width + once!.width);
+    await expectDecisionSize(page.locator('.t-permission-choice'), true);
+  });
+});
+
+test('a wide banner keeps its choices on one row', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await fixture(page); await send(page);
+  await requestPermission(page, 'michi_policy');
+  await expect(page.locator('.t-permission-choice')).toHaveCount(4);
+  expect(await choiceRows(page)).toEqual([['Deny', 'Allow once', 'Always allow this tool', 'Trust all tools for this session']]);
 });

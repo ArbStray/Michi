@@ -9,6 +9,7 @@ import { getAgentConfig, resolveRuntimeProfile } from '../agentConfig';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import { writeNodePermissionMode } from '../chatPermissions';
+import { answerSessionPermission, skipSessionUserInput, type ChatInteractionAnswers } from '../chatPermissionAnswers';
 import { writeNodeServiceTier } from '../chatServiceTier';
 import { chatNodeUnavailable } from '../chatTarget';
 import { acquireSessionRestoreLock } from '../nativeResume';
@@ -20,6 +21,7 @@ import { resolveNewThreadProfile } from '../threadProfile';
 import { recordStructureChange } from '../structureEvents';
 import type { ScheduledJobRecord, ScheduledJobRunRecord } from './repository';
 import { carryOverPrompt, threadNeedsRotation } from './scheduledOnly';
+import { runModeFields } from './validation';
 import type {
   ScheduledJobExecutor,
   ScheduledRunHandle,
@@ -28,7 +30,7 @@ import type {
 } from './scheduler';
 
 /** The slice of ChatHub the executor drives. */
-export interface ScheduledChatHub {
+export interface ScheduledChatHub extends ChatInteractionAnswers {
   startRequestedSelfTurn(args: StartRequestedSelfTurnArgs): Promise<StartedRequestedSelfTurn>;
   requestedTurnStatus(turnId: string): 'active' | 'completed' | 'cancelled' | 'error' | null;
   cancel(chatId: string, requestedTurnId?: string): boolean;
@@ -54,6 +56,7 @@ export interface ChatScheduledJobExecutorDeps {
 }
 
 const SUMMARY_MAX_CHARS = 280;
+const UNATTENDED_RUN_NOTICE = '\n\nThis is an unattended scheduled run: nobody is watching. Questions and approval requests will be refused. Complete what you can without asking.';
 
 /** Plain one-paragraph preview of an assistant reply for lists and notifications. */
 export function summarizeReply(content: string): string | null {
@@ -79,6 +82,9 @@ function runTitle(job: ScheduledJobRecord, now: number): string {
 interface TurnWatcher {
   turnId: string;
   hooks: ScheduledRunHooks;
+  unattended: boolean;
+  session: AgentSession;
+  refusalError?: string;
 }
 
 /**
@@ -130,8 +136,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
   }
 
   /**
-   * One background subscription surfaces approval / input requests from any
-   * scheduled turn so an unattended run can ask for help.
+   * Interactive runs ask for help; unattended runs refuse their own requests.
    */
   private ensureWatcher(): void {
     if (this.detachWatcher) return;
@@ -139,6 +144,28 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
       send: (chatId, event) => {
         const watcher = this.watchers.get(chatId);
         if (!watcher || event.data.turnId !== watcher.turnId) return;
+        if (watcher.unattended) {
+          if (event.event !== CHAT_STREAM_EVENTS.permissionRequest && event.event !== CHAT_STREAM_EVENTS.userInputRequest) return;
+          // Finish dispatching the request before appending its resolution.
+          queueMicrotask(() => {
+            if (this.watchers.get(chatId) !== watcher || watcher.hooks.signal?.aborted
+              || watcher.hooks.isCurrent?.() === false) return;
+            try {
+              if (event.event === CHAT_STREAM_EVENTS.permissionRequest && !watcher.session.cancelPermission) {
+                throw new Error('Session does not support denying permission requests');
+              }
+              const result = event.event === CHAT_STREAM_EVENTS.permissionRequest
+                ? answerSessionPermission(watcher.session, { requestId: event.data.requestId, cancel: true }, this.deps.chatHub)
+                : skipSessionUserInput(watcher.session, event.data.requestId, event.data.interactionId, this.deps.chatHub);
+              if (!result.ok && result.status !== 409) throw new Error(result.error);
+            } catch (error) {
+              watcher.refusalError = `Could not refuse unattended request: ${error instanceof Error ? error.message : String(error)}`;
+              log.warn('scheduler', watcher.refusalError, { turnId: watcher.turnId });
+              this.deps.chatHub.cancel(chatId, watcher.turnId);
+            }
+          });
+          return;
+        }
         if (event.event === CHAT_STREAM_EVENTS.permissionRequest) watcher.hooks.onAttention('approval');
         else if (event.event === CHAT_STREAM_EVENTS.userInputRequest) watcher.hooks.onAttention('input');
       },
@@ -151,6 +178,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
       if (hooks.signal?.aborted || hooks.isCurrent?.() === false) throw new Error('Scheduled execution was cancelled or lost scheduler ownership');
     };
     assertCurrent();
+    runModeFields(job.runMode ?? 'interactive', { ...job, visibility: job.visibility ?? 'workspace' });
     const workspace = getWorkspace(job.workspaceId);
     if (!workspace || workspace.deleted_at || workspace.purged_at) {
       throw new Error('The workspace for this job is missing or in Trash');
@@ -263,7 +291,9 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     const batch = hooks.conversationBatch ? bindConversationBatch(nodeId, job.workspaceId, hooks.conversationBatch, hooks.maintenanceContext) : null;
     this.ensureWatcher();
     const chatId = session.id;
-    this.watchers.set(chatId, { turnId, hooks });
+    const unattended = job.runMode === 'unattended';
+    const watcher: TurnWatcher = { turnId, hooks, unattended, session };
+    this.watchers.set(chatId, watcher);
     // Marked before the turn starts so its very first tool call already sees it.
     const releaseRunning = this.markRunning(nodeId);
     let cancellationAccepted = false;
@@ -286,7 +316,7 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
           nodeId,
           ownerUserId: LOCAL_AGENT_OWNER_ID,
           turnId,
-          text: job.prompt + carryOver + (batch?.prompt ?? ''),
+          text: job.prompt + carryOver + (batch?.prompt ?? '') + (unattended ? UNATTENDED_RUN_NOTICE : ''),
           displayText: job.prompt,
           userMetadata: { scheduledJobId: job.id },
           maintenanceContext: hooks.maintenanceContext,
@@ -308,7 +338,9 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
     const targetNodeId = nodeId;
     const done: Promise<ScheduledRunOutcome> = started.done
       .catch(() => undefined)
-      .then(() => ({ ...this.outcome(turnId, started.assistantId, targetNodeId),
+      .then(() => ({ ...(watcher.refusalError
+        ? { status: 'failed' as const, summary: null, error: watcher.refusalError }
+        : this.outcome(turnId, started.assistantId, targetNodeId)),
         ...(batch ? { conversationHandledTurnIds: batch.handledTurnIds(), conversationNoChangeReasons: batch.noChangeReasons() } : {}) }))
       .catch((error: unknown): ScheduledRunOutcome => ({
         status: 'failed', summary: null, error: error instanceof Error ? error.message : String(error),

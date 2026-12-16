@@ -4,7 +4,6 @@ import MarkdownContent, { type MarkdownFeatureProfile } from './MarkdownContent'
 
 const features: MarkdownFeatureProfile = {
   autoDirection: true,
-  cjk: true,
   codeDownload: true,
   codeLineNumbers: true,
   normalizeHtmlIndentation: true,

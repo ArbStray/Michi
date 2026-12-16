@@ -137,7 +137,7 @@ export function collapseOut(el: HTMLElement): { finished: Promise<void>; cancel(
   };
 }
 
-/** How long a rewritten block stays marked: the `.t-msg-flash` recipe's `--t-slow` (michiPage.css `data-rewrite-flash`). */
+/** How long a rewritten block stays marked: `--t-slow` (michiPage.css `data-rewrite-flash`). */
 const REWRITE_FLASH_MS = DUR.slow * 1000;
 /** The timer that ends each marked block's flash, so a newer flash restarts it and an older timer never cuts it short. */
 const rewriteFlashes = new WeakMap<Element, { timer: number }>();

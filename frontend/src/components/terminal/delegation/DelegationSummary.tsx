@@ -4,7 +4,7 @@ import { modelDisplayLabel } from '../../../lib/modelLabel';
 import { REASONING_LABELS } from '../PaneComposerToolbarLeft';
 import type { DelegationProfileV1, DelegationRuleV1 } from '../../../services/api/delegationPolicies';
 import { ModelAvatar } from '../multiModel/ModelAvatar';
-import { ACCESS_LABEL, modelIdLabel, taskClassLabel, tierLabel } from './delegationPresentation';
+import { accessSummary, modelIdLabel, taskClassLabel, tierLabel } from './delegationPresentation';
 
 /** A profile's runtime and model as people say them: the catalog's name for the model, else its id as words (never "openai.gpt-6.2-astra"). */
 export function useProfileLabels(profile: DelegationProfileV1, connectionId: string): { runtime: string; model: string | null } {
@@ -50,10 +50,10 @@ export function ProfileSummary({ profile, connectionId }: { profile: DelegationP
   ].filter(Boolean).join(' · ')}</>;
 }
 
-/** "Simple research → Codex GPT-6.1 Sol · Extra high · Ultrafast · Read-only". */
+/** "Simple research → Codex GPT-6.1 Sol · Extra high · Ultrafast · Read-only"; a narrowed route ends "· Workspace folder · 1 folder". */
 export function RuleSummary({ rule, profile, connectionId }: { rule: DelegationRuleV1; profile: DelegationProfileV1 | undefined; connectionId: string }) {
   return <>
     {taskClassLabel(rule.taskClass)} → {profile ? <ProfileSummary profile={profile} connectionId={connectionId} /> : `${rule.profile} (no such profile)`}
-    {` · ${ACCESS_LABEL[rule.access]}`}
+    {` · ${accessSummary(rule.access, rule.writable)}`}
   </>;
 }

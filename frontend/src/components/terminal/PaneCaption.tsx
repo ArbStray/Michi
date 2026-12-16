@@ -17,14 +17,12 @@ import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
 import type { PaneItemKind } from '../../state/paneItems';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import { CloseIcon, LockIcon, MaximizeIcon, WarningIcon } from './icons';
-import PaneZoomExit, { type ZoomHiddenPane } from './PaneZoomExit';
 
 const PANE_DRAG_MIME = 'application/x-michi-pane-id';
 const PANE_ZOOM_KEYS = kbd('shift', 'mod', 'enter');
 // The caption's controls share one height (the icon buttons are square), so
-// boxes shown side by side line up: the exit control beside a hovered × or ◆.
+// boxes shown side by side line up.
 const CONTROL_SIZE = 22;
-const NO_HIDDEN_PANES: readonly ZoomHiddenPane[] = [];
 
 function dotColorFor(streaming: boolean, error: boolean, focused: boolean): string {
   if (streaming) return 'var(--term-run)';
@@ -51,14 +49,10 @@ interface Props {
   onCloseOthers: (keepId: string) => void;
   canCloseOthers: boolean;
   onReorder: (fromId: string, toId: string) => void;
-  /** This pane fills the strip alone. */
-  zoomed?: boolean;
   /** There is more than one pane, so zooming would hide something. */
   canZoom?: boolean;
-  /** Panes the zoom hides, listed from the exit control. */
-  hiddenPanes?: readonly ZoomHiddenPane[];
-  /** Zoom this pane, or end the zoom with null. Absent where panes cannot zoom. */
-  onZoom?: (id: string | null) => void;
+  /** Zoom this pane. Absent where panes cannot zoom; a zoom shows tabs, not captions (PaneTabStrip). */
+  onZoom?: (id: string) => void;
   /** Controls of the pane's own after its title (a chat's Review toggle). */
   extra?: React.ReactNode;
 }
@@ -82,9 +76,7 @@ export default function PaneCaption({
   // TPane's existing pane-level drop zone (paneDropSide). Keeping it in
   // the API lets TPane pass reorderPane unconditionally.
   onReorder: _onReorder,
-  zoomed = false,
   canZoom = false,
-  hiddenPanes = NO_HIDDEN_PANES,
   onZoom,
   extra,
 }: Props) {
@@ -95,8 +87,8 @@ export default function PaneCaption({
   const statusChange = usePaneChromeChange(streaming ? 'running' : error ? 'error' : 'idle');
   const hasWork = kind === 'chat' && !!backgroundWork && runningWorkTotal(backgroundWork.running) > 0;
   const workChange = usePaneChromeChange(hasWork ? 'visible' : 'hidden');
-  const zoomable = !!onZoom && (zoomed || canZoom);
-  const toggleZoom = () => { if (zoomable) onZoom?.(zoomed ? null : nodeId); };
+  const zoomable = !!onZoom && canZoom;
+  const zoom = () => { if (zoomable) onZoom?.(nodeId); };
 
   const isDigest = kind === 'digest';
   const kindGlyph = kind === 'launcher' ? '+'
@@ -138,10 +130,9 @@ export default function PaneCaption({
         // Double-clicking a title bar maximizes, as on a desktop window.
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).closest('button')) return;
-          toggleZoom();
+          zoom();
         }}
         data-context-target=""
-        data-pane-zoomed={zoomed || undefined}
         data-focused={focused || undefined}
         data-focus-instant={focusChange.instant || undefined}
         // Hover and keyboard focus show the ⤢ and × (.t-reveal) and light the
@@ -225,27 +216,7 @@ export default function PaneCaption({
             <WarningIcon size="sm" data-testid="pane-caption-error" style={{ color: 'var(--term-danger)', flexShrink: 0 }} />
           </GlyphSlot>
         )}</AnimatePresence>
-        {zoomed && onZoom ? (
-          <PaneZoomExit
-            hiddenPanes={hiddenPanes}
-            shortcut={PANE_ZOOM_KEYS}
-            onZoom={onZoom}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              height: CONTROL_SIZE,
-              padding: '0 7px 0 5px',
-              flexShrink: 0,
-              borderRadius: 'var(--ui-radius-sm)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 'var(--fs-xs)',
-              lineHeight: 1,
-              cursor: 'pointer',
-              WebkitAppRegion: 'no-drag',
-            } as React.CSSProperties}
-          />
-        ) : zoomable && (
+        {zoomable && (
           <HoverTip label="Zoom pane" kbd={PANE_ZOOM_KEYS}>
             <button
               type="button"
@@ -310,10 +281,10 @@ export default function PaneCaption({
               items: [
                 ...(onZoom ? [{
                   id: 'zoom',
-                  label: zoomed ? 'Exit zoom' : 'Zoom pane',
+                  label: 'Zoom pane',
                   keys: PANE_ZOOM_KEYS,
                   disabled: !zoomable,
-                  run: toggleZoom,
+                  run: zoom,
                 }] : []),
                 { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => onClose(nodeId) },
                 {

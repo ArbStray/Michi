@@ -5,7 +5,7 @@
 
 .time-line__track { position: relative; height: 16px; overflow: hidden; border-radius: var(--ui-radius-sm); background: var(--term-alt); }
 .time-line__track i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--time-color); }
-.time-line__hours { position: relative; height: 14px; margin-top: 4px; color: var(--term-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.time-line__hours { position: relative; height: 16px; margin-top: 4px; color: var(--term-muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .time-line__hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .time-line__hours span:first-child { transform: none; }
 .time-line__hours span:last-child { transform: translateX(-100%); }

@@ -12,10 +12,13 @@ const mocks = vi.hoisted(() => ({
   onOpenUrl: vi.fn((_handler: (url: string) => void) => vi.fn()),
   prefs: { linkOpenTarget: 'internal' },
   project: { id: 'p', activeTreeId: 'tree', backendConnectionId: 'local' },
+  executeThreadCommand: vi.fn(),
 }));
+vi.mock('../../state/executeThreadCommand', () => ({ executeThreadCommand: mocks.executeThreadCommand }));
 vi.mock('../../state/chatStore', () => ({
   useChatProjects: () => ({ activeProject: mocks.project }),
   useChatActions: () => ({ openBrowserPane: mocks.openBrowserPane }),
+  useChatNodeReader: () => () => undefined,
 }));
 vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: mocks.prefs }) }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: () => mocks }));
@@ -99,10 +102,38 @@ describe('preferred link opening', () => {
   });
   it('delivers an agent URL through the same preference', async () => {
     mocks.prefs.linkOpenTarget = 'external';
-    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ request: { id: 'request', url: 'https://example.com/agent' } }) } as Response);
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ request: { kind: 'open_url', id: 'request', url: 'https://example.com/agent', expiresAt: Date.now() + 30000 } }) } as Response);
     await act(async () => { render(<Harness />); });
     expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com/agent');
     expect(mocks.openBrowserPane).not.toHaveBeenCalled();
+  });
+  const respond = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+  const acks = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/ack'))
+    .map(([url, init]) => [String(url).replace(/^.*\/ui-commands\//, ''), JSON.parse(String((init as RequestInit).body))]);
+  const command = { kind: 'manage_threads', callerNodeId: 'n', target: 'thread', operation: 'pin', treeId: 't2', rootNodeId: 'r2' };
+  it('runs a claimed thread command with the window\'s own actions and acknowledges what came of it', async () => {
+    mocks.executeThreadCommand.mockReturnValueOnce({ status: 'applied' });
+    vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith('/claim')
+      ? respond({ request: { ...command, id: 'cmd-1', expiresAt: Date.now() + 30000 } }) : respond({ accepted: true }));
+    await act(async () => { render(<Harness />); });
+    expect(mocks.executeThreadCommand).toHaveBeenCalledTimes(1);
+    expect(mocks.executeThreadCommand.mock.calls[0]![0]).toMatchObject({ operation: 'pin', treeId: 't2' });
+    expect(acks()).toEqual([['cmd-1/ack', { treeId: 'tree', status: 'applied' }]]);
+  });
+  it('acknowledges an expired command as failed without running it', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith('/claim')
+      ? respond({ request: { ...command, id: 'cmd-2', expiresAt: Date.now() - 1 } }) : respond({ accepted: true }));
+    await act(async () => { render(<Harness />); });
+    expect(mocks.executeThreadCommand).not.toHaveBeenCalled();
+    expect(acks()).toMatchObject([['cmd-2/ack', { treeId: 'tree', status: 'failed' }]]);
+  });
+  it('opens agent URLs from a backend that has only open-url/claim', async () => {
+    mocks.prefs.linkOpenTarget = 'external';
+    vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith('/ui-commands/claim')
+      ? respond('Cannot POST', 404) : respond({ request: { id: 'old', url: 'https://example.com/older', expiresAt: Date.now() + 30000 } }));
+    await act(async () => { render(<Harness />); });
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com/older');
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url).replace(/^.*\/workspaces\/p\//, ''))).toEqual(['ui-commands/claim', 'open-url/claim']);
   });
   it('starts a remote claim poll only after the remote paints', async () => {
     vi.useFakeTimers();
@@ -115,7 +146,7 @@ describe('preferred link opening', () => {
       expect(fetch).not.toHaveBeenCalled();
       await act(async () => { markRemoteFirstPaint('remote-claim'); });
       expect(fetch).toHaveBeenCalledTimes(1);
-      expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/open-url/claim');
+      expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/ui-commands/claim');
     } finally {
       Object.assign(mocks.project, original);
       resetRemoteFirstPaint();

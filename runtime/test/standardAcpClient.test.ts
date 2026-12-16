@@ -11,7 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import * as processTree from "../src/core/processTree";
 import { AcpClient, ACPError, ACPNativeSessionMissingError, type AcpLaunch, type AcpUpdate } from "../src/adapters/kiro/acpClient";
-import { ELICITATION_REQUEST_ID_BASE, KiroAcpProfile } from "../src/adapters/kiro/kiroAcpProfile";
+import { ELICITATION_REQUEST_ID_BASE, KiroAcpProfile, acpProfileFor } from "../src/adapters/kiro/kiroAcpProfile";
+import type { AcpSpecProfile } from "../src/adapters/acp/specProfile";
 import { KiroSignedOutError } from "../src/adapters/kiro/kiroSignIn";
 import { classifyAcpError } from "../src/adapters/kiro/acpErrors";
 import { nativeSessionExists, realCwd } from "../src/adapters/kiro/nativeSessionLookup";
@@ -347,7 +348,7 @@ describe("standardAcp: usage from the prompt result", () => {
     });
 
     test("only finite numbers are mapped; no usage, no summary", () => {
-        const profile = new KiroAcpProfile({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH });
+        const profile = acpProfileFor({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH }) as AcpSpecProfile;
         assert.deepEqual(profile.usageSummary(undefined, { usage: { inputTokens: 5, outputTokens: Number.NaN, thoughtTokens: "7" } }),
             { sessionUpdate: "usage_summary", source: "acp", inputTokens: 5 });
         assert.equal(profile.usageSummary(undefined, { stopReason: "end_turn" }), undefined);
@@ -383,10 +384,10 @@ describe("standardAcp: client capabilities, display name", () => {
 
     test("the display name applies to a standardAcp launch only", () => {
         const base = { binaryPath: "/b", cwd: "/w", displayName: "Antigravity" };
-        assert.equal(new KiroAcpProfile({ ...base, launch: AGY_LAUNCH }).displayName, "Antigravity");
+        assert.equal(acpProfileFor({ ...base, launch: AGY_LAUNCH }).displayName, "Antigravity");
         assert.equal(new KiroAcpProfile({ ...base, launch: { bin: "/crew", args: () => [] } }).displayName, "Kiro");
         assert.equal(new KiroAcpProfile(base).displayName, "Kiro");
-        assert.equal(new KiroAcpProfile({ binaryPath: "/b", cwd: "/w", launch: AGY_LAUNCH }).displayName, "Kiro");
+        assert.equal(acpProfileFor({ binaryPath: "/b", cwd: "/w", launch: AGY_LAUNCH }).displayName, "Kiro");
     });
 });
 
@@ -464,7 +465,7 @@ describe("standardAcp: elicitation/create", () => {
 
 describe("elicitation answers map back to the form's values", () => {
     function ask(schema: Record<string, unknown>, answer: (questions: any[]) => AcpUserAnswer[] | null) {
-        const profile = new KiroAcpProfile({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH });
+        const profile = acpProfileFor({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH }) as AcpSpecProfile;
         const pushed: Array<Record<string, any>> = [];
         let replied: unknown;
         let next = 0;
@@ -543,7 +544,7 @@ describe("elicitation answers map back to the form's values", () => {
 
     test("a form with no questions, or another mode, is cancelled", async () => {
         assert.deepEqual((await ask({}, () => [])).replied, { action: "cancel" });
-        const profile = new KiroAcpProfile({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH });
+        const profile = acpProfileFor({ binaryPath: "/fake/agy", cwd: "/work", launch: AGY_LAUNCH }) as AcpSpecProfile;
         let replied: unknown;
         const ctx = { hasSession: () => true, reply: (_id: unknown, result: unknown) => { replied = result; } } as unknown as AcpHandlerContext;
         await profile.handleIncomingRequest!({ id: "2", method: "elicitation/create", params: { sessionId: "S1", mode: "url", url: "https://example.com" } }, ctx);

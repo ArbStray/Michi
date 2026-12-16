@@ -459,6 +459,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
                 supportsReasoning: m.supportsReasoning,
                 supportedReasoningLevels: m.supportedReasoningLevels,
                 defaultReasoning: m.defaultReasoning,
+                ...(m.imageInput === false ? { imageInput: false as const } : {}),
             }));
         } catch (err) {
             console.warn(`[piRuntime] listPiModels(${provider}) failed:`, err);

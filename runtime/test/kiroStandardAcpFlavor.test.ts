@@ -159,6 +159,8 @@ function permissionRequest(requestId: number, toolCall: Record<string, any> = WR
 }
 
 const FAILED = (toolCallId: string) => ({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' });
+/** What the session injects to end a call whose approval was declined (agy never ends it itself). */
+const DECLINED = (toolCallId: string) => ({ sessionUpdate: 'tool_call_update', toolCallId, status: 'declined' });
 
 describe('AcpAgentRuntime reasoning for a standard ACP agent', () => {
     function configClient(configOptions?: unknown[]) {
@@ -429,7 +431,8 @@ describe('AcpAgentSession tool calls of a standard ACP agent', () => {
             { sessionUpdate: 'tool_call_update', toolCallId: 'm', name: 'mcp_michi_set_follow_ups', title: 'Run mcp_michi_set_follow_ups', status: 'completed' },
             { sessionUpdate: 'tool_call', toolCallId: 'w', name: 'write_file', title: 'File hello.txt', status: 'in_progress' },
         ]);
-        assert.deepEqual(events.map((event) => event.title), ['set_follow_ups', 'set_follow_ups', 'File hello.txt']);
+        // The update keeps the title the call opened with: "" (core/toolCallEvents.ts).
+        assert.deepEqual(events.map((event) => event.title), ['set_follow_ups', '', 'File hello.txt']);
     });
 
     it('shows the content of a call whose rawOutput is {}, and the text of a string output', async () => {
@@ -568,7 +571,8 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
         client.push(WRITE_FILE);
         client.push(permissionRequest(1));
         const shown = await turn.until((event) => event.kind === 'permission_request');
-        assert.equal(shown.title, 'Approve write_file?');
+        // Titled by the canonical name, as on every runtime (permissionRequestEvent); the grant keeps the agent's write_file.
+        assert.equal(shown.title, 'Approve write?');
         const trust = shown.options.find((option: any) => option.optionId === 'michi:allow_always');
         assert.equal(trust.disabled, undefined, 'Always allow this tool is offered');
         session.respondToPermission(1, 'michi:allow_always');
@@ -595,7 +599,7 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
     });
 
     for (const how of ['deny', 'cancel'] as const) {
-        it(`settles a call whose approval is ${how === 'deny' ? 'denied' : 'cancelled'} as failed`, async () => {
+        it(`settles a call whose approval is ${how === 'deny' ? 'denied' : 'cancelled'} as declined`, async () => {
             const client = fakeClient();
             const session = new AcpAgentSession('node', 'sid', standIn(client), '/w', { owner: interactive('node') });
             const turn = startTurn(session);
@@ -604,15 +608,15 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
             await turn.until((event) => event.kind === 'permission_request');
             if (how === 'deny') session.respondToPermission(1, 'deny');
             else session.cancelPermission(1);
-            const failed = await turn.until((event) => event.kind === 'tool_call_update' && event.status === 'failed');
-            assert.equal(failed.toolCallId, 'call_1');
+            const declined = await turn.until((event) => event.kind === 'tool_call_update' && event.status === 'declined');
+            assert.equal(declined.toolCallId, 'call_1');
             // agy 1.4.12 still reports the declined call as in_progress afterwards.
             client.push({ sessionUpdate: 'tool_call_update', toolCallId: 'call_1', status: 'in_progress' });
             client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
             await turn.done;
             const updates = turn.events.filter((event: any) => event.kind === 'tool_call_update' && event.toolCallId === 'call_1');
-            assert.equal((updates.at(-1) as any).status, 'failed');
-            assert.deepEqual(client.injected, [FAILED('call_1')]);
+            assert.equal((updates.at(-1) as any).status, 'declined');
+            assert.deepEqual(client.injected, [DECLINED('call_1')]);
             assert.deepEqual(how === 'deny' ? client.responses : client.cancels, how === 'deny' ? [[1, 'deny']] : [1]);
         });
     }
@@ -631,7 +635,7 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
                 client.push({ sessionUpdate: 'turn_end', stopReason: 'end_turn' });
                 await turn.done;
                 answers[decision] = { responses: client.responses, cards: turn.events.filter((event) => event.kind === 'permission_request').length };
-                if (decision === 'deny') assert.deepEqual(client.injected, standard ? [FAILED('call_1')] : [], 'settled as a declined call');
+                if (decision === 'deny') assert.deepEqual(client.injected, standard ? [DECLINED('call_1')] : [], 'settled as a declined call');
             }
             assert.deepEqual(answers, {
                 deny: { responses: [[1, 'deny']], cards: 0 },
@@ -657,7 +661,7 @@ describe('AcpAgentSession approvals of a standard ACP agent', () => {
         assert.deepEqual(asked, ['bash', 'write']);
         assert.deepEqual(client.responses, [[1, 'allow']]);
         assert.deepEqual(client.cancels, [2]);
-        assert.deepEqual(client.injected, [FAILED('call_1')]);
+        assert.deepEqual(client.injected, [DECLINED('call_1')]);
     });
 
     it('Kiro without a name sends the broker "unknown" and adds no update', async () => {

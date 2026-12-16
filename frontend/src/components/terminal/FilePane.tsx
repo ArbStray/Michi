@@ -19,7 +19,6 @@ import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backen
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { findTreeIdForNode } from '../../state/tree';
-import { requestComposerFocus } from '../../state/sourceNav/sourceNav';
 import './FilePane.css';
 
 import { FileHtmlPreview, FilePdfPreview } from './FileDocumentPreview';
@@ -116,7 +115,7 @@ function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed
 
 export default function FilePane({ item }: { item: FilePaneItem }) {
   const { projects } = useChatProjects();
-  const { focusPane, updatePaneItem, createChildChat, addPendingComment, setComposerDraft } = useChatActions();
+  const { focusPane, updatePaneItem, createChildChat, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
   useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
@@ -202,26 +201,6 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     setFeedbackError(null);
     return selection;
   }, [projects, getTargetNodes]);
-
-  const handleQuote = useCallback(
-    (text: string, _range?: Range, context?: unknown) => {
-      const selection = validatedSelection(context);
-      if (!selection?.target) return false;
-      const targetId = selection.target.nodeId;
-      const target = nodeStore.getNode(targetId);
-      setComposerDraft(targetId, {
-        value: target?.composerDraft?.value ?? '',
-        mentions: target?.composerDraft?.mentions ?? [],
-        quotedText: text,
-        quoteSource: selection.source,
-      });
-      // The quote waits in that thread's composer: show the thread and type there.
-      focusPane(targetId);
-      requestComposerFocus(targetId);
-      return true;
-    },
-    [validatedSelection, nodeStore, setComposerDraft, focusPane],
-  );
 
   const handleBranch = useCallback(
     (quoted: string, prompt: string, _anchorMessageId?: string, _range?: Range, context?: unknown) => {
@@ -462,7 +441,6 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           key={feedbackDraftKey}
           selectionDraftKey={feedbackDraftKey}
           containerRef={contentScrollRef}
-          onQuote={handleQuote}
           onBranch={handleBranch}
           onComment={handleComment}
           captureSelectionContext={captureSelectionContext}

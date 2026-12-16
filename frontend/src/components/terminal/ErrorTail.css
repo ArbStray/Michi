@@ -32,6 +32,11 @@
 }
 .error-tail__what { color: var(--term-danger-text); }
 .error-tail__rest { color: var(--term-muted); }
+/* Waiting for Michi to carry the turn on (a reset, a backoff, a sign-in):
+   not a failure yet, so no red; a clock in the muted hue and the words in
+   the text colour. */
+.error-tail[data-tone='wait'] .error-tail__mark { color: var(--term-muted); }
+.error-tail[data-tone='wait'] .error-tail__what { color: var(--term-fg); }
 
 /* The action and its ▾ read as one control: the ▾ takes the action's border. */
 .error-tail__action { display: inline-flex; align-items: stretch; }
@@ -93,6 +98,48 @@
 .error-tail__body { color: var(--term-muted); }
 .error-tail__body > p { margin: 0; }
 .error-tail__body > p + pre { margin-top: 6px; }
+/* A throttle's backoff, 1·2·4·8·16 minutes: tried is a filled dot, the
+   next try a ring around a dot, later an empty ring (shape, not only hue). */
+.error-tail__backoff {
+  display: flex;
+  align-items: flex-start;
+  margin: 2px 0 6px;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-xs);
+}
+.error-tail__backoff > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 44px;
+  color: var(--term-muted);
+}
+/* The track between two steps, from this dot's centre to the previous one's. */
+.error-tail__backoff > li + li::before {
+  content: '';
+  position: absolute;
+  top: 4.25px;
+  right: calc(50% + 8px);
+  width: calc(100% - 16px);
+  height: 1.5px;
+  background: var(--term-line);
+}
+.error-tail__backoff i {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--term-faint);
+  border-radius: var(--ui-radius-pill);
+}
+.error-tail__backoff > li[data-step='past'] i { background: var(--term-faint); }
+.error-tail__backoff > li[data-step='now'] { color: var(--term-fg); }
+.error-tail__backoff > li[data-step='now'] i {
+  border-color: var(--term-fg);
+  background: radial-gradient(circle, var(--term-fg) 0 1.5px, transparent 2px);
+}
 .error-tail__body > pre {
   max-height: 160px;
   margin: 0;

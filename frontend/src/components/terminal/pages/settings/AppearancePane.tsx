@@ -21,7 +21,7 @@ import { getElectron } from '../../../../lib/electronBridge';
  */
 const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
   'Interface font', 'Composer size', 'Sidebar timestamps', 'Window glass',
-  'Sidebar glass', 'Single-pane reading width', 'Chrome rules',
+  'Sidebar glass', 'Single-pane reading width', 'Pane dividers',
 ]);
 
 /**
@@ -30,7 +30,7 @@ const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
  * size covers it) and pane layout.
  */
 const ADVANCED_UNNAMED = ['Sidebar timestamps'];
-const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width', 'Chrome rules'];
+const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width', 'Pane dividers'];
 
 const PALETTE_CHOICES: ReadonlyArray<{ value: TerminalPalette; label: string }> = [
   { value: 'bone', label: 'Bone' },
@@ -224,15 +224,15 @@ export function AppearancePane() {
           <Radio label="Text size" opts={PHONE_TEXT_SIZES} value={prefs.phoneTextSize}
             onChange={(value) => setPref('phoneTextSize', value)} />
         </SettingsRow> : <>
-          <SettingsRow label="Density" description="Spacing of sidebar rows and messages."
+          <SettingsRow label="Density"
             control={<Segmented label="Density" opts={DENSITIES} value={prefs.sidebarDensity} onChange={(value) => setPref('sidebarDensity', value)} />} />
-          <SettingsRow label="Text size" description="Message text, in pixels."
+          <SettingsRow label="Text size"
             control={<Segmented label="Text size" opts={textSizeOptions(prefs.messageFontSize)} value={sizeLabel(prefs.messageFontSize)}
               onChange={(value) => setPref('messageFontSize', Number(value))} />} />
         </>}
         <SettingsRow label="Show thoughts" description="Thinking and plan blocks in replies, on this device."
           control={<Switch on={prefs.showThoughts} aria-label="Show thoughts" onChange={(value) => setPref('showThoughts', value)} />} />
-        <SettingsRow label="Reduce motion" description="Turns off drawer slides and pane transitions, and shows streamed text as it arrives."
+        <SettingsRow label="Reduce motion" description="Also shows streamed text as it arrives."
           control={<Switch on={prefs.reduceMotion} aria-label="Reduce motion" onChange={(value) => setPref('reduceMotion', value)} />} />
       </SettingsSection>
 
@@ -245,7 +245,7 @@ export function AppearancePane() {
         <SettingsRow label="Dim strength" labelFor={`${id}-dim`} disabled={prefs.singlePageMode || !prefs.focusDim}
           control={<Range label="Dim strength" disabled={prefs.singlePageMode || !prefs.focusDim} id={`${id}-dim`} value={dimStrength(prefs.focusDim)} min={DIM_STRENGTH_MIN} max={100} step={5} unit="%"
             onChange={(value) => { rememberDimStrength(value); setPref('focusDim', value); }} />} />
-        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Pane width mode" labelFor={`${id}-width-mode`} description="A width you drag stays."
+        <SettingsRow disabled={prefs.singlePageMode} reason={prefs.singlePageMode && "Off in single-page mode"} label="Pane width mode" labelFor={`${id}-width-mode`} description="Panes you resize keep their width."
           control={<select id={`${id}-width-mode`} className="ui-select settings-row__select" value={prefs.paneWidthMode}
             onChange={(event) => setPref('paneWidthMode', event.target.value as typeof prefs.paneWidthMode)}>
             <option value="fixed">Fixed width</option>
@@ -278,7 +278,7 @@ export function AppearancePane() {
             <ChevronRightIcon className="appearance-advanced__chevron" aria-hidden="true" />
           </button>
           {advancedOpen && <div className="appearance-advanced__rows" id={`${id}-advanced-body`}>
-          <SettingsRow label="Interface font" description="Menus, labels and message text."
+          <SettingsRow label="Interface font"
             control={<Segmented label="Interface font" opts={UI_FONT_OPTS} value={prefs.uiFont}
               onChange={(value) => setPref('uiFont', value)} />} />
           {!phone && <SettingsRow label="Composer size" labelFor={`${id}-composer`}
@@ -302,8 +302,8 @@ export function AppearancePane() {
                 <label className="appearance-full-width"><Switch aria-label="Full width" on={prefs.singlePaneContentWidth === null}
                   onChange={full => setPref('singlePaneContentWidth', full ? null : DEFAULT_PREFS.singlePaneContentWidth)} />Full</label>
               </div>} />
-            <SettingsRow label="Chrome rules" description="Lines between panes."
-              control={<Switch on={prefs.paneRules} aria-label="Chrome rules" onChange={(value) => setPref('paneRules', value)} />} />
+            <SettingsRow label="Pane dividers"
+              control={<Switch on={prefs.paneRules} aria-label="Pane dividers" onChange={(value) => setPref('paneRules', value)} />} />
           </>}
           </div>}
         </div>

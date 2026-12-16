@@ -225,7 +225,7 @@ for (const scenario of [
 });
 
 for (const reduced of [false, true]) {
-  test(`opening a pane lands every track and caption in the first frame; only its content fades in${reduced ? ', and under reduced motion the strip jumps to it' : ', and the strip scrolls to it'}`, async ({ page }, info) => {
+  test(`opening a pane lands every track and caption in the first frame; ${reduced ? 'under reduced motion its content is there too, with no fade, and the strip jumps to it' : 'only its content fades in, and the strip scrolls to it'}`, async ({ page }, info) => {
     if (reduced) await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 1480, height: 900 });
     const fades = await recordAnimations(page, 'pane-entry-surface');
@@ -234,7 +234,8 @@ for (const reduced of [false, true]) {
     await info.attach('open', { body: JSON.stringify(sampled, null, 2), contentType: 'application/json' });
     expectOneFrame(sampled, ['root', 'second', 'third']);
     // The new pane's wrapper is opaque from the first frame; what it holds goes from 0 to 1 over 120ms, in place.
-    expect(await fades()).toEqual([THE_FADE]);
+    // Reduced motion is no motion: nothing fades.
+    expect(await fades()).toEqual(reduced ? [] : [THE_FADE]);
     for (const frame of sampled) {
       expect(frame.wrapper!.opacity).toBe('1');
       expect(frame.wrapper!.background).not.toBe('rgba(0, 0, 0, 0)');

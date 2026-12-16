@@ -229,6 +229,7 @@ function parseItemWork(value: unknown): CompanionItemWorkDto | null {
     summary: nullableString(value.summary),
     endedAt: nullableNumber(value.endedAt),
     stale: value.stale === true,
+    ...(value.neverOpened === true ? { neverOpened: true as const } : {}),
   };
 }
 

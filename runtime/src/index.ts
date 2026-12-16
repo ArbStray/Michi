@@ -36,7 +36,13 @@ export * from './contract/tools';
 export * from './contract/permissions';
 
 // Chat approvals: one-time, session and always-allow answers over the host permission port.
-export * from './core/approvals';
+// Named, not `export *`: the module also holds the adapters' permission_request
+// builder (permissionRequestEvent), which hosts never call; an adapter outside
+// this package reaches it as `core/approvals`.
+export {
+  ApprovalCoordinator, approvalCoversTool, chatApprovalOptions, forcedApprovalOptions,
+  type ApprovalCoordinatorOptions, type ToolNameCanonicalizer,
+} from './core/approvals';
 
 // Skills: the block a host sends for a skill a runtime does not run itself, and SKILL.md folder scans.
 export {
@@ -75,3 +81,6 @@ export type {
   WorkflowScriptRoleViewV1, WorkflowScriptSource, WorkflowScriptTemplateRefV1,
   WorkflowStartedByDto,
 } from 'michi-shared';
+
+export { CR_WAKE_EVENT_KINDS } from 'michi-shared';
+export type { CrWakeEventKind, CrWakeSource, AutoContinuePlan, PlannedAutoContinueReason } from 'michi-shared';

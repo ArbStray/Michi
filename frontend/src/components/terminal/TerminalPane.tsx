@@ -1,3 +1,4 @@
+import { bindTerminalPaste, failTerminalPaste } from '../../state/terminalPaste';
 import { TerminalStatusHeader } from './TerminalStatusHeader';
 import { useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
@@ -13,6 +14,7 @@ import { terminalTargetForPane } from '../../state/terminalTarget';
 import BackendTerminalPane from './BackendTerminalPane';
 import { terminalTheme } from './terminalTheme';
 import { createPaneTerminal, paneSmoothScrollDuration } from './terminalXterm';
+import { usePaneTerminalLinks } from './usePaneTerminalLinks';
 
 export default function TerminalPane({ item }: { item: TerminalPaneItem }) {
   const target = terminalTargetForPane(item);
@@ -29,6 +31,7 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
   const terminalRef = useRef<Terminal | null>(null);
   const { style: shellStyle, recede } = usePaneShellStyle(item.id);
   const hostRef = useRef<HTMLDivElement>(null);
+  const links = usePaneTerminalLinks(item);
   const [status, setStatus] = useState<'connecting' | 'ready' | 'unavailable' | 'exited'>('connecting');
   const [exitCode, setExitCode] = useState<number | null>(null);
 
@@ -39,11 +42,14 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
       setStatus('unavailable');
       return;
     }
+    let disposed = false;
+    let unbindPaste: (() => void) | undefined;
     const terminal = createPaneTerminal(host);
     terminalRef.current = terminal;
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
+    const linkProvider = links(terminal);
     const applyFit = () => {
       try {
         fit.fit();
@@ -58,6 +64,8 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
     });
     const offExit = electron.onTerminalExit?.((surfaceId, code) => {
       if (surfaceId !== item.surfaceId) return;
+      unbindPaste?.();
+      failTerminalPaste(item.id);
       setExitCode(code);
       setStatus('exited');
       terminal.write(`\r\n\x1b[90m[process exited with code ${code}]\x1b[0m\r\n`);
@@ -65,29 +73,39 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
     requestAnimationFrame(applyFit);
     electron.terminalCreate(item.surfaceId, item.cwd, terminal.cols, terminal.rows)
       .then((snapshot) => {
+        if (disposed) return;
         if (snapshot.data) terminal.write(snapshot.data);
         if (snapshot.exited) {
+          failTerminalPaste(item.id);
           setExitCode(snapshot.exitCode ?? 0);
           setStatus('exited');
         } else {
+          unbindPaste = bindTerminalPaste(item.id, (data) => electron.terminalWrite?.(item.surfaceId, data));
           setStatus('ready');
           requestAnimationFrame(() => terminal.focus());
         }
       })
       .catch((error) => {
+        if (disposed) return;
+        failTerminalPaste(item.id, error instanceof Error ? error : new Error('The terminal could not start.'));
         setStatus('unavailable');
         terminal.write(`\r\n\x1b[31m${error instanceof Error ? error.message : 'Unable to start terminal'}\x1b[0m\r\n`);
       });
     return () => {
+      disposed = true;
+      unbindPaste?.();
       resizeObserver.disconnect();
       inputDisposable.dispose();
       offData?.();
       offExit?.();
+      linkProvider.dispose();
       terminalRef.current = null;
       terminal.dispose();
       // The PTY deliberately stays alive. Closing the pane, not unmounting the
       // Dashboard during navigation, owns terminalDestroy.
     };
+    // `links` reads the pane's latest handlers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.cwd, item.surfaceId]);
 
   useEffect(() => {

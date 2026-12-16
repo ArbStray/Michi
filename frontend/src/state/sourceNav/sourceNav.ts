@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import type { ThreadCardItem } from 'michi-shared';
 import { backendEntityId } from '../../config/backendIdentity';
+import { frameDeadline } from '../../lib/frameDeadline';
 import { describePageReference, fetchSourcePreview } from './sourceApi';
 
 /** Where in Spaces a jump to a conversation started, and so where "Back" returns. */
@@ -214,19 +215,19 @@ export function captureScroll(from: Element | null): SourceScroll | null {
   return name ? { selector: `.terminal-content-col ${name}`, top: scroller.scrollTop } : null;
 }
 
-const RESTORE_FRAMES = 180;
+const RESTORE_MS = 3000;
 
-/** Set the scroll position once the page has rendered enough to hold it; gives up after about three seconds. */
+/** Set the scroll position once the page has rendered enough to hold it; gives up after three seconds. */
 export function restoreScroll(scroll: SourceScroll): () => void {
   let frame = 0;
-  let tries = 0;
+  const inTime = frameDeadline(RESTORE_MS);
   const step = () => {
     const element = document.querySelector<HTMLElement>(scroll.selector);
     if (element && element.scrollHeight - element.clientHeight >= scroll.top) {
       element.scrollTop = scroll.top;
       if (element.scrollTop >= scroll.top - 1) return;
     }
-    if (++tries < RESTORE_FRAMES) frame = requestAnimationFrame(step);
+    if (inTime()) frame = requestAnimationFrame(step);
   };
   frame = requestAnimationFrame(step);
   return () => cancelAnimationFrame(frame);

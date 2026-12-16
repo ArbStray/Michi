@@ -12,9 +12,10 @@ import {
 } from './companionMessageMetadata';
 import type { ThreadMessageSource } from './threadMessage';
 import type { AgentRunWakeSource } from './agentRunWake';
+import type { CrWakeSource } from './crWake';
 import type { StartedFromSource } from './startedFrom';
 import { isFormFieldValue, parseFormField, type FormField, type FormFieldValue } from './formField';
-import type { AutoContinueSource, TurnEndMark } from './turnEnd';
+import type { AutoContinuePlan, AutoContinueSource, TurnEndMark } from './turnEnd';
 import type { SkillMessageMetadata } from './skills';
 import {
   parseSubagentActivityPayload,
@@ -92,11 +93,22 @@ export interface DurableMessageMetadata {
    */
   autoContinue?: AutoContinueSource;
   /**
+   * On a failed turn's assistant message: the continuation Michi scheduled
+   * for it, while one waits (services/autoContinue.ts). See AutoContinuePlan.
+   */
+  autoContinuePlan?: AutoContinuePlan;
+  /**
    * On a user message: Michi sent it to wake the chat for its Agent Runs
    * (backend services/wakes/, agents/runs/agentRunWakeSources.ts), with the
    * prompt the agent got as its text. Michi's, not the user's.
    */
   agentRunWake?: AgentRunWakeSource;
+  /**
+   * On a user message: Michi sent it to wake the chat because a CR the chat
+   * follows changed (backend services/crFollow/), with the prompt the agent
+   * got as its text. Michi's, not the user's; drawn with its source line.
+   */
+  crWake?: CrWakeSource;
   /**
    * On a user message: the user sent it to carry on with or redo the turn of
    * an earlier user message of the same chat (Resume, Continue, Retry), so
@@ -397,8 +409,12 @@ export interface ChatStreamPayloads {
     nodeCompletionSeq?: number;
     nodeSeenCompletionSeq?: number;
   };
-  /** `code` is machine-readable when present, e.g. META_AGENT_GUARD_ERROR_CODE (metaAgent.ts). */
-  error: { message: string; code?: string; recoverable?: boolean; completedAt?: number };
+  /**
+   * `code` is machine-readable when present, e.g. META_AGENT_GUARD_ERROR_CODE (metaAgent.ts).
+   * `resetsAt` (epoch ms): when the provider said the usage limit that refused the turn resets,
+   * as its runtime read it (`provider_limited`); absent when the provider gave no time.
+   */
+  error: { message: string; code?: string; recoverable?: boolean; completedAt?: number; resetsAt?: number };
   turn_start: {
     turnId: string;
     assistantId: string;
@@ -767,6 +783,7 @@ const parsers = {
     code: optionalString(data.code),
     ...(typeof data.recoverable === 'boolean' ? { recoverable: data.recoverable } : {}),
     completedAt: optionalFiniteNumber(data.completedAt),
+    ...(optionalFiniteNumber(data.resetsAt) !== undefined ? { resetsAt: optionalFiniteNumber(data.resetsAt) } : {}),
   }),
   turn_start: (data) => {
     const assistantMetadata = parseTurnStartAssistantMetadata(data.assistantMetadata);

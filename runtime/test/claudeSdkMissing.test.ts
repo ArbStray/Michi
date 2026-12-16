@@ -34,8 +34,8 @@ test('a host without the Claude Agent SDK gets the public ClaudeSdkMissingError 
   assert.throws(() => withUnresolvable(SDK, cause, () => loadClaudeSdk()), (error: unknown) => {
     assert.ok(error instanceof ClaudeSdkMissingError);
     assert.equal(error.name, 'ClaudeSdkMissingError');
-    assert.match(error.message, /needs @anthropic-ai\/claude-agent-sdk@0\.3\.306, an optional peer dependency of michi-runtime/);
-    assert.match(error.message, /npm install @anthropic-ai\/claude-agent-sdk@0\.3\.306$/);
+    assert.match(error.message, /needs @anthropic-ai\/claude-agent-sdk@0\.3\.337, an optional peer dependency of michi-runtime/);
+    assert.match(error.message, /npm install @anthropic-ai\/claude-agent-sdk@0\.3\.337$/);
     assert.equal(error.cause, cause);
     return true;
   });

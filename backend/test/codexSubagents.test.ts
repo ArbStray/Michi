@@ -78,7 +78,8 @@ describe('Codex collaboration subagents', () => {
   it('renders spawnAgent as a delegation chip and builds the roster from receiverThreadIds', () => {
     const events = replay();
     const chips = events.filter((e) => e.kind === 'tool_call') as Array<{ toolCallId: string; title: string; kindType?: string }>;
-    assert.deepEqual(chips.map((c) => [c.title, c.kindType]), [['Spawn agent', 'subagent'], ['Wait for agents', 'tool']]);
+    // Only spawnAgent delegates; waiting on agents is ACP's `other`.
+    assert.deepEqual(chips.map((c) => [c.title, c.kindType]), [['Spawn agent', 'subagent'], ['Wait for agents', 'other']]);
 
     const roster = fold(events);
     assert.equal(roster.length, 1);

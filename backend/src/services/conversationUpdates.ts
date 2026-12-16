@@ -10,7 +10,7 @@ import {
 import { getDb, runInTransaction } from './db';
 import { getWorkspace } from './dbRepository';
 import { assertPaneInspectionCaller, type PaneInspectionCaller } from './paneInspection';
-import { conversationCompletionCounter, readableCompletedTurns, readableTurnsFrom } from './conversationFeed';
+import { conversationCompletionCounter, readableCompletedTurns, readableTurnsFrom, type ConversationFeedOptions } from './conversationFeed';
 
 export { conversationCompletionCounter, readableTurnsFrom };
 
@@ -78,7 +78,7 @@ function turnMessages(turn: ConversationUpdate): ConversationUpdateMessage[] | '
 }
 
 /** All authorization, upper bound, counts and this page use one short SQLite snapshot. */
-export function readConversationUpdates(caller: PaneInspectionCaller, raw: unknown): ConversationUpdates {
+export function readConversationUpdates(caller: PaneInspectionCaller, raw: unknown, options: ConversationFeedOptions = {}): ConversationUpdates {
   const input = parseReadConversationUpdatesInput(raw);
   return runInTransaction(() => {
     const cloud = process.env.MICHI_CLOUD === '1';
@@ -98,7 +98,7 @@ export function readConversationUpdates(caller: PaneInspectionCaller, raw: unkno
     if (input.after > through || through > current) {
       throw new ConversationUpdatesError('cursor_invalid', 'Expected after <= through <= current workspace counter');
     }
-    const { from, args } = readableCompletedTurns({ workspaceId: caller.workspaceId, ownerUserId: caller.ownerUserId, after: input.after, through });
+    const { from, args } = readableCompletedTurns({ workspaceId: caller.workspaceId, ownerUserId: caller.ownerUserId, after: input.after, through }, options);
     const db = getDb();
     const byNode = db.prepare(`SELECT n.id AS nodeId, n.tree_id AS treeId, COUNT(*) AS newTurnCount ${from} GROUP BY n.id ORDER BY n.id`)
       .all(...args) as unknown as ConversationUpdates['byNode'];

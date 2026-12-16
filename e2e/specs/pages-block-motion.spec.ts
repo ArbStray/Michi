@@ -126,21 +126,23 @@ test('blocks the agent writes rise in 40ms apart and the one it removes collapse
   expect(of(samples, 'mine').every((s) => s.opacity === 1 && s.transform === 'none'), 'own block settled').toBe(true);
   expect(of(samples, 'background-4').some((s) => s.leaving), 'own delete in one frame').toBe(false);
 
-  // Reduced motion: the arrival is a fade with no rise; the removed block fades, keeping its room until it goes.
+  // Reduced motion is no motion: the new block is there with no rise and no fade, and the removed one is gone at once.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   read = await record(page);
-  await save('agent', (blocks) => [...blocks.filter((block) => block.id !== 'background-3'), markdown('new-4', 'Reduced: a fade only.')]);
+  await save('agent', (blocks) => [...blocks.filter((block) => block.id !== 'background-3'), markdown('new-4', 'Reduced: simply there.')]);
   await expect(list.locator('[data-block-id="new-4"]')).toBeVisible();
   await settled(list);
   await expect(list.locator('[data-block-id="background-3"]')).toHaveCount(0);
   samples = await read();
   const reduced = of(samples, 'new-4');
-  expect(reduced[0].opacity).toBeLessThan(0.5);
+  const fading = (s: Sample) => s.opacity > 0 && s.opacity < 1;
+  expect(reduced.filter(fading), 'no frame of a fade').toEqual([]);
+  expect(reduced.at(-1)!.opacity).toBe(1);
   expect(reduced.every((s) => s.transform === 'none'), 'no rise').toBe(true);
   const reducedGone = of(samples, 'background-3').filter((s) => s.leaving);
-  expect(reducedGone.length).toBeGreaterThanOrEqual(2);
-  expect(new Set(reducedGone.map((s) => Math.round(s.height))).size, 'its height holds').toBe(1);
-  expect(reducedGone.at(-1)!.opacity).toBeLessThan(reducedGone[0].opacity);
+  // Motion takes a skipped exit out a frame or two after the save.
+  expect(reducedGone.length, 'gone at once').toBeLessThanOrEqual(3);
+  expect(reducedGone.filter(fading), 'no frame of a fade out').toEqual([]);
   expect(errors).toEqual([]);
 });
 

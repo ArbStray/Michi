@@ -1,6 +1,6 @@
 # Response time, context and usage
 
-Applies to: ordinary chats; provider metrics vary by runtime/model. Source checked: 2026-11-12. No latency target, price or billing equivalence is implied.
+Applies to: ordinary chats; provider metrics vary by runtime/model. Source checked: 2026-12-13. No latency target, price or billing equivalence is implied.
 
 ## Why is a response taking so long?
 
@@ -14,6 +14,7 @@ Before adjusting a prompt, identify the phase:
 | Tool execution | Active command/network/tool call | Inspect that operation's output and duration |
 | Waiting for permission/input | Approval or question card | Answer it |
 | Queue or capacity | Queued message, concurrency/capacity error | Inspect current work; avoid duplicate sends |
+| Provider limits | Activity such as `Rate limited · retrying 2/10`; a failed turn line reading **Throttled · retrying in 3:42** or **Usage limit reached · resumes at 14:05** | Wait, or use the line and its ▾: **Retry now**, **Retry on <model>**, **Switch model…**, or **Don’t resume** / **Don’t retry** to stop waiting. With Settings › Michi › **Auto-continue your chats** on, a throttled turn is retried after 1, 2, 4, 8 and 16 minutes and a usage-limited one once its limit resets |
 | Connection loss | Disconnected stream/backend | Reconnect to the original chat first |
 
 A slow tool, a long reasoning phase and a lost stream require different fixes. Moving instructions between prompt roles does not resolve all of them.
@@ -22,7 +23,7 @@ A slow tool, a long reasoning phase and a lost stream require different fixes. M
 
 1. Keep the same backend, Runtime and model.
 2. Start a small fresh test chat so that a long existing history does not dominate.
-3. Use a lower supported reasoning level where appropriate.
+3. Use a lower supported reasoning level where appropriate: the gauge on the composer's model chip shows the level, and the chip opens the picker with its **Thinking effort** slider. A bolt on the chip means a speed tier is on.
 4. Measure time to first useful output and total completion, including tool/approval waits.
 5. Compare output quality as well as time; do not replace a complex task's evidence with a trivial benchmark.
 
@@ -34,7 +35,7 @@ Stable role, project conventions and output rules belong in the appropriate inst
 
 Avoid repeating a full manual on every user turn. Keep concise standing guidance and retrieve detailed documents when needed. `michi_docs` is designed for on-demand reads rather than full-manual injection.
 
-System-role content still consumes context; role alone does not make it free or guarantee lower latency. Provider prompt caching, context reuse and reasoning behavior vary. Measure the installed Runtime instead of promising a specific speedup.
+System-role content still consumes context; role alone does not make it free or guarantee lower latency. Provider prompt caching, context reuse and reasoning behavior vary. Measure the installed Runtime instead of promising a specific speedup. For Claude, Settings › Runtime & model › Model › **Prompt cache** sets how long a chat's cached prompt lasts, **1 hour** (default) or **5 minutes**: a reply within that interval starts sooner, and one-hour cache writes cost more. It applies to Claude chats started afterwards.
 
 Custom templates must preserve Michi's tool configuration and output conventions. A shorter template that removes integration requirements can make tools or UI behavior fail. See `crew` and `custom-agents`.
 
@@ -54,8 +55,9 @@ Before a long handoff, save the current goal, verified state, files, decisions a
 | Context usage | Estimate/report of occupied model context where supported | Total accumulated billable usage |
 | Provider credits/quotas | Provider-side entitlement/limits | A universal Michi balance |
 | Supplier invoice/account usage | Provider's billing record | Something Michi can infer exactly from every transcript |
+| Settings › Time | How long each thread, Page, mock or file was in front of you (**Today**, **7 days**, **30 days**; by **Item** or **Workspace**) | Model usage, or time an agent worked unseen |
 
-The line under an answer shows its time and what the runtime reported: tokens, else a cost or credits (marked *estimated* when it is an estimate), or *usage unverifiable*. Hover it for the duration, the input/cached/output/reasoning breakdown and the share of context used, where reported. The last answer keeps the line showing; earlier ones show it on hover.
+The line under an answer shows its time and what the runtime reported: tokens, else a cost or credits (marked *estimated* when it is an estimate), or *usage unverifiable*. Hover it for the duration, the input/cached/output/reasoning breakdown and the share of context used, where reported. Pi reports a cost only for models whose price it knows. The last answer keeps the line showing; earlier ones show it on hover.
 
 Do not add cumulative snapshots as if each were a new increment. Do not invent a token count, price or cost when the runtime did not provide it. Check the actual provider account for billing, model access and current prices.
 

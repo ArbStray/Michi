@@ -1,9 +1,12 @@
 import React from 'react';
 import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ThreadMessageSource } from 'michi-shared';
+import type { ReviewSource, ThreadMessageSource } from 'michi-shared';
 import type { ChatMessage } from '../../state/chatTypes';
 import { MessageBlock } from './MessageBlock';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CodeReviewIcon } from './icons';
+import { ReviewDataContext, type ReviewDataPort } from './review/reviewDataPort';
 import type { MultiModelBranchControls } from './multiModelBranch';
 import { openCompanionPanel } from '../../state/companion/companionPanel';
 
@@ -212,6 +215,9 @@ describe('MessageBlock: a failed plan step\'s error tail', () => {
 describe('MessageBlock: who sent the input', () => {
   it.each<[Partial<ChatMessage>, string]>([
     [{ autoContinue: { n: 2, of: 3, reason: 'max_tokens', fromTurnId: 't1' } }, 'Automatic continuation 2/3'],
+    [{ autoContinue: { n: 1, of: 1, reason: 'limited', fromTurnId: 't1' } }, 'Resumed after usage limit reset'],
+    [{ autoContinue: { n: 3, of: 5, reason: 'throttled', fromTurnId: 't1' } }, 'Retried after throttling · try 3'],
+    [{ autoContinue: { n: 1, of: 3, reason: 'auth', fromTurnId: 't1' } }, 'Resumed after SSH sign-in'],
     [{ id: 'u-self-n1-agent-watch-watch-123' }, 'Michi started this turn'],
   ])('opens a system input as plain text without a user edit action', (source, caption) => {
     const { container, getByRole, getByText, queryByRole } = renderMessage({ text: 'Continue the work.', ...source }, { onEdit: vi.fn() });
@@ -251,6 +257,59 @@ describe('MessageBlock: who sent the input', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(getByRole('button', { name: 'Today' }));
     expect(openCompanionPanel).toHaveBeenLastCalledWith({ focusItem: 'cmi-1' });
+  });
+
+  it('names the CR a follow\'s wake is about, by its name, and unfolds the prompt from its line', async () => {
+    const { container, getByRole, getByText, queryByText } = renderMessage(
+      { id: 'u-self-n1-crw-1', text: 'CR-123456 changed.', crWake: { cr: 'CR-123456', events: ['comment'] } },
+      { onEdit: vi.fn() },
+    );
+    expect(container.textContent).toContain('From CR-123456');
+    expect(container.querySelector('.mm-plan-result__line svg')?.outerHTML).toBe(renderToStaticMarkup(<CodeReviewIcon />));
+    expect(container.textContent).not.toContain('Michi started this turn');
+    expect(container.querySelector('.terminal-message-user')).toBeNull();
+    const link = getByText('CR-123456');
+    expect(link.tagName).toBe('SPAN');
+    // Folded at first, like Michi's other prompts. The label is plain text in this build; the line's toggle unfolds the prompt.
+    expect(queryByText('CR-123456 changed.')).toBeNull();
+    expect(queryByText('CR-123456 changed.')).toBeNull();
+    // A wake recorded before its comments were named: why, without a count, and the prompt when unfolded.
+    fireEvent.click(getByRole('button', { name: 'From CR-123456 · ↩ Replied' }));
+    await waitFor(() => expect(getByText('CR-123456 changed.').closest('.terminal-message-system')).toBeTruthy());
+  });
+
+  it('says why a CR wake came, in Today’s words, and unfolds to its comments read from the CR, not the prompt', async () => {
+    const source: ReviewSource = {
+      ref: { kind: 'cr', crId: 'CR-24816', pair: { from: 'base', to: 3 } },
+      files: [],
+      threads: [
+        { id: 'r3p1', resolved: false, anchor: { path: 'Pkg/src/net/reconnect.ts', side: 'new', startLine: 44, endLine: 44, lineText: '', contextBefore: [], contextAfter: [] },
+          comments: [{ id: 'r3p1', author: 'ann', createdAt: 1, published: true, body: 'This **retry** never backs off. Use the jittered helper.' }] },
+        { id: 'r3p2', resolved: false, anchor: null, comments: [{ id: 'r3p2', author: 'bob', createdAt: 2, published: true, body: 'Ship it after that' }] },
+        { id: 'r2p9', resolved: false, anchor: null, comments: [{ id: 'r2p9', author: 'cy', createdAt: 0, published: true, body: 'An older one' }] },
+      ],
+    };
+    const loadSource = vi.fn(async () => source);
+    const port: ReviewDataPort = { loadSource, loadFileDiff: vi.fn() };
+    const { container, getByRole, queryByText } = render(
+      <ReviewDataContext.Provider value={port}>
+        <MessageBlock
+          m={{ id: 'u-self-n1-crw-2', role: 'user', text: 'CR-24816 changed.', toolCalls: [], streaming: false,
+            crWake: { cr: 'CR-24816', events: ['comment', 'analyzer'], comments: ['r3p1', 'r3p2'], analyzers: ['Dry Run Build'] } } as ChatMessage}
+          index={0} isDark={false} copyText={() => ''} showThoughts={false} density="comfortable"
+        />
+      </ReviewDataContext.Provider>,
+    );
+    const line = container.querySelector('.mm-plan-result__line')!;
+    expect(line.textContent).toContain('From CR-24816 · ↩ Replied · 2 comments · ✕ Dry Run Build failed');
+    expect(loadSource).not.toHaveBeenCalled();
+    fireEvent.click(getByRole('button', { name: /^From CR-24816/ }));
+    const list = await within(container).findByTestId('cr-wake-comments');
+    expect(loadSource).toHaveBeenCalledWith({ kind: 'cr', crId: 'CR-24816' }, expect.anything());
+    const rows = [...list.querySelectorAll('li')].map((row) => row.textContent);
+    expect(rows).toEqual(['ANreconnect.ts:44This retry never backs off.', 'BOShip it after that']);
+    expect(within(list).getByRole('img', { name: 'ann' })).toBeTruthy();
+    expect(queryByText('CR-24816 changed.')).toBeNull();
   });
 
   it('draws what the user handed over with ✦ as their message from Today, without Edit', () => {

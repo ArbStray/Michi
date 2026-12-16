@@ -51,7 +51,8 @@ export function saysNothing(tool: ToolCallState): boolean {
 
 /** Calls that only manage the agent's own work (loading tool schemas, its plan): left out of a run's sentence. */
 export function isPlumbing(tool: ToolCallState): boolean {
-  return tool.title === 'ToolSearch' || tool.title === 'TodoWrite' || isTaskListCall(tool);
+  // Claude's ToolSearch and Codex's tool_search both load deferred tools' schemas.
+  return tool.title === 'ToolSearch' || tool.title === 'tool_search' || tool.title === 'TodoWrite' || isTaskListCall(tool);
 }
 
 export function objectOf(tool: ToolCallState, kind: PhraseKind): string {

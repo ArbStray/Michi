@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 import { frontendManualChunk } from './viteChunks';
 
 const packageRequire = createRequire(import.meta.url);
+const testGuards = packageRequire('../scripts/testGuards.cjs');
 const fontAssetDirectories = [
   '@fontsource/geist',
   '@fontsource/geist-mono',
@@ -20,8 +21,23 @@ function restrictedRuntimeBuildFlag(): string {
   return process.env.VITE_MICHI_RESTRICTED_RUNTIMES ?? '0';
 }
 
+// Answers which checkout this dev server serves, so e2e/playwright.config.ts reuses a running server only when
+// it is its own (testGuards.devServerOwner). The answer is a hash of the checkout path, not the path.
+const checkoutIdentity = (): Plugin => ({
+  name: 'michi-checkout-identity',
+  apply: 'serve',
+  configureServer(server) {
+    const id: string = testGuards.checkoutId();
+    server.middlewares.use(testGuards.CHECKOUT_PATH, (req, res, next) => {
+      if (req.method !== 'GET') return next();
+      res.setHeader('content-type', 'text/plain');
+      res.end(id);
+    });
+  },
+});
+
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), checkoutIdentity()],
   base: './',
   define: {
     'import.meta.env.VITE_MICHI_RESTRICTED_RUNTIMES': JSON.stringify(restrictedRuntimeBuildFlag()),

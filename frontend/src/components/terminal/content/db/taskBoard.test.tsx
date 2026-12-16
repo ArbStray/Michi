@@ -49,6 +49,9 @@ describe('the task board', () => {
     expect(first.textContent).toContain('Next: Decide camelCase or snake_case');
     expect(within(first).getAllByRole('button').map((button) => button.textContent)).toEqual(['Schema naming', 'Tests', 'Docs pass']);
     expect(within(first).getByText('+1')).toBeTruthy();
+    // Done is folded to its heading until its line is pressed.
+    expect(screen.queryByText('Ship docs')).toBeNull();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: 'Done 1' }));
     expect(cardOf('Ship docs').textContent).not.toContain('Next:');
     expect(within(screen.getByRole('region', { name: 'To do' })).queryByText('No conversations yet')).toBeNull();
     // Status heads draw the task status glyph, apart from conversation dots.
@@ -115,11 +118,12 @@ describe('a task database’s core columns', () => {
   });
 });
 
-it('fades the Done check at full size when motion is reduced', () => {
+it('puts the Done check there at once when motion is reduced: no scale, no fade, the old status gone', () => {
   const glyph = (status: string) => <MotionConfig reducedMotion="always"><TaskStatusGlyph status={status} /></MotionConfig>;
   const { container, rerender } = render(glyph('doing'));
   rerender(glyph('done'));
   const layer = container.querySelector('[data-status="done"]')!.parentElement!;
   expect(layer.style.transform).not.toContain('scale(');
-  expect(layer.style.opacity).toBe('0');
+  expect(layer.style.opacity).toBe('');
+  expect(container.querySelectorAll('[data-status]')).toHaveLength(1);
 });

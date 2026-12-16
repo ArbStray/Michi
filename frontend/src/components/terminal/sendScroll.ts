@@ -50,6 +50,8 @@ export function glideToTail(el: HTMLElement, opts: SendGlideOptions): () => void
     opts.onFrame?.();
   }
   let settled = false;
+  /** The end the last frame aimed at; a frame that finds it moved rebases `from`. */
+  let aim = end;
   // Assigned once the animation starts; stop() can run before (an early wheel).
   const anim: { controls?: { stop: () => void } } = {};
   const offs: Array<() => void> = [];
@@ -72,7 +74,14 @@ export function glideToTail(el: HTMLElement, opts: SendGlideOptions): () => void
     ease: (opts.timing ?? SEND_GLIDE).ease,
     onUpdate: (p) => {
       if (settled) return;
-      el.scrollTop = from + (opts.target() - from) * p;
+      const next = opts.target();
+      if (next !== aim && p < 1) {
+        // This frame stays where the old end put it, and the rest of the curve
+        // covers the change, so content landing mid-glide moves the end, not the thread.
+        from += ((aim - next) * p) / (1 - p);
+        aim = next;
+      }
+      el.scrollTop = from + (next - from) * p;
       opts.onFrame?.();
     },
     onComplete: () => {

@@ -1,6 +1,6 @@
 # Getting started with Michi
 
-Applies to: ordinary chats in desktop/web, with local or connected remote backends. Source checked: 2026-11-12. Runtime availability depends on the backend installation. This is a source-reviewed guide, not a live test of your credentials.
+Applies to: ordinary chats in desktop/web, with local or connected remote backends. Source checked: 2026-12-13. Runtime availability depends on the backend installation. This is a source-reviewed guide, not a live test of your credentials.
 
 ## Install, launch and update
 
@@ -26,20 +26,11 @@ Success check: the workspace shows the intended folder and backend. A laptop pat
 
 ## 2. Connect one runtime
 
-Open Settings → Runtime & model for the backend you are using. Choose an available runtime and model. A runtime is the agent engine; a model is the model it uses.
-
-| Runtime | What must be ready on the backend machine |
-| --- | --- |
-| Kiro | `kiro-cli` installed and authenticated |
-| Kiro Crew | Official local Gateway running; complete `crew`, including required Michi MCP and sessionApproval |
-| Pi | Provider credentials configured; no separate agent CLI |
-| Claude | Claude CLI installed and authenticated/configured |
-| Codex | Codex CLI installed and authenticated/configured |
-| Antigravity | Off by default: the backend must start with `MICHI_ENABLE_ANTIGRAVITY=1` (or `antigravity` in `MICHI_ENABLED_RUNTIMES`); `agy` installed and signed in |
+Open Settings › Runtime & model for the backend you are using. Under Model, the **New chats** row (**Pick a runtime** until one is set) opens the composer's model picker: choose an available runtime and model. A runtime is the agent engine; a model is the model it uses.
 
 The desktop app does not bundle agent CLIs. A listed runtime may be unavailable, and opening Michi does not prove provider authentication works. See `runtimes` for prerequisites.
 
-Choose Ask while learning. With Use global permissions enabled in Settings → Runtime & model → Chats, the backend's global mode applies and per-chat permission controls are hidden. See `permissions` for each choice's scope.
+Choose Ask while learning. With Use global permissions enabled in Settings › Runtime & model › Chats, the backend's global mode applies and per-chat permission controls are hidden. See `permissions` for each choice's scope.
 
 ## 3. Complete a first task
 
@@ -59,9 +50,9 @@ Success check: the file exists on the backend machine, its contents match the re
 
 ## 4. Resume and branch
 
-Reopen the same conversation under its workspace in the Conversations sidebar (**By project**; **Recent** lists threads by activity), or press ⌘K, which lists recent threads first and searches messages on every connected backend, and ask a follow-up. Michi saves history; native session restoration depends on the runtime and settings. See `sessions-and-recovery`.
+Reopen the same conversation under its workspace in the Conversations sidebar (**By workspace**; **Recent** lists your own threads by activity, and a scheduled job's runs under **Scheduled**), or press ⌘K, which lists recent threads first, searches messages on every connected backend and also finds settings, and ask a follow-up. Michi saves history; native session restoration depends on the runtime and settings. See `sessions-and-recovery`.
 
-Create a branch for another direction with inherited context. For example:
+Create a branch for another direction with inherited context. Type it in the composer and press **Branch** (⌘↵) instead of sending; `/fanout a; b; c` opens one branch per item, and `/btw <msg>` branches with that message. A branch starts on its parent's runtime and model. ⇧⌘T opens a blank branch from the focused pane: no list shows it until something is in it, and closing its pane while it is still empty discards it (not to Trash, and ⌘Z does not bring it back). Or ask the agent, for example:
 
 > Create two research branches: one for a simple implementation and one for an extensible design. Compare the findings here before editing anything.
 
@@ -71,17 +62,17 @@ Explicitly ask when you want split work. `spawn_agent {surface: "thread"}` opens
 
 Use Artifacts for reusable specs, reports, files, images and links. Ask the agent to save a summary as an Artifact, then reference its name with `@` in another prompt. Favoriting an Artifact moves it to the Artifacts drawer's Favorites group, and a new chat's first message names it; it does not send the full document on every turn, and the agent finds other Artifacts with `list_artifacts` and `search_artifacts`.
 
-Use a thread's Export action for a Markdown transcript. A transcript is useful for reading and sharing, but is not a full restorable application backup. See `files-and-artifacts` and `data-and-backups`.
+Use **Export this thread…** in a thread row's menu for a Markdown transcript. A transcript is useful for reading and sharing, but is not a full restorable application backup. See `files-and-artifacts` and `data-and-backups`.
 
 ## 6. Keep a living Page
 
-Open **Pages** for native documents, child pages and database views. Click **+** to start text, or choose **Other blocks** for another native block. Use **Page actions → Layout preferences** to describe how this page should be organized. To ask about the page you are on, open the Pages **Assistant**: your agent's panel (⌘J; it carries your agent's name, Michi unless you renamed it), whose **⋯** menu has **New conversation** and **History…**.
+Open **Pages** for native documents, child pages and database views. Click **+** to start text, or choose **Other blocks** for another native block. Use **Page actions › Layout preferences** to describe how this page should be organized. To ask about the page you are on, use a block's **Ask Michi** or open your agent's panel (⌘J), which sees the page on screen; both carry your agent's name, Michi unless you renamed it. The panel's **⋯** menu has **New conversation** and **History…**.
 
-A remote connection's pages, workspace homes, databases and tasks show in Pages, read through that connection (its homes are written by that machine's own Pages upkeep); your agent's ⌘J panel cannot read a remote page yet. Automatic updates require Michi to run (it is off until you turn it on with Get started's **Start** or its switch in **Settings → Michi**), workspace maintenance to be enabled, the page tree not to be excluded, and an available Background work runtime in **Settings → Michi → Model** (the Settings page is named after your agent: Michi unless you renamed it); saving a preference does not start an update. See `pages-and-components`, `pages-maintenance` and `page-component-design` before relying on automation or generating custom components.
+A remote connection's pages, workspace homes, databases and tasks show in Pages, read through that connection (its homes are written by that machine's own Pages upkeep); your agent's ⌘J panel cannot read a remote page yet. Automatic updates require Michi to run (it is off until you turn it on with Get started's **Start** or its switch in **Settings › Michi**), workspace maintenance to be enabled, the page tree not to be excluded, and an available runtime for **Check-ins and Pages upkeep** in **Settings › Michi › Model** (the Settings page is named after your agent: Michi unless you renamed it); saving a preference does not start an update. See `pages-and-components`, `pages-maintenance` and `page-component-design` before relying on automation or generating custom components.
 
 ## Get help
 
-If a chat disconnects, reopen it before repeating the task; the backend may still be working. Use Stop to request cancellation. A remote backend, the macOS background service (Settings → Machines → Local → Keep Michi running after you quit) or a Linux `michi start` server keeps running after you close the desktop app or browser. Otherwise local execution ends when the app's backend process stops.
+If a chat disconnects, reopen it before repeating the task; the backend may still be working. Use Stop to request cancellation. A remote backend, the macOS background service (Settings › Machines › Local › Keep Michi running after you quit) or a Linux `michi start` server keeps running after you close the desktop app or browser. Otherwise local execution ends when the app's backend process stops.
 
 Ask: “Consult Michi's built-in docs and diagnose this error. Distinguish documented behavior from what you actually checked.” The agent can call `michi_docs` when available. If Michi tools are missing, open the human guide directly; a missing docs tool cannot diagnose itself.
 

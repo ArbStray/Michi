@@ -1,8 +1,9 @@
 import { lastInputWasKeyboard } from '../../../lib/inputModality';
 import { useFresh } from '../../../motion/useFresh';
+import { DUR } from '../../../motion/tokens';
 import { PaneLoadNote, usePaneLoadArrival } from '../PaneLoadArrival';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
-import { createPaneShownStore, PaneShownContext, type PaneShownStore } from '../../../hooks/paneShown';
+import { createPaneShownStore, setPaneHidden, PaneShownContext, type PaneShownStore } from '../../../hooks/paneShown';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { paneTitle } from '../../../state/paneLabels';
@@ -48,7 +49,7 @@ import { reviewSheetIds, setReviewSheetIds, withoutCoveredWidths } from '../revi
 import { ReviewChatContext } from '../review/reviewChat';
 import { useElementWidth } from '../review/useElementWidth';
 
-const PANE_ZOOM_FADE_MS = 180;
+const PANE_ZOOM_FADE_MS = DUR.enter * 1000;
 const SCROLL_THUMB_LINGER_MS = 600;
 /** The narrowest either side of a chat and its Review goes when their seam moves. */
 const PAIR_PANE_MIN = 280;
@@ -186,7 +187,8 @@ export default function TerminalDashboard() {
     for (const [id, store] of paneShownRef.current) {
       // stripPanes: a Review shown as a sheet keeps its store too.
       if (!stripPanes.includes(id)) paneShownRef.current.delete(id);
-      else store.setHidden((phone && id !== visiblePhonePane) || zoomHiddenIds.has(id));
+      else setPaneHidden(store, (phone && id !== visiblePhonePane) || zoomHiddenIds.has(id),
+        phone, !!paneRefs.current[id]?.contains(document.activeElement));
     }
   }, [stripPanes, phone, visiblePhonePane, zoomHiddenIds]);
   const paneOnScreen = useCallback((id: string) => {
@@ -337,8 +339,8 @@ export default function TerminalDashboard() {
   // One observer on the strip freezes each pane with no pixel inside it and
   // thaws it as it comes back, in its callback, never through React state.
   // A pane holding focus stays live: what is typed there meets its current
-  // node. Phone and zoom-hidden panes keep rendering (c:d7), so neither
-  // layout freezes anything. The same callback marks the pane, and its
+  // node. Hidden phone panes use the same store above; zoom-hidden panes
+  // keep rendering. The same callback marks the pane, and its
   // top-bar caption, which scrolls off with it, data-offstrip: CSS pauses
   // the loops inside both (MO-13), as it does in inert phone and
   // zoom-hidden panes.
@@ -351,7 +353,7 @@ export default function TerminalDashboard() {
     const captions = () => paneCaptionStrips(strip?.closest('.terminal-shell'));
     if (!freezesOffStrip || !strip || typeof IntersectionObserver === 'undefined') {
       off.clear();
-      for (const shown of stores.values()) shown.setFrozen(false);
+      if (!phone) for (const shown of stores.values()) shown.setFrozen(false);
       for (const marked of [strip, ...captions()]) {
         marked?.querySelectorAll('[data-offstrip]').forEach((el) => el.removeAttribute('data-offstrip'));
       }
@@ -377,7 +379,7 @@ export default function TerminalDashboard() {
       if (pane) observer.observe(pane);
     }
     return () => observer.disconnect();
-  }, [freezesOffStrip, openPanes]);
+  }, [freezesOffStrip, openPanes, phone]);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -509,8 +511,8 @@ export default function TerminalDashboard() {
   useLayoutEffect(() => { clearPaneEntrances(); }, []);
   const previousEntrance = useRef({ ...entranceAtMount, items: paneItems });
   const entrances = useRef(new Map<string, Animation>());
-  // A new pane's wrapper is whole in its first frame; only what it holds fades in. Reduced
-  // motion keeps the fade (owner, 2026-12-08). A phone pane arrives by its branch push instead.
+  // A new pane's wrapper is whole in its first frame; only what it holds fades in. Under reduced
+  // motion it is simply there, with no fade. A phone pane arrives by its branch push instead.
   useLayoutEffect(() => {
     const scope = paneScope;
     const previous = previousEntrance.current;
@@ -520,7 +522,7 @@ export default function TerminalDashboard() {
         animation.cancel(); entrances.current.delete(id);
       }
     }
-    if (previous.scope !== scope || phone) return;
+    if (previous.scope !== scope || phone || prefersReducedMotion(prefs.reduceMotion)) return;
     for (const id of openPanes) {
       const picked = previous.items[id]?.kind === 'launcher' && paneItems[id]?.kind !== 'launcher'
         && !lastInputWasKeyboard();
@@ -535,7 +537,7 @@ export default function TerminalDashboard() {
         if (entrances.current.get(id) === animation) entrances.current.delete(id);
       };
     }
-  }, [openPanes, paneItems, paneScope, phone]);
+  }, [openPanes, paneItems, paneScope, phone, prefs.reduceMotion]);
   useLayoutEffect(() => {
     const running = entrances.current;
     return () => {
@@ -651,7 +653,7 @@ export default function TerminalDashboard() {
       }}
       onBlur={(e) => {
         const id = stripPaneId(stripRef.current, e.target);
-        if (id && offStrip.current.has(id) && stripPaneId(stripRef.current, e.relatedTarget) !== id) {
+        if (id && ((phone && id !== visiblePhonePane) || offStrip.current.has(id)) && stripPaneId(stripRef.current, e.relatedTarget) !== id) {
           paneShownRef.current.get(id)?.setFrozen(true);
         }
       }}

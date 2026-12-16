@@ -50,6 +50,28 @@ describe('glideToTail', () => {
     expect(onFrame.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it('does not jump when the end moves mid-glide', async () => {
+    const el = scroller(1000);
+    let end = 1100;
+    const tops: number[] = [];
+    glideToTail(el, {
+      target: () => end,
+      onFrame: () => {
+        tops.push(el.scrollTop);
+        // A tall first reply lands after a few frames.
+        if (tops.length === 5) end = 1500;
+      },
+    });
+    await settle();
+    expect(el.scrollTop).toBe(1500);
+    const before = tops[4] - tops[3];
+    const after = tops[5] - tops[4];
+    // The frame after the change carries on from where the glide was; without
+    // the rebase it leapt by 400 x progress (about 200px) in one frame.
+    expect(after).toBeLessThan(Math.max(30, before * 2));
+    for (let i = 1; i < tops.length; i++) expect(tops[i]).toBeGreaterThanOrEqual(tops[i - 1]);
+  });
+
   it('runs on the timing it is given: a send that rides the keyboard', async () => {
     const keyboard = scroller(1000);
     const glide = scroller(1000);

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import {
   AGENT_RUN_LIMITS,
@@ -50,7 +51,7 @@ import { isAddressedPermissionReply } from './addressedPermissionReply';
 import { isRunOwner, runOwner, sameHostOwner } from '../ownerMapping';
 import { ExecutionEnvironmentError, runIsReadOnly, runWritesInPlace, type ExecutionEnvironmentLease } from './executionEnvironment';
 import { isRunAwsReadOnlyProfile } from '../../services/runAwsProfiles';
-import { awsReadOnlyCallProfile, callConsequence, pathsOf } from '../callConsequence';
+import { awsReadOnlyCallProfile, callConsequence, pathsOf, shellReadTargets } from '../callConsequence';
 import { readOnlyCallDecision } from '../permissionPolicy';
 import { RUN_ARTIFACT_TOOLS } from '../taintedToolGate';
 import { isWithinRoot, resolveToCwd } from '../tools/pathSandbox';
@@ -90,7 +91,7 @@ export interface RuntimeRunExecutorDeps {
     spec: AgentRunSpec;
     owner: RuntimeSessionOwner;
     emit: (event: AgentRunExecutionEvent) => Promise<void>;
-    /** A read-only Run's reach (readOnlyRunReach), null for one that may write. */
+    /** Protected paths, also enforced for in-place and scoped writing Runs. */
     readOnlyReach: ReadOnlyRunReach | null;
   }) => RuntimePermissionBroker;
   /** Works out a read-only Run's reach when its Attempt opens; tests give their own home and Michi folders. */
@@ -393,7 +394,12 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
     }
     // A scan that stopped short could have missed one: that Run stays offline.
     const internet = wantsInternet && readOnlyReach?.secretFilesComplete === true;
-    const writableRoots = readOnly ? undefined : spec.executionEnvironment.writable?.map((folder) => path.resolve(spec.executionEnvironment.cwd, folder));
+    const machineReach = runWritesInPlace(spec.executionEnvironment) && spec.executionEnvironment.reach === 'machine';
+    // Full access: its cwd, home and temp folders, not "/" (Codex's bubblewrap cannot mask /.git there: probe of 2026-12-11).
+    const writableRoots = readOnly ? undefined : machineReach ? machineWritableRoots(spec.executionEnvironment.cwd, readOnlyReach?.home ?? os.homedir())
+      : spec.executionEnvironment.writable?.map((folder) => path.resolve(spec.executionEnvironment.cwd, folder));
+    // and Michi's own folders it reads but never changes.
+    const readOnlyRoots = machineReach && writableRoots ? michiReadOnlyRoots(readOnlyReach, spec.executionEnvironment.cwd) : undefined;
     if (writableRoots && readOnlyReach && writableRoots.some((root) => resolveExistingPrefix(root) !== root
       || readOnlyCallReach(readOnlyReach, 'write', { path: root }).reach === 'denied')) {
       return this.failedHandle({ version: 1, code: 'permission_denied', category: 'auth_permission',
@@ -437,6 +443,7 @@ export class RuntimeRunExecutor implements AgentRunExecutor {
       // A runtime with a sandbox of its own (Codex) holds a read-only Run and a denied shell there too.
       workspaceAccess: readOnly ? 'read_only' as const : 'read_write' as const,
       ...(writableRoots && { workspaceWritableRoots: writableRoots }),
+      ...(readOnlyRoots?.length ? { workspaceReadOnlyRoots: readOnlyRoots } : {}),
       // On Linux a Run that writes can start local servers for its tests on a loopback of its own (Codex's network
       // proxy and namespace); this machine's services stay closed. Elsewhere its shell stays offline.
       ...(!readOnly && this.platform === 'linux' ? { workspacePrivateLoopback: true } : {}),
@@ -627,6 +634,8 @@ const BROWSE_TOOLS = new Set(['web_search', 'fetch_content', 'WebSearch', 'WebFe
 function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input: unknown, outsideSandbox: boolean,
   readOnlyReach: ReadOnlyRunReach | null, replyToolName: string, externalToolReadOnly: (server: string, tool: string) => boolean,
   awsRead: boolean): RuntimePermissionDecision {
+  // Machine reach widens file roots; it never authorizes leaving the sandbox that hides protected paths.
+  if (outsideSandbox && runWritesInPlace(spec.executionEnvironment) && spec.executionEnvironment.reach === 'machine') return 'deny';
   if (canonical === 'submit_agent_result' || canonical === SUBMIT_RESULT_TOOL) return 'allow_once';
   const fields = input as Record<string, unknown> | null;
   const externalRead = canonical === 'external_list_tools' || (canonical === 'external_call_tool'
@@ -654,6 +663,8 @@ function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input:
   if (decision === AgentPolicyDecision.Deny) return 'deny';
   if ((spec.executionEnvironment.writable || runWritesInPlace(spec.executionEnvironment)) && readOnlyReach
     && readOnlyCallReach(readOnlyReach, canonical, input).reach === 'denied') return 'deny';
+  // Full access changes nothing in Michi's own folders, whoever approves.
+  if (spec.executionEnvironment.reach === 'machine' && changesMichiFolders(readOnlyReach, canonical, category, input)) return 'deny';
   // Claude's WebFetch and Kiro's web_fetch have no address guard of their own: loopback, link-local and metadata hosts are Pi's refusals too.
   if ((canonical === 'WebFetch' || canonical === 'web_fetch') && !fetchesPublicUrl(fields)) {
     return runIsReadOnly(spec.executionEnvironment, spec.effectiveDefinition.permissionPolicy) ? 'deny' : 'ask';
@@ -669,7 +680,7 @@ function permissionDecisionForTool(spec: AgentRunSpec, canonical: string, input:
   } else if (!spec.workflowRunId && !outsideSandbox && canonical === replyToolName && isAddressedPermissionReply(input)) {
     // The Run bridge validates the original parent attempt and current interaction at dispatch.
     return 'allow_once';
-  } else if (!(awsRead && !spec.executionEnvironment.writable) && !(externalRead && !outsideSandbox) && !keepsToRoots(spec.executionEnvironment, canonical, category, input, outsideSandbox)) return 'ask';
+  } else if (!(awsRead && !spec.executionEnvironment.writable) && !(externalRead && !outsideSandbox) && !keepsToRoots(spec.executionEnvironment, canonical, category, input, outsideSandbox, readOnlyReach?.home ?? os.homedir())) return 'ask';
   return awsRead || decision === AgentPolicyDecision.Allow ? 'allow_once' : 'ask';
 }
 
@@ -685,8 +696,8 @@ function fetchesPublicUrl(input: Record<string, unknown> | null): boolean {
 }
 
 /**
- * A Run that may write keeps to its cwd (its worktree, or the workspace) and
- * offline, whatever its policy allows: a call that would reach past them
+ * A Run that may write keeps to its cwd (its worktree, or the workspace),
+ * or with machine reach to machineWritableRoots. A call that would reach past its file roots
  * asks. That is a call its runtime would run outside its sandbox (a Codex
  * escalation, which runs unsandboxed once approved), a write to a file
  * that is outside the cwd once its symlinks resolve, and a call that reads
@@ -695,16 +706,31 @@ function fetchesPublicUrl(input: Record<string, unknown> | null): boolean {
  * have no sandbox: their commands are judged by the command line alone. A
  * Run limited to its writable folders runs a command that only reads
  * (CallVerdict.readsOnly), as a read-only Run does; any other local command
- * must name its targets inside those folders.
+ * must name its targets inside those folders. A local command of a Run
+ * that writes in place asks when it names a place past its cwd and the temp
+ * folder (shellNamesOutside). Machine reach widens local file writes and
+ * those commands to its cwd, home and temp folders (machineWritableRoots,
+ * the roots Codex's sandbox gets), after the same consequence and
+ * protected-path checks.
  */
-function keepsToRoots({ cwd, writable }: AgentRunSpec['executionEnvironment'], canonical: string, category: AgentPolicyCategory, input: unknown, outsideSandbox: boolean): boolean {
+function keepsToRoots(environment: AgentRunSpec['executionEnvironment'], canonical: string, category: AgentPolicyCategory, input: unknown, outsideSandbox: boolean, home: string): boolean {
+  const { cwd, writable } = environment;
   if (outsideSandbox) return false;
   if (category === AgentPolicyCategory.Browse) return true;
   const { consequence, readsOnly } = callConsequence({ toolName: canonical, input });
   if (consequence !== 'read' && consequence !== 'local') return false;
-  const scopedShellWrite = writable && category === AgentPolicyCategory.ShellExec && consequence === 'local' && !readsOnly;
+  const shellWrite = category === AgentPolicyCategory.ShellExec && consequence === 'local' && !readsOnly;
+  const machine = runWritesInPlace(environment) && environment.reach === 'machine';
+  if (shellWrite && !writable && runWritesInPlace(environment)) {
+    return shellNamesOutside(input, cwd, home, machine ? machineWritableRoots(cwd, home) : inPlaceShellRoots(cwd)) === null;
+  }
+  const scopedShellWrite = writable && shellWrite;
   if (category !== AgentPolicyCategory.FilesystemWrite && !scopedShellWrite) return true;
   const targets = pathsOf(input);
+  if (machine) {
+    const roots = machineWritableRoots(cwd, home);
+    return targets.length > 0 && targets.every((target) => roots.some((root) => resolvesInside(target, cwd, root)));
+  }
   if (scopedShellWrite && !shellWritesNamedTargets(input, targets, cwd)) return false;
   if (!writable) return targets.length > 0 && targets.every((target) => resolvesInside(target, cwd));
   const roots = writable.map((folder) => path.resolve(cwd, folder));
@@ -728,6 +754,79 @@ function shellWritesNamedTargets(input: unknown, targets: string[], cwd: string)
   if (!['touch', 'mkdir', 'rmdir', 'rm', 'unlink'].includes(program)) return false;
   const operands = args.filter((arg) => arg !== '--' && !(program === 'mkdir' && arg === '-p'));
   return operands.length > 0 && operands.every((arg) => typeof arg === 'string' && /^[\w./][\w./-]*$/.test(arg) && targets.includes(arg));
+}
+
+/** Where an in-place Run's shell commands may write without asking: its cwd and the temp folder, symlinks resolved. */
+function inPlaceShellRoots(cwd: string): string[] {
+  return [...new Set([cwd, os.tmpdir()].map((root) => resolveExistingPrefix(path.resolve(root)) ?? path.resolve(root)))];
+}
+
+/** Devices a command may name wherever it runs. */
+const SHELL_DEVICES = /^\/dev\/(null|zero|tty|u?random|stdin|stdout|stderr|fd\/\d+)$|^\/proc\/self\/fd\/\d+$/;
+
+/**
+ * The first place a local shell command names outside `roots`, or null: its
+ * working-folder field, its path fields and the words shellReadTargets finds
+ * (operands, flag values, redirections, cd targets), each from the folder it
+ * runs in, symlinks resolved as resolvesInside resolves them. A pattern
+ * counts by what comes before its first wildcard. What an expansion ($VAR,
+ * $(...)) or a script it runs writes is not seen.
+ */
+function shellNamesOutside(input: unknown, cwd: string, home: string, roots: readonly string[]): string | null {
+  const fields = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const spell = (word: string, base: string): string | null => {
+    if (word === '~' || word.startsWith('~/')) return path.join(home, word.slice(1));
+    if (word.startsWith('~')) return null;
+    const cut = word.search(/[*?[{]/);
+    const fixed = cut < 0 ? word : path.dirname(`${word.slice(0, cut)}x`);
+    return path.resolve(base, fixed);
+  };
+  const inside = (word: string, base: string): boolean => {
+    if (SHELL_DEVICES.test(word)) return true;
+    const spelled = spell(word, base);
+    return spelled !== null && roots.some((root) => resolvesInside(spelled, cwd, root));
+  };
+  const named = ['cwd', 'working_dir', 'workdir'].map((key) => fields[key]).find((value): value is string => typeof value === 'string' && value.length > 0);
+  if (named && !inside(named, cwd)) return named;
+  const base = named ? spell(named, cwd) ?? cwd : cwd;
+  for (const target of pathsOf(fields)) if (!inside(target, base)) return target;
+  const command = ['command', 'cmd', 'script', 'commandLine'].map((key) => fields[key]).find((value) =>
+    typeof value === 'string' || (Array.isArray(value) && value.every((part) => typeof part === 'string'))) as string | string[] | undefined;
+  if (command === undefined) return null;
+  for (const { word, from } of shellReadTargets(command).words) {
+    for (const folder of from) {
+      const start = folder === null ? base : spell(folder, base);
+      if (start === null || !inside(word, start)) return word;
+    }
+  }
+  return null;
+}
+
+/** A full-access Run's writable roots: its cwd, home and temp folders, symlinks resolved. */
+function machineWritableRoots(cwd: string, home: string): string[] {
+  return [...new Set([cwd, home, os.tmpdir()].map((root) => resolveExistingPrefix(path.resolve(root)) ?? path.resolve(root)))];
+}
+
+/** Michi's folders a full-access Run reads but never changes; none that holds its cwd. */
+function michiReadOnlyRoots(reach: ReadOnlyRunReach | null, cwd: string): string[] {
+  const root = resolveExistingPrefix(path.resolve(cwd)) ?? path.resolve(cwd);
+  return (reach?.michiRoots ?? []).filter((dir) => fs.existsSync(dir) && !isWithinRoot(root, dir));
+}
+
+/**
+ * Whether a write tool, or a local shell command that changes files, names a
+ * place in Michi's folders (michiReadOnlyRoots), read as readOnlyCallReach
+ * reads a call, with those folders as the denied ones.
+ */
+function changesMichiFolders(reach: ReadOnlyRunReach | null, canonical: string, category: AgentPolicyCategory, input: unknown): boolean {
+  const roots = reach ? michiReadOnlyRoots(reach, reach.cwd) : [];
+  if (!reach || !roots.length) return false;
+  if (category !== AgentPolicyCategory.FilesystemWrite) {
+    if (category !== AgentPolicyCategory.ShellExec) return false;
+    const { consequence, readsOnly } = callConsequence({ toolName: canonical, input });
+    if (consequence !== 'local' || readsOnly) return false;
+  }
+  return readOnlyCallReach({ ...reach, deniedPaths: roots }, canonical, input).reach === 'denied';
 }
 
 /**

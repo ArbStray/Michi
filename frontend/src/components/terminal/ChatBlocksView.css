@@ -790,13 +790,8 @@
 .t-cb-stat__delta[data-dir='down'] { color: var(--term-waiting-text); }
 .t-cb-stat .michi-doc-stat__spark { margin-top: 4px; }
 
-/* ── Touch: buttons 40px, rows and chips 44px (ST-21), fields 36px with 16px text (TK-10), a slider's band 40px ── */
+/* ── Touch: rows and chips 44px (ST-21), fields 36px with 16px text (TK-10), a slider's band 40px; the footer's buttons are .ui-btn--decision ── */
 @media (hover: none) and (pointer: coarse) {
-  .t-cb-foot .ui-btn {
-    min-width: 40px;
-    min-height: 40px;
-    padding: 8px 14px;
-  }
   .t-cb-opt,
   .t-cb-act,
   .t-cb-chip,

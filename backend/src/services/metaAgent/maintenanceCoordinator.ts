@@ -85,7 +85,7 @@ function discoveryContext(now: number, activity: HumanActivity, discovery = new 
  * (CONVERSATION_UPDATES_LIMITS.defaultLimit turns) waits for none of these: waiting would not make it larger.
  */
 function incrementalBatchDue(workspaceId: string, ownerUserId: string, cursor: number, now: number, activity: HumanActivity): boolean {
-  const readable = readableTurnsFrom(workspaceId, ownerUserId);
+  const readable = readableTurnsFrom(workspaceId, ownerUserId, { includeAgentRunWakes: true });
   const waiting = getDb().prepare(`SELECT COUNT(*) AS n, MIN(t.completed_at) AS oldest ${readable.sql} AND t.completion_seq > ?`)
     .get(...readable.params, cursor) as { n: number; oldest: number | null };
   if (waiting.n >= CONVERSATION_UPDATES_LIMITS.defaultLimit) return true;

@@ -100,6 +100,19 @@ describe('PaneMessageList inline subagents', () => {
     expect(within(frame('a1')).queryByTestId('message-subagents')).toBeNull();
   });
 
+  // Owner 2026-12-15: once all are Done the meta line counts them, under the reply that ends the run.
+  it('counts a roster whose agents are all Done on the meta line of the reply that ends its run', () => {
+    const state = conversation([
+      launch(['w', 'x']),
+      { id: 'a2', role: 'assistant', text: 'Both reported.', toolCalls: [], subagents: [done('w'), done('x')] },
+      { id: 'a3', role: 'assistant', text: 'All set.', toolCalls: [] },
+    ]);
+    expect(inlineRoster(state, 'a2')).toBeNull();
+    expect(document.querySelectorAll('[data-testid="message-subagents"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-testid="message-subagents-meta"]')).toHaveLength(1);
+    expect(within(frame('a3')).getByTestId('message-subagents-meta').textContent).toBe('2 agents');
+  });
+
   it('shows no roster for foreground agents their chips show', () => {
     const state = conversation([launch(['w', 'x'], { background: undefined, outcome: 'completed' })]);
     expect(inlineRoster(state, 'a1')).toBeNull();

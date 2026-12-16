@@ -218,6 +218,8 @@ export interface PromptPolicyPort {
    * Stable system prompt. Must be pure for its arguments: warm-pool entries
    * share byte-identical spawn args. `restricted` selects the tool notes of
    * a restricted session; adapters pass SessionProfilePort.isRestricted.
+   * `titleLine` false: the runtime titles the chat beside the turn
+   * (generateTitle), so the prompt asks for no title line. Default true.
    */
   stableSystemPrompt(
     metadataOutputMode?: MetadataOutputMode,
@@ -225,6 +227,7 @@ export interface PromptPolicyPort {
     nativeAskUser?: boolean,
     restricted?: boolean,
     profile?: RuntimeToolProfile,
+    titleLine?: boolean,
   ): string;
   /**
    * Stable system prompt of a headless owner's session (Michi: an Agent Run

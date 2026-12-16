@@ -69,7 +69,7 @@ const SIDEBAR_DENSITY: Record<
   { fs: string; rowPy: number; wsGap: number; tsFs: string; navPy: number }
 > = {
   compact: { fs: 'var(--fs-xl)', rowPy: 4, wsGap: 6, tsFs: 'var(--fs-sm)', navPy: 6 },
-  comfortable: { fs: 'var(--fs-xl)', rowPy: 6, wsGap: 10, tsFs: 'var(--fs-sm)', navPy: 7 },
+  comfortable: { fs: 'var(--fs-xl)', rowPy: 7, wsGap: 10, tsFs: 'var(--fs-sm)', navPy: 7 },
   airy: { fs: 'var(--fs-xl)', rowPy: 8, wsGap: 14, tsFs: 'var(--fs-md)', navPy: 8 },
 };
 
@@ -226,7 +226,7 @@ export default function TerminalSidebar({
     '--sb-area-right': geom.isCard ? rowPadding(geom).paddingRight : `calc(10px + var(--sb-inset))`,
     '--sb-row-pb': geom.isCard ? 'calc(var(--sb-row-py) + 1px)' : 'var(--sb-row-py)',
     '--sb-indent-step': `${geom.indentStep}px`,
-    '--sb-workspace-weight': 400,
+    '--sb-workspace-weight': 600,
     '--sb-nav-left': geom.isCard ? rowPadding(geom).paddingLeft : 'calc(12px + var(--sb-inset))',
     '--sb-nav-right': geom.isCard ? rowPadding(geom).paddingRight : 'calc(12px + var(--sb-inset))',
     '--sb-nav-gap': geom.isCard ? '9px' : '11px',
@@ -251,8 +251,7 @@ export default function TerminalSidebar({
     // `.terminal-sidebar .t-row-hover` negative margin reads this, NOT
     // --sb-inset — that's what makes one rule serve both looks.
     '--sb-bleed': `${geom.bleed}px`,
-    // Card rows round with the Corner radius pref (--ui-radius-lg); flat modes stay 0.
-    '--sb-radius': geom.radius > 0 ? 'var(--ui-radius-lg)' : '0px',
+    '--sb-radius': geom.radius > 0 ? 'var(--ui-radius)' : '0px',
   } as React.CSSProperties;
 
   const asideStyle: React.CSSProperties = {

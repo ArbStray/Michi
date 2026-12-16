@@ -1,11 +1,52 @@
 /**
- * Hand-curated wire surface of the codex app-server v2 protocol — the ONLY
- * protocol import for runtime code. Contract baseline: test/contracts/codex.
+ * Wire surface of the codex app-server protocol — the ONLY protocol import
+ * for runtime code. The official types come from ./generated (generate-ts,
+ * never edited) and the method map from ./generated-methods.gen.ts
+ * (runtime/scripts/codex-generated-methods.mjs); the rest is Michi's.
+ * Contract baseline: backend/test/contracts/codex.
  */
 
 import { MICHI_MCP_SERVER } from 'michi-shared';
 import type { CodexAppServerClient } from './CodexAppServerClient';
 import type { McpHttpEndpoint } from '../../contract/mcp';
+import type { CodexClientRequestMap, CodexServerNotificationMap, CodexServerRequestMap } from './generated-methods.gen';
+import type { JsonValue } from './generated/serde_json/JsonValue';
+import type { UserInput } from './generated/v2/UserInput';
+
+// Root types, and the v2 ones as the `v2` namespace: five names exist in both.
+export type * from './generated';
+export type * from './generated-methods.gen';
+// The generated index leaves serde_json/ out.
+export type { JsonValue };
+
+export type CodexClientMethod = keyof CodexClientRequestMap;
+/** What `method` takes and answers, from the generated ClientRequest union. */
+export type ParamsOf<M extends CodexClientMethod> = CodexClientRequestMap[M]['params'];
+export type ResultOf<M extends CodexClientMethod> = CodexClientRequestMap[M]['result'];
+
+export type CodexServerRequestMethod = keyof CodexServerRequestMap;
+export type ServerRequestParamsOf<M extends CodexServerRequestMethod> = CodexServerRequestMap[M]['params'];
+export type ServerRequestResultOf<M extends CodexServerRequestMethod> = CodexServerRequestMap[M]['result'];
+
+export type CodexNotificationMethod = keyof CodexServerNotificationMap;
+export type NotificationParamsOf<M extends CodexNotificationMethod> = CodexServerNotificationMap[M]['params'];
+
+/** A JSON object param (thread `config`, `outputSchema`) as the generated types name it. */
+export type CodexJsonObject = { [key in string]?: JsonValue };
+
+/**
+ * A config or schema Michi builds as a plain record; its values are JSON
+ * (JSON.stringify writes it as is), which the record type cannot say.
+ */
+export function codexJsonObject(value: Readonly<Record<string, unknown>>): CodexJsonObject {
+  return value as CodexJsonObject;
+}
+
+/** A text item of a turn's `input`. */
+export function codexTextInput(text: string): UserInput {
+  // schema: TS requires text_elements; protocol.schema.json defaults it to [] and Michi omits it.
+  return { type: 'text', text } as UserInput;
+}
 
 export const CODEX_SERVER_REQUESTS = {
   commandApproval: 'item/commandExecution/requestApproval',
@@ -39,6 +80,8 @@ export interface CodexModel {
   defaultReasoningEffort: string;
   /** Speed tiers besides standard (codex 0.163+); absent on older app-servers. */
   serviceTiers?: Array<{ id: string; name: string; description: string }>;
+  /** What the model reads: text, image, audio. Absent on older app-servers. */
+  inputModalities?: Array<'text' | 'image' | 'audio'>;
 }
 
 /** Name of the host's MCP server in a session's Codex config (a frozen external name). */

@@ -1,6 +1,7 @@
 import { KIRO_GUARDED_FALLBACK_AGENT, kiroGuardedFallbacks, type KiroGuardedFallbacks } from './kiroGuardedFallbacks';
 import { assertToolCatalog, catalogUnavailable, guardError } from '../../core/restrictedCatalog';
 import { assertReleaseOwnership } from '../../core/release';
+import { SessionLifecycleOwner, type NativeIdleState } from '../../core/sessionLifecycle';
 import { hostSkillsPrefix, scanSkillRoots, type SkillScanRoot } from '../../core/skills';
 import { kiroSkillRoots } from './kiroSkills';
 import { kiroHostCommands } from './v3Commands';
@@ -327,6 +328,10 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
     skillRoots?: (cwd: string) => readonly SkillScanRoot[];
     /** See AcpClientOptions.advertiseSkills. */
     advertiseSkills?: () => boolean;
+    /** AgentRuntime.fullAccess. Default: undeclared. */
+    fullAccess?: boolean;
+    /** AgentRuntime.userInstalled. Default: not user-installed. */
+    userInstalled?: boolean;
 }
 
 /** What AcpAgentRuntime is built from: the adapter's options plus the host's tool effects and MCP slots. */
@@ -424,6 +429,10 @@ export class AcpAgentRuntime implements AgentRuntime {
     get approveForMe(): boolean { return this.engine === 'v3' && !this.runtimeOptions.launch; }
     /** The agent speaks standard ACP only, none of Kiro's extensions (AcpLaunch.standardAcp). */
     get standardAcp(): boolean { return this.runtimeOptions.launch?.standardAcp === true; }
+    /** As the options declare (AgentRuntime.fullAccess); absent for Kiro and its presets. */
+    get fullAccess(): boolean | undefined { return this.runtimeOptions.fullAccess; }
+    /** As the options declare (AgentRuntime.userInstalled). */
+    get userInstalled(): boolean | undefined { return this.runtimeOptions.userInstalled; }
 
     /**
      * The policy presets a chat's session opens with: Approve for me when the
@@ -583,6 +592,7 @@ export class AcpAgentRuntime implements AgentRuntime {
      * count.
      */
     private readonly processCap: number;
+    private readonly lifecycle: SessionLifecycleOwner;
     /**
      * Idle TTL for cwd-keyed processes with no live sessions. After this
      * duration the process is shut down. 0 disables idle cleanup.
@@ -680,6 +690,19 @@ export class AcpAgentRuntime implements AgentRuntime {
         this.idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
         this.sessionIdleTtlMs = options.sessionIdleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS;
         this.warmPoolSize = Math.max(1, options.warmPoolSize ?? DEFAULT_WARM_POOL_SIZE);
+        // One kiro-cli per folder; an isolated worker is one process for one session.
+        this.lifecycle = new SessionLifecycleOwner({
+            topology: options.isolatedSession ? 'per-session' : 'per-cwd',
+            nativeResume: this.capabilities.nativeResume,
+            idleTimeoutMs: this.sessionIdleTtlMs,
+            processCap: () => this.processCap,
+            warmPoolSize: this.warmPoolSize,
+            turns: () => this.host.backgroundTurns,
+            owner: (id) => this.bindings.get(id)?.owner,
+            acquisitions: this.acquisitions,
+            nativeIdle: (id, now) => this.nativeIdle(id, now),
+            dispose: (id, _reason, expectedOwner) => this.disposeSession(id, expectedOwner),
+        });
         // The sidecar title model is Kiro's; Crew turns sidecar titles off.
         const titleConfig = this.host.config.titleModel('kiro');
         this.titleGenerator = options.sidecarTitles !== false && this.host.title.enabled(this.id) && titleConfig.model
@@ -805,9 +828,9 @@ export class AcpAgentRuntime implements AgentRuntime {
      * cannot overshoot the cap.
      */
     private async ensureProcessSlot(): Promise<void> {
-        if (this.activeProcessCount < this.processCap) return;
-        if (!(await this.evictLruIdleProcess()) && !(await this.evictIdleMetaAgentWorker())) throw this.processCapError();
-        if (this.activeProcessCount >= this.processCap) throw this.processCapError();
+        await this.lifecycle.admit(() => this.activeProcessCount,
+            async () => await this.evictLruIdleProcess() || await this.evictIdleMetaAgentWorker(),
+            () => this.processCapError(), () => {});
     }
 
     /** Different per-session MCP definitions require separate KAS processes. */
@@ -3219,7 +3242,7 @@ export class AcpAgentRuntime implements AgentRuntime {
      * owner.
      */
     async releaseSession(sessionId: string, expectedOwner?: RuntimeSessionOwner): Promise<void> {
-        return this.acquisitions.release(sessionId, () => this.disposeSession(sessionId, expectedOwner));
+        return this.lifecycle.release(sessionId, expectedOwner, 'manual_shutdown');
     }
 
     /**
@@ -3238,27 +3261,28 @@ export class AcpAgentRuntime implements AgentRuntime {
         if (worker) return this.metaAgentWorkerBySession.has(sessionId) ? keep('meta_agent') : worker.idleRelease(sessionId, now);
         // Crew and other launch adapters keep their own session lifecycle.
         if (this.runtimeOptions.launch) return keep('launch_adapter');
-        if (this.sessionIdleTtlMs <= 0) return keep('disabled');
-        if (this.closing || this.acquisitions.has(sessionId)) return keep('acquiring');
-        const binding = this.bindings.get(sessionId);
-        if (!binding || !isInteractiveOwner(binding.owner)) return keep('not_chat');
+        return this.lifecycle.idleRelease(sessionId, now);
+    }
+
+    /** SessionLifecycleOwner.nativeIdle: what Kiro's process says about a bound chat session. */
+    private nativeIdle(sessionId: string, now: number): NativeIdleState {
+        const binding = this.bindings.get(sessionId)!;
         const session = this.acquiredSessions.get(sessionId);
-        if (!(session instanceof AcpAgentSession)) return keep('unknown_session');
+        if (!(session instanceof AcpAgentSession)) return { blocker: 'unknown_session' };
         const sid = binding.nativeSessionId;
         const client = this.pool.get(binding.cwd);
-        if (!client || this.sessionCwd.get(sid) !== binding.cwd) return keep('no_process');
-        if (client.needsSessionRecovery(sid)) return keep('needs_recovery');
-        if (session.hasActiveTurn() || client.isSessionBusy(sid)) return keep('busy');
+        if (!client || this.sessionCwd.get(sid) !== binding.cwd) return { blocker: 'no_process' };
+        if (client.needsSessionRecovery(sid)) return { blocker: 'needs_recovery' };
+        if (session.hasActiveTurn() || client.isSessionBusy(sid)) return { blocker: 'busy' };
         const bridge = this.workflowBridges.get(client);
         const lastUse = session.getLastUsedAt();
         const lastRunEvent = bridge?.lastEventAt(sid) ?? 0;
         if (bridge && bridge.openRunsFor(sid).length > 0) {
-            if (now - lastRunEvent >= KIRO_BACKGROUND_IDLE_TTL_MS) return { action: 'stop_background', reason: 'workflow_quiet' };
-            if (now - lastUse >= KIRO_BACKGROUND_IDLE_CAP_MS) return { action: 'stop_background', reason: 'workflow_cap' };
-            return keep('workflow');
+            if (now - lastRunEvent >= KIRO_BACKGROUND_IDLE_TTL_MS) return { verdict: { action: 'stop_background', reason: 'workflow_quiet' } };
+            if (now - lastUse >= KIRO_BACKGROUND_IDLE_CAP_MS) return { verdict: { action: 'stop_background', reason: 'workflow_cap' } };
+            return { blocker: 'workflow' };
         }
-        if (now - Math.max(lastUse, lastRunEvent) < this.sessionIdleTtlMs) return keep('recent');
-        return { action: 'release' };
+        return { since: Math.max(lastUse, lastRunEvent) };
     }
 
     /** AgentRuntime contract: stop the workflows that hold an idle session past its cap. */
@@ -3472,6 +3496,11 @@ export class AcpAgentRuntime implements AgentRuntime {
 
     /** Shutdown: kill all clients in pool and reset internal maps. */
     async shutdown(): Promise<void> {
+        // The owner stops admission and idle release first; the order below is Kiro's.
+        return this.lifecycle.shutdown(() => this.closeAll());
+    }
+
+    private async closeAll(): Promise<void> {
         this.closing = true;
         this.acquiredSessions.clear();
         const workers = [...this.isolatedWorkers()];

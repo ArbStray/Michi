@@ -125,9 +125,12 @@ test('Pi ask_user is registered with its instruction and needs no permission car
   assert.deepEqual(outcome.result.details, { answered: true, answers });
   const resolved = events.find((event) => event.kind === 'user_input_resolved');
   assert.deepEqual(resolved, { kind: 'user_input_resolved', requestId: request.requestId, answers, outcome: 'answered' });
-  assert(events.some((event) => event.kind === 'tool_call_update' && event.title === 'ask_user' && event.status === 'completed'));
+  // The call is named on its tool_call; its updates carry the title only when it changes.
+  const askCall = events.find((event) => event.kind === 'tool_call' && event.title === 'ask_user');
+  assert(askCall && askCall.kind === 'tool_call');
+  assert(events.some((event) => event.kind === 'tool_call_update' && event.toolCallId === askCall.toolCallId && event.status === 'completed'));
   assert(events.some((event) => event.kind === 'chunk' && event.text === 'Thanks.'), 'the turn continues after the answer');
-  assert.deepEqual(events.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
   assert.equal((session as any).pendingUserInputs.size, 0);
 });
 
@@ -144,7 +147,7 @@ test('Pi ask_user: a skip continues the turn without an answer; an unanswered qu
   assert.equal(outcomes[0].result.content[0].text, 'The user did not answer the questions (skipped or timed out).');
   assert.deepEqual(events.find((event) => event.kind === 'user_input_resolved'),
     { kind: 'user_input_resolved', requestId: request.requestId, answers: [], outcome: 'skipped' });
-  assert.deepEqual(events.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
 
   const previous = process.env.MICHI_APPROVE_TIMEOUT_MS;
   process.env.MICHI_APPROVE_TIMEOUT_MS = '20';
@@ -157,7 +160,7 @@ test('Pi ask_user: a skip continues the turn without an answer; an unanswered qu
   const answered = await waiting.done;
   assert.deepEqual(JSON.parse(outcomes[1].result.content[0].text), { answers: { 'Which color?': 'Red' } });
   assert(answered.some((event) => event.kind === 'user_input_resolved' && event.outcome === 'answered'));
-  assert.deepEqual(answered.at(-1), { kind: 'turn_end' });
+  assert.deepEqual(answered.at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
   assert.equal((session as any).pendingUserInputs.size, 0);
 });
 
@@ -180,7 +183,7 @@ test('Pi cancel while ask_user waits ends the turn, drops late answers and the n
   const next = await second.request();
   assert.notEqual(next.requestId, request.requestId);
   session.respondToUserInput(next.requestId, [{ question: 'Which color?', answer: 'Red' }]);
-  assert.deepEqual((await second.done).at(-1), { kind: 'turn_end' });
+  assert.deepEqual((await second.done).at(-1), { kind: 'turn_end', stopReason: 'end_turn' });
   assert.deepEqual(JSON.parse(outcomes[1].result.content[0].text), { answers: { 'Which color?': 'Red' } });
   assert.equal(agents.length, 1);
 });

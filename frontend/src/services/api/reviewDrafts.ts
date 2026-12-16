@@ -67,9 +67,10 @@ export async function removeReviewDraft(id: string): Promise<void> {
   if (!response.ok) throw await failure(response, 'Remove review draft');
 }
 
-export async function prepareReviewSend(chatNodeId: string, signal?: AbortSignal): Promise<ReviewSendPreview> {
+/** `crId`: only that CR's items, for the Review pane's Publish (the preview then carries its scope). */
+export async function prepareReviewSend(chatNodeId: string, signal?: AbortSignal, crId?: string): Promise<ReviewSendPreview> {
   const response = await backendFetch(url('/review-drafts/send/prepare'), {
-    method: 'POST', headers: json, body: JSON.stringify({ chatNodeId }), ...(signal ? { signal } : {}),
+    method: 'POST', headers: json, body: JSON.stringify(crId ? { chatNodeId, crId } : { chatNodeId }), ...(signal ? { signal } : {}),
   }, { mapPayload: false });
   if (!response.ok) throw await failure(response, 'Check review drafts');
   return await response.json() as ReviewSendPreview;

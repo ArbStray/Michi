@@ -78,10 +78,11 @@ describe('Move to another Michi', () => {
     expect(screen.getByText('New workspace: Alpha')).toBeTruthy();
     expect(screen.getByText('Arrive paused')).toBeTruthy();
     expect(screen.getByText('Kept as here: carry-me')).toBeTruthy();
-    // Nothing to do in Skills: its switch is off and cannot be turned on.
-    const skills = screen.getByRole('switch', { name: 'Import Skills' }) as HTMLButtonElement;
-    expect([skills.getAttribute('aria-checked'), skills.disabled]).toEqual(['false', true]);
-    fireEvent.click(screen.getByRole('switch', { name: 'Import Preferences' }));
+    // Nothing to do in Skills: its box is clear and cannot be ticked.
+    const skills = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Import Skills' });
+    expect([skills.checked, skills.disabled]).toEqual([false, true]);
+    // The whole row ticks its box.
+    fireEvent.click(screen.getByText('Preferences'));
     expect(importProfileBundle).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     await screen.findByRole('button', { name: 'Reload Michi' });

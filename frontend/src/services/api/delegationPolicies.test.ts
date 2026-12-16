@@ -18,9 +18,28 @@ const BODY = { nativeSubagents: 'prompt' as const, profiles: { quick: { runtimeI
 describe('delegation policy API', () => {
   it('keeps writable folders and the worktree base in a saved policy', async () => {
     const policy = { version: 1, scope: 'user', revision: 2, ...BODY,
-      rules: [{ ...BODY.rules[0], access: 'scoped_write', writable: ['e2e/specs', 'docs'], worktreeBase: 'head' }] };
+      rules: [{ ...BODY.rules[0], access: 'worktree', writable: ['e2e/specs', 'docs'], worktreeBase: 'head' }] };
     stubFetch([200, { policy }]);
     await expect(fetchDelegationPolicy('local', { scope: 'user', workspaceId: null, nodeId: null })).resolves.toEqual(policy);
+  });
+
+  it('reads a policy saved before the four tiers as Workspace folder, a scoped one with its folders', async () => {
+    const [rule] = BODY.rules;
+    const legacy = { version: 1, scope: 'user', revision: 2, ...BODY, rules: [
+      { ...rule, taskClass: 'small_change', access: 'write', worktreeBase: 'head' },
+      { ...rule, taskClass: 'docs_update', access: 'scoped_write', writable: ['docs', 'e2e/specs'] },
+      { ...rule, taskClass: 'old_exec', access: 'git_worktree' },
+      { ...rule, taskClass: 'old_research', access: 'read_only', writable: ['docs'] },
+    ] };
+    stubFetch([200, { policy: legacy }]);
+    const read = await fetchDelegationPolicy('local', { scope: 'user', workspaceId: null, nodeId: null });
+    expect(read?.rules).toEqual([
+      { ...rule, taskClass: 'small_change', access: 'folder', worktreeBase: 'head' },
+      { ...rule, taskClass: 'docs_update', access: 'folder', writable: ['docs', 'e2e/specs'] },
+      { ...rule, taskClass: 'old_exec', access: 'folder' },
+      // Folders narrow only the tiers that take them.
+      { ...rule, taskClass: 'old_research', access: 'read' },
+    ]);
   });
 
   it('fetches usage by server scope id and keeps only seven non-negative integer counts per task class', async () => {
@@ -71,6 +90,17 @@ describe('delegation policy API', () => {
 
     stubFetch([404, { error: 'custom_agents_disabled' }]);
     await expect(fetchDelegationView(connectionId, chat)).rejects.toMatchObject({ status: 404, message: 'custom_agents_disabled' });
+  });
+
+  it('keeps whether the workspace is a Git repository where the view says so, and says nothing where it does not', async () => {
+    const workspace = { scope: 'workspace' as const, workspaceId: 'p-1', nodeId: null };
+    const usage = { version: 1, days: 7, byTaskClass: {} };
+    const view = { version: 1, policy: null, usage, inherited: null };
+    stubFetch([200, { ...view, workspaceIsGit: false }], [200, { ...view, workspaceIsGit: true }], [200, view], [200, { ...view, workspaceIsGit: 'no' }]);
+    expect((await fetchDelegationView('local', workspace)).workspaceIsGit).toBe(false);
+    expect((await fetchDelegationView('local', workspace)).workspaceIsGit).toBe(true);
+    expect('workspaceIsGit' in await fetchDelegationView('local', workspace)).toBe(false);
+    expect('workspaceIsGit' in await fetchDelegationView('local', workspace)).toBe(false);
   });
 
   it('names a remote scope by its server id in the path, reads the policy kept there and deletes it', async () => {

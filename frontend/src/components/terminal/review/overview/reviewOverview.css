@@ -173,7 +173,7 @@ span.rvo-goto { color: var(--term-muted); }
 .rvo-bbody .rvo-actions { margin-top: 6px; }
 
 .rvo-mini { overflow-x: auto; font: var(--fs-sm)/1.55 var(--font-mono); }
-.rvo-mini-line { display: grid; grid-template-columns: 36px 14px minmax(0, 1fr); color: var(--term-mid); }
+.rvo-mini-line { display: grid; grid-template-columns: 40px 14px minmax(0, 1fr); color: var(--term-mid); }
 .rvo-mini-line[data-t='add'] { background: color-mix(in srgb, var(--term-digest) 8%, transparent); color: var(--term-fg); }
 .rvo-mini-line[data-t='del'] { background: color-mix(in srgb, var(--term-danger) 8%, transparent); color: var(--term-fg); }
 .rvo-mini-line[data-anchor] .rvo-mini-n { color: var(--term-fg); }

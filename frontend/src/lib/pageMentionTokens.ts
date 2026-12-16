@@ -57,18 +57,3 @@ export function replacePageMentionTokens(text: string, replace: (pageId: string,
 export function rewritePageMentionsForDisplay(text: string, titleOf: (pageId: string) => string | undefined): string {
   return replacePageMentionTokens(text, (pageId, trailing) => `@${titleOf(pageId) || 'page'}${trailing}`);
 }
-
-/**
- * A sent message's text shows each page it mentioned as @<label>; to send it
- * again (retry, edit), put the tokens back for the mentions still in it.
- * Longer labels first, so @Plan does not cut into @Plan B.
- */
-export function restorePageMentionTokens(
-  text: string,
-  mentions: ReadonlyArray<{ kind: string; refId: string; label: string }> | undefined,
-): string {
-  const pages = (mentions ?? []).filter((mention) => mention.kind === 'page' && mention.label);
-  return [...pages]
-    .sort((a, b) => b.label.length - a.label.length)
-    .reduce((result, mention) => result.split(`@${mention.label}`).join(encodePageMentionToken(mention.refId)), text);
-}

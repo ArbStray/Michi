@@ -1,3 +1,4 @@
+import { bindTerminalPaste, failTerminalPaste } from '../../state/terminalPaste';
 import { useFirstAppearance } from './paneStatusMotion';
 import { TerminalStatusHeader } from './TerminalStatusHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -19,6 +20,7 @@ import { TerminalKeyBar, type TerminalBarKey } from './TerminalKeyBar';
 import { terminalKeySequence, withControl, type TerminalKeyName } from './terminalKeys';
 import { terminalTheme } from './terminalTheme';
 import { createPaneTerminal, paneSmoothScrollDuration } from './terminalXterm';
+import { usePaneTerminalLinks } from './usePaneTerminalLinks';
 import './backendTerminal.css';
 
 type Status = 'connecting' | 'ready' | 'reconnecting' | 'exited' | 'off' | 'unavailable' | 'closed';
@@ -56,6 +58,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const linkRef = useRef<TerminalLink | null>(null);
+  const links = usePaneTerminalLinks(item);
   const ctrlRef = useRef(false);
   const [status, setStatus] = useState<Status>('connecting');
   const [message, setMessage] = useState('');
@@ -75,6 +78,8 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
+    let unbindPaste: (() => void) | undefined;
+    let shellRunning = false;
     setStatus('connecting'); setMessage(''); setExitCode(null); setPeers({ phone: 0, desktop: 0 });
     const terminal = createPaneTerminal(host);
     terminalRef.current = terminal;
@@ -82,30 +87,50 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
+    const linkProvider = links(terminal);
     const onFocus = () => setFocused(true);
     const onBlur = () => setFocused(false);
     terminal.textarea?.addEventListener('focus', onFocus);
     terminal.textarea?.addEventListener('blur', onBlur);
     const link = new TerminalLink(connectionId, item.surfaceId, TERMINAL_CLIENT_ID, {
       onStatus: (next) => {
-        if (next === 'open') setStatus((prev) => (prev === 'exited' ? prev : 'ready'));
-        else setStatus((prev) => (prev === 'exited' && next === 'reconnecting' ? 'reconnecting' : next));
+        if (next === 'open') {
+          // The initial reset establishes state. A resumed stream may send only new data.
+          if (shellRunning) unbindPaste = bindTerminalPaste(item.id, (data) => { link.write(data); terminal.focus(); });
+          setStatus((prev) => (prev === 'exited' ? prev : shellRunning ? 'ready' : 'connecting'));
+        }
+        else {
+          unbindPaste?.();
+          setStatus((prev) => (prev === 'exited' && next === 'reconnecting' ? 'reconnecting' : next));
+        }
       },
       onEvent: (event) => {
         switch (event.type) {
           case 'reset':
             terminal.reset();
             if (event.data) terminal.write(event.data);
-            if (event.exited) { setExitCode(event.exitCode ?? 0); setStatus('exited'); } else setStatus('ready');
+            shellRunning = !event.exited;
+            if (event.exited) { failTerminalPaste(item.id); setExitCode(event.exitCode ?? 0); setStatus('exited'); }
+            else {
+              unbindPaste?.();
+              unbindPaste = bindTerminalPaste(item.id, (data) => { link.write(data); terminal.focus(); });
+              setStatus('ready');
+            }
             break;
           case 'data':
             terminal.write(event.data);
             break;
           case 'exit':
+            shellRunning = false;
+            unbindPaste?.();
+            failTerminalPaste(item.id);
             setExitCode(event.exitCode);
             setStatus('exited');
             break;
           case 'restart':
+            shellRunning = true;
+            unbindPaste?.();
+            unbindPaste = bindTerminalPaste(item.id, (data) => { link.write(data); terminal.focus(); });
             setExitCode(null);
             setStatus('ready');
             break;
@@ -118,6 +143,9 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
       },
       onEnd: (error) => {
         if (disposed) return;
+        shellRunning = false;
+        unbindPaste?.();
+        failTerminalPaste(item.id, error);
         const ended = endedStatus(error);
         setStatus(ended.status); setMessage(ended.message);
       },
@@ -141,11 +169,13 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
       .then(() => { if (!disposed) link.start(); })
       .catch((error: unknown) => {
         if (disposed) return;
+        failTerminalPaste(item.id, error instanceof Error ? error : new Error('The terminal could not start.'));
         const ended = endedStatus(error);
         setStatus(ended.status === 'closed' ? 'unavailable' : ended.status); setMessage(ended.message);
       });
     return () => {
       disposed = true;
+      unbindPaste?.();
       terminal.textarea?.removeEventListener('focus', onFocus);
       terminal.textarea?.removeEventListener('blur', onBlur);
       setFocused(false);
@@ -153,10 +183,11 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
       input.dispose();
       link.dispose();
       linkRef.current = null;
+      linkProvider.dispose();
       terminalRef.current = null;
       terminal.dispose();
     };
-    // The theme updates in place below; armCtrl is stable.
+    // The theme updates in place below; armCtrl is stable; `links` reads the pane's latest handlers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectionId, item.cwd, item.surfaceId, generation]);
 

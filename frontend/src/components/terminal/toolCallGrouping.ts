@@ -21,7 +21,7 @@ export {
   subagentTitleMatches,
   subagentToolInfo,
 } from './toolCallGrouping/subagentTools';
-export { toolKind } from './toolCallGrouping/toolKind';
+export { handsToAnotherMachine, toolKind } from './toolCallGrouping/toolKind';
 export { summarizeWork } from './toolCallGrouping/toolSummary';
 export {
   formatDurationMs,

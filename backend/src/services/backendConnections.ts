@@ -20,6 +20,13 @@ export interface BackendConnectionRecord {
   token: string;
   /** Settings › Machines › Sync settings: this machine and that one share their settings (services/settingsSyncer.ts). Off when absent. */
   syncSettings?: boolean;
+  /**
+   * The machine this connection reached when cross-machine reads first
+   * shook hands with it (services/crossMachine/peerClient.ts). Reads stop
+   * when it answers as another machine. An edit forgets it: the edited
+   * target is learned afresh.
+   */
+  machineId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -67,6 +74,7 @@ function parseRecord(value: unknown): BackendConnectionRecord | null {
     remotePort: typeof row.remotePort === 'number' ? row.remotePort : transport === 'ssh' ? 3000 : undefined,
     token: row.token,
     ...(row.syncSettings === true ? { syncSettings: true } : {}),
+    ...(typeof row.machineId === 'string' && row.machineId ? { machineId: row.machineId } : {}),
     createdAt: typeof row.createdAt === 'number' ? row.createdAt : Date.now(),
     updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : Date.now(),
   };
@@ -269,6 +277,26 @@ export function setBackendConnectionSyncSettings(id: string, enabled: boolean): 
   });
   proxyRecords = undefined;
   return result;
+}
+
+/**
+ * Records the machine a connection reaches, unless the connection changed
+ * since `updatedAt` (an edit retargets it) or already names a machine. Not an
+ * edit: updatedAt stays. Returns the machine id the record holds afterwards.
+ */
+export function recordBackendConnectionMachine(id: string, updatedAt: number, machineId: string): string | null {
+  let recorded: string | null = null;
+  updateJsonConfig(CONFIG_PATH(), (config) => {
+    const records = readRecords(config);
+    const existing = records.find((record) => record.id === id);
+    if (!existing) return config;
+    recorded = existing.machineId ?? null;
+    if (existing.updatedAt !== updatedAt || existing.machineId) return config;
+    recorded = machineId;
+    return { ...config, backendConnections: records.map((candidate) => candidate.id === id ? { ...existing, machineId } : candidate) };
+  });
+  proxyRecords = undefined;
+  return recorded;
 }
 
 export function deleteBackendConnection(id: string): boolean {

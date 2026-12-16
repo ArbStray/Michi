@@ -161,7 +161,7 @@ test('reports the terminating signal after turn/start resolves', async () => {
   autoInit(child);
   const client = makeClient(child);
   await client.ensureStarted();
-  const started = client.request('turn/start', {});
+  const started = client.request('turn/start', {} as never);
   const request = JSON.parse(child.written.trim().split('\n').at(-1));
   child.stdout.write(JSON.stringify({ id: request.id, result: { turn: { id: 'turn' } } }) + '\n');
   await started;
@@ -178,7 +178,7 @@ test('stdout EOF rejects pending work before reporting the actual exit code', as
   await client.ensureStarted();
   const exits: string[] = [];
   client.onExit(error => exits.push(error.message));
-  const rejected = assert.rejects(client.request('turn/start', {}), /exited|closed/);
+  const rejected = assert.rejects(client.request('turn/start', {} as never), /exited|closed/);
   child.stdout.end();
   await rejected;
   child.emit('exit', 19);
@@ -195,7 +195,7 @@ test('stdout EOF rejects local work and late old-child callbacks cannot kill a r
   let oldRespond!: (value: unknown) => void;
   client.onServerRequest((_method, _params, respond) => { oldRespond = respond; });
   first.stdout.write(JSON.stringify({ id: 'old-approval', method: 'requestApproval' }) + '\n');
-  const pending = client.request('turn/start', { threadId: 'native' });
+  const pending = client.request('turn/start', { threadId: 'native' } as never);
   const failed = assert.rejects(pending, /exited/);
   first.stdout.end();
   await failed;
@@ -226,7 +226,7 @@ test("start handlers run after each app-server's initialize handshake, before en
   const warn = t.mock.method(console, 'warn', () => {});
   const events: string[] = [];
   client.onStarted(async () => {
-    await client.request('probe/started', {});
+    await client.request('probe/started' as never, {} as never);
     events.push('first');
     throw new Error('a failing handler does not fail the start');
   });

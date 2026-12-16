@@ -116,8 +116,8 @@ export function runIsReadOnly(snapshot: ExecutionEnvironmentSnapshotV1, policy: 
 
 /**
  * Whether a Run writes in the workspace folder itself, not a worktree of its
- * own: its writable folders, or the whole folder (a Run that writes in a
- * workspace without Git, the user's decision of 2026-11-28). One such Run
+ * own: its writable folders, or the whole folder, with or without Git.
+ * Full access also writes elsewhere, but holds this whole folder. One such Run
  * holds a folder at a time, and it never writes a credential store or
  * Michi's data (its broker and Codex's sandbox, runtimeRunExecutor).
  */
@@ -220,7 +220,12 @@ export class DefaultExecutionEnvironmentProvider implements ExecutionEnvironment
       }
       const access = input.request.access;
       let writable = access === 'read_write' ? input.request.writable : undefined;
+      const reach = input.request.reach;
+      if (reach && (access !== 'read_write' || writable)) {
+        throw new ExecutionEnvironmentError('permission_denied', 'machine reach requires a read-write shared workspace without writable folders');
+      }
       const hash = createHash('sha256').update(`shared\0${cwd}\0${access}`);
+      if (reach) hash.update('\0').update(reach);
       let release: (() => void) | undefined;
       let bindRunId: ((id: string) => void) | undefined;
       if (access === 'read_write') {
@@ -257,6 +262,7 @@ export class DefaultExecutionEnvironmentProvider implements ExecutionEnvironment
         kind: 'shared_workspace',
         access,
         ...(writable && { writable }),
+        ...(reach && { reach }),
         cwd,
         sourceWorkspaceId: input.workspaceId,
         snapshotHash,

@@ -32,6 +32,7 @@ interface WorkRow {
   workspace_id: string;
   node_id: string;
   created_at: number;
+  start_error: string | null;
 }
 
 interface TurnRow {
@@ -68,9 +69,25 @@ export function recordItemWork(input: CompanionItemWorkRecord): string {
   return id;
 }
 
+/**
+ * The work's conversation never began (its session did not open, so it was
+ * removed): the row says why, and has no conversation to open.
+ */
+export function recordItemWorkStartFailed(id: string, reason: string): void {
+  getDb().prepare('UPDATE companion_item_work SET start_error = ? WHERE id = ? AND owner_user_id = ?').run(clip(oneLine(reason), 300), id, OWNER);
+}
+
 /** Michi already took its own step for this key (a CR's revision, a pipeline's failure). */
 export function itemWorkKeyTaken(key: string): boolean {
   return !!getDb().prepare('SELECT 1 FROM companion_item_work WHERE owner_user_id = ? AND work_key = ? LIMIT 1').get(OWNER, key);
+}
+
+/** Of the items given, those any conversation was ever started for, by the user or by Michi, even one deleted since. */
+export function itemsWorkedOn(itemIds: readonly string[]): Set<string> {
+  if (itemIds.length === 0) return new Set();
+  const rows = getDb().prepare(`SELECT DISTINCT item_id FROM companion_item_work WHERE owner_user_id = ? AND item_id IN (${itemIds.map(() => '?').join(',')})`)
+    .all(OWNER, ...itemIds) as Array<{ item_id: string }>;
+  return new Set(rows.map((row) => row.item_id));
 }
 
 /** Whether a conversation was started for a Today item (its turns move that item's row). */
@@ -192,7 +209,9 @@ export function itemWorkFor(items: readonly Pick<CompanionItemDto, 'id' | 'versi
   const versions = new Map(items.map((item) => [item.id, subjectVersion(item.version)]));
   for (const row of rows) {
     if (out.has(row.item_id)) continue;
-    const state = stateOf(turns.get(row.node_id), live);
+    const state = row.start_error !== null
+      ? { state: 'failed' as const, summary: clip(`Couldn’t start: ${row.start_error}`), endedAt: row.created_at, neverOpened: true as const }
+      : stateOf(turns.get(row.node_id), live);
     if (!state) continue;
     out.set(row.item_id, {
       id: row.id,

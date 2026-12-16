@@ -1,0 +1,108 @@
+[
+  {
+    "event": "session_state",
+    "data": {
+      "runtimeId": "kiro",
+      "version": "<time>",
+      "nativeEngine": "v3",
+      "commands": [
+        {
+          "name": "clear",
+          "kind": "command",
+          "description": "Start Kiro on a fresh context; the messages stay in Michi"
+        },
+        {
+          "name": "tools",
+          "kind": "command",
+          "description": "Show the tools this chat has"
+        },
+        {
+          "name": "mcp",
+          "kind": "command",
+          "description": "Show the MCP servers and their status"
+        },
+        {
+          "name": "usage",
+          "kind": "command",
+          "description": "Show your Kiro usage"
+        }
+      ]
+    }
+  },
+  {
+    "event": "tool_call",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "Run command",
+      "status": "pending",
+      "kind": "execute",
+      "inputJson": "{\"command\":\"echo hello\"}"
+    }
+  },
+  {
+    "event": "permission_request",
+    "data": {
+      "requestId": "<id-2>",
+      "toolCallId": "<id-1>",
+      "title": "Approve bash?",
+      "detail": "Command: echo hello",
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "reject",
+          "name": "Reject",
+          "kind": "reject_once"
+        },
+        {
+          "optionId": "michi:allow_always",
+          "name": "Always allow this tool",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "michi:allow_session",
+          "name": "Trust all tools for this session",
+          "kind": "allow_session"
+        }
+      ],
+      "source": "acp_permission"
+    }
+  },
+  {
+    "event": "tool_call_update",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "",
+      "status": "declined",
+      "output": "Tool use was rejected by the user."
+    }
+  },
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Not run."
+    }
+  },
+  {
+    "event": "usage_summary",
+    "data": {
+      "totalCredits": 0.25,
+      "charge": {
+        "amount": 0.25,
+        "unit": "credits",
+        "provenance": "native_metering"
+      },
+      "turnDurationMs": "<time>",
+      "source": "kiro-v3"
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "end_turn"
+    }
+  }
+]

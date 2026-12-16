@@ -158,6 +158,36 @@ test('a run sits equally spaced from prose, a size below it, and opens to twelve
   })).toEqual({ height: 12 * 28 + 4, shown: true });
 });
 
+// The gap between messages already separates a run that opens a message, so
+// the run adds no margin of its own above it, though the pending dots' empty
+// slot comes first in the DOM (it stopped being the first child in 4caf7ebb8).
+test('a run that opens a message sits at the message’s top', async ({ page }) => {
+  const check = {
+    id: 'c1', title: 'Confirm the commits are on dev', kind: 'execute', status: 'completed',
+    inputJson: JSON.stringify({ command: 'git log --oneline -3' }), startedAt: 1_000, endedAt: 1_900,
+  };
+  const text = 'Both commits are on dev.';
+  await installMockApi(page, { workspaces: [{ ...workspace, messages: [
+    workspace.messages[0],
+    {
+      id: 'answer', node_id: NODE, role: 'assistant', seq: 2, content: text, tool_calls: JSON.stringify([check]),
+      blocks: JSON.stringify([
+        { id: 'b-c1', kind: 'tool', toolCallId: 'c1', section: 'answer', rawOffset: 0 },
+        { id: 'a1', kind: 'answer', rawText: text },
+      ]),
+    },
+  ] }] });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, reduceMotion: true })));
+  await page.goto('/');
+  await page.locator(`.terminal-sidebar [data-sidebar-row="${NODE}"]`).click();
+  const body = page.locator('[data-msg-id="answer"] .terminal-message-assistant');
+  await expect(body.locator(':scope > .agent-line-group')).toBeVisible();
+  expect(await body.evaluate((el) => {
+    const contentTop = el.getBoundingClientRect().top + parseFloat(getComputedStyle(el).paddingTop);
+    return Math.round(el.querySelector(':scope > .agent-line-group')!.getBoundingClientRect().top - contentTop);
+  })).toBe(0);
+});
+
 async function phone(browser: Browser, baseURL: string | undefined) {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   return { context, page: await context.newPage() };

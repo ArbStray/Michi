@@ -109,6 +109,11 @@
    the open details sit above it, so a click there and a selection of their
    text stay theirs (ST-20). */
 .receipt-row__toggle::after { content: ''; position: absolute; inset: 0; }
+/* A row without details whose View opens what it names opens it from
+   anywhere on it, as a page's result card does: View's ::after covers the
+   row, so hovering the row lights View (ST-20). */
+.receipt-row__link[data-row-button] { position: static; }
+.receipt-row__link[data-row-button]::after { content: ''; position: absolute; inset: 0; }
 .receipt-row__toggle svg { transition: transform var(--t-soft) var(--t-ease); }
 .receipt-row__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 .receipt-row__details { position: relative; z-index: 1; grid-column: 3 / -2; min-width: 0; }
@@ -132,7 +137,7 @@
   .receipt-row__actions { grid-column: 5; grid-row: 1 / span 2; }
   .receipt-row__details { grid-row: 3; }
   .receipt-row__facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .receipt-row__facts dt { margin-top: 5px; font-size: 11px; }
+  .receipt-row__facts dt { margin-top: 5px; font-size: var(--fs-md); }
 }
 
 /* The list's own action (a check-in's Undo all): its last line, on the right. */

@@ -141,7 +141,7 @@ ensure_node
 cd "$MICHI_INSTALL_DIR"
 
 log "installing npm dependencies"
-npm install
+node scripts/native-install.mjs npm install
 
 log "building and installing the desktop app"
 npm run electron:build

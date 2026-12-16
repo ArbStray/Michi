@@ -93,11 +93,25 @@ const card = (page: Page) => page.getByRole('dialog', { name: 'Sent with your me
 
 test.use({ viewport: { width: 1280, height: 820 } });
 
-test('five comments and a quote keep the composer one row tall, and scroll sideways', async ({ page }) => {
+test('a one-line note leaves no blank under it: the chip is as tall as what it shows', async ({ page }) => {
+  await boot(page);
+  await addComment(page, 0, NOTES[4]);
+  const chip = tray(page).locator('.t-ctx-chip').first();
+  const [chipBox, text] = await chip.evaluate(el => {
+    const t = el.querySelector('.t-ctx-chip-text')!.getBoundingClientRect();
+    return [el.getBoundingClientRect(), { bottom: t.bottom, size: parseFloat(getComputedStyle(el.querySelector('.t-ctx-chip-text')!).fontSize) }];
+  });
+  expect(chipBox.height).toBeLessThan(56);
+  expect(chipBox.bottom - text.bottom).toBeLessThanOrEqual(8);
+  // The note reads at the composer's text size, not at chrome size.
+  const body = await page.locator('.terminal-composer .ProseMirror').first().evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  expect(text.size).toBe(body);
+});
+
+test('six comments keep the composer one row tall, and scroll sideways', async ({ page }) => {
   await boot(page);
   for (let i = 0; i < 5; i++) await addComment(page, i, NOTES[i]);
-  await selectPara(page, 2);
-  await page.getByRole('button', { name: 'Quote', exact: true }).click();
+  await addComment(page, 2, 'One more on this line.');
 
   const chips = tray(page).locator('.t-ctx-chip');
   await expect(chips).toHaveCount(6);
@@ -107,8 +121,10 @@ test('five comments and a quote keep the composer one row tall, and scroll sidew
   const pane = page.locator('.terminal-pane').first();
   const [composerBox, paneBox] = [await composer.boundingBox(), await pane.boundingBox()];
   expect(composerBox!.height).toBeLessThan(paneBox!.height * 0.3);
+  // The row is as tall as its tallest chip: a passage line and two note lines.
   const sizes = await chips.evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().height)));
-  expect(sizes).toEqual([64, 64, 64, 64, 64, 64]);
+  expect(new Set(sizes).size).toBe(1);
+  expect(sizes[0]).toBeLessThanOrEqual(68);
 
   // Nothing folds into a +N: the row scrolls, with three chips across it.
   const row = tray(page).locator('.t-ctx-tray-row');
@@ -189,10 +205,10 @@ test('on its way to the bar the pointer crosses a commented line above without o
     return { x: first.right - 4, y: first.top + first.height / 2 };
   });
   await page.mouse.move(end.x, end.y, { steps: 8 });
-  const quote = (await page.getByRole('button', { name: 'Quote', exact: true }).boundingBox())!;
-  await page.mouse.move(quote.x + quote.width / 2, quote.y + quote.height / 2, { steps: 40 });
-  expect(await page.evaluate(() => (window as unknown as { cardSeen: boolean }).cardSeen)).toBe(false);
   const comment = page.getByRole('button', { name: 'Comment', exact: true });
+  const target = (await comment.boundingBox())!;
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 40 });
+  expect(await page.evaluate(() => (window as unknown as { cardSeen: boolean }).cardSeen)).toBe(false);
   await comment.click();
   await expect(page.getByPlaceholder('your reply to this passage…')).toBeVisible();
 

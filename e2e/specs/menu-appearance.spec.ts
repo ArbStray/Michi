@@ -343,20 +343,23 @@ const menuMotion = (page: Page) => page.evaluate(() => (window as unknown as { m
   })));
 
 const GROW = { duration: 154, properties: ['opacity', 'transform'] };
-const FADE_IN = { duration: 120, properties: ['opacity'] };
 const FADE_OUT = { duration: 80, properties: ['opacity'] };
 
-/** Opens a surface and closes it with Esc: it grows in (or only fades under reduced motion), then fades out as an inert ghost. */
-async function expectGrowAndFade(page: Page, trigger: Locator, surface: Locator, entrance: typeof GROW) {
+/**
+ * Opens a surface and closes it with Esc: it grows in, then fades out as an inert ghost. `still`
+ * (reduced motion): it is there and gone at once, with no animation either way.
+ */
+async function expectGrowAndFade(page: Page, trigger: Locator, surface: Locator, still = false) {
   await page.evaluate(() => { (window as unknown as { menuMotion: unknown[] }).menuMotion.length = 0; });
   await trigger.click();
   await expect(surface).toHaveAttribute('data-menu-motion', 'grow');
-  await expect.poll(() => menuMotion(page)).toEqual([entrance]);
+  if (still) await expect(surface).toHaveCSS('opacity', '1');
+  await expect.poll(() => menuMotion(page)).toEqual(still ? [] : [GROW]);
   await expect.poll(() => surface.evaluate((element) => element.getAnimations().length)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(trigger).toBeFocused();
   await expect(surface).toHaveCount(0);
-  await expect.poll(() => menuMotion(page)).toEqual([entrance, FADE_OUT]);
+  await expect.poll(() => menuMotion(page)).toEqual(still ? [] : [GROW, FADE_OUT]);
   await expect(page.locator('[data-menu-motion="grow"]')).toHaveCount(0);
 }
 
@@ -402,9 +405,9 @@ test('the Trash ⋯ menu (ActionMenu) and a database Filter panel (DbPopover) gr
   const more = settings.getByRole('button', { name: 'More actions for Deleted notes' });
   const actions = page.getByRole('menu', { name: 'Trash actions' });
   await row.hover();
-  await expectGrowAndFade(page, more, actions, GROW);
+  await expectGrowAndFade(page, more, actions);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expectGrowAndFade(page, more, actions, FADE_IN);
+  await expectGrowAndFade(page, more, actions, true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await leaveSettings(page);
 
@@ -414,5 +417,5 @@ test('the Trash ⋯ menu (ActionMenu) and a database Filter panel (DbPopover) gr
   if (!(await pageRow.isVisible())) await sidebar.getByRole('button', { name: 'Expand Menus', exact: true }).click();
   await pageRow.click();
   await page.locator('[data-tasks]').hover();
-  await expectGrowAndFade(page, page.getByRole('button', { name: 'Filter', exact: true }), page.getByRole('dialog', { name: 'Filter' }), GROW);
+  await expectGrowAndFade(page, page.getByRole('button', { name: 'Filter', exact: true }), page.getByRole('dialog', { name: 'Filter' }));
 });

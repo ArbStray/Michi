@@ -138,7 +138,7 @@ export function michiToolNamed<T extends string>(tool: { title?: string; inputJs
 /** Flatten JSON/MCP content envelopes and JSON text blocks without losing the raw output string. */
 export function normalizeToolResultEnvelope(output: string | undefined): unknown[] {
   if (!output) return [];
-  const roots = [parseJson(output.trim())];
+  const roots = [parseJson(output.trim()) ?? output];
   const result: unknown[] = [];
   const seen = new Set<unknown>();
   const visit = (value: unknown, depth: number) => {
@@ -153,10 +153,10 @@ export function normalizeToolResultEnvelope(output: string | undefined): unknown
     const row = value as Record<string, unknown>;
     for (const key of ['content', 'structuredContent', 'details', 'result', 'michiPageWrite', 'items', 'Json']) {
       const child = row[key];
-      if (typeof child === 'string') visit(parseJson(child.trim()), depth + 1);
+      if (typeof child === 'string') visit(parseJson(child.trim()) ?? child, depth + 1);
       else visit(child, depth + 1);
     }
-    if (typeof row.text === 'string') visit(parseJson(row.text.trim()), depth + 1);
+    if (typeof row.text === 'string') visit(parseJson(row.text.trim()) ?? row.text, depth + 1);
   };
   for (const root of roots) visit(root, 0);
   return result;

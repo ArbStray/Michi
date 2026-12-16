@@ -42,7 +42,6 @@ describe('stored preferences from either copy', () => {
     { terminalPalette: 'nord' },
     { terminalAccentOverrides: null },
     { uiFont: 'IBM Plex Mono' },
-    { messageFont: 'Inter' },
     { sidebarDensity: 'cozy' },
     { notifications: 'loud' },
     { messageFontSize: 40 },

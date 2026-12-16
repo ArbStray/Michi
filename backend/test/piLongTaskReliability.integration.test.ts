@@ -223,9 +223,14 @@ describe('Pi long tasks survive stops, restarts and compaction', () => {
       { label: 'stop-1/run', tools: [bash(`echo started >> ${log}; cat ${log}; sleep 30; echo finished >> ${log}`)] },
     ]);
     try {
-      await waitFor(() => first.events().some(event => event.event === 'tool_call_update'
-        && event.data.title === 'bash' && event.data.status === 'in_progress'
-        && event.data.detail?.includes('started\n')), 'stdout from the running command');
+      // The command is named on its tool_call; its streamed output comes on untitled updates of that call.
+      await waitFor(() => {
+        const events = first.events();
+        const ids = new Set(events.flatMap(event => event.event === 'tool_call' && event.data.title === 'bash' ? [event.data.toolCallId] : []));
+        return events.some(event => event.event === 'tool_call_update'
+          && ids.has(event.data.toolCallId) && event.data.status === 'in_progress'
+          && event.data.detail?.includes('started\n'));
+      }, 'stdout from the running command');
     } finally {
       assert.equal(hub.cancel('stop-node', 'stop-1'), true);
     }

@@ -85,7 +85,7 @@ describe('deriveActivityData', () => {
       .toEqual([['t-run', 'unread'], ['t-read', 'today']]);
   });
 
-  it('keeps a thread opened from Unread there until the user switches to another thread', () => {
+  it('keeps the held thread in Unread even while a non-conversation pane is focused', () => {
     const noon = new Date().setHours(12, 0, 0, 0);
     const project: Project = {
       id: 'p1', name: 'One', createdAt: 0, activeTreeId: 't-read', chatIds: ['read', 'old', 'old-child'],
@@ -98,21 +98,21 @@ describe('deriveActivityData', () => {
     // Opening the thread marked its reply seen.
     const nodes = { read: node('read'), old: node('old'), 'old-child': node('old-child', { lastAssistantAt: 5, viewedAt: 6 }) };
     const buckets = (items: ReturnType<typeof deriveActivityData>) => items.trees.map((item) => [item.tree.id, item.bucket]);
-    const shown = new Set(['t-old']);
     // Anywhere in the thread, root or branch, it keeps its place.
-    expect(buckets(deriveActivityData([project], nodes, undefined, 'old-child', shown)))
+    expect(buckets(deriveActivityData([project], nodes, undefined, 'old-child', 't-old')))
       .toEqual([['t-old', 'unread'], ['t-read', 'today']]);
-    expect(buckets(deriveActivityData([project], nodes, undefined, 'old', shown)))
+    expect(buckets(deriveActivityData([project], nodes, undefined, 'old', 't-old')))
       .toEqual([['t-old', 'unread'], ['t-read', 'today']]);
-    // Another thread takes the focus: it joins the read ones.
-    expect(buckets(deriveActivityData([project], nodes, undefined, 'read', shown)))
+    expect(buckets(deriveActivityData([project], nodes, undefined, null, 't-old')))
+      .toEqual([['t-old', 'unread'], ['t-read', 'today']]);
+    // ChatProvider releases the hold when another thread takes the focus.
+    expect(buckets(deriveActivityData([project], nodes, undefined, 'read', null)))
       .toEqual([['t-read', 'today'], ['t-old', 'earlier']]);
-    // Only a thread the list showed under Unread is held.
-    expect(buckets(deriveActivityData([project], nodes, undefined, 'old', new Set(['t-read']))))
+    expect(buckets(deriveActivityData([project], nodes, undefined, 'old', null)))
       .toEqual([['t-read', 'today'], ['t-old', 'earlier']]);
     // A reply the user sends moves it to Now as usual.
     const replying = { ...nodes, old: node('old', { status: 'streaming' }) };
-    expect(buckets(deriveActivityData([project], replying, undefined, 'old', shown)))
+    expect(buckets(deriveActivityData([project], replying, undefined, 'old', 't-old')))
       .toEqual([['t-old', 'now'], ['t-read', 'today']]);
   });
 

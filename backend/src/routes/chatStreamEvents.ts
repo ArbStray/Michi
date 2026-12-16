@@ -8,6 +8,7 @@ import type { NormalizedEvent } from "../services/chatEvents";
 import { decodeMichiHostEvent, type HostEvent, type MichiHostEvent } from "../agents/hostEvents";
 import { META_AGENT_GUARD_ERROR_CODE } from 'michi-shared';
 import { metaAgentGuardFailureOf } from '../services/metaAgent/guardStatus';
+import { ReportedRuntimeError } from 'michi-runtime/internal/contract/errors';
 
 export { CHAT_STREAM_EVENTS };
 
@@ -171,7 +172,7 @@ export function toChatStreamEvent(ev: NormalizedEvent): ChatStreamEvent | null {
             return product ? productStreamEvent(product) : null;
         }
         case "runtime_error":
-            throw withStreamErrorCode(new Error(ev.error), ev.code);
+            throw withStreamErrorResetsAt(withStreamErrorCode(new Error(ev.error), ev.code), ev.resetsAt);
         case "turn_end":
             return { event: CHAT_STREAM_EVENTS.done, data: { stopReason: ev.stopReason } };
         default:
@@ -186,6 +187,22 @@ export function createChatStreamError(message: string, code?: string): ChatStrea
 /** Carries a runtime_error event's `code` on the error that ends the turn. */
 export function withStreamErrorCode<E extends Error>(error: E, code: string | undefined): E {
     return code ? Object.assign(error, { streamErrorCode: code }) : error;
+}
+
+/** Carries a runtime_error event's `resetsAt` on the error that ends the turn. */
+export function withStreamErrorResetsAt<E extends Error>(error: E, resetsAt: number | undefined): E {
+    return resetsAt !== undefined ? Object.assign(error, { streamErrorResetsAt: resetsAt }) : error;
+}
+
+/**
+ * The `resetsAt` of the error frame a failed turn ends with: when the
+ * provider said the usage limit that refused it resets, as the runtime_error
+ * event reported it (ReportedRuntimeError, or the tag above).
+ */
+export function chatStreamErrorResetsAt(err: unknown): number | undefined {
+    const tagged = (typeof err === "object" && err !== null ? err : {}) as { resetsAt?: unknown; streamErrorResetsAt?: unknown };
+    const value = err instanceof ReportedRuntimeError ? tagged.resetsAt : tagged.streamErrorResetsAt;
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 /**

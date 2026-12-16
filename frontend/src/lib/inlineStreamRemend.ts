@@ -1,9 +1,7 @@
 /**
  * Streaming inline-markdown state machine for the pending-tail renderer.
  *
- * Deliberately independent from markdownBoundary.ts: that scanner decides
- * whether tool-chip weaving may split source safely, while this one is a
- * display-oriented approximation for the short streaming tail. The semantic
+ * A display-oriented approximation for the short streaming tail. The semantic
  * snapshot remains ground truth and corrects approximation errors on its next
  * refresh. All output from this module is display-only.
  */

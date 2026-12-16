@@ -1,3 +1,5 @@
+import { saveChatModelSelection } from '../../services/api/sessions';
+import { CommandOutputQuoteContext } from '../CodeBlockRunContext';
 import { useFirstAppearance } from './paneStatusMotion';
 import { sessionModeCatalog, sessionSnapshotModes } from '../../state/sessionModeCatalog';
 import { runtimeCompactCommand, runtimeHarnessFor, runtimeModesSupported } from '../../state/runtimeOptions';
@@ -9,11 +11,13 @@ import { backendConnectionProvisional } from '../../config/backendConnectionStat
 import { backendConnectionIdForWorkspace, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId, workspaceBackendApiBase } from '../../config/backendConnections';
 import { ComposerPermissionControl } from './ComposerPermissionControl';
 import { TemporaryChatNote } from './TemporaryChat';
-import { approveForMeRuntimeIds } from '../../lib/chatPermissionModes';
+import { approveForMeRuntimeIds, declaredFullAccess } from '../../lib/chatPermissionModes';
 import { mergeContextQuote } from '../../state/assistant/assistantContext';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, EASE, KEYBOARD_MOVE } from '../../motion/tokens';
+import { mergeSourcesOf, sameMergeSources } from '../../state/mergeSources';
 import { useChatActions, useChatNode, useChatPanes, useChatProjects, useOptionalChatNodeReader, useStructuralSelector, shallowArrayEqual, chatLabel } from '../../state/chatStore';
 import type { ChatNodeState, ArtifactEntry, ProjectEdge } from '../../state/chatStore';
 import { useSendPreview, withSendPreview } from '../../state/sendPreview';
@@ -68,7 +72,6 @@ import { markAskAnsweredInChat } from './askAnsweredInChat';
 import MergeBanner from './MergeBanner';
 import PaneFind from './PaneFind';
 import { useProgressiveMount } from './progressiveMount';
-import { flashMatchOverlay } from './paneFindMatches';
 import { FindQueryContext, usePaneFindFolds } from './findFolds';
 import { ComposerShell, type ComposerShellHandle } from './ComposerShell';
 import { isPhoneLayout, usePhoneLayout } from '../../hooks/usePhoneLayout';
@@ -90,7 +93,8 @@ import { TranscriptScrubber } from './TranscriptScrubber';
 import { PaneComposerPreBlocks, queueSteer, type PanePendingAttachment } from './PaneComposerPreBlocks';
 import { useDictationControls } from './composerDictation';
 import { PaneComposerActions, type PaneComposerSendMode } from './PaneComposerActions';
-import { PaneComposerToolbarLeft, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
+import { PaneComposerToolbarLeft, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
+import { ATTACHMENT_BLOCK_SEND_TIP, attachmentModelBlock, isImageAttachment } from './attachmentModelBlock';
 import { ComposerModelTrigger } from './ComposerModelTrigger';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
 import { PaneAgentMenus } from './PaneAgentMenus';
@@ -118,6 +122,7 @@ import type { AssistantConversationSource } from '../../state/assistant/assistan
 import * as perf from '../../services/perf';
 import { BranchIcon } from './icons';
 import { focusPaneComposer } from './paneFocus';
+import { frameDeadline } from '../../lib/frameDeadline';
 
 // Shared module-level flag flipped by the Sidebar's `michi:sidebar-animating`
 // event. While true, every pane skips ResizeObserver-driven reflow work so
@@ -367,7 +372,6 @@ const COMPOSER_TOP_FADE = 24;
 const PANE_TOP_FADE = 30;
 const EMPTY_CONTEXTS: ArtifactEntry[] = [];
 const EMPTY_EDGES: readonly ProjectEdge[] = [];
-const EMPTY_MERGE_SOURCE_LABELS: string[] = [];
 const EMPTY_CONTEXT_NAMES: ReadonlySet<string> = new Set();
 const NO_MESSAGES: ChatNodeState['messages'] = [];
 
@@ -480,6 +484,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     retryLastTurn,
     rerunLastTurn,
     resumeLastTurn,
+    declineAutoContinue,
     editAndResend,
     cancelStream,
     setChatPermissionMode,
@@ -501,6 +506,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     skipUserInputRequest,
     sendQueuedNow,
     setComposerDraft,
+    prewarmSession,
     reorderPane,
     openArtifactPane,
     openPagePane,
@@ -649,6 +655,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     (next: string | null) => persistComposerDraft(latestDraftRef.current, next, null),
     [persistComposerDraft],
   );
+  const quoteCommandOutput = useCallback(
+    (text: string) => persistComposerDraft(latestDraftRef.current, text, ATTACHED_QUOTE_SOURCE),
+    [persistComposerDraft],
+  );
   // The cards over quoted passages change the comments and the quote still in
   // the composer (BranchQuoteUnderline); a quote given words becomes a comment.
   const replyQuoteEdit = useMemo((): ReplyQuoteEdit | null => (readOnly ? null : {
@@ -716,12 +726,26 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const bindingSource = firstBranchProfile(n, n?.parentNodeId ? readNode?.(n.parentNodeId) : undefined) ?? n;
   const requestedBinding = assistantBinding ?? resolveNodeBinding(bindingSource, agentStatus, pendingBindingOverride);
 
+  // NB: do NOT call this `pending` — `onSubmit` already has a local
+  // `const pending = n.pendingComments ?? []`.
+  const {
+    pending: pendingAttachments,
+    setPending: setPendingAttachments,
+    removePending: removePendingAttachment,
+    uploadProgress,
+    attachFiles,
+    handlePaste,
+    pickFiles: onPickFile,
+  } = useComposerAttachments(activeProject, { restricted: attachmentRestricted });
+  // An attached image is checked against the model's catalog before the send (attachmentModelBlock).
+  const pendingImage = pendingAttachments.some(isImageAttachment);
+
   // Load catalog for the *resolved* runtime (which may differ from the global active runtime).
-  // Claude's labels and a chosen speed tier's mark need the catalog before the picker opens.
+  // Claude's labels, a chosen speed tier's mark and a pending image's check need the catalog before the picker opens.
   const canRetryOnModel = n?.status === 'error' && n.errorKind === 'provider_overloaded'
     && !readOnly && !isAssistantConversation && !failedPlanStep(n);
   const shouldLoadModels = !!requestedBinding.runtime
-    && (!!modelMenu || !!n?.serviceTier || requestedBinding.runtime === 'claude'
+    && (!!modelMenu || !!n?.serviceTier || requestedBinding.runtime === 'claude' || pendingImage
       || (canRetryOnModel && !n?.sessionState?.availableModels?.length));
   const {
     models: catalogModels,
@@ -802,6 +826,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // A cached binding is a preview. The store resolves it once the remote answers.
     if (!pendingBindingOverride && n && bindingSource?.runtimeId && backendConnectionProvisional(backendConnectionIdForWorkspace(n.projectId))) return {};
     return {
+      manualModelSelection: !!pendingBindingOverride,
       runtimeId: resolvedBinding.runtime || undefined,
       providerId: resolvedBinding.provider || undefined,
       modelId: resolvedBinding.model || undefined,
@@ -827,17 +852,6 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       runtimeId: slashRuntimeId, runtimeLabel: slashRuntimeLabel, compact: slashCompact }),
     [liveCommands, skillCatalog, isAssistantConversation, slashRuntimeId, slashRuntimeLabel, slashCompact],
   );
-  // NB: do NOT call this `pending` — `onSubmit` already has a local
-  // `const pending = n.pendingComments ?? []`.
-  const {
-    pending: pendingAttachments,
-    setPending: setPendingAttachments,
-    removePending: removePendingAttachment,
-    uploadProgress,
-    attachFiles,
-    handlePaste,
-    pickFiles: onPickFile,
-  } = useComposerAttachments(activeProject, { restricted: attachmentRestricted });
   const [dragHover, setDragHover] = useState(false);
 
   // The assistant takes no files, in the ⌘J panel or as a pane (they would
@@ -1309,13 +1323,13 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       const anchorId = next.anchorId;
       setUnreadStart(next.unread);
       ensureMountedFor(anchorId);
-      let tries = 0;
+      const inTime = frameDeadline(1000);
       // What the read brought mounts with a later commit; a reply that never
       // does leaves the view where it is.
       const land = () => {
         if (reading.signal.aborted) return;
         if (!el.querySelector(`[data-msg-id="${anchorId.replace(/["\\]/g, '\\$&')}"]`)) {
-          if (++tries < 60) frame = requestAnimationFrame(land);
+          if (inTime()) frame = requestAnimationFrame(land);
           else reading.abort();
           return;
         }
@@ -1672,18 +1686,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     nodeId, project: activeProject, projects: projects ?? [], assistant: !!spacesAssistant,
   }));
 
-  const mergeSourceLabels = useStructuralSelector(useCallback((nodesMap) => {
-    const node = nodesMap[nodeId];
-    if (!node || (node.mergeSources?.length ?? 0) === 0) return EMPTY_MERGE_SOURCE_LABELS;
-    const sourceIds = [
-      ...(node.parentNodeId ? [node.parentNodeId] : []),
-      ...(node.mergeSources ?? []),
-    ];
-    return sourceIds.map((sid) => {
-      const src = nodesMap[sid];
-      return src?.title || chatLabel(src) || sid;
-    });
-  }, [nodeId]), shallowArrayEqual);
+  // A merge thread's sources, as its source line names them (MergeSourcesLine).
+  const mergeSources = useStructuralSelector(useCallback(
+    (nodesMap) => mergeSourcesOf(nodesMap, nodeId, chatLabel), [nodeId]), sameMergeSources);
 
   // Compute which child branches are anchored to which assistant message in
   // this pane. Passed to PaneMessageList so it can render BranchAnchorRow
@@ -2179,25 +2184,22 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // the message (or the matched text) in the middle until its position settles.
   const jumpToMessage = useCallback((messageId: string | null, options: {
     /**
-     * 'message'; a passage's mark key ({ quote }), which flashes the passage
-     * instead when it is marked there; or the find bar's match: PaneFind's own
-     * Range, so it lands on what the counter counts.
+     * What to land on: 'message'; a passage's mark key ({ quote }), which
+     * lands on the passage when it is marked there; or the find bar's match:
+     * PaneFind's own Range, so it lands on what the counter counts. Nothing
+     * flashes: the jump is the scroll.
      */
     flash?: 'message' | { quote: string; held?: boolean } | { range: Range };
     onDone?: () => void;
   } = {}): (() => void) => {
     let frame = 0;
-    let tries = 0;
-    let cancelFlash: (() => void) | null = null;
+    // A message still mounting gets five seconds to appear.
+    const inTime = frameDeadline(5000);
     const done = () => options.onDone?.();
     if (messageId) ensureMounted(messageId);
-    const flashOnce = (el: HTMLElement, names: string[], seconds: number = DUR.slow) => {
-      el.classList.add(...names);
-      window.setTimeout(() => el.classList.remove(...names), seconds * 1000);
-    };
     const step = () => {
       const target = messageId ? scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${messageId.replace(/["\\]/g, '\\$&')}"]`) : null;
-      if (messageId && !target && ++tries < 300) { frame = requestAnimationFrame(step); return; }
+      if (messageId && !target && inTime()) { frame = requestAnimationFrame(step); return; }
       if (!target) { frame = requestAnimationFrame(() => { frame = requestAnimationFrame(done); }); return; }
       cancelScrollRestoreRef.current?.();
       releaseMount();
@@ -2208,18 +2210,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       const passage = quote ? quoteMarksIn(target, quote.quote) : [];
       if (quote && passage.length > 0) {
         anchor = passage[0];
-        // A passage asked for from another pane holds its tint, then decays (MO-24).
-        for (const mark of passage) {
-          if (quote.held) flashOnce(mark, ['t-quote-flash', 'is-held'], DUR.slow * 2 + DUR.enter);
-          else flashOnce(mark, ['t-quote-flash']);
-        }
-      } else if (flash === 'message' || quote) {
-        // A passage no longer marked there (the reply changed) flashes its message.
-        flashOnce(target, ['t-msg-flash']);
-      } else if (flash && 'range' in flash) {
-        // Find flashes only its match.
+      } else if (typeof flash === 'object' && 'range' in flash) {
+        // Find lands on its match.
         anchor = flash.range.startContainer.parentElement ?? target;
-        cancelFlash = flashMatchOverlay(flash.range);
       }
       // A passage lands by its whole extent (quoteLandingTop); anything else is centred.
       const place = () => {
@@ -2232,19 +2225,20 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       };
       let last = Number.NaN;
       let stable = 0;
-      let settle = 0;
+      // Held until the anchor keeps still three frames, or for a second at most.
+      const holding = frameDeadline(1000);
       const hold = () => {
         programmaticScrollUntilRef.current = performance.now() + 200;
         place();
         const top = anchor.getBoundingClientRect().top;
         stable = Math.abs(top - last) < 1 ? stable + 1 : 0;
         last = top;
-        frame = requestAnimationFrame(stable < 3 && ++settle < 60 ? hold : done);
+        frame = requestAnimationFrame(stable < 3 && holding() ? hold : done);
       };
       hold();
     };
     frame = requestAnimationFrame(step);
-    return () => { cancelAnimationFrame(frame); cancelFlash?.(); };
+    return () => { cancelAnimationFrame(frame); };
   }, [ensureMounted, releaseMount]);
 
   useEffect(() => {
@@ -2393,7 +2387,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }, [openNodePane]);
 
   // A sent quote goes back to its passage: the parent's pane (beside this one,
-  // as a branch opens) or this pane, which lands on the passage and flashes it.
+  // as a branch opens) or this pane, which lands on the passage.
   const handleOpenQuoteOrigin = useCallback((origin: QuoteOrigin) => {
     if (origin.nodeId !== nodeId) openNodePane(origin.nodeId);
     if (origin.messageId) requestMessageJump(origin.nodeId, origin.messageId, { quote: origin.markKey, held: origin.nodeId !== nodeId });
@@ -2439,7 +2433,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }, [nodeId, retryLastTurn]);
 
   const handleRetryTurnOnModel = useCallback((userIdx: number, modelId: string) => {
-    retryLastTurn(nodeId, userIdx, { ...consumeBindingMetaRef.current(), modelId });
+    // A model picked in the retry menu is the user's choice: it wins over a model change an agent queued.
+    retryLastTurn(nodeId, userIdx, { ...consumeBindingMetaRef.current(), modelId, manualModelSelection: true });
   }, [nodeId, retryLastTurn]);
 
   const handleRunAgain = useCallback((userIdx: number) => {
@@ -2449,6 +2444,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const handleContinueTurn = useCallback(() => {
     resumeLastTurn(nodeId, consumeBindingMetaRef.current());
   }, [nodeId, resumeLastTurn]);
+
+  const handleDeclineContinuation = useCallback(() => declineAutoContinue(nodeId), [nodeId, declineAutoContinue]);
 
   // --- In-place edit state ---
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -2543,6 +2540,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const dictation = useDictationControls({ base: dictationBase, focused: isFocused, focusedPane,
     editorRef: inputRef, send: () => void onSubmit(), phone, shortcut: prefs.dictationShortcut, language: prefs.dictationLanguage });
   const listening = dictation.listening;
+  // The CRs this chat follows, read again when a turn ends or a wake arrives.
+  // Not in an embedded chat (the Michi panel's, a Space's): no Review opens beside it.
   if (!n) {
     return (
       <div
@@ -2641,6 +2640,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   async function onSubmit(branchRequested = false) {
     if (!n) return;
     if (savingAssistantModel || composerDisabled) return;
+    // An image the model can't read holds the send, Enter and Branch included (UX-RV-02).
+    if (attachmentBlock) return;
     // The assistant's conversation sends a branch request to itself.
     const forceBranch = branchRequested && !branchesOff;
     const submitDraft = latestDraftRef.current;
@@ -2801,6 +2802,15 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }
 
   const canAttach = !attachmentRestricted && (!!getElectron()?.chooseFiles || !!activeProject);
+  // Held before the send: images the next send's model can't read (its catalog says so).
+  const composerModel = resolveComposerModel(resolvedBinding, agentStatus, providerModels, catalogProviders);
+  const attachmentBlock = attachmentModelBlock(composerModel,
+    composerModel ? modelDisplayLabel(resolvedBinding.runtime, composerModel.id, [composerModel]) : '', pendingAttachments);
+  const switchModelFrom = (trigger: HTMLButtonElement, keyboard: boolean) => {
+    const rect = trigger.getBoundingClientRect();
+    openModelMenu({ x: rect.left, y: composerMenuBelowEdge(trigger), anchorBottom: rect.top - 6,
+      preferBelow: composerMenusOpenBelow(trigger), align: 'start', trigger, keyboard });
+  };
   const sendDisabledBase = !draftHasText
     && pendingAttachments.length === 0
     && (n.pendingComments?.length ?? 0) === 0;
@@ -2933,10 +2943,6 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {!readOnly && <SelectionActions
           containerRef={scrollRef}
-          onQuote={(q, range) => {
-            notePostSelection(range);
-            setQuotedText(q);
-          }}
           branchAs={branchesOff ? 'new-chat' : 'branch'}
           onBranch={(q, p, anchorMessageId) => {
             if (branchesOff) return askInNewChat(q, p);
@@ -3053,6 +3059,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // scrolls clear of the card rather than resting against it.
           // A docked phone selection can add room below it (SelectionActions).
           paddingBottom: bottomRoom,
+          // Reduce motion's 0.01ms global transition would delay the room
+          // until after the layout effect scrolls to the new bottom.
+          transitionProperty: 'none',
           // What the composer and the top fade cover is not shown: a block
           // opened under the composer scrolls clear of it (agentBlockMotion).
           scrollPaddingTop: PANE_TOP_FADE,
@@ -3066,13 +3075,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         <ReplyQuoteEditContext.Provider value={replyQuoteEdit}>
         <ToolPathRootsContext.Provider value={toolPathRoots}>
         <FindQueryContext.Provider value={findFolds.query}>
+        <CommandOutputQuoteContext.Provider value={quoteCommandOutput}>
         <PaneMessageList
           node={shownNode ?? n}
           unreadFrom={unreadStart?.firstId}
           mountFrom={mount.from}
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
-          mergeSourceLabels={mergeSourceLabels}
+          mergeSources={mergeSources}
           prefs={prefs}
           contentStyle={innerWrap}
           streaming={streaming}
@@ -3096,9 +3106,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           onEditSave={handleEditSave}
           onEditCancel={handleEditCancel}
           onTestConnection={handleTestConnection}
+          onDeclineContinuation={handleDeclineContinuation}
           readOnly={readOnly}
           planStep={planStep}
         />
+        </CommandOutputQuoteContext.Provider>
         </FindQueryContext.Provider>
         </ToolPathRootsContext.Provider>
         </ReplyQuoteEditContext.Provider>
@@ -3156,6 +3168,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       />
       <ComposerShell
         ref={composerHandleRef}
+        onInputActivity={() => prewarmSession?.(nodeId)}
         position="absolute"
         contentMaxWidth={contentMaxWidth ?? null}
         dragHover={dragHover}
@@ -3239,6 +3252,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               onRemovePendingComment={(commentId) => removePendingComment(nodeId, commentId)}
               onDismissQuote={() => setQuotedText(null)}
               onRemovePendingAttachment={removePendingAttachment}
+              attachmentBlock={attachmentBlock}
+              onSwitchModel={streaming ? undefined : switchModelFrom}
             />
           </>
         }
@@ -3292,7 +3307,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           <>
           {permissionControl && !permissionPreferences.global && <ComposerPermissionControl apiBase={workspaceBackendApiBase(n.projectId)}
             mode={effectiveChatPermissionChoice(permissionPreferences, n)}
-            runtimeIds={[resolvedBinding.runtime]} approveForMeRuntimeIds={approveForMeRuntimeIds(agentStatus)}
+            runtimeIds={[resolvedBinding.runtime]} approveForMeRuntimeIds={approveForMeRuntimeIds(agentStatus)} fullAccess={declaredFullAccess(agentStatus)}
             compact={toolbarTier > 0} disabled={streaming || permissionPreferences.loading}
             disabledReason={streaming ? 'Available when the reply ends' : undefined}
             yoloRestartHint={claudeWorkflowRunning ? 'Claude restarts on your next message, which stops the running workflow.' : undefined}
@@ -3321,6 +3336,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             sendMode={sendMode}
             streaming={streaming}
             sendDisabled={sendDisabled}
+            sendBlockedReason={attachmentBlock ? ATTACHMENT_BLOCK_SEND_TIP : undefined}
             onBranch={() => void onSubmit(true)}
             onSend={dictation.submitOr(() => void onSubmit())}
             onStop={() => cancelStream(nodeId)}
@@ -3385,10 +3401,16 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         onSaveModel={(model) => {
           if (currentAssistant) return saveAssistantModel({ modelId: model });
           setPendingBindingOverride((prev) => ({ ...prev, model }));
+          if (n?.chatId && resolvedBinding.runtime === n.runtimeId) {
+            void saveChatModelSelection(nodeId, { modelId: model }).catch((error) => toast.error(error.message));
+          }
         }}
         onSaveReasoning={(reasoning) => {
           if (currentAssistant) return saveAssistantModel({ reasoning });
           setPendingBindingOverride((prev) => ({ ...prev, reasoning }));
+          if (n?.chatId && resolvedBinding.runtime === n.runtimeId) {
+            void saveChatModelSelection(nodeId, { reasoning }).catch((error) => toast.error(error.message));
+          }
         }}
         ultracode={ultracode}
         onSaveUltracode={ultracode ? (enabled) => setChatUltracode(nodeId, enabled) : undefined}
@@ -3424,11 +3446,13 @@ const SLOT_FADE_IN = { duration: 0.14, ease: 'linear' } as const;
 
 function ComposerSlot({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
+  const still = useStillLayer(present);
   return (
     <motion.div
-      initial={{ opacity: 0 }}
+      initial={still ? false : { opacity: 0 }}
       animate={{ opacity: 1, transition: SLOT_FADE_IN }}
-      exit={{ opacity: 0, transition: SLOT_FADE_OUT }}
+      exit={still ? still.exit : { opacity: 0, transition: SLOT_FADE_OUT }}
+      style={still?.style}
       inert={!present}
       aria-hidden={present ? undefined : true}
     >

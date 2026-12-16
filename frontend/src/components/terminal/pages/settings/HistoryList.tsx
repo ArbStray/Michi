@@ -79,7 +79,7 @@ export function SelectionBar({ count, total, onToggleAll, onCancel, cancelRef, c
   useEffect(() => { if (box.current) box.current.indeterminate = count > 0 && !all; }, [all, count]);
   return <>
     <label className="settings-history__select-all">
-      <input ref={box} type="checkbox" className="settings-history__check" checked={all} onChange={onToggleAll} aria-label={all ? 'Clear selection' : 'Select all shown'} />
+      <input ref={box} type="checkbox" className="ui-checkbox settings-history__check" checked={all} onChange={onToggleAll} aria-label={all ? 'Clear selection' : 'Select all shown'} />
       <span role="status">{count} selected</span>
     </label>
     <span className="settings-history__spacer" />
@@ -152,7 +152,7 @@ export function HistoryRow({ id, icon: Icon, title, query, meta, when, onOpen, s
     {onToggle ? (
       <label className="settings-history__lead">
         <span className="settings-history__kind" aria-hidden="true"><Icon /></span>
-        <input type="checkbox" className="settings-history__check" checked={selected} disabled={busy} onChange={onToggle} aria-label={`Select ${title}`} />
+        <input type="checkbox" className="ui-checkbox settings-history__check" checked={selected} disabled={busy} onChange={onToggle} aria-label={`Select ${title}`} />
       </label>
     ) : (
       <span className="settings-history__lead"><span className="settings-history__kind" aria-hidden="true"><Icon /></span></span>

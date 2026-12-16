@@ -8,8 +8,9 @@ import { areaButton } from '../fixtures/shell';
  *  - workspace actions get a delayed, styled HoverTip instead of native title
  *  - only the sidebar's edge reveals the resize grip; scrolling reveals the scroll thumb
  *  - the collapsed wide sidebar leaves the 48px area rail
+ *  - clicking the view tab already showing scrolls its list to the top
  */
-async function bootSidebar(page: Page, { reduceMotion = false }: { reduceMotion?: boolean } = {}) {
+async function bootSidebar(page: Page, { reduceMotion = false, narrow = false }: { reduceMotion?: boolean; narrow?: boolean } = {}) {
   await installMockApi(page, { custom: async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/agent-runs') {
@@ -57,7 +58,8 @@ async function bootSidebar(page: Page, { reduceMotion = false }: { reduceMotion?
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({}));
   }, reduceMotion);
   await page.goto('/');
-  await expect(page.locator('.terminal-sidebar')).toBeVisible();
+  // A narrow window renders no sidebar until its overlay opens.
+  await expect(narrow ? page.getByRole('button', { name: 'Open sidebar', exact: true }) : page.locator('.terminal-sidebar')).toBeVisible();
 }
 
 test('sidebar polish: focus reveal, HoverTip, resize grip', async ({ page }, info) => {
@@ -145,6 +147,31 @@ test("the sidebar list's own thumb takes the outer 2px, beside the rows' rails, 
   await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(before.y);
   await expect(thumb).toHaveCSS('opacity', '0');
 });
+
+for (const phone of [false, true]) {
+  test(`clicking the selected view tab takes its list back to the top${phone ? ' (phone)' : ''}`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext(phone
+      ? { baseURL, viewport: { width: 390, height: 500 }, hasTouch: true, isMobile: true }
+      : { baseURL, viewport: { width: 1280, height: 380 } });
+    const page = await context.newPage();
+    await bootSidebar(page, { narrow: phone });
+    if (phone) await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+    const sidebar = page.locator('.terminal-sidebar');
+    await sidebar.getByRole('button', { name: /^Show \d+ more$/ }).click();
+    const view = sidebar.locator('.sidebar-view-panel .sb-scroller__view').first();
+    for (const name of ['By workspace', 'Recent']) {
+      const tab = sidebar.getByRole('tab', { name: new RegExp(`^${name}`) });
+      const press = () => (phone ? tab.tap() : tab.click());
+      if ((await tab.getAttribute('aria-selected')) !== 'true') await press();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      await view.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(() => view.evaluate(el => el.scrollTop), name).toBeGreaterThan(0);
+      await press();
+      await expect.poll(() => view.evaluate(el => el.scrollTop), name).toBe(0);
+    }
+    await context.close();
+  });
+}
 
 test('collapsed sidebar leaves the 48px area rail with every area', async ({ page }, info) => {
   await bootSidebar(page);

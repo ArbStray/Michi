@@ -29,6 +29,8 @@ export interface DiffViewProps {
   ignoreWhitespace?: boolean;
   /** Lockfiles and generated output start folded, unless an anchor is on one of their lines. */
   generated?: boolean;
+  /** Large files wait behind Load diff by default; approval previews can show them immediately. Row windowing still applies. */
+  deferLargeDiff?: boolean;
   binary?: boolean;
   /** Anchor keys (`o<n>` / `n<n>`) whose lines never fold: threads, an open composer. */
   anchors?: Iterable<string>;
@@ -40,7 +42,7 @@ export interface DiffViewProps {
   selection?: DiffLineSelection | null;
 }
 
-/** Past this many changed lines a diff waits behind Load diff, unless an anchor is inside. */
+/** Past this many changed lines a diff waits behind Load diff, unless pinned or deferral is disabled. */
 export const LARGE_DIFF_CHANGED_LINES = 1000;
 /** Up to this many rows render at once; longer diffs render the chunks near the viewport. */
 const WINDOW_MIN_ITEMS = 400;
@@ -321,6 +323,7 @@ export function DiffView({
   wrap: wrapProp,
   ignoreWhitespace: ignoreWhitespaceProp,
   generated = false,
+  deferLargeDiff = true,
   binary = false,
   anchors: anchorsProp,
   renderAfterLine,
@@ -349,7 +352,7 @@ export function DiffView({
     return { additions, deletions, pinned };
   }, [diff.lines, anchors]);
   const [loaded, load] = usePathSet(diff.path);
-  const folded = !loaded.has('diff') && !counts.pinned && (generated || counts.additions + counts.deletions > LARGE_DIFF_CHANGED_LINES);
+  const folded = !loaded.has('diff') && !counts.pinned && (generated || (deferLargeDiff && counts.additions + counts.deletions > LARGE_DIFF_CHANGED_LINES));
   const showLines = !binary && !folded && diff.lines.length > 0;
 
   const lines = useMemo(() => (showLines ? prepareDiffLines(diff, ignoreWhitespace) : []), [diff, ignoreWhitespace, showLines]);

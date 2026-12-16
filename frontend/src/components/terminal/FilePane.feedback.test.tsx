@@ -28,7 +28,7 @@ vi.mock('../../state/chatStore', async () => {
   };
 });
 import FilePane from './FilePane';
-import { getSourceNavState, resetSourceNavForTests } from '../../state/sourceNav/sourceNav';
+import { resetSourceNavForTests } from '../../state/sourceNav/sourceNav';
 
 const item: FilePaneItem = { id: 'file', kind: 'file', projectId: 'p1', treeId: 't1', originChatNodeId: 'a', title: 'doc', createdAt: 1, filePath: '/doc.txt', viewMode: 'source' };
 const v1 = 'first line\nselected 中文🙂 passage\nlast line';
@@ -78,25 +78,17 @@ describe('FilePane captured feedback', () => {
     expect(H.comment.mock.calls[0][0]).toBe('b');
   });
 
-  it('retains the same source on quote and branch and does not guess a legacy destination', async () => {
+  it('retains the same source on comment and branch and does not guess a legacy destination', async () => {
     const view = render(<FilePane item={item} />); await loaded(view.container);
     let context: unknown; act(() => { context = capture(view.container); });
-    act(() => { H.props!.onQuote('selected', undefined, context); H.props!.onBranch('selected', 'why?', undefined, undefined, context); });
-    expect(H.draft.mock.calls[0][1].quoteSource.snapshot.contentHash).toHaveLength(64);
+    act(() => { H.props!.onComment('selected', 'note', undefined, context); H.props!.onBranch('selected', 'why?', undefined, undefined, context); });
+    expect(H.comment.mock.calls[0][3].snapshot.contentHash).toHaveLength(64);
     expect(H.branch.mock.calls[0][1]).toContain('already-read version');
-    expect(H.branch.mock.calls[0][2].quoteSource).toEqual(H.draft.mock.calls[0][1].quoteSource);
+    expect(H.branch.mock.calls[0][2].quoteSource).toEqual(H.comment.mock.calls[0][3]);
     view.rerender(<FilePane item={{...item, originChatNodeId:undefined}} />);
     act(() => { context = capture(view.container); });
-    act(() => { expect(H.props!.onQuote('selected', undefined, context)).toBe(false); });
-    expect(H.draft).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows the quoted thread and asks its composer for the keyboard', async () => {
-    const view = render(<FilePane item={item} />); await loaded(view.container);
-    let context: unknown; act(() => { context = capture(view.container); });
-    act(() => { expect(H.props!.onQuote('selected', undefined, context)).toBe(true); });
-    expect(H.focus).toHaveBeenCalledWith('a');
-    expect(getSourceNavState().focus).toMatchObject({ nodeId: 'a' });
+    act(() => { expect(H.props!.onBranch('selected', 'why?', undefined, undefined, context)).toBe(false); });
+    expect(H.branch).toHaveBeenCalledTimes(1);
   });
 
   it('isolates backend reads and ignores a digest that finishes after its load was replaced', async () => {
@@ -126,11 +118,11 @@ describe('FilePane captured feedback', () => {
   it('requires explicit thread selection for a workspace file without tree ownership', async () => {
     const view = render(<FilePane item={{...item,treeId:null,originChatNodeId:undefined}} />); await loaded(view.container);
     let context: unknown; act(() => {context = capture(view.container);});
-    act(() => {expect(H.props!.onQuote('selected',undefined,context)).toBe(false);});
+    act(() => {expect(H.props!.onComment('selected','note',undefined,context)).toBe(false);});
     const picker = render(<>{H.props!.renderSelectionContext!(context,next => {context = next;})}</>);
     fireEvent.change(picker.getByLabelText('File feedback thread'),{target:{value:'b'}});
-    act(() => {expect(H.props!.onQuote('selected',undefined,context)).toBe(true);});
-    expect(H.draft.mock.calls[0][0]).toBe('b');
+    act(() => {expect(H.props!.onComment('selected','note',undefined,context)).toBe(true);});
+    expect(H.comment.mock.calls[0][0]).toBe('b');
   });
 });
 

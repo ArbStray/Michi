@@ -60,17 +60,21 @@ export interface NativeStorageLookups {
 export interface GlobalContextResultLike {
   status: string;
   text: string;
+  isError?: boolean;
 }
 
 /** Optional: backs Pi's list_threads / search_messages / read_node /
- *  read_node_overview tools. When omitted, Pi does not register those tools. */
+ *  read_node_overview tools. When omitted, Pi does not register those tools.
+ *  Each may answer later (a read on another machine waits for its answer);
+ *  `machine` is list_threads' and search_messages' opt-in to other machines.
+ *  An `isError` result is a read that did not run. */
 export interface GlobalContextProvider {
   listThreads(sessionWorkspaceId: string | null, ownerUserId: string | null | undefined,
               targetWorkspaceId?: string, currentNodeId?: string,
-              options?: { includeScheduledRuns?: boolean }): GlobalContextResultLike;
+              options?: { includeScheduledRuns?: boolean; machine?: string }): GlobalContextResultLike | Promise<GlobalContextResultLike>;
   searchMessages(sessionWorkspaceId: string | null, ownerUserId: string | null | undefined,
                  query: string, scope?: "current" | "all", limit?: number,
-                 options?: { includeScheduledRuns?: boolean }): GlobalContextResultLike | Promise<GlobalContextResultLike>;
+                 options?: { includeScheduledRuns?: boolean; machine?: string }): GlobalContextResultLike | Promise<GlobalContextResultLike>;
   /** `readerNodeId`: the calling conversation, the one temporary chat it may read. */
   readNode(sessionWorkspaceId: string | null, ownerUserId: string | null | undefined,
            nodeId: string, opts?: {
@@ -80,9 +84,9 @@ export interface GlobalContextProvider {
              limit?: number;
              messageId?: string;
              charOffset?: number;
-           }, readerNodeId?: string | null): GlobalContextResultLike;
+           }, readerNodeId?: string | null): GlobalContextResultLike | Promise<GlobalContextResultLike>;
   readNodeOverview(sessionWorkspaceId: string | null, ownerUserId: string | null | undefined,
-                   nodeId: string, readerNodeId?: string | null): GlobalContextResultLike;
+                   nodeId: string, readerNodeId?: string | null): GlobalContextResultLike | Promise<GlobalContextResultLike>;
 }
 
 /** Resolves provider API keys. Default impl reads env only. */

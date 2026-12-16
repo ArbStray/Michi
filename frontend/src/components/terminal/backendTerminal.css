@@ -8,8 +8,8 @@
 .backend-terminal__dot--wait { animation: backend-terminal-breathe var(--t-loop) ease-in-out infinite; }
 .backend-terminal__cwd { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backend-terminal__shared {
-  display: inline-flex; align-items: center; height: 18px; margin-right: 8px; padding: 0 6px; white-space: nowrap;
-  border: 1px solid var(--term-line); border-radius: var(--ui-radius-pill); color: var(--term-mid);
+  display: inline-flex; align-items: center; height: 20px; margin-right: 8px; padding: 0 6px; white-space: nowrap;
+  border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-mid);
 }
 .backend-terminal__shared[data-leaving] { position: absolute; left: 0; }
 .backend-terminal__status { white-space: nowrap; font-variant-numeric: tabular-nums; }

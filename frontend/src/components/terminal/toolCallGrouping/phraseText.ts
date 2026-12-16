@@ -6,7 +6,7 @@ export const SAID_SEP = `${NBSP}· `;
  *  the base form ("Merge origin/dev"), a run's sentence the past ("Merged origin/dev"). */
 export const VERB_PAST = {
   ask: 'asked', build: 'built', cancel: 'cancelled', check: 'checked', commit: 'committed', configure: 'configured',
-  create: 'created', delete: 'deleted', edit: 'edited', 'fast-forward': 'fast-forwarded', fetch: 'fetched',
+  create: 'created', delete: 'deleted', edit: 'edited', 'fast-forward': 'fast-forwarded', fetch: 'fetched', hand: 'handed',
   inspect: 'inspected', install: 'installed', lint: 'linted', list: 'listed', load: 'loaded', merge: 'merged',
   open: 'opened', pull: 'pulled', push: 'pushed', read: 'read', rebase: 'rebased', remove: 'removed',
   report: 'reported', review: 'reviewed', route: 'routed', run: 'ran', save: 'saved', search: 'searched',

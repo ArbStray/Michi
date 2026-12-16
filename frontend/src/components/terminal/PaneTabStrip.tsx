@@ -15,11 +15,23 @@ import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { Dot } from './primitives';
 import PaneLauncher from './PaneLauncher';
 import { TemporaryChatGlyph } from './TemporaryChat';
-import { ChatIcon, CloseIcon, MoreIcon } from './icons';
+import { ChatIcon, CloseIcon, MinimizeIcon, MoreIcon } from './icons';
 import { tabStripKeyTarget } from './tabKeys';
+import { HoverTip } from '../ui/Popover';
 import { kbd } from '../../lib/platform';
 
 const TAB_DRAG_MIME = 'application/x-michi-tab-id';
+const PANE_ZOOM_KEYS = kbd('shift', 'mod', 'enter');
+
+/** A zoomed strip, whose panes the tabs show while one fills the strip. */
+export interface PaneTabZoom {
+  /** The pane the zoom fills the strip with: the selected tab. */
+  pane: string;
+  /** The strip's panes, in order. */
+  panes: readonly string[];
+  /** End the zoom: the strip lays its panes out again. */
+  onExit: () => void;
+}
 
 type TabKind = PaneItemKind | 'chat' | 'digest';
 
@@ -47,16 +59,22 @@ function TabIcon({ kind, status, temporary }: { kind: TabKind; status: string; t
 }
 
 /**
- * Single-page mode's browser-style tab bar: one tab per pane in the active
- * tree's slot. Only the focused tab's pane is shown below it.
+ * A browser-style tab bar: one tab per pane in the active tree's slot, and
+ * only the selected tab's pane shown below it. Single-page mode always shows
+ * it; a zoom shows it in place of the captions, and picking a tab moves the
+ * zoom there (zoom follows focus).
  */
-export default function PaneTabStrip({ titleOverride, leftInset }: {
+export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
   /** Fixed title for every tab (the assistant's hidden workspace). */
   titleOverride?: string;
   /** Clearance for the floating Zone 1 cluster when the sidebar is collapsed. */
   leftInset: number;
+  zoom?: PaneTabZoom;
 }) {
-  const { tabPanes = [], focusedPane, paneItems = {} } = useChatPanes();
+  const { tabPanes: pageTabs = [], focusedPane: focused, paneItems = {} } = useChatPanes();
+  const tabPanes = zoom?.panes ?? pageTabs;
+  // While a browser item has focus, a zoom keeps its pane: that tab stays selected.
+  const focusedPane = zoom ? zoom.pane : focused;
   const { focusPane, closePane, reorderPane } = useChatActions();
 
   const titles = useStructuralSelector(
@@ -139,6 +157,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
           tabRef={(el) => { tabRefs.current[id] = el; }}
           onKeyDown={(event) => onTabKeyDown(event, id)}
           onSelect={focusPane}
+          onDoubleClick={zoom?.onExit}
           onClose={closePane}
           onMenu={(x, y, toggle) => setMenu((open) => (toggle && open?.id === id ? null : { id, x, y }))}
           onReorder={reorderPane}
@@ -147,6 +166,32 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
       <span style={{ display: 'inline-flex', marginLeft: 4, flexShrink: 0 }}>
         <PaneLauncher />
       </span>
+      {zoom && (
+        <HoverTip label="Exit zoom" kbd={PANE_ZOOM_KEYS}>
+          <button
+            type="button"
+            data-testid="pane-zoom-exit"
+            aria-label="Exit zoom"
+            className="pane-zoom-exit"
+            onClick={zoom.onExit}
+            style={{
+              width: 24,
+              height: 24,
+              marginLeft: 4,
+              flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 0,
+              borderRadius: 'var(--ui-radius-sm)',
+              cursor: 'pointer',
+              WebkitAppRegion: 'no-drag',
+            } as React.CSSProperties}
+          >
+            <MinimizeIcon />
+          </button>
+        </HoverTip>
+      )}
     </div>
       {/* Outside the drag region so Electron doesn't swallow menu clicks. */}
       <AnimatePresence>{menu && (
@@ -157,6 +202,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
           onClose={() => setMenu(null)}
           sections={[{
             items: [
+              ...(zoom ? [{ id: 'zoom', label: 'Exit zoom', keys: PANE_ZOOM_KEYS, run: zoom.onExit }] : []),
               { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => closePane(menu.id) },
               {
                 id: 'close-others',
@@ -172,7 +218,7 @@ export default function PaneTabStrip({ titleOverride, leftInset }: {
   );
 }
 
-function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onClose, onMenu, onReorder }: {
+function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabStop, menuOpen, tabRef, onKeyDown, onSelect, onDoubleClick, onClose, onMenu, onReorder }: {
   id: string;
   title: string;
   titlePhase: string;
@@ -186,6 +232,8 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabSt
   tabRef: (el: HTMLDivElement | null) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onSelect: (id: string) => void;
+  /** A zoom's: double-clicking a tab gives the layout back, as double-clicking a caption zoomed it. */
+  onDoubleClick?: () => void;
   onClose: (id: string) => void;
   /** `toggle`: from the ⋯, whose second press closes the menu. */
   onMenu: (x: number, y: number, toggle?: boolean) => void;
@@ -222,6 +270,10 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabSt
         if (from) onReorder(from, id);
       }}
       onClick={() => onSelect(id)}
+      onDoubleClick={onDoubleClick && ((e) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        onDoubleClick();
+      })}
       onKeyDown={onKeyDown}
       onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(id); } }}
       onContextMenu={(e) => { e.preventDefault(); onMenu(e.clientX, e.clientY); }}

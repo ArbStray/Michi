@@ -1,5 +1,5 @@
 import { michiNodeLink, michiPageLink, type MichiContextItem } from 'michi-shared';
-import { namesRemoteEntity } from '../../config/backendIdentity';
+import { entityConnectionId, namesRemoteEntity } from '../../config/backendIdentity';
 import type { MichiAssistantPage } from '../content/assistantBridge';
 import { ATTACHED_QUOTE_SOURCE, type AnyQuoteSource } from '../../lib/quoteFormat';
 
@@ -52,10 +52,28 @@ export function assistantPageKey(page: AssistantPageView | null | undefined): st
   return [page.kind, page.projectId ?? '', page.nodeId ?? ''].join(':');
 }
 
-/** What stands in for the link of a remote machine's thread or page: the assistant's tools read only this machine. */
+/** What stands in for the link of a remote machine's thread or page when the assistant's tools cannot read it. */
 const ON_REMOTE = "on a remote machine, which your tools can't read";
 
-function pageLine(page: AssistantPageView): string | null {
+/**
+ * The name of the machine a remote connection reaches when the assistant's tools can read
+ * its threads (remoteReads.ts), else null. Pages on another machine stay unreadable.
+ */
+export type RemoteReadableMachine = (connectionId: string) => string | null;
+
+const NO_REMOTE_READS: RemoteReadableMachine = () => null;
+
+/** A remote thread's machine name when it can be read; null for this machine's or an unreadable one. */
+function readableOn(nodeId: string, readable: RemoteReadableMachine): string | null {
+  if (!namesRemoteEntity(nodeId)) return null;
+  try {
+    return readable(entityConnectionId(nodeId));
+  } catch {
+    return null;
+  }
+}
+
+function pageLine(page: AssistantPageView, readable: RemoteReadableMachine): string | null {
   const title = page.title ? oneLine(page.title) : '';
   switch (page.kind) {
     case 'home': return 'On screen: Home';
@@ -67,6 +85,9 @@ function pageLine(page: AssistantPageView): string | null {
     }
     case 'pane': {
       const name = title ? `Michi thread “${title}”` : 'Michi thread';
+      const machine = page.nodeId ? readableOn(page.nodeId, readable) : null;
+      // The tools route a remote reference to its machine (backend services/crossMachine).
+      if (machine && page.nodeId) return `On screen: ${name} on ${machine} (${michiNodeLink(page.nodeId)})`;
       if (page.nodeId && namesRemoteEntity(page.nodeId)) return `On screen: ${name}, ${ON_REMOTE}`;
       return `On screen: ${name}${page.nodeId ? ` (${michiNodeLink(page.nodeId)})` : ''}`;
     }
@@ -75,7 +96,10 @@ function pageLine(page: AssistantPageView): string | null {
 }
 
 /** A link the assistant can act on for each kind of item. */
-function itemRef(item: MichiContextItem): string {
+function itemRef(item: MichiContextItem, readable: RemoteReadableMachine): string {
+  const thread = item.kind === 'thread' || item.kind === 'node';
+  const machine = thread ? readableOn(item.id, readable) : null;
+  if (machine) return `${michiNodeLink(item.id)} on ${machine}`;
   if (namesRemoteEntity(item.id) || (item.projectId && namesRemoteEntity(item.projectId))) return ON_REMOTE;
   switch (item.kind) {
     case 'thread': return michiNodeLink(item.id);
@@ -86,10 +110,10 @@ function itemRef(item: MichiContextItem): string {
   }
 }
 
-function itemLine(item: MichiContextItem): string {
+function itemLine(item: MichiContextItem, readable: RemoteReadableMachine): string {
   const title = oneLine(item.title) || 'Untitled';
   const text = item.text ? clip(oneLine(item.text), CONTEXT_TEXT_LIMIT) : '';
-  return `- ${item.kind}: ${title} (${itemRef(item)})${text ? ` — ${text}` : ''}`;
+  return `- ${item.kind}: ${title} (${itemRef(item, readable)})${text ? ` — ${text}` : ''}`;
 }
 
 /**
@@ -100,11 +124,12 @@ function itemLine(item: MichiContextItem): string {
 export function formatAssistantContext(
   page: AssistantPageView | null | undefined,
   attachments: readonly MichiContextItem[],
+  readable: RemoteReadableMachine = NO_REMOTE_READS,
 ): string | null {
   const lines: string[] = [];
-  const screen = page ? pageLine(page) : null;
+  const screen = page ? pageLine(page, readable) : null;
   if (screen) lines.push(screen);
-  for (const item of attachments) lines.push(itemLine(item));
+  for (const item of attachments) lines.push(itemLine(item, readable));
   return lines.length > 0 ? lines.join('\n') : null;
 }
 

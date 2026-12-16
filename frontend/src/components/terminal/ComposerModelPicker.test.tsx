@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerModelPicker, type ComposerModelPickerProps } from './ComposerModelPicker';
 import { backTarget, hasBackLayer, registerBackLayer } from '../../lib/backStack';
@@ -28,6 +28,19 @@ class TestPointerEvent extends MouseEvent {
 }
 
 describe('ComposerModelPicker', () => {
+  it('marks only models known to reject images, and still lets them be selected', async () => {
+    const save = vi.fn();
+    render(<ComposerModelPicker {...baseProps} onSaveModel={save} providerModels={[
+      { id: 'fast', label: 'Fast' },
+      { id: 'deep', label: 'Deep', imageInput: false },
+      { id: 'unknown', label: 'Unknown' },
+    ]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Select model:/ }));
+    expect(screen.getAllByText('No images')).toHaveLength(1);
+    const row = screen.getByRole('menuitemradio', { name: 'Deep No images' });
+    fireEvent.click(row);
+    await waitFor(() => expect(save).toHaveBeenCalledWith('deep'));
+  });
 
   beforeEach(() => {
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));

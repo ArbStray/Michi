@@ -110,6 +110,17 @@ describe('where Today puts what Michi watches', () => {
     expect(rows(waiting('d', 'failed', 'Failed: the model refused'))).toEqual([['the model refused', [{ tone: 'fail', text: 'Failed' }]]]);
   });
 
+  it('lists a new thread another machine asks to start as an approval its row opens, though it has no conversation yet', () => {
+    const { waiting } = view([companionItem('peer', {
+      source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest', title: 'Start a thread in michi-dev', target: null,
+      summary: 'Waiting for your approval: From Mac · “Release prep”', facts: { peerApproval: 'mac-id:req-1', wait: 'approval' },
+    })]);
+    const [row] = waiting.rows;
+    expect([row.title, row.summary, row.tags, row.action?.kind, row.action?.label]).toEqual([
+      'Start a thread in michi-dev', 'From Mac · “Release prep”', [{ tone: 'wait', text: 'Your approval' }], 'open', 'Go approve',
+    ]);
+  });
+
   it('marks a row that interrupts, and gives a reminder Done instead of somewhere to go', () => {
     const { waiting } = view([
       companionItem('rem', { source: 'system', subtype: 'reminder_due', bucket: 'needs_you', severity: 'now', title: 'Ask Casey about the launch', target: { kind: 'companion', tab: 'today' } }),
@@ -156,6 +167,17 @@ describe('where Today puts what Michi watches', () => {
     expect(conversations.meta).toBe('2h ago');
     expect(conversations.members?.map((member) => member.title)).toEqual(['Weekly report', 'Push dev']);
     expect(conversations.action?.kind === 'open' && conversations.action.item.id).toBe('Weekly report');
+  });
+
+  it('names what waits as what it is: a conversation, or a request from another machine', () => {
+    const conversation = (id: string) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest',
+      title: id, changedAt: NOW - minutes(1), facts: { wait: 'question', nodeId: id, waitingSince: NOW - minutes(5) } });
+    const request = (id: string, title: string) => companionItem(id, { source: 'michi', subtype: 'michi_waiting', bucket: 'needs_you', severity: 'digest',
+      title, target: null, changedAt: NOW - minutes(1), facts: { peerApproval: `mac-id:${id}`, wait: 'approval', waitingSince: NOW - minutes(4) } });
+    const titles = (items: ReturnType<typeof companionItem>[]) => view(items).waiting.rows.map((row) => row.title);
+    expect(titles([request('run', 'Start an Agent Run in michi-dev'), request('job', 'Create a scheduled job in michi-dev')])).toEqual(['2 requests need you']);
+    expect(titles([conversation('Weekly report'), request('run', 'Start an Agent Run in michi-dev')])).toEqual(['1 conversation and 1 request need you']);
+    expect(titles([conversation('Weekly report'), conversation('Push dev')])).toEqual(['2 conversations need you']);
   });
 
   it('puts the user’s own work on their plate, folded, each line with its own step', () => {

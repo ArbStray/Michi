@@ -132,7 +132,7 @@ export function ScheduledJobRow({ job, backendConnectionId }: { job: CreatedSche
       verb="Scheduled"
       object={job.name}
       meta={scheduleNote(job)}
-      action={canOpen ? { label: 'View', onClick: open } : null}
+      action={canOpen ? { label: 'View', opens: true, onClick: open } : null}
       detailsName="job details"
       details={(
         <dl className="receipt-row__facts">

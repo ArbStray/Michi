@@ -1,5 +1,5 @@
 import type { CodexAppServerClient } from './CodexAppServerClient';
-import { checkToolFreeMcp } from './codexProtocol';
+import { checkToolFreeMcp, codexJsonObject, codexTextInput } from './codexProtocol';
 import { abortable } from '../../core/runtimeLifecycle';
 import { cleanGeneratedTitle, fallbackTitleFromUserText, MAX_TITLE_INPUT_CHARS, truncateChars } from '../../core/titles';
 
@@ -72,7 +72,7 @@ export async function generateCodexTitle(opts: GenerateCodexTitleOptions): Promi
     approvalPolicy: 'never',
     sandbox: 'read-only',
     ephemeral: true,
-    ...(opts.config ? { config: opts.config } : {}),
+    ...(opts.config ? { config: codexJsonObject(opts.config) } : {}),
   }) as Record<string, unknown>;
   const threadId = threadIdFrom(startResult);
   if (!threadId) throw new Error('codex title thread/start did not return a threadId');
@@ -128,10 +128,10 @@ export async function generateCodexTitle(opts: GenerateCodexTitleOptions): Promi
     const [, rawTitle] = await Promise.all([
       opts.client.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: opts.input ?? truncateChars(opts.userText, MAX_TITLE_INPUT_CHARS) }],
+        input: [codexTextInput(opts.input ?? truncateChars(opts.userText, MAX_TITLE_INPUT_CHARS))],
         effort: 'low',
         summary: 'none',
-        outputSchema: TITLE_OUTPUT_SCHEMA,
+        outputSchema: codexJsonObject(TITLE_OUTPUT_SCHEMA),
       }).then((result) => {
         const value = result as { turn?: { id?: string }; turnId?: string };
         rememberTurn(value.turn?.id ?? value.turnId);

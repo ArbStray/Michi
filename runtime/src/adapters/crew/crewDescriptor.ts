@@ -1,6 +1,6 @@
 import { invisibleSlot, slot, type CapabilityDescriptor } from 'michi-shared';
 import type { RuntimeDescriptor } from '../../contract/descriptor';
-import { kiroDescriptor, type KiroDescriptorOverride } from '../kiro/kiroDescriptor';
+import { acpPresetDescriptor, type KiroDescriptorOverride } from '../kiro/kiroDescriptor';
 import { CREW_KIRO_FLAVOR } from './crewFlavor';
 
 /**
@@ -27,10 +27,7 @@ export const CREW_DESCRIPTOR_OVERRIDE: KiroDescriptorOverride = {
     run: null,
 };
 
-/** Crew is pinned to one adapter process per cwd (engine v2). */
-export const CREW_STATIC_DESCRIPTOR: RuntimeDescriptor = kiroDescriptor({
-    engine: 'v2', clients: [], mcpSlots: 'per-session', sidecarTitles: false, flavor: CREW_KIRO_FLAVOR,
-    override: CREW_DESCRIPTOR_OVERRIDE,
-});
+/** Crew is pinned to one adapter process per cwd. */
+export const CREW_STATIC_DESCRIPTOR: RuntimeDescriptor = acpPresetDescriptor(CREW_KIRO_FLAVOR, CREW_DESCRIPTOR_OVERRIDE);
 
 export const CREW_HARNESS: CapabilityDescriptor = CREW_STATIC_DESCRIPTOR.harness;

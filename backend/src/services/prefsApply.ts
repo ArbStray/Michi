@@ -4,11 +4,11 @@
  * (server.ts onPrefsWritten), the notification level the desktop notifier
  * reads from SQLite, and open windows reading their prefs again.
  */
-import { isChatNotificationLevel, type ServerPrefKey } from 'michi-shared';
-import { setNotificationLevel } from './attention/notificationLevel';
+import { isChatNotificationLevel, SERVER_PREF_KEYS, type PrefsWrite, type ServerPrefKey } from 'michi-shared';
+import { changeUserNotificationLevel, setNotificationLevel } from './attention/notificationLevel';
 import { notifyServerPrefsChanged } from './chatSettingEvents';
 import { log } from './logger';
-import { readPrefs } from './prefsConfig';
+import { readPrefs, writePrefs, writePrefsChecked } from './prefsConfig';
 
 let prefsWritten: (() => Promise<void> | void) | null = null;
 
@@ -22,10 +22,10 @@ export function setPrefsWrittenHandler(handler: () => Promise<void> | void): voi
  * notification level copy and tells open windows. Never throws: the prefs are already written, and each
  * step that fails is logged without keeping the others from running.
  */
-export async function applyChangedPrefs(keys: readonly ServerPrefKey[]): Promise<void> {
+export async function applyChangedPrefs(keys: readonly ServerPrefKey[], onWritten = prefsWritten): Promise<void> {
   if (keys.length === 0) return;
   try {
-    await prefsWritten?.();
+    await onWritten?.();
   } catch (error) {
     log.warn('workspace', 'applying changed prefs failed', { keys: keys.join(','), error: String(error) });
   }
@@ -38,4 +38,20 @@ export async function applyChangedPrefs(keys: readonly ServerPrefKey[]): Promise
     }
   }
   notifyServerPrefsChanged();
+}
+
+/** The UI and agent use the same locked write and the same backend/live-window effects. */
+export async function saveServerPrefs(
+  incoming: Record<string, unknown>, verify?: (previous: Record<string, unknown>) => void,
+  onWritten?: () => Promise<void> | void,
+): Promise<void> {
+  if (isChatNotificationLevel(incoming.notifications)) changeUserNotificationLevel(incoming.notifications, verify, incoming);
+  else writePrefs(incoming, verify);
+  await applyChangedPrefs(SERVER_PREF_KEYS.filter(key => key in incoming), onWritten);
+}
+
+export async function saveServerPrefsChecked(write: PrefsWrite, onWritten?: () => Promise<void> | void) {
+  const result = writePrefsChecked(write);
+  if (result.wrote) await applyChangedPrefs(result.applied as ServerPrefKey[], onWritten);
+  return result;
 }

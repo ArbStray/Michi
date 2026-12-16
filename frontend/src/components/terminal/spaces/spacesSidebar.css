@@ -5,7 +5,11 @@
 .spaces-side .area-side__row.is-page[aria-current] .area-side__main > svg { color: var(--term-accent); }
 /* A hidden workspace listed under "Hidden from Spaces" reads quieter than the shown ones. */
 .spaces-side .area-side__row[data-hidden] { color: var(--term-mid); }
-.spaces-side__footer { flex-shrink: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 0 0 var(--sb-nav-py, 6px); }
+.spaces-side .area-side__grow { padding-top: 8px; }
+.spaces-side .area-side__row.is-nav { padding-inline: 9px; }
+.spaces-side :is(.area-side__section, .area-side__note) { padding-inline: 9px; }
+.spaces-side__new { width: 100%; border: 0; background: transparent; }
+.spaces-side__footer { flex-shrink: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 0 var(--sb-inset) var(--sb-nav-py, 6px); }
 .spaces-side__footer > button { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; }
 .spaces-side__footer > [role='status'] { display: flex; align-items: flex-start; gap: var(--sb-icon-gap, 6px); padding: 4px calc(var(--sb-area-right, 16px) + var(--sb-inset, 0px)) 4px calc(var(--sb-area-left, 20px) + var(--sb-inset, 0px)); }
 /* A list that could not be read says so in the danger words, beside its Retry. */

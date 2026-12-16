@@ -106,7 +106,7 @@ export function listThreads(
     ownerUserId: string | null | undefined,
     targetWorkspaceId?: string,
     currentNodeId?: string,
-    options: { includeScheduledRuns?: boolean } = {},
+    options: { includeScheduledRuns?: boolean; refOf?: EntityRefOf } = {},
 ): ListThreadsResult {
     if (!sessionWorkspaceId) {
         return { status: "no_workspace", text: NO_WORKSPACE_MESSAGE };
@@ -134,7 +134,7 @@ export function listThreads(
     if (hiddenFrom(sessionWorkspaceId, wsId)) {
         return { status: "no_workspace", text: NO_WORKSPACE_MESSAGE };
     }
-    const out = buildTopology(getDb(), wsId, currentNodeId, { includeScheduledRuns: options.includeScheduledRuns === true });
+    const out = buildTopology(getDb(), wsId, currentNodeId, { includeScheduledRuns: options.includeScheduledRuns === true, refOf: options.refOf });
     return { status: "ok", text: out.topology };
 }
 
@@ -228,7 +228,18 @@ export interface ReadNodeOpts {
     messageId?: string;
     /** Where in `messageId` to start, in characters. Default 0. */
     charOffset?: number;
+    /** How the answer writes a node id (the conversation's own, those in page sources); default as is. */
+    refOf?: EntityRefOf;
 }
+
+/**
+ * How a reader's answer writes an entity id. Another machine reads with the
+ * caller's reference form (`remote:<connection>:<id>`, services/crossMachine),
+ * so every id it hands back routes to the same target.
+ */
+export type EntityRefOf = (id: string) => string;
+
+const asIs: EntityRefOf = (id) => id;
 
 type NodeInfoRow = { id: string; workspace_id: string; title: string | null; kind: string; branch_overview?: string | null };
 
@@ -263,6 +274,7 @@ function validateNodeAccess(
     ownerUserId: string | null | undefined,
     nodeId: string,
     readerNodeId: string | null | undefined,
+    refOf: EntityRefOf = asIs,
 ): { error: ReadNodeResult } | { trimmedId: string; db: ReturnType<typeof getDb>; nodeRow: NodeInfoRow } {
     if (!sessionWorkspaceId) {
         return { error: { status: "no_workspace", text: NO_WORKSPACE_MESSAGE } };
@@ -277,7 +289,7 @@ function validateNodeAccess(
     const db = getDb();
     const nodeRow = lookupNode(db, trimmedId, ownerUserId);
     if (!nodeRow || hiddenFrom(sessionWorkspaceId, nodeRow.workspace_id) || hiddenTemporaryChat(readerNodeId, nodeRow.id)) {
-        return { error: { status: "not_found", text: `node not found: ${trimmedId}` } };
+        return { error: { status: "not_found", text: `node not found: ${refOf(trimmedId)}` } };
     }
     return { trimmedId, db, nodeRow };
 }
@@ -316,8 +328,9 @@ const continueInMessage = (messageId: string, end: number) =>
     `Continue with messageId "${messageId}" and charOffset ${end}`;
 
 /** read_node and read_node_overview open with the conversation's link, the form an answer cites it in, and its id. */
-function nodeHeader(title: string | null, nodeId: string): string {
-    return `# ${michiNodeMarkdownLink(title, nodeId)} (${nodeId})`;
+function nodeHeader(title: string | null, nodeId: string, refOf: EntityRefOf = asIs): string {
+    const ref = refOf(nodeId);
+    return `# ${michiNodeMarkdownLink(title, ref)} (${ref})`;
 }
 
 /**
@@ -329,11 +342,12 @@ export function readNodeOverview(
     ownerUserId: string | null | undefined,
     nodeId: string,
     readerNodeId?: string | null,
+    refOf: EntityRefOf = asIs,
 ): ReadNodeResult {
-    const access = validateNodeAccess(sessionWorkspaceId, ownerUserId, nodeId, readerNodeId);
+    const access = validateNodeAccess(sessionWorkspaceId, ownerUserId, nodeId, readerNodeId, refOf);
     if ("error" in access) return access.error;
     const { trimmedId, db, nodeRow } = access;
-    const header = nodeHeader(nodeRow.title, trimmedId);
+    const header = nodeHeader(nodeRow.title, trimmedId, refOf);
 
     const entries = parseBranchOverviewEntries(nodeRow.branch_overview ?? null);
     const msgRow = db
@@ -372,7 +386,8 @@ export function readNode(
     opts?: ReadNodeOpts,
     readerNodeId?: string | null,
 ): ReadNodeResult {
-    const access = validateNodeAccess(sessionWorkspaceId, ownerUserId, nodeId, readerNodeId);
+    const refOf = opts?.refOf ?? asIs;
+    const access = validateNodeAccess(sessionWorkspaceId, ownerUserId, nodeId, readerNodeId, refOf);
     if ("error" in access) return access.error;
     const { trimmedId, db, nodeRow } = access;
 
@@ -393,6 +408,7 @@ export function readNode(
           WHERE n.id=? AND n.workspace_id=? AND n.deleted_at IS NULL AND n.purged_at IS NULL
           AND m.role='assistant' AND t.assistant_message_id IN (${ids.map(() => '?').join(',')})
           ORDER BY t.started_at DESC LIMIT 20`).all(trimmedId, nodeRow.workspace_id, ...ids) as unknown as Array<{ nodeId: string; turnId: string; assistantId: string }>;
+        for (const source of sources) source.nodeId = refOf(source.nodeId);
         const budget = Math.min(2_048, READ_NODE_SIZE_CAP - text.length);
         if (budget <= 0) return text;
         const shown: typeof sources = [];
@@ -405,12 +421,12 @@ export function readNode(
         return shown.length ? `${render(new Set(shown.map(source => source.assistantId)))}\n\nPage source references (exact assistant messages shown above): ${JSON.stringify(shown)}` : text;
     };
 
-    const header = nodeHeader(nodeRow.title, trimmedId);
+    const header = nodeHeader(nodeRow.title, trimmedId, refOf);
     if (opts?.messageId) {
         const message = db
             .prepare("SELECT id, role, content FROM messages WHERE node_id = ? AND id = ? AND role IN ('user', 'assistant')")
             .get(trimmedId, opts.messageId) as unknown as { id: string; role: string; content: string } | undefined;
-        if (!message) return { status: "not_found", text: `message not found in ${trimmedId}: ${opts.messageId}` };
+        if (!message) return { status: "not_found", text: `message not found in ${refOf(trimmedId)}: ${opts.messageId}` };
         const page = sliceChars(message.content, opts.charOffset ?? 0, READ_NODE_SIZE_CAP);
         const whole = page.start === 0 && page.end === message.content.length;
         const lines = [`${message.role} [message ${message.id}]: ${page.text}`];

@@ -279,6 +279,33 @@ describe('a read-only Agent Run under Codex\'s permission profile (A2)', () => {
     } finally { await runtime.shutdown(); }
   });
 
+  it('a full-access Run writes its folder, home and temp, reads Michi\'s folders only, and keeps the denied paths, approval and network policy on start, turn and resume', async () => {
+    const server = fakeAppServer();
+    const runtime = new CodexRuntime({ host: createDefaultHost({ logLevel: 'silent' }), bridge: {}, mcpSlots }, { client: server.client });
+    const denied = ['/home/test/.ssh', '/home/test/.aws', '/home/test/.michi/data.db'];
+    const roots = ['/workspace', '/home/test', '/tmp'];
+    const scope = { workspaceAccess: 'read_write' as const, workspaceWritableRoots: roots, workspaceReadOnlyRoots: ['/home/test/.michi'],
+      readOnlyDeniedPaths: denied, workspacePrivateLoopback: true };
+    try {
+      const session = await runSession(runtime, 'full', scope);
+      await runtime.loadSession({ ...scope, sessionId: 'full-resume', owner: headless('full-resume'), cwd: '/workspace',
+        model: 'test-model', nativeResumeToken: 'thread-9', toolProfile: { allowedToolNames: ['submit_agent_result'] },
+        permissionBroker: { requestPermission: async () => 'deny' } });
+      for (const params of [server.threadStarts[0], server.threadResumes[0]]) {
+        const profile = params.config.permissions[params.config.default_permissions];
+        assert.equal(profile.extends, ':read-only');
+        assert.deepEqual(profile.filesystem, { ...Object.fromEntries(roots.map((root) => [root, 'write'])), '/home/test/.michi': 'read',
+          ...Object.fromEntries(denied.map((file) => [file, 'deny'])) });
+        assert.deepEqual(profile.network, { enabled: true });
+        assert.equal(params.sandbox, undefined, 'the permission profile owns the sandbox');
+        assert.equal(params.approvalPolicy, 'on-request');
+      }
+      const started = await turn(server, session, 'thread-1');
+      assert.equal(started.sandboxPolicy, undefined);
+      assert.equal(started.approvalPolicy, 'on-request');
+    } finally { await runtime.shutdown(); }
+  });
+
   it('a read-only Run the host names no denied paths for, and a read-write one without a profile, keep the legacy sandbox', () => {
     assert.deepEqual(codexRunTurnPolicy('read_only', '/w'), READ_ONLY);
     assert.deepEqual(codexRunTurnPolicy('read_only', '/w', true), { approvalPolicy: 'on-request' });

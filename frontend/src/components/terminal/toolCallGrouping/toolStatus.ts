@@ -43,10 +43,13 @@ export function toolExitCode(tool: ToolCallState): number | undefined {
   return undefined;
 }
 
-const DENIED = /has been denied|was denied|denied by (?:the )?user|user (?:rejected|declined)|^\s*Permission to use \S+ with command/i;
-/** The user declined this call, so it did not run: a failure in status only. */
+// Legacy only: turns stored before every runtime ended a declined call
+// `declined` (ToolCallEvents) recorded it failed, with the denial in its
+// output. A live call says `declined`; no new row needs this text.
+const LEGACY_DENIED = /has been denied|was denied|denied by (?:the )?user|user (?:rejected|declined)|^\s*Permission to use \S+ with command/i;
+/** The call's approval was turned down, so it did not run and nothing failed: status `declined`, or a stored failure that says so. */
 export function isDenied(tool: ToolCallState): boolean {
-  return isFailedStatus(tool.status) && DENIED.test(tool.output ?? '');
+  return tool.status === 'declined' || (isFailedStatus(tool.status) && LEGACY_DENIED.test(tool.output ?? ''));
 }
 
 /** Interrupted or cancelled: the call did not finish, and did not fail. */

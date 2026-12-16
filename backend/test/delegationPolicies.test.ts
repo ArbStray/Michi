@@ -1,6 +1,9 @@
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
@@ -277,6 +280,28 @@ describe('delegation policy routes', () => {
     for (const path of ['unknown', 'chat', 'user/extra', 'workspace/ws-missing', 'chat/n-missing']) {
       assert.deepEqual(await call('GET', `/delegation-policies-view/${path}`), { status: 404, body: { error: 'not_found' } }, path);
     }
+  });
+
+  test('the view says whether a workspace or chat scope\'s folder is a Git repository, and says nothing at user scope or without a folder', async (t) => {
+    const git = mkdtempSync(path.join(os.tmpdir(), 'delegation-view-git-'));
+    const plain = mkdtempSync(path.join(os.tmpdir(), 'delegation-view-plain-'));
+    mkdirSync(path.join(git, '.git'));
+    writeFileSync(path.join(git, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    const setCwd = getDb().prepare('UPDATE workspaces SET cwd = ? WHERE id = ?');
+    t.after(() => {
+      setCwd.run(null, 'ws-a'); setCwd.run(null, 'ws-b');
+      rmSync(git, { recursive: true, force: true }); rmSync(plain, { recursive: true, force: true });
+    });
+    setCwd.run(git, 'ws-a');
+    setCwd.run(plain, 'ws-b');
+    const isGit = async (scope: string) => (await call('GET', `/delegation-policies-view/${scope}`)).body.workspaceIsGit;
+    assert.equal(await isGit('workspace/ws-a'), true);
+    assert.equal(await isGit('chat/n-a1'), true);
+    assert.equal(await isGit('workspace/ws-b'), false);
+    assert.equal(await isGit('chat/n-b'), false);
+    assert.equal(await isGit('user'), undefined);
+    setCwd.run(null, 'ws-b');
+    assert.equal(await isGit('workspace/ws-b'), undefined);
   });
 
   test('a workspace policy is written, read, refused when stale or invalid, and deleted', async () => {

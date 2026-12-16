@@ -115,6 +115,8 @@ export async function* streamDigestGeneration(
     const chatId = await chatManager.newChat(undefined, req.cwd, undefined, undefined, false);
     const firstMessage = composePrompt(req, DIGEST_PREAMBLE);
     const chunks: string[] = [];
+    /** Each call's title and status as last said: an update says only what changed ("" leaves it as it is, ToolCallEvents). */
+    const calls = new Map<string, { title: string; status: string }>();
     yield { kind: "status", text: "Generating digest..." };
     for await (const ev of chatManager.sendMessage(chatId, firstMessage)) {
         if (ev.kind === "chunk") {
@@ -123,7 +125,10 @@ export async function* streamDigestGeneration(
         } else if (ev.kind === "thought") {
             yield { kind: "thought", text: ev.text };
         } else if (ev.kind === "tool_call" || ev.kind === "tool_call_update") {
-            yield { kind: "status", text: `${ev.title} (${ev.status})` };
+            const seen = calls.get(ev.toolCallId);
+            const call = { title: ev.title || seen?.title || "Tool", status: ev.status || seen?.status || "" };
+            calls.set(ev.toolCallId, call);
+            yield { kind: "status", text: call.status ? `${call.title} (${call.status})` : call.title };
         } else if (ev.kind === "plan") {
             const current = ev.entries.find((entry) => entry.status === "in_progress");
             if (current) yield { kind: "status", text: current.content };

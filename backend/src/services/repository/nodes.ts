@@ -54,6 +54,8 @@ export interface NodeRow {
   provider_id?: string | null;
   model_id?: string | null;
   reasoning?: string | null;
+  /** Server-owned next-turn selection; graph snapshots cannot write it. */
+  pending_model_change?: string | null;
   resume_fingerprint?: string | null;
   composer_draft?: string | null;
   external_session_id?: string | null;

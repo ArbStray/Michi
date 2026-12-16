@@ -16,7 +16,10 @@ export const TURN_ERROR_CODES = {
   backendRestarted: 'backend_restarted',
   /** Client-only: the renderer could not confirm whether the turn ran. */
   outcomeUnknown: 'turn_outcome_unknown',
+  /** The provider turned the request away for now: a 429, overloaded or throttled. Clears up in minutes. */
   providerOverloaded: 'provider_overloaded',
+  /** A usage or subscription window ran out; it clears when the provider's window resets. */
+  providerLimited: 'provider_limited',
   providerForbidden: 'provider_forbidden',
 } as const;
 
@@ -31,6 +34,8 @@ export function providerTurnErrorCode(error: unknown): TurnErrorCode | undefined
   if (status === 403 || statusCode === 403 || code === TURN_ERROR_CODES.providerForbidden) {
     return TURN_ERROR_CODES.providerForbidden;
   }
+  // Only an adapter that read the provider's own limit names one: a 429 alone says nothing about a window.
+  if (code === TURN_ERROR_CODES.providerLimited) return TURN_ERROR_CODES.providerLimited;
   if (status === 429 || status === 529 || statusCode === 429 || statusCode === 529
     || category === 'capacity' || code === TURN_ERROR_CODES.providerOverloaded
     || code === 'overloaded' || code === 'rate_limit' || retryErrorType === 'THROTTLING') {

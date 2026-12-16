@@ -35,7 +35,7 @@ const MESSAGE_STATE_KEYS = new Set<string>([
   'messages', 'messagesLoaded', 'historyBefore', 'olderMessageCount', 'messageCount',
   'status', 'activeTurnId', 'cancelPhase', 'compacting', 'runtimeActivity', 'streamingStartedAt', 'streamingIdleMs',
   'visibleResponseComplete', 'backgroundTurnAssistantId',
-  'error', 'errorKind', 'errorTurnId', 'errorRecovery', 'errorRecoverable', 'errorCompletedAt',
+  'error', 'errorKind', 'errorTurnId', 'errorRecovery', 'errorRecoverable', 'errorCompletedAt', 'errorResetsAt', 'errorPlan',
   'lastAppliedTurnId', 'lastAppliedSeq', 'lastAppliedBackgroundTurnId', 'lastAppliedBackgroundSeq',
   'completionSeq', 'lastCompletedAt', 'lastCompletedTurnId',
   'pendingPermission', 'pendingUserInput', 'subagents', 'usageSummary', 'contextUsagePercentage', 'lastAssistantAt',

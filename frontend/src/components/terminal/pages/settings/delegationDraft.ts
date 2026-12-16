@@ -1,5 +1,5 @@
 import {
-  DELEGATION_LIMITS, PROFILE_NAME, TASK_CLASS,
+  DELEGATION_LIMITS, PROFILE_NAME, TASK_CLASS, delegationAccessTakesFolders,
   type DelegationAccess, type DelegationLimitsV1, type DelegationPolicyBodyV1, type DelegationProfileV1,
 } from '../../../../services/api/delegationPolicies';
 import { minutes, taskClassLabel } from '../../delegation/delegationPresentation';
@@ -10,6 +10,8 @@ import { minutes, taskClassLabel } from '../../delegation/delegationPresentation
  * rules and profiles: a route keeps the profile it was read with while that
  * profile is unchanged, routes with the same runtime and model share one, and
  * profiles no rule names are kept as they were (spawn_agent can still name them).
+ * A route saved before the four access tiers (write, scoped_write) is read as
+ * Workspace folder, a scoped one with its folders, and saves as that.
  */
 
 export interface RouteEntry {
@@ -20,6 +22,8 @@ export interface RouteEntry {
   taskClass: string;
   when: string;
   access: DelegationAccess;
+  /** Limit to folders is on: Git worktree and Workspace folder Runs write only `writable`. Kept while another tier is picked. */
+  limited: boolean;
   writable: string[];
   worktreeBase?: 'head' | 'checkout';
   profile: DelegationProfileV1;
@@ -65,6 +69,7 @@ export function toDraft(policy: DelegationPolicyBodyV1): Draft {
       taskClass: rule.taskClass,
       when: rule.when ?? '',
       access: rule.access,
+      limited: delegationAccessTakesFolders(rule.access) && rule.writable !== undefined,
       writable: [...rule.writable ?? []],
       ...(rule.worktreeBase ? { worktreeBase: rule.worktreeBase } : {}),
       profile: cleanProfile(policy.profiles[rule.profile] ?? { runtimeId: '' }),
@@ -79,7 +84,7 @@ export function toDraft(policy: DelegationPolicyBodyV1): Draft {
 export const EMPTY_DRAFT = (): Draft => toDraft({ nativeSubagents: 'prompt', profiles: {}, rules: [] });
 
 export function newRoute(profile: DelegationProfileV1 = { runtimeId: '' }): RouteEntry {
-  return { key: newRouteKey(), label: '', taskClass: '', when: '', access: 'read', writable: [], profile, profileName: null };
+  return { key: newRouteKey(), label: '', taskClass: '', when: '', access: 'read', limited: false, writable: [], profile, profileName: null };
 }
 
 /** "PR review" → pr_review; a name that starts with a digit gets task_ before it. */
@@ -87,6 +92,9 @@ export function slugTaskClass(label: string): string {
   const slug = label.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   return (/^[0-9]/.test(slug) ? `task_${slug}` : slug).slice(0, L.taskClass).replace(/_+$/, '');
 }
+
+/** Whether the route's Runs write only its folders: the toggle is on, on a tier folders narrow. */
+export const routeIsLimited = (route: RouteEntry): boolean => route.limited && delegationAccessTakesFolders(route.access);
 
 /** The task class a route saves under: the one it was read with while its name reads the same. */
 export function routeTaskClass(route: RouteEntry): string {
@@ -151,7 +159,7 @@ export function toBody(draft: Draft): DelegationPolicyBodyV1 {
         taskClass: routeTaskClass(route),
         profile: names[index],
         access: route.access,
-        ...(route.access === 'scoped_write' ? { writable: route.writable } : {}),
+        ...(routeIsLimited(route) ? { writable: route.writable } : {}),
         ...(route.access !== 'read' && route.worktreeBase ? { worktreeBase: route.worktreeBase } : {}),
         ...(when ? { when } : {}),
       };
@@ -171,7 +179,7 @@ export function routeProblems(draft: Draft, route: RouteEntry): string[] {
   if (!label) problems.push('Name the route.');
   else if (!TASK_CLASS.test(task)) problems.push(`Name ${label} with letters or digits.`);
   else if (draft.routes.some((other) => other.key !== route.key && routeTaskClass(other) === task)) problems.push('Give each route its own name.');
-  if (route.access === 'scoped_write' && route.writable.length === 0) problems.push('Add at least one folder.');
+  if (routeIsLimited(route) && route.writable.length === 0) problems.push('Add at least one folder.');
   if (!route.profile.runtimeId) problems.push(`Pick a runtime for ${label || 'the route'}.`);
   return problems;
 }

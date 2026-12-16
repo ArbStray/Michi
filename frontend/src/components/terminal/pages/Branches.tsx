@@ -9,6 +9,7 @@ import {
   useStructuralSelector,
 } from '../../../state/chatStore';
 import { assistantAnswerVisibleText } from '../../../state/assistantBlocks';
+import { isVisibleConversationNode } from '../../../state/conversationVisibility';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import type { BranchOverviewEntry } from 'michi-shared';
 import { buildTree, type TreeNode } from '../../../state/tree';
@@ -91,7 +92,7 @@ export function buildBranchDocumentRows(
   const tree = buildTree(rootId, edges, (id) => !!nodes[id] && !nodes[id].deletedAt);
   return flattenTree(tree).flatMap((item) => {
     const node = nodes[item.nodeId];
-    if (!node || node.kind === 'digest') return [];
+    if (!node || node.kind === 'digest' || !isVisibleConversationNode(node)) return [];
     const entries = node.branchOverviewEntries ?? [];
     const generated = entries.length > 0;
     return [{
@@ -321,7 +322,7 @@ function BranchDirectory({
               }}
             >
               {row.title}
-              {row.streaming && <span aria-label=" active" className="map-card__live-dot" style={{ color: 'var(--term-run)' }}> ●</span>}
+              {row.streaming && <span aria-label=" active" style={{ color: 'var(--term-run)' }}> ●</span>}
             </button>
           );
         })}
@@ -410,7 +411,6 @@ function BranchHeading({
         <span
           aria-label="Branch is active"
           title="Branch is active"
-          className="map-card__live-dot"
           style={{ color: 'var(--term-run)', fontSize: 'var(--fs-md)' }}
         >
           ●

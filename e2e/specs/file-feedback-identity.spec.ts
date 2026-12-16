@@ -140,18 +140,6 @@ test('selection keeps its destination and read version through focus drift and r
   expect(sent[0].body.text).not.toContain('Replacement content');
 });
 
-for (const opened of [true, false]) test(`Quote from a file moves the keyboard to its thread's composer (${opened ? 'open' : 'closed'} pane)`, async ({ page }) => {
-  await boot(page, 'slate', opened ? undefined : ['other', 'feedback-file']);
-  const targetPane = page.locator('.terminal-dashboard > [data-node-id="target"]');
-  await expect(targetPane).toHaveCount(opened ? 1 : 0);
-  await selectPassage(page, false);
-  await page.getByRole('button', { name: 'Quote', exact: true }).click();
-  const composer = targetPane.getByRole('textbox', { name: 'Message', exact: true });
-  await expect(composer).toBeFocused();
-  await page.keyboard.type('Why this one?');
-  await expect(composer).toHaveText('Why this one?');
-});
-
 for (const action of ['Delete subtree', 'Archive']) test(`${action} destination retains the comment until an explicit same-tree choice`, async ({ page }) => {
   await boot(page);
   await selectPassage(page);

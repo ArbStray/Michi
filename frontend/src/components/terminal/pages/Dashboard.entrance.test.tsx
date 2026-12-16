@@ -125,17 +125,17 @@ describe('opening and closing a pane (owner, 2026-12-08)', () => {
     expect(played).toEqual([]);
   });
 
-  it('keeps the content fade under reduced motion, and nothing else moves', () => {
+  it('plays no content fade under reduced motion, and nothing else moves', () => {
     document.documentElement.dataset.reduceMotion = 'on';
     state.prefs = { ...state.prefs, reduceMotion: true };
     stripWidth = 1000;
     const view = render(<TerminalDashboard />);
     show(view, ['n1', 'n2', 'n3'], 'n3');
-    expect(fades()).toEqual([{ id: 'n3', ...FADE }]);
-    expect(played).toHaveLength(1);
+    expect(fades()).toEqual([]);
+    expect(played).toHaveLength(0);
     show(view, ['n1', 'n2'], 'n2');
     expect(pane('n3')).toBeNull();
-    expect(played).toHaveLength(1);
+    expect(played).toHaveLength(0);
   });
 
   it('scrolls the strip to a pane that has just opened over 220ms, and lands every other reveal at once', () => {

@@ -51,10 +51,10 @@ describe('Spaces topbar', () => {
     expect(onOpenBeside).toHaveBeenCalled();
   });
 
-  it('reads Spaces › Home on Home, with Start a task but nothing to open beside the chat', () => {
+  it('names the Pages overview once, with Start a task but nothing to open beside the chat', () => {
     act(() => { registerSpaceScope({ ...pageScope, pageId: 'home', workspaceId: null, workspaceName: null, pageTitle: 'Home' }); });
-    renderTopbar({ page: 'spaces', spacesCrumb: 'Home' });
-    expect(crumb()).toBe('PAGES›Home');
+    renderTopbar({ page: 'spaces' });
+    expect(crumb()).toBe('Pages');
     expect(screen.getByRole('button', { name: 'Start a task from this page' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open beside chat' })).toBeNull();
   });

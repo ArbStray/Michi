@@ -27,7 +27,7 @@ export {
 export type { ACPErrorDetails } from "../acp/errors";
 export type { AcpPromptBlock, AcpUpdate } from "../acp/types";
 import { AcpClient as AcpCoreClient, rpcErrorDataForLog } from "../acp/client";
-import { KiroAcpProfile, type AcpLaunch } from "./kiroAcpProfile";
+import { acpProfileFor, type AcpLaunch } from "./kiroAcpProfile";
 import { findKiroCli, type KiroCliLookup } from "./kiroCli";
 import path from "node:path";
 import { trackKiroStoreProcess } from "./kiroSessionFiles";
@@ -342,7 +342,7 @@ export class AcpClient extends AcpCoreClient {
         runtimeId: string = 'kiro',
         options: AcpClientOptions = {},
     ) {
-        super(new KiroAcpProfile({
+        super(acpProfileFor({
             binaryPath: launch?.bin ?? binaryPath ?? findKiroCli(options.kiroCli?.()),
             cwd, model, engine, launch, runtimeId, preloadTools: options.preloadTools, extraArgs: options.extraArgs, childEnv: options.childEnv,
             displayName: options.displayName, telemetryOff: options.telemetryOff,
@@ -458,6 +458,18 @@ export class AcpClient extends AcpCoreClient {
     }
 
     protected override interceptMessage(msg: AcpIncomingMessage): boolean {
+        if (msg?.method === '_michi/permission_resolved') {
+            // The agent names its own request: the JSON-RPC id it asked with.
+            const { sessionId, requestId: rpcId } = msg.params ?? {};
+            for (const [requestId, entry] of this.pendingPermissions) {
+                if (entry.rpcId !== rpcId || entry.sessionId !== sessionId) continue;
+                this.pendingPermissions.delete(requestId);
+                this.sessionQueues.get(sessionId)?.push({ update: { sessionUpdate: 'permission_resolved', requestId } });
+                break;
+            }
+            return true;
+        }
+
         if (typeof msg?.method === 'string' && (msg.id === undefined || msg.id === null)
             && (msg.method.startsWith('_kiro/workflow/') || msg.method === '_kiro/session/notify')) {
             this.emitWorkflowEvent(msg.method, msg.params ?? {});
@@ -1108,14 +1120,9 @@ export class AcpClient extends AcpCoreClient {
         if (info?.modes) this.rememberSessionInfo(sessionId, { ...info, modes: { ...info.modes, currentModeId: agent } });
     }
 
-    async setConfigOption(sessionId: string, configId: string, value: string | boolean, timeoutMs?: number): Promise<AcpConfigOption[]> {
+    override async setConfigOption(sessionId: string, configId: string, value: string | boolean, timeoutMs?: number): Promise<AcpConfigOption[]> {
         if (this.engine !== 'v3' && !this.launch?.standardAcp) throw new ACPError('Generic config options require Kiro v3');
-        const result = await this.send('session/set_config_option', { sessionId, configId, value }, timeoutMs, sessionId, timeoutMs !== undefined);
-        if (!Array.isArray(result?.configOptions)) throw new ACPError(`${this.displayName} returned no config options after configuration`);
-        this.rememberSessionInfo(sessionId, result);
-        const applied = result.configOptions.find((c: AcpConfigOption) => c.id === configId);
-        if (applied && applied.currentValue !== value) throw new ACPError(`${this.displayName} did not apply config option ${configId}`);
-        return result.configOptions;
+        return super.setConfigOption(sessionId, configId, value, timeoutMs);
     }
 
     async steer(sessionId: string, message: string): Promise<{ queued: boolean; messageId?: string }> {
@@ -1412,7 +1419,22 @@ export class AcpClient extends AcpCoreClient {
     /** Michi's view of the session (mode, model, commands...), when there is any, opens the turn. */
     protected override promptPrelude(sessionId: string): AcpUpdate[] {
         const state = this.getSessionState(sessionId);
-        return Object.keys(state).some((key) => !['runtimeId', 'nativeEngine', 'version'].includes(key)) ? [{ sessionUpdate: 'session_state', state }] : [];
+        const updates: AcpUpdate[] = Object.keys(state).some((key) => !['runtimeId', 'nativeEngine', 'version'].includes(key))
+            ? [{ sessionUpdate: 'session_state', state }] : [];
+        // Context metadata received between turns survives the queue drain.
+        const preTurnMeta = this.lastMetadata.get(sessionId);
+        if (preTurnMeta && !preTurnMeta.meteringUsage) {
+            this.lastMetadata.delete(sessionId);
+            updates.push({ sessionUpdate: 'context_usage', contextUsagePercentage: preTurnMeta.contextUsagePercentage });
+        }
+        return updates;
+    }
+
+    protected override promptUsageSummary(buffered: Record<string, any> | undefined, result?: Record<string, any>): AcpUpdate | undefined {
+        return super.promptUsageSummary(buffered, result) ?? (buffered?.meteringUsage ? {
+            sessionUpdate: 'usage_summary', contextUsagePercentage: buffered.contextUsagePercentage,
+            meteringUsage: buffered.meteringUsage, turnDurationMs: buffered.turnDurationMs,
+        } : undefined);
     }
 
     /** Returns the wake this prompt overtook, for onPromptEnding. */

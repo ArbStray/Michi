@@ -239,6 +239,22 @@ test('the real SDK hands an added folder to the CLI as --add-dir', async t => {
   assert.equal(at >= 0 ? argv[at + 1] : argv.find((arg) => arg.startsWith('--add-dir='))?.slice('--add-dir='.length), dir);
 });
 
+test('the real SDK asks the CLI for summarized thinking text, and leaves the thinking mode to the CLI', async t => {
+  const h = harness(t);
+  t.mock.method(require('michi-runtime/internal/adapters/claude/claudeBinary'), 'findClaudeBinary', () => process.execPath);
+  let argv: string[] = [];
+  t.mock.method(require('../src/agents/processTree'), 'spawnAgentProcess', (_command: string, args: string[]) => { argv = args; return h.child; });
+  const transport = await createClaudeSdkTransport({
+    cwd: os.tmpdir(), onMessage: () => {}, onStderr: () => {}, onError: () => {},
+    authorize: async () => ({ behavior: 'deny', message: 'test' }), preToolUse: async () => undefined,
+    log: michiTestHost().observability.log, spawnEnv: process.env, permissionMode: 'default', mcpConfigInline: '{"mcpServers":{}}',
+  });
+  transport.close();
+  const at = argv.indexOf('--thinking-display');
+  assert.equal(at >= 0 ? argv[at + 1] : argv.find((arg) => arg.startsWith('--thinking-display='))?.slice('--thinking-display='.length), 'summarized');
+  assert.equal(argv.find((arg) => arg === '--thinking' || arg.startsWith('--thinking=')), undefined);
+});
+
 test('SDK input remains ordered and closing releases a pending input reader', async t => {
   const h = harness(t), transport = await h.create();
   const iterator = h.input[Symbol.asyncIterator]();
@@ -310,6 +326,10 @@ test("the real SDK turns the assistant's options into the CLI flags that lock it
   t.mock.method(require('michi-runtime/internal/adapters/claude/claudeBinary'), 'findClaudeBinary', () => process.execPath);
   let argv: string[] = [];
   t.mock.method(require('../src/agents/processTree'), 'spawnAgentProcess', (_command: string, args: string[]) => { argv = args; return h.child; });
+  // The SDK writes its initialize request only to a child that looks alive.
+  Object.assign(h.child, { exitCode: null, killed: false, kill: () => true });
+  let stdin = '';
+  h.child.stdin.on('data', (chunk: Buffer) => { stdin += chunk.toString(); });
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-sdk-argv-'));
   t.after(() => fs.rmSync(configDir, { recursive: true, force: true }));
   // The real SDK, its argv captured where it would start Claude Code: no process, no request.
@@ -318,6 +338,7 @@ test("the real SDK turns the assistant's options into the CLI flags that lock it
     authorize: async () => ({ behavior: 'deny', message: 'test' }), preToolUse: async () => undefined,
     log: michiTestHost().observability.log, spawnEnv: process.env, ...assistantTransportOptions(),
   } as ClaudeSdkTransportOptions);
+  for (let waited = 0; !stdin.includes('"initialize"') && waited < 2000; waited += 10) await new Promise((r) => setTimeout(r, 10));
   transport.close();
   if (process.env.MICHI_PRINT_ASSISTANT_ARGV === '1') console.log(JSON.stringify(argv));
   const flag = (name: string) => argv.find((arg) => arg === name || arg.startsWith(`${name}=`));
@@ -331,8 +352,40 @@ test("the real SDK turns the assistant's options into the CLI flags that lock it
   assert.equal(flag('--dangerously-skip-permissions'), undefined);
   assert.equal(flag('--allowedTools'), undefined);
   assert.equal(flag('--bare'), undefined);
-  const mcp = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]);
-  assert.deepEqual(Object.keys(mcp.mcpServers), ['__michi_internal__']);
+  // The MCP URL carries the session's capability path: it goes in the
+  // initialize request on stdin, not on an argv any local user can read.
+  assert.equal(flag('--mcp-config'), undefined);
+  const initialize = stdin.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .find((message) => message.type === 'control_request' && message.request?.subtype === 'initialize');
+  assert.ok(initialize, 'the SDK sends an initialize request');
+  assert.deepEqual(Object.keys(initialize.request.mcpServers), ['__michi_internal__']);
+});
+
+test('every query the loaded SDK starts sends its inline settings on argv, where the Toolbox launcher\'s --settings joins them', async t => {
+  const { loadClaudeSdk } = require('michi-runtime/internal/adapters/claude/claudeSdkTransport');
+  const sdk = await loadClaudeSdk();
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null, killed: false, kill: () => true,
+  });
+  let argv: string[] = [];
+  let stdin = '';
+  child.stdin.on('data', (chunk: Buffer) => { stdin += chunk.toString(); });
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-sdk-settings-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  // 'initialize' stands in for the default a later SDK release announces.
+  const query = sdk.query({ prompt: 'ok', options: {
+    cwd, pathToClaudeCodeExecutable: process.execPath, persistSession: false, settingsDelivery: 'initialize',
+    settings: { disableAllHooks: true },
+    spawnClaudeCodeProcess: (args: { args: string[] }) => { argv = args.args; return child; },
+  } });
+  for (let waited = 0; !stdin.includes('"initialize"') && waited < 2000; waited += 10) await new Promise((r) => setTimeout(r, 10));
+  query.close();
+  assert.equal(argv.find((arg) => arg.startsWith('--initialize-fields')), undefined);
+  assert.equal(argv[argv.indexOf('--settings') + 1], '{"disableAllHooks":true}');
+  const initialize = stdin.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .find((message) => message.type === 'control_request' && message.request?.subtype === 'initialize');
+  assert.ok(initialize, 'the SDK sends an initialize request');
+  assert.equal(initialize.request.settings, undefined);
 });
 
 test('Code Mode goes in the flag settings env block, the one place the CLI reads it, and the child keeps no copy', async t => {

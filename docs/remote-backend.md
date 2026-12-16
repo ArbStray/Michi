@@ -1,6 +1,6 @@
 # Remote Michi backend
 
-Applies to: self-hosted remote backends connected to the desktop app; Unix shell examples and Linux systemd service steps. Source reviewed: November 12, 2026. This review does not certify a new live deployment or every operating system.
+Applies to: self-hosted remote backends connected to the desktop app; Unix shell examples and Linux systemd service steps. Source reviewed: December 13, 2026. This review does not certify a new live deployment or every operating system.
 
 Michi can keep its desktop UI on one machine while running agent sessions and
 filesystem tools on another. A workspace is permanently associated with one
@@ -22,7 +22,9 @@ This command:
 3. generates a strong token, or reuses the previously generated token;
 4. writes the configuration to `~/.michi/remote.env` with mode `0600`;
 5. starts the Backend as a detached background process;
-6. waits for `/api/health`, then prints the token, PID, and log path.
+6. waits for `/api/health` (20 seconds, extended up to 5 minutes while the
+   database is being migrated or vacuumed), then prints the token, PID, and
+   log path.
 
 The final output includes a copyable line:
 
@@ -30,7 +32,8 @@ The final output includes a copyable line:
 MICHI_REMOTE_TOKEN=...
 ```
 
-Paste that value into **Settings → Machines → Manual setup** in the local Michi app.
+Paste that value into **Access token** under **Settings › Machines › Manual
+setup** in the local Michi app.
 
 To register Michi as a systemd user service instead of using a detached
 process:
@@ -76,8 +79,10 @@ builds in a new directory under `~/.local/share/michi/devdesktop/releases/`
 while the current backend keeps running, stops that backend from its own
 checkout, starts the new build with the same data directory, port and token,
 restarts the old build if the new one does not start, and checks the running
-revision. It then removes older releases and failed attempts, keeping the new
-build and the one it replaced for rollback. It also keeps any release that
+revision. A new build that is migrating or vacuuming its database gets up to
+5 minutes to become healthy before it counts as failed. It then removes older
+releases and failed attempts, keeping the new build and the one it replaced
+for rollback. It also keeps any release that
 `~/.local/bin/michi`, `current` or a registered Kiro Crew App names, or that a
 running process uses. It shares the desktop update's lock, so the two cannot
 run at once.
@@ -109,11 +114,13 @@ Loopback (`127.0.0.1`) is the default and recommended binding for Michi's
 built-in SSH tunnel. `--public` binds `0.0.0.0`; use it only behind a firewall,
 private network, or HTTPS reverse proxy.
 
-Use Node.js 22.19 or newer. `remote:setup` installs the `backend`, `shared`, `runtime` and `frontend`
-workspaces, and builds both the API and the Web UI for phone access. The repository root also contains desktop
-dependencies such as `node-pty`; a plain root `npm install` would try to build
-those Electron-only modules on Linux even though the remote Backend never uses
-them.
+Use Node.js 22.19 or newer. `remote:setup` runs `npm run remote:install`,
+which installs the `backend`, `shared`, `runtime` and `frontend` workspaces,
+then builds both the API and the Web UI for browser access. The repository
+root also contains desktop dependencies such as Electron; a plain root
+`npm install` would install those on Linux even though the remote Backend
+never uses them. `remote:install` also builds node-pty, which terminals need;
+see [Phone terminals](mobile-access.md#phone-terminals).
 
 Remote mode refuses to start without a token of at least 16 characters. It is
 intended for the desktop-to-backend connection mode and cannot be combined with
@@ -123,11 +130,11 @@ Michi reaches it through an SSH tunnel. To listen on a network interface, set
 `MICHI_BIND_HOST` explicitly, or pass `--public` to `remote:launch` (which writes
 `MICHI_BIND_HOST=0.0.0.0`). Do that only behind a firewall, private network, or
 HTTPS reverse proxy: the remote token is then the only thing guarding the API.
-Earlier builds listened on every interface when only `MICHI_REMOTE_ACCESS=1` was
-set; a setup that connects to such a server directly, without a tunnel, now has
-to set `MICHI_BIND_HOST`. Outside remote mode, a Backend without
-`MICHI_REQUIRE_AUTH=true` has nothing that checks callers, so it refuses to
-start on any address but loopback and names these options.
+`MICHI_REMOTE_ACCESS=1` alone keeps the Backend on loopback, so a server
+reached directly, without a tunnel, needs `MICHI_BIND_HOST` as well. Outside
+remote mode, a Backend without `MICHI_REQUIRE_AUTH=true` has nothing that
+checks callers, so it refuses to start on any address but loopback and names
+these options.
 
 ### Manual foreground startup
 
@@ -173,9 +180,9 @@ WantedBy=multi-user.target
 
 ### Connect by host (experimental)
 
-In **New workspace → machine → Connect remote SSH…**, enter an SSH alias
+In **New workspace › Machine › Connect remote SSH…**, enter an SSH alias
 such as `build+`, a hostname, or `user@hostname`, then choose **Connect**. Pasting
-`ssh build+` works too. The same flow is available in **Settings → Machines → Connect
+`ssh build+` works too. The same flow is available in **Settings › Machines › Connect
 remote**. Manual SSH and Direct URL settings are under **Manual setup**.
 
 If Michi is already healthy, the local gateway retrieves its connection token
@@ -193,7 +200,7 @@ Repeated connections reuse the installation; connecting does not upgrade it.
 
 ### Update a connected machine
 
-The Connect flow and **Settings → Machines** compare the remote service with
+The Connect flow and **Settings › Machines** compare the remote service with
 the local app's build. When the remote commit is an ancestor of the local build,
 Michi shows **Remote Michi is older than this app**, both revision IDs, and an
 **Update remote Michi** button for SSH connections. Equal versions and unrelated
@@ -276,36 +283,62 @@ create the workspace. Paths are resolved on the remote machine, including
 symlinks and `~`. Existing remote workspaces are imported without reloading the
 app; late imports preserve newly created workspaces and current focus.
 
-**Settings → Machines** lists one row per machine: its address and workspace
-count, its status on the right (**Connected**, **Connecting**, **Offline**,
-**Connects when needed**, or **Direct URL**), and **Refresh workspaces**,
-**Edit** and **Remove** in its ⋯ menu. Choosing the count lists the
-workspaces under the row. The pane reads each machine's current workspace list
-from its remote backend whenever it opens; **Refresh workspaces** reads it
-again. The list and count are not inferred from locally hydrated workspaces or
-saved as a local inventory. While reading, the row shows **Reading
-workspaces…**. A machine Michi cannot reach says so in its row in one sentence
-(**Can't reach** or **Can't sign in to** the machine, with a likely cause when
+**Settings › Machines** lists one row per machine under **Connected
+machines**. **Local** is this computer (**Built-in**); in the macOS app its row
+also has **Keep Michi running after you quit**, which keeps this computer's
+backend, and with it scheduled jobs and browser access, running after you quit
+the app. A remote row shows its address and workspace count, its status on the
+right (**Connected**, **Connecting**, **Offline**, **Connects when needed**, or
+**Direct URL**), and **Refresh workspaces**, **Edit** and **Remove** in its ⋯
+menu. Choosing the count lists the workspaces under the row. The page reads
+each machine's current workspace list from its remote backend whenever it
+opens; a machine that answered earlier in this window shows that list at once
+while the new read runs. **Reading workspaces…** shows for a machine with no
+answer yet, and for **Refresh workspaces**, **Retry** and **Remove**. The list
+and count are not inferred from locally hydrated workspaces or saved as a local
+inventory. A machine Michi cannot reach says so in its row in one sentence
+(**Can’t reach** or **Can’t sign in to** the machine, with a likely cause when
 the log shows one), with **Retry**, **Edit** and the log behind **Show log**,
-without displaying a stale list or claiming the machine has zero workspaces.
-Each connection loads independently.
+without displaying a stale list or claiming the machine has zero workspaces;
+its next read starts fresh. Each connection loads independently.
 This list refresh does not replace open conversations or drafts. Newly discovered
 workspaces are listed immediately; workspace links are available once that
 workspace has been loaded from the matching remote connection.
 
-This prototype uses Linux, Bash, Python 3, git, curl, tar and working
-noninteractive SSH. It retains strict host-key checks: first-login/host-key or
-expired SSH authentication requires user interaction. The desktop app now opens
-a dedicated sign-in terminal when SSH authentication fails. On older Linux
-machines with `/opt/vsc-sysroot`, a private Node wrapper uses that
+Each remote row also has **Sync settings**. Turning it on asks once whose
+settings both machines keep: **Use this machine’s settings** or **Use
+<name>’s settings**. The switch turns on only after that first exchange; a
+machine that is offline or runs an older Michi leaves it off and says why.
+While it is on, the backend that holds the connection exchanges shared settings
+when the connection comes up, a second after you change one, and every two
+minutes while connected, and the newer change of each setting wins. Syncing
+uses an open tunnel or a Direct URL and never opens SSH by itself. Shared
+settings include appearance, phone text size, notifications, follow-ups,
+Digest, **Dictation language** and **Your instructions**. Settings tied to
+one machine stay there, such as pane widths, notification sounds, **Open links
+in**, Trash retention, Agent Runs, Workflows and Claude Code
+Mode switches, and the Claude subagent and cache settings. The default
+runtime and model, permissions and the name you gave Michi are not synced. Without
+Sync settings, saving **Your instructions** also writes it to each connected
+machine. To move memory, skills and scheduled jobs once, use **Move to another
+Michi** in **Settings › Backup & restore** (see `data-and-backups`).
+
+Connecting by host needs Linux, Bash, Python 3, git, curl, tar and working
+noninteractive SSH. Host-key checks follow your `ssh_config`, and SSH runs in
+batch mode, so an unknown host fails instead of prompting: complete a first
+login or host-key prompt with `ssh` in Terminal. The desktop app opens a
+dedicated sign-in terminal when SSH authentication fails. On older Linux machines with `/opt/vsc-sysroot`, a private Node wrapper uses that
 existing loader and a preload to preserve Node subprocess startup. It does not
 replace system libraries or export a library path to agent CLIs. Without a
 compatible Node/sysroot, setup reports a compatibility error.
 
-The launcher uses detached background mode here. Automatic systemd supervision,
-host discovery, runtime installation
-and unattended updates are not part of this experiment. Agent runtime readiness
-and authentication must still be configured on the remote machine. Setup checks
+This flow starts the backend in the launcher's detached background mode. It
+does not install a systemd service, discover hosts, install agent runtimes or
+update unattended. Agent runtime readiness and authentication must still be
+configured on the remote machine. Every process Michi starts for an agent gets
+the user install folders that exist but are missing from the backend's `PATH`,
+such as `~/.toolbox/bin` and `~/.local/bin`, so tools installed there are found
+even when the backend was started from a non-login SSH shell. Setup checks
 Kiro's login status separately and reports a warning when its CLI is installed
 but not signed in. A successful connection is not a successful model-response test.
 
@@ -317,21 +350,13 @@ terminal in `electron/remoteCredentials.ts`). When SSH authentication fails,
 Michi opens a small native terminal running the provider's local sign-in command,
 then checks SSH again. SSH key/configuration errors can require additional
 correction; refreshing sign-in does not prove the SSH identity is valid. When the
-provider defines a remote sign-in command, an expired remote credential cookie at
-connection time, or a matching credential error from a remote runtime, makes the
-terminal run that command on the remote machine over interactive SSH instead.
-The dialog states which machine is being authenticated. Host-key verification stays strict;
-an unknown or changed host must be verified separately.
-
-The user enters credentials directly in the terminal and completes any browser,
-OTP or security-key steps. Authentication terminal output is ephemeral, is not
-saved in diagnostic logs, and is not sent to agents. When the sign-in command
-exits successfully and Michi reconnects, the dialog closes by itself. A failed
-sign-in or reconnection keeps it open with the error and **Try sign-in again**.
-Cancel/close destroys that terminal process. A cancelled prompt can be reopened
-from the sign-in notice.
-Browsers and older desktop builds show a selectable/copyable command and a
-reconnect button. The desired agent runtime must still be installed and signed in.
+provider defines a remote sign-in command, an expired remote session at connection
+time (its check command; `mcscli is-valid session` for Auth), or a matching
+credential error from a remote runtime, makes the terminal run that command on the
+remote machine over interactive SSH instead.
+The dialog states which machine is being authenticated. Host keys are checked
+as your `ssh_config` says; an unknown or changed host must be verified
+separately.
 
 If a request through a saved SSH connection fails, the local gateway first
 checks the existing connection. A healthy forward stays open; transport failures
@@ -339,7 +364,7 @@ are handled by its SSH supervisor. When service recovery is needed, the gateway
 checks the installation over SSH and starts its existing build. A rejected saved
 credential requires sign-in or connection correction, not repeated tunnel
 restarts. Concurrent requests share one recovery attempt,
-with a 45-second timeout and a 30-second automatic retry cooldown. Recovery
+with a 2-minute timeout and a 30-second automatic retry cooldown. Recovery
 reuses the saved data directory, port and token; it does not download source,
 install dependencies, upgrade, or silently adopt changed credentials. A missing
 installation requires the normal **Install and connect** flow. Direct URL
@@ -389,12 +414,13 @@ gateway environment variables, not renderer inputs.
 
 1. In Terminal on the desktop machine, run `ssh HOST` once. Complete any
    first-login authentication and accept the server host key.
-2. Open **Settings → Machines**, choose **Manual setup**, and set
+2. Open **Settings › Machines**, choose **Manual setup**, and set
    **Connection type** to **SSH tunnel**.
 3. Enter the SSH host or `~/.ssh/config` alias. The SSH user and SSH port are
    optional; blank values use your SSH config/defaults.
-4. Enter the remote Michi port (`3000` by default) and the same remote token.
-5. Test and save the connection.
+4. Enter the **Michi port** (`3000` by default) and the remote token in
+   **Access token**.
+5. Choose **Test connection**, then **Save**.
 6. Create a workspace, select the remote backend, and enter an absolute path
    that exists on the remote server.
 
@@ -403,9 +429,10 @@ are passed directly without a shell. Michi relies on `~/.ssh/config`, known
 hosts, and ssh-agent; it never stores an SSH password or private key. Concurrent
 requests reuse one compressed, persistent tunnel. A supervisor checks end-to-end
 transport reachability every 15 seconds, and after desktop wake. Three failed
-probes replace an unresponsive forward; process exit also triggers recovery
-without waiting for another renderer request. Retries use exponential backoff
-with a six-attempt budget. Only a successful end-to-end probe resets that budget.
+probes replace an unresponsive forward, but responses and stream data passing
+through it count as a live forward for ten seconds, so a slow but working path
+is kept. Process exit also triggers recovery without waiting for another
+renderer request. Retries use exponential backoff with a six-attempt budget. Only a successful end-to-end probe resets that budget.
 HTTP authentication or service errors do not by themselves tear down a working
 SSH transport. The child owns its forwarding socket without sharing a user SSH
 ControlMaster, while still using the user's SSH routing and identities.
@@ -426,7 +453,7 @@ Otherwise use `remote:launch -- --public` to bind every interface, and keep the
 port behind a firewall or private network. Setting `MICHI_BIND_HOST` to one
 non-loopback address instead (for example the Tailscale address `100.64.0.10`)
 serves the URL, but the backend can then no longer reach itself over loopback:
-its agents get no Michi tools, and phone access and page previews are off.
+its agents get no Michi tools, and browser access and page previews are off.
 
 Connection tokens and non-secret SSH connection settings are stored by the local bundled backend in
 `~/.michi/config.json` with file mode `0600`. They are not returned to the
@@ -502,6 +529,51 @@ latest 32,000 characters, marks truncation, and is cleared on recovery or reload
 Credentials are redacted before display, copy or agent handoff. Each machine's
 recovery is tracked separately and retries do not steal workspace focus.
 
+## Work across machines
+
+When you ask about another machine, a chat on this computer, or Michi in its
+⌘J panel, can read that machine's threads over the saved connection. The agent
+lists and searches there with `list_threads` and `search_messages` (`machine`:
+a machine's name from Settings › Machines, or `all`), and results carry
+`remote:…` ids that `read_node`, `read_node_overview`, `inspect_pane` and
+`read_pane_output` then read on that machine. Only a backend that holds saved
+connections reads other machines, so a chat in a remote workspace or on a
+hosted backend does not. Both sides check AI navigation (on by default;
+Settings has no control for it): the
+other machine answers only for its workspaces that allow it, the asking chat's
+workspace must allow it too, and temporary chats are never read or asked from.
+When a machine is not read, the agent says why: it runs an older Michi (update
+it), it cannot be reached, or the saved connection now reaches a different
+machine (each data directory keeps a random `machine-id`; save the connection
+again if the change is intended).
+
+`send_to_thread` works across machines too. A message to a thread there (a
+`remote:…` thread) goes straight in. A message to a workspace there (a
+`remote:…` workspace) asks to start a new thread with the text as its first
+message, and nothing starts until the user on that machine answers. Its card
+shows the asking machine and time, **Start a thread in <workspace>**, a
+**From** line, the first message, the runtime and permission mode, and
+**Deny** and **Allow once**; the same request is a Needs you item on that
+machine's Today. **Deny** tells the asking thread. Across machines there is no
+`wait`: replies come back by `wake` and show in the asking thread under a
+**From <machine> · “<title>”** line. A machine that is offline gets nothing,
+then or later, and the agent is told at once. The asking chat's tool row reads
+**Handed to <machine> · New thread in <workspace>**, or names the thread.
+
+`spawn_agent` and `create_scheduled_job` with a `remote:…` workspace ask the
+same way: the card reads **Start an Agent Run in <workspace>** (the task, and
+how it will run, such as **Writes in its own worktree · Kiro**) or **Create a
+scheduled job in <workspace>** (when it runs, then the prompt). The machine
+that runs it decides runtime, model and permissions from its own workspace
+and delegation policy; the asking machine sends none. On **Allow once** the
+Run starts under a turn Michi writes in a new thread of that workspace, so it
+shows in that thread's Subagents row and in Background work there. When the
+Run ends, one reply comes back with its outcome (**Done**, **Failed**,
+**Cancelled**, **Stopped** or **Didn't start**), and its title opens that
+thread with the Run in view; a job's reply is its creation. The asking chat's
+tool row reads **Handed to <machine> · Agent Run in <workspace>** or
+**Handed to <machine> · Scheduled job in <workspace>**.
+
 ## Network security
 
 Do not expose the plain HTTP port directly to the public internet. Prefer one
@@ -515,9 +587,9 @@ Rotate `MICHI_REMOTE_TOKEN` if it is disclosed. Updating the token requires
 editing the saved connection in Settings. The remote SQLite database and agent
 processes remain entirely on the server.
 
-## Phone access
+## Browser access
 
-For an owner-authenticated HTTPS tunnel, QR pairing, the mobile pane switcher
-and phone terminals, see [Phone access](mobile-access.md) (`mobile-access`).
+For an owner-authenticated HTTPS tunnel, QR pairing, the phone layout and
+phone terminals, see [Browser access](mobile-access.md) (`mobile-access`).
 The remote Web UI is included by `remote:setup`; the backend remains bound to
 loopback.

@@ -13,11 +13,11 @@ import {
 } from 'motion/react';
 import { lastInputWasKeyboard, lastInputWasTouch } from '../../lib/inputModality';
 import { LONG_PRESS_MS } from '../../lib/touchContextMenu';
-import { EASE } from '../../motion/tokens';
+import { DUR, EASE } from '../../motion/tokens';
 import './Menu.css';
 
 // Menus are opened many times a day: barely-there growth in, a quick fade out.
-const MENU_IN_MS = 120;
+const MENU_IN_MS = DUR.brief * 1000;
 const MENU_IN: Transition = { duration: MENU_IN_MS / 1000, ease: EASE.out };
 const MENU_OUT: TargetAndTransition = { opacity: 0, transition: { duration: 0.08, ease: EASE.out } };
 const MENU_FROM_SCALE = 0.97;
@@ -34,7 +34,6 @@ const GROW_KEYFRAMES: Keyframe[] = [
   { offset: PLACE_MS / (PLACE_MS + MENU_IN_MS), opacity: 0, transform: `scale(${MENU_FROM_SCALE})`, easing: EASE_OUT_CSS },
   { offset: 1, opacity: 1, transform: 'none' },
 ];
-const FADE_KEYFRAMES: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 /** Surfaces that open per keystroke or on hover keep their plain CSS fade. */
 const FADE_ONLY_MENUS: ReadonlySet<MenuKind> = new Set<MenuKind>(['mentions', 'slash', 'detail', 'usage']);
 /** A press this recent is what opened the menu, so the menu grows from it. */
@@ -328,19 +327,14 @@ function GrowingSurface({
   // only begins after PLACE_MS, once the caller has measured and placed it.
   React.useLayoutEffect(() => {
     const node = nodeRef.current;
-    if (!node || MotionGlobalConfig.skipAnimations || typeof node.animate !== 'function') return;
-    const reduced = prefersReduced(live.current.reducedMotion);
-    const entrance = reduced
-      ? node.animate(FADE_KEYFRAMES, { duration: MENU_IN_MS, easing: EASE_OUT_CSS })
-      : node.animate(GROW_KEYFRAMES, { duration: PLACE_MS + MENU_IN_MS, easing: 'linear' });
+    // Under reduced motion the surface is simply there.
+    if (!node || MotionGlobalConfig.skipAnimations || typeof node.animate !== 'function' || prefersReduced(live.current.reducedMotion)) return;
+    const entrance = node.animate(GROW_KEYFRAMES, { duration: PLACE_MS + MENU_IN_MS, easing: 'linear' });
     entranceRef.current = entrance;
-    let frame = 0;
-    if (!reduced) {
-      node.style.transformOrigin = sideOrigin(live.current.sides);
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => { node.style.transformOrigin = growthOrigin(node, live.current.sides); });
-      });
-    }
+    node.style.transformOrigin = sideOrigin(live.current.sides);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => { node.style.transformOrigin = growthOrigin(node, live.current.sides); });
+    });
     return () => {
       cancelAnimationFrame(frame);
       entrance.cancel();

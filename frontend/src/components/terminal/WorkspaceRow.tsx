@@ -32,13 +32,14 @@ import {
   treeHasUnreadAmong,
   orderPinnedFirst,
   flattenBranches,
+  showsFocusedBranch,
   type NodePinnedAt,
   type OpenState,
   type RowAttention,
 } from '../../state/sidebarSelectors';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
-import { getKnownBackendConnections } from '../../config/backendConnections';
+import { RemoteWorkspaceMark, useWorkspaceRemoteLabel } from '../WorkspaceLocation';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
 import type { ThreadRowClick } from './sidebar/useSidebarTreeController';
 import { rowKeyDown } from './sidebar/rowKeyboard';
@@ -337,6 +338,7 @@ function WorkspaceRow({
     [workspaceExpanded, forceExpand, project, focusedNodeId, branchChildrenOf, questions],
   );
   const wsAttention = useStructuralSelector(wsAttentionSelector);
+  const remoteLabel = useWorkspaceRemoteLabel(project.backendConnectionId);
 
   return (
     <div
@@ -387,7 +389,7 @@ function WorkspaceRow({
         className={geom.workspaceAsHeader ? 't-row-focus ws-head' : 't-row-focus'}
         data-menu-open={menu ? '' : undefined}
         // Its name, not the ⋯ and + buttons inside it.
-        aria-label={attentionLabel([project.name], wsAttention)}
+        aria-label={attentionLabel([project.name, remoteLabel ?? undefined], wsAttention)}
         aria-expanded={workspaceExpanded || forceExpand}
         active={false}
         // Folds and unfolds only, active or not: the page you are on stays
@@ -549,24 +551,10 @@ function WorkspaceRow({
               >
                 {project.name}
               </span>
+              {/* Remote is a lasting fact about the workspace, so it sits next to the
+                  name; the marks that come and go (unread, pin, attention) follow. */}
+              {remoteLabel && <RemoteWorkspaceMark label={remoteLabel} />}
               {!geom.workspaceAsHeader && <UnreadDot mark={wsUnreadMark} inline />}
-              {project.backendConnectionId && (
-                <span
-                  title={`Remote backend: ${getKnownBackendConnections().find((connection) => connection.id === project.backendConnectionId)?.name ?? project.backendConnectionId}`}
-                  style={{
-                    fontSize: 'var(--fs-2xs)',
-                    color: 'var(--term-accent-text)',
-                    fontFamily: 'var(--ui-font)',
-                    flexShrink: 0,
-                    padding: '0 4px',
-                    border: '1px solid color-mix(in srgb, var(--term-accent) 45%, var(--term-line))',
-                    lineHeight: '13px',
-                    letterSpacing: 'var(--ls-wide)',
-                  }}
-                >
-                  REMOTE
-                </span>
-              )}
               {(project.folders?.length ?? 0) > 1 && (
                 <span
                   title={`${project.folders!.length} folders`}
@@ -782,8 +770,7 @@ function renderThread(args: {
     ? flattenBranches(rawRoot, edges, nodePinnedAt)
     : nodePinnedAt ? orderPinnedFirst(rawRoot, nodePinnedAt) : rawRoot;
   const hasBranches = root.children.length > 0;
-  // The phone drawer marks one row: the current branch while it shows, else its thread (ST-36).
-  const marked = isActive && !(phoneDrawer && threadOpen && root.children.some((child) => child.nodeId === focusedNodeId));
+  const marked = isActive && !(threadOpen && showsFocusedBranch(root, focusedNodeId, isBranchExpanded));
   const threadOpenStateValue = getSubtreeOpenState(tree.rootNodeId);
   return (
     <motion.div key={tree.id} layout="position" layoutDependency={resortDependency} transition={resortTransition}>

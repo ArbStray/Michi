@@ -100,6 +100,9 @@ test("notes <name> · Pages upkeep's latest update above the board, marks its ca
   await expect(line).toContainText('Michi · Pages upkeep added 1 task, updated 1 and suggested 1 change');
   await expect(line).toContainText('from “Release check”');
   await expect(taskCard(page, 'Write the release notes').locator('[data-mark="new"]')).toHaveText('New');
+  // The task it marked done is in the Done column, folded until opened.
+  await expect(taskCard(page, 'Ship the release')).toHaveCount(0);
+  await column(page, 'Done').getByRole('button', { name: 'Done 1' }).click();
   await expect(taskCard(page, 'Ship the release').locator('[data-mark="updated"]')).toHaveText('Updated');
   await expect(taskCard(page, 'Review the docs').locator('[data-mark="suggestion"]')).toHaveText('Suggestion');
 
@@ -149,8 +152,10 @@ test("All tasks shows every workspace's tasks, changes one in its own workspace 
   await expect(taskCard(page, 'Plan the launch').locator('.michi-card__workspace')).toHaveText('Beta');
   await expect(page.getByRole('button', { name: /^New task in/ })).toHaveCount(0);
 
+  // Done is folded to its heading: it counts the card it took.
   await drag(page, taskCard(column(page, 'To do'), 'Ship the release'), column(page, 'Done'));
-  await expect(taskCard(column(page, 'Done'), 'Ship the release')).toBeVisible();
+  await expect(column(page, 'Done').getByRole('button', { name: 'Done 2' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(taskCard(page, 'Ship the release')).toHaveCount(0);
   expect(mock.writes.filter((write) => write.path === '/databases/tasks-a/edits').map((write) => write.body.ops))
     .toEqual([[{ op: 'row.update', id: 't1', values: { status: 'done' }, expectRev: 1 }]]);
   expect(mock.writes.some((write) => write.path === '/databases/tasks-b/edits')).toBe(false);

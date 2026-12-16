@@ -2,6 +2,7 @@ import type { ChatStreamEvent, DurableMessageMetadata, PlanEntry, ToolCallStream
 import { imagePixelSize } from './chatStreamEvents';
 import { extractKiroSteering, mergeSteeringReports } from './kiroSteering';
 import { turnEndMarkOf } from './turnEnd';
+import { upgradeStoredToolCall } from './toolKinds';
 import {
   applySubagentActivity,
   finalizeSubagentRoster,
@@ -660,7 +661,8 @@ function mergeTool(previous: DurableToolCall | undefined, update: ToolCallStream
   }
   // Stamp completion once, on the first transition into a terminal status.
   if (merged.endedAt === undefined && observedAt !== undefined && !isActiveToolStatus(merged.status)) merged.endedAt = observedAt;
-  return merged;
+  // A replayed event of a turn from before the runtime layer normalized kinds.
+  return upgradeStoredToolCall(merged);
 }
 
 function applyTool(snapshot: DurableTurnSnapshot, update: ToolCallStreamPayload, observedAt?: number): DurableMessage {

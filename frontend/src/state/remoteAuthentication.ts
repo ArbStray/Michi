@@ -7,6 +7,8 @@ export interface RemoteAuthenticationRequest {
   target: RemoteAuthenticationTarget;
   connectionId?: string;
   onComplete?: () => void;
+  /** Opened from Today's Renew all, which already shows the state: closing it leaves no notice behind. */
+  oneShot?: boolean;
 }
 let current: RemoteAuthenticationRequest | null = null;
 let pending: readonly RemoteAuthenticationRequest[] = [];
@@ -35,11 +37,16 @@ export function completeRemoteAuthentication(key: string): void {
   if (!pending.some(item => item.key === key) && !seen.has(key)) return;
   pending = pending.filter(item => item.key !== key); seen.delete(key); emit();
 }
+/** Called on every change of the open sign-in or the ones still asked for. */
+export function subscribeRemoteAuthentication(callback: () => void): () => void {
+  listeners.add(callback);
+  return () => { listeners.delete(callback); };
+}
 export function usePendingRemoteAuthentications() {
-  return useSyncExternalStore(callback => { listeners.add(callback); return () => { listeners.delete(callback); }; }, getPendingRemoteAuthentications, getPendingRemoteAuthentications);
+  return useSyncExternalStore(subscribeRemoteAuthentication, getPendingRemoteAuthentications, getPendingRemoteAuthentications);
 }
 export function useRemoteAuthentication() {
-  return useSyncExternalStore(callback => { listeners.add(callback); return () => { listeners.delete(callback); }; }, getRemoteAuthentication, getRemoteAuthentication);
+  return useSyncExternalStore(subscribeRemoteAuthentication, getRemoteAuthentication, getRemoteAuthentication);
 }
 
 export function authenticationTargetForHost(raw: string): RemoteAuthenticationTarget {

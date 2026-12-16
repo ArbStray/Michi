@@ -88,6 +88,15 @@ describe('ContextMenu on a phone', () => {
     expect([lift.style.left, lift.style.width, lift.style.borderRadius]).toEqual(['0px', '320px', '0px']);
   });
 
+  it('gives Copy link a glyph, as the menu’s other items have', () => {
+    // The id SmartLink's long-press menu gives it.
+    const items: MenuSection[] = [{ items: [
+      { id: 'copy-link', label: 'Copy link', run: () => {} },
+    ] }];
+    render(<Harness anchor={rowElement()} sections={items} />);
+    expect(screen.getByRole('menuitem', { name: 'Copy link' }).querySelector('svg')).not.toBeNull();
+  });
+
   it('runs a chosen item in the same tap and shows the row again first', () => {
     const row = rowElement();
     const onClose = vi.fn();

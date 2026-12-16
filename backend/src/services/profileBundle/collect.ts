@@ -114,6 +114,7 @@ function jobs(ownerUserId: string, workspaceIds: ReadonlySet<string>): PortableJ
       permissionMode: row.permission_mode,
       sessionMode: row.session_mode,
       visibility: row.visibility,
+      runMode: row.run_mode,
       notify: row.notify === 1,
       timeoutSeconds: row.timeout_seconds,
     };

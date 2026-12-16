@@ -244,7 +244,6 @@ describe('TPane: jump to a message', () => {
   afterEach(async () => {
     cleanup();
     focusState.scrolled = [];
-    document.querySelectorAll('.t-find-flash').forEach((el) => el.remove());
     try { await act(async () => { await vi.advanceTimersByTimeAsync(1300); }); } finally { vi.useRealTimers(); }
   });
 
@@ -290,42 +289,41 @@ describe('TPane: jump to a message', () => {
     expect(geom.scrollTop).toBe(100);
   });
 
-  it('a jump to a quoted passage centres it when it fits and flashes only the passage', async () => {
+  /** The classes a jump used to flash with: nothing lands with a highlight that lingers. */
+  const flashing = (container: HTMLElement) => container.querySelectorAll('.t-quote-flash, .t-msg-flash, .is-held').length
+    + document.querySelectorAll('.t-find-flash').length;
+
+  it('a jump to a quoted passage centres it when it fits and flashes nothing', async () => {
     passage.rects = [[400, 420], [440, 460]];
     const { container, nav } = await mount();
     await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'b1' }); await vi.advanceTimersByTimeAsync(200); });
     // 60px of a 500px pane: its top lands at 220.
     expect(geom.scrollTop).toBe(180);
     const marks = [...container.querySelectorAll('[data-quote-keys]')];
-    expect(marks.map((m) => m.className)).toEqual(['t-quote-flash', 't-quote-flash']);
-    expect(container.querySelector('[data-msg-id="m4"]')!.classList.contains('t-msg-flash')).toBe(false);
+    expect(marks.map((m) => m.className)).toEqual(['', '']);
+    expect(flashing(container)).toBe(0);
   });
 
-  it('a passage taller than half the pane starts a quarter down, and one asked for from another pane holds its tint', async () => {
+  it('a passage taller than half the pane starts a quarter down, and one asked for from another pane holds no tint', async () => {
     passage.rects = [[400, 420], [1000, 1020]];
     const { container, nav } = await mount();
     await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'b1', held: true }); await vi.advanceTimersByTimeAsync(200); });
     expect(geom.scrollTop).toBe(275);
-    const marks = [...container.querySelectorAll('[data-quote-keys]')];
-    expect(marks.every((m) => m.classList.contains('t-quote-flash') && m.classList.contains('is-held'))).toBe(true);
-    // The held tint outlasts the in-view one, then goes.
-    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
-    expect(marks.every((m) => m.classList.contains('t-quote-flash'))).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-    expect(marks.some((m) => m.classList.contains('t-quote-flash'))).toBe(false);
+    expect(flashing(container)).toBe(0);
   });
 
-  it('a passage no longer marked in its reply flashes the reply', async () => {
+  it('a passage no longer marked in its reply lands on the reply', async () => {
     const { container, nav } = await mount();
     await act(async () => { nav.requestMessageJump('node1', 'm4', { quote: 'gone' }); await vi.advanceTimersByTimeAsync(100); });
     expect(focusState.scrolled).toContain('m4');
-    expect(container.querySelector('[data-msg-id="m4"]')?.classList.contains('t-msg-flash')).toBe(true);
+    expect(flashing(container)).toBe(0);
   });
 
-  it('a jump from outside the pane flashes the whole message', async () => {
+  it('a jump from outside the pane lands on the message and flashes nothing', async () => {
     const { container, openSource } = await mount();
     await act(async () => { void openSource('m4'); await vi.advanceTimersByTimeAsync(100); });
-    expect(container.querySelector('[data-msg-id="m4"]')?.classList.contains('t-msg-flash')).toBe(true);
+    expect(focusState.scrolled).toContain('m4');
+    expect(flashing(container)).toBe(0);
   });
 
   it('find scrolls to the matched occurrence and flashes only it, also while the reply streams', async () => {
@@ -341,8 +339,7 @@ describe('TPane: jump to a message', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(focusState.scrolled).toContain('m3/1');
     expect(focusState.scrolled).not.toContain('m3');
-    expect(document.querySelector('.t-find-flash')).not.toBeNull();
-    expect(container.querySelector('[data-msg-id="m3"]')?.classList.contains('t-msg-flash')).toBe(false);
+    expect(flashing(container)).toBe(0);
     resize();
     expect(geom.scrollTop).toBe(100);
   });

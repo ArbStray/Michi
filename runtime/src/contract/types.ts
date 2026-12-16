@@ -269,13 +269,16 @@ export interface RuntimeSessionBootstrapOptions {
    * host's own tools (Michi: an Agent Run's environment and policy).
    * `read_only`: nothing the runtime runs writes a file or reaches the
    * network unless the permission broker approves the call. `read_write`:
-   * a runtime with a sandbox of its own (Codex) writes only in the cwd,
-   * offline, unless the broker approves the call. Absent: the runtime's
+   * a runtime with a sandbox of its own (Codex) writes in the cwd or
+   * workspaceWritableRoots, offline unless workspaceInternet is set.
+   * Protected paths stay denied within those roots. Absent: the runtime's
    * defaults. Interactive owners ignore it.
    */
   workspaceAccess?: 'read_only' | 'read_write';
-  /** Absolute directories a scoped read-write session may change. */
+  /** Absolute directories a read-write session may change; for full access, its cwd, home and temp folders. */
   workspaceWritableRoots?: readonly string[];
+  /** Absolute directories inside workspaceWritableRoots a read-write session may read but never change (Michi's own folders under full access). */
+  workspaceReadOnlyRoots?: readonly string[];
   /**
    * With `read_write` access: the session's commands get a network of their
    * own. They may listen on and connect to its loopback, and reach nothing
@@ -608,6 +611,17 @@ export interface AgentRuntime {
    * classifier approves what no rule settles (PermissionPolicyPort.approveForMe).
    */
   readonly approveForMe?: boolean;
+  /**
+   * Whether YOLO gives chats on this runtime more than Trust: full access,
+   * the runtime's own sandbox and checks off. false: a YOLO chat runs as
+   * Trust. Absent: undeclared; hosts and clients keep their own table.
+   */
+  readonly fullAccess?: boolean;
+  /**
+   * The user installed this runtime on the host (an ACP Registry agent),
+   * so it is not one of the host's own runtimes.
+   */
+  readonly userInstalled?: boolean;
   id: RuntimeId;
   label: string;
   /**
@@ -657,8 +671,9 @@ export interface AgentRuntime {
    * Whether an idle live chat session may be released now, as far as the
    * runtime can tell (its native turns, background work, idle time). The
    * host checks its own turns and whether the next message can resume the
-   * session natively, then calls releaseSession. Runtimes that release idle
-   * sessions themselves (Codex) leave this undefined.
+   * session natively, then calls releaseSession. Built-in runtimes answer it
+   * with core/sessionLifecycle.ts, which never releases a session whose
+   * owner turn is active; a runtime without it keeps its sessions.
    */
   idleRelease?(sessionId: string, now: number): IdleReleaseVerdict;
   /**

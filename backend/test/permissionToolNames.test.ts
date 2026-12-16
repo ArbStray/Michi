@@ -49,9 +49,17 @@ const beforeClaudeBrokerName = (name: string) => {
   const sent = ({ Read: 'read', Glob: 'find', Grep: 'grep' } as Record<string, string>)[name] ?? name.replace(/^mcp____michi_internal____/, '');
   return sent === 'Bash' ? 'bash' : ['Edit', 'MultiEdit', 'NotebookEdit'].includes(sent) ? 'edit' : sent === 'Write' ? 'write' : sent;
 };
+const BEFORE_ACP_BUILTIN_TITLES = new Set(['read', 'write', 'edit', 'bash', 'Bash', 'Read', 'Write', 'Edit', 'fs_read', 'fs_write', 'execute_bash', 'use_aws']);
+const kiroToolIdOf = (meta: any) => (typeof meta?.kiro?.toolId === 'string' && meta.kiro.toolId.trim() ? meta.kiro.toolId.trim() : undefined);
+/** acpPermissionToolName before it read Kiro v3's tool id: where that id names the call now, a built-in title did, or nothing. */
+const beforeAcpPermissionToolName = (toolCall: any, meta: any) => {
+  const name = acpPermissionToolName(toolCall, meta);
+  if (name === undefined || name !== (kiroToolIdOf(meta) ?? kiroToolIdOf(toolCall?._meta)) || meta?.toolName === name || toolCall?._meta?.toolName === name) return name;
+  return BEFORE_ACP_BUILTIN_TITLES.has(toolCall?.title) ? toolCall.title as string : undefined;
+};
 /** AcpAgentSession's broker name, then RuntimeRunExecutor's own aliases. */
 const beforeKiroBrokerName = (toolCall: unknown, meta: unknown) => {
-  const sent = acpPermissionToolName(toolCall, meta) ?? 'unknown';
+  const sent = beforeAcpPermissionToolName(toolCall, meta) ?? 'unknown';
   return sent === 'Bash' ? 'bash' : ['Edit', 'MultiEdit', 'NotebookEdit'].includes(sent) ? 'edit' : sent === 'Write' ? 'write' : sent;
 };
 /** CodexSession's broker name. */
@@ -206,29 +214,29 @@ const KIRO_REQUESTS: Array<[string, { toolCall: unknown; meta?: unknown }, strin
   // kiro-cli 2.34.0 v2: no name in the request; the tool_call update before it has _meta.kiro.toolName.
   ['v2 shell request', { toolCall: { toolCallId: 't', title: 'Running: echo hi', rawInput: { command: 'echo hi' } },
     meta: { trustOptions: [{ setting_key: 'allowedCommands', patterns: ['echo hi'] }] } }, 'unknown', 'external_action', 'external_action', null],
-  // kiro-cli 2.34.0 v3: the name is _meta.kiro.toolId.
+  // kiro-cli 2.34.0 v3: the name is _meta.kiro.toolId. The chat grants it under Kiro's own id.
   ['v3 run_command request', { toolCall: { toolCallId: 't', status: 'pending', title: 'echo hi' },
-    meta: { kiro: { toolId: 'run_command', consent: { capability: 'shell', resource: 'echo hi' } } } }, 'bash', 'shell_exec', 'external_action', null],
+    meta: { kiro: { toolId: 'run_command', consent: { capability: 'shell', resource: 'echo hi' } } } }, 'bash', 'shell_exec', 'external_action', 'run_command'],
   ['v3 fs_write request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Write File' },
-    meta: { kiro: { toolId: 'fs_write', consent: { capability: 'fs_write', resource: 'probe.txt' } } } }, 'write', 'filesystem_write', 'external_action', null],
+    meta: { kiro: { toolId: 'fs_write', consent: { capability: 'fs_write', resource: 'probe.txt' } } } }, 'write', 'filesystem_write', 'external_action', 'fs_write'],
   // kiro-cli 3.10 v3, from Runs in data.db (2026-12-09): its file edit and web tools.
   ['v3 str_replace request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Replace in File' }, meta: { kiro: { toolId: 'str_replace' } } },
-    'edit', 'filesystem_write', 'external_action', null],
+    'edit', 'filesystem_write', 'external_action', 'str_replace'],
   ['v3 web_fetch request', { toolCall: { toolCallId: 't', status: 'pending', title: 'Fetch URL' }, meta: { kiro: { toolId: 'web_fetch' } } },
-    'web_fetch', 'browse', 'external_action', null],
+    'web_fetch', 'browse', 'external_action', 'web_fetch'],
   ['v3 remote_web_search request', { toolCall: { toolCallId: 't', status: 'pending', title: 'remote/web_search' }, meta: { kiro: { toolId: 'remote_web_search' } } },
-    'web_search', 'browse', 'external_action', null],
-  ['v3 unknown toolId', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'frobnicate' } } }, 'frobnicate', 'external_action', 'external_action', null],
-  // A v3 shell request is titled with its command; the tool id outranks a built-in title.
-  ['v3 run_command titled write', v3Shell('write'), 'bash', 'shell_exec', 'filesystem_write', 'write'],
-  ['v3 run_command titled fs_write', v3Shell('fs_write'), 'bash', 'shell_exec', 'external_action', 'fs_write'],
-  ['v3 run_command titled Read', v3Shell('Read'), 'bash', 'shell_exec', 'external_action', 'Read'],
-  ['v3 run_command titled read', v3Shell('read'), 'bash', 'shell_exec', 'read', 'read'],
-  ['v3 run_command titled fs_read', v3Shell('fs_read'), 'bash', 'shell_exec', 'external_action', 'fs_read'],
-  ['v3 run_command titled edit', v3Shell('edit'), 'bash', 'shell_exec', 'filesystem_write', 'edit'],
-  ['v3 run_command titled Write', v3Shell('Write'), 'bash', 'shell_exec', 'filesystem_write', 'write'],
+    'web_search', 'browse', 'external_action', 'remote_web_search'],
+  ['v3 unknown toolId', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'frobnicate' } } }, 'frobnicate', 'external_action', 'external_action', 'frobnicate'],
+  // A v3 shell request is titled with its command; the tool id outranks a built-in title, for the broker and the chat grant.
+  ['v3 run_command titled write', v3Shell('write'), 'bash', 'shell_exec', 'filesystem_write', 'run_command'],
+  ['v3 run_command titled fs_write', v3Shell('fs_write'), 'bash', 'shell_exec', 'external_action', 'run_command'],
+  ['v3 run_command titled Read', v3Shell('Read'), 'bash', 'shell_exec', 'external_action', 'run_command'],
+  ['v3 run_command titled read', v3Shell('read'), 'bash', 'shell_exec', 'read', 'run_command'],
+  ['v3 run_command titled fs_read', v3Shell('fs_read'), 'bash', 'shell_exec', 'external_action', 'run_command'],
+  ['v3 run_command titled edit', v3Shell('edit'), 'bash', 'shell_exec', 'filesystem_write', 'run_command'],
+  ['v3 run_command titled Write', v3Shell('Write'), 'bash', 'shell_exec', 'filesystem_write', 'run_command'],
   ['v3 fs_write titled execute_bash', { toolCall: { title: 'execute_bash' }, meta: { kiro: { toolId: 'fs_write' } } },
-    'write', 'filesystem_write', 'external_action', 'execute_bash'],
+    'write', 'filesystem_write', 'external_action', 'fs_write'],
   ['v3 blank toolId', { toolCall: { title: 'x' }, meta: { kiro: { toolId: '  ' } } }, 'unknown', 'external_action', 'external_action', null],
   ['provider name before toolId', { toolCall: { title: 'x' }, meta: { toolName: 'fs_read', kiro: { toolId: 'run_command' } } }, 'read', 'read', 'external_action', 'fs_read'],
   // A tool of Michi's MCP server, as kiro-cli 3.1.0 asks for it (v2wire/v3wire, recorded 2026-11-07):
@@ -238,10 +246,10 @@ const KIRO_REQUESTS: Array<[string, { toolCall: unknown; meta?: unknown }, strin
   ['v2 Michi tool request', v2Mcp('michi', 'set_branch_overview'), 'set_branch_overview', 'external_action', 'external_action', '@michi/set_branch_overview'],
   ['v3 Michi tool request, prose title', { toolCall: { title: 'Saving a note' }, meta: v3Mcp('michi', 'memory_save').meta },
     'memory_save', 'external_action', 'external_action', '@michi/memory_save'],
-  // Another server's tool is no Michi tool, whatever its title; it still gets no chat name.
-  ['v3 other server\'s tool', v3Mcp('github', 'create_issue'), 'mcp_github_create_issue', 'external_action', 'external_action', null],
+  // Another server's tool is no Michi tool, whatever its title; on v3 it is named by Kiro's tool id, on v2 not at all.
+  ['v3 other server\'s tool', v3Mcp('github', 'create_issue'), 'mcp_github_create_issue', 'external_action', 'external_action', 'mcp_github_create_issue'],
   ['v3 other server titled @michi/read_node', { toolCall: { title: '@michi/read_node' }, meta: v3Mcp('slack', 'read_node').meta },
-    'mcp_slack_read_node', 'external_action', 'external_action', null],
+    'mcp_slack_read_node', 'external_action', 'external_action', 'mcp_slack_read_node'],
   ['v2 other server titled @michi/read_node', { toolCall: { title: '@michi/read_node' }, meta: v2Mcp('slack', 'read_node').meta },
     'unknown', 'external_action', 'external_action', null],
   // Without that identity: an exact @michi/<tool> title, unless kiro-cli names the call something else.
@@ -251,14 +259,14 @@ const KIRO_REQUESTS: Array<[string, { toolCall: unknown; meta?: unknown }, strin
   ['title @michi/ with prose', title('@michi/set branch overview'), 'unknown', 'external_action', 'external_action', null],
   ['v2 title Running: @michi/<tool>', title('Running: @michi/memory_save'), 'unknown', 'external_action', 'external_action', null],
   // v3 titles a shell request with its command, which can be a Michi tool's name.
-  ['v3 run_command titled @michi/memory_save', v3Shell('@michi/memory_save'), 'bash', 'shell_exec', 'external_action', null],
+  ['v3 run_command titled @michi/memory_save', v3Shell('@michi/memory_save'), 'bash', 'shell_exec', 'external_action', 'run_command'],
   ['v3 fs_write titled @michi/send_to_thread', { toolCall: { title: '@michi/send_to_thread' }, meta: { kiro: { toolId: 'fs_write' } } },
-    'write', 'filesystem_write', 'external_action', null],
+    'write', 'filesystem_write', 'external_action', 'fs_write'],
   ['v3 other tool id titled @michi/read_node', { toolCall: { title: '@michi/read_node' }, meta: { kiro: { toolId: 'mcp_michi_x_read_node' } } },
-    'mcp_michi_x_read_node', 'external_action', 'external_action', null],
+    'mcp_michi_x_read_node', 'external_action', 'external_action', 'mcp_michi_x_read_node'],
 ];
 
-test('Kiro sends the broker canonical built-in names; chat grant keys are unchanged', async () => {
+test('Kiro sends the broker canonical built-in names; chat grant keys are the names Kiro sent', async () => {
   for (const [label, request, brokerName, category, categoryBefore, grantKey] of KIRO_REQUESTS) {
     assert.equal(kiroBrokerToolName(request.toolCall, request.meta), brokerName, `${label}: broker name`);
     assert.equal(await brokerCategory(brokerName), category, `${label}: category`);
@@ -289,7 +297,8 @@ test('Kiro names every tool of Michi\'s own MCP server for the chat policy; the 
     ['v2 update name', { toolCall: { toolCallId: 't', title: 'Using a tool' } }, '@michi/companion_items', '@michi/companion_items'],
     // Not Michi's: another server, a prose title, a built-in update name, a name with spaces.
     ['title @github/create_issue', title('@github/create_issue'), undefined, undefined],
-    ['v3 tool id jira::get_issue', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'jira::get_issue' } } }, undefined, undefined],
+    // Kiro's own id names it, as Kiro sent it: not as a Michi tool.
+    ['v3 tool id jira::get_issue', { toolCall: { title: 'x' }, meta: { kiro: { toolId: 'jira::get_issue' } } }, undefined, 'jira::get_issue'],
     ['prose title', title('Calling @michi/companion_item now'), undefined, undefined],
     ['v2 shell update', { toolCall: { toolCallId: 't', title: 'Running: echo hi' } }, 'shell', undefined],
     ['spaced name', title('@michi/companion item'), undefined, undefined],

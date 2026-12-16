@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { smoothingProfileForRuntime, useSmooth } from '../hooks/useSmooth';
-import { findNextSafeBoundaryOrNull } from '../lib/markdownBoundary';
 import { deriveVisibleMessage, stripSentinelsStreamingSafe } from './assistantParsing';
 import { assistantAnswerRawText, hasAssistantBlocks } from './assistantBlocks';
 import type { AssistantBlock, ChatMessage, ToolCallState } from './chatTypes';
@@ -226,6 +225,13 @@ type ResolvedItem =
   | { type: 'tool'; tool: ToolCallState; at: number; order: number }
   | { type: 'user-input'; requestId: number; interaction?: Extract<AssistantBlock, { kind: 'user-input' }>['interaction']; at: number; order: number };
 
+/**
+ * A reply whose blocks are missing or unreadable (say, from a newer
+ * version): its tools go after its text, in order. Saved replies reach the
+ * screen as blocks (migrateAssistantToBlocks), with each tool in place.
+ * A tool shows once the text has reached its offset; one without an offset
+ * shows when the reply is final.
+ */
 export function weaveToolCalls(
   smoothText: string,
   rawTextLen: number,
@@ -233,29 +239,20 @@ export function weaveToolCalls(
   remapOffset: (rawOff: number) => number,
   opts: WeaveOptions,
 ): Segment[] {
-  const resolved: ResolvedItem[] = [];
+  const reached: ResolvedItem[] = [];
   const trailingFinal: ResolvedItem[] = [];
 
   toolCalls.forEach((t, order) => {
+    const at = smoothText.length;
     if (typeof t.textOffset !== 'number' || !Number.isFinite(t.textOffset)) {
-      if (opts.forceFinal) trailingFinal.push({ type: 'tool', tool: t, at: smoothText.length, order });
+      if (opts.forceFinal) trailingFinal.push({ type: 'tool', tool: t, at, order });
       return;
     }
-    if (t.textOffset > rawTextLen) return;
-    const visibleOff = remapOffset(t.textOffset);
-    if (visibleOff > smoothText.length) return;
-    const boundary = findNextSafeBoundaryOrNull(smoothText, visibleOff);
-    if (boundary !== null) {
-      resolved.push({ type: 'tool', tool: t, at: boundary, order });
-    } else if (opts.forceFinal) {
-      resolved.push({ type: 'tool', tool: t, at: smoothText.length, order });
-    }
+    if (t.textOffset > rawTextLen || remapOffset(t.textOffset) > smoothText.length) return;
+    reached.push({ type: 'tool', tool: t, at, order });
   });
 
-  resolved.sort((a, b) => (a.at - b.at) || (a.order - b.order));
-  resolved.push(...trailingFinal);
-
-  return emitSegments(smoothText, resolved, opts.revealFrom);
+  return emitSegments(smoothText, [...reached, ...trailingFinal], opts.revealFrom);
 }
 
 export function weaveRunToolBlocks(

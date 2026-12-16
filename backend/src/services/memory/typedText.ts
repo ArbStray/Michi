@@ -200,13 +200,13 @@ interface StoredTurnRow {
   assistant_seq: number | null;
 }
 
-/** A user message Michi relayed or generated (a thread message, a scheduled job's prompt, an Agent Run wake), not one a person typed. */
+/** A user message Michi relayed or generated (a thread message, a scheduled job's prompt, an Agent Run or CR follow wake), not one a person typed. */
 export function relayedInput(metadata: string | null): boolean {
   if (!metadata) return false;
   try {
     const parsed = JSON.parse(metadata) as Record<string, unknown> | null;
     return !!parsed && typeof parsed === 'object' && (parsed.threadMessage !== undefined || parsed.scheduledJobId !== undefined
-      || parsed.agentRunWake !== undefined);
+      || parsed.agentRunWake !== undefined || parsed.crWake !== undefined);
   } catch {
     return false;
   }

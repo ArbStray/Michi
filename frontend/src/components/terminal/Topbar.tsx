@@ -19,7 +19,6 @@ import type { AppUpdateState } from '../../lib/electronBridge';
 import SidebarToggleButton from './SidebarToggleButton';
 import { AREA_RAIL_WIDTH } from './rail/AreaRail';
 import PaneCaption from './PaneCaption';
-import type { ZoomHiddenPane } from './PaneZoomExit';
 import PaneLauncher from './PaneLauncher';
 import PaneTabStrip from './PaneTabStrip';
 import { MobilePaneSwitcher } from './MobilePaneSwitcher';
@@ -39,7 +38,7 @@ import { ChatReviewToggle } from './review/ChatReviewToggle';
 import type { PageId } from '../../state/commands';
 import { kbd } from '../../lib/platform';
 import { pageBackground } from '../../lib/pageBackground';
-import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, DigestIcon, MapIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
+import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
 import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
 import { openNewChatSheet, useCurrentSpaceScope } from '../../state/spaceConversations/store';
 import { Button } from '../ui/controls';
@@ -127,8 +126,7 @@ export default function TerminalTopbar({
   artifactsAsPages?: boolean;
   workspaceReady?: boolean;
   remoteRecoveryControl?: React.ReactNode;
-  /** ‹ back on a Michi workspace document: return to the page that opened it (default Home). */
-  /** What a Pages home shows after `PAGES ›`: Home or the workspace's name. */
+  /** Optional child of Pages, such as a workspace or All tasks. */
   spacesCrumb?: string;
   /** What Settings and Scheduled show after their label: the open section or page; none on the job list. */
   areaCrumb?: string;
@@ -218,25 +216,26 @@ export default function TerminalTopbar({
   // Each caption's fill lies in a strip of its own beneath the titles' layer.
   const fillsStripRef = useRef<HTMLDivElement>(null);
   const titlesLayerRef = useRef<HTMLDivElement>(null);
-  // Single-page mode swaps the caption cells for a browser-style tab bar.
-  const showTabs = !phone && workspaceReady && page === 'dashboard' && !!tabPanes?.length;
-  const showPaneCells = !phone && workspaceReady && page === 'dashboard' && openPanes.length > 0 && !tabPanes;
+  const dashboardChrome = !phone && workspaceReady && page === 'dashboard';
+  // A zoom fills the strip with one pane, as the Dashboard lays it out
+  // (usePaneLayout): the strip's panes become tabs until it ends.
+  const zoomTabs = dashboardChrome && !tabPanes && !!zoomedPane && openPanes.length > 1 && openPanes.includes(zoomedPane);
+  // Single-page mode and a zoom swap the caption cells for a browser-style tab bar.
+  const showTabs = dashboardChrome && (!!tabPanes?.length || zoomTabs);
+  const showPaneCells = dashboardChrome && openPanes.length > 0 && !tabPanes && !zoomTabs;
+  const paneZoom = useMemo(
+    () => (zoomTabs && zoomedPane ? { pane: zoomedPane, panes: openPanes, onExit: () => zoomPane(null) } : undefined),
+    [zoomTabs, zoomedPane, openPanes, zoomPane],
+  );
   const paneLayoutOptions = {
     paneIds: openPanes, customWidths: paneWidths, mode: prefs.paneWidthMode,
     defaultPaneWidth: prefs.defaultPaneWidth, enabled: showPaneCells,
-    zoomedId: zoomedPane ?? null,
   };
   const paneLayout = usePaneLayout(cellsStripRef, paneLayoutOptions);
   // The fills take the same tracks.
   usePaneLayout(fillsStripRef, paneLayoutOptions);
   // Beneath the right cluster the titles fade out; their fills stay (captionFade.ts).
   useCaptionFade(titlesLayerRef, showPaneCells);
-  const zoomedCaption = paneLayout.zoomed ? zoomedPane ?? null : null;
-  const zoomHiddenPanes = useMemo<ZoomHiddenPane[]>(() => zoomedCaption
-    ? openPanes.flatMap((id, i) => paneLayout.zoomHiddenIds.has(id)
-      ? [{ id, title: paneTitles[i] || 'thread', status: paneStatuses[i] === 'streaming' || paneStatuses[i] === 'error' ? paneStatuses[i] as 'streaming' | 'error' : 'idle' }]
-      : [])
-    : [], [zoomedCaption, openPanes, paneLayout.zoomHiddenIds, paneTitles, paneStatuses]);
 
   // Mirror Sidebar's isResizing so Zone 1's width transition can be suppressed
   // during drag-resize — otherwise the topbar lags the sidebar by 200ms.
@@ -390,8 +389,7 @@ export default function TerminalTopbar({
     : activeTree
       ? activeTree.name?.trim() || threadRootTitle || 'Untitled thread'
       : activeProject?.name ?? '';
-  // The Digest toggle carries the unread dot that used to live on the
-  // sidebar's Digest row.
+  // The phone's view menu marks unread digests in the active thread.
   const hasUnreadDigest = useStructuralSelector((nodesMap) => {
     if (!activeProject?.activeTreeId) return false;
     return activeProject.chatIds.some((id) => {
@@ -418,6 +416,7 @@ export default function TerminalTopbar({
   const topbarBg = pageBackground(dashboardShowsHome ? 'home' : page);
   const barRef = useRef<HTMLDivElement>(null);
   useThemeColorSync(barRef, [topbarBg, prefs.terminalPalette, prefs.terminalAccentOverrides]);
+  const pagesOverview = page === 'spaces' && !spacesCrumb;
   const pageLabel =
     page === 'map' ? 'MAP'
     : page === 'digest' ? 'DIGEST'
@@ -686,20 +685,14 @@ export default function TerminalTopbar({
             paddingRight: paneLayout.paddingRight,
           };
           const cells = openPanes.map((id, i) => {
-            const isFirst = zoomedCaption ? id === zoomedCaption
-              : id === activePanes.find(paneId => paneItems[paneId]?.kind !== 'browser');
+            const isFirst = id === activePanes.find(paneId => paneItems[paneId]?.kind !== 'browser');
             const isCellNew = newPaneIds.has(id);
             return {
               id, i, isFirst, isCellNew,
-              zoomHidden: paneLayout.zoomHiddenIds.has(id),
               isCellFocused: focusedPane === id,
               status: paneStatuses[i] ?? 'idle',
               onAnimationEnd: isCellNew ? () => clearNewMark(id) : undefined,
             };
-          });
-          const track = (i: number, zoomHidden: boolean): React.CSSProperties => ({
-            ...paneLayout.paneStyles[i],
-            ...(zoomHidden ? { visibility: 'hidden' as const } : {}),
           });
           return (
             // One box for both strips: the fills fill it and the titles' layer
@@ -718,11 +711,10 @@ export default function TerminalTopbar({
                   // fill must stay beneath the titles' layer.
                   style={{ ...stripStyle, position: 'absolute', inset: 0, pointerEvents: 'none', isolation: 'isolate' }}
                 >
-                  {cells.map(({ id, i, zoomHidden, isCellFocused, isCellNew, onAnimationEnd }) => (
+                  {cells.map(({ id, i, isCellFocused }) => (
                     <div
                       key={id}
                       data-pane-caption-fill={id}
-                      onAnimationEnd={onAnimationEnd}
                       style={{
                         minWidth: 0,
                         overflow: 'hidden',
@@ -733,9 +725,7 @@ export default function TerminalTopbar({
                         // The fill's recede layer (index.css) sinks it with the
                         // pane below, by the pane's own amount.
                         ['--caption-recede' as string]: focusedPane == null || isCellFocused ? 0 : paneRecedeOpacity(prefs.focusDim),
-                        // Layer 1: entrance animation — accent bg highlight fade-out.
-                        ...(isCellNew ? { animation: 'pane-entrance-bg var(--t-slow) ease-out forwards' } : {}),
-                        ...track(i, zoomHidden),
+                        ...paneLayout.paneStyles[i],
                       } as React.CSSProperties}
                     />
                   ))}
@@ -749,7 +739,7 @@ export default function TerminalTopbar({
                 style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0, position: 'relative' }}
               >
                 <div ref={cellsStripRef} data-pane-captions style={{ ...stripStyle, flex: 1, position: 'relative' }}>
-                  {cells.map(({ id, i, isFirst, zoomHidden, isCellFocused, isCellNew, status, onAnimationEnd }) => {
+                  {cells.map(({ id, i, isFirst, isCellFocused, isCellNew, status, onAnimationEnd }) => {
                     // First cell needs to clear the floating Zone 1 (traffic lights
                     // + 3 icons) when sidebar is collapsed; otherwise the title would
                     // sit under it.
@@ -760,8 +750,6 @@ export default function TerminalTopbar({
                       <div
                         key={id}
                         data-pane-caption-id={id}
-                        aria-hidden={zoomHidden || undefined}
-                        inert={zoomHidden}
                         onClick={() => focusPane(id)}
                         onAnimationEnd={onAnimationEnd}
                         style={{
@@ -787,7 +775,7 @@ export default function TerminalTopbar({
                             : undefined,
                           // The rule is the fill's; this keeps the title's box the same width.
                           borderRight: !prefs.paneRules ? 'none' : '1px solid transparent',
-                          ...track(i, zoomHidden),
+                          ...paneLayout.paneStyles[i],
                         }}
                       >
                         <PaneCaptionWithWork
@@ -806,9 +794,7 @@ export default function TerminalTopbar({
                           onCloseOthers={closeOtherPanes}
                           canCloseOthers={canCloseOtherPanes(id)}
                           onReorder={reorderPane}
-                          zoomed={zoomedCaption === id}
                           canZoom={openPanes.length > 1}
-                          hiddenPanes={zoomedCaption === id ? zoomHiddenPanes : undefined}
                           onZoom={zoomPane}
                           extra={(paneKinds[i] as string) === 'chat' ? <ChatReviewToggle chatNodeId={id} /> : undefined}
                         />
@@ -824,6 +810,7 @@ export default function TerminalTopbar({
           <PaneTabStrip
             titleOverride={inAssistant ? assistantTitle : undefined}
             leftInset={sidebarCollapsed ? zone1Width - (sidebarRail ? AREA_RAIL_WIDTH : 0) : 0}
+            zoom={paneZoom}
           />
         )}
         {workspaceReady && showWorkspaceTitle && !(phone && threadPage) && (
@@ -842,7 +829,7 @@ export default function TerminalTopbar({
               marginLeft: sidebarCollapsed
                 ? zone1Width - (sidebarRail ? AREA_RAIL_WIDTH : 0)
                 : 0,
-              paddingLeft: 14,
+              paddingLeft: page === 'spaces' && !sidebarCollapsed ? 24 : 14,
               // Extra right padding clears the absolutely-positioned right
               // cluster so the title/breadcrumb text doesn't run under icons.
               paddingRight: 160,
@@ -865,7 +852,7 @@ export default function TerminalTopbar({
                 ‹ back
               </BreadcrumbBackButton>
             )}
-            {page !== 'workspace-manage' && (
+            {pagesOverview ? <span style={BREADCRUMB_TITLE_STYLE}>Pages</span> : page !== 'workspace-manage' && (
               areaCrumb && onAreaHome ? <BreadcrumbBackButton onClick={onAreaHome} title="Back to Scheduled">{pageLabel}</BreadcrumbBackButton> : <span
                 style={{
                   fontSize: 'var(--fs-xs)',
@@ -913,8 +900,8 @@ export default function TerminalTopbar({
         display: 'flex', alignItems: 'stretch',
       }} />
 
-      {/* Right cluster: Update banner (when available) + thread-view toggles
-          (Branches / Map / Digest) + Artifacts drawer trigger. Absolutely
+      {/* Right cluster: Update banner (when available), pane launchers and
+          Artifacts drawer trigger. Absolutely
           positioned so it doesn't shrink zone-2 — that would make the caption
           grid narrower than the Dashboard grid below and dividers would no
           longer line up. It stays transparent: on Dashboard the caption
@@ -988,27 +975,6 @@ export default function TerminalTopbar({
             <>
               {!showTabs && <PaneLauncher />}
               <BrowserLauncher />
-              <TopbarIconButton
-                onClick={() => _onNav('map')}
-                current={page === 'map'}
-                label="Map"
-                tooltip="Map"
-                tooltipKbd={kbd('mod', 'M')}
-              >
-                <MapIcon />
-              </TopbarIconButton>
-              {prefs.digestEnabled && (
-                <TopbarIconButton
-                  onClick={() => _onNav('digest')}
-                  current={page === 'digest'}
-                  label="Digest"
-                  tooltip="Digest"
-                  tooltipKbd={kbd('mod', 'D')}
-                  dot={hasUnreadDigest}
-                >
-                  <DigestIcon />
-                </TopbarIconButton>
-              )}
             </>
           )}
           {showWorkspaceControls && (
@@ -1023,7 +989,6 @@ export default function TerminalTopbar({
             </TopbarIconButton>
           )}
           </ResponsiveToolbar>}
-          {/* Every area: a machine's sign-in is not a workspace's. Hidden until a session has an hour left. */}
           {/* Home only: the chat it starts next is temporary (memory off), chosen before its first message. */}
           {showsHome && (
             <TopbarIconButton

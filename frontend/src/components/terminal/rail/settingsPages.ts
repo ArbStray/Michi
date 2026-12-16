@@ -79,6 +79,26 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; pages: readonly Set
   { title: 'Data', pages: ['trash', 'archived', 'backup', 'time'] },
 ];
 
+/** The title of the group a page is listed under ("App" for Appearance). */
+export function settingsGroupTitle(page: SettingsPage): string {
+  return SETTINGS_GROUPS.find((group) => group.pages.includes(page))?.title ?? '';
+}
+
+/**
+ * The pages this window lists, in order: the app's or the browser's own, and
+ * Delegation and Workflows only while this backend runs them.
+ */
+export function shownSettingsPages({ app, customAgents, scriptWorkflows }: {
+  app: boolean; customAgents: boolean; scriptWorkflows: boolean;
+}): SettingsPage[] {
+  return SETTINGS_GROUPS.flatMap((group) => group.pages).filter((id) => {
+    const info = SETTINGS_PAGES[id];
+    if (info.only === 'web' && app) return false;
+    if (info.only === 'app' && !app) return false;
+    return (!info.customAgents || customAgents) && (!info.scriptWorkflows || scriptWorkflows);
+  });
+}
+
 export function isSettingsPage(value: unknown): value is SettingsPage {
   return typeof value === 'string' && Object.hasOwn(SETTINGS_PAGES, value);
 }

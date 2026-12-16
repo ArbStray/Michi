@@ -1,5 +1,5 @@
 import { workspaceSessionCwd } from './workspaceSandbox';
-import { workConversationCwd } from './workConversationWorktree';
+import { ensureWorkConversationCwd } from './workConversationWorktree';
 import type { AgentSession, NewAgentSessionOptions } from '../agents/types';
 import { getRuntime } from '../agents/registry';
 import { descriptorOf } from 'michi-runtime/internal/core/descriptors';
@@ -41,7 +41,7 @@ export async function resetKiroContext(original: AgentSession, ownerUserId: stri
         const mode = state?.currentModeId ?? original.currentModeId;
         const reasoning = state?.reasoning !== undefined ? state.reasoning : normalizeReasoning(node.reasoning);
         // Before the old session is retired: a workspace folder that is gone refuses the reset and keeps it.
-        const cwd = workConversationCwd(original.id) ?? workspaceSessionCwd(workspace, ownerUserId, process.cwd());
+        const cwd = await ensureWorkConversationCwd(original.id) ?? workspaceSessionCwd(workspace, ownerUserId, process.cwd());
         // Retire by public ID before creating its replacement: releasing it
         // afterwards could accidentally terminate the new per-chat worker.
         await runtime.releaseSession(original.id);

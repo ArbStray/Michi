@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { onScreenKeyboardUp } from './useKeyboardInset';
 
 /** A finger has to travel this far before the touch counts as a drag. */
 const DRAG_PX = 10;
@@ -7,6 +8,15 @@ const DRAG_PX = 10;
 export function blurWithin(container: HTMLElement | null | undefined): void {
   const focused = document.activeElement;
   if (focused instanceof HTMLElement && container?.contains(focused)) focused.blur();
+}
+
+/**
+ * Ends typing in `container` when that typing has the on-screen keyboard up:
+ * its field lets go of focus, so the keyboard goes down rather than moving
+ * to the next field. A hardware keyboard keeps focus where it is.
+ */
+export function lowerKeyboardFrom(container: HTMLElement | null | undefined): void {
+  if (onScreenKeyboardUp()) blurWithin(container);
 }
 
 /**

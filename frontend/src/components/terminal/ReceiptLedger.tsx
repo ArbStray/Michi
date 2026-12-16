@@ -36,17 +36,22 @@ function KindIcon({ kind }: { kind: 'page' | 'scheduled-job' | 'companion' }) {
 
 /**
  * One thing a reply changed: verb, name, a short note and its own View.
- * The verbs line up in a column; details, when given, open from anywhere on
- * the row (UX-PD-02): the chevron is the row's button, its ::after covers
- * the row, and View and the open details sit above it (ST-20).
+ * The verbs line up in a column. The row opens from anywhere on it (UX-PD-02):
+ * its details when given (the chevron is the row's button, its ::after covers
+ * the row, and View and the open details sit above it), else what an `opens`
+ * action opens (View's ::after covers the row), as a page's result card does
+ * (ST-20). An action that changes something, such as Undo, keeps to its word.
  */
 export function ReceiptRow({ kind, verb, object, meta, action, details, detailsName = 'details' }: {
   kind: 'page' | 'scheduled-job' | 'companion';
   verb: string;
   object: string;
   meta?: string | null;
-  /** `busy`: its work runs (ST-13): it reads "…", ignores presses and says so to assistive tech. */
-  action?: { label: string; onClick: () => void; busy?: boolean } | null;
+  /**
+   * `busy`: its work runs (ST-13): it reads "…", ignores presses and says so to assistive tech.
+   * `opens`: it opens the thing the row names.
+   */
+  action?: { label: string; onClick: () => void; busy?: boolean; opens?: boolean } | null;
   details?: ReactNode;
   /** What the chevron opens, for its label. */
   detailsName?: string;
@@ -55,16 +60,20 @@ export function ReceiptRow({ kind, verb, object, meta, action, details, detailsN
   const openedByClickRef = useRef(false);
   const detailsId = useId();
   const line = meta ? `${verb} ${object} · ${meta}` : `${verb} ${object}`;
+  const actionIsRow = !details && !!action?.opens;
   // The spaces between the cells keep the row's text readable as one line; a grid ignores them.
   return (
     <div role="listitem" className="receipt-row" data-receipt={kind}>
       <KindIcon kind={kind} />
       <span className="receipt-row__verb">{verb}</span>{' '}
-      <span className="receipt-row__object" title={details ? undefined : line}>{object}</span>{' '}
+      <span className="receipt-row__object" title={details || actionIsRow ? undefined : line}>{object}</span>{' '}
       {meta && <span className="receipt-row__meta">{meta}</span>}
       {(action || details) && <>{' '}<span className="receipt-row__actions">
         {action && (
           <button type="button" className="receipt-row__link" aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}
+            data-row-button={actionIsRow || undefined}
+            // It covers the name, so it carries the name's full line.
+            title={actionIsRow ? line : undefined}
             onClick={action.busy ? undefined : action.onClick}>{action.busy ? `${action.label}…` : action.label}</button>
         )}
         {details && (

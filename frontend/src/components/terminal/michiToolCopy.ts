@@ -1,5 +1,7 @@
 import { michiBareToolName, parseMultiModelProposalResult } from 'michi-shared';
 import { normalizeToolResultEnvelope } from '../../lib/turnPageReceipt';
+import { knownConnectionName, knownWorkspaceName } from '../../config/backendConnections';
+import { remoteEntityIdentity } from '../../config/backendIdentity';
 import type { PhraseVerb } from './toolCallGrouping';
 
 /**
@@ -22,7 +24,9 @@ interface MichiToolCopy {
    * The object the call's result names, which wins over `from`: a result
    * stays short and whole, while an input past the 16 KB cut no longer parses.
    */
-  fromResult?: (results: readonly unknown[]) => string | undefined;
+  fromResult?: (results: readonly unknown[], input: ToolInput) => string | undefined;
+  /** The verb, when the input calls for another than `verb` (a send to another machine is handed). */
+  verbOf?: (input: ToolInput) => PhraseVerb | undefined;
   /**
    * The kind of thing the input asks for ("a simple research agent"), where
    * each call makes a new one. One call says the kind; repeats still count
@@ -48,21 +52,63 @@ const host = (input: ToolInput, key: string) => {
 const file = (input: ToolInput, key: string) => text(input, key)?.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
 /** How many items an array field holds ("questions", "topics"), 0 when absent. */
 const countOf = (input: ToolInput, key: string) => (Array.isArray(input[key]) ? (input[key] as unknown[]).length : 0);
+/** What delete_artifact names: one artifact (name, or a names of one) as @name, several by count. */
+const deletedArtifacts = (input: ToolInput) => {
+  const names = Array.isArray(input.names) ? input.names.filter((n): n is string => typeof n === 'string' && !!n.trim()) : [];
+  const one = text(input, 'name') ?? (names.length === 1 ? names[0].trim() : undefined);
+  return one ? `@${one.replace(/^@/, '')}` : names.length > 1 ? `${names.length} artifacts` : undefined;
+};
 const isWorkflowPlanResult = (value: unknown) => { const result = parseMultiModelProposalResult(value); return !!result && 'shape' in result; };
+
+/**
+ * A send_to_thread to another machine (cross-machine P1), from where it went:
+ * "to devbox · New thread in michi-dev", "to devbox · “Soak test r3”". It
+ * names the place, never how it went there, so the row reads the same at
+ * launch and after the reply comes back (the reply is a row of its own).
+ */
+const elsewhere = (i: ToolInput, kind = 'New thread') => {
+  const workspaceId = text(i, 'workspaceId');
+  const identity = remoteEntityIdentity(workspaceId ?? text(i, 'nodeId') ?? '');
+  if (!identity) return undefined;
+  const machine = knownConnectionName(identity.connectionId) ?? 'another machine';
+  if (!workspaceId) return { machine };
+  const workspace = knownWorkspaceName(workspaceId);
+  return { machine, place: workspace ? `${kind} in ${workspace}` : kind };
+};
+const handedTo = (i: ToolInput, results: readonly unknown[] = [], kind?: string) => {
+  const to = elsewhere(i, kind);
+  if (!to) return undefined;
+  if (to.place) return `to ${to.machine} · ${to.place}`;
+  const title = results.map((value) => (value as { target?: { title?: unknown } } | null)?.target?.title).find((value) => typeof value === 'string' && value.trim());
+  return `to ${to.machine} · ${title ? `“${clip(String(title).trim(), 40)}”` : 'a thread'}`;
+};
+
+const readThreadTitle = (results: readonly unknown[]) => {
+  for (const value of results) {
+    if (typeof value !== 'string') continue;
+    const body = value.replace(/^\[Read on [^\r\n]+, another machine\. Ids below route there; pass them on as they are\.\]\r?\n\r?\n/, '');
+    const title = body.match(/^# \[([^\]\r\n]+)\]\(michi:\/\/node\/[^\s)]+\) \([^\r\n)]+\)(?=[ \t]|\r?\n|$)/)?.[1].trim();
+    if (title && title !== '(untitled)') return `“${clip(title, 40)}”`;
+  }
+  return undefined;
+};
 
 const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   // Threads and panes
   list_threads: { verb: 'list', object: 'threads', many: 'threads # times' },
   search_messages: { verb: 'search', object: 'messages', many: 'messages # times', from: (i) => quoted(i, 'query', 'messages for') },
-  read_node: { verb: 'read', object: 'a thread', many: 'threads' },
-  read_node_overview: { verb: 'read', object: 'a thread overview', many: 'thread overviews' },
+  read_node: { verb: 'read', object: 'a thread', many: 'threads', fromResult: readThreadTitle },
+  read_node_overview: { verb: 'read', object: 'a thread overview', many: 'thread overviews', fromResult: readThreadTitle },
   read_conversation_updates: { verb: 'read', object: 'conversation updates', many: 'conversation updates # times' },
   report_conversation_no_change: { verb: 'report', object: 'no change', many: 'no change # times' },
   inspect_pane: { verb: 'inspect', object: 'a pane', many: 'panes' },
   read_pane_output: { verb: 'read', object: 'pane output', many: 'pane outputs' },
   list_panes: { verb: 'list', object: 'panes', many: 'panes # times' },
   wait_pane: { verb: 'wait', object: 'for a pane', many: 'for panes # times' },
-  send_to_thread: { verb: 'send', object: 'a message to a thread', many: 'messages to threads' },
+  send_to_thread: {
+    verb: 'send', object: 'a message to a thread', many: 'messages to threads',
+    verbOf: (i) => (elsewhere(i) ? 'hand' : undefined), from: (i) => handedTo(i), fromResult: (results, i) => handedTo(i, results),
+  },
   show_to_user: { verb: 'send', object: 'a message to you', many: 'messages to you' },
   spawn_branches: { verb: 'start', object: 'branches', many: 'branches # times', from: (i) => (countOf(i, 'topics') > 1 ? `${countOf(i, 'topics')} branches` : countOf(i, 'topics') === 1 || text(i, 'title') ? 'a branch' : undefined) },
   ask_user: { verb: 'ask', object: 'you a question', many: 'you # times', from: (i) => (countOf(i, 'questions') > 1 ? `you ${countOf(i, 'questions')} questions` : undefined) },
@@ -81,7 +127,7 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   update_artifact: { verb: 'update', object: 'an artifact', many: 'artifacts', from: (i) => (text(i, 'name') ? `@${text(i, 'name')}` : undefined) },
   list_artifacts: { verb: 'list', object: 'artifacts', many: 'artifacts # times' },
   search_artifacts: { verb: 'search', object: 'artifacts', many: 'artifacts # times', from: (i) => quoted(i, 'query', 'artifacts for') },
-  delete_artifact: { verb: 'delete', object: 'an artifact', many: 'artifacts', from: (i) => (text(i, 'name') ? `@${text(i, 'name')!.replace(/^@/, '')}` : undefined) },
+  delete_artifact: { verb: 'delete', object: 'an artifact', many: 'artifacts', from: deletedArtifacts },
   show_image: { verb: 'show', object: 'an image', many: 'images', from: (i) => file(i, 'path') },
   show_blocks: { verb: 'show', object: 'blocks', many: 'blocks # times', from: (i) => (text(i, 'title') ? `“${clip(text(i, 'title')!, 40)}”`
     : countOf(i, 'blocks') > 1 ? `${countOf(i, 'blocks')} blocks` : countOf(i, 'blocks') === 1 ? 'a block' : undefined) },
@@ -97,7 +143,11 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   memory_delete: { verb: 'delete', object: 'a memory', many: 'memories' },
   // Scheduled jobs
   list_scheduled_jobs: { verb: 'list', object: 'scheduled jobs', many: 'scheduled jobs # times' },
-  create_scheduled_job: { verb: 'create', object: 'a scheduled job', many: 'scheduled jobs', from: (i) => quoted(i, 'name', 'scheduled job') },
+  create_scheduled_job: {
+    verb: 'create', object: 'a scheduled job', many: 'scheduled jobs',
+    verbOf: (i) => (elsewhere(i) ? 'hand' : undefined),
+    from: (i) => handedTo(i, [], 'Scheduled job') ?? quoted(i, 'name', 'scheduled job'),
+  },
   update_scheduled_job: { verb: 'update', object: 'a scheduled job', many: 'scheduled jobs', from: (i) => quoted(i, 'name', 'scheduled job') },
   run_scheduled_job: { verb: 'run', object: 'a scheduled job', many: 'scheduled jobs' },
   delete_scheduled_job: { verb: 'delete', object: 'a scheduled job', many: 'scheduled jobs' },
@@ -147,7 +197,11 @@ const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
   // Agent runs
   list_agents: { verb: 'list', object: 'agents', many: 'agents # times' },
   // Under a delegation policy the call names its task class: "Start a simple research agent".
-  spawn_agent: { verb: 'start', object: 'an agent', many: 'agents', kind: (i) => { const task = text(i, 'taskClass')?.replace(/[_-]+/g, ' ').trim(); return task ? `${article(task)} ${clip(task, 40)} agent` : undefined; } },
+  spawn_agent: {
+    verb: 'start', object: 'an agent', many: 'agents',
+    verbOf: (i) => (elsewhere(i) ? 'hand' : undefined), from: (i) => handedTo(i, [], 'Agent Run'),
+    kind: (i) => { const task = text(i, 'taskClass')?.replace(/[_-]+/g, ' ').trim(); return task ? `${article(task)} ${clip(task, 40)} agent` : undefined; },
+  },
   check_agent: { verb: 'check', object: 'an agent', many: 'agents' },
   wait_agent: { verb: 'wait', object: 'for an agent', many: 'for agents # times' },
   send_agent_input: { verb: 'send', object: 'input to an agent', many: 'inputs to agents' },
@@ -181,9 +235,9 @@ export function michiToolPhrase(name: string, input: ToolInput | null, output?: 
   // Thread spawns and their deprecated name share the branch copy in chat history.
   const copy = MICHI_TOOL_COPY[name === 'spawn_agent' && input?.surface === 'thread' ? 'spawn_branches' : name];
   if (!copy) return undefined;
-  const specific = (copy.fromResult && output ? copy.fromResult(normalizeToolResultEnvelope(output)) : undefined)
+  const specific = (copy.fromResult && output ? copy.fromResult(normalizeToolResultEnvelope(output), input ?? {}) : undefined)
     ?? (input ? copy.from?.(input) : undefined);
   // A kind names no one thing, so the call stays generic and its repeats are counted.
   const kind = !specific && input ? copy.kind?.(input) : undefined;
-  return { verb: copy.verb, object: specific ?? kind ?? copy.object, many: copy.many, generic: !specific };
+  return { verb: (input ? copy.verbOf?.(input) : undefined) ?? copy.verb, object: specific ?? kind ?? copy.object, many: copy.many, generic: !specific };
 }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { nodeGypEnvironment, nodePtyWarning, runInstall } from './native-install.mjs';
+import { nodeGypEnvironment, nodePtyWarning, removeUnusedSdkBinaries, runInstall } from './native-install.mjs';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
 
@@ -24,6 +26,7 @@ test('an install whose node-pty does not load says why in its log', () => {
     run: (command, args, options) => { calls.push([command, args, options.env.npm_config_python]); return { status: 0 }; },
     loadError: () => "Error: Cannot find module 'node-pty'",
     warn: (line) => warnings.push(line),
+    removeBinaries: () => [],
   });
   assert.equal(status, 0);
   assert.deepEqual(calls, [['npm', ['ci'], '/opt/py/bin/python3.12']]);
@@ -34,11 +37,36 @@ test('an install whose node-pty does not load says why in its log', () => {
   ].join('\n')]);
 });
 
+test("npm installs without the caller's NODE_ENV, so it keeps the build's devDependencies", () => {
+  const seen = [];
+  const run = (_command, _args, options) => { seen.push(options.env); return { status: 0 }; };
+  const quiet = { loadError: () => null, warn: () => {}, removeBinaries: () => {}, run };
+  assert.equal(runInstall(['npm', 'install'], { ...quiet, env: { PATH: '', PYTHON: '/py', NODE_ENV: 'production' } }), 0);
+  assert.deepEqual(seen[0], { PATH: '', PYTHON: '/py' });
+});
+
 test('a failed npm keeps its status and a loading node-pty stays quiet', () => {
-  const quiet = { env: { PATH: '', PYTHON: '/py' }, loadError: () => null, warn: () => assert.fail('no warning expected') };
+  let removals = 0;
+  const quiet = { env: { PATH: '', PYTHON: '/py' }, loadError: () => null, warn: () => assert.fail('no warning expected'), removeBinaries: () => { removals += 1; } };
   assert.equal(runInstall(['npm', 'ci'], { ...quiet, run: () => ({ status: 7 }) }), 7);
+  assert.equal(removals, 0, 'a failed install is left as npm left it');
   assert.equal(runInstall(['npm', 'ci'], { ...quiet, run: () => ({ status: 0 }) }), 0);
+  assert.equal(removals, 1, 'a finished install drops the SDK binaries');
   assert.equal(nodePtyWarning(null, {}), null);
+});
+
+test('an install drops the SDK\'s native Claude Code builds and keeps the SDK', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'michi-native-install-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const scope = path.join(root, 'node_modules', '@anthropic-ai');
+  const names = ['claude-agent-sdk', 'claude-agent-sdk-linux-x64', 'claude-agent-sdk-linux-x64-musl', 'claude-agent-sdk-darwin-arm64', 'claude-agent-sdk-win32-x64', 'sdk'];
+  for (const name of names) {
+    mkdirSync(path.join(scope, name), { recursive: true });
+    writeFileSync(path.join(scope, name, 'package.json'), '{}');
+  }
+  assert.deepEqual(removeUnusedSdkBinaries(root).sort(), ['claude-agent-sdk-darwin-arm64', 'claude-agent-sdk-linux-x64', 'claude-agent-sdk-linux-x64-musl', 'claude-agent-sdk-win32-x64']);
+  assert.deepEqual(readdirSync(scope).sort(), ['claude-agent-sdk', 'sdk']);
+  assert.deepEqual(removeUnusedSdkBinaries(path.join(root, 'missing')), [], 'a tree without the SDK is left alone');
 });
 
 // An npm install or ci that skips the helper drops node-pty on hosts whose

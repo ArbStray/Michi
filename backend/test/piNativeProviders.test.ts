@@ -41,6 +41,8 @@ test('Settings includes every SDK provider, including those with no chat models'
     assert.equal(entry.defaultModel, models[0]?.id ?? '');
     assert.equal(entry.supportsReasoning, models.some(m => m.reasoning));
     assert.deepEqual((await listPiModels(p.id)).map(m => m.model_id), models.map(m => m.id));
+    // A model reads images unless its catalog `input` leaves them out, as the session decides (PiSession).
+    assert.deepEqual((await listPiModels(p.id)).map(m => m.imageInput === false), models.map(m => !m.input.includes('image')));
     if (models[0]) assert.deepEqual(await resolvePiModel(p.id, models[0].id), models[0]);
   }
 });

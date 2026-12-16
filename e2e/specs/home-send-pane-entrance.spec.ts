@@ -80,13 +80,13 @@ test('the pane a Home send made fades its content in once; the same pane opened 
   expect([...new Set(again)], 'no fade on a plain switch').toEqual([1]);
 });
 
-test('under reduced motion the pane a Home send made still fades its content in', async ({ page }) => {
+test('under reduced motion the pane a Home send made shows its content at once: no fade', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installMockApi(page);
   await bootWithWorkspace(page, 'Home send reduced');
   const frames = await sendFromHome(page, 'Plan the release checklist');
   const opacities = frames.map((frame) => frame.opacity!);
-  expect(opacities[0]).toBeLessThan(0.5);
+  expect(opacities.filter((opacity) => opacity > 0 && opacity < 1), 'no frame of a fade').toEqual([]);
   expect(opacities.at(-1)).toBe(1);
   expect(frames.every((frame) => frame.y === 0 && frame.wrapper === 1)).toBe(true);
 });

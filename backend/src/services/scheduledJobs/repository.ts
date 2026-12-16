@@ -11,6 +11,7 @@ import {
   type ScheduledJobSchedule,
   type ScheduledJobSessionMode,
   type ScheduledJobVisibility,
+  type ScheduledJobRunMode,
 } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 
@@ -29,6 +30,7 @@ interface JobRow {
   permission_mode: string;
   session_mode: string;
   visibility?: string | null;
+  run_mode: ScheduledJobRunMode;
   persistent_node_id: string | null;
   notify: number;
   enabled: number;
@@ -86,6 +88,7 @@ export interface ScheduledJobRecord {
   sessionMode: ScheduledJobSessionMode;
   /** Absent: workspace. */
   visibility?: ScheduledJobVisibility;
+  runMode?: ScheduledJobRunMode;
   persistentNodeId: string | null;
   notify: boolean;
   enabled: boolean;
@@ -149,6 +152,7 @@ function toRecord(row: JobRow): ScheduledJobRecord {
     permissionMode: isChatPermissionMode(row.permission_mode) ? row.permission_mode : 'ask',
     sessionMode: row.session_mode === 'persistent' ? 'persistent' : 'fresh',
     visibility: row.visibility === 'scheduled' ? 'scheduled' : 'workspace',
+    runMode: row.run_mode,
     persistentNodeId: row.persistent_node_id,
     notify: row.notify === 1,
     enabled: row.enabled === 1,
@@ -179,6 +183,7 @@ export function toJobDto(record: ScheduledJobRecord, activeRunId: string | null)
     permissionMode: record.permissionMode,
     sessionMode: record.sessionMode,
     visibility: record.visibility ?? 'workspace',
+    runMode: record.runMode ?? 'interactive',
     notify: record.notify,
     enabled: record.enabled,
     autoPaused: record.autoPaused,
@@ -277,6 +282,7 @@ const UPDATE_COLUMNS: Record<keyof JobUpdate, string> = {
   permissionMode: 'permission_mode',
   sessionMode: 'session_mode',
   visibility: 'visibility',
+  runMode: 'run_mode',
   persistentNodeId: 'persistent_node_id',
   notify: 'notify',
   enabled: 'enabled',
@@ -335,8 +341,8 @@ export class ScheduledJobsRepository {
         id, owner_user_id, workspace_id, name, prompt, schedule, runtime_id, provider_id, model_id, reasoning,
         permission_mode, session_mode, persistent_node_id, notify, enabled, auto_paused, consecutive_failures,
         timeout_seconds, next_run_at, last_run_at, last_status, last_error, created_at, updated_at, conversation_cursor, execution_kind,
-        visibility
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        visibility, run_mode
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.id, record.ownerUserId, record.workspaceId, record.name, record.prompt, JSON.stringify(record.schedule),
       record.runtimeId, record.providerId, record.modelId, record.reasoning,
@@ -346,6 +352,7 @@ export class ScheduledJobsRepository {
       record.createdAt, record.updatedAt,
       record.conversationCursor ?? null, record.executionKind ?? 'scheduled',
       record.visibility ?? 'workspace',
+      record.runMode ?? 'interactive',
     );
   }
 

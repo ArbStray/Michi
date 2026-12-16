@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { render, fireEvent } from '@testing-library/react';
 import { ToolCallGroup } from './ToolCallGroup';
 import type { SubagentInfo, ToolCallState } from '../../state/chatTypes';
+import { indexBackendProjects, setKnownBackendConnections } from '../../config/backendConnections';
 
 describe('ToolCallGroup — empty', () => {
   it('returns null when tools is empty', () => {
@@ -71,5 +72,34 @@ describe('ToolCallGroup — permission-enriched title', () => {
     );
     expect(getByText('Use list_threads…')).toBeTruthy();
     expect(queryByText('michi-list_threads: list_threads')).toBeNull();
+  });
+});
+
+describe('ToolCallGroup — handoffs to another machine', () => {
+  it('gives each handoff a line of its own, apart from the calls around it', () => {
+    setKnownBackendConnections([{ id: 'conn-dev', name: 'devbox', transport: 'ssh', sshHost: 'dev', hasToken: true, createdAt: 1, updatedAt: 1 }]);
+    indexBackendProjects([{ id: 'remote:conn-dev:ws-dev', backendConnectionId: 'conn-dev', chatIds: [], name: 'michi-dev' }]);
+    try {
+      const michi = (id: string, name: string, input: Record<string, unknown>): ToolCallState => ({
+        id, title: `mcp____michi_internal____${name}`, kind: 'other', status: 'completed', inputJson: JSON.stringify(input),
+        output: JSON.stringify({ status: 'awaiting_approval', machine: 'devbox' }), startedAt: 1, endedAt: 2,
+      });
+      const tools: ToolCallState[] = [
+        { id: 'r1', title: 'Read src/a.ts', status: 'completed', kind: 'read' },
+        michi('h1', 'spawn_agent', { workspaceId: 'remote:conn-dev:ws-dev', title: 'Soak test r3', task: 'Run it.' }),
+        michi('h2', 'create_scheduled_job', { workspaceId: 'remote:conn-dev:ws-dev', name: 'Check the build' }),
+        { id: 'r2', title: 'Read src/b.ts', status: 'completed', kind: 'read' },
+        { id: 'r3', title: 'Read src/c.ts', status: 'completed', kind: 'read' },
+      ];
+      const { container } = render(<ToolCallGroup tools={tools} />);
+      const lines = [...container.querySelectorAll('.agent-line-group')].map((group) => group.querySelector('button.agent-line')?.textContent ?? group.textContent ?? '');
+      expect(lines).toHaveLength(4);
+      expect(lines[1]).toContain('Handed to devbox · Agent Run in michi-dev');
+      expect(lines[2]).toContain('Handed to devbox · Scheduled job in michi-dev');
+      expect(lines.join('\n')).not.toMatch(/and handed/);
+    } finally {
+      setKnownBackendConnections([]);
+      indexBackendProjects([]);
+    }
   });
 });

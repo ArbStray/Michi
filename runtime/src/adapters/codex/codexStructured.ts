@@ -2,7 +2,7 @@ import type { StructuredCompletion, StructuredCompletionUsage } from '../../cont
 import { abortable } from '../../core/runtimeLifecycle';
 import { parseJsonAnswer } from '../../core/structuredAnswer';
 import { CodexAgentMessages } from './codexAgentMessages';
-import { checkToolFreeMcp } from './codexProtocol';
+import { checkToolFreeMcp, codexJsonObject, codexTextInput, type JsonValue } from './codexProtocol';
 import type { CodexAppServerClient } from './CodexAppServerClient';
 
 /**
@@ -88,7 +88,7 @@ export async function completeCodexStructured(opts: CodexStructuredOptions): Pro
     approvalPolicy: 'never',
     sandbox: 'read-only',
     ephemeral: true,
-    config: opts.config,
+    config: codexJsonObject(opts.config),
   }) as Record<string, unknown>;
   const threadId = threadIdOf(started);
   if (!threadId) throw new Error('codex thread/start did not return a threadId');
@@ -133,10 +133,10 @@ export async function completeCodexStructured(opts: CodexStructuredOptions): Pro
     await Promise.all([
       opts.client.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: opts.prompt }],
+        input: [codexTextInput(opts.prompt)],
         effort: opts.effort,
         summary: 'none',
-        outputSchema: strictOutputSchema(opts.schema),
+        outputSchema: strictOutputSchema(opts.schema) as JsonValue,
       }).then((result) => {
         const value = result as { turn?: { id?: string }; turnId?: string };
         turnId ??= value.turn?.id ?? value.turnId;

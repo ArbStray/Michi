@@ -14,6 +14,9 @@ export const STRUCTURAL_FIELDS = [
   'completionSeq', 'seenCompletionSeq', 'temporary',
   // Which list shows a node (isVisibleConversationNode) and where it lives:
   // the sidebar's useStructuralSnapshot readers and Activity's derivation.
+  // Whether a branch is blank (isBlankBranch) also reads its messages and
+  // draft, which streamed actions write: one that puts something in a blank
+  // branch is applied as a structural write instead (chatStore's dispatch).
   'pageId', 'maintenanceJobId', 'scheduledOnlyJobId', 'projectId',
   // Which part of Recent lists a thread (conversationOrigin.ts).
   'origin', 'originJobId', 'claimedAt',

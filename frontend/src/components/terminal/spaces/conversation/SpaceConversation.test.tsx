@@ -300,7 +300,7 @@ describe('Progress cards', () => {
   });
 });
 
-it('keeps the arriving status icon at full size under reduced motion', () => {
+it('lands the arriving status icon at once, at full size, under reduced motion', () => {
   const progress = (status: ProgressCardDto['status']) => <MotionConfig reducedMotion="always">
     <SpaceProgressCardList scope={pageScope} cards={[card({ status })]} />
   </MotionConfig>;
@@ -308,5 +308,6 @@ it('keeps the arriving status icon at full size under reduced motion', () => {
   rerender(progress('done'));
   const layer = container.querySelector('.space-live-card__done')!.parentElement!;
   expect(layer.style.transform).not.toContain('scale(');
-  expect(layer.style.opacity).toBe('0');
+  // Reduced motion is no motion (ux-guidelines §4, 2026-12-13): no fade either.
+  expect(layer.style.opacity).not.toBe('0');
 });

@@ -11,6 +11,9 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { listMessages, saveMessage, saveNode, saveWorkspace } from '../src/services/dbRepository';
 import { setupMichiRoutes } from '../src/routes/michi';
 import type { ChatManager } from '../src/services/chatManager';
+import { createDurableTurn, type ChatStreamEvent } from 'michi-shared';
+import { appendTurnStreamEvents, pruneTurnStreamEvents, TURN_STREAM_EVENTS_KEPT_MS } from '../src/services/turnStreamEvents';
+import { mainThreadDb } from '../src/services/turnPersistence.mainAdapter';
 
 let dataDir: string;
 let server: Server;
@@ -105,5 +108,70 @@ describe('GET /chats/:chatId/turns/:turnId', () => {
       assert.equal(denied.status, expected, `${user} reading ${chatId}/${turnId}`);
       assert.equal(JSON.stringify(denied.body).includes('Saved answer'), false);
     }
+  });
+});
+
+function seedReplay(owner: string): void {
+  seedChat(owner, { runtimeChatId: `runtime-${owner}` });
+  const streamEvents = [
+    { event: 'chunk', data: { text: 'First ', seq: 0 } },
+    { event: 'chunk', data: { text: 'second', seq: 1 } },
+    { event: 'done', data: { seq: 2, persisted: true, stopReason: 'end_turn' } },
+  ].map(frame => ({
+    ...frame, data: { ...frame.data, nodeId: `node-${owner}`, chatId: `node-${owner}`,
+      turnId: `turn-${owner}`, assistantId: `answer-${owner}` },
+  })) as ChatStreamEvent[];
+  mainThreadDb.runInTransaction(() => appendTurnStreamEvents(mainThreadDb, {
+    ...createDurableTurn({ turnId: `turn-${owner}`, assistantId: `answer-${owner}`, nodeId: `node-${owner}`,
+      workspaceId: `ws-${owner}`, displayUserText: 'Question', startedAt: 1 }),
+    lastAppliedSeq: 2, streamEvents,
+  }));
+  getDb().prepare('UPDATE turns SET last_seq = 2 WHERE turn_id = ?').run(`turn-${owner}`);
+}
+
+describe('GET /chats/:chatId/stream durable replay', () => {
+  async function stream(chatId: string, turnId: string, user?: string, fromSeq = 0) {
+    const response = await fetch(`${base}/api/chats/${chatId}/stream?fromTurnId=${turnId}&fromSeq=${fromSeq}`, {
+      headers: user ? { 'x-user': user } : {}, signal: AbortSignal.timeout(3_000),
+    });
+    return { status: response.status, body: await response.text() };
+  }
+
+  test('reads SQLite with an empty hub, slices a merged row, closes SSE, and returns 410 once retention pruned it', async () => {
+    seedReplay('alice');
+    const result = await stream('node-alice', 'turn-alice', undefined, 1);
+    assert.equal(result.status, 200);
+    assert.match(result.body, /"text":"second"/);
+    assert.doesNotMatch(result.body, /First/);
+    assert.match(result.body, /"assistantId":"answer-alice"/);
+    assert.match(result.body, /event: done/);
+    // completed_at is 20: kept for a day after it, pruned from then on.
+    assert.deepEqual(pruneTurnStreamEvents(mainThreadDb, 20 + TURN_STREAM_EVENTS_KEPT_MS - 1, 20), { changed: 0, more: false });
+    assert.equal((await stream('node-alice', 'turn-alice')).status, 200);
+    assert.deepEqual(pruneTurnStreamEvents(mainThreadDb, 20 + TURN_STREAM_EVENTS_KEPT_MS, 20), { changed: 1, more: false });
+    const gone = await stream('node-alice', 'turn-alice');
+    assert.equal(gone.status, 410);
+    assert.match(gone.body, /turn_replay_unavailable/);
+    assert.equal((await read('node-alice', 'turn-alice')).status, 200);
+  });
+
+  test('owner and exact node/turn checks deny cross-workspace replay, including runtime aliases', async () => {
+    process.env.MICHI_CLOUD = '1';
+    seedReplay('alice'); seedReplay('bob');
+    for (const [chatId, turnId, user, expected] of [
+      ['node-alice', 'turn-alice', 'alice', 200],
+      ['runtime-alice', 'turn-alice', 'alice', 200],
+      ['node-alice', 'turn-alice', 'bob', 404],
+      ['runtime-alice', 'turn-alice', 'bob', 404],
+      ['node-alice', 'turn-bob', 'alice', 410],
+      ['node-alice', 'turn-alice', undefined, 401],
+    ] as const) {
+      const result = await stream(chatId, turnId, user);
+      assert.equal(result.status, expected);
+      if (expected !== 200) assert.doesNotMatch(result.body, /First|second|answer-bob/);
+    }
+    // A second workspace of the same owner still cannot replay another node's turn.
+    getDb().prepare('UPDATE workspaces SET owner_user_id = ? WHERE id = ?').run('alice', 'ws-bob');
+    assert.equal((await stream('node-alice', 'turn-bob', 'alice')).status, 410);
   });
 });

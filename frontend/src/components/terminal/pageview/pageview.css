@@ -65,7 +65,7 @@
 .pv-run__meta { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; font-size: var(--fs-xs); color: var(--term-muted); }
 .pv-run__meta time { margin-left: auto; font-variant-numeric: tabular-nums; }
 .pv-run__avatar { flex: none; width: 16px; height: 16px; border-radius: var(--ui-radius-pill); display: grid; place-items: center;
-  font-size: 9px; font-weight: 700; background: var(--term-alt); color: var(--term-mid); }
+  font-size: var(--fs-md); font-weight: 700; background: var(--term-alt); color: var(--term-mid); }
 .pv-run__avatar[data-agent] { background: color-mix(in srgb, var(--term-accent) 14%, var(--term-surface)); color: var(--term-accent-text); }
 .pv-run__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-fg); font-weight: 500; }
 .pv-note { position: relative; margin: 0 -12px; padding: 3px 12px 3px 34px; border-radius: 0; }

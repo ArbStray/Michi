@@ -1,6 +1,7 @@
-import { MonitorIcon, ServerIcon } from './terminal/icons';
+import { CloudIcon, MonitorIcon, ServerIcon } from './terminal/icons';
 import { LOCAL_BACKEND_CONNECTION_ID, type BackendConnectionSummary } from '../config/backendConnections';
 import { useBackendConnections } from '../state/useBackendConnections';
+import { HoverTip } from './ui/Popover';
 import './WorkspaceLocation.css';
 
 /** The remote machine a workspace lives on, by its connection's name; null for a local workspace. */
@@ -32,4 +33,20 @@ export function WorkspaceLocation({ connectionId, separator }: { connectionId?: 
     <Icon size="sm" aria-hidden="true" />
     <span>{label}</span>
   </span>;
+}
+
+/** "Remote · <machine>" for a remote workspace, kept current as connections change; null for a local one. */
+export function useWorkspaceRemoteLabel(connectionId: string | undefined): string | null {
+  const connections = useBackendConnections();
+  return remoteMachineName(connectionId, connections) === null ? null : workspaceMachineLabel(connectionId, connections);
+}
+
+/** The faint cloud a remote workspace's row shows after its name, the machine in its tip. The row's name carries the label. */
+export function RemoteWorkspaceMark({ label }: { label: string }) {
+  return <HoverTip label={label}>
+    <span aria-hidden="true" data-testid="workspace-remote-mark"
+      style={{ display: 'inline-flex', flexShrink: 0, color: 'var(--term-faint)' }}>
+      <CloudIcon size="sm" />
+    </span>
+  </HoverTip>;
 }

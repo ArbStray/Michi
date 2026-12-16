@@ -19,6 +19,13 @@ export function selectableTreeIds(project: Pick<Project, 'trees'>, nodes: Record
     .map((tree) => tree.id);
 }
 
+// When the focused branch is hidden by a fold, the thread carries its highlight.
+export function showsFocusedBranch(root: TreeNode, focusedId: string | null, expanded: (id: string) => boolean): boolean {
+  if (!focusedId || root.nodeId === focusedId) return false;
+  return root.children.some(child => child.nodeId === focusedId ||
+    (child.children.length > 0 && expanded(child.nodeId) && showsFocusedBranch(child, focusedId, expanded)));
+}
+
 /** Explicit user toggle wins; otherwise the active workspace defaults open. */
 export function isWorkspaceExpanded(
   expanded: ExpandedMaps,
@@ -222,14 +229,15 @@ export function subtreeOpenState(
  * What a sidebar row says beside running and open (R2, the re-entry review):
  * 'waiting' — the conversation's turn waits on you, a permission request or a
  * question, or its reply's card waits on your answer; 'failed' — its last
- * turn failed and you have not looked since.
+ * turn failed and you have not looked since; 'paused' — its failed turn
+ * waits for its machine's Auth sign-in, and carries on by itself after it.
  * The sidebar decides this for itself (F65: each surface picks the states it
  * shows): a chip after the title, and for waiting a steady rail.
  */
-export type RowAttention = 'none' | 'failed' | 'waiting';
+export type RowAttention = 'none' | 'paused' | 'failed' | 'waiting';
 
-const ATTENTION_RANK: Record<RowAttention, number> = { none: 0, failed: 1, waiting: 2 };
-const RANK_TO_ATTENTION: RowAttention[] = ['none', 'failed', 'waiting'];
+const ATTENTION_RANK: Record<RowAttention, number> = { none: 0, paused: 1, failed: 2, waiting: 3 };
+const RANK_TO_ATTENTION: RowAttention[] = ['none', 'paused', 'failed', 'waiting'];
 
 /**
  * How long a failure stays marked. Older ones are left to the conversation
@@ -243,7 +251,7 @@ const NO_QUESTIONS: ReadonlySet<string> = new Set();
 /** The node fields `nodeAttention` reads. */
 type AttentionFacts = Pick<
   ChatNodeState,
-  'status' | 'pendingPermission' | 'pendingUserInput' | 'errorKind' | 'errorCompletedAt' | 'viewedAt'
+  'status' | 'pendingPermission' | 'pendingUserInput' | 'errorKind' | 'errorCompletedAt' | 'errorPlan' | 'viewedAt'
   | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId'
 >;
 
@@ -261,6 +269,10 @@ type AttentionFacts = Pick<
  * time and is not marked. A conversation no thread list shows (a page's, a
  * job's) is never marked here: its own surface reports it.
  *
+ * A failed turn Michi will continue by itself (errorPlan) has not failed
+ * yet: one waiting for a reset or a backoff is not marked, and one waiting
+ * for Auth's sign-in is Paused, focused or not, while it waits.
+ *
  * `errorCompletedAt` is the backend's clock and `viewedAt` this window's, so a
  * remote gateway running ahead of the client can hold a mark past a focus
  * view that should have cleared it — until the next view, or the window
@@ -277,6 +289,7 @@ export function nodeAttention(
 ): RowAttention {
   if (!node || !isVisibleConversationNode(node)) return 'none';
   if (nodeAwaiting(node) || questions.has(nodeId)) return 'waiting';
+  if (node.status === 'error' && node.errorPlan) return node.errorPlan.reason === 'auth' ? 'paused' : 'none';
   if (node.status !== 'error' || nodeId === focusedNodeId) return 'none';
   const failedAt = node.errorCompletedAt;
   if (failedAt === undefined || failedAt <= (node.viewedAt ?? 0) || now - failedAt > FAILED_MARK_MS) return 'none';

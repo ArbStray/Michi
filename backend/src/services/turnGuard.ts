@@ -201,7 +201,8 @@ function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
   const human = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
       AND (metadata IS NULL OR NOT json_valid(metadata)
         OR (json_extract(metadata, '$.companionSend') IS NULL AND json_extract(metadata, '$.threadMessage') IS NULL
-          AND json_extract(metadata, '$.autoContinue') IS NULL AND json_extract(metadata, '$.agentRunWake') IS NULL))`)
+          AND json_extract(metadata, '$.autoContinue') IS NULL AND json_extract(metadata, '$.agentRunWake') IS NULL
+          AND json_extract(metadata, '$.crWake') IS NULL))`)
     .get(nodeId) as { n: number } | undefined;
   return Number(human?.n ?? 0) <= 1;
 }

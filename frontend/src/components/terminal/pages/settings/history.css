@@ -144,36 +144,7 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 .settings-history__row:is(:focus-visible, :has(:focus-visible)) .settings-history__kind,
 [data-history-selecting] .settings-history__kind { opacity: 0; }
 
-.settings-history__check {
-  appearance: none;
-  position: relative;
-  flex: none;
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  border: 1px solid var(--term-faint);
-  border-radius: var(--ui-radius-sm);
-  background: var(--term-surface);
-  cursor: pointer;
-  transition: opacity var(--t-soft) var(--t-ease), background var(--t-soft) var(--t-ease), border-color var(--t-soft) var(--t-ease);
-}
-/* Ticked: the tick is the ink on the accent button's fill (TK-04), so it shows with any picked accent. */
-.settings-history__check:checked,
-.settings-history__check:indeterminate { border-color: var(--term-accent-btn-bg); background: var(--term-accent-btn-bg); }
-.settings-history__check:checked::after {
-  content: '';
-  position: absolute;
-  left: 4.5px;
-  top: 1.5px;
-  width: 4px;
-  height: 8px;
-  border: solid var(--term-accent-btn-fg);
-  border-width: 0 1.75px 1.75px 0;
-  transform: rotate(45deg);
-}
-.settings-history__check:indeterminate::after { content: ''; position: absolute; left: 3px; right: 3px; top: 6px; height: 1.75px; background: var(--term-accent-btn-fg); }
-.settings-history__check:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-.settings-history__check:disabled { cursor: not-allowed; }
+/* The box itself is .ui-checkbox (index.css). */
 
 .settings-history__open {
   display: flex;
@@ -288,7 +259,7 @@ label.settings-history__lead:has(.settings-history__check:disabled) { cursor: no
 /* A level whose title is the page's (pageTitle): its kind follows close under it. */
 .terminal-settings .settings-history__detail > h1.terminal-settings-heading { margin-bottom: 4px; text-wrap: balance; }
 .settings-history__detail-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 4px 22px; color: var(--term-muted); font-size: var(--fs-lg); }
-.settings-history__lock { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 1px 7px; border: 1px solid var(--term-line); border-radius: var(--ui-radius-pill); font-size: var(--fs-sm); }
+.settings-history__lock { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 1px 7px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); font-size: var(--fs-sm); }
 .settings-history__details { margin: 0; }
 .terminal-settings[data-cards] .settings-history__details .settings-row { grid-template-columns: 150px minmax(0, 1fr); padding: 10px 0; }
 .settings-history__details dt { color: var(--term-muted); font-size: var(--fs-lg); }

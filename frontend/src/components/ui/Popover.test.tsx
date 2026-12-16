@@ -116,9 +116,9 @@ describe('menu surface motion', () => {
       expect(screen.getByRole('menu').style.transformOrigin).toBe('bottom right');
     });
 
-    it('only fades in under reduced motion', () => {
+    it('is simply there under reduced motion: no growth and no fade', () => {
       render(<MotionConfig reducedMotion="always"><PopoverSurface menuKind="context" role="menu">Actions</PopoverSurface></MotionConfig>);
-      expect(entrances.map((entrance) => entrance.keyframes)).toEqual([[{ opacity: 0 }, { opacity: 1 }]]);
+      expect(entrances).toEqual([]);
       expect(screen.getByRole('menu').style.transformOrigin).toBe('');
     });
 

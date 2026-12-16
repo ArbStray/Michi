@@ -190,6 +190,8 @@ export class ClaudeRuntime implements AgentRuntime {
       waitForWarm: pool.waitForWarm,
       sessionsPerSlot: pool.sessionsPerCwd,
       onSelfTurn: (info) => this.backgroundTurns.consume(info),
+      // Not titleModel(): an auth error can clear, and the prompt must not change with it.
+      sidecarTitles: this.host.title.enabled(this.id) && !!this.host.config.titleModel(this.id).model,
     });
     this.titles = new claudeTitles.ClaudeTitleGenerator({ config: options, spare: !pool.disabled });
 

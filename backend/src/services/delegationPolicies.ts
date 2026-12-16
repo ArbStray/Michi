@@ -16,7 +16,9 @@ import {
   type DelegationPolicyV1,
   type DelegationScope,
 } from 'michi-shared';
+import { isGitWorkspaceSync } from '../agents/gitWorkspace';
 import { isAssistantWorkspace } from '../assistant/identity';
+import { callerWorkspaceCwd } from './runs/callerContext';
 import { workspaceOwnerMatches } from './agentOwner';
 import { getDb, runInTransaction } from './db';
 import { log } from './logger';
@@ -163,16 +165,18 @@ export function readDelegationPolicyView(ownerUserId: string, target: Delegation
   const usage = readDelegationUsage(ownerUserId, target, now);
   if (policy === undefined || usage === undefined) return undefined;
   let inherited: { scope: DelegationScope; policy: DelegationPolicyV1; usage: typeof usage } | null = null;
+  const workspaceId = target.scope === 'workspace' ? target.workspaceId : target.scope === 'chat' ? chatWorkspace(ownerUserId, target.nodeId) : null;
   if (!policy) {
-    const workspaceId = target.scope === 'chat' ? chatWorkspace(ownerUserId, target.nodeId) : null;
     const parents: DelegationTarget[] = target.scope === 'user' ? []
-      : [...(workspaceId ? [{ scope: 'workspace' as const, workspaceId }] : []), { scope: 'user' as const }];
+      : [...(target.scope === 'chat' && workspaceId ? [{ scope: 'workspace' as const, workspaceId }] : []), { scope: 'user' as const }];
     for (const parent of parents) {
       const found = readDelegationPolicy(ownerUserId, parent);
       if (found) { inherited = { scope: parent.scope, policy: found, usage: readDelegationUsage(ownerUserId, parent, now)! }; break; }
     }
   }
-  return { version: 1, policy, usage, inherited };
+  // Whether a Git worktree route can run here (defaultDelegationAccess); unknown at user scope and for a workspace without a folder.
+  const cwd = workspaceId ? callerWorkspaceCwd(ownerUserId, workspaceId) : null;
+  return { version: 1, policy, usage, inherited, ...(cwd ? { workspaceIsGit: isGitWorkspaceSync(cwd) } : {}) };
 }
 
 /**

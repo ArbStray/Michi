@@ -23,7 +23,7 @@ const job = (running: boolean) => ({
 
 const slots = ['icon', 'status', 'time'] as const;
 type Slot = typeof slots[number];
-interface Layer { opacity: number; leaving: boolean; transform: string; scale: number; y: number }
+interface Layer { opacity: number; shown: boolean; leaving: boolean; transform: string; scale: number; y: number }
 type Frame = Record<Slot, Layer[]>;
 
 async function boot(page: Page, reduce?: 'os' | 'pref') {
@@ -79,10 +79,11 @@ async function record(page: Page) {
     w.__frames = [];
     w.__stop = false;
     const sample = (elements: Element[]) => elements.map((el) => {
-      const { opacity, transform } = getComputedStyle(el);
+      const { opacity, transform, display } = getComputedStyle(el);
       const matrix = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
       return {
         opacity: Number(opacity),
+        shown: display !== 'none',
         leaving: el.getAttribute('aria-hidden') === 'true',
         transform: matrix.isIdentity ? 'none' : transform,
         scale: matrix.a,
@@ -152,7 +153,7 @@ test('Run now and Stop swap the clock, the status and the time in place without 
 });
 
 for (const [trigger, reduce] of [['the OS setting', 'os'], ['Settings › Reduce motion', 'pref']] as const) {
-  test(`under reduced motion from ${trigger}, the swaps keep their fades and nothing scales or travels`, async ({ page }) => {
+  test(`under reduced motion from ${trigger}, each swap is one frame: never empty, never doubled, and nothing fades, scales or travels`, async ({ page }) => {
     const row = await boot(page, reduce);
     const stop = await record(page);
     await row.getByRole('button', { name: 'Run Nightly check now' }).click();
@@ -162,13 +163,11 @@ for (const [trigger, reduce] of [['the OS setting', 'os'], ['Settings › Reduce
     const frames = await stop();
     expect(frames.length, 'frames recorded').toBeGreaterThanOrEqual(3);
     for (const slot of slots) {
-      expectLit(frames, slot);
-      const visible = frames.flatMap((frame) => frame[slot]).filter((layer) => layer.opacity > 0);
-      expect.soft([...new Set(visible.map((layer) => layer.transform))], `${slot} stays in place`).toEqual(['none']);
-      for (const leaving of [false, true]) {
-        expect(visible.some((layer) => layer.leaving === leaving && layer.opacity < 1),
-          `${slot} ${leaving ? 'fades out' : 'fades in'}`).toBe(true);
-      }
+      // What is drawn each frame: the old layer is out of the layout in the commit that mounts the new one.
+      const drawn = frames.map((frame) => frame[slot].filter((layer) => layer.shown && layer.opacity > 0));
+      expect.soft([...new Set(drawn.map((layers) => layers.length))], `${slot} holds exactly one layer every frame`).toEqual([1]);
+      expect.soft(drawn.flat().filter((layer) => layer.opacity < 1), `${slot} never fades`).toEqual([]);
+      expect.soft([...new Set(drawn.flat().map((layer) => layer.transform))], `${slot} stays in place`).toEqual(['none']);
     }
   });
 }

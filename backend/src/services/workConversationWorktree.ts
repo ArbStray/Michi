@@ -13,8 +13,12 @@
  * no commit, runs in cloud mode, or whose worktree cannot be made, keeps
  * today's behaviour: the conversation runs in the workspace folder.
  *
- * Not here yet: removing a worktree once its conversation is done (only a
- * start that failed removes the one it made), and bringing the branch back.
+ * Once the conversation is deleted, archived or idle for long, cleanup removes
+ * its worktree and branch when nothing in them could be lost
+ * (workConversationWorktreeCleanup.ts); the row stays, and the next session of
+ * the node makes the worktree again on that branch (ensureWorkConversationCwd).
+ * A start that failed removes the worktree it made. Not here yet: bringing the
+ * branch back into the user's checkout.
  *
  * The worktree is a checkout of HEAD: the user's uncommitted changes and
  * untracked files (node_modules included) are not in it.
@@ -44,12 +48,17 @@ export interface WorkConversationWorktreePort {
   prepare(input: { nodeId: string; workspaceCwd: string | null | undefined; title: string }): Promise<WorkConversationWorktree | null>;
   /** Removes the worktree a start made, when the start failed: its branch only while it has no commit of its own. Never throws. */
   discard(nodeId: string): Promise<void>;
+  /**
+   * workConversationCwd, and a worktree cleanup removed made again first, on its branch (or a new
+   * one at the commit it was at). Null when the workspace folder applies, also when that fails. Never throws.
+   */
+  ensureCwd(nodeId: string | null | undefined): Promise<string | null>;
 }
 
 const GIT_TIMEOUT_MS = 30_000;
-const SAFE_NODE_ID = /^[A-Za-z0-9_-]{1,160}$/;
+export const SAFE_NODE_ID = /^[A-Za-z0-9_-]{1,160}$/;
 
-function defaultGit(cwd: string, args: readonly string[]): Promise<string> {
+export function defaultWorktreeGit(cwd: string, args: readonly string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('git', [...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, shell: false, encoding: 'utf8' },
       (error, stdout, stderr) => {
@@ -72,14 +81,37 @@ interface WorktreeRow {
   branch: string;
   repository_root: string;
   base_commit: string;
+  /** Cleanup removed the worktree; the next session makes it again. */
+  removed_at: number | null;
 }
 
 function rowOf(nodeId: string): WorktreeRow | null {
   const db = openDbOrNull();
   if (!db) return null;
-  const row = db.prepare('SELECT worktree_path, session_cwd, branch, repository_root, base_commit FROM work_conversation_worktrees WHERE node_id = ?')
+  const row = db.prepare('SELECT worktree_path, session_cwd, branch, repository_root, base_commit, removed_at FROM work_conversation_worktrees WHERE node_id = ?')
     .get(nodeId) as unknown as WorktreeRow | undefined;
   return row ?? null;
+}
+
+const nodeLocks = new Map<string, Promise<unknown>>();
+const openedAt = new Map<string, number>();
+
+/**
+ * Runs `task` once every earlier task for this node's worktree has settled: cleanup's check and
+ * removal, and a session's restore, never interleave.
+ */
+export function withWorkConversationLock<T>(nodeId: string, task: () => Promise<T>): Promise<T> {
+  const previous = nodeLocks.get(nodeId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  const settled = next.catch(() => undefined);
+  nodeLocks.set(nodeId, settled);
+  void settled.then(() => { if (nodeLocks.get(nodeId) === settled) nodeLocks.delete(nodeId); });
+  return next;
+}
+
+/** When a session of this node last asked for its folder (ensureCwd), in this process. */
+export function workConversationOpenedAt(nodeId: string): number | undefined {
+  return openedAt.get(nodeId);
 }
 
 /**
@@ -92,7 +124,8 @@ export function workConversationCwd(nodeId: string | null | undefined): string |
   if (process.env.MICHI_CLOUD === '1' || typeof nodeId !== 'string' || !SAFE_NODE_ID.test(nodeId)) return null;
   try {
     const row = rowOf(nodeId);
-    if (!row) return null;
+    // A worktree cleanup removed is not gone: ensureWorkConversationCwd makes it again.
+    if (!row || row.removed_at !== null) return null;
     if (!fs.existsSync(row.session_cwd)) {
       log.warn('workspace', 'work conversation worktree is gone; the conversation runs in the workspace folder', { nodeId, path: row.session_cwd });
       return null;
@@ -112,12 +145,17 @@ export function createWorkConversationWorktrees(deps: {
   cloud?: () => boolean;
   now?: () => number;
 } = {}): WorkConversationWorktreePort {
-  const git = deps.git ?? defaultGit;
+  const git = deps.git ?? defaultWorktreeGit;
   const dataDir = deps.dataDir ?? getMichiDataDir;
   const cloud = deps.cloud ?? (() => process.env.MICHI_CLOUD === '1');
   const now = deps.now ?? Date.now;
 
-  async function prepare(input: { nodeId: string; workspaceCwd: string | null | undefined; title: string }): Promise<WorkConversationWorktree | null> {
+  function prepare(input: { nodeId: string; workspaceCwd: string | null | undefined; title: string }): Promise<WorkConversationWorktree | null> {
+    // Cleanup sees the folder git made and the row that names it together.
+    return SAFE_NODE_ID.test(input.nodeId) ? withWorkConversationLock(input.nodeId, () => prepareUnlocked(input)) : Promise.resolve(null);
+  }
+
+  async function prepareUnlocked(input: { nodeId: string; workspaceCwd: string | null | undefined; title: string }): Promise<WorkConversationWorktree | null> {
     const { nodeId } = input;
     const folder = typeof input.workspaceCwd === 'string' ? input.workspaceCwd.trim() : '';
     if (cloud() || !folder || !SAFE_NODE_ID.test(nodeId)) return null;
@@ -190,8 +228,56 @@ export function createWorkConversationWorktrees(deps: {
     }
   }
 
-  return { prepare, discard };
+  async function restore(nodeId: string, row: WorktreeRow): Promise<string | null> {
+    const { worktree_path: worktreePath, repository_root: repositoryRoot, branch } = row;
+    try {
+      if (fs.existsSync(worktreePath)) {
+        // What is there now is not this worktree: never written over.
+        if (fs.readdirSync(worktreePath).length > 0) throw new Error(`${worktreePath} already exists`);
+        fs.rmdirSync(worktreePath);
+      }
+      // A registration whose folder is gone would hold the branch.
+      await git(repositoryRoot, ['worktree', 'prune']).catch(() => undefined);
+      const hasBranch = await git(repositoryRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false);
+      await git(repositoryRoot, hasBranch
+        ? ['worktree', 'add', worktreePath, branch]
+        : ['worktree', 'add', '-b', branch, worktreePath, row.base_commit]);
+      fs.mkdirSync(row.session_cwd, { recursive: true });
+      getDb().prepare('UPDATE work_conversation_worktrees SET removed_at = NULL, kept_reason = NULL, checked_at = NULL WHERE node_id = ?').run(nodeId);
+      log.info('workspace', 'work conversation worktree made again', { nodeId, branch, fromBranch: hasBranch });
+      return row.session_cwd;
+    } catch (error) {
+      log.warn('workspace', 'work conversation worktree not made again; the conversation runs in the workspace folder', {
+        nodeId, repositoryRoot, branch, error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  async function ensureCwd(nodeId: string | null | undefined): Promise<string | null> {
+    if (cloud() || typeof nodeId !== 'string' || !SAFE_NODE_ID.test(nodeId)) return null;
+    let row: WorktreeRow | null;
+    try { row = rowOf(nodeId); } catch { return workConversationCwd(nodeId); }
+    // A cleanup pass that checks this worktree from now on keeps it while the session opens.
+    if (row) openedAt.set(nodeId, now());
+    // A cleanup check under way may still remove it: wait for it.
+    if (!row || (row.removed_at === null && !nodeLocks.has(nodeId))) return workConversationCwd(nodeId);
+    return withWorkConversationLock(nodeId, async () => {
+      openedAt.set(nodeId, now());
+      let current: WorktreeRow | null;
+      try { current = rowOf(nodeId); } catch { return null; }
+      if (!current || current.removed_at === null) return workConversationCwd(nodeId);
+      return restore(nodeId, current);
+    });
+  }
+
+  return { prepare, discard, ensureCwd };
 }
 
 /** Michi's: git on PATH, worktrees under the data directory. */
 export const workConversationWorktrees: WorkConversationWorktreePort = createWorkConversationWorktrees();
+
+/** Where a session of this node opens: workConversationWorktrees.ensureCwd. */
+export function ensureWorkConversationCwd(nodeId: string | null | undefined): Promise<string | null> {
+  return workConversationWorktrees.ensureCwd(nodeId);
+}

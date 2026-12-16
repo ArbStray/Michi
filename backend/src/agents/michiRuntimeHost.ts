@@ -1,7 +1,7 @@
 import * as maintenancePolicy from './maintenancePolicy';
 import * as metaAgentGuard from './metaAgentGuard';
 import type {
-  BackgroundSubagentContext, BackgroundSubagentSink, BackgroundTaskContext, BackgroundTaskSink, BackgroundTurn, RuntimeHost, RuntimeLogLevel, RuntimeSessionOwner,
+  BackgroundSubagentContext, BackgroundSubagentSink, BackgroundTaskContext, BackgroundTaskSink, BackgroundTurn, RuntimeHost, RuntimeSessionOwner,
   WorkflowRunSink,
 } from 'michi-runtime';
 import { discardBackgroundTurn, ownerMode } from 'michi-runtime';
@@ -20,10 +20,7 @@ import * as dataDir from '../services/dataDir';
 import * as dbRepository from '../services/dbRepository';
 import * as kiroForkAnchors from '../services/kiroForkAnchors';
 import * as logger from '../services/logger';
-import * as perf from '../services/perf';
 import * as sessionStatePersistence from '../services/sessionStatePersistence';
-import * as startupTrace from '../services/startupTrace';
-import * as streamProbe from '../services/streamProbe';
 import * as titleGeneration from '../services/titleGeneration';
 import * as workflowRunHub from '../services/workflowRunHub';
 import * as assistantIdentity from '../assistant/identity';
@@ -41,8 +38,7 @@ import * as turnMetadataState from './turnMetadataState';
 import { RUN_WORKER_SYSTEM_PROMPT } from './runs/runWorkerTools';
 import { userInstructionsFor } from './userInstructions';
 import type { RuntimeToolProfile } from './types';
-
-type LogStage = Parameters<typeof logger.log.info>[0];
+import { runtimeObservability } from './runtimeObservability';
 
 /** A native fork's branch notice names the parent by its title too. */
 function withForkParentTitle<T extends { nativeForkParentNodeId?: string }>(input: T): T & { nativeForkParentTitle?: string | null } {
@@ -111,9 +107,9 @@ export function createMichiRuntimeHost(): RuntimeHost {
       // The assistant gets its own short tool note instead of the ordinary chat tools.
       // Adapters pass back what followUpsMetadataOutputMode returned, never the
       // runtime's deprecated 'structured-tool'.
-      stableSystemPrompt: (metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile) => preamble.buildStableSystemPrompt(
+      stableSystemPrompt: (metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile, titleLine) => preamble.buildStableSystemPrompt(
         metadataOutputMode, enableFollowUps, nativeAskUser, (restricted || maintenancePolicy.isMaintenanceProfile(profile) || assistantPolicy.isAssistantProfile(profile)) ? restrictedHead(profile) : undefined,
-        artifactToolsForProfile(profile),
+        artifactToolsForProfile(profile), titleLine,
       ),
       // As AcpAgentSession.send builds it: Crew's inline answer format (none for
       // Agent Runs), else the follow-up reminder and the set_branch_overview note.
@@ -185,21 +181,7 @@ export function createMichiRuntimeHost(): RuntimeHost {
       // Read at call time, as each adapter call site reads it today.
       enforceUserOwnership: () => process.env.MICHI_CLOUD === '1',
     },
-    observability: {
-      log: (level: RuntimeLogLevel, scope, msg, data) => logger.log[level](scope as LogStage, msg, data),
-      perf: {
-        now: () => perf.now(),
-        mark: (...args) => perf.mark(...args),
-        measure: (...args) => perf.measure(...args),
-      },
-      startupMark: (...args) => startupTrace.startupMark(...args),
-      streamProbe: {
-        enabled: () => streamProbe.BACKEND_STREAM_PROBE_ENABLED,
-        write: (row) => streamProbe.writeBackendStreamProbe(row),
-      },
-      // kiro-cli.log is the only child log; every ACP child (Kiro, Crew) writes there.
-      childStderr: (_runtimeId, chunk) => logger.log.acpStderr(chunk),
-    },
+    observability: runtimeObservability,
     title: {
       // Michi titles every chat; the runtimes keep their own gates (Kiro needs a title model).
       enabled: () => true,

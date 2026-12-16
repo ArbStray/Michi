@@ -8,6 +8,7 @@ import { fetchThreadStates } from '../../../services/api/spacesHome';
 import { fetchTaskActivity, fetchTaskOrigin } from '../../../services/api/taskDatabase';
 import { notifyPageChanged } from '../../../state/pages/pageEvents';
 import { usePageDatabase } from '../../../state/pages/usePageDatabase';
+import { resetResourcesForTests } from '../../../state/pages/resourceCache';
 import NativeDatabase from './NativeDatabase';
 
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
@@ -50,8 +51,11 @@ const upkept: TaskActivity = {
 const refresh = vi.fn();
 const show = () => render(<NativeDatabase databaseId="db-tasks" workspaceId="ws-1" connectionId="local" viewId="tasks-board" presentation="page" />);
 const cardOf = (title: string) => screen.getAllByText(title).map((node) => node.closest('.michi-card')).find(Boolean) as HTMLElement;
+/** Done is folded to its heading until its line is pressed. */
+const openDone = () => fireEvent.click(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: /^Done/ }));
 
 beforeEach(() => {
+  resetResourcesForTests();
   localStorage.clear();
   vi.mocked(toast).mockReset();
   vi.mocked(toast.error).mockReset();
@@ -72,6 +76,7 @@ describe('a task board with the agent’s Pages upkeep', () => {
     const line = note.closest('.michi-task-upkeep') as HTMLElement;
     expect(line.textContent).toContain('from “Release check”');
     expect(cardOf('Write the release notes').querySelector('[data-mark="new"]')).not.toBeNull();
+    openDone();
     expect(cardOf('Ship the release').querySelector('[data-mark="updated"]')).not.toBeNull();
     expect(cardOf('Review the docs').querySelector('[data-mark="suggestion"]')).not.toBeNull();
     expect(within(line).queryByRole('button', { name: 'Undo' })).toBeNull();
@@ -89,6 +94,7 @@ describe('a task board with the agent’s Pages upkeep', () => {
     await waitFor(() => expect(drawer.querySelector('.michi-db-peek__origin')?.textContent).toBe('Created by Michi · Pages upkeep from 1 conversation · 1m ago'));
     expect(fetchTaskOrigin).toHaveBeenCalledWith({ backendConnectionId: 'local', workspaceId: 'ws-1', databaseId: 'db-tasks', rowId: 'docs' });
 
+    openDone();
     fireEvent.click(cardOf('Ship the release').querySelector('.michi-card__title')!);
     await waitFor(() => expect(cardOf('Ship the release').querySelector('[data-mark="updated"]')).toBeNull());
   });

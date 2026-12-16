@@ -97,6 +97,7 @@ describe('the routes that write a node refuse a check-in node id (E-review #6)',
       ['POST', `/workspaces/${v.workspaceId}/nodes/${s}/restore-trim`, {}],
       ['POST', '/trees/t-cmph-run-6/move', { fromWorkspaceId: v.workspaceId, toWorkspaceId: 'ws-a' }],
       ['DELETE', `/workspaces/${v.workspaceId}/nodes`, { nodeIds: ['n-plain', s] }],
+      ['POST', `/workspaces/${v.workspaceId}/blank-branches/discard`, { nodeIds: ['n-plain', s] }],
     ];
     for (const [method, route, body] of refusals) {
       const response = await call(method, route, body);

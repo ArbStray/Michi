@@ -29,8 +29,8 @@ export async function startNewCompanionConversation(nodeId: string | undefined):
   }
 }
 
-/** 'fallback': what the palette offers to do with words that matched nothing. */
-export type CommandGroup = 'this-chat' | 'recent' | 'nav' | 'action' | 'workspace' | 'chat' | 'search-result' | 'fallback';
+/** 'setting': one row of Settings' search index; 'fallback': what the palette offers to do with words that matched nothing. */
+export type CommandGroup = 'this-chat' | 'recent' | 'nav' | 'action' | 'setting' | 'workspace' | 'chat' | 'search-result' | 'fallback';
 
 /** Leading icon for a palette row. Names map to the SVG set in
  *  components/terminal/icons.tsx (see commandIcons.tsx); this module stays

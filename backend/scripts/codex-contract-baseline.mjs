@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,13 @@ const existing = values.check ? JSON.parse(readFileSync(join(out, 'manifest.json
 const expectedVersion = values.version ?? existing?.cliVersion;
 if (!expectedVersion) throw new Error('Pass --version explicitly when updating a baseline.');
 const version = execFileSync(values.codex, ['--version'], { encoding: 'utf8' }).trim();
-if (version !== `codex-cli ${expectedVersion}`) throw new Error(`Expected codex-cli ${expectedVersion}; found ${version}`);
+// `codex-cli 0.175.0` from npm, `0.175.0.1040 (stable)` from the Toolbox wrapper.
+const installed = /^codex-cli (\d+\.\d+\.\d+)$/.exec(version)?.[1] ?? /^(\d+\.\d+\.\d+)(?:\.\d+)? \(/.exec(version)?.[1];
+if (installed !== expectedVersion) throw new Error(`Expected codex ${expectedVersion}; found ${version}`);
+// The generate-ts tree as the CLI writes it: the types runtime code imports through codexProtocol.ts.
+const generatedDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../runtime/src/adapters/codex/generated');
+const listFiles = (dir, prefix = '') => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory()
+  ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`]).sort();
 const temp = mkdtempSync(join(tmpdir(), 'michi-codex-schema-'));
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 try {
@@ -48,11 +54,22 @@ try {
         throw new Error(`Official schema drift: ${name}. Review a candidate baseline; do not update snapshots blindly.`);
       }
     }
+    const fresh = listFiles(join(temp, 'ts'));
+    const committed = listFiles(generatedDir);
+    if (fresh.join('\n') !== committed.join('\n')) throw new Error('Generated Codex types drift: file list differs from generate-ts.');
+    for (const file of fresh) {
+      if (!readFileSync(join(temp, 'ts', file)).equals(readFileSync(join(generatedDir, file)))) {
+        throw new Error(`Generated Codex types drift: ${file}. Regenerate with --version; never edit generated files.`);
+      }
+    }
     console.log(`Codex ${expectedVersion}: baseline matches freshly generated official schema.`);
   } else {
     mkdirSync(out, { recursive: true });
     for (const [name, data] of Object.entries(files)) writeFileSync(join(out, name), data);
     writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+    rmSync(generatedDir, { recursive: true, force: true });
+    cpSync(join(temp, 'ts'), generatedDir, { recursive: true });
+    console.log(`Wrote ${listFiles(generatedDir).length} generated type files to ${generatedDir}`);
     console.log(`Wrote Codex ${expectedVersion} baseline to ${out}`);
   }
 } finally {

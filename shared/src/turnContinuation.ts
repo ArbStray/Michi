@@ -14,6 +14,7 @@
  */
 
 import type { TurnInterruptionCause } from './interruptedTurns';
+import { REMOTE_CREDENTIALS } from './remoteCredentials';
 import type { AutoContinueReason, TurnEndMark } from './turnEnd';
 
 export type TurnContinuationCause = TurnInterruptionCause | TurnEndMark | Exclude<AutoContinueReason, 'max_tokens' | 'max_turn_requests'>;
@@ -45,10 +46,13 @@ function clip(text: string, cap: number): string {
 const RESTORE_LINE: Record<Exclude<TurnContinuationCause, 'max_tokens' | 'max_turn_requests' | 'refusal'>, string> = {
   restart: 'The turn below was cut off when Michi restarted, so the agent session may not contain it. ',
   credentials: 'The turn below was cut off when the agent\'s credentials expired, so the agent session may not contain all of it. ',
+  auth: `The turn below was cut off when this machine's ${REMOTE_CREDENTIALS.name} sign-in expired, so the agent session may not contain all of it. The user has signed in again. `,
   stopped: 'The turn below was stopped before it finished, so the agent session may not contain all of it. ',
   transient: 'The turn below failed on a temporary error, so the agent session may not contain all of it. ',
   connection: 'The turn below failed when the connection to the agent dropped, so the agent session may not contain all of it. ',
   quota: 'The turn below failed when the agent reached a usage or rate limit, so the agent session may not contain all of it. ',
+  limited: 'The turn below failed when the agent reached a usage limit, which has reset since, so the agent session may not contain all of it. ',
+  throttled: 'The turn below failed when the provider turned requests away for a while, so the agent session may not contain all of it. ',
 };
 
 const ENDED_EARLY_LINE: Record<'max_tokens' | 'max_turn_requests' | 'refusal', string> = {
@@ -62,6 +66,15 @@ const BY_LINE: Record<TurnContinuationBy, string> = {
   continue: 'The user pressed Continue.',
   auto: 'Michi continued it automatically.',
 };
+
+/**
+ * A turn cut short (not one that completed at a limit) may have left a
+ * command running or done, with no result in the transcript (T3 Code's
+ * restart continuation warns the same way).
+ */
+const CUT_SHORT_SIDE_EFFECTS = 'The turn was cut short, so a command or other action it started may have finished or may still be running. '
+  + 'Before you repeat one that changes state, confirm it did not take effect and is not still running; '
+  + 'if you cannot tell, say so instead of repeating it.';
 
 const endedEarly = (cause: TurnContinuationCause): cause is keyof typeof ENDED_EARLY_LINE => cause in ENDED_EARLY_LINE;
 
@@ -122,7 +135,7 @@ export function buildContinuationPrompt(
     `${BY_LINE[by]} Look at the conversation above, work out what was already completed, `
       + 'and finish the user\'s most recent request from there. Do NOT re-run steps or tools that already '
       + 'completed successfully, and do NOT assume any particular progress was made — if nothing was done yet, '
-      + 'simply start the request now.',
+      + 'simply start the request now. ' + CUT_SHORT_SIDE_EFFECTS,
   );
   return lines.join('\n');
 }

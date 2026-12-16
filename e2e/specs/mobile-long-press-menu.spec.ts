@@ -172,30 +172,35 @@ test('a press that moves scrolls instead, and a tap still opens the thread', asy
   }
 });
 
-test('the pane title and the pane switcher offer Close and Close others on a long press', async ({ browser, baseURL }) => {
+test('tree rows and titles have no Close menu; outside panes keep Close and Close others', async ({ browser, baseURL }) => {
   const { context, page, cdp } = await phone(browser, baseURL);
   try {
     await boot(page);
     await openThreadFromSidebar(page, 'Root note');
     await expect(page.locator('.terminal-dashboard')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Switch pane' }).click();
+    const trigger = page.getByRole('button', { name: /^Switch pane or view,/ });
+    const menu = page.getByRole('menu', { name: 'Actions' });
+    await longPress(page, cdp, page.locator('.mobile-pane-title'));
+    await expect(menu).toHaveCount(0);
+    if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
+    await trigger.click();
     const list = page.getByRole('navigation', { name: 'Branches and panes' });
-    const branchItem = list.locator('.mobile-pane-item', { hasText: 'Alternative plan' });
-    await longPress(page, cdp, branchItem);
-    await expect(page.getByRole('menu', { name: 'Actions' }).getByRole('menuitem')).toHaveText(['Close', 'Close others']);
-    await page.getByRole('menuitem', { name: 'Close', exact: true }).tap();
-    // The list stays open so several panes can be closed in a row.
+    const branch = list.locator('.mobile-pane-item', { hasText: 'Alternative plan' });
+    await longPress(page, cdp, branch);
+    await expect(menu).toHaveCount(0);
+    if (await trigger.getAttribute('aria-expanded') === 'false') await trigger.click();
+    await expect(list.getByRole('button', { name: /^Close / })).toHaveCount(0);
+    await page.getByRole('dialog', { name: 'Branches and panes' }).getByRole('button', { name: 'Review', exact: true }).click();
+    await trigger.click();
+    await expect(list.getByRole('separator')).toBeVisible();
+    const review = list.locator('.mobile-pane-item', { has: page.getByRole('button', { name: 'Close Review', exact: true }) });
+    await longPress(page, cdp, review);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Close', 'Close others']);
+    await expect(menu.getByRole('menuitem', { name: 'Close others' })).toBeDisabled();
+    await menu.getByRole('menuitem', { name: 'Close', exact: true }).tap();
     await expect(list).toBeVisible();
-    await expect(branchItem.getByRole('button', { name: /^Close / })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-
-    const title = page.locator('.mobile-pane-title');
-    await longPress(page, cdp, title);
-    const closeOthers = page.getByRole('menuitem', { name: 'Close others' });
-    await expect(closeOthers).toBeDisabled();
-    await page.locator('.phone-menu-scrim').tap({ position: { x: 380, y: 830 } });
-    await expect(page.getByRole('menu', { name: 'Actions' })).toHaveCount(0);
+    await expect(list.getByRole('button', { name: 'Close Review' })).toHaveCount(0);
+    await expect(page.locator('.terminal-dashboard > [data-node-id]')).toHaveCount(2);
   } finally {
     await context.close();
   }

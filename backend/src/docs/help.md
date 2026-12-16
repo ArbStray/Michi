@@ -1,33 +1,32 @@
 # Find Michi help
 
-Applies to: bundled product documentation served by the current backend. Source checked: 2026-11-12. Most articles state their own applicability. The Crew guide records its own dated real-provider/version/platform acceptance; source checks do not rerun those tests.
+Applies to: bundled product documentation served by the current backend. Source checked: 2026-12-13. Most articles state their own applicability. The Crew guide records its own dated real-provider/version/platform acceptance; source checks do not rerun those tests.
 
 ## Choose a document
 
 | Document ID | Use it when |
 | --- | --- |
 | `getting-started` | Installing/launching and completing the first task |
-| `concepts-and-context` | Understanding trees, branches, references, instructions, Michi Memory, and your agent (⌘J) with its check-ins and Today |
-| `common-workflows` | Researching alternatives, asking several models, implementing, reviewing, running a prompt on a schedule and handing off |
-| `runtimes` | Choosing/configuring Kiro CLI, Crew, Pi, Claude, Codex or the opt-in Antigravity runtime |
+| `concepts-and-context` | Understanding trees, branches, references, instructions, Michi Memory, and your agent (⌘J) with what it watches, its check-ins and Today |
+| `common-workflows` | Researching alternatives, asking several models, running a workflow, implementing, reviewing changes and CRs, delegating, running a prompt on a schedule and handing off |
 | `runtime-capabilities` | Comparing supported integration behavior and limits |
 | `skills` | Keeping skills in the Michi library, using runtime skills and running skills with / |
-| `pages-and-components` | Pages navigation, Assistant, blocks, tasks and task boards, grids, Sources, layout preferences, database views, component APIs and chat Home customization |
-| `pages-maintenance` | Pages upkeep runtime, initial Home generation, automatic updates, workspace instructions, watches, catch-up and proposals |
+| `pages-and-components` | Pages navigation, asking your agent about a page, blocks, tasks and task boards, grids, Sources, layout preferences, database views, component APIs and chat Home customization |
+| `pages-maintenance` | Pages upkeep runtime, initial Home generation, automatic updates, the editor pass and text budget, stops in each workspace, workspace instructions, watches, catch-up and proposals |
 | `page-component-design` | Generated-component design conventions, theme tokens, sandbox limits and preview workflow |
 | `page-interactions` | Optional named views, text links, metric actions and block entries that open content inline, in drawers or dialogs |
-| `permissions` | Choosing Ask/Approve for me/Trust/YOLO or understanding approval grants |
-| `sessions-and-recovery` | Queueing, steering, Stop, reconnection, resuming interrupted tasks, native resume and fork |
-| `files-and-artifacts` | Finding files, uploading attachments, reusing sources and viewing websites |
-| `data-and-backups` | Recovering history, deletion, export, backup and migration |
-| `configuration` | Settings scope, authentication, CLI paths, environment, Pi web search, updates and the macOS background service |
+| `permissions` | Choosing Ask/Approve for me/Trust/YOLO, understanding approval grants and cards, the Needs you queue, requests from another machine, Agent Run access tiers and script workflows |
+| `sessions-and-recovery` | Queueing, steering, Stop, reconnection and stream replay, Michi continuing a turn by itself, resuming interrupted tasks, native resume and fork, and cleanup of the worktrees Michi made |
+| `files-and-artifacts` | Finding files, opening file and terminal links, the image viewer, uploading attachments, reusing sources, running shell code blocks and viewing websites |
+| `data-and-backups` | Recovering history, Trash and deletion, what Michi clears on its own, export, backup, moving your profile (`.michi-profile`) and migration |
+| `configuration` | Finding a setting, settings scope and Sync settings, authentication and Auth sign-in, CLI paths, environment, Pi web search, dictation, updates, the menu bar and sleep, and the macOS background service |
 | `performance-and-usage` | Slow responses, context, reasoning and usage/billing distinctions |
 | `privacy-and-data` | Data locations, external recipients, Michi Memory, logs and activity reporting |
 | `troubleshooting` | Finding an error/symptom and gathering useful evidence |
-| `custom-agents` | Experimental definitions, Runs, permissions and watches |
-| `crew` | Required Crew App/MCP/sessionApproval setup, Sync and Memory |
-| `remote-backend` | Remote launch, connecting by host/SSH/URL, tokens, updates and backend lifecycle |
-| `mobile-access` | Opening Michi on a phone through Tailscale, updating from the phone and phone panes |
+| `custom-agents` | Experimental delegation, Agent Runs, access tiers, permissions, watches, Run results and script workflows |
+| `crew` | Required Crew App/MCP/sessionApproval setup, signing in to Crew, keeping the App updated (Sync, then Approve update), Memory, tool approvals and the reasoning display |
+| `remote-backend` | Remote launch, connecting by host/SSH/URL, tokens, updates, Sync settings, sign-in recovery, working across machines and backend lifecycle |
+| `mobile-access` | Browser access: opening Michi on a phone or another computer through Tailscale, updating from the phone, the phone's title menu, drawer and composer, dictation, text size and terminals |
 
 ## Ask a question
 

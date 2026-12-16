@@ -31,8 +31,8 @@ export function NotificationsPane() {
     <>
       <SettingsSection title="Notifications">
         <SettingsRow label="Notify me" labelFor={levelId}
-          tip={`One level for every notification: your conversations, ${name}, scheduled jobs and agent runs, windows open or closed. `
-            + NOTIFICATION_OPTIONS.filter((option) => option.value !== 'off').map((option) => `${option.label}: ${option.description}`).join(' ')}
+          /* All's "also" adds to the narrower level, so that one reads first. */
+          tip={NOTIFICATION_OPTIONS.filter((option) => option.value !== 'off').reverse().map((option) => `${option.label}: ${option.description}`).join(' ')}
           control={(
             <select id={levelId} className="ui-select settings-row__select" value={prefs.notifications}
               onChange={(event) => { choice.mark(); setPref('notifications', event.target.value as typeof prefs.notifications); }}>

@@ -63,7 +63,7 @@ const RUNTIME_ID_GLOBS = [
   'backend/src/**/*.ts',
   'runtime/src/**/*.ts',
   '!backend/src/agents/pi/**',
-  '!runtime/src/adapters/{claude,codex,crew,kiro,antigravity}/**',
+  '!runtime/src/adapters/{claude,codex,crew,kiro,antigravity,acpRegistry}/**',
   '!**/*.test.ts',
 ];
 
@@ -71,7 +71,14 @@ const RUNTIME_ID_GLOBS = [
 const RUNTIME_PACKAGE_PREFIX = 'runtime/';
 
 const RUNTIME_IDS = new Set(['kiro', 'crew', 'claude', 'codex', 'pi', 'antigravity']);
-const RUNTIME_ID_TEXT = /(['"`])(?:kiro|crew|claude|codex|pi|antigravity)\1/;
+// ACP Registry agents have dynamic ids `acp-<registryId>`: a literal of that
+// form, or a prefix test for it, counts as `acp-*`. Their adapter directory
+// (runtime/src/adapters/acpRegistry/) owns the id form; everything else reads
+// AgentRuntime properties (fullAccess, userInstalled) instead.
+const REGISTRY_ID_PREFIX = 'acp-';
+const REGISTRY_ID_KEY = 'acp-*';
+const PREFIX_TESTS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'match', 'test']);
+const RUNTIME_ID_TEXT = /(['"`])(?:(?:kiro|crew|claude|codex|pi|antigravity)\1|acp-)/;
 const EQUALITY_OPERATORS = new Set([
   ts.SyntaxKind.EqualsEqualsEqualsToken,
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
@@ -354,9 +361,12 @@ function envReads(sourceFile) {
 
 function runtimeIdLiterals(sourceFile) {
   const counts = new Map();
+  const add = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
   const count = (node) => {
     const text = literalText(node);
-    if (text !== undefined && RUNTIME_IDS.has(text)) counts.set(text, (counts.get(text) ?? 0) + 1);
+    if (text === undefined) return;
+    if (RUNTIME_IDS.has(text)) add(text);
+    else if (text.startsWith(REGISTRY_ID_PREFIX)) add(REGISTRY_ID_KEY);
   };
   const visit = (node) => {
     if (ts.isBinaryExpression(node) && EQUALITY_OPERATORS.has(node.operatorToken.kind)) {
@@ -364,6 +374,14 @@ function runtimeIdLiterals(sourceFile) {
       count(node.right);
     } else if (ts.isCaseClause(node)) {
       count(node.expression);
+    } else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && PREFIX_TESTS.has(node.expression.name.text) && node.arguments.length >= 1) {
+      // `id.startsWith('acp-')`, and `/^acp-/.test(id)` through its regex literal.
+      const argument = node.arguments[0];
+      const text = literalText(argument);
+      if (text !== undefined && text.startsWith(REGISTRY_ID_PREFIX)) add(REGISTRY_ID_KEY);
+      const pattern = node.expression.expression;
+      if (node.expression.name.text === 'test' && ts.isRegularExpressionLiteral(pattern) && pattern.text.includes(REGISTRY_ID_PREFIX)) add(REGISTRY_ID_KEY);
     }
     ts.forEachChild(node, visit);
   };

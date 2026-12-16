@@ -13,6 +13,7 @@ import { BranchTitle, BranchStatusLabel } from './BranchAnchorRow';
 import { ArrowUpRightIcon, BranchIcon, ChatIcon, EditIcon, ReplyIcon } from './icons';
 import { ReplyCardEditor, ReplyEditSheet, ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
 import { isImeComposing } from '../../lib/ime';
+import { blockRect, passageBlock } from './passageBlock';
 
 export interface BranchQuoteAnchor {
   childNodeId: string;
@@ -169,6 +170,35 @@ function cardLabel(branches: number, replies: number): string {
   return `${branches + replies} items on this passage`;
 }
 
+/** Where the card opens, and the box the pointer may cross to reach it. */
+interface CardPlace {
+  top: number;
+  /** The block the card sits beside; null when it sits by the passage. */
+  block: DOMRect | null;
+}
+
+/**
+ * Below the passage's block, or above it when the viewport has no room below,
+ * so the card covers none of it. A block too tall for either keeps the card
+ * by the passage.
+ */
+function placeCard(passage: DOMRect, block: DOMRect | null, height: number): CardPlace {
+  if (block) {
+    if (block.bottom + CARD_GAP + height <= window.innerHeight - VIEWPORT_MARGIN) return { top: block.bottom + CARD_GAP, block };
+    if (block.top - CARD_GAP - height >= VIEWPORT_MARGIN) return { top: block.top - CARD_GAP - height, block };
+  }
+  return {
+    top: passage.bottom + CARD_GAP + height > window.innerHeight
+      ? Math.max(VIEWPORT_MARGIN, passage.top - height - CARD_GAP)
+      : passage.bottom + CARD_GAP,
+    block: null,
+  };
+}
+
+function inside(r: DOMRect | null | undefined, x: number, y: number, pad = 0): boolean {
+  return !!r && r.width > 0 && x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+}
+
 /** Hides the card that is open, so moving between passages never shows two. */
 let hideOpenCard: (() => void) | null = null;
 
@@ -229,6 +259,7 @@ function drawUnderline(span: HTMLElement): () => void {
 export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, children }: BranchQuoteUnderlineProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  const [block, setBlock] = useState<DOMRect | null>(null);
   const [cardHeight, setCardHeight] = useState(ESTIMATED_CARD_HEIGHT);
   const spanRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -236,6 +267,7 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
   const focusCardRef = useRef(false);
   const refocusRef = useRef(false);
   const cardId = useId();
+  const placeRef = useRef<CardPlace | null>(null);
   const edit = useContext(ReplyQuoteEditContext);
   const phone = usePhoneLayout();
   // The reply whose editor is open in the card; on a phone, the one in the sheet.
@@ -277,7 +309,12 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
       hideOpenCard?.();
       hideOpenCard = hide;
     }
-    if (spanRef.current) setRect(spanRef.current.getBoundingClientRect());
+    const span = spanRef.current;
+    if (span) {
+      setRect(span.getBoundingClientRect());
+      const elements = passageBlock(span);
+      setBlock(elements ? blockRect(elements) : null);
+    }
     setOpen(true);
   }, [cancelClose, hide]);
 
@@ -309,6 +346,8 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
         return;
       }
       setRect(next);
+      const elements = passageBlock(span);
+      setBlock(elements ? blockRect(elements) : null);
     };
     const schedule = () => {
       if (frame === null) frame = requestAnimationFrame(track);
@@ -321,6 +360,17 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
       if (!span || !(target instanceof Node) || !target.contains(span)) return;
       if (target instanceof Element) scroller = target;
       schedule();
+    };
+    // A card beside the block is reached across the block: the pointer keeps
+    // it while it stays on the block, the gap or the card.
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      const place = placeRef.current;
+      if (!place?.block || spanRef.current?.matches(':hover')) return;
+      const { clientX: x, clientY: y } = event;
+      if (inside(cardRef.current?.getBoundingClientRect(), x, y, CARD_GAP)) return;
+      if (inside(place.block, x, y, CARD_GAP)) cancelClose();
+      else scheduleHide();
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
@@ -342,16 +392,18 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', schedule);
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointermove', onPointerMove, true);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', schedule);
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointermove', onPointerMove, true);
       window.removeEventListener('keydown', onKeyDown);
       if (hideOpenCard === hide) hideOpenCard = null;
     };
-  }, [open, hide]);
+  }, [open, hide, cancelClose, scheduleHide]);
 
   useLayoutEffect(() => {
     const card = cardRef.current;
@@ -390,6 +442,9 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
   const interactive = branches || (!!edit && replies.some((r) => r.draft));
   const replyTone = replies.some((r) => r.kind === 'comment') ? '' : ' is-quote';
 
+  const place = open && rect ? placeCard(rect, block, cardHeight) : null;
+  placeRef.current = place;
+
   const leavesCard = (next: EventTarget | null) => {
     const node = next instanceof Node ? next : null;
     return !cardRef.current?.contains(node) && !spanRef.current?.contains(node);
@@ -409,7 +464,12 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
         // Touch has no hover: a tap opens the card (onClick) and a tap
         // elsewhere closes it.
         onPointerEnter={(event) => { if (event.pointerType !== 'touch') show(); }}
-        onPointerLeave={(event) => { if (event.pointerType !== 'touch') scheduleHide(); }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'touch') return;
+          // Still on the block on its way to the card beside it.
+          if (inside(placeRef.current?.block, event.clientX, event.clientY)) return;
+          scheduleHide();
+        }}
         onClick={show}
         onFocus={interactive ? () => { if (!refocusRef.current) show(); } : undefined}
         onBlur={interactive ? (event) => { if (leavesCard(event.relatedTarget)) scheduleHide(); } : undefined}
@@ -427,7 +487,7 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
       >
         {children}
       </span>
-      {open && rect && createPortal(
+      {place && rect && createPortal(
         <div
           ref={cardRef}
           id={cardId}
@@ -440,10 +500,7 @@ export function BranchQuoteUnderline({ anchors, replies = NO_REPLIES, markKeys, 
               Math.max(VIEWPORT_MARGIN, rect.left),
               Math.max(VIEWPORT_MARGIN, window.innerWidth - Math.min(CARD_WIDTH, window.innerWidth - 2 * VIEWPORT_MARGIN) - VIEWPORT_MARGIN),
             ),
-            top:
-              rect.bottom + CARD_GAP + cardHeight > window.innerHeight
-                ? Math.max(VIEWPORT_MARGIN, rect.top - cardHeight - CARD_GAP)
-                : rect.bottom + CARD_GAP,
+            top: place.top,
           }}
           onPointerEnter={cancelClose}
           onPointerLeave={(event) => { if (event.pointerType !== 'touch') scheduleHide(); }}

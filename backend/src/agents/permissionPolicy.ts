@@ -201,7 +201,7 @@ const ARTIFACT_READ_TOOLS: ReadonlySet<string> = new Set<string>(ARTIFACT_READ_T
 // grant must not stand in for the card, so the runtime lets them through and
 // the tool decides. Michi's own only (isMichiTool): another server's tool of
 // the same name asks as any tool does.
-const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings', 'update_workspace_instructions']);
+const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads']);
 
 // The plan card is the consent: proposing runs nothing, and the list is read-only.
 const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models', 'propose_workflow', 'run_workflow']

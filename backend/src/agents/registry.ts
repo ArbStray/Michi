@@ -5,6 +5,10 @@ export function registerRuntime(runtime: AgentRuntime): void {
   getRuntimeManager().register(runtime);
 }
 
+export function unregisterRuntime(id: RuntimeId): void {
+  getRuntimeManager().unregister(id);
+}
+
 export function getRuntime(id: RuntimeId): AgentRuntime | undefined {
   return getRuntimeManager().get(id);
 }

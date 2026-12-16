@@ -5,6 +5,7 @@ import { openBackgroundWork, useBackgroundWorkNodeId } from '../backgroundWork/b
 import { useConversationSubagent, useSubagentToneCounts } from '../backgroundWork/useConversationSubagent';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { FadeOnChange, GlyphSwap } from '../agentBlockMotion';
+import { AgentRunTierMark } from '../agentRuns/AgentRunControls';
 import { ClearedSteps } from './ClearedSteps';
 import { CloseIcon, PanelRightOpenIcon, SubagentIcon } from '../icons';
 import { HoverTip } from '../../ui/Popover';
@@ -190,6 +191,8 @@ export function SubagentSummaryLine({
         {name}
       </span>
       {summary ? <SubagentSummaryText summary={summary} /> : <span style={{ flex: 1 }} />}
+      {/* An Agent Run whose changes land at once says so with its tier's glyph. */}
+      {subagent && <AgentRunTierMark sessionId={subagent.sessionId} />}
       <span style={{ flexShrink: 0, paddingLeft: 8, display: 'inline-flex', alignItems: 'baseline', gap: 5 }}>
         {callWord ? <span style={{ fontSize: statusSize, color: 'var(--term-muted)' }}>{callWord}</span> : <>
           {/* The leading glyph names the kind; the dot says the state. */}
@@ -243,12 +246,23 @@ function subagentCountParts(counts: Readonly<Record<SubagentTone, number>>) {
 }
 
 /**
+ * Every agent counts as Done: nothing runs, failed or stopped. A stopped one
+ * keeps the line, as the roster cannot tell a stop the person made from an
+ * agent that was interrupted (owner 2026-12-15).
+ */
+function rosterAllDone(counts: Readonly<Record<SubagentTone, number>>): boolean {
+  return counts.completed + counts.ended > 0
+    && counts.running + counts.background + counts.failed + counts.cancelled === 0;
+}
+
+/**
  * The conversation's inline roster (inlineSubagentRoster) as one line of
- * counts: "Subagents  1 Running · 6 Done · 2 Stopped  Details". It takes
+ * counts: "Subagents  1 Running · 2 Done · 1 Failed  Details". It takes
  * the line chrome's grid and type (AgentLineBlocks.css), so its words start
  * where a run's words do. The line opens the Background work drawer on
  * these agents, which lists each; the transcript does not repeat their
- * results.
+ * results. Once all are Done the answer's meta line counts them instead
+ * (MessageSubagentsMeta) and this line is gone.
  */
 export function MessageSubagents({ subagents }: { subagents: readonly SubagentInfo[] }) {
   const nodeId = useBackgroundWorkNodeId();
@@ -256,7 +270,7 @@ export function MessageSubagents({ subagents }: { subagents: readonly SubagentIn
   const phone = usePhoneLayout();
   // Counted as the drawer's rows show them, not by each copy's own status.
   const counts = useSubagentToneCounts(nodeId, subagents);
-  if (subagents.length === 0) return null;
+  if (subagents.length === 0 || rosterAllDone(counts)) return null;
   const parts = subagentCountParts(counts);
   const content = (
     <>
@@ -309,5 +323,58 @@ export function MessageSubagents({ subagents }: { subagents: readonly SubagentIn
         </button>
       </HoverTip>
     </section>
+  );
+}
+
+/**
+ * The same roster once every agent is Done: one part of the answer's meta
+ * line, "◇ 3 agents" ("◇ 3" on a phone, where the words do not fit beside
+ * Explore further). It shows when the meta line does: at rest under the
+ * latest answer, on hover or a tap under an earlier one. It opens the
+ * Background work drawer on these agents, as the line does.
+ */
+export function MessageSubagentsMeta({ subagents }: { subagents: readonly SubagentInfo[] }) {
+  const nodeId = useBackgroundWorkNodeId();
+  const hintId = useId();
+  const phone = usePhoneLayout();
+  const counts = useSubagentToneCounts(nodeId, subagents);
+  if (subagents.length === 0 || !rosterAllDone(counts)) return null;
+  const count = subagents.length;
+  const name = `${count} ${count === 1 ? 'subagent' : 'subagents'}`;
+  const content = (
+    <>
+      <SubagentIcon size={11} />
+      <span>{phone ? count : `${count} ${count === 1 ? 'agent' : 'agents'}`}</span>
+    </>
+  );
+  if (!nodeId) {
+    return (
+      <span className="t-answer-meta__part">
+        <span data-testid="message-subagents-meta" className="t-answer-meta__agents" role="img" aria-label={name}>{content}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="t-answer-meta__part">
+      <HoverTip label="Show in background work">
+        <button
+          type="button"
+          data-testid="message-subagents-meta"
+          className="t-answer-meta__agents"
+          aria-label={name}
+          aria-haspopup="dialog"
+          aria-describedby={hintId}
+          // The meta text's usage title is not this button's.
+          title=""
+          onClick={(e) => {
+            e.stopPropagation();
+            openBackgroundWork({ nodeId, subagentIds: subagents.map((subagent) => subagent.sessionId) });
+          }}
+        >
+          {content}
+        </button>
+      </HoverTip>
+      <span id={hintId} hidden>Show in background work</span>
+    </span>
   );
 }

@@ -87,7 +87,7 @@ function ProgressRow({ run }: { run: WorkflowRunDtoV1 }) {
           <span
             key={node.id}
             title={`${node.title} · ${node.status}`}
-            className={node.status === 'running' ? 'workflow-run-card__segment term-dot-i--run' : 'workflow-run-card__segment'}
+            className="workflow-run-card__segment"
             style={{
               background: node.status === 'completed' ? SEGMENT_COLOR.completed
                 : node.status === 'queued' || node.status === 'skipped' ? 'var(--term-line)' : NODE_STATUS_COLOR[node.status],

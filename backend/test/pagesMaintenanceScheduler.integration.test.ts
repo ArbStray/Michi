@@ -6,7 +6,8 @@ import { afterEach, beforeEach, mock, test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyTurnEvent, createDurableTurn, type ChatStreamEvent } from 'michi-shared';
+import { applyTurnEvent, createDurableTurn, type ChatStreamEvent, type DurableMessageMetadata } from 'michi-shared';
+import { maintenanceContextPrompt } from '../src/agents/maintenancePolicy';
 import type { AgentRuntime } from '../src/agents/types';
 import { registerRuntime } from '../src/agents/registry';
 import { updateAgentConfig } from '../src/services/agentConfig';
@@ -93,10 +94,11 @@ async function until(predicate: () => boolean): Promise<void> {
   assert.fail('condition did not become true');
 }
 
-function completeSource(turnId: string, userText: string, assistantText: string): void {
+function completeSource(turnId: string, userText: string, assistantText: string, userMetadata?: DurableMessageMetadata): void {
   const nodeId = `source-node-${turnId}`;
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,status,created_at) VALUES(?, 'ws', 'chat', 'idle', ?)").run(nodeId, now);
-  let turn = createDurableTurn({ turnId, assistantId: `assistant-${turnId}`, nodeId, workspaceId: 'ws', displayUserText: userText, startedAt: now });
+  let turn = createDurableTurn({ turnId, assistantId: `assistant-${turnId}`, nodeId, workspaceId: 'ws', displayUserText: userText, startedAt: now,
+    ...(userMetadata ? { userMetadata, selfInitiated: true, keepUserMessage: true } : {}) });
   beginTurn(turn);
   turn = applyTurnEvent(turn, { event: 'chunk', data: { seq: 1, text: assistantText } } as ChatStreamEvent);
   finalizeTurn(applyTurnEvent(turn, { event: 'done', data: { seq: 2, stopReason: 'end_turn' } } as ChatStreamEvent));
@@ -191,6 +193,36 @@ function describeTest(): void {
     run.resolve();
     await until(() => scheduler.getJob(run.job.id).activeRunId === null);
   }
+
+  test('queues an Agent Run wake for Pages, labels Michi input, and resumes its unfinished plan', async () => {
+    const { scheduler, executor, jobId } = fixture();
+    try {
+      const prompt = 'Background Agent work reached its Watch condition.';
+      completeSource('wake-merge', prompt, 'Reviewed the Run and merged its commit into dev.',
+        { agentRunWake: { kind: 'end', runIds: ['run-1'] } });
+      const run = await beginManagedRun(scheduler, executor, jobId);
+      assert.deepEqual(run.hooks.maintenanceContext!.sources.map(s => s.sourceTurnId), ['wake-merge']);
+      const read = checked<{ inputOrigin: string; parts: Array<{ content: string }> }>(
+        tool(run, 'maintenance_read_source').execute({ sourceTurnId: 'wake-merge' }));
+      assert.equal(read.inputOrigin, 'agent_run_wake');
+      assert.deepEqual(read.parts.map(p => p.content), [prompt, 'Reviewed the Run and merged its commit into dev.']);
+      const instructions = maintenanceContextPrompt(run.hooks.maintenanceContext!);
+      assert.match(instructions, /Agent Run ending started the turn/);
+      assert.match(instructions, /not the person's words or approval/);
+      assert.match(instructions, /status the person set stays protected/);
+      await finish(scheduler, run);
+      assert.equal(getMaintenanceConfig('ws', OWNER)!.completionCursor, 0, 'unfinished routing keeps the cursor');
+      const resumed = await beginManagedRun(scheduler, executor, jobId);
+      assert.equal(resumed.hooks.maintenanceContext!.planId, run.hooks.maintenanceContext!.planId);
+      assert.deepEqual(resumed.hooks.maintenanceContext!.sources.map(s => s.sourceTurnId), ['wake-merge']);
+      acknowledgeSource(resumed, 'wake-merge');
+      checked(tool(resumed, 'maintenance_route_source').execute({ sourceTurnId: 'wake-merge', candidates: [], reason: 'No page tracks this merge' }));
+      await finish(scheduler, resumed);
+      assert.equal(getMaintenancePlan(resumed.hooks.maintenanceContext!.planId, OWNER)?.state, 'terminal');
+    } finally {
+      await scheduler.stop();
+    }
+  });
 
   test('generic scheduled-job edits cannot escape the managed maintenance execution profile', () => {
     const { scheduler, jobId } = fixture();

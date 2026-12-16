@@ -31,6 +31,7 @@ import {
   HistoryToolbar, SelectionBar, usePageTrash,
 } from './HistoryList';
 import { useFocusAfterChange } from './useFocusAfterChange';
+import { useStructureComplete } from '../../../../state/structureCompleteness';
 
 type Filter = 'all' | TrashEntry['kind'] | 'expiring';
 const KIND_LABEL: Record<TrashEntry['kind'], string> = { thread: 'Thread', page: 'Page', workspace: 'Workspace' };
@@ -62,6 +63,7 @@ function StandaloneTrash(props: TrashProps) {
 
 function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof usePageTrash> }) {
   const { projects, hydrated, restoreDeletion, purgeDeletionAsync, emptyTrashAsync, revealNode, restoreProject, purgeProject, selectProject } = useChatStore();
+  const structureComplete = useStructureComplete();
   const nodes = useChatNodesSnapshot();
   const { prefs, setPref } = usePrefs();
   const ttl = prefs.trashTTLDays;
@@ -217,10 +219,10 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     const refocus = focusNearby(entries?.map(entryKey) ?? []);
     const [only] = entries ?? [];
     const message = !entries
-      ? `Permanently delete all ${plural(total, 'item')} in Trash, including the contents of deleted workspaces? This cannot be undone.`
+      ? `Permanently delete all ${plural(total, 'item')} in Trash, including the contents of deleted workspaces? This can’t be undone.`
       : entries.length > 1
-        ? `Permanently delete ${plural(entries.length, 'item')}${entries.some(entry => entry.kind === 'workspace') ? ', including the contents of deleted workspaces' : ''}? This cannot be undone.`
-        : `Permanently delete ${only.kind} "${entryTitle(only)}"${only.kind === 'workspace' ? ' and all of its contents' : only.kind === 'thread' ? ` (${plural(only.group.members.length, 'chat')})` : ` and ${plural(only.page.pages.length - 1, 'child page')}`}? This cannot be undone.`;
+        ? `Permanently delete ${plural(entries.length, 'item')}${entries.some(entry => entry.kind === 'workspace') ? ', including the contents of deleted workspaces' : ''}? This can’t be undone.`
+        : `Permanently delete ${only.kind} “${entryTitle(only)}”${only.kind === 'workspace' ? ' and all of its contents' : only.kind === 'thread' ? ` (${plural(only.group.members.length, 'chat')})` : ` and ${plural(only.page.pages.length - 1, 'child page')}`}? This can’t be undone.`;
     try {
       const confirmed = await confirmDialog({
         title: !entries ? 'Empty Trash?' : entries.length > 1 ? `Delete ${plural(entries.length, 'item')} permanently?` : 'Delete permanently?',
@@ -269,7 +271,7 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
     const doomed = days > 0 && (ttl <= 0 || days < ttl) ? groupsPastRetention(sections, days, Date.now()) : [];
     if (doomed.length && !(await confirmDialog({
       title: `Delete ${plural(doomed.length, 'thread')} now?`,
-      message: `${doomed.length === 1 ? 'One thread has' : `${doomed.length} threads have`} been in Trash longer than ${plural(days, 'day')}. ${doomed.length === 1 ? 'It is' : 'They are'} deleted permanently as soon as this changes. This cannot be undone.`,
+      message: `${doomed.length === 1 ? 'One thread has' : `${doomed.length} threads have`} been in Trash longer than ${plural(days, 'day')}. ${doomed.length === 1 ? 'It is' : 'They are'} deleted permanently as soon as this changes. This can’t be undone.`,
       confirmLabel: 'Delete and change', danger: true,
     }))) return;
     setPref('trashTTLDays', days);
@@ -304,13 +306,14 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
   </div>;
 
   let list: React.ReactNode;
-  if (!hydrated) list = <HistoryLoading label="Loading Trash" />;
+  // Trashed threads come with the full read after a first screen: none yet is not none.
+  if (!hydrated || (!total && !structureComplete)) list = <HistoryLoading label="Loading Trash" />;
   else if (!total) list = <HistoryEmpty icon={TrashIcon} title="Trash is empty">
     Deleted threads, pages and workspaces appear here.
   </HistoryEmpty>;
   else if (!visible.length) list = <HistoryEmpty icon={SearchIcon} title="No matching items"
     action={<Button size="sm" onClick={() => { setQuery(''); setFilter('all'); search.current?.focus(); }}>Show all items</Button>}>
-    {needle ? `Nothing in Trash matches "${query.trim()}".` : 'Nothing of this kind is in Trash.'}
+    {needle ? `Nothing in Trash matches “${query.trim()}”.` : 'Nothing of this kind is in Trash.'}
   </HistoryEmpty>;
   else list = groupByBucket(visible, entryDeletedAt, now).map(group => <HistoryGroup key={group.bucket} title={group.bucket} count={group.items.length} countScope={`${filter}:${needle}`} population={total}>{group.items.map(row)}</HistoryGroup>);
 
@@ -341,13 +344,12 @@ function TrashContents({ onNav, pages }: TrashProps & { pages: ReturnType<typeof
       </>}
     </HistoryToolbar>}
     <SettingsNote>{hydrated && visible.length > 0 && !needle && (filter === 'expiring'
-      ? <div className="settings-history__notice" role="status"><ClockIcon aria-hidden="true" /><span>Showing threads deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('all')}>Show all</Button></div>
+      ? <div className="settings-history__notice" role="status"><ClockIcon aria-hidden="true" /><span>Showing threads that will be deleted within 3 days.</span><Button size="sm" onClick={() => setFilter('all')}>Show all</Button></div>
       : expiring.length > 0 && <div className="settings-history__notice"><ClockIcon aria-hidden="true" /><span>{plural(expiring.length, 'thread')} will be deleted automatically within 3 days.</span><Button size="sm" onClick={() => setFilter('expiring')}>Show them</Button></div>)}</SettingsNote>
     {error && <ErrorBar text={error} onDismiss={() => setError(null)} />}
     <div data-history-selecting={selecting || undefined}>{list}</div>
     {total > 0 && <SettingsSection title="Empty Trash">
       <SettingsRow label="Empty Trash"
-        description={`Permanently delete all ${plural(total, 'item')}, including what’s inside deleted workspaces.`}
         control={<Button danger disabled={!hydrated || busy} onClick={() => { void purge(); }}>{busy ? 'Working…' : 'Empty Trash…'}</Button>} />
     </SettingsSection>}
     <AnimatePresence>{menu && menuEntry && !busy && <TrashMenu key={menuOpenKey(menu)} anchor={menu.anchor} onClose={() => setMenu(null)}

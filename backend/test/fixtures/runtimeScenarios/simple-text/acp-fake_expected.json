@@ -1,0 +1,14 @@
+[
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Hello."
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "end_turn"
+    }
+  }
+]

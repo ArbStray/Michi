@@ -39,7 +39,7 @@ export function BackgroundPane({ onOpenScheduled }: { onOpenScheduled?: () => vo
       <LifetimeRows lifetime={lifetime} phone={phone} />
       {!phone && keepRunningShown(service) && (
         <SettingsNavRow label={KEEP_RUNNING_LABEL} description={`Keeps jobs running and lets ${name} notify you after you quit.`}
-          tip="Settings › Machines › Local" onOpen={() => openSettingsPage('machines', KEEP_RUNNING_LABEL)} />
+          onOpen={() => openSettingsPage('machines', KEEP_RUNNING_LABEL)} />
       )}
       {onOpenScheduled && (
         <SettingsNavRow label="Manage scheduled jobs" onOpen={onOpenScheduled} />

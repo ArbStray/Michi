@@ -15,7 +15,7 @@ const POLICY = {
   profiles: { 'codex-quick': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'xhigh', serviceTier: 'ultrafast' } },
   rules: [
     { taskClass: 'simple_research', profile: 'codex-quick', access: 'read_only', when: 'One clear question, nothing to change' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'git_worktree' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'worktree' },
   ],
   limits: { maxConcurrentPerChat: 3 },
 };
@@ -130,7 +130,7 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   await expect(card.locator('.dp-tag')).toHaveText(['Simple research', 'Simple exec']);
   await expect(card.locator('.dp-model')).toHaveText(['GPT-6.1 Sol', 'GPT-6.1 Sol']);
   await expect(card.locator('.dp-line').first().locator('.mm-pill')).toHaveText(['Extra high', 'Ultrafast', 'Read-only']);
-  await expect(card.locator('.dp-line').last().locator('.mm-pill')).toHaveText(['Extra high', 'Ultrafast', 'worktree']);
+  await expect(card.locator('.dp-line').last().locator('.mm-pill')).toHaveText(['Extra high', 'Ultrafast', 'Git worktree']);
   await expect(card.locator('.gmeta')).toHaveCount(0);
   await card.getByRole('button', { name: 'Save rules' }).click();
   await expect(card).toHaveAttribute('data-state', 'confirmed');
@@ -158,10 +158,56 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
   await expect(picker).toHaveCount(0);
   await expect(target).toBeFocused();
   await expect(settings.getByRole('heading', { level: 1, name: 'Simple exec' })).toBeVisible();
-  await expect(settings.getByRole('radio', { name: 'Whole workspace' })).toBeChecked();
+  // Access is a ladder of the four tiers, lowest first; the route's own is chosen and offers Limit to folders.
+  const access = settings.getByRole('radiogroup', { name: 'Access' });
+  await expect(access.locator('.settings-radio__label')).toHaveText(['Read-only', 'Git worktree', 'Workspace folder', 'Full access']);
+  await expect(access.getByRole('radio', { name: 'Git worktree' })).toBeChecked();
+  await expect(access.getByRole('checkbox', { name: 'Limit to folders' })).not.toBeChecked();
   await settings.locator('.settings-history__back').click();
   await expect(settings.getByRole('button', { name: 'Simple exec' })).toBeFocused();
   expect(errors).toEqual([]);
+});
+
+test('a proposal that changes the saved policy lists each change after a badge of one width', async ({ page }) => {
+  // The policy in force: one route changes, one is added, one is removed.
+  const current = {
+    version: 1, scope: 'workspace', scopeId: 'd-ws', revision: 2, updatedAt: 2, ...POLICY,
+    rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'worktree' }, { taskClass: 'review', profile: 'codex-quick', access: 'read_only' }],
+  };
+  const custom = async (route: Route): Promise<boolean> => {
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace(/^.*\/api/, '');
+    const json = async (body: unknown) => { await route.fulfill({ json: body }); return true; };
+    if (path === '/agent/status') {
+      return json({
+        runtime: 'claude', label: 'Claude Code', hasRequiredKey: true, customAgentsEnabled: true, capabilities: CAPABILITIES,
+        availableRuntimes: [{ id: 'claude', label: 'Claude Code', available: true }, { id: 'codex', label: 'Codex', available: true }],
+      });
+    }
+    if (path === '/agent/runtime-catalog') return json({ models: url.searchParams.get('runtime') === 'codex' ? [SOL] : [], providers: [], capabilities: CAPABILITIES });
+    if (path === '/delegation-policy-drafts/dp_1') return json({ draft: { ...draft('pending'), baseRevision: 2 }, current });
+    if (path === '/delegation-policies-view/workspace/d-ws') return json(view(current));
+    if (path === '/delegation-policies-view/user') return json(view(null));
+    if (path === '/agents') return json({ definitions: [] });
+    if (path === '/agent-runs') return json({ runs: [] });
+    if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
+    return false;
+  };
+  await installMockApi(page, { workspaces: [WORKSPACE], custom });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
+  await page.goto('/');
+  await openThreadFromSidebar(page, 'Sub-agents');
+
+  const changes = page.locator('[data-msg-id="d-answer"]').getByTestId('delegation-policy-card').locator('.dp-changes > li');
+  await expect(changes.locator('.gbadge')).toHaveText(['Changed', 'Added', 'Removed']);
+  // "Removed" is the widest word: its badge holds it without pushing its line further right than the others.
+  const lines = await changes.evaluateAll((items) => items.map((item) => {
+    const badge = item.querySelector('.gbadge')!;
+    return { badge: badge.getBoundingClientRect().width, text: item.lastElementChild!.getBoundingClientRect().left, overflow: badge.scrollWidth - badge.clientWidth };
+  }));
+  expect(new Set(lines.map((line) => line.badge)).size).toBe(1);
+  expect(new Set(lines.map((line) => line.text)).size).toBe(1);
+  expect(lines.map((line) => line.overflow)).toEqual([0, 0, 0]);
 });
 
 test('with agent leaves the scope’s words in a chat’s composer, focused, and closes Settings', async ({ page }) => {

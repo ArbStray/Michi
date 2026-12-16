@@ -1,3 +1,4 @@
+import { expectDecisionSize } from '../fixtures/decisionSize';
 import fs from 'node:fs';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { installMockApi, bootWithWorkspace, sseBody } from '../fixtures/mockApi';
@@ -249,6 +250,7 @@ test.describe('chat blocks', () => {
     await expect(page.getByText('A few details first.', { exact: true })).toBeVisible();
     // Nothing is marked required: a chat form sends what is filled in.
     await expect(formCard(page).getByText('*', { exact: true })).toHaveCount(0);
+    await expectDecisionSize(formCard(page).locator('.t-cb-foot').getByRole('button'));
 
     await formCard(page).getByRole('textbox', { name: 'City' }).fill('Lisbon');
     await formCard(page).getByRole('textbox', { name: 'Nights' }).fill('3');

@@ -34,7 +34,7 @@ export const POLICY: DelegationPolicyV1 = {
   },
   rules: [
     { taskClass: 'review', profile: 'kiro', access: 'read' },
-    { taskClass: 'implement', profile: 'codex', access: 'write' },
+    { taskClass: 'implement', profile: 'codex', access: 'worktree' },
   ],
 };
 

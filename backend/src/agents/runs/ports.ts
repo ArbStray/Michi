@@ -309,6 +309,9 @@ export interface AgentRunCoordinatorPorts {
 }
 
 export interface SpawnCoordinatedRunInput {
+  /** Internal durable peer request identity; never sourced from tool arguments. */
+  fixedRunId?: string;
+  outsideSourced?: true;
   operationId: string;
   ownerUserId: string;
   workspaceId: string;

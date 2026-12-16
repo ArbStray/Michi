@@ -1,0 +1,14 @@
+[
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Working."
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "cancelled"
+    }
+  }
+]

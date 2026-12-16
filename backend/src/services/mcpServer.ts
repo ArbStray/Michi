@@ -44,8 +44,11 @@ import { imageEventPayload } from "michi-runtime/internal/core/showImage";
 import { z } from "zod";
 import { FORM_FIELD_JSON_SCHEMA } from "michi-shared";
 import {
-    TEMPORARY_CHAT_MESSAGE, listThreads, paneArgumentNodeIds, readNode, readNodeOverview, searchMessages, temporaryChatRefuses,
+    TEMPORARY_CHAT_MESSAGE, paneArgumentNodeIds, temporaryChatRefuses,
 } from "./globalContext";
+import {
+    inspectPaneAnywhere, listThreadsAnywhere, readNodeAnywhere, readNodeOverviewAnywhere, readPaneOutputAnywhere, searchMessagesAnywhere,
+} from "./crossMachine/crossMachineReads";
 import { getNodeSessionBinding } from "./dbRepository";
 import {
     listEnabledBuiltinTools,
@@ -60,8 +63,6 @@ import {
 import { assistantPurposeOf, isAssistantWorkspace } from "../assistant/identity";
 import { assistantToolsFor, runAssistantTool } from "../assistant/tools";
 import {
-    inspectPaneTool,
-    readPaneOutputTool,
     listPanesTool,
     waitPaneTool,
     type PaneInspectionToolBinding,
@@ -89,6 +90,8 @@ import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "../agents/artifactTo
 import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
 import { askUserApprover } from "../agents/hostApproval";
 import { WORKSPACE_INSTRUCTIONS_TOOL, workspaceInstructionsTool } from "../agents/workspaceInstructionsTool";
+import { CHAT_EDIT_TOOLS } from "../agents/chatEditTools";
+import { manageThreadsTool } from "../agents/manageThreadsTool";
 import {
     AGENT_RUN_TOOL_NAMES,
     RUN_EXTERNAL_TOOL_NAMES, isRunExternalTool,
@@ -721,7 +724,17 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
     for (const name of ['read_settings', 'update_settings'] as const) {
         if (!exposes(name) || isRunOwner(slot.owner)) continue;
         registerTool(name, { ...builtinRegistration(name), annotations: { readOnlyHint: name === 'read_settings' } },
-            (args) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args));
+            (args) => chatSettingsTool(name, { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId }, args, askUserApprover(slot.onAskUser, "Settings")));
+    }
+    // The open window makes the change; Trash, and any change after outside content, asks on its own card (agents/manageThreadsTool.ts).
+    if (exposes("manage_threads") && !isRunOwner(slot.owner)) {
+        registerTool("manage_threads", {
+            ...builtinRegistration("manage_threads"),
+            annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+        }, args => manageThreadsTool(
+            { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId, isAgentRun: isRunOwner(slot.owner) },
+            args, askUserApprover(slot.onAskUser, "Threads"),
+        ));
     }
     // Its own single-use card asks the user every time (agents/workspaceInstructionsTool.ts).
     if (exposes(WORKSPACE_INSTRUCTIONS_TOOL) && !isRunOwner(slot.owner)) {
@@ -731,6 +744,16 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         }, (args) => workspaceInstructionsTool(
             { ownerUserId: slot.ownerUserId, workspaceId: resolveSlotBinding(slot).workspaceId },
             args, askUserApprover(slot.onAskUser, "Instructions"),
+        ));
+    }
+    for (const [name, { tool, header }] of Object.entries(CHAT_EDIT_TOOLS)) {
+        if (!exposes(name) || isRunOwner(slot.owner) || !listEnabledBuiltinTools().some(builtin => builtin.name === name)) continue;
+        registerTool(name, {
+            ...builtinRegistration(name),
+            annotations: { readOnlyHint: false, destructiveHint: name !== 'update_user_instructions', openWorldHint: false },
+        }, (args) => tool(
+            { ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId, isAgentRun: false },
+            args, askUserApprover(slot.onAskUser, header),
         ));
     }
     const docsTool = listEnabledBuiltinTools().find(tool => tool.name === 'michi_docs');
@@ -915,6 +938,9 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
 
     // A temporary chat reads no other conversation, and no other reads it (globalContext.temporaryChatRefuses).
     const temporaryChat = { content: [{ type: "text" as const, text: TEMPORARY_CHAT_MESSAGE }] };
+    // Another machine's read that did not run (crossMachine/crossMachineReads.ts) is an error; this machine's reads answer as they did.
+    const withError = <T extends { content: Array<{ type: "text"; text: string }> }>(response: T, result: object) =>
+        ("isError" in result && result.isError ? { ...response, isError: true } : response);
 
     if (exposes("list_threads")) registerTool(
         "list_threads",
@@ -922,14 +948,14 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         async (args) => {
             const binding = resolveSlotBinding(slot);
             if (temporaryChatRefuses(binding.nodeId)) return temporaryChat;
-            const result = listThreads(
+            const result = await listThreadsAnywhere(
                 binding.workspaceId,
                 slot.ownerUserId,
                 typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
                 binding.nodeId ?? undefined,
-                { includeScheduledRuns: args?.includeScheduledRuns === true },
+                { includeScheduledRuns: args?.includeScheduledRuns === true, machine: typeof args?.machine === "string" ? args.machine : undefined },
             );
-            return { content: [{ type: "text", text: result.text }] };
+            return withError({ content: [{ type: "text", text: result.text }] }, result);
         },
     );
 
@@ -939,15 +965,15 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         async (args) => {
             const binding = resolveSlotBinding(slot);
             if (temporaryChatRefuses(binding.nodeId)) return temporaryChat;
-            const result = await searchMessages(
+            const result = await searchMessagesAnywhere(
                 binding.workspaceId,
                 slot.ownerUserId,
                 String(args?.query ?? ""),
                 args?.scope === "all" ? "all" : "current",
                 typeof args?.limit === "number" ? args.limit : 10,
-                { includeScheduledRuns: args?.includeScheduledRuns === true },
+                { includeScheduledRuns: args?.includeScheduledRuns === true, machine: typeof args?.machine === "string" ? args.machine : undefined },
             );
-            return { content: [{ type: "text", text: result.text }] };
+            return withError({ content: [{ type: "text", text: result.text }] }, result);
         },
     );
 
@@ -965,8 +991,8 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
             if (typeof args?.messageId === "string") opts.messageId = args.messageId;
             if (typeof args?.charOffset === "number") opts.charOffset = args.charOffset;
             const hasOpts = Object.keys(opts).length > 0;
-            const result = readNode(binding.workspaceId, slot.ownerUserId, String(args?.nodeId ?? ""), hasOpts ? opts : undefined, binding.nodeId);
-            return { content: [{ type: "text", text: result.text }] };
+            const result = await readNodeAnywhere(binding.workspaceId, slot.ownerUserId, String(args?.nodeId ?? ""), hasOpts ? opts : undefined, binding.nodeId);
+            return withError({ content: [{ type: "text", text: result.text }] }, result);
         },
     );
 
@@ -991,8 +1017,8 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
         async (args) => {
             const binding = resolveSlotBinding(slot);
             if (temporaryChatRefuses(binding.nodeId, [String(args?.nodeId ?? "")])) return temporaryChat;
-            const result = readNodeOverview(binding.workspaceId, slot.ownerUserId, String(args?.nodeId ?? ""), binding.nodeId);
-            return { content: [{ type: "text", text: result.text }] };
+            const result = await readNodeOverviewAnywhere(binding.workspaceId, slot.ownerUserId, String(args?.nodeId ?? ""), binding.nodeId);
+            return withError({ content: [{ type: "text", text: result.text }] }, result);
         },
     );
 
@@ -1020,7 +1046,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
             if (!isToolExposed(slot, "inspect_pane")) throw new Error("Tool is not exposed: inspect_pane");
             if (temporaryChatRefuses(resolveSlotBinding(slot).nodeId, paneArgumentNodeIds(args))) return temporaryChat;
             const binding = paneInspectionBinding();
-            return inspectPaneTool(binding, {
+            return inspectPaneAnywhere(binding, {
                 paneId: typeof args?.paneId === "string" ? args.paneId : undefined,
                 nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                 runId: typeof args?.runId === "string" ? args.runId : undefined,
@@ -1038,7 +1064,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
             if (!isToolExposed(slot, "read_pane_output")) throw new Error("Tool is not exposed: read_pane_output");
             if (temporaryChatRefuses(resolveSlotBinding(slot).nodeId, paneArgumentNodeIds(args))) return temporaryChat;
             const binding = paneInspectionBinding();
-            return readPaneOutputTool(binding, {
+            return readPaneOutputAnywhere(binding, {
                 paneId: typeof args?.paneId === "string" ? args.paneId : undefined,
                 nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                 runId: typeof args?.runId === "string" ? args.runId : undefined,
@@ -1116,7 +1142,8 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                     isAgentRun: isRunOwner(slot.owner),
                 },
                 {
-                    nodeId: args?.nodeId, text: args?.text, requestApproval: gate.kind === "ask" ? true : args?.requestApproval,
+                    nodeId: args?.nodeId, workspaceId: args?.workspaceId, title: args?.title, text: args?.text,
+                    requestApproval: gate.kind === "ask" ? true : args?.requestApproval,
                     wait: args?.wait, wake: args?.wake, timeoutMs: args?.timeoutMs,
                 },
                 gate.kind === "ask" ? (request) => approver({ ...request, askReason: gate.reason }) : approver,

@@ -166,6 +166,7 @@ import type {
   CompanionTurnOutcome,
   CompanionTurnRunner,
   CompanionWorkerReport,
+  Observation,
   SourcePollResult,
 } from './types';
 
@@ -214,6 +215,13 @@ export interface CompanionCoordinatorDeps {
   clock?: CompanionClock;
   /** The outside sources (sources/index.ts createExternalSources): cr, pipeline, email, calendar. */
   sources?: readonly CompanionSource[];
+  /**
+   * After a source's poll is stored (applySourcePoll applied it): what it
+   * observed, and whether it saw every row. CR follows read the `cr` poll
+   * here (services/crFollow/), so nothing else polls REMOTE. Must not throw;
+   * a throw is logged and the poll stands.
+   */
+  sourceObserved?: (source: CompanionConfigurableSource, poll: { observations: readonly Observation[]; complete: boolean }, now: number) => void;
   /** Michi's own source; default createMichiSource(); null runs without it. */
   michiSource?: CompanionMichiSource | null;
   /** The Auth check the outside sources sit behind; without it Auth is unknown and blocks nothing. */
@@ -886,6 +894,11 @@ class Coordinator implements CompanionCoordinator {
           baseline = write.baseline;
           observed = result.observations.length;
           changed = write.resolved.length > 0 || write.upserts.some((upsert) => upsert.change !== 'unchanged');
+          try {
+            this.deps.sourceObserved?.(kind, { observations: result.observations, complete: result.complete }, now);
+          } catch (error) {
+            log.warn('scheduler', 'companion poll observer failed', { source: kind, err: errorText(error) });
+          }
         } else {
           failed = true;
           detail = 'The answer had none of what it had before; not trusted this time';

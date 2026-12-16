@@ -1,10 +1,12 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createKeyedListenerSets } from 'michi-shared';
-import { spawnAgentProcess, killProcessTree } from '../../core/processTree';
-import { withDeadline } from '../../core/runtimeLifecycle';
+import { spawnAgentProcess, killProcessTree, signalProcessTree, stopProcessTree } from '../../core/processTree';
+import { ProcessRetirement } from '../../core/sessionLifecycle';
 import { utf8LineReader } from '../../core/lineReader';
 import { codexBinaryIdentity, findCodexBinary, invalidateCodexBinaryCache, warnIfCodexVersionBelowMinimum } from './codexBinary';
-import type { CodexIncoming, CodexRpcId } from './codexProtocol';
+import type {
+  CodexClientMethod, CodexIncoming, CodexRpcId, InitializeParams, ParamsOf, ResultOf, ServerNotification,
+} from './codexProtocol';
 
 export class CodexRpcTimeoutError extends Error {
   constructor(message: string) {
@@ -98,7 +100,9 @@ export class CodexAppServerClient {
   private readonly initTimeoutMs: number;
   private readonly spawnFn: () => ChildProcessWithoutNullStreams;
   private shuttingDown = false;
-  private stopping: Promise<void> | null = null;
+  /** The app-server stop in flight; a start waits for it (SessionLifecycleOwner's retirement rule). */
+  private readonly retirement = new ProcessRetirement();
+  private get stopping(): Promise<void> | null { return this.retirement.pending; }
   private unsafeChild: ChildProcessWithoutNullStreams | null = null;
   private readonly failedSpawns = new WeakSet<ChildProcessWithoutNullStreams>();
   private readonly binaryIdentity: () => string | null;
@@ -187,14 +191,13 @@ export class CodexAppServerClient {
       broken();
     });
 
-    await this.requestWithTimeout(
-      'initialize',
-      {
-        clientInfo: { name: 'michi', title: 'Michi', version: '1.0.0' },
-        capabilities: { experimentalApi: true },
-      },
-      timeoutMs,
-    ).catch(async (err) => {
+    const initialize = {
+      clientInfo: { name: 'michi', title: 'Michi', version: '1.0.0' },
+      // schema: InitializeCapabilities.requestAttestation is required in the TS types but
+      // defaults to false in protocol.schema.json; Michi omits it (contract: initializeCapabilities).
+      capabilities: { experimentalApi: true } as InitializeParams['capabilities'],
+    } satisfies InitializeParams;
+    await this.requestWithTimeout('initialize', initialize, timeoutMs).catch(async (err) => {
       if (this.child === child && this.unsafeChild !== child) this.onExited(null);
       await this.stopChild(child);
       throw err;
@@ -281,11 +284,13 @@ export class CodexAppServerClient {
     // Notification (has method, no id)
     if (typeof obj.method === 'string') {
       const params = (obj.params as Record<string, unknown>) ?? {};
-      if (obj.method === 'serverRequest/resolved') {
-        const id = params.requestId;
+      // Handlers get the unvalidated wire params; the one this client reads is narrowed by method.
+      const notification = { method: obj.method, params } as ServerNotification;
+      if (notification.method === 'serverRequest/resolved') {
+        const id = notification.params.requestId;
         if (typeof id === 'string' || typeof id === 'number') {
           const pending = this.serverRequests.get(id);
-          if (pending && pending.threadId === params.threadId) pending.cancel();
+          if (pending && pending.threadId === notification.params.threadId) pending.cancel();
         }
       }
 
@@ -308,8 +313,9 @@ export class CodexAppServerClient {
     }
   }
 
-  request(method: string, params: unknown, timeoutMs = this.rpcTimeoutMs): Promise<unknown> {
-    return this.requestWithTimeout(method, params, timeoutMs);
+  /** Params and result are the generated ClientRequest types of `method` (codexProtocol ParamsOf/ResultOf). */
+  request<M extends CodexClientMethod>(method: M, params: ParamsOf<M>, timeoutMs = this.rpcTimeoutMs): Promise<ResultOf<M>> {
+    return this.requestWithTimeout(method, params, timeoutMs) as Promise<ResultOf<M>>;
   }
 
   hasPendingRequests(ignoredThreads: ReadonlySet<string> = new Set()): boolean {
@@ -441,30 +447,25 @@ export class CodexAppServerClient {
   }
 
   private stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
-    if (this.stopping) return this.stopping;
-    const signal = (value: NodeJS.Signals) => {
-      if (child.pid) killProcessTree(child.pid, value);
-      else { try { child.kill(value); } catch { /* failed spawn */ } }
-    };
+    if (this.retirement.pending) return this.retirement.pending;
     this.unsafeChild = child;
-    const work = (async () => {
-      if (this.failedSpawns.has(child) || child.exitCode != null || child.signalCode != null) {
-        if (child.pid) signal('SIGKILL');
+    // Listen before the first signal: the exit can arrive right after it.
+    if (this.failedSpawns.has(child) || child.exitCode != null || child.signalCode != null) {
+      return this.retirement.run(async () => {
+        if (child.pid) signalProcessTree(child, 'SIGKILL', killProcessTree);
         this.unsafeChild = null;
-        return;
-      }
-      let exited!: () => void;
-      const exit = new Promise<void>((resolve) => { exited = resolve; child.once('exit', resolve); });
+      });
+    }
+    let exited!: () => void;
+    const exit = new Promise<void>((resolve) => { exited = resolve; child.once('exit', resolve); });
+    return this.retirement.run(async () => {
       try {
-        signal('SIGTERM');
-        const stopped = await withDeadline(exit.then(() => true), 2_000, 'exit timeout').catch(() => false);
-        signal('SIGKILL');
-        if (!stopped) await withDeadline(exit, 2_000, 'Codex process exit could not be confirmed. Original sessions retained.');
+        await stopProcessTree(child, exit, {
+          softSignal: 'SIGTERM', softTimeoutMs: 2_000, killTimeoutMs: 2_000,
+          unconfirmedMessage: 'Codex process exit could not be confirmed. Original sessions retained.',
+        }, killProcessTree);
         this.unsafeChild = null;
       } finally { child.removeListener('exit', exited); }
-    })();
-    this.stopping = work;
-    void work.finally(() => { if (this.stopping === work) this.stopping = null; }).catch(() => {});
-    return work;
+    });
   }
 }

@@ -88,7 +88,8 @@
   border-radius: var(--ui-radius-pill);
   background: var(--term-accent);
 }
-.companion-avatar[data-tone='working'] { animation: tpulse var(--t-loop) ease-in-out infinite; }
+/* Working: the dot's place holds the spinner (index.css .term-dot-i--run). */
+.companion-avatar[data-tone='working'] { background: transparent; }
 .companion-avatar[data-tone='off'] { background: var(--term-faint); }
 .companion-avatar[data-tone='warn'] { background: var(--term-danger); }
 .companion-head__name {
@@ -250,7 +251,7 @@
   gap: 6px;
   padding: 2px 8px;
   border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: transparent;
   color: var(--term-mid);
   font: inherit;
@@ -413,6 +414,60 @@
 }
 .companion-health__line > svg { margin-top: 2px; color: var(--term-danger-text); }
 .companion-health__line > .ui-btn { align-self: center; }
+/* A sign-in's last hour is amber, not red; Renew all bringing every session back is calm for its moment. */
+.companion-health__line[data-tone='expiring'] { background: var(--term-waiting-f); }
+.companion-health__line[data-tone='expiring'] > svg { color: var(--term-waiting-text); }
+.companion-health__line[data-tone='renewed'] { background: var(--term-digest-f); }
+.companion-health__line[data-tone='renewed'] > svg { color: var(--term-digest); }
+
+/* One machine per row under the sign-in line: icon, name, how much session is left, the time (or Renew all's step). */
+.companion-machines {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.companion-machine {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 7.5rem) minmax(2rem, 1fr) minmax(4.5rem, auto);
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--term-mid);
+}
+.companion-machine > svg { color: var(--term-muted); }
+.companion-machine__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--term-fg); }
+.companion-machine__bar {
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-line);
+  overflow: hidden;
+}
+.companion-machine__bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--term-digest);
+  transition: inline-size var(--t-soft) var(--t-ease);
+}
+.companion-machine[data-level='expiring'] .companion-machine__bar > span { background: var(--term-waiting); }
+.companion-machine__left {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.companion-machine[data-level='expired']:not([data-step]) .companion-machine__left { color: var(--term-danger-text); }
+.companion-machine[data-level='expiring']:not([data-step]) .companion-machine__left { color: var(--term-waiting-text); }
+.companion-machine[data-step='done'] .companion-machine__left { color: var(--term-digest); }
+.companion-machine[data-step='terminal'] .companion-machine__left { color: var(--term-fg); }
+/* In the phone's sheet the rows are the content: a finger-sized line each. */
+.ui-sheet .companion-machines { grid-column: auto; gap: 0; }
+.ui-sheet .companion-machine { min-height: 44px; font-size: var(--fs-lg); border-top: 1px solid var(--term-line); }
 
 /* How many things wait: counted from the rows below it, never written ahead of them. Expand all sits on its right. */
 .companion-today__top {
@@ -458,7 +513,7 @@
   gap: 4px;
   height: 22px;
   padding: 0 7px;
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: var(--term-alt);
   color: var(--term-faint);
   font-size: var(--fs-sm);
@@ -474,7 +529,6 @@
 .companion-check__done { color: var(--term-digest); }
 .companion-check__count { font-family: var(--font-mono); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .companion-check__dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.companion-check__dot--breathe { animation: termBreathe var(--t-loop-slow) ease-in-out infinite; }
 .companion-check__bar { position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; border-radius: 1px; overflow: hidden; background: color-mix(in srgb, var(--term-run) 22%, transparent); }
 .companion-check__bar > span { display: block; height: 100%; background: var(--term-run); transition: width var(--t-move) var(--t-ease); }
 .companion-check__sep { width: 1px; height: 14px; margin: 0 2px; background: var(--term-line); }
@@ -485,7 +539,7 @@
   height: 22px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: var(--term-alt);
   color: var(--term-fg);
   font: inherit;
@@ -512,7 +566,7 @@ button.companion-check__chip { cursor: pointer; }
 @keyframes companion-check-in { from { opacity: 0; } }
 [data-check='same'] > .companion-check__same { display: inline-flex; color: var(--term-digest); animation: companion-check-out var(--t-decay) var(--t-ease) calc(2 * var(--t-slow)) both; }
 [data-check='same'] > .companion-check__meta { animation: companion-check-in var(--t-decay) var(--t-ease) calc(2 * var(--t-slow)) both; }
-.companion-check__word { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: var(--ui-radius-pill); font-size: var(--fs-xs); font-weight: 600; }
+.companion-check__word { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: var(--ui-radius); font-size: var(--fs-xs); font-weight: 600; }
 [data-check='changed'] > .companion-check__word { background: var(--term-select-f); color: var(--term-select); }
 [data-check='new'] > .companion-check__word { background: var(--term-accent-f); color: var(--term-accent-text); }
 [data-check='resolved'] > .companion-check__word { background: var(--term-digest-f); color: var(--term-digest); }
@@ -529,11 +583,11 @@ button.companion-check__chip { cursor: pointer; }
 }
 [data-check='resolved'] :is(.companion-row__title, .companion-line__title) { text-decoration: line-through; color: var(--term-muted); }
 @media (prefers-reduced-motion: reduce) {
-  .companion-check__spin, .companion-check__dot--breathe { animation: none; }
+  .companion-check__spin { animation: none; }
   [data-check='same'] > :is(.companion-check__same, .companion-check__meta) { animation-duration: 0s; }
   :is(.companion-row, .companion-line)[data-check='changed'] > .companion-row__host > :is(.companion-row__head, .companion-line__head) { animation: none; }
 }
-:root[data-reduce-motion='on'] :is(.companion-check__spin, .companion-check__dot--breathe) { animation: none; }
+:root[data-reduce-motion='on'] .companion-check__spin { animation: none; }
 :root[data-reduce-motion='on'] [data-check='same'] > :is(.companion-check__same, .companion-check__meta) { animation-duration: 0s; }
 :root[data-reduce-motion='on'] :is(.companion-row, .companion-line)[data-check='changed'] > .companion-row__host > :is(.companion-row__head, .companion-line__head) { animation: none; }
 
@@ -1120,8 +1174,10 @@ label.companion-settings-sub { cursor: pointer; }
 }
 /* Draft: Michi's review of this revision is not on the CR yet. */
 .companion-work__stale[data-tone='draft'] { background: var(--term-waiting-f); color: var(--term-waiting-text); font-weight: 500; }
+/* A start that never began only says why: nothing to press. */
+.companion-work:not(button), .companion-sheet__work:not(button) { cursor: default; }
 @media (hover: hover) {
-  .companion-work:hover { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
+  button.companion-work:hover { background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 0); }
 }
 .companion-work:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 

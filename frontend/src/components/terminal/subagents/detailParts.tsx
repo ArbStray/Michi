@@ -107,22 +107,24 @@ export function ClampedSection({ kind, name, label, text, children }: {
 /**
  * The detail's last row: what ran it in one line of quiet mono, and its one
  * action. The line shows whole items only: one that does not fit wraps out
- * of the line's height. `alert` (the action's error) goes under the row.
+ * of the line's height. `lead` is its first item, in ink (an Agent Run's
+ * tier). `alert` (the action's error) goes under the row.
  */
-export function DetailFooter({ items, action, alert, testId }: {
+export function DetailFooter({ lead, items, action, alert, testId }: {
+  lead?: string;
   items: ReadonlyArray<string | null | undefined>;
   action?: ReactNode;
   alert?: ReactNode;
   testId?: string;
 }) {
-  const shown = items.filter((item): item is string => !!item);
+  const shown = [lead, ...items].filter((item): item is string => !!item);
   if (shown.length === 0 && !action) return alert ? <>{alert}</> : null;
   return (
     <>
       <div className="subagent-foot" data-testid={testId}>
         {shown.length > 0 && (
           <span data-testid="subagent-meta" className="subagent-foot__meta">
-            {shown.map((item, index) => <span key={`${index}-${item}`}>{index > 0 ? ' · ' : ''}{item}</span>)}
+            {shown.map((item, index) => <span key={`${index}-${item}`} data-lead={lead && index === 0 ? '' : undefined}>{index > 0 ? ' · ' : ''}{item}</span>)}
           </span>
         )}
         {action && <span className="subagent-foot__action">{action}</span>}

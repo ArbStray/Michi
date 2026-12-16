@@ -193,7 +193,7 @@ test('the last Today row collapses, leaves focus on the heading, and enters on U
   expect(path(await readBack(), item.id, 'opacity').length).toBeGreaterThan(2);
 });
 
-for (const trigger of ['os', 'setting']) test(`under reduced motion (${trigger}) the ghost only fades and its height goes at once`, async ({ page }) => {
+for (const trigger of ['os', 'setting']) test(`under reduced motion (${trigger}) the row is gone at once: no ghost fading, no height closing`, async ({ page }) => {
   // Motion reads the OS setting when an element mounts, so it is set before the page loads.
   if (trigger === 'os') await page.emulateMedia({ reducedMotion: 'reduce' });
   const companion = createCompanionMock({ items: items() });
@@ -206,8 +206,9 @@ for (const trigger of ['os', 'setting']) test(`under reduced motion (${trigger})
   await page.waitForTimeout(200);
   const frames = await read();
   const ghost = frames.filter((f) => f.rows[first!]?.leaving);
-  expect(ghost.length, 'the ghost stays while it fades').toBeGreaterThanOrEqual(2);
+  // Motion takes a skipped exit out a frame or two after the click.
+  expect(ghost.length, 'no ghost stays').toBeLessThanOrEqual(3);
   expect(path(ghost, first!, 'height').length, 'the height goes at once').toBeLessThanOrEqual(2);
-  expect(path(ghost, first!, 'opacity').length, 'the opacity still fades').toBeGreaterThanOrEqual(2);
+  expect(ghost.map((f) => f.rows[first!].opacity).filter((opacity) => opacity > 0 && opacity < 1), 'no frame of a fade').toEqual([]);
   expect(path(frames, below(frames, first!), 'top').length, 'the row below lands at once').toBeLessThanOrEqual(2);
 });

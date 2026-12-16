@@ -268,7 +268,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
               borderLeft: isActive ? '2px solid var(--term-accent)' : '2px solid transparent',
             }),
         background: isActive ? (geom.isCard ? CARD_FILL : 'var(--term-alt)') : 'transparent',
-        color: isActive || ownUnread ? 'var(--term-fg)' : dim ? 'var(--term-muted)' : 'var(--term-mid)',
+        color: ownUnread ? 'var(--term-fg)' : paused ? 'var(--term-muted)' : 'var(--term-mid)',
         fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
         fontSize: 'var(--sb-fs, var(--fs-xl))',
         fontFamily: 'var(--ui-font)',

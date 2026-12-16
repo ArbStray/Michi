@@ -23,46 +23,47 @@ const BUCKETS: Record<BucketKey, BucketDef> = {
 /** Counted phrases per toolKind: "read 3 files", "ran 2 SubAgents". */
 export const KINDS: Record<BucketKey | 'subagent', BucketDef> = { ...BUCKETS, subagent: { verb: 'ran', noun: 'SubAgent' } };
 
-/** The runtime's own kind, read from its kind or title: toolKind's fallback. */
-function toolBucketKey(tool: ToolCallState): BucketKey {
-  // Try kind first, but fall through to the title when the kind is a value
-  // outside our bucket set — Claude runtime reports kind 'tool' for
-  // everything, kiro ACP uses kinds like 'execute'. Without the fallback a
-  // Bash/Read title lands in 'unknown' and loses its icon + verb.
-  const kind = (tool.kind || '').toLowerCase();
-  if (kind in BUCKETS) return kind as BucketKey;
-  const first = (tool.title.split(/\s+/)[0] || '').toLowerCase();
-  if (first in BUCKETS) return first as BucketKey;
-  if (kind === 'execute') return 'bash';
-  return 'unknown';
-}
-
 export type PhraseKind = BucketKey | 'subagent';
 
 /** An MCP tool in any runtime's spelling: `mcp__server__x`, Kiro's `@server/x` (or `Running: @server/x`). */
 const MCP_TITLE = /^(?:(?:Running|Completed|Failed|Interrupted): )?(?:mcp__|@[\w.-]+\/)/;
 
 /**
- * What kind of call this is, for its words, counts and icons in every chrome.
- * Runtimes disagree: Pi reports every tool as "execute", Kiro marks read-only
- * shell lines "read" and searches "search". A shell line is a shell line
+ * ACP's `edit` is any change to a file. Writing a whole file reads as
+ * "created": an input that creates the file, or gives its whole text (a call
+ * named Write) with nothing it replaces.
+ */
+function writesWholeFile(tool: ToolCallState): boolean {
+  const input = parseDetailObject(tool.inputJson);
+  if (input?.command === 'create') return true;
+  const replaces = input?.oldStr !== undefined || input?.old_string !== undefined;
+  return !replaces && (/^[Ww]rite$/.test(tool.title) || typeof input?.text === 'string');
+}
+
+/** ACP's `search` is any search. Listing paths reads as "listed": a call titled for finding or listing files. */
+function listsPaths(tool: ToolCallState): boolean {
+  return /^(?:Glob|Finding)\b/.test(tool.title) || /^(?:ls|find)$/.test(tool.title);
+}
+
+/**
+ * What kind of call this is, for its words, counts and icons in every chrome,
+ * from the call's ACP kind (shared toolKinds.ts; turns stored before that
+ * are read through upgradeStoredToolCall). A shell line is a shell line
  * whatever kind it came with; Michi's and MCP tools are tools.
  */
 export function toolKind(tool: ToolCallState): PhraseKind {
   if (subagentToolInfo(tool)) return 'subagent';
   if (knownToolName(tool) || MCP_TITLE.test(tool.title)) return 'unknown';
-  if (/^read_file$/.test(tool.title)) return 'read';
-  const kind = (tool.kind ?? '').toLowerCase();
+  const kind = tool.kind;
   const command = toolCommand(tool);
-  if (command && kind !== 'edit' && kind !== 'write' && /\s/.test(command.trim())) return 'bash';
-  if (kind === 'search') return /^Finding\b/.test(tool.title) ? 'glob' : 'grep';
-  if (kind === 'edit') {
-    // Kiro writes a whole file as an edit: {command: "create", content} or {text}.
-    const input = parseDetailObject(tool.inputJson);
-    if (input && (input.command === 'create' || (typeof input.text === 'string' && input.oldStr === undefined))) return 'write';
+  if (command && kind !== 'edit' && /\s/.test(command.trim())) return 'bash';
+  switch (kind) {
+    case 'execute': return 'bash';
+    case 'read': return 'read';
+    case 'edit': return writesWholeFile(tool) ? 'write' : 'edit';
+    case 'search': return listsPaths(tool) ? 'glob' : 'grep';
+    default: return 'unknown';
   }
-  if (!command && /^(?:ls|find)$/.test(tool.title)) return 'glob';
-  return toolBucketKey(tool);
 }
 
 /** A Michi tool call's own copy (michiToolCopy): verb, object, and `generic` when its input named nothing. */
@@ -86,4 +87,9 @@ function knownToolName(tool: ToolCallState): string | undefined {
 export function michiCopy(tool: ToolCallState) {
   const name = knownToolName(tool);
   return name ? michiToolPhrase(name, parseDetailObject(tool.inputJson) ?? parseDetailObject(tool.detail), tool.output) : undefined;
+}
+
+/** A Michi call that hands work to another machine ("Handed to devbox · …"). */
+export function handsToAnotherMachine(tool: ToolCallState): boolean {
+  return michiCopy(tool)?.verb === 'hand';
 }

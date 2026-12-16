@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { ThreadCardItem } from 'michi-shared';
 import { fetchThreadStates } from '../../../services/api/spacesHome';
-import { useThreadStates } from './useThreadStates';
+import { resetResourcesForTests } from '../../../state/pages/resourceCache';
+import { useThreadStates, useThreadStatesAcross } from './useThreadStates';
 
 vi.mock('../../../services/api/spacesHome', () => ({ fetchThreadStates: vi.fn() }));
 
@@ -10,9 +11,32 @@ const card = (nodeId: string, state: ThreadCardItem['state']): ThreadCardItem =>
   ({ nodeId, workspaceId: 'ws', title: nodeId, state, summary: '', at: 1, messageId: null });
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
+beforeEach(() => resetResourcesForTests());
 afterEach(() => { vi.useRealTimers(); vi.mocked(fetchThreadStates).mockReset(); });
 
 describe('useThreadStates', () => {
+  it('shares a connection between a board and All tasks while retaining only the failed connection’s answer', async () => {
+    vi.mocked(fetchThreadStates).mockImplementation(async (connection) => (
+      connection === 'local' ? [card('n1', 'waiting')] : [{ ...card('remote:host:n2', 'running'), workspaceId: 'remote:host:ws' }]
+    ));
+    const board = renderHook(() => useThreadStates('local', ['n1']));
+    const all = renderHook(() => useThreadStatesAcross(new Map([['local', ['n1']], ['host', ['n2']]])));
+    await flush();
+    expect(fetchThreadStates).toHaveBeenCalledTimes(2);
+    vi.mocked(fetchThreadStates).mockImplementation(async (connection) => {
+      if (connection === 'host') throw new Error('offline');
+      return [card('n1', 'done')];
+    });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await flush();
+    expect(fetchThreadStates).toHaveBeenCalledTimes(4);
+    expect(board.result.current.byNode.get('n1')?.state).toBe('done');
+    expect(board.result.current.failed).toBe(false);
+    expect(all.result.current).toMatchObject({ loaded: true, failed: true });
+    expect(all.result.current.byNode.get('n1')?.state).toBe('done');
+    expect(all.result.current.byNode.get('n2')?.state).toBe('running');
+  });
+
   it('reads each id once in one request, again every minute and on focus, and keeps the last answer when a read fails', async () => {
     vi.useFakeTimers();
     vi.mocked(fetchThreadStates)

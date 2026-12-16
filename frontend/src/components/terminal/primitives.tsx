@@ -2,7 +2,7 @@ import React from 'react';
 import { HoverTip } from '../ui/Popover';
 import { MoreIcon } from './icons';
 
-/** Small filled circle; breathes as the running dot (index.css .term-dot-i--run) when `pulse` is set. */
+/** Small filled circle; with `pulse` it is the running spinner instead (index.css .term-dot-i--run), its arc in `color`. */
 export function Dot({ color, size = 6, pulse = false, extraStyle }: { color: string; size?: number; pulse?: boolean; extraStyle?: React.CSSProperties }) {
   return (
     <span
@@ -12,10 +12,9 @@ export function Dot({ color, size = 6, pulse = false, extraStyle }: { color: str
         width: size,
         height: size,
         borderRadius: 'var(--ui-radius-pill)',
-        background: color,
+        ...(pulse ? { borderTopColor: color } : { background: color }),
         color,
         flexShrink: 0,
-        boxShadow: pulse ? '0 0 6px 0 currentColor' : undefined,
         ...extraStyle,
       }}
     />

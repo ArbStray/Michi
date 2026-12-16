@@ -6,6 +6,8 @@ import {
   mergeAttachments,
   type AssistantPageView,
 } from './assistantContext';
+import { probeRemoteReads, readableRemoteMachine } from './remoteReads';
+import { entityConnectionId, namesRemoteEntity } from '../../config/backendIdentity';
 
 /**
  * What rides along with the assistant's next send, per node: the items the
@@ -85,11 +87,23 @@ function samePage(a: AssistantPageView | null, b: AssistantPageView | null): boo
 }
 
 export function setAssistantPage(nodeId: string, page: AssistantPageView | null): void {
+  // A remote thread on screen: ask now whether the assistant can read it, before the user sends.
+  if (page?.kind === 'pane' && page.nodeId) probeReadsOf(page.nodeId);
   update(nodeId, (state) => (samePage(state.page, page) ? state : { ...state, page }));
+}
+
+function probeReadsOf(entityId: string): void {
+  if (!namesRemoteEntity(entityId)) return;
+  try {
+    void probeRemoteReads(entityConnectionId(entityId));
+  } catch {
+    // A malformed remote id stays unreadable.
+  }
 }
 
 export function addAssistantAttachments(nodeId: string, items: readonly MichiContextItem[]): void {
   if (items.length === 0) return;
+  for (const item of items) if (item.kind === 'thread' || item.kind === 'node') probeReadsOf(item.id);
   update(nodeId, (state) => {
     const attachments = mergeAttachments(state.attachments, items);
     return attachments.length === state.attachments.length ? state : { ...state, attachments };
@@ -118,7 +132,7 @@ function pageToSend(state: AssistantComposerState): AssistantPageView | null {
 export function pendingAssistantContext(nodeId: string): string | null {
   const state = states[nodeId];
   if (!state) return null;
-  return formatAssistantContext(pageToSend(state), state.attachments);
+  return formatAssistantContext(pageToSend(state), state.attachments, readableRemoteMachine);
 }
 
 /** What the "On screen: <caption>" chip above the composer names (DESIGN-v2 §1.3): the page the next send tells about. */

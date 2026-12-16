@@ -1,3 +1,4 @@
+import { useMemorySettingsRefresh } from '../../../../state/memory/learningStatus';
 import { useSettingsResourceKey } from './useSettingsResourceKey';
 import { writeResource } from '../../../../state/pages/resourceCache';
 import { useCachedRead } from '../../../../state/cachedRead';
@@ -57,6 +58,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     try { return { available: true, mode: (await fetchMemorySettings()).mode }; }
     catch (error) { if (isMemoryUnavailable(error)) return { available: false, mode: null }; throw error; }
   });
+  useMemorySettingsRefresh(() => { void read.refresh(); });
   const [pendingMode, setPendingMode] = useState<MemoryMode | null>(null);
   const settings = { status: read.data ? (read.data.available ? 'ready' : 'unavailable') : read.status, mode: pendingMode ?? read.data?.mode, error: read.error };
   const [modeSaving, setModeSaving] = useState(false);
@@ -163,7 +165,7 @@ export function MemoryPane({ onNav }: { onNav?: (page: PageId) => void }) {
     <div ref={root}>
       <SettingsSection title="Memory">
         <SettingsRow label="Use memory"
-          tip="Agents read your memories and save what you tell them. Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home."
+          tip="Turning it off keeps saved memories and chat history. To keep one chat out of memory, start a temporary chat from Home."
           control={<Switch on={on} busy={modeSaving} aria-label="Use memory" onChange={(next) => { void turn(next); }} />}>
           {modeSaving && <SettingsWait busy label="Saving…" />}
           <SettingsNote failed>{modeError && <p className="settings-row__note" role="alert">{modeError}</p>}</SettingsNote>
@@ -248,6 +250,7 @@ function learningView(status: MemoryExtractionStatus): { on: boolean; supported:
 function LearnFromConversations({ memoryOn }: { memoryOn: boolean }) {
   const key = useSettingsResourceKey('memory-learning', API_BASE_URL);
   const { data, status: readStatus, error, refresh: load } = useCachedRead(key, async () => ({ value: await fetchMemoryExtractionStatus() }));
+  useMemorySettingsRefresh(() => { void load(); });
   const state = { value: data?.value, status: data && !data.value ? 'unavailable' : readStatus, error };
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);

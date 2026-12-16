@@ -48,6 +48,27 @@ describe('background SSE', () => {
     }
   });
 
+  it('forwards newly writable prefs and default model changes to live windows', async () => {
+    const frames = ['composerFontSize', 'terminalPalette', 'model', 'reasoning'].map(key =>
+      `event: ${CHAT_SETTINGS_CHANGED_EVENT}\ndata: ${JSON.stringify({ key })}\n\n`);
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => sseResponse(frames)));
+    const prefs = vi.fn();
+    const defaults = vi.fn();
+    const disconnected = vi.fn();
+    window.addEventListener(CHAT_SETTINGS_CHANGED_EVENT, prefs);
+    window.addEventListener('michi:reload-agent-status', defaults);
+    const stop = subscribeBackground(() => ({}), { onDisconnect: disconnected });
+    try {
+      await vi.waitFor(() => expect(disconnected).toHaveBeenCalledTimes(1));
+      expect(prefs).toHaveBeenCalledTimes(2);
+      expect(defaults).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      window.removeEventListener(CHAT_SETTINGS_CHANGED_EVENT, prefs);
+      window.removeEventListener('michi:reload-agent-status', defaults);
+    }
+  });
+
   it('ignores its own foreground echo even before direct headers arrive and after cancellation', async () => {
     const localEvent = { event: 'turn_start', data: { chatId: 'echo-node', nodeId: 'echo-node', turnId: 'echo-turn', assistantId: 'echo-a', seq: 0, userText: 'local' } };
     vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => {

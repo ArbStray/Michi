@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { useChatActions, useChatProjects } from '../../state/chatStore';
+import { useChatActions, useChatProjects, useChatNodeReader } from '../../state/chatStore';
+import type { UiCommandRequest, UiCommandAck } from 'michi-shared';
+import { executeThreadCommand } from '../../state/executeThreadCommand';
 import { usePrefs } from '../../state/prefs';
 import { getElectron } from '../../lib/electronBridge';
 import { webUrl, openExternalUrl, outlookMessageId } from '../../services/openUrl';
@@ -10,10 +12,12 @@ import { remoteFirstPainted, whenRemoteFirstPaint } from '../../state/remoteFirs
 
 export function useLinkOpening() {
   const { activeProject } = useChatProjects();
-  const { openBrowserPane } = useChatActions();
+  const actions = useChatActions();
+  const { openBrowserPane } = actions;
+  const getNode = useChatNodeReader();
   const { prefs } = usePrefs();
-  const current = useRef({ activeProject, openBrowserPane, target: prefs.linkOpenTarget });
-  current.current = { activeProject, openBrowserPane, target: prefs.linkOpenTarget };
+  const current = useRef({ activeProject, openBrowserPane, actions, getNode, target: prefs.linkOpenTarget });
+  current.current = { activeProject, openBrowserPane, actions, getNode, target: prefs.linkOpenTarget };
 
   useEffect(() => {
     const open = async (value: unknown) => {
@@ -72,18 +76,42 @@ export function useLinkOpening() {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const id = projectId;
+    // A backend from before UI commands (another machine not updated yet) has only open-url/claim.
+    let urlsOnly = false;
     const poll = async () => {
       try {
         if (document.visibilityState === 'visible') {
-          const res = await backendFetch(`${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}/open-url/claim`, {
+          const workspace = `${workspaceBackendApiBase(id)}/workspaces/${encodeURIComponent(id)}`;
+          const base = `${workspace}/ui-commands`;
+          const claim = (url: string) => backendFetch(url, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ treeId: treeId ?? null }), signal: controller.signal,
           });
+          let res = await claim(urlsOnly ? `${workspace}/open-url/claim` : `${base}/claim`);
+          if (res.status === 404 && !urlsOnly) {
+            const older = await claim(`${workspace}/open-url/claim`);
+            if (older.ok) { urlsOnly = true; res = older; }
+          }
           if (res.ok) {
-            const { request } = await res.json();
+            const body = await res.json() as { request: UiCommandRequest | Omit<Extract<UiCommandRequest, { kind: 'open_url' }>, 'kind'> | null };
+            const request: UiCommandRequest | null = body.request && !('kind' in body.request) ? { ...body.request, kind: 'open_url' } : body.request;
             const visibleProject = current.current.activeProject;
-            if (!controller.signal.aborted && document.visibilityState === 'visible'
+            const visible = !controller.signal.aborted && document.visibilityState === 'visible'
               && visibleProject?.id === id && (visibleProject.activeTreeId ?? null) === (treeId ?? null)
-              && request?.url) window.dispatchEvent(new CustomEvent('michi:open-url', { detail: { url: request.url } }));
+              && (!request || request.expiresAt > Date.now());
+            if (request?.kind === 'open_url' && visible) {
+              window.dispatchEvent(new CustomEvent('michi:open-url', { detail: { url: request.url } }));
+            } else if (request?.kind === 'manage_threads') {
+              let result: UiCommandAck = { status: 'failed', reason: 'The window changed workspace, became hidden or the command expired.' };
+              if (visible) {
+                try { result = executeThreadCommand(request, visibleProject, current.current.getNode, current.current.actions); }
+                catch (error) { result = { status: 'failed', reason: (error as Error).message.slice(0, 1000) || 'The window could not apply the command.' }; }
+              }
+              // A claimed command is never replayed, even if its acknowledgement is lost.
+              await backendFetch(`${base}/${encodeURIComponent(request.id)}/ack`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ treeId: treeId ?? null, ...result }),
+              });
+            }
           }
         }
       } catch { /* A disconnected backend must not trigger an external launch or retry a consumed request. */ }

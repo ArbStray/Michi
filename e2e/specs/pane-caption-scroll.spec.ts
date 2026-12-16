@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR } from '../fixtures/shell';
+import { COMPOSER_EDITOR, openThreadView } from '../fixtures/shell';
 
 test.use({ reducedMotion: 'no-preference', launchOptions: { args: ['--enable-smooth-scrolling'] } });
 
@@ -124,9 +124,9 @@ for (const native of [true, false]) {
     await page.mouse.move(handleBox.x - 76, handleBox.y + 100, { steps: 5 });
     await page.mouse.up();
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);
-    await page.getByRole('button', { name: 'Map', exact: true }).click();
+    await openThreadView(page, 'map');
     await expect(strip).toHaveCount(0);
-    await page.getByRole('button', { name: 'Map', exact: true }).click();
+    await openThreadView(page, 'map');
     await expect(strip).toBeVisible();
     await settlePanes(page);
     await expect.poll(async () => (await alignment(page)).error).toBeLessThan(2);

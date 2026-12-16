@@ -2,6 +2,15 @@
    (approvals, changes, Stop). Its line in the transcript is the subagent
    line (AgentLineBlocks.css); controls are Button. */
 
+/* On that line: the tier's glyph of a Run whose changes land at once, in
+   quiet ink (a place its files change, not a warning). */
+.agent-run-tier {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  color: var(--term-muted);
+}
+
 .agent-run-approvals {
   display: grid;
   gap: 8px;

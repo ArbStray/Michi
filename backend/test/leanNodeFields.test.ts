@@ -14,6 +14,7 @@ import {
   getNode, loadAllWorkspacesMeta, saveEdge, saveMessage, saveNode, saveTree, saveWorkspace, type NodeRow,
 } from '../src/services/dbRepository';
 import { setupPersistenceRoutes } from '../src/routes/persistence';
+import { VIA_HEADER } from '../src/services/accessLog';
 
 const OVERVIEW = JSON.stringify([{ at: 1, text: 'First' }, { at: 2, text: 'Second' }]);
 const FOLLOW_UPS = JSON.stringify(['Why?', 'What next?']);
@@ -149,6 +150,22 @@ describe('lean node fields', () => {
         assert.equal(root.composer_draft, DRAFT);
         // Bodies in a full snapshot: lean applies to metadata only.
         const bodies = await (await fetch(`${base}/workspaces/all?lean=1`)).json() as Record<string, unknown>;
+        assert.equal('leanNodeFields' in bodies, false);
+      });
+    });
+
+    test('phone access reads lean metadata without asking: it is this backend\'s window across a tunnel', async () => {
+      await withServer(async (base) => {
+        const phone = await (await fetch(`${base}/workspaces/all?meta=1`, { headers: { [VIA_HEADER]: 'phone' } })).json() as {
+          leanNodeFields?: string[]; workspaces: Array<{ nodes: Array<Record<string, unknown>> }>;
+        };
+        assert.deepEqual(phone.leanNodeFields, [...LEAN_NODE_FIELDS]);
+        assert.equal('branch_overview' in phone.workspaces[0].nodes.find(row => row.id === 'root')!, false);
+        // Another hop's header is not phone access: a desktop window reads whole rows.
+        const desktop = await (await fetch(`${base}/workspaces/all?meta=1`, { headers: { [VIA_HEADER]: 'desktop-proxy' } })).json() as Record<string, unknown>;
+        assert.equal('leanNodeFields' in desktop, false);
+        // Bodies stay whole: lean applies to metadata only.
+        const bodies = await (await fetch(`${base}/workspaces/all`, { headers: { [VIA_HEADER]: 'phone' } })).json() as Record<string, unknown>;
         assert.equal('leanNodeFields' in bodies, false);
       });
     });

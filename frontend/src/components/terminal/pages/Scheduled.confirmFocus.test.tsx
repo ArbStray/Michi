@@ -21,6 +21,7 @@ vi.mock('../../../state/chatStore', () => ({
 vi.mock('../../../services/api/scheduledJobs', () => ({
   getScheduledJobSettings: async () => ({ sessionMode: 'persistent' }),
   deleteScheduledJob: (...args: unknown[]) => state.remove(...args),
+  listScheduledJobRuns: async () => [],
 }));
 vi.mock('../scheduled/useScheduledJobs', () => ({
   useScheduledJobs: () => {

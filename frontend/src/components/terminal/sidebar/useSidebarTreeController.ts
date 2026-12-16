@@ -123,17 +123,22 @@ function pinBeforeSwitch(
  *
  * `listsWorkspaces`: the view has a header per workspace, so it shows a
  * workspace the user jumped to from its header (see the reveal below).
+ *
+ * `chatViewActive`: the main column shows the conversations, so the focused
+ * one has a row to bring into view (see the reveal below).
  */
 export function useSidebarTreeController({
   onActivate,
   branchIdsForProject,
   phoneDrawer = false,
   listsWorkspaces = false,
+  chatViewActive = true,
 }: {
   onActivate?: () => void;
   branchIdsForProject: (project: Project) => string[];
   phoneDrawer?: boolean;
   listsWorkspaces?: boolean;
+  chatViewActive?: boolean;
 }) {
   const { projects, activeProjectId, activeProject, selection, treeSelection, focusedNodeId } = useChatProjects();
   const { focusedPane, openPanes, tabPanes, paneItems } = useChatPanes();
@@ -419,8 +424,8 @@ export function useSidebarTreeController({
   // pane at all, so the jump lasts until the focus has left the pane it
   // started from (`from`) and landed on a pane. Landing in the workspace is
   // the switch's own focus change; landing anywhere else is the user's.
-  const revealRef = useRef({ projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane });
-  revealRef.current = { projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane };
+  const revealRef = useRef({ projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane, chatViewActive });
+  revealRef.current = { projects, activeProject, activeProjectId, reduceMotion: prefs.reduceMotion, phoneDrawer, focusedPane, chatViewActive };
   const readNode = useChatNodeReader();
   const lastFocusedRef = useRef<string | null>(null);
   const workspaceJumpRef = useRef<{ projectId: string; from: string | null } | null>(null);
@@ -433,7 +438,7 @@ export function useSidebarTreeController({
     });
   }, [listsWorkspaces]);
   useEffect(() => {
-    const { projects: all, activeProject: active, activeProjectId: pid, phoneDrawer: drawer } = revealRef.current;
+    const { projects: all, activeProject: active, activeProjectId: pid, phoneDrawer: drawer, chatViewActive: chatView } = revealRef.current;
     // Wait two frames so the expansion-driven re-render commits before we
     // query the DOM — collapsed rows aren't in the document until React
     // paints with the new `sidebarExpanded`.
@@ -483,6 +488,11 @@ export function useSidebarTreeController({
     // another in its place. The user did not go there, so the list stays
     // where they were reading it.
     if (previous && previous !== focusedPane && !listedInSidebar(previous, all, readNode)) return;
+    // Home and the other pages show no conversation, and no row reads as the
+    // one on screen there. A focus that changes meanwhile, as a workspace
+    // switch's does (Recent has no header to show for ⌘K's), leaves the list
+    // where the user was reading it.
+    if (!chatView) return;
     const candidates = active
       ? [active, ...all.filter((p) => p.id !== active.id && !p.deletedAt && !p.archivedAt)]
       : all.filter((p) => !p.deletedAt && !p.archivedAt);

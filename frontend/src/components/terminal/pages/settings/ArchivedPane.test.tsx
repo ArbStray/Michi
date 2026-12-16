@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatNodeState, Project } from '../../../../state/chatTypes';
 import { ArchivedPane } from './ArchivedPane';
 import { buildArchiveEntries, groupArchiveEntries } from './archiveModel';
 import { resetUndoStackForTests, undoLatest } from '../../../../state/undoStack';
+import { markStructureComplete, markStructurePartial } from '../../../../state/structureCompleteness';
 
 const state = vi.hoisted(() => ({
   nodes: {} as Record<string, ChatNodeState>,
@@ -213,6 +214,21 @@ describe('Settings › Archived', () => {
     expect(await screen.findByText('Moved answer')).toBeTruthy();
     expect(state.fetchWorkspaceStructure).toHaveBeenCalledTimes(1);
     expect(state.fetchTreeMessagePage.mock.calls.map(call => call[1])).toEqual(['phone-tree', 'moved-tree']);
+  });
+
+  it('loads, not empty, while a first screen still waits for the archived threads', () => {
+    state.projects = [project('m', 'Michi')];
+    state.nodes = {};
+    markStructurePartial('local');
+    try {
+      render(<ArchivedPane />);
+      expect(screen.getByRole('status', { name: 'Loading archived threads' })).toBeTruthy();
+      expect(screen.queryByRole('heading', { name: 'Nothing archived' })).toBeNull();
+      act(() => markStructureComplete('local'));
+      expect(screen.getByRole('heading', { name: 'Nothing archived' })).toBeTruthy();
+    } finally {
+      markStructureComplete('local');
+    }
   });
 
   it('teaches how to archive when nothing is archived', () => {

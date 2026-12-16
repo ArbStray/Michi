@@ -22,6 +22,7 @@ import { RemoteServiceRecovery } from '../services/remoteServiceRecovery';
 import { isPhoneRequest, VIA_HEADER } from '../services/accessLog';
 import { SettingsSyncError, type SettingsSyncer } from '../services/settingsSyncer';
 import { jsonConfigErrorResponse } from './jsonConfigErrorResponse';
+import { reachMachine } from '../services/crossMachine/peerClient';
 
 // The window header lets a remote's structure frames name this window as their origin.
 const FORWARDED_REQUEST_HEADERS = ['accept', 'content-type', 'range', 'last-event-id', ...MICHI_REQUEST_HEADERS] as const;
@@ -112,6 +113,14 @@ export function setupBackendConnectionRoutes(options: {
     res.on('close', () => controller.abort());
     try { res.json(await remoteSetup.checkVersion(req.params.id, controller.signal)); }
     catch (error) { if (!res.destroyed) res.status(502).json({ error: (error as Error).message }); }
+  });
+
+  // Whether this machine's tools can read that one (services/crossMachine/peerClient.ts): the
+  // assistant's On screen line offers a readable reference only once it says ready.
+  router.get('/backend-connections/:id/peer', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!getBackendConnection(req.params.id)) return res.status(404).json({ error: 'Connection not found' });
+    res.json(await reachMachine(req.params.id));
   });
 
   router.get('/backend-connections/:id/update', (req, res) => {

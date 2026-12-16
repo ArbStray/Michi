@@ -51,7 +51,7 @@ function counter(workspaceId: string): number {
 }
 // Sources are the conversation feed's turns: the scheduler requires every plan source to stay readable there.
 function countEligibleMaintenanceSources(workspaceId:string,ownerUserId:string,after:number,through:number):number {
-  const {from,args}=readableCompletedTurns({workspaceId,ownerUserId,after,through});
+  const {from,args}=readableCompletedTurns({workspaceId,ownerUserId,after,through}, {includeAgentRunWakes:true});
   return (db().prepare(`SELECT COUNT(*) AS n ${from}`).get(...args) as {n:number}).n;
 }
 
@@ -273,7 +273,7 @@ function createMaintenancePlanInTransaction(input:CreateMaintenancePlanInput,now
     if(input.reconsiderSourceTurnIds && (!reconsider||!input.reconsiderSourceTurnIds.length||input.reconsiderSourceTurnIds.length>100)) throw new PageWriteError(400,'invalid','Invalid reconsider source set');
     const sourceIds=input.reconsiderSourceTurnIds??[];
     const sourceFilter=sourceIds.length ? `AND t.turn_id IN (${sourceIds.map(()=>'?').join(',')})` : '';
-    const readable=readableCompletedTurns({workspaceId:input.workspaceId,ownerUserId:input.ownerUserId,after:input.after,through:input.through});
+    const readable=readableCompletedTurns({workspaceId:input.workspaceId,ownerUserId:input.ownerUserId,after:input.after,through:input.through}, {includeAgentRunWakes:true});
     const sourceRows=db().prepare(`SELECT t.turn_id,t.node_id,t.user_message_id,t.assistant_message_id,t.completion_seq ${readable.from}
       ${sourceFilter} ORDER BY t.completion_seq`).all(...readable.args,...sourceIds) as unknown as Array<{turn_id:string;node_id:string;user_message_id:string;assistant_message_id:string;completion_seq:number}>;
     const id=`mpl-${randomUUID()}`;
@@ -368,6 +368,7 @@ export interface ReadMaintenanceSourceMessagesInput {
 }
 export interface ReadMaintenanceSourceMessagesResult {
   parts:MaintenanceSourcePart[];next:{messageId:string;partIndex:number}|null;coverageComplete:boolean;
+  inputOrigin?: 'agent_run_wake' | 'cr_wake';
 }
 /** Offers deterministic UTF-8-safe parts. Call again with acknowledged partIds to confirm prior delivery and advance safely. */
 export function readMaintenanceSourceMessages(input:ReadMaintenanceSourceMessagesInput):ReadMaintenanceSourceMessagesResult {
@@ -429,7 +430,14 @@ export function readMaintenanceSourceMessages(input:ReadMaintenanceSourceMessage
     const last=pending[pending.length-1];
     const next=hasMore&&last?{messageId:last.message.message_id,partIndex:last.part.part_index}:null;
     const coverageComplete=flat.every(item=>item.part.acknowledged_at!==null);
-    return {parts,next,coverageComplete};
+    const metadata=db().prepare(`SELECT
+      json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.agentRunWake') AS agent_wake,
+      json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.crWake') AS cr_wake
+      FROM messages WHERE id=? AND node_id=?`).get(source.user_message_id,source.node_id) as
+      {agent_wake:unknown;cr_wake:unknown}|undefined;
+    const inputOrigin:ReadMaintenanceSourceMessagesResult['inputOrigin']=
+      metadata?.agent_wake!=null?'agent_run_wake':metadata?.cr_wake!=null?'cr_wake':undefined;
+    return {parts,next,coverageComplete,...(inputOrigin?{inputOrigin}:{})};
   });
 }
 export function assertMaintenanceSourceCoverageComplete(planId:string,ownerUserId:string,sourceTurnId:string):void {
@@ -538,7 +546,7 @@ export function listMaintenanceCatchupSuggestions(workspaceId:string,ownerUserId
     let after=period.after_seq;
     while(after<period.through_seq&&suggestions.length<maxSuggestions){
       const through=Math.min(period.through_seq,after+100);
-      const {from,args}=readableCompletedTurns({workspaceId,ownerUserId,after,through});
+      const {from,args}=readableCompletedTurns({workspaceId,ownerUserId,after,through}, {includeAgentRunWakes:true});
       const sources=db().prepare(`SELECT t.turn_id,t.completion_seq,t.completed_at,
         COALESCE((SELECT substr(m.content,1,240) FROM messages m WHERE m.id=t.user_message_id),'') AS preview ${from}
         ORDER BY t.completion_seq DESC LIMIT 3`).all(...args) as unknown as Array<{turn_id:string;completion_seq:number;completed_at:number;preview:string}>;

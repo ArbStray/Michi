@@ -933,7 +933,7 @@
   background: var(--term-accent-f);
   color: var(--term-accent-text);
   font-family: var(--message-code-font);
-  font-size: 0.85em;
+  font-size: max(12px, 0.85em);
 }
 .appearance-preview__composer {
   display: flex;
@@ -972,6 +972,10 @@
 .settings-profile__sections { display: grid; margin: 4px 0 8px; padding: 0; list-style: none; }
 .settings-profile__section { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--term-line); }
 .settings-profile__section:first-child { border-top: 0; }
+/* The whole row ticks its box: a label, box first (ST-21). */
+.settings-profile__pick { display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 0; cursor: pointer; }
+.settings-profile__pick:has(.ui-checkbox:disabled) { cursor: not-allowed; }
+.settings-profile__pick .ui-checkbox { margin-top: 3px; }
 .settings-profile__section-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
 .settings-profile__section-name { color: var(--term-fg); font-size: var(--fs-md); }
 .settings-profile__section[data-empty] .settings-profile__section-name { color: var(--term-muted); }

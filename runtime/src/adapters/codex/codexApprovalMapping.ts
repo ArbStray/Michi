@@ -2,8 +2,9 @@
 // Michi's events and back onto Codex's responses. Pure; the session keeps the
 // pending requests, their timers and the decision of which path a request takes.
 import type { RuntimePermissionDecision } from '../../contract/types';
-import type { NormalizedEvent, PermissionOption, UserInputQuestion } from '../../contract/events';
-import { firstString, permissionDetail, permissionDetailLine } from '../../core/permissionPrompt';
+import type { PermissionOption, UserInputQuestion } from '../../contract/events';
+import { permissionRequestEvent, type PermissionRequestEvent } from '../../core/approvals';
+import { firstString, permissionDetailLine } from '../../core/permissionPrompt';
 
 /**
  * Codex's canonical permission tool name for an approval method, used for
@@ -27,29 +28,46 @@ export function codexGrantToolName(toolName: string): string {
   return toolName;
 }
 
-/** The permission request a Codex approval shows the user. */
+/** What a Codex approval's card says besides the call itself. */
+export interface CodexPermissionContext {
+  /** A sandbox escalation (a Run broker's ask): the card says so, with the working directory and Codex's reason. */
+  access?: 'outside_sandbox';
+  /** Why Michi asks (a forced ask). */
+  reason?: string;
+  /** The sub-agent thread that asks, by codexChildName. */
+  subagent?: string;
+}
+
+/**
+ * The permission request a Codex approval shows the user. `toolName` is
+ * canonical (canonicalToolNameFromMethod, or a Michi host tool's name).
+ * Codex names the gated call by `itemId`, the item id its item/started
+ * carries, which codexEventTranslator makes the tool_call's toolCallId.
+ */
 export function codexPermissionRequest(
   requestId: number,
-  method: string,
   params: Record<string, unknown>,
   toolName: string,
   options: PermissionOption[],
-  access?: 'outside_sandbox',
-): Extract<NormalizedEvent, { kind: 'permission_request' }> {
-  const detail = permissionDetail(canonicalToolNameFromMethod(method), params);
-  return {
-    kind: 'permission_request',
+  context: CodexPermissionContext = {},
+): PermissionRequestEvent {
+  const outside = context.access === 'outside_sandbox';
+  const itemId = firstString(params, ['itemId']);
+  const reason = [outside ? 'Access: outside the Codex sandbox for this operation' : undefined, context.reason].filter(Boolean).join('\n\n');
+  return permissionRequestEvent({
     requestId,
-    title: `Approve ${toolName}?`,
-    detail: access === 'outside_sandbox' ? [
-      'Access: outside the Codex sandbox for this operation',
-      detail,
-      permissionDetailLine('Working directory', firstString(params, ['cwd']), 320),
-      permissionDetailLine('Reason', firstString(params, ['reason']), 240),
-    ].filter(Boolean).join('\n') : detail,
+    ...(itemId ? { toolCallId: itemId } : {}),
+    toolName,
+    input: params,
     options,
     source: 'codex_approval',
-  };
+    ...(reason ? { reason } : {}),
+    ...(outside ? { notes: [
+      permissionDetailLine('Working directory', firstString(params, ['cwd']), 320),
+      permissionDetailLine('Reason', firstString(params, ['reason']), 240),
+    ] } : {}),
+    ...(context.subagent !== undefined ? { subagent: { name: context.subagent } } : {}),
+  });
 }
 
 /** The options an Agent Run's broker "ask" offers: no grant is ever persisted. */

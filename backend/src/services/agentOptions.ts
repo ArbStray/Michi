@@ -26,7 +26,7 @@ async function isModelListed(runtime: AgentRuntime, modelId: string, providerId:
 }
 
 /** Apply Settings › Runtime & model selections for the caller on this backend. */
-export async function applyAgentOptions(body: Record<string, unknown>, userId?: string): Promise<{
+export async function applyAgentOptions(body: Record<string, unknown>, userId?: string, verify?: () => void): Promise<{
   status: number; body: { ok: true } | { ok: false; error: string; code?: string };
 }> {
   const cfg = getAgentConfig(userId);
@@ -137,6 +137,17 @@ export async function applyAgentOptions(body: Record<string, unknown>, userId?: 
     patch.providerByRuntime = { [effectiveRuntime]: patch.provider };
   }
 
+  // A provider this runtime lists (an agent can name any): a runtime without providers ignores it, as before.
+  if (body.provider !== undefined && runtimeForModel?.capabilities.providerModels && hasProviders(runtimeForModel)) {
+    try {
+      if (!(await runtimeForModel.listProviders()).some(provider => provider.id === patch.provider)) {
+        return { status: 400, body: { ok: false, error: 'Choose an available provider for this runtime' } };
+      }
+    } catch {
+      return { status: 503, body: { ok: false, error: 'Unable to verify the provider. Please retry.' } };
+    }
+  }
+
   const providerForModel = patch.provider ?? resolveProvider(effectiveRuntime, userId);
   const providerInfo = runtimeForModel?.capabilities.providerModels
     ? getProviderInfo(providerForModel)
@@ -184,6 +195,7 @@ export async function applyAgentOptions(body: Record<string, unknown>, userId?: 
       return { status: 503, body: { ok: false, error: 'Unable to verify model capabilities. Please retry.' } };
     }
   }
+  verify?.();
   updateAgentConfig(patch, userId);
   // Store under the runtime that was validated above. Re-reading the active
   // runtime here would pick up a switch made by another request while the

@@ -1,3 +1,7 @@
+.terminal-sidebar [data-sidebar-row] {
+  margin-block: 1px;
+}
+
 /* Chat's section labels are shared by every area; geometry comes from Sidebar.
    Sentence case ("Pinned", "Projects"), like the rest of the sidebar's text. */
 .sidebar-section-label,

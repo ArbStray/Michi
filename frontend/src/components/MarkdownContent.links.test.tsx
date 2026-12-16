@@ -152,6 +152,6 @@ it('lands a footnote and its backlink instantly inside the message that was clic
     target.scrollIntoView = vi.fn();
     link.click();
     expect(target.scrollIntoView).toHaveBeenCalledWith({ behavior: 'instant', block: 'center' });
-    expect(target.classList.contains('t-msg-flash')).toBe(true);
+    expect(target.className, 'the landing flashes nothing').not.toContain('flash');
   }
 });

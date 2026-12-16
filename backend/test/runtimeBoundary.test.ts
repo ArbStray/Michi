@@ -289,6 +289,24 @@ describe('runtime boundary scanner', () => {
     assert.ok(boundary.CANDIDATE_GLOBS.includes('!runtime/src/adapters/codex/gen/**'));
   });
 
+  test('counts ACP Registry runtime ids and prefix tests for them outside the acpRegistry adapter', () => {
+    const repo = tempRepo('michi-runtime-boundary-acp-registry-');
+    try {
+      writeTree(repo, {
+        'backend/src/routes/agent.ts': [
+          "export const a = (r: string) => r === 'acp-goose';",
+          "export const b = (r: string) => r.startsWith('acp-');",
+          'export const c = (r: string) => /^acp-/.test(r);',
+          "export const label = (r: string) => `acp-${r}`;",
+        ].join('\n'),
+        'runtime/src/adapters/acpRegistry/runtimeIds.ts': "export const a = (r: string) => r.startsWith('acp-');\n",
+      });
+      assert.deepEqual(boundary.scan(repo).runtimeIds, ['backend/src/routes/agent.ts\tacp-*\t3']);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   test('skips the runtime package when runtime/ does not exist', () => {
     const bare = tempRepo('michi-runtime-boundary-bare-');
     try {

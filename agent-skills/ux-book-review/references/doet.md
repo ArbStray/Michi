@@ -176,7 +176,7 @@
 > "Assume that every possible mishap will happen, so protect against them. Make actions reversible; make errors less costly."
 
 来源：https://www.livelib.ru/quote/42376090 （二手，第 5 章；Designing for Error 节起 p.198）。
-- 查：给每个破坏性动作分类。可撤销的：立即执行，给写明对象的 Undo，toast 过期后 ⌘Z 和 Trash 仍能恢复。不可逆的：confirmDialog，按钮写动作名，初始焦点不在危险按钮上（ST-35）。fail 有两种：可撤销的动作前弹确认；不可逆的动作既不确认也不能撤销。`git grep -n "confirmDialog(" -- frontend/src ':!*.test.*'` 列出所有确认，新增的每一处都要是不可逆动作。移到 Trash 前的确认 confirmMoveThreadsToTrash 已由 `9adcd434c` 删除，`docs/design/states.md:568` 还写着「5 today」，是过时文字。
+- 查：给每个破坏性动作分类。可撤销的：立即执行，给写明对象的 Undo，toast 过期后 ⌘Z 和 Trash 仍能恢复。不可逆的：confirmDialog，按钮写动作名，初始焦点不在危险按钮上（ST-35）。fail 有两种：可撤销的动作前弹确认；不可逆的动作既不确认也不能撤销。`git grep -n "confirmDialog(" -- frontend/src ':!*.test.*'` 列出所有确认，新增的每一处都要是不可逆动作。移到 Trash 前的确认 confirmMoveThreadsToTrash 已由 `9adcd434c` 删除。
 - 注意：撤销本身也要说清撤销的是哪一步（UX-RV-01 的 undoTarget）。
 - Michi：owner-conflict #2（原节点截断）。只查编辑态有两个信号、「先 Branch 再改」的路径可见；手机没有 ⌘Z，见 #7。
 - 规则：UX-RV-01、UX-RV-03、UX-IN-05、UX-PH-04

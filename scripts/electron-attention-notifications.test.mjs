@@ -31,6 +31,7 @@ test('the event names, protocol and routes are shared\'s, under /api', () => {
   assert.equal(attention.ATTENTION_NOTIFICATION_EVENT, sharedAttention.ATTENTION_EVENTS.notification);
   assert.equal(attention.ATTENTION_RESOLVED_EVENT, sharedAttention.ATTENTION_EVENTS.resolved);
   assert.equal(attention.ATTENTION_PROTOCOL, sharedAttention.ATTENTION_PROTOCOL);
+  assert.equal(attention.WORK_ACTIVITY_EVENT, sharedAttention.WORK_ACTIVITY_EVENT);
   assert.equal(attention.ATTENTION_DESKTOP_STREAM_PATH, `/api${sharedAttention.ATTENTION_DESKTOP_STREAM_PATH}`);
   for (const id of ['attn-1', 'attn 1/2', 'é']) {
     assert.equal(attention.attentionDesktopClaimPath(id), `/api${sharedAttention.attentionDesktopClaimPath(id)}`);

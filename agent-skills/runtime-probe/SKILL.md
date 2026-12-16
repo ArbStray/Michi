@@ -13,6 +13,8 @@ description: 在 Michi 里接入或升级外部 runtime 的 CLI 或 SDK（Claude
 - 写或改权限声明：只读、受限、禁网、继承父权限
 - 改 `runtime/src/adapters/` 里 descriptor 的能力字段
 
+例外：用户从 ACP Registry 装的 agent（`acp-<id>`）不做 probe，能力取自它的 ACP initialize 回答，owner 2026-12-10 定。
+
 ## 步骤
 
 1. 不经过 Michi 宿主代码：用独立的 JSON-RPC 或 ACP 小客户端，或直接调 SDK 的 `query()`，去打真实二进制。脚本和原始 wire log 放 `.probe/<runtime>/`，不提交（它不在 .gitignore 里，stage 时按路径挑）。

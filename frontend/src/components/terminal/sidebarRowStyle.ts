@@ -1,29 +1,9 @@
-/**
- * Sidebar row-style modes — the "direction B" experiments. Settings no longer
- * offers a choice (2026-12-09): every row uses SIDEBAR_ROW_GEOM, full-width
- * square rows.
- *
- * `classic` is the historical look and MUST stay byte-identical in behaviour:
- * every call site keeps its original literals on that path and only branches
- * into the computed geometry below for the three B modes. That way the default
- * install is untouched and switching back is a real escape hatch.
- *
- * The three B modes differ ONLY in corner radius and fill width. Every text
- * spine is identical across them (12 / 24 / 36 before workspace icon offset),
- * which is the whole point —
- * when you flip between them in the app you're judging the corners, not an
- * accidental alignment change. `rowGeom` is the single source of that math;
- * all three modes share the same geometry below.
- */
+// The shared geometry keeps workspace labels, threads and nested branches
+// on the same text spines as the sidebar gutter changes.
 
-/** Card-mode row fills. Deliberately NOT the solid `--term-alt` /
- *  `--term-select-f` tokens: the sidebar is translucent (CSS glass, or the
- *  native macOS vibrancy material under Electron), and painting a light colour
- *  on top of it is ADDITIVE — the row ends up more opaque than its neighbours
- *  and visibly loses the frost. These resolve to low-alpha foreground overlays
- *  that tint what shows through instead; see the `--sb-card-*` block in
- *  index.css, which also dials them down under native vibrancy.
- *  Shared so every sidebar row (threads, branches, Michi's rows) paints alike. */
+/** Every sidebar row's current fill: a foreground overlay (the `--sb-card-*`
+ *  block in index.css), so it tints the CSS glass and native vibrancy alike and
+ *  stays a step above the hover overlay (sidebarCurrentFill.css.test.js). */
 export const CARD_FILL = 'var(--sb-card-fill)';
 export const CARD_FILL_SELECT = 'var(--sb-card-fill-select)';
 
@@ -84,7 +64,7 @@ export interface RowGeom {
  *  start at 31px after the folder slot; branches add 12px per level. */
 const B_TITLE_X = 12;
 const B_INDENT_STEP = 12;
-const B_RIGHT_GAP = 16;
+const B_RIGHT_GAP = 20;
 /** Folder glyph in the workspace header (see WorkspaceRow) and the gap after it. */
 export const WORKSPACE_ICON_SIZE = 15;
 export const WORKSPACE_ICON_GAP = 4;
@@ -118,7 +98,7 @@ function rowGeom(style: SidebarRowStyle): RowGeom {
   const insetPref = CLASSIC_INSET;
   switch (style) {
     case 'rounded-inset':
-      return bMode('rounded-inset', 8, 8);
+      return bMode('rounded-inset', 10, 4);
     case 'square-inset':
       return bMode('square-inset', 8, 0);
     case 'square-full':
@@ -212,5 +192,4 @@ export function branchBlockGap(g: RowGeom): number {
   return g.isCard ? 0 : 1;
 }
 
-/** The sidebar's one row shape: full-width rows with square corners. */
-export const SIDEBAR_ROW_GEOM: RowGeom = rowGeom('square-full');
+export const SIDEBAR_ROW_GEOM: RowGeom = rowGeom('rounded-inset');

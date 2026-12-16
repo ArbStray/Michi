@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
 
 /** Air between the thumb and the list's top and bottom edges. */
 const TRACK_PAD = 3;
@@ -7,6 +8,11 @@ const SCROLLBAR_LINGER_MS = 700;
 
 /** Last scroll offset of each keyed list, for the life of the page. */
 const savedScrollTop = new Map<string, number>();
+
+/** Takes the sidebar list inside `container` back to its top. */
+export function scrollSidebarListToTop(container: Element | null) {
+  container?.querySelector('.sb-scroller__view')?.scrollTo({ top: 0, behavior: smoothScrollBehavior() });
+}
 
 /**
  * A sidebar list with its own scroll thumb instead of the native scrollbar.

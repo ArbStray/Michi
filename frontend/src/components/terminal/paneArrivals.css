@@ -68,9 +68,6 @@
   transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
 .pane-arrivals__list[inert] { pointer-events: none; }
-.pane-arrival[data-fresh] {
-  animation: pane-entrance-bg var(--t-slow) ease-out;
-}
 .pane-arrival__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-arrival__status { flex: none; color: var(--term-muted); font-size: var(--fs-xs); }
 .pane-arrival__status--error { color: var(--term-danger-text); }

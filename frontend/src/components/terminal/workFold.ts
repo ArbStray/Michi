@@ -1,11 +1,13 @@
+import { isMichiNotWorkToolTitle } from 'michi-shared';
 import { answerBlockShowsText } from '../../state/streamingProjection';
 import type { AssistantBlock, ToolCallState } from '../../state/chatTypes';
 import { isHiddenInternalTool, isRunningStatus } from './toolCallGrouping';
+import { isPlumbing } from './toolCallGrouping/toolPhrase';
 
 /**
- * A finished turn, split for the line chrome's Work fold: the work (every
- * block up to the last tool call or thought) folds into one row above the
- * final answer (what the agent wrote after it).
+ * A finished turn, split for the line chrome's Work fold: the work folds into
+ * one row above the final answer, which starts at the first text after the
+ * last call that did work.
  */
 export interface FinishedTurnSplit {
   work: AssistantBlock[];
@@ -22,6 +24,15 @@ export interface FinishedTurnSplit {
 const isLifted = (block: AssistantBlock) => block.kind === 'image' || block.kind === 'blocks' || block.kind === 'user-input';
 
 /**
+ * A call that did work: not one of Michi's that only shows the user something
+ * or records something (shared MICHI_NOT_WORK_TOOL_ROLES, kept by the tool
+ * register's ratchet), nor a runtime's plumbing (loading tool schemas, its plan).
+ */
+function didWork(tool: ToolCallState): boolean {
+  return !isMichiNotWorkToolTitle(tool.title) && !isPlumbing(tool);
+}
+
+/**
  * Null when the turn should stay as it is: it did no work, it has no final
  * answer (stopped or failed on a tool), a tool is still running, or the work
  * would show as a single line anyway.
@@ -33,18 +44,29 @@ export function splitFinishedTurn(
 ): FinishedTurnSplit | null {
   if (!blocks || blocks.length === 0) return null;
   const byId = new Map(toolCalls.map((tool) => [tool.id, tool]));
-  // A hidden metadata call after the answer (Kiro's branch overview) is not work.
-  let last = -1;
+  const toolOf = (block: AssistantBlock) => (block.kind === 'tool' ? byId.get(block.toolCallId) : undefined);
+  // The answer starts at the first text after the last call that did work. A card, a question or a note
+  // to memory the agent adds after writing it, a thought about them, a failed show_blocks and its retry,
+  // all stay with the answer: what the agent wrote before them is the answer, not a note.
+  let lastWork = -1;
   blocks.forEach((block, i) => {
-    const tool = block.kind === 'tool' ? byId.get(block.toolCallId) : undefined;
-    if ((tool && !isHiddenInternalTool(tool.title)) || (block.kind === 'thinking' && block.rawText.trim())) last = i;
+    const tool = toolOf(block);
+    if (tool && didWork(tool)) lastWork = i;
   });
-  if (last < 0) return null;
+  if (lastWork < 0) return null;
+  const answerAt = blocks.findIndex((block, i) => i > lastWork && answerBlockShowsText(block));
+  if (answerAt < 0) return null;
+  // The work runs to the last call or thought before the answer; a hidden metadata call is not one.
+  let last = lastWork;
+  for (let i = lastWork + 1; i < answerAt; i++) {
+    const block = blocks[i];
+    const tool = toolOf(block);
+    if ((tool && !isHiddenInternalTool(tool.title)) || (block.kind === 'thinking' && block.rawText.trim())) last = i;
+  }
   const head = blocks.slice(0, last + 1);
   const tail = blocks.slice(last + 1);
-  if (!tail.some(answerBlockShowsText)) return null;
   if (tail.some((block) => {
-    const tool = block.kind === 'tool' ? byId.get(block.toolCallId) : undefined;
+    const tool = toolOf(block);
     return !!tool && isRunningStatus(tool.status);
   })) return null;
 

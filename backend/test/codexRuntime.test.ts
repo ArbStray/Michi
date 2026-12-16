@@ -68,6 +68,16 @@ function makeStubBridge(): AgentToolBridge {
   };
 }
 
+/**
+ * The host's idle sweep (chatManager.releaseIdleSessions) as the runtime
+ * sees it: ask idleRelease, then release with the session's owner.
+ */
+async function hostIdleSweep(runtime: CodexRuntime, now = Date.now()): Promise<void> {
+  await Promise.all([...(runtime as any).sessions.values()].map(async (session: any) => {
+    if (runtime.idleRelease!(session.id, now).action === 'release') await runtime.releaseSession(session.id, session.owner);
+  }));
+}
+
 function makeRuntime(
   clientOverrides: Partial<Record<string, unknown>> = {},
   modelCache?: RuntimeModelCache,
@@ -417,6 +427,30 @@ test('explicit cap counts pending allocations and preserves same-id deduplicatio
   await assert.rejects(runtime.newSession({ ...opts, sessionId: 'overflow' }), CodexConcurrencyError);
 });
 
+test('idle release keeps a completed response while its host still owns the turn', async (t) => {
+  const host = michiTestHost();
+  let streaming = false;
+  let owning = true;
+  host.backgroundTurns = { ...host.backgroundTurns,
+    isActive: () => streaming, isOwnerTurnActive: () => owning };
+  const runtime = makeRuntime({ request: async (method: string) => method === 'thread/start' ? { threadId: 'owned-thread' } : {} }, undefined, { host });
+  t.after(() => runtime.shutdown());
+  const session: any = await runtime.newSession({ sessionId: 'owned-idle', cwd: '/tmp', model: 'm1' });
+  session.lastUsedAt = Date.now() - 360_000;
+  assert.deepEqual(runtime.idleRelease!(session.id, Date.now()), { action: 'keep', reason: 'owner_turn' });
+  await hostIdleSweep(runtime);
+  assert.equal((runtime as any).sessions.get(session.id), session, 'the durable owner outlives visible completion');
+  owning = false;
+  streaming = true;
+  assert.deepEqual(runtime.idleRelease!(session.id, Date.now()), { action: 'keep', reason: 'owner_turn' });
+  await hostIdleSweep(runtime);
+  assert.equal((runtime as any).sessions.get(session.id), session, 'the foreground stream also protects ownership');
+  streaming = false;
+  assert.deepEqual(runtime.idleRelease!(session.id, Date.now()), { action: 'release' });
+  await hostIdleSweep(runtime);
+  assert.equal((runtime as any).sessions.has(session.id), false);
+});
+
 test('idle sweep releases chat resources but preserves busy, draining, recent and Agent Run sessions', async (t) => {
   let sequence = 0;
   const unsubscribed: string[] = [];
@@ -435,7 +469,7 @@ test('idle sweep releases chat resources but preserves busy, draining, recent an
   for (const session of [expired, busy, draining, run]) session.lastUsedAt = Date.now() - 360_000;
   busy.state = 'in_turn';
   draining.turnLock = Promise.resolve();
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.deepEqual(unsubscribed, [expired.threadId]);
   assert.equal((runtime as any).sessions.has(expired.id), false);
   assert.equal((runtime as any).threadToSession.has(expired.threadId), false);
@@ -446,12 +480,12 @@ test('idle sweep releases chat resources but preserves busy, draining, recent an
   // Reusing an old session refreshes its idle deadline.
   recent.lastUsedAt = Date.now() - 360_000;
   assert.equal(sessionRegistry.getSession(recent.id), recent);
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.get(recent.id), recent);
 });
 
 test('idle sweep keeps a session holding background children up to the background TTL', async (t) => {
-  assert.equal(CODEX_IDLE_TTL_MS, 5 * 60_000);
+  assert.equal(CODEX_IDLE_TTL_MS, 5 * 60_000, 'Codex keeps its 5-minute idle TTL (owner 2026-12-10)');
   assert.equal(CODEX_BACKGROUND_IDLE_TTL_MS, 2 * 60 * 60_000);
   let sequence = 0;
   const unsubscribed: string[] = [];
@@ -479,17 +513,17 @@ test('idle sweep keeps a session holding background children up to the backgroun
   const past = (ms: number) => Date.now() - ms - 1_000;
 
   for (const session of sessions) session.lastUsedAt = past(CODEX_IDLE_TTL_MS);
-  await (runtime as any).releaseIdleSessions();
-  assert.deepEqual(unsubscribed, [plain.threadId], 'only the session without background work goes after five minutes');
+  await hostIdleSweep(runtime);
+  assert.deepEqual(unsubscribed, [plain.threadId], 'only the session without background work goes after the idle TTL');
   assert.equal((runtime as any).sessions.has(plain.id), false);
   for (const session of [runningChild, idleCompletion]) assert.equal((runtime as any).sessions.get(session.id), session);
 
   for (const session of [runningChild, idleCompletion]) session.lastUsedAt = past(CODEX_BACKGROUND_IDLE_TTL_MS - 60_000);
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.size, 2, 'kept just under two hours');
 
   for (const session of [runningChild, idleCompletion]) session.lastUsedAt = past(CODEX_BACKGROUND_IDLE_TTL_MS);
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.size, 0, 'a child that never reports cannot hold the session forever');
   assert.deepEqual([...unsubscribed].sort(), [plain.threadId, runningChild.threadId, idleCompletion.threadId].sort());
   assert.deepEqual(sessions.map((session) => session.hasBackgroundWork()), [false, false, false], 'released sessions hold nothing');
@@ -509,7 +543,7 @@ test('a background child that keeps reporting keeps its session past two hours, 
   // frame a minute ago: it still works.
   session.lastUsedAt = now - CODEX_BACKGROUND_IDLE_TTL_MS - 60_000;
   session.lastChildActivityAt = now - 60_000;
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.get(session.id), session, 'kept while its child reports');
 
   // Quiet children for the TTL: released.
@@ -520,7 +554,7 @@ test('a background child that keeps reporting keeps its session past two hours, 
   assert.equal(session.isBackgroundIdleExpired(now, CODEX_BACKGROUND_IDLE_TTL_MS, CODEX_BACKGROUND_IDLE_CAP_MS), false);
   // Past the cap, an active child no longer holds it.
   session.lastUsedAt = now - CODEX_BACKGROUND_IDLE_CAP_MS - 1_000;
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.has(session.id), false, 'the cap releases it whatever the child does');
 });
 
@@ -546,14 +580,14 @@ test('a session released at the background bound records its children as ended',
   const now = Date.now();
   // Past the normal TTL but within the background one: kept, nothing ended.
   session.lastUsedAt = now - CODEX_IDLE_TTL_MS - 60_000;
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.get(session.id), session);
   assert.equal(ended.length, 0);
 
   // Past the cap: released, and its children recorded as ended.
   session.lastUsedAt = now - CODEX_BACKGROUND_IDLE_CAP_MS - 1_000;
   const before = Date.now();
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.has(session.id), false);
   assert.equal(ended.length, 1);
   assert.equal(ended[0].context.nodeId, 'bg-bound');
@@ -600,7 +634,7 @@ test('a busy session is not released whatever its background work', async (t) =>
   });
   session.state = 'in_turn';
   session.lastUsedAt = Date.now() - CODEX_BACKGROUND_IDLE_TTL_MS * 2;
-  await (runtime as any).releaseIdleSessions();
+  await hostIdleSweep(runtime);
   assert.equal((runtime as any).sessions.get(session.id), session);
   session.state = 'idle';
 });
@@ -687,12 +721,12 @@ test('daemon exit marks sessions crashed and terminates in-flight drain', async 
   assert.ok(events.includes('turn_end'), `drain should end with turn_end, got: ${events.join(', ')}`);
 });
 
-test('scheduled idle cleanup preserves durable binding and resumes the original thread', async (t) => {
+test('the host idle sweep releases on the shared TTL, preserves durable binding and resumes the original thread', async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-codex-idle-'));
   const previous = process.env.MICHI_DATA_DIR;
   closeDb();
   process.env.MICHI_DATA_DIR = directory;
-  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_000_000 });
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_000_000 });
   const calls: Array<{ method: string; params: any }> = [];
   const runtime = makeRuntime({ request: async (method: string, params: any) => {
     calls.push({ method, params });
@@ -715,10 +749,14 @@ test('scheduled idle cleanup preserves durable binding and resumes the original 
   updateNodeResumeBinding('idle-node', { acp_session_id: original.nativeSessionId!, runtime_id: 'codex',
     model_id: 'm1', provider_id: null, reasoning: 'high', resume_fingerprint: null, current_mode_id: null });
   const binding = getNode('idle-node');
-  t.mock.timers.tick(4 * 60_000);
-  assert.equal((runtime as any).sessions.get('idle-node'), original);
-  t.mock.timers.tick(60_000);
+  t.mock.timers.tick(CODEX_IDLE_TTL_MS - 1);
+  await hostIdleSweep(runtime);
+  assert.equal((runtime as any).sessions.get('idle-node'), original, 'kept until the TTL');
+  // The runtime keeps no idle timer of its own: only the host's sweep releases a chat.
+  t.mock.timers.tick(30 * 60_000);
   await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal((runtime as any).sessions.get('idle-node'), original, 'no runtime-owned idle release');
+  await hostIdleSweep(runtime);
   assert.equal(sessionRegistry.getSession('idle-node'), undefined);
   assert.deepEqual(getNode('idle-node'), binding);
   assert.equal(calls.filter((call) => call.method === 'thread/unsubscribe').length, 1);
@@ -748,7 +786,7 @@ test('reacquisition waits for idle unsubscribe cleanup before starting a replace
   const opts = { sessionId: 'release-race', cwd: '/tmp', model: 'm1' };
   const original: any = await runtime.newSession(opts);
   original.lastUsedAt = Date.now() - 360_000;
-  const cleanup = (runtime as any).releaseIdleSessions();
+  const cleanup = hostIdleSweep(runtime);
   const next = runtime.newSession(opts);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(starts, 1, 'old unsubscribe must complete before any new acquisition');

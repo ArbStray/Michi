@@ -43,7 +43,7 @@ import {
   type PaneDescriptorV1,
   type PaneLocator,
   type WaitPaneResultV1,
-  PANE_INSPECTION_LIMITS,
+  encodePaneId, decodePaneId, PANE_INSPECTION_LIMITS,
   PaneInspectionError,
   parseExecutionSelection,
   parseListPanesRequestV1,
@@ -397,6 +397,48 @@ function renderWaitPaneResult(result: WaitPaneResultV1): string {
   return lines.join("\n");
 }
 
+/**
+ * How a rendered result writes a node id (another machine's caller reads it as
+ * its reference, services/crossMachine); default as is. Only structural ids
+ * are mapped: output text, cursors and output ids stay as the service gave them.
+ */
+export type PaneRefOf = (id: string) => string;
+
+function executionWithRefs(ref: ExecutionRef, refOf: PaneRefOf): ExecutionRef {
+  return ref.kind === "chat_turn" ? { ...ref, nodeId: refOf(ref.nodeId) } : { ...ref, runId: refOf(ref.runId) };
+}
+
+function paneIdWithRefs(paneId: string, refOf: PaneRefOf): string {
+  const pane = decodePaneId(paneId);
+  if (pane.kind === 'surface') return paneId;
+  return encodePaneId(pane.kind === 'node' ? { kind: 'node', nodeId: refOf(pane.nodeId) } : { kind: 'agent_run', runId: refOf(pane.runId) });
+}
+
+function descriptorWithRefs(descriptor: PaneDescriptorV1, refOf: PaneRefOf): PaneDescriptorV1 {
+  const { execution, lineage, latestOutput } = descriptor;
+  return {
+    ...descriptor,
+    ref: { ...descriptor.ref, paneId: paneIdWithRefs(descriptor.ref.paneId, refOf) },
+    workspaceId: refOf(descriptor.workspaceId),
+    treeId: descriptor.treeId === null ? null : refOf(descriptor.treeId),
+    execution: execution.status === "ready" && execution.value
+      ? { ...execution, value: { ...execution.value, ref: executionWithRefs(execution.value.ref, refOf) } }
+      : execution,
+    lineage: lineage.status === "ready"
+      ? { ...lineage, value: {
+        ...lineage.value,
+        parentRunId: lineage.value.parentRunId == null ? lineage.value.parentRunId : refOf(lineage.value.parentRunId),
+        parentNodeId: lineage.value.parentNodeId === null ? null : refOf(lineage.value.parentNodeId),
+        treeRootNodeId: lineage.value.treeRootNodeId === null ? null : refOf(lineage.value.treeRootNodeId),
+        childNodeIds: lineage.value.childNodeIds.map(refOf),
+      } }
+      : lineage,
+    latestOutput: latestOutput.status === "ready" && latestOutput.value?.execution
+      ? { ...latestOutput, value: { ...latestOutput.value, execution: executionWithRefs(latestOutput.value.execution, refOf) } }
+      : latestOutput,
+  };
+}
+
 function errorResult(error: unknown): McpTextResult {
   if (error instanceof PaneInspectionError) {
     // NAVIGATION_DISABLED gets the exact existing DISABLED_MESSAGE wording (brief: "so the user
@@ -423,6 +465,7 @@ function refusesWorkflowRun(binding: PaneInspectionToolBinding): McpTextResult |
 export function inspectPaneTool(
   binding: PaneInspectionToolBinding,
   args: InspectPaneToolArgs,
+  refOf?: PaneRefOf,
 ): McpTextResult {
   try {
     const sessionCaller = buildPaneInspectionCaller(binding);
@@ -430,7 +473,7 @@ export function inspectPaneTool(
     const { locator, executionRef } = targetFromArgs(args);
     const caller = scopedToTarget(binding, sessionCaller, locator);
     const descriptor = inspect(caller, { locator, executionRef });
-    return { content: [{ type: "text", text: renderDescriptor(descriptor) }] };
+    return { content: [{ type: "text", text: renderDescriptor(refOf ? descriptorWithRefs(descriptor, refOf) : descriptor) }] };
   } catch (error) {
     return errorResult(error);
   }
@@ -443,6 +486,7 @@ export function inspectPaneTool(
 export function readPaneOutputTool(
   binding: PaneInspectionToolBinding,
   args: ReadPaneOutputToolArgs,
+  refOf?: PaneRefOf,
 ): McpTextResult {
   try {
     const sessionCaller = buildPaneInspectionCaller(binding);
@@ -463,7 +507,8 @@ export function readPaneOutputTool(
       pageCursor: args.pageCursor,
       limitBytes,
     });
-    return { content: [{ type: "text", text: renderReadOutputResult(result) }] };
+    const shown = refOf && result.execution ? { ...result, execution: executionWithRefs(result.execution, refOf) } : result;
+    return { content: [{ type: "text", text: renderReadOutputResult(shown) }] };
   } catch (error) {
     return errorResult(error);
   }

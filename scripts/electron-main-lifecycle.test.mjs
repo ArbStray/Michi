@@ -591,6 +591,28 @@ test('a shell chord pressed in a Browser pane goes to the renderer with keyboard
   assertKnownEvents(main);
 });
 
+test('without preventSleep in config.json the app holds the sleep blocker only while the backend says it is busy', BOUNDED, async (t) => {
+  const main = await startMain(t, { mode: 'dev' });
+  await firstWindow(main);
+  await waitFor(() => main.backend.streams.size === 1, 'the notification feed');
+  const power = () => main.log.filter((line) => line.startsWith('powerSaveBlocker.'));
+  assert.deepEqual(power(), [], 'idle at launch: no blocker');
+  main.backend.pushWorkActivity(true);
+  await waitFor(() => power().length === 1, 'the blocker');
+  main.backend.pushWorkActivity(true);
+  main.backend.pushWorkActivity(false);
+  await waitFor(() => power().length === 2, 'the release');
+  main.backend.pushWorkActivity(true);
+  await waitFor(() => power().length === 3, 'the blocker again');
+  // The backend goes away mid-work: nothing it ran is known to run any more.
+  for (const res of main.backend.streams) res.destroy();
+  await waitFor(() => power().length === 4, 'the release on disconnect');
+  assert.deepEqual(power(), [
+    'powerSaveBlocker.start:prevent-app-suspension', 'powerSaveBlocker.stop:7',
+    'powerSaveBlocker.start:prevent-app-suspension', 'powerSaveBlocker.stop:7',
+  ]);
+});
+
 test('attention records: windows present them while one is open; with none, a claim and then a banner whose click opens the target', BOUNDED, async (t) => {
   const main = await startMain(t, { mode: 'dev' });
   const win = await firstWindow(main);

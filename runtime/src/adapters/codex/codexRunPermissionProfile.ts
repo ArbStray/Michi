@@ -29,6 +29,8 @@ const WRITE_PROFILE = 'michi-run-write';
 /** What the host gave the Run beyond reading: folders it may write, and a loopback of its own. */
 export interface CodexRunProfileOptions {
   writableRoots?: readonly string[];
+  /** Folders inside writableRoots it reads but never changes; denied paths inside them stay denied. */
+  readOnlyRoots?: readonly string[];
   privateLoopback?: boolean;
   /** Its commands reach the internet through the proxy (every domain allowed), never this machine or private addresses. */
   internet?: boolean;
@@ -76,6 +78,7 @@ export function codexRunPermissionsConfig(cwd: string, deniedPaths: readonly str
   const { name, base } = runProfile(options);
   const filesystem = Object.fromEntries([
     ...(options.writableRoots ?? []).map((root) => [root, 'write']),
+    ...(options.writableRoots ? options.readOnlyRoots ?? [] : []).map((root) => [root, 'read']),
     ...deniedPaths.map((denied) => [denied, 'deny']),
   ]);
   const description = options.writableRoots ? 'Michi Agent Run with scoped writes'

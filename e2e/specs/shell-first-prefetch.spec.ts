@@ -62,6 +62,53 @@ test('an open conversation recovers its body after a backend handover without na
   expect(errors).toEqual([]);
 });
 
+test('the first screen paints, then the older threads fill in, nothing written back', async ({ page }) => {
+  let releaseFull!: () => void;
+  const fullRead = new Promise<void>((resolve) => { releaseFull = resolve; });
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await installMockApi(page, { workspaces: [workspace], custom: async (route) => {
+    const url = new URL(route.request().url());
+    // The UI command poll claims requests for the shown thread; it writes no structure.
+    if (route.request().method() !== 'GET' && /^\/api\/(workspaces|nodes|node-ids)/.test(url.pathname)
+      && !url.pathname.includes('/ui-commands/')) writes.push(url.pathname);
+    if (url.pathname.endsWith('/trees/tree-a/messages')) {
+      await route.fulfill({ json: { messages: messages('a') } });
+      return true;
+    }
+    if (url.pathname !== '/api/workspaces/all') return false;
+    reads.push(url.search);
+    if (url.searchParams.has('firstTrees')) {
+      // Thread B is older than the first screen keeps.
+      const first = { ...workspace, trees: workspace.trees.slice(0, 1), nodes: workspace.nodes.slice(0, 1) };
+      await route.fulfill({ json: { workspaces: [first], partial: true } });
+      return true;
+    }
+    await fullRead;
+    await route.fulfill({ json: { workspaces: [workspace] } });
+    return true;
+  } });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({
+    onboardingCompletedAt: 1, sidebarCollapsed: false, sidebarView: 'structure',
+    sidebarExpanded: { workspaces: { 'boot-ws': true }, threads: {}, branches: {} },
+  })));
+  await page.goto('/');
+  const row = (id: string) => page.locator(`.terminal-sidebar [data-sidebar-row="${id}"]`);
+  await expect(row('a')).toBeVisible();
+  await expect(row('b')).toHaveCount(0);
+  expect(reads[0]).toContain('firstTrees=15');
+  // The full read follows the paint (a dev server's double effect may read the first screen twice).
+  const full = () => reads.filter((search) => !search.includes('firstTrees')).length;
+  await expect.poll(full).toBe(1);
+  releaseFull();
+  await expect(row('b')).toBeVisible();
+  await page.waitForTimeout(2_300);
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
 for (const width of [1280, 390]) {
   test(`shell works before workspace hydration at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 850 });

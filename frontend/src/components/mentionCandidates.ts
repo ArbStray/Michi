@@ -64,5 +64,9 @@ export function useMentionCandidates(build: (nodes: Record<string, ChatNodeState
   const store = useContext(ChatNodeStoreContext);
   const buildRef = useRef(build);
   buildRef.current = build;
-  return useCallback(() => (store ? buildRef.current(store.getNodes()) : NO_MENTION_CANDIDATES), [store]);
+  return useCallback(() => {
+    if (!store) return NO_MENTION_CANDIDATES;
+    const nodes = store.getNodes();
+    return { ...buildRef.current(nodes), node: (nodeId: string) => nodes[nodeId] };
+  }, [store]);
 }

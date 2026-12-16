@@ -4,7 +4,7 @@
 // reach none of them.
 
 /** The Claude Agent SDK version this package names as its optional peer (package.json peerDependencies). */
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.306';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.337';
 
 /** The host has not installed the Claude Agent SDK, an optional peer dependency of this package. */
 export class ClaudeSdkMissingError extends Error {

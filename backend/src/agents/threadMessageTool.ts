@@ -79,6 +79,7 @@ import type { AgentSession } from "./types";
 import { approvalAnswer, approvalMark, askUserSingleUseApproval, declinedApprovalNext, type AskUser, type SingleUseApprovalResult } from "./singleUseApproval";
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from "./tools/types";
 import { startUnderRestoreLock } from "./requestedTurnStart";
+import { sendsElsewhere, sendToThreadElsewhere } from "../services/crossMachine/crossMachineWrites";
 
 export const SEND_TO_THREAD_TOOL = "send_to_thread";
 
@@ -164,6 +165,9 @@ export function threadMessagingDeps(): ThreadMessagingDeps | null {
 
 export interface SendToThreadArgs {
   nodeId?: unknown;
+  /** Another machine's workspace reference: a new thread there (services/crossMachine/crossMachineWrites.ts). */
+  workspaceId?: unknown;
+  title?: unknown;
   text?: unknown;
   requestApproval?: unknown;
   wait?: unknown;
@@ -287,7 +291,7 @@ function resolveTarget(caller: ThreadMessageCaller, targetNodeId: string): Resol
  * it); for wake, the checks that it may ask for one. A hop nothing records
  * counts as the limit.
  */
-function callerChain(caller: ThreadMessageCaller, callerNodeId: string, request: SendRequest): { turnId: string | null; hop: number } {
+function callerChain(caller: ThreadMessageCaller, callerNodeId: string, request: Pick<SendRequest, "wake">): { turnId: string | null; hop: number } {
   const found = threadChainHop(callerNodeId);
   const chain = { turnId: found.turnId, hop: found.hop ?? THREAD_WAKE_MAX_HOPS };
   if (!request.wake) return chain;
@@ -305,6 +309,20 @@ function callerChain(caller: ThreadMessageCaller, callerNodeId: string, request:
       + "Nothing was sent. Send without wake (wait: true returns the reply in this call), or end your turn and let the user continue.");
   }
   return chain;
+}
+
+/**
+ * The calling thread's side of a send to another machine (services/crossMachine/
+ * crossMachineWrites.ts): the same caller rules as here (a chat, bound, no temporary chat)
+ * and the same hop chain and wake limit. Throws CodedToolError.
+ */
+export function threadCallerChain(caller: ThreadMessageCaller, wake: boolean): { callerNodeId: string; turnId: string | null; hop: number } {
+  if (caller.isAgentRun) throw new CodedToolError("UNSUPPORTED", "send_to_thread is only available in chat threads, not Agent Runs");
+  if (!caller.nodeId) throw new CodedToolError("SOURCE_UNAVAILABLE", "this session is not yet bound to a chat thread");
+  if (isTemporaryChat(caller.nodeId)) {
+    throw new CodedToolError("UNSUPPORTED", "This is a temporary chat: it sends nothing to other conversations, so nothing was sent.");
+  }
+  return { callerNodeId: caller.nodeId, ...callerChain(caller, caller.nodeId, { wake }) };
 }
 
 /** What the target checks found for one of the assistant's follow-ups: the target, or why it is not one. */
@@ -484,6 +502,9 @@ export async function sendToThreadTool(
   deps: ThreadMessagingDeps | null = configuredDeps,
   options: { signal?: AbortSignal } = {},
 ): Promise<McpTextResult> {
+  // Another machine's thread, or a new thread in another machine's workspace: sent there.
+  if (sendsElsewhere(args)) return sendToThreadElsewhere(caller, args, approve);
+  if (args.title !== undefined) return codedErrorResult("INVALID_ARGUMENT", "title applies only with workspaceId (a new thread on another machine)");
   let request: SendRequest;
   let target: ResolvedTarget;
   let chain: { turnId: string | null; hop: number };

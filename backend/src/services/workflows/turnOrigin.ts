@@ -47,7 +47,7 @@ export function workflowTurnOrigin(nodeId: string, turnId: string | null): Workf
     if (!metadata) return { kind: 'unknown' };
     if (metadata.companionSend || metadata.companionTurn) return { kind: 'checkin' };
     if (metadata.threadMessage) return { kind: 'thread' };
-    if (metadata.scheduledJobId || metadata.autoContinue || metadata.agentRunWake) return { kind: 'background' };
+    if (metadata.scheduledJobId || metadata.autoContinue || metadata.agentRunWake || metadata.crWake) return { kind: 'background' };
     // chatHub names a turn a person started `a-…` and one Michi requested `self-…`.
     if (typeof row.assistantId !== 'string' || !row.assistantId.startsWith('a-')) return { kind: 'background' };
     if (isMichiDrivenTurn(nodeId, turn)) return { kind: 'thread' };

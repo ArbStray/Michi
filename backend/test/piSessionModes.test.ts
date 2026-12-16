@@ -220,7 +220,7 @@ test('exit_plan_mode shows the plan with two options; approving ends Plan mode',
   const turn = run(session);
   const review = await turn.review();
   assert.equal(review.title, 'Approve the plan?');
-  assert.equal(review.detail, 'Create hello.txt.');
+  assert.equal(review.detail, 'Plan: Create hello.txt.');
   assert.deepEqual(review.options.map((option) => [option.optionId, option.name, option.kind]),
     [['reject_once', 'Keep planning', 'reject_once'], ['allow_once', 'Approve plan', 'allow_once']]);
   session.respondToPermission(review.requestId, 'allow_once');

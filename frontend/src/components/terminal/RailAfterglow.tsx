@@ -8,7 +8,7 @@ import type { UnreadMark } from './UnreadDot';
 const DRAW_IN: Transition = { duration: DUR.move, delay: 0.04, ease: EASE.out };
 
 /**
- * The running rail's exit. A sidebar row's right-edge rail pulses in the run
+ * The running rail's exit. A sidebar row's right-edge rail is the run
  * colour while its chat runs; when the run ends the row's own rail either unmounts or
  * drops to the static "open" look at once. This draws the live rail one last
  * time over that spot and fades it out (`.sb-rail-afterglow` in index.css),
@@ -50,7 +50,7 @@ export function RailAfterglow({ live, right, handoff = false }: { live: boolean;
 
 /**
  * A sidebar row's right-edge rail and its afterglow, the same in thread,
- * branch and workspace rows. Running is the run colour, pulsing with a glow;
+ * branch and workspace rows. Running is the run colour with a glow, held still;
  * a merely open pane's rail is the brand accent in Classic and neutral in
  * card modes. It sits on the right edge in every mode: card modes briefly had
  * it on the left as an inset strip, which read as a stray marker.
@@ -100,21 +100,19 @@ export function SidebarOpenRail({ state, isCard, pulseOnce = false, drawIn, unre
     // Only turning green eases: run to unread keeps the rail and changes its
     // colour. Every other change is a status swap and lands at once.
     transition: mark === 'unread' ? 'background-color var(--t-decay) var(--t-ease)' : undefined,
-    // The running pulse is the running dot's class, which Reduce motion stops.
+    // Running is the rail's colour and glow, held still: nothing breathes while it runs.
     animation: !streaming && !waiting && pulseOnce ? 'bar-pulse-once var(--t-slow) ease-in-out 2' : undefined,
     pointerEvents: 'none',
   };
-  const className = streaming ? 'term-dot-i--run' : undefined;
   return (
     <>
       <RailAfterglow live={streaming} right={right} handoff={mark === 'unread' || waiting} />
       {mark !== 'none' && (drawIn === undefined
-        ? <span aria-hidden data-rail={mark} className={className} style={style} />
+        ? <span aria-hidden data-rail={mark} style={style} />
         : (
           <motion.span
             aria-hidden
             data-rail={mark}
-            className={className}
             initial={drawIn ? { scaleY: 0 } : false}
             animate={{ scaleY: 1 }}
             transition={DRAW_IN}

@@ -11,21 +11,22 @@ import { recordUndoGroup } from './undoStack';
 function closeOthersTargets(
   keepId: string,
   { openPanes, tabPanes, paneItems = {} }: { openPanes: string[]; tabPanes?: string[]; paneItems?: Record<string, PaneItem> },
+  excluded?: ReadonlySet<string>,
 ): string[] {
   // Single-page mode shows one page of the slot; its tabs are the rest.
-  return (tabPanes ?? openPanes).filter((id) => id !== keepId && paneItems[id]?.kind !== 'browser');
+  return (tabPanes ?? openPanes).filter((id) => id !== keepId && paneItems[id]?.kind !== 'browser' && !excluded?.has(id));
 }
 
-/** Close Others for a pane caption, tab, phone title or switcher row, and when it applies. */
-export function useCloseOtherPanes(): { closeOtherPanes: (keepId: string) => void; canCloseOtherPanes: (keepId: string) => boolean } {
+/** Close Others for a caption, tab or phone menu. The phone excludes its tree branches. */
+export function useCloseOtherPanes(excluded?: ReadonlySet<string>): { closeOtherPanes: (keepId: string) => void; canCloseOtherPanes: (keepId: string) => boolean } {
   const panes = useChatPanes();
   const { closePane, focusPane } = useChatActions();
   const closeOtherPanes = useCallback((keepId: string) => {
     // One ⌘Z reopens them all.
-    recordUndoGroup(() => { for (const id of closeOthersTargets(keepId, panes)) closePane(id); }, (n) => `Closed ${n} panes`);
+    recordUndoGroup(() => { for (const id of closeOthersTargets(keepId, panes, excluded)) closePane(id); }, (n) => `Closed ${n} panes`);
     // Left alone, it fills the strip (resolvePaneLayout) and keeps its width for the next pane.
     focusPane(keepId);
-  }, [panes, closePane, focusPane]);
-  const canCloseOtherPanes = useCallback((keepId: string) => closeOthersTargets(keepId, panes).length > 0, [panes]);
+  }, [panes, excluded, closePane, focusPane]);
+  const canCloseOtherPanes = useCallback((keepId: string) => closeOthersTargets(keepId, panes, excluded).length > 0, [panes, excluded]);
   return { closeOtherPanes, canCloseOtherPanes };
 }

@@ -807,6 +807,51 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.listEvents('owner-b', restored.id), []);
   });
 
+  test('a Run outlives its deleted Parent chat: it reads with no Parent and stays a retention candidate', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-a', 'chat', 'idle', 1);
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, last_seq, started_at, updated_at)
+        VALUES ('turn', 'chat', 'reply', 'completed', 0, 1, 1)`);
+    const runs = repo();
+    const worktree = { version: 1 as const, kind: 'git_worktree' as const, cwd: '/tmp/run-wt', sourceWorkspaceId: 'ws-a',
+      snapshotHash: HASH, createdAt: 1, baseCommit: 'base' };
+    const run = runs.createRun({ ...createInput('orphan'), invocationMode: AgentRunInvocationMode.Delegated,
+      parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply', parentToolCallId: 'tool', executionEnvironment: worktree, expiresAt: 5 });
+    getDb().prepare("UPDATE agent_runs SET status = 'completed', completed_at = 2 WHERE id = ?").run(run.id);
+    getDb().prepare("DELETE FROM nodes WHERE id = 'chat'").run();
+
+    const none = { parentRunId: null, parentAttemptId: null, parentNodeId: null, parentTurnId: null, parentMessageId: null, parentToolCallId: null };
+    const read = runs.getRun('owner-a', run.id)!;
+    assert.deepEqual({ parentRunId: read.parentRunId, parentAttemptId: read.parentAttemptId, parentNodeId: read.parentNodeId,
+      parentTurnId: read.parentTurnId, parentMessageId: read.parentMessageId, parentToolCallId: read.parentToolCallId }, none);
+    assert.deepEqual(runs.listCheckoutCandidates('owner-a', 'ws-a', 10, null).map((candidate) => candidate.id), [run.id]);
+    assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((candidate) => candidate.id), [run.id]);
+  });
+
+  test('a Run row that does not parse is left out of Run lists, not the whole page', () => {
+    const runs = repo();
+    const good = runs.createRun(createInput('good'));
+    const bad = runs.createRun(createInput('bad'));
+    getDb().prepare("UPDATE agent_runs SET status = 'completed', completed_at = 2, expires_at = 5").run();
+    getDb().prepare("UPDATE agent_runs SET effective_definition = '{\"version\":1}' WHERE id = ?").run(bad.id);
+    const later = runs.createRun(createInput('later'));
+    getDb().prepare("UPDATE agent_runs SET status = 'completed', completed_at = 2, expires_at = 5 WHERE id = ?").run(later.id);
+    assert.deepEqual(runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a' }).map((run) => run.id), [good.id, later.id]);
+    assert.deepEqual(runs.listTtlCandidates('owner-a', 'ws-a', 10).map((run) => run.id), [good.id, later.id]);
+    // A full page still reads on past the row it left out, so paging does not stop early.
+    assert.deepEqual(runs.listRuns('owner-a', { version: 1, workspaceId: 'ws-a', limit: 2 }).map((run) => run.id), [good.id, later.id]);
+  });
+
+  test('a Watch row that does not parse is left out of a recovery page, which still reads on past it', () => {
+    const runs = repo();
+    const member = runs.createRun(createInput('member'));
+    const none = { parentRunId: null, parentNodeId: null, parentTurnId: null };
+    const [first, bad, last] = ['first', 'bad', 'last'].map((op) =>
+      runs.createWatch('owner-a', 'ws-a', [member.id], { version: 1, kind: 'manual' }, 'notify', none, op));
+    getDb().prepare("UPDATE agent_run_watches SET condition = '{\"version\":1}' WHERE id = ?").run(bad.id);
+    assert.deepEqual(runs.listActiveWatchesForRecovery(null, 2).map((watch) => watch.id), [first.id, last.id]);
+  });
+
   test('bounded search includes archived terminal Runs and TTL candidates without cross-owner leakage', () => {
     const runs = repo();
     const created = runs.createRun({ ...createInput(), expiresAt: 900 });

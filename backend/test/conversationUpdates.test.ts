@@ -84,24 +84,30 @@ describe('conversation completion increments', () => {
     assert.equal(readConversationUpdates(caller, { after: 2 }).nextAfter, 2);
   });
 
-  // An Agent Run wake turn keeps Michi's handoff as its user message (D1).
-  // Before it did, it had no user message and so was never conversation
-  // input; it stays out of the feed, whether the snapshot or only the stored
-  // row carries the marker.
-  test('an Agent Run wake turn takes no completion_seq and stays out of the feed', () => {
+  test('Agent Run wakes get completion positions for Pages only, including stored metadata after resume', () => {
     const agentRunWake = { kind: 'end' as const, runIds: ['run-1'] };
+    start('legacy-wake', { selfInitiated: true, keepUserMessage: true, userMetadata: { agentRunWake } });
+    getDb().prepare("UPDATE turns SET status='completed', completed_at=1 WHERE turn_id='legacy-wake'").run();
     finalizeTurn(done(start('person'), 'person answer'));
     finalizeTurn(done(start('agent-watch-1', { selfInitiated: true, keepUserMessage: true, displayUserText: 'Background Agent work reached its Watch condition.',
       userMetadata: { agentRunWake } })));
     const stored = start('agent-watch-2', { selfInitiated: true, keepUserMessage: true, userMetadata: { agentRunWake } });
     finalizeTurn(done({ ...stored, userMessage: { ...stored.userMessage!, metadata: {} } }));
     finalizeTurn(done(start('after'), 'after answer'));
-    assert.equal(conversationCompletionCounter('ws'), 2);
+    assert.equal(conversationCompletionCounter('ws'), 4);
     const seqs = getDb().prepare("SELECT turn_id, completion_seq FROM turns WHERE turn_id LIKE 'agent-watch-%' ORDER BY turn_id").all();
     assert.deepEqual(seqs.map((row) => ({ ...row })), [
-      { turn_id: 'agent-watch-1', completion_seq: null }, { turn_id: 'agent-watch-2', completion_seq: null },
+      { turn_id: 'agent-watch-1', completion_seq: 2 }, { turn_id: 'agent-watch-2', completion_seq: 3 },
     ]);
     assert.deepEqual(readConversationUpdates(caller, { after: 0 }).turns.map(t => t.turnId), ['person', 'after']);
+    assert.deepEqual(readConversationUpdates(caller, { after: 0 }, { includeAgentRunWakes: true }).turns.map(t => t.turnId),
+      ['person', 'agent-watch-1', 'agent-watch-2', 'after']);
+    assert.deepEqual(readConversationUpdates(caller, { after: 1, through: 3 }), {
+      after: 1, through: 3, totalTurns: 0, byNode: [], turns: [], nextAfter: 3, hasMore: false,
+    }, 'ordinary consumers advance over wake-only gaps without receiving their content');
+    closeDb(); initDb();
+    assert.equal((getDb().prepare("SELECT completion_seq FROM turns WHERE turn_id='legacy-wake'").get() as { completion_seq: number | null }).completion_seq,
+      null, 'past wake turns are not backfilled');
   });
 
   test('rolls back messages, counter and turn together on a failed final update', () => {

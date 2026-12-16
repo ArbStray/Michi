@@ -1,8 +1,9 @@
-import { fireEvent, render, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AgentProviderInfo } from 'michi-shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeFieldCatalog } from '../agents/AgentRuntimeProfileFields';
 import { catalogKey } from '../agents/AgentRuntimeProfileFields';
+import { createScheduledJob } from '../../../services/api/scheduledJobs';
 import { ScheduledJobEditor, formValueFromJob, type JobFormValue } from './ScheduledJobEditor';
 
 const state = vi.hoisted(() => ({ catalog: null as RuntimeFieldCatalog | null }));
@@ -52,5 +53,20 @@ describe('Scheduled job agent fields', () => {
     expect(document.getElementById('sched-provider')).toBeNull();
     expect(picker('sched-model').value).toBe('');
     expect(picker('sched-reasoning').value).toBe('');
+  });
+});
+
+describe('Scheduled job notifications', () => {
+  it('is a box the form saves: ticking it saves nothing until Create job', async () => {
+    editor({ notify: true });
+    // A switch reads as already applied; this choice waits for the form.
+    expect(screen.queryByRole('switch')).toBeNull();
+    const notify = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Notify me when a run finishes' });
+    expect(notify.checked).toBe(true);
+    fireEvent.click(screen.getByText('Notify me when a run finishes'));
+    expect(notify.checked).toBe(false);
+    expect(createScheduledJob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create job' }));
+    await waitFor(() => expect(createScheduledJob).toHaveBeenCalledWith(expect.objectContaining({ notify: false })));
   });
 });

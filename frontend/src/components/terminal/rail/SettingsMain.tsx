@@ -23,7 +23,7 @@ import { SettingsToc } from './SettingsToc';
 import { DUR } from '../../../motion/tokens';
 import { Button } from '../../ui/controls';
 import { PhoneSettingsMenu } from './PhoneSettingsMenu';
-import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, type SettingsPage } from './settingsPages';
+import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsGroupTitle, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
 import { subscribeSettingsRequests, takeSettingsReveal } from './settingsRequests';
 import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
@@ -31,6 +31,7 @@ import { deferredComponent } from '../../deferredComponent';
 import { SettingsEmpty, SettingsSkeleton } from '../pages/settings/SettingsStatus';
 import { HistoryCount } from '../pages/settings/HistoryCount';
 import { usePageTrash } from '../pages/settings/HistoryList';
+import { frameDeadline } from '../../../lib/frameDeadline';
 import '../pages/Settings.css';
 import './rail.css';
 
@@ -321,14 +322,8 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   }, [page]);
 
   const electron = getElectron();
-  const windowPages = useMemo(() => SETTINGS_GROUPS.flatMap(group => group.pages).filter(id => {
-    const info = SETTINGS_PAGES[id];
-    if (info.only === 'web' && electron) return false;
-    if (info.only === 'app' && !electron) return false;
-    return (!info.customAgents || customAgents) && (!info.scriptWorkflows || scriptWorkflows);
-  }), [electron, customAgents, scriptWorkflows]);
-  const results = useMemo(() => stacked ? [] : searchSettings(query, windowPages,
-    (id) => SETTINGS_GROUPS.find((group) => group.pages.includes(id))?.title ?? '',
+  const windowPages = useMemo(() => shownSettingsPages({ app: !!electron, customAgents, scriptWorkflows }), [electron, customAgents, scriptWorkflows]);
+  const results = useMemo(() => stacked ? [] : searchSettings(query, windowPages, settingsGroupTitle,
     { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime }),
   [query, stacked, windowPages, name, electron, agentStatus?.runtime]);
   const pick = (result: SettingsSearchResult) => {
@@ -339,7 +334,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   // A picked search result scrolls its setting into view and marks it briefly.
   useEffect(() => {
     if (!target) return;
-    let frames = 0;
+    const inTime = frameDeadline(1500);
     let frame = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const reveal = () => {
@@ -351,8 +346,8 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
         timer = setTimeout(() => setting.removeAttribute('data-search-hit'), SEARCH_HIT_MS);
         return;
       }
-      // Pages load lazily; stop looking after about a second and a half.
-      if (++frames < 90) frame = requestAnimationFrame(reveal);
+      // Pages load lazily; stop looking after a second and a half.
+      if (inTime()) frame = requestAnimationFrame(reveal);
     };
     frame = requestAnimationFrame(reveal);
     return () => { cancelAnimationFrame(frame); if (timer) clearTimeout(timer); };

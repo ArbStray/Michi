@@ -85,7 +85,7 @@ export function PageReceiptRow({ writes, workspaceId, backendConnectionId, board
       verb={verb}
       object={receipt.title}
       meta={meta}
-      action={openPagePane && pageId ? { label: 'View', onClick: () => openPage(pageId) } : null}
+      action={openPagePane && pageId ? { label: 'View', opens: true, onClick: () => openPage(pageId) } : null}
     />
   );
 }

@@ -54,10 +54,10 @@
   margin: 0;
   color: var(--term-fg);
   font-family: var(--ui-font);
-  font-size: var(--fs-5xl);
+  font-size: var(--fs-home-greeting);
   font-weight: 600;
   line-height: 1.35;
-  letter-spacing: var(--ls-tight);
+  letter-spacing: -0.032em;
   text-wrap: pretty;
 }
 .home-greeting__detail {
@@ -115,9 +115,11 @@
 .home-compose [data-composer-tray] .terminal-composer {
   /* The tray adds height below; open with two lines, not three. */
   --composer-min-rows: 2;
-  /* + leads the toolbar here, so its glyph starts where the text does: 3px
-     plus its glyph's edge in its box (8.75px of 30, 13px of a phone's 40). */
-  --composer-toolbar-padding: 2px 8px 8px 3px;
+}
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .home-compose [data-composer-tray] .terminal-composer {
+    --composer-toolbar-padding: 2px 8px 8px 3px;
+  }
 }
 /* The workspace chip fills its half of the tray. */
 .composer-tray .home-workspace-chip,
@@ -186,6 +188,7 @@
   gap: 6px;
   min-height: 150px;
   padding: 14px 16px 12px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--term-fg) 5%, transparent);
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
   background: var(--term-surface);
@@ -228,7 +231,7 @@
 .home-card--recent[data-tone='accent'] .home-card__kind { color: var(--term-muted); }
 .home-card__title {
   font-size: var(--fs-xl);
-  font-weight: 600;
+  font-weight: 550;
   line-height: 1.4;
 }
 .home-card__reason {
@@ -260,10 +263,7 @@
   align-items: center;
   gap: 6px 18px;
   min-width: 0;
-  padding: 9px 14px;
-  border: 1px solid var(--term-line);
-  border-radius: var(--ui-radius);
-  background: var(--term-surface);
+  padding: 9px 3px;
   color: var(--term-mid);
   font-size: var(--fs-md);
   line-height: 1.4;
@@ -346,6 +346,7 @@
   line-height: 1.5;
 }
 .home-card__status {
+  font-variant-numeric: tabular-nums;
   margin-top: auto;
   display: inline-flex;
   align-items: center;

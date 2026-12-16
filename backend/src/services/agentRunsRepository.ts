@@ -54,6 +54,8 @@ export interface AgentRunsRepositoryDeps {
 }
 
 export interface CreateAgentRunInput {
+  fixedRunId?: string;
+  outsideSourced?: true;
   operationId: string;
   ownerUserId: string;
   workspaceId: string;
@@ -179,8 +181,9 @@ export function pruneAgentRunEvents(now: number, limit = 50): { changed: number;
 export class AgentRunsRepository {
   private readonly now: () => number;
   private readonly createId: (kind: 'run' | 'attempt' | 'interaction' | 'watch') => string;
-  /** Watches recovery skipped because they do not parse: logged once each. */
+  /** Watches and Runs a read left out because they do not parse: logged once each. */
   private readonly unreadableWatches = new Set<string>();
+  private readonly unreadableRuns = new Set<string>();
 
   constructor(deps: AgentRunsRepositoryDeps = {}) {
     this.now = deps.now ?? Date.now;
@@ -261,7 +264,7 @@ export class AgentRunsRepository {
       }
       const permissions = this.permissionsAtSpawn(input);
       const now = this.now();
-      const runId = this.createId('run');
+      const runId = input.fixedRunId ?? this.createId('run');
       getDb().prepare(`INSERT INTO agent_runs (
         id, owner_user_id, workspace_id, definition_id, definition_revision,
         effective_definition, invocation_mode, completion_mode, parent_run_id, parent_attempt_id, parent_node_id,
@@ -302,6 +305,7 @@ export class AgentRunsRepository {
 
   /** Capture once in the creation transaction, after checking parent identity and before publishing the Run. */
   private permissionsAtSpawn(input: CreateAgentRunInput): InheritedPermissionSnapshot | null {
+    if (input.outsideSourced) return snapshotChatPermissions('ask', [], { michiDriven: true, outsideContent: true, outsideSourced: true, background: false });
     if (input.invocationMode !== 'delegated' || (input.workflow && !input.parentNodeId)) return null;
     if (input.parentRunId) {
       const parent = this.getRun(input.ownerUserId, input.parentRunId);
@@ -472,6 +476,21 @@ export class AgentRunsRepository {
       .all(parentNodeId, parentTurnId) as Array<{ id: string; ownerUserId: string }>;
   }
 
+  /**
+   * Still-going wait Runs whose Parent turn committed its end, other than a
+   * Stop, and left them wait: the process died between the turn's commit and
+   * the callback that promotes them (wakeWaitRunsAfter).
+   */
+  listWaitRunsLeftBehindEndedTurns(): Array<{ id: string; ownerUserId: string }> {
+    return getDb().prepare(`SELECT r.id, r.owner_user_id AS ownerUserId FROM agent_runs r
+      JOIN turns t ON t.turn_id = r.parent_turn_id AND t.node_id = r.parent_node_id
+      WHERE r.parent_run_id IS NULL AND r.invocation_mode = 'delegated' AND r.completion_mode = 'wait'
+        AND r.status IN ('queued','preparing','running','waiting','recovering')
+        AND t.status IN ('completed','error') AND (t.stop_reason IS NULL OR t.stop_reason <> 'cancelled')
+      ORDER BY r.created_at, r.id`)
+      .all() as Array<{ id: string; ownerUserId: string }>;
+  }
+
   /** Makes a still-going wait Run a wake one; null when it is no longer both. */
   promoteWaitToWake(ownerUserId: string, runId: string): AgentRunDtoV1 | null {
     requireOwner(ownerUserId);
@@ -496,37 +515,56 @@ export class AgentRunsRepository {
     return this.listWatchesForRecovery('fired_pending', afterId, limit);
   }
 
+  /** Reads a page of rows, leaving out (and logging once) a row that does not parse, so one bad row does not fail the page. */
+  private readable<R extends Record<string, any>, T>(rows: R[], read: (row: R) => T | null, seen: Set<string>, what: string): T[] {
+    return rows.flatMap((row) => {
+      try {
+        const value = read(row);
+        return value ? [value] : [];
+      } catch (error) {
+        if (!seen.has(row.id)) {
+          seen.add(row.id);
+          log.warn('chat', `${what} skipped: it does not parse`, { id: row.id, error: error instanceof Error ? error.message : String(error) });
+        }
+        return [];
+      }
+    });
+  }
+
+  private readableRuns(rows: RunRow[]): AgentRunDtoV1[] {
+    return this.readable(rows, (row) => this.rowToRun(row), this.unreadableRuns, 'Agent Run');
+  }
+
+  /** A page of rows by id after `afterId`; it reads on past a row left out, so a full page still means more may follow. */
+  private readablePage<R extends Record<string, any>, T>(fetch: (afterId: string, limit: number) => R[], afterId: string,
+    limit: number, read: (rows: R[]) => T[]): T[] {
+    const page: T[] = [];
+    for (let after = afterId; page.length < limit;) {
+      const want = limit - page.length;
+      const rows = fetch(after, want);
+      page.push(...read(rows));
+      if (rows.length < want) break;
+      after = rows[rows.length - 1].id;
+    }
+    return page;
+  }
+
   /**
    * The sweep's pages. Fired-pending lists the deliveries the Watch
    * coordinator makes itself: notify Watches and wake Watches of a Parent
    * Run. A wake Watch of a Parent chat is delivered from its wakes row (the
    * wake dispatcher), and one with neither Parent is settled by
-   * settleOrphanedWakeWatches. A row that no longer parses (its Parent was
-   * purged) is skipped, so one bad row does not fail the whole sweep.
+   * settleOrphanedWakeWatches.
    */
   private listWatchesForRecovery(kind: 'active' | 'fired_pending', afterId: string | null,
     limit: number): AgentRunWatchDtoV1[] {
     const clauses = [kind === 'active' ? "status = 'active'" : `status = 'fired' AND delivery_status = 'pending'
       AND (completion_behavior <> 'wake' OR (parent_node_id IS NULL AND parent_run_id IS NOT NULL))`];
-    const params: Array<string | number> = [];
-    if (afterId) { clauses.push('id > ?'); params.push(afterId); }
-    params.push(Math.max(1, Math.min(limit, 100)));
-    const rows = getDb().prepare(`SELECT id, owner_user_id FROM agent_run_watches
-      WHERE ${clauses.join(' AND ')} ORDER BY id LIMIT ?`).all(...params) as Array<{ id: string; owner_user_id: string }>;
-    return rows.flatMap((row) => {
-      try {
-        const watch = this.getWatch(row.owner_user_id, row.id);
-        return watch ? [watch] : [];
-      } catch (error) {
-        if (!this.unreadableWatches.has(row.id)) {
-          this.unreadableWatches.add(row.id);
-          log.warn('chat', 'Agent Run watch skipped by recovery: it does not parse', {
-            watchId: row.id, error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return [];
-      }
-    });
+    const page = getDb().prepare(`SELECT id, owner_user_id FROM agent_run_watches
+      WHERE ${clauses.join(' AND ')} AND id > ? ORDER BY id LIMIT ?`);
+    return this.readablePage((after, size) => page.all(after, size) as Array<{ id: string; owner_user_id: string }>,
+      afterId ?? '', Math.max(1, Math.min(limit, 100)),
+      (rows) => this.readable(rows, (row) => this.getWatch(row.owner_user_id, row.id), this.unreadableWatches, 'Agent Run watch'));
   }
 
   listRuns(ownerUserId: string, query: AgentRunListQueryV1): AgentRunDtoV1[] {
@@ -544,12 +582,10 @@ export class AgentRunsRepository {
       clauses.push('(task_search_text LIKE ? OR agent_name_snapshot LIKE ? OR handoff_search_text LIKE ?)');
       params.push(q, q, q);
     }
-    if (query.cursor) { clauses.push('id > ?'); params.push(query.cursor); }
     const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
-    params.push(limit);
-    const rows = getDb().prepare(`SELECT * FROM agent_runs WHERE ${clauses.join(' AND ')} ORDER BY id LIMIT ?`)
-      .all(...params) as RunRow[];
-    return rows.map((row) => this.rowToRun(row));
+    const page = getDb().prepare(`SELECT * FROM agent_runs WHERE ${clauses.join(' AND ')} AND id > ? ORDER BY id LIMIT ?`);
+    return this.readablePage((afterId, size) => page.all(...params, afterId, size) as RunRow[], query.cursor ?? '', limit,
+      (rows) => this.readableRuns(rows));
   }
 
   listTtlCandidates(ownerUserId: string, workspaceId: string, now: number, limit = 100): AgentRunDtoV1[] {
@@ -560,19 +596,20 @@ export class AgentRunsRepository {
       AND archived_at IS NULL AND expires_at <= ? AND status IN ('completed','failed','cancelled')
       AND NOT ${pendingRunWakeSql('agent_runs.id')}
       ORDER BY expires_at, id LIMIT ?`).all(ownerUserId, workspaceId, now, Math.max(1, Math.min(limit, 100))) as RunRow[];
-    return rows.map((row) => this.rowToRun(row));
+    return this.readableRuns(rows);
   }
 
   /** Finished worktree Runs that ended by `endedBefore`, by id after `afterId`, whose checkout may still be on disk. */
   listCheckoutCandidates(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit = 100): AgentRunDtoV1[] {
     requireOwner(ownerUserId);
     this.assertWorkspaceOwner(ownerUserId, workspaceId);
-    const rows = getDb().prepare(`SELECT * FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ?
+    const page = getDb().prepare(`SELECT * FROM agent_runs WHERE owner_user_id = ? AND workspace_id = ?
       AND archived_at IS NULL AND status IN ('completed','failed','cancelled') AND completed_at <= ?
       AND workflow_run_id IS NULL AND json_extract(execution_environment, '$.kind') = 'git_worktree'
       AND id > ? AND NOT ${pendingRunWakeSql('agent_runs.id')}
-      ORDER BY id LIMIT ?`).all(ownerUserId, workspaceId, endedBefore, afterId ?? '', Math.max(1, Math.min(limit, 100))) as RunRow[];
-    return rows.map((row) => this.rowToRun(row));
+      ORDER BY id LIMIT ?`);
+    return this.readablePage((after, size) => page.all(ownerUserId, workspaceId, endedBefore, after, size) as RunRow[],
+      afterId ?? '', Math.max(1, Math.min(limit, 100)), (rows) => this.readableRuns(rows));
   }
 
   archiveRun(ownerUserId: string, runId: string, archivedAt = this.now()): boolean {

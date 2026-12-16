@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ClockIcon, CloseIcon, FolderIcon, MoreIcon, PlayIcon, PlusIcon, SearchIcon, SettingsIcon, SpinnerIcon, StopIcon } from '../icons';
 import { CompanionGlyph } from '../companion/CompanionGlyph';
 import { toast } from 'sonner';
@@ -21,10 +21,12 @@ import { GlyphSwap, LabelSwap } from '../agentBlockMotion';
 import { requestSettings } from '../rail/settingsRequests';
 import { SETTINGS_PAGES } from '../rail/settingsPages';
 import { SearchHighlight } from '../../ui/SearchHighlight';
+import { HoverTip } from '../../ui/Popover';
 import {
   getScheduledJobSettings,
   cancelScheduledJobRun,
   deleteScheduledJob,
+  listScheduledJobRuns,
   runScheduledJobNow,
   updateScheduledJob,
 } from '../../../services/api/scheduledJobs';
@@ -41,7 +43,9 @@ import { useCompanionAssistant, useCompanionOff } from '../../../state/companion
 import { useCompanionName } from '../../../state/companion/companionName';
 import { publishCompanionScheduleWorkspace } from '../../../state/companion/companionScreen';
 import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun, useScheduledRoute } from '../scheduled/scheduledNav';
-import { RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, relativePastTime, relativeTime } from '../scheduled/scheduleModel';
+import { RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, relativePastTime } from '../scheduled/scheduleModel';
+import { jobRowNote, runMarks } from '../scheduled/jobRowNote';
+import { useScheduledJobRead } from '../../../state/scheduledRunNotice';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
 import { navPageEvent } from '../../../state/appEvents';
 // Shared row, group, search and icon-button primitives.
@@ -50,7 +54,8 @@ import './Scheduled.css';
 import '../rail/rail.css';
 import { backendConnectionIdForWorkspace, isLocalConnectionId, isLocalProject, LOCAL_BACKEND_CONNECTION_ID, projectConnectionId, remoteConnectionIdsOf } from '../../../config/backendConnections';
 import { useVisibleRemoteRecoveryIssues } from '../../../state/remoteRecovery';
-import { WorkspaceLocation } from '../../WorkspaceLocation';
+import { WorkspaceLocation, remoteMachineName } from '../../WorkspaceLocation';
+import { useBackendConnections } from '../../../state/useBackendConnections';
 
 type EditorState = { job: ScheduledJobDto | null; initial?: JobFormValue } | null;
 
@@ -67,20 +72,13 @@ function failureReason(reason: unknown): string {
   return reason instanceof Error && reason.message ? `: ${reason.message}` : '';
 }
 
-function nextRunText(job: ScheduledJobDto, now: number, workspaceArchived: boolean): { text: string; tone?: 'danger' | 'active' } {
-  if (job.activeRunId) return { text: 'Running now', tone: 'active' };
-  if (job.autoPaused) return { text: 'Paused after repeated failures', tone: 'danger' };
-  if (!job.enabled) return { text: 'Paused' };
-  // The backend skips its runs until the workspace is unarchived.
-  if (workspaceArchived) return { text: 'Workspace archived' };
-  // A due run waits for the scheduler's next tick (or a backend to start).
-  if (job.nextRunAt) return { text: job.nextRunAt <= now ? 'Due now' : `Next ${relativeTime(job.nextRunAt, now)}` };
-  return { text: 'No upcoming run' };
-}
+/** A row reads its runs again when one starts or ends (and on run events), never on a poll. */
+const NO_POLL = () => false;
 
 export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) => void } = {}) {
   const { projects, activeProject, hydrated } = useChatProjects();
   const { revealBackendNode } = useChatActions();
+  const connections = useBackendConnections();
   // Each machine runs its own jobs: this computer's and every remote connection's are listed.
   const remoteConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
   const { jobs: allJobs, machines, scheduler, loading, error, unavailable, refresh, upsert, remove } = useScheduledJobs(remoteConnectionIds);
@@ -387,6 +385,7 @@ export default function TerminalScheduled({ onNav }: { onNav?: (page: PageId) =>
                 <div className="trash-group-rows">
                   {group.jobs.map((job) => (
                     <JobRow key={job.id} job={job} now={now} query={query} busy={busyJobs.has(job.id)} runBlocked={blockedMachines.has(section.connectionId)}
+                      machine={remoteMachineName(section.connectionId, connections)}
                       workspaceArchived={!!group.project?.archivedAt}
                       menuOpen={menu?.jobId === job.id}
                       onOpen={() => requestScheduledJobDetail(job.id)}
@@ -464,12 +463,14 @@ function editorProjects(choices: Project[], job: ScheduledJobDto | null, byId: M
   return current ? [current, ...same] : same;
 }
 
-function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen, onOpen, onRunNow, onStop, onToggle, onMenu }: {
+function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived, menuOpen, onOpen, onRunNow, onStop, onToggle, onMenu }: {
   job: ScheduledJobDto;
   now: number;
   query: string;
   busy: boolean;
   runBlocked: boolean;
+  /** The remote machine's name; null on this computer. */
+  machine: string | null;
   workspaceArchived: boolean;
   menuOpen: boolean;
   onOpen: () => void;
@@ -478,7 +479,13 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
   onToggle: (enabled: boolean) => void;
   onMenu: (anchor: HTMLButtonElement) => void;
 }) {
-  const next = nextRunText(job, now, workspaceArchived);
+  const { data: runs } = useScheduledJobRead(job.id, job.id, listScheduledJobRuns, 'Couldn’t load runs', {
+    refreshKey: `${job.activeRunId ?? ''}:${job.lastRunAt ?? ''}`, pollWhile: NO_POLL,
+  });
+  const note = jobRowNote(job, runs?.[0] ?? null, now, workspaceArchived, machine);
+  const marks = runs ? runMarks(job, runs) : null;
+  const marksLabel = marks?.length ? `Recent runs: ${marks.map((mark) => mark.label).join(', ')}` : '';
+  const metaId = useId();
   const running = !!job.activeRunId;
   const active = job.enabled && !job.autoPaused;
   const phone = usePhoneLayout();
@@ -490,7 +497,7 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
         const more = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
         if (more && !busy && !menuOpen) onMenu(more);
       } : undefined}>
-      <button type="button" className="trash-row-open" aria-label={`Open ${job.name}`} onClick={onOpen}>
+      <button type="button" className="trash-row-open" aria-label={`Open ${job.name}`} aria-describedby={metaId} onClick={onOpen}>
         <span className="trash-row-icon">
           <GlyphSwap glyph={running ? 'running' : 'idle'} justify="center">
             {running ? <SpinnerIcon size="lg" className="sched-spin" aria-hidden="true" /> : <ClockIcon size="lg" aria-hidden="true" />}
@@ -498,9 +505,17 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
         </span>
         <span className="trash-row-content">
           <span className="trash-row-title"><SearchHighlight text={job.name} query={query} /></span>
-          <span className="trash-row-meta">
-            <span>{describeSchedule(job.schedule)}</span>
-            <span className="sched-next" data-tone={next.tone}><span aria-hidden="true"> · </span>{next.text}</span>
+          <span className="trash-row-meta" id={metaId} data-off={note.off || undefined}>
+            <span className="sched-when">{describeSchedule(job.schedule)}</span>
+            <HoverTip label={note.tip} disabled={!note.tip}>
+              <span className="sched-next" data-tone={note.tone}>
+                <span className="sched-next-sep" aria-hidden="true"> · </span>
+                <span className="sched-note-wide">{note.text}</span>
+                {note.short && <span className="sched-note-short">{note.short}</span>}
+              </span>
+            </HoverTip>
+            {/* Interactive is the usual case and goes unsaid. */}
+            {job.runMode === 'unattended' && <span><span aria-hidden="true"> · </span>Unattended</span>}
           </span>
         </span>
       </button>
@@ -512,7 +527,20 @@ function JobRow({ job, now, query, busy, runBlocked, workspaceArchived, menuOpen
               const status = running ? 'running' : job.lastStatus!;
               return (
                 <LabelSwap k={status} style={SWAP_END}>
-                  <span className="sched-last-status"><StatusDot status={status} />{RUN_STATUS_LABELS[status]}{!running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : ''}</span>
+                  <span className="sched-last-status">
+                    {marks && marks.length > 0 ? (
+                      <HoverTip label={marksLabel}>
+                        <span className="sched-strip" role="img" aria-label={marksLabel}>
+                          {marks.map((mark) => <StatusDot key={mark.key} status={mark.status} skipped={mark.skipped} late={mark.late} />)}
+                        </span>
+                      </HoverTip>
+                    ) : (
+                      <>
+                        <StatusDot status={status} />
+                        {RUN_STATUS_LABELS[status]}{!running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : ''}
+                      </>
+                    )}
+                  </span>
                 </LabelSwap>
               );
             })()}

@@ -116,10 +116,20 @@ function StoreProbe() {
   return null;
 }
 
+/** The phone drawer as the shell runs it: choosing a row closes it, which unmounts the list. */
+function PhoneDrawer() {
+  const [open, setOpen] = React.useState(true);
+  return <>
+    <button onClick={() => setOpen(true)}>Open drawer</button>
+    {open && <ActivityView phoneDrawer onActivate={() => setOpen(false)} />}
+  </>;
+}
+
 function renderActivity(
   patch: Record<string, Partial<ChatNodeState>> = {},
   props: React.ComponentProps<typeof ActivityView> = {},
   edit?: (seed: ReturnType<typeof fixture>) => void,
+  list: React.ReactNode = <ActivityView {...props} />,
 ) {
   const { nodes, projects } = fixture();
   for (const [id, extra] of Object.entries(patch)) nodes[id] = { ...nodes[id], ...extra };
@@ -133,13 +143,25 @@ function renderActivity(
     <PrefsProvider>
       <ChatProvider>
         <StoreProbe />
-        <ActivityView {...props} />
+        {list}
       </ChatProvider>
     </PrefsProvider>,
   );
 }
 
+function renderDrawer(patch: Record<string, Partial<ChatNodeState>> = {}) {
+  return renderActivity(patch, {}, undefined, <PhoneDrawer />);
+}
+
 const row = (nodeId: string) => document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`);
+const bucketOf = (nodeId: string) => {
+  let label: string | null = null;
+  for (const el of document.querySelectorAll('.activity-time-label, [data-sidebar-row]')) {
+    if (el.classList.contains('activity-time-label')) label = el.textContent;
+    else if (el.getAttribute('data-sidebar-row') === nodeId) return label;
+  }
+  return null;
+};
 
 describe('ActivityView tree controller', () => {
   it('marks the active thread only while the chat view is showing', async () => {
@@ -174,6 +196,16 @@ describe('ActivityView tree controller', () => {
     fireEvent.keyDown(branch, { key: ' ' });
     await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('childB'));
     expect(branch.getAttribute('aria-current')).toBe('true');
+    expect(thread.hasAttribute('aria-current')).toBe(false);
+    fireEvent.click(thread);
+    await waitFor(() => expect(row('childB')).toBeNull());
+    expect(thread.getAttribute('aria-current')).toBe('true');
+  });
+
+  it('shows no row for a blank branch, as Structure does', async () => {
+    renderActivity({ childA2: { title: '' } });
+    await screen.findByText('Child of A');
+    expect(row('childA2')).toBeNull();
   });
 
   it('keeps the previous thread expanded when switching to another thread in the same workspace', async () => {
@@ -286,15 +318,6 @@ describe('ActivityView re-sort', () => {
   });
 
   it('keeps a thread opened from Unread there until the user switches to another thread', async () => {
-    // The label each thread row sits under, in list order.
-    const bucketOf = (nodeId: string) => {
-      let label: string | null = null;
-      for (const el of document.querySelectorAll('.activity-time-label, [data-sidebar-row]')) {
-        if (el.classList.contains('activity-time-label')) label = el.textContent;
-        else if (el.getAttribute('data-sidebar-row') === nodeId) return label;
-      }
-      return null;
-    };
     renderActivity({ rootB: { lastAssistantAt: Date.now() - 500 } });
     await screen.findByText('Child of A');
     expect(bucketOf('rootB')).toBe('Unread');
@@ -307,6 +330,58 @@ describe('ActivityView re-sort', () => {
     await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('rootA'));
     await waitFor(() => expect(bucketOf('rootB')).toBe('Today'));
     expect(labels()).toEqual(['Today']);
+  });
+
+  it('keeps an opened unread thread in Unread after the phone drawer unmounts and reopens', async () => {
+    renderDrawer({ rootB: { lastAssistantAt: Date.now() - 500 } });
+    await screen.findByText('Thread B');
+    expect(bucketOf('rootB')).toBe('Unread');
+    fireEvent.click(screen.getByText('Thread B'));
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('rootB'));
+    expect(row('rootB')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open drawer' }));
+    await screen.findByText('Thread B');
+    expect(bucketOf('rootB')).toBe('Unread');
+  });
+
+  it('keeps the hold through a file pane and releases it when another conversation opens with the drawer closed', async () => {
+    renderDrawer({ rootB: { lastAssistantAt: Date.now() - 500 } });
+    await screen.findByText('Thread B');
+    fireEvent.click(screen.getByText('Thread B'));
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('rootB'));
+    act(() => { actionsRef.current!.openPane('childB'); });
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('childB'));
+    act(() => { actionsRef.current!.openFilePane('notes.md'); });
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Open drawer' }));
+    expect(bucketOf('rootB')).toBe('Unread');
+
+    fireEvent.click(screen.getByText('Thread B'));
+    await waitFor(() => expect(row('rootB')).toBeNull());
+    act(() => { actionsRef.current!.openPane('rootC'); });
+    await waitFor(() => expect(storeRef.current?.focusedNodeId).toBe('rootC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open drawer' }));
+    expect(bucketOf('rootB')).toBe('Today');
+  });
+
+  it('releases the hold when the thread starts streaming with the drawer closed, including after the reply ends', async () => {
+    renderDrawer({ rootB: { lastAssistantAt: Date.now() - 500 } });
+    await screen.findByText('Thread B');
+    fireEvent.click(screen.getByText('Thread B'));
+    await waitFor(() => expect(row('rootB')).toBeNull());
+    act(() => {
+      actionsRef.current!.dispatch({ type: 'user-send', nodeId: 'rootB', userText: 'reply', assistantId: 'a-reply' });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open drawer' }));
+    expect(bucketOf('rootB')).toBe('Now');
+    fireEvent.click(screen.getByText('Thread B'));
+    await waitFor(() => expect(row('rootB')).toBeNull());
+    act(() => {
+      actionsRef.current!.dispatch({ type: 'done', nodeId: 'rootB', assistantId: 'a-reply' });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open drawer' }));
+    expect(bucketOf('rootB')).toBe('Today');
   });
 
   it('scrolls a revealed row into view, without gliding under reduce motion', async () => {

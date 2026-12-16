@@ -10,9 +10,9 @@
 //                                    workspace package nested there also points at the worktree
 //   shared|runtime/node_modules      links to <main>/<pkg>/node_modules
 //
-// Tool caches (.cache, .vite, .vite-temp, .vitest) are never linked: Vite and Vitest write them under the
-// nearest node_modules, and a link would put those writes in the main checkout, outside a sandboxed Agent
-// Run's worktree. Each worktree makes its own on first use.
+// Tool caches (.cache, .vite, .vite-temp, .vitest, .experimental-vitest-cache) are never linked: Vite and
+// Vitest write them under the nearest node_modules, and a link would put those writes in the main checkout,
+// outside a sandboxed Agent Run's worktree. Each worktree makes its own on first use.
 //
 // With plain links to <main>/node_modules, tests and tsc in the worktree load the main checkout's
 // runtime/ and shared/ source. The default main checkout is the one that owns the worktree's git
@@ -32,7 +32,7 @@ const { MARKER, checkResolution, workspacePackages } = guards;
 
 const GIT = existsSync('/usr/bin/git') ? '/usr/bin/git' : 'git';
 const REAL_DIRS = ['backend', 'frontend'];
-const CACHE_ENTRIES = new Set(['.cache', '.vite', '.vite-temp', '.vitest']);
+const CACHE_ENTRIES = new Set(['.cache', '.vite', '.vite-temp', '.vitest', '.experimental-vitest-cache']);
 
 function git(cwd, ...args) {
   return execFileSync(GIT, ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();

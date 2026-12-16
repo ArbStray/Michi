@@ -7,7 +7,7 @@ export const TOPBAR_TIP_DELAY_MS = 0;
 export const TOPBAR_BUTTON_W = 26;
 
 /**
- * A top-bar icon button with its hint; `dot` marks something unread. A toggle
+ * A top-bar icon button with its hint. A toggle
  * passes `pressed`, a panel opener `expanded`, a page link `current`: each
  * sets its ARIA state and the on look (.is-on), which `active` gives alone.
  * A button that opens a menu or dialog also passes `hasPopup`; its
@@ -23,7 +23,6 @@ export function TopbarIconButton({
   expanded,
   current,
   disabled,
-  dot,
   hasPopup,
   className,
   children,
@@ -37,7 +36,6 @@ export function TopbarIconButton({
   expanded?: boolean;
   current?: boolean;
   disabled?: boolean;
-  dot?: boolean;
   /** The menu or dialog the button opens. */
   hasPopup?: 'menu' | 'dialog';
   className?: string;
@@ -67,22 +65,6 @@ export function TopbarIconButton({
         } as React.CSSProperties}
       >
         {children}
-        {dot !== undefined && (
-          <span
-            aria-hidden
-            className="shell-badge-dot"
-            data-set={dot || undefined}
-            style={{
-              position: 'absolute',
-              top: 3,
-              right: 3,
-              width: 5,
-              height: 5,
-              borderRadius: 'var(--ui-radius-pill)',
-              background: 'var(--term-accent)',
-            }}
-          />
-        )}
       </button>
     </HoverTip>
   );

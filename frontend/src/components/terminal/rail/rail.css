@@ -9,7 +9,6 @@
   padding: 10px 0 12px;
   /* The docked frame already paints the tint; avoid a second translucent coat. */
   background: var(--term-sidebar-body-bg, var(--term-sidebar-bg, var(--term-surface)));
-  border-right: 1px solid color-mix(in srgb, var(--term-line) 50%, transparent);
   box-sizing: border-box;
 }
 .area-rail__spacer { flex: 1; }
@@ -36,7 +35,7 @@
 }
 .area-rail__btn[aria-current='page'],
 .area-rail__btn[aria-expanded='true'] {
-  background: var(--term-alt2);
+  background: var(--term-accent-f);
   color: var(--term-accent);
 }
 .area-rail__btn[aria-current='page']::before {
@@ -137,7 +136,7 @@
 @media (hover: hover) {
   .area-side__row:hover:not([aria-disabled='true']) { background: color-mix(in srgb, var(--term-alt) 60%, transparent); }
 }
-.area-side__row[aria-current] { background: var(--term-alt); color: var(--term-fg); }
+.area-side__row[aria-current] { background: var(--term-alt); }
 .area-side__row[aria-current]::before {
   content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px;
   background: var(--term-accent); border-radius: 0 var(--ui-radius-sm) var(--ui-radius-sm) 0;

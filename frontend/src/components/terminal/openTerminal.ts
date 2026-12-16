@@ -1,14 +1,15 @@
 import { toast } from 'sonner';
+import { frameDeadline } from '../../lib/frameDeadline';
 
-/** Frames to wait for a new terminal's xterm to mount (its Dashboard may be mounting too). */
-const FOCUS_FRAMES = 30;
+/** How long to wait for a new terminal's xterm to mount (its Dashboard may be mounting too). */
+const FOCUS_WAIT_MS = 500;
 
 /** Put the keyboard in a terminal pane's xterm, once it is on screen. */
-function focusTerminalInput(paneId: string, frames = FOCUS_FRAMES): void {
+function focusTerminalInput(paneId: string, inTime = frameDeadline(FOCUS_WAIT_MS)): void {
   requestAnimationFrame(() => {
     const input = document.querySelector<HTMLElement>(`[data-pane-id="${paneId}"] .xterm-helper-textarea`);
     if (input) input.focus();
-    else if (frames > 0) focusTerminalInput(paneId, frames - 1);
+    else if (inTime()) focusTerminalInput(paneId, inTime);
   });
 }
 

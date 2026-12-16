@@ -1,7 +1,8 @@
+import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from 'michi-runtime/internal/core/turnAdmission';
 import { createMaintenanceAccessTools } from '../../services/metaAgent/maintenanceAccess';
 import { hostOwner } from '../ownerMapping';
 import { ChatApprovalState, chatApprovalOptions, approvalCoversTool } from '../chatApprovalState';
-import { forcedApprovalOptions } from 'michi-runtime/internal/core/approvals';
+import { forcedApprovalOptions, permissionRequestEvent } from 'michi-runtime/internal/core/approvals';
 import { chatNodeOf, chatOwner, isRunOwner } from '../ownerMapping';
 import fs from "fs";
 import path from "path";
@@ -12,7 +13,6 @@ import type { UserInputAnswer, UserInputQuestion } from 'michi-shared';
 import { expandSkillPrompt } from 'michi-runtime';
 import { skillHistoryText } from 'michi-runtime/internal/core/skills';
 import { turnContextPrefix } from 'michi-runtime/internal/core/turnText';
-import { permissionDetail } from 'michi-runtime/internal/core/permissionPrompt';
 import { nextInteractionRequestId, PendingPermissions } from 'michi-runtime/internal/core/pendingInteractions';
 import { bindMaintenanceTurn, pageAttributionFor } from 'michi-runtime/internal/core/maintenanceTurn';
 import { LOCAL_AGENT_OWNER_ID } from '../../services/agentOwner';
@@ -39,6 +39,7 @@ import { isRunExternalTool } from 'michi-runtime/internal/contract/tools';
 import { resolveAgentRunToolsForSession } from "../toolBridge";
 import { AGENT_RUN_TOOL_NAMES } from 'michi-runtime/internal/contract/tools';
 import { getRuntimeDeps } from "../runtimeDeps";
+import { runtimeObservability } from "../runtimeObservability";
 import { getProviderInfo, providerUsesAwsCredentials } from "./piProviders";
 import { getUpstreamProviderId, resolvePiModel } from "./piProviders";
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from "./piAi";
@@ -305,6 +306,8 @@ export class PiSession implements AgentSession {
      * or approveTimeoutMs().
      */
     private readonly pendingPermissions = new PendingPermissions();
+    /** This turn's tool calls whose approval was turned down (declineToolCall): the mapper ends them declined. */
+    private readonly declinedToolCalls = new Set<string>();
     /** Outstanding ask_user questions keyed by requestId; answered, skipped or cancelled, with no time limit. */
     private readonly pendingUserInputs = new Map<number, {
         resolve: (answers: UserInputAnswer[] | null) => void;
@@ -323,6 +326,7 @@ export class PiSession implements AgentSession {
             else if (this.extensionNotices.length < 10) this.extensionNotices.push(event);
         },
     };
+    private nativeTurnEnded = false;
     /** A manual compaction between turns; turns and other compactions are declined while it runs. */
     private compaction: { controller: AbortController; work: Promise<unknown> } | undefined;
     private readonly approvals = new ChatApprovalState();
@@ -463,8 +467,7 @@ export class PiSession implements AgentSession {
      */
     private async exitPlanMode(plan: string, signal?: AbortSignal): Promise<string> {
         if (this.workMode !== 'plan') return NOT_IN_PLAN_MODE;
-        const answer = await this.requestPermission(PI_EXIT_PLAN_TOOL, { plan }, signal, undefined,
-            { title: 'Approve the plan?', detail: plan, options: PI_PLAN_REVIEW_OPTIONS });
+        const answer = await this.requestPermission(PI_EXIT_PLAN_TOOL, { plan }, signal, { planReview: PI_PLAN_REVIEW_OPTIONS });
         if (answer !== 'allow_once') return PLAN_REJECTED;
         if (this.workMode === 'plan') {
             this.workMode = 'default';
@@ -508,18 +511,26 @@ export class PiSession implements AgentSession {
         };
     }
 
+    private get turnActivity(): TurnActivity {
+        return {
+            active: !!this.turnAbort && !this.nativeTurnEnded,
+            owned: !!(this.turnAbort || this.inFlightPrompt || this.mcpInitialization || this.mcpCleanup),
+            compacting: !!this.compaction, stopping: this.turnAbort?.signal.aborted,
+        };
+    }
+
     async *send(rawUserText: string, input?: AgentTurnInput): AsyncIterableIterator<NormalizedEvent> {
         this.assertAvailable();
-        if (this.compaction) {
-            throw new Error('Pi is compacting this conversation. Please retry after it finishes; no new request was sent.');
-        }
-        if (this.turnAbort || this.inFlightPrompt || this.mcpInitialization || this.mcpCleanup) {
-            throw new Error('The previous Pi task is still stopping. Please retry after it finishes; no new request was sent.');
+        if (!canStartTurn(this.turnActivity)) {
+            throw new Error(this.compaction
+                ? 'Pi is compacting this conversation. Please retry after it finishes; no new request was sent.'
+                : 'The previous Pi task is still stopping. Please retry after it finishes; no new request was sent.');
         }
         const maintenanceContext = this.maintenanceContextForSend(input);
         this.turnPermissionMode = chatPermissionMode(this.owner, this.ownerUserId);
         const controller = new AbortController();
         this.turnAbort = controller;
+        this.nativeTurnEnded = false;
         const pageTurnAttribution = pageAttributionFor(input, this.owner);
 
         // A skill turn is kept as the command the person ran, like its stored display text, not the skill body.
@@ -532,6 +543,7 @@ export class PiSession implements AgentSession {
             this.activePageTurnAttribution = pageTurnAttribution;
             this.activeMaintenanceExecutionContext = maintenanceContext;
             for await (const ev of this.runTurn(rawUserText, controller.signal, input)) {
+                if (ev.kind === 'turn_end') this.nativeTurnEnded = true;
                 if (ev.kind === "chunk") buf.push(ev.text);
                 yield ev;
                 if (ev.kind === "turn_end") break;
@@ -549,14 +561,14 @@ export class PiSession implements AgentSession {
             yield { kind: 'turn_end', stopReason: 'cancelled' };
         } finally {
             controller.abort();
-            if (this.turnAbort === controller) this.turnAbort = undefined;
             if (this.activePageTurnAttribution === pageTurnAttribution) this.activePageTurnAttribution = null;
             if (this.activeMaintenanceExecutionContext === maintenanceContext) this.activeMaintenanceExecutionContext = null;
             if (buf.length > 0) {
                 this.history.push({ role: "assistant", content: buf.join("") });
             }
             this.pendingAssistantBuf = undefined;
-            await this.onTurnSettled();
+            try { await this.onTurnSettled(); }
+            finally { if (this.turnAbort === controller) this.turnAbort = undefined; }
         }
     }
 
@@ -757,7 +769,7 @@ export class PiSession implements AgentSession {
                 streamFn: turnStreamFn,
                 extensionUi: this.extensionUi,
                 beforeToolCall: async (
-                    bcCtx: { toolCall: { name: string }; args: unknown },
+                    bcCtx: { toolCall: { name: string; id?: string }; args: unknown },
                     signal?: AbortSignal,
                 ): Promise<{ block: boolean; reason?: string } | undefined> => {
                     signal?.throwIfAborted();
@@ -789,13 +801,13 @@ export class PiSession implements AgentSession {
                         });
                         const decision = signal ? await abortable(Promise.resolve(permission), signal) : await permission;
                         signal?.throwIfAborted();
-                        if (decision === "deny") return { block: true, reason: "denied by Run permission policy" };
+                        if (decision === "deny") return this.declineToolCall(bcCtx.toolCall.id, { block: true, reason: "denied by Run permission policy" });
                         // The question is itself the interaction; do not ask permission to ask it.
                         if (decision !== "ask" || bcCtx.toolCall.name === PI_ASK_USER_TOOL) return undefined;
-                        const answer = await this.requestPermission(bcCtx.toolCall.name, bcCtx.args, signal);
+                        const answer = await this.requestPermission(bcCtx.toolCall.name, bcCtx.args, signal, { toolCallId: bcCtx.toolCall.id });
                         return answer?.startsWith("allow")
                             ? undefined
-                            : { block: true, reason: "denied by Run permission policy" };
+                            : this.declineToolCall(bcCtx.toolCall.id, { block: true, reason: "denied by Run permission policy" });
                     }
                     // Reviewing the plan is the user's decision: its own execute asks, and no policy, grant or YOLO answers it.
                     if (bcCtx.toolCall.name === PI_EXIT_PLAN_TOOL && this.supportsModes()) return undefined;
@@ -810,7 +822,7 @@ export class PiSession implements AgentSession {
                     const call = { input: bcCtx.args };
                     const policy = this.approvals.policy(this.owner, this.ownerUserId, bcCtx.toolCall.name, false, this.turnPermissionMode, undefined, call);
                     if (policy === "allow") return undefined;
-                    if (policy === "deny") return { block: true, reason: "denied by policy" };
+                    if (policy === "deny") return this.declineToolCall(bcCtx.toolCall.id, { block: true, reason: "denied by policy" });
                     const forced = this.approvals.forcedAsk(this.owner, this.ownerUserId, bcCtx.toolCall.name, false, undefined, call);
                     // Approve for me (deterministic): Pi's own writes and edits inside the workspace run without a card.
                     // Checked per call, so a turn Michi drives or one holding outside content loses it at once; a forced ask stays.
@@ -818,10 +830,11 @@ export class PiSession implements AgentSession {
                         log.debug('chat', 'Pi call approved by Approve for me', { tool: bcCtx.toolCall.name, chatId: this.id });
                         return undefined;
                     }
-                    const decision = await this.requestPermission(bcCtx.toolCall.name, bcCtx.args, signal, forced?.reason);
+                    const decision = await this.requestPermission(bcCtx.toolCall.name, bcCtx.args, signal,
+                        { toolCallId: bcCtx.toolCall.id, ...(forced ? { forcedReason: forced.reason } : {}) });
                     signal?.throwIfAborted();
                     if (!this.approvals.accept(decision, this.owner, bcCtx.toolCall.name, this.ownerUserId)) {
-                        return { block: true, reason: "user denied" };
+                        return this.declineToolCall(bcCtx.toolCall.id, { block: true, reason: "user denied" });
                     }
                     for (const [id, request] of this.pendingPermissions) {
                         if (!request.forced && approvalCoversTool(decision, bcCtx.toolCall.name, request.toolName)) this.respondToPermission(id, 'allow_once');
@@ -866,7 +879,9 @@ export class PiSession implements AgentSession {
         this.firstUserPrimed = true;
 
 
+        this.declinedToolCalls.clear();
         const ctx: MapperContext = {
+            observability: runtimeObservability,
             cumulative: { inputTokens: 0, outputTokens: 0 },
             pricingKnown: (id) => {
                 const priced = (attempt: any) => !!attempt.cost && attempt.pricingKnown !== false;
@@ -874,6 +889,7 @@ export class PiSession implements AgentSession {
             },
             contextWindow: (model as any).contextWindow,
             runStartMs: Date.now(),
+            declinedToolCall: (toolCallId) => this.declinedToolCalls.has(toolCallId),
         };
 
         // Events always enter the queue; the reader is only woken. A Stop that
@@ -1088,50 +1104,66 @@ export class PiSession implements AgentSession {
     }
 
     /**
-     * Build a permission_request event, push it onto the active turn's
-     * queue, and await the user's decision (or approveTimeoutMs()). Returns
-     * the chosen optionId or null on timeout/abort/cancel.
+     * Push this call's permission_request (permissionRequestEvent, the one
+     * every runtime sends) onto the active turn's queue, and await the
+     * user's decision (or approveTimeoutMs()). Returns the chosen optionId or
+     * null on timeout/abort/cancel.
      *
      * Called from beforeToolCall when policy === "ask". Honors the
      * pi-agent-core abort signal so cancelling a turn unblocks the
      * blocked tool call.
      */
-    /** `forcedReason`: Michi's consequence rules forced this ask (forcedApprovalOptions; another answer never covers it). */
     private async requestPermission(
         toolName: string,
         args: unknown,
         signal: AbortSignal | undefined,
-        forcedReason?: string,
-        /** The plan review's own card (exit_plan_mode): forced, so no grant or other answer covers it. */
-        review?: { title: string; detail: string; options: PermissionOption[] },
+        ask: {
+            /** The gated call's id: pi-agent-core's toolCall.id, the tool_call's toolCallId. Absent for a host tool asked at dispatch. */
+            toolCallId?: string;
+            /** Michi's consequence rules forced this ask (forcedApprovalOptions; another answer never covers it). */
+            forcedReason?: string;
+            /** The plan review's own options (exit_plan_mode): forced, so no grant or other answer covers it. */
+            planReview?: PermissionOption[];
+        } = {},
     ): Promise<string | null> {
         // The turn the request is pushed on, so its resolution reaches that turn.
         const push = this.activePush;
         if (!push || signal?.aborted) return null;
+        const { toolCallId, forcedReason, planReview } = ask;
         const requestId = nextInteractionRequestId();
-        const options: PermissionOption[] = review ? review.options : forcedReason !== undefined ? forcedApprovalOptions()
+        const options: PermissionOption[] = planReview ?? (forcedReason !== undefined ? forcedApprovalOptions()
             : !isRunOwner(this.owner) ? chatApprovalOptions(toolName) : [
                 { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
                 { optionId: "reject_once", name: "Deny", kind: "reject_once" },
-            ];
-        const title = review ? review.title : formatPermissionTitle(toolName, args);
-        const formatted = review ? review.detail : permissionDetail(toolName, args);
-        const detail = forcedReason !== undefined ? [forcedReason, formatted].filter(Boolean).join("\n\n") : formatted;
+            ]);
 
         const answer = this.pendingPermissions.register(requestId, {
-            toolName, signal, forced: forcedReason !== undefined || !!review,
+            toolName, signal, forced: forcedReason !== undefined || !!planReview,
             timeoutMs: approveTimeoutMs(),
             onTimeout: () => push({ kind: "permission_resolved", requestId }),
         });
-        push({
-            kind: "permission_request",
+        push(permissionRequestEvent({
             requestId,
-            title,
-            ...(detail ? { detail } : {}),
+            ...(toolCallId ? { toolCallId } : {}),
+            toolName,
+            input: args,
             options,
             source: "michi_policy",
-        });
+            ...(forcedReason !== undefined ? { reason: forcedReason } : {}),
+            ...(planReview ? { review: "plan" as const } : {}),
+        }));
         return answer;
+    }
+
+    /**
+     * The approval turned this call down (the user's Deny, a card nobody
+     * answered, the policy's deny): pi-agent-core reports the blocked call
+     * as an error, and the mapper's ToolCallEvents ends it declined, as
+     * Codex and ACP agents do.
+     */
+    private declineToolCall<T>(toolCallId: string | undefined, block: T): T {
+        if (toolCallId) this.declinedToolCalls.add(toolCallId);
+        return block;
     }
 
     respondToPermission(requestId: number, optionId: string): void {
@@ -1210,7 +1242,7 @@ export class PiSession implements AgentSession {
         if (this.recoveryError) return { started: false, detail: this.recoveryError.message };
         if (this.destroyed) return { started: false, detail: 'This Pi session has been closed.' };
         if (this.compaction) return { started: false, detail: 'Pi is already compacting this conversation.' };
-        if (this.turnAbort || this.inFlightPrompt || this.mcpInitialization || this.mcpCleanup) {
+        if (compactionAdmission(this.turnActivity, { compactDuringTurn: false }) === 'busy') {
             return { started: false, detail: 'Pi is still working on this conversation. Run /compact again after the current turn finishes.' };
         }
         const controller = new AbortController();
@@ -1287,7 +1319,7 @@ export class PiSession implements AgentSession {
         const trimmed = text.trim();
         if (!trimmed) return { accepted: false, reason: "empty" };
         if (this.destroyed) return { accepted: false, reason: "destroyed" };
-        if (!this.agent || !this.turnAbort) return { accepted: false, reason: "not_in_turn" };
+        if (!this.agent || !canSteerTurn(this.turnActivity)) return { accepted: false, reason: "not_in_turn" };
         try {
             await this.agent.steer({
                 role: "user",
@@ -1444,32 +1476,6 @@ export class PiSession implements AgentSession {
         } catch (error) {
             await this.disposeMcpManager();
             throw error;
-        }
-    }
-}
-
-/**
- * Build the permission banner title. Phrased as a question so the
- * frontend can render it verbatim without prefixing "Allow X to ...".
- * Each ask-class tool gets a tailored phrasing.
- */
-function formatPermissionTitle(toolName: string, args: unknown): string {
-    const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-    const path = typeof a.path === "string" ? a.path : "";
-    const command = typeof a.command === "string" ? a.command : "";
-    const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-
-    switch (toolName) {
-        case "write":
-            return path ? `Write to ${truncate(path, 80)}?` : "Write a file?";
-        case "edit":
-            return path ? `Edit ${truncate(path, 80)}?` : "Edit a file?";
-        case "bash":
-            return command ? `Run: ${truncate(command, 100)}` : "Run a shell command?";
-        default: {
-            // Fallback for any future ask-class tool.
-            const summary = path || command || "";
-            return summary ? `${toolName}: ${truncate(summary, 80)}` : `Run ${toolName}?`;
         }
     }
 }

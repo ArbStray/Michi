@@ -205,8 +205,9 @@ export function migrateRetiredExplicitMode(now = Date.now()): string[] | null {
  * also restarts consumers the scheduler stopped after repeated failures.
  */
 export function setMemoryExtractionPaused(input: {
-  ownerUserId: string; workspaceId?: string; paused: boolean; now: number; scheduler: MemoryExtractionScheduler | null;
+  ownerUserId: string; workspaceId?: string; paused: boolean; now: number; scheduler?: MemoryExtractionScheduler | null;
 }): void {
+  const scheduler = input.scheduler === undefined ? attachedScheduler : input.scheduler;
   const states = listExtractionJobStates(input.ownerUserId);
   if (input.workspaceId !== undefined) {
     if (!setExtractionWorkspacePaused(input.workspaceId, input.ownerUserId, input.paused, input.now)) {
@@ -215,13 +216,13 @@ export function setMemoryExtractionPaused(input: {
   } else {
     setExtractionPaused(input.ownerUserId, input.paused, input.now);
   }
-  if (input.paused || !input.scheduler) return;
+  if (input.paused || !scheduler) return;
   for (const state of states) {
     if (!state.jobId || !state.autoPaused || (input.workspaceId !== undefined && state.workspaceId !== input.workspaceId)) continue;
-    try { input.scheduler.updateJob(state.jobId, { enabled: true }); }
+    try { scheduler.updateJob(state.jobId, { enabled: true }); }
     catch (error) { log.warn('scheduler', 'could not restart automatic memory', { jobId: state.jobId, error: String(error) }); }
   }
-  input.scheduler.wakeJobs([], 'memory');
+  scheduler.wakeJobs([], 'memory');
 }
 
 /** Cancels the owner's running extraction (one workspace's, with workspaceId); it records as cancelled and saves nothing. */

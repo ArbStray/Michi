@@ -7,7 +7,10 @@ import { toast } from 'sonner';
 import { isOpenCompanionItem, type CompanionCheckinChangeDto, type CompanionConfigurableSource, type CompanionItemDto } from 'michi-shared';
 import { Button } from '../../ui/controls';
 import { MichiSectionLabel } from '../content/MichiSectionLabel';
-import { ArchiveIcon, ChatIcon, ChevronRightIcon, CollapseAllIcon, DigestIcon, EditIcon, ExpandAllIcon, FolderIcon, PullRequestIcon, WarningIcon, type IconComponent } from '../icons';
+import {
+  ArchiveIcon, ChatIcon, CheckIcon, ChevronRightIcon, CollapseAllIcon, DigestIcon, EditIcon, ExpandAllIcon, FolderIcon, PullRequestIcon,
+  SpinnerIcon, WarningIcon, type IconComponent,
+} from '../icons';
 import { useMinuteClock } from '../content/home/useMinuteClock';
 import { CompanionApiError, checkCompanionNow, disbandCompanionGroup, type CompanionSnapshot } from '../../../services/api/companion';
 import {
@@ -131,7 +134,7 @@ function MovedOffRow({ change, name, settings }: { change: CompanionCheckinChang
 /**
  * Michi cannot see, or cannot think: one line per cause, above everything
  * else, each with the one thing that helps from here (Check again after
- * refreshing credentials, a retry for the source that failed, Settings for the model that
+ * signing in, a retry for the source that failed, Settings for the model that
  * refuses to run). Without these lines the rows below look like a judgement
  * Michi made, when nothing of the sort happened.
  */
@@ -150,13 +153,14 @@ function HealthLine({ line, onOpenSettings }: { line: CompanionTodayHealth; onOp
       setBusy(false);
     }
   };
+  const { remedy } = line;
   return (
     <div className="companion-health__line">
       <WarningIcon aria-hidden="true" />
       <span>{line.text}</span>
-      {line.remedy.kind === 'check'
-        ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void check(line.remedy.kind === 'check' ? line.remedy.sources : undefined); }}>{line.remedy.label}</Button>
-        : <Button size="sm" onClick={onOpenSettings}>{line.remedy.label}</Button>}
+      {remedy.kind === 'check'
+        ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => { void check(remedy.sources); }}>{remedy.label}</Button>
+        : <Button size="sm" onClick={onOpenSettings}>{remedy.label}</Button>}
     </div>
   );
 }

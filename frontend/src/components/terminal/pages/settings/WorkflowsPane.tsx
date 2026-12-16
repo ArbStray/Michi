@@ -263,7 +263,7 @@ function Library({ source, workspaceId, cacheKey, onNav }: { source: WorkflowLib
   const failure = error !== null && <SettingsErrorRow message="Couldn’t load the workflows" detail={error} onRetry={load} />;
   let body: React.ReactNode;
   if (!entries) body = failure || <SettingsSkeleton />;
-  else if (entries.length === 0) body = <>{failure}<SettingsEmpty size="card">No workflows yet. Save one from a finished run&apos;s card, or put a .js file in .michi/workflows/.</SettingsEmpty></>;
+  else if (entries.length === 0) body = <>{failure}<SettingsEmpty size="card">No workflows yet. Save one from a finished run’s card, or put a .js file in .michi/workflows/.</SettingsEmpty></>;
   else {
     body = <>
       {failure}
@@ -281,7 +281,7 @@ function LibrarySection({ children }: { children: React.ReactNode }) {
   return (
     <SettingsSection
       title="Library"
-      intro={<p>Scripts in <code>.michi/workflows/</code> of this repo, <code>~/.michi/workflows/</code>, and Michi&apos;s built-ins. Trusted versions run without a plan card.</p>}
+      intro={<p>Scripts in <code>.michi/workflows/</code> of this repo, <code>~/.michi/workflows/</code>, and Michi’s built-ins. Trusted versions run without a plan card.</p>}
     >
       {children}
     </SettingsSection>

@@ -148,9 +148,9 @@ describe('AcpAgentRuntime (Kiro) idle release', () => {
   const CWD = '/tmp/kiro-idle';
   const TTL = 60_000;
 
-  function setup(opts: { launch?: boolean; owner?: ReturnType<typeof chatOwner> } = {}) {
+  function setup(opts: { launch?: boolean; owner?: ReturnType<typeof chatOwner>; host?: ReturnType<typeof michiTestHost> } = {}) {
     const runtime = new AcpAgentRuntime({
-      bridge, host: michiTestHost(), defaultCwd: '/tmp/default', idleTtlMs: 0, sessionIdleTtlMs: TTL,
+      bridge, host: opts.host ?? michiTestHost(), defaultCwd: '/tmp/default', idleTtlMs: 0, sessionIdleTtlMs: TTL,
       ...(opts.launch ? { launch: { bin: 'crew-acp', args: [] } as any } : {}),
     });
     const rt = runtime as any;
@@ -189,6 +189,28 @@ describe('AcpAgentRuntime (Kiro) idle release', () => {
 
   const at = (session: AcpAgentSession, ms: number) => session.getLastUsedAt() + ms;
   const verdict = (runtime: AcpAgentRuntime, session: AcpAgentSession, ms: number): IdleReleaseVerdict => runtime.idleRelease('node-1', at(session, ms));
+
+  it('keeps a chat whose foreground stream, owner turn or self-turn is still active, whatever Kiro reports', () => {
+    const host = michiTestHost();
+    const active = { stream: false, owner: false, self: false };
+    host.backgroundTurns = { ...host.backgroundTurns, isActive: () => active.stream,
+      isOwnerTurnActive: () => active.owner, hasPendingSelfTurn: () => active.self };
+    const { runtime, session } = setup({ host });
+    assert.deepEqual(verdict(runtime, session, TTL), { action: 'release' });
+    for (const key of ['stream', 'owner', 'self'] as const) {
+      active[key] = true;
+      assert.deepEqual(verdict(runtime, session, TTL * 10), { action: 'keep', reason: 'owner_turn' }, key);
+      active[key] = false;
+    }
+  });
+
+  it('shutdown stops every folder\'s process once, and idle release keeps everything meanwhile', async () => {
+    const { runtime, session, calls } = setup();
+    const stopping = [runtime.shutdown(), runtime.shutdown()];
+    assert.deepEqual(verdict(runtime, session, TTL * 10), { action: 'keep', reason: 'acquiring' });
+    await Promise.all(stopping);
+    assert.deepEqual(calls.filter((call) => call === 'shutdown'), ['shutdown']);
+  });
 
   it('releases a chat only after its last use is older than the TTL; a touch restarts the clock', () => {
     const { runtime, session } = setup();

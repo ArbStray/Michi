@@ -1,9 +1,13 @@
 import { HoverTip } from './ui/Popover';
-import React, { Suspense, startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, startTransition, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { isCommandRunLanguage } from 'michi-shared';
+import { CodeBlockRun, type CodeBlockRunChrome } from './CodeBlockRun';
+import { CodeBlockRunContext } from './CodeBlockRunContext';
+import { commandFromCode } from '../lib/commandRun';
 import CodeBlockPlainLines from './CodeBlockPlainLines';
 import { useMarkdownCopyFeedback } from './useMarkdownCopyFeedback';
 import { downloadText } from '../lib/download';
-import { CheckIcon, CopyIcon, ExportIcon } from './terminal/icons';
+import { CheckIcon, CopyIcon, ExportIcon, ServerIcon } from './terminal/icons';
 
 import { GlyphSwap } from './terminal/agentBlockMotion';
 
@@ -27,6 +31,7 @@ export interface LegacyCodeBlockProps {
   className?: string;
   language?: string;
   deferHighlight?: boolean;
+  runDisabled?: boolean;
   lineNumbers?: boolean;
   showDownload?: boolean;
   tail?: React.ReactNode;
@@ -40,14 +45,18 @@ function LegacyCodeBlock({
   className,
   language,
   deferHighlight = false,
+  runDisabled = false,
   lineNumbers = false,
   showDownload = false,
   tail,
   httpsLinksOnly = false,
 }: LegacyCodeBlockProps) {
   const elementRef = useRef<HTMLDivElement>(null);
+  const runTarget = useContext(CodeBlockRunContext);
   const source = useMemo(() => trimCodeFenceNewline(text), [text]);
   const resolvedLanguage = language || languageFromClassName(className) || 'text';
+  const command = commandFromCode(text, resolvedLanguage);
+  const canRun = !!runTarget && !runDisabled && !tail && isCommandRunLanguage(resolvedLanguage) && !!command.trim();
   const highlightable = !deferHighlight && resolvedLanguage !== 'text' && source.trim().length > 0;
   const cached = highlightable && !!loadedHighlight?.cachedCode(source, resolvedLanguage);
   const [nearViewport, setNearViewport] = useState(() => cached || typeof IntersectionObserver === 'undefined');
@@ -89,29 +98,32 @@ function LegacyCodeBlock({
     </HoverTip>
   );
 
-  return (
+  const renderBlock = (run?: CodeBlockRunChrome) => (
     <div
       ref={elementRef}
-      className="michi-code-block"
+      className={`michi-code-block${run ? ' has-command-run' : ''}`}
+      data-running={run?.running || undefined}
       data-language={resolvedLanguage}
       data-michi-code-block
     >
       <span className="sr-only" role="status">{status}</span>
       <div className="michi-code-header">
         <span className="michi-code-language">{resolvedLanguage}</span>
+        {canRun && runTarget?.remote && <span className="code-run-machine"><ServerIcon size={11} aria-hidden />{runTarget.machineLabel}</span>}
       </div>
       <div className="michi-code-body">
-        {showDownload ? (
+        {(showDownload || run) ? (
           <div className="michi-code-actions">
+            {run?.button}
             {copyButton}
-            <button
+            {showDownload && <button
               aria-label="Download code"
               className="michi-code-download"
               onClick={downloadCode}
               type="button"
             >
               <ExportIcon size="lg" />
-            </button>
+            </button>}
           </div>
         ) : copyButton}
         <div className="michi-code-scroll">
@@ -128,8 +140,10 @@ function LegacyCodeBlock({
           </pre>
         </div>
       </div>
+      {run?.panel}
     </div>
   );
+  return canRun && runTarget ? <CodeBlockRun target={runTarget} command={command} blockRef={elementRef}>{renderBlock}</CodeBlockRun> : renderBlock();
 }
 
 export default React.memo(LegacyCodeBlock);

@@ -95,6 +95,108 @@ describe('the Companion store', () => {
     expect(getCompanionState().snapshot?.revision).toBe(7);
   });
 
+  it.each([false, true])('catches a pushed revision after its debounce shared an older read (hydrated: %s)', async (hydrated) => {
+    vi.useFakeTimers();
+    if (hydrated) resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ revision: 1 }) });
+    let answer!: (response: Response) => void;
+    handler = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const reading = refreshCompanion();
+    noteCompanionChanged({ revision: 2 });
+    await vi.advanceTimersByTimeAsync(150);
+    expect(gets()).toBe(1);
+
+    handler = () => jsonResponse(companionSnapshotDto({ revision: 2, items: [companionItem('new')] }));
+    answer(jsonResponse(companionSnapshotDto({ revision: 1 })));
+    await reading;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(gets()).toBe(2);
+    expect(getCompanionState().snapshot?.revision).toBe(2);
+    expect(getCompanionState().snapshot?.items.map((item) => item.id)).toEqual(['new']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(gets()).toBe(2);
+  });
+
+  it('keeps the highest pushed revision until reads catch it, even when older frames arrive last', async () => {
+    vi.useFakeTimers();
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ revision: 1 }) });
+    let answer!: (response: Response) => void;
+    handler = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const reading = refreshCompanion();
+    noteCompanionChanged({ revision: 3 });
+    noteCompanionChanged({ revision: 2 });
+    await vi.advanceTimersByTimeAsync(150);
+    handler = () => jsonResponse(companionSnapshotDto({ revision: gets() === 2 ? 2 : 3 }));
+    answer(jsonResponse(companionSnapshotDto({ revision: 1 })));
+    await reading;
+    await vi.advanceTimersByTimeAsync(150);
+    expect(gets()).toBe(3);
+    expect(getCompanionState().snapshot?.revision).toBe(3);
+    noteCompanionChanged({ revision: 2 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(gets()).toBe(3);
+  });
+
+  it('keeps a pushed revision through failed reads and retries at the stale polling pace', async () => {
+    vi.useFakeTimers();
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ revision: 1 }) });
+    let reject!: (error: Error) => void;
+    handler = () => new Promise<Response>((_resolve, fail) => { reject = fail; });
+    const reading = refreshCompanion();
+    noteCompanionChanged({ revision: 2 });
+    await vi.advanceTimersByTimeAsync(150);
+    handler = () => { throw new TypeError('Failed to fetch'); };
+    reject(new TypeError('Failed to fetch'));
+    await reading;
+    expect(getCompanionState().stale).toBe(true);
+    expect(getCompanionState().snapshot?.revision).toBe(1);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(gets()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gets()).toBe(2);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(gets()).toBe(2);
+    handler = () => jsonResponse(companionSnapshotDto({ revision: 2 }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gets()).toBe(3);
+    expect(getCompanionState().snapshot?.revision).toBe(2);
+    expect(getCompanionState().stale).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gets()).toBe(3);
+  });
+
+  it('stops catching up when a read answers the same older revision again, and leaves it to the poll', async () => {
+    vi.useFakeTimers();
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ revision: 1 }) });
+    let answer!: (response: Response) => void;
+    handler = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const reading = refreshCompanion();
+    noteCompanionChanged({ revision: 5 });
+    await vi.advanceTimersByTimeAsync(150);
+    handler = () => jsonResponse(companionSnapshotDto({ revision: 1 }));
+    answer(jsonResponse(companionSnapshotDto({ revision: 1 })));
+    await reading;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(gets()).toBe(2);
+    expect(getCompanionState().snapshot?.revision).toBe(1);
+  });
+
+  it('forgets pushed revisions and ignores an old read after reset', async () => {
+    vi.useFakeTimers();
+    let answer!: (response: Response) => void;
+    handler = () => new Promise<Response>((resolve) => { answer = resolve; });
+    const reading = refreshCompanion();
+    noteCompanionChanged({ revision: 9 });
+    await vi.advanceTimersByTimeAsync(150);
+    resetCompanionStoreForTests();
+    handler = () => jsonResponse(companionSnapshotDto({ revision: 1 }));
+    await loadCompanion();
+    answer(jsonResponse(companionSnapshotDto({ revision: 8 })));
+    await reading;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gets()).toBe(2);
+    expect(getCompanionState().snapshot?.revision).toBe(1);
+  });
+
   it('shows an item action at once and keeps it when the backend agrees', async () => {
     const item = companionItem('a');
     handler = () => jsonResponse(companionSnapshotDto({ items: [item, companionItem('b')] }));

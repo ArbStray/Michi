@@ -1,6 +1,8 @@
+import { delegationAccessTakesFolders } from 'michi-shared';
 import type {
   DelegationAccess, DelegationLimitsV1, DelegationPolicyBodyV1, DelegationProfileV1, DelegationRuleV1, DelegationScope, NativeSubagentMode,
 } from '../../../services/api/delegationPolicies';
+import { BranchIcon, EyeIcon, FolderIcon, LaptopIcon } from '../icons';
 
 /** A delegation policy in words, for its confirmation card and Settings › Delegation. */
 
@@ -12,9 +14,33 @@ export const NATIVE_MODES: ReadonlyArray<{ value: NativeSubagentMode; label: str
 ];
 export const NATIVE_LABEL = Object.fromEntries(NATIVE_MODES.map((mode) => [mode.value, mode.label])) as Record<NativeSubagentMode, string>;
 
-export const ACCESS_LABEL: Record<DelegationAccess, string> = { read: 'Read-only', scoped_write: 'Selected folders', write: 'Whole workspace' };
+/** The four access tiers, lowest first (DELEGATION_ACCESS), as every surface names them. */
+export const ACCESS_LABEL: Record<DelegationAccess, string> = { read: 'Read-only', worktree: 'Git worktree', folder: 'Workspace folder', full: 'Full access' };
 
-export const folderCountLabel = (count: number) => `${count} ${count === 1 ? 'folder' : 'folders'}`;
+/** A tier in one line: where its Runs edit, and when their changes land. */
+export const ACCESS_HELP: Record<DelegationAccess, string> = {
+  read: 'Reads the workspace folder. Changes nothing.',
+  worktree: 'Edits a copy without ignored files. Changes land after review.',
+  folder: 'Edits in place, ignored files too. Changes land at once.',
+  full: 'Edits your home folder and temp files. Changes land at once.',
+};
+
+/** Full access widens only where files are written: what leaves the machine or destroys still asks. */
+export const FULL_ACCESS_NOTE = 'Sending, pushing, publishing and deleting still ask you.';
+
+/** A tier's glyph, in a route's row, a pill and a Run's line. */
+export const ACCESS_ICON = { read: EyeIcon, worktree: BranchIcon, folder: FolderIcon, full: LaptopIcon } as const satisfies Record<DelegationAccess, unknown>;
+
+/** Whether a tier's Runs write the person's own files as they go, with no review between (Workspace folder, Full access). */
+export const accessLandsAtOnce = (access: DelegationAccess): boolean => access === 'folder' || access === 'full';
+
+const folderCountLabel = (count: number) => `${count} ${count === 1 ? 'folder' : 'folders'}`;
+
+/** "Git worktree", or "Git worktree · 2 folders" when it is narrowed to folders. */
+export function accessSummary(access: DelegationAccess, writable?: readonly string[]): string {
+  const folders = delegationAccessTakesFolders(access) ? writable?.length : 0;
+  return folders ? `${ACCESS_LABEL[access]} · ${folderCountLabel(folders)}` : ACCESS_LABEL[access];
+}
 
 /** simple_research → Simple research. */
 export function taskClassLabel(taskClass: string): string {

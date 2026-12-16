@@ -19,7 +19,7 @@
   border-radius: var(--ui-radius-sm);
   color: var(--term-muted);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: var(--fs-md);
   line-height: 14px;
   letter-spacing: 0;
   white-space: nowrap;
@@ -34,7 +34,7 @@
   border: 1px solid currentColor;
   border-radius: var(--ui-radius-sm);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-md);
   font-weight: 400;
   line-height: 16px;
   letter-spacing: 0;

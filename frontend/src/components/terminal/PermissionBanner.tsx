@@ -38,7 +38,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
         flexShrink: 0,
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, ...contentStyle }}>
+      <div className="t-permission-body" style={contentStyle}>
       <div
         role="status"
         aria-live="polite"
@@ -86,7 +86,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
       {hasTrustChoices && <div id={`${scopeId}-trust`} style={scopeStyle}>
         Trust covers all tools until this session is recreated or its permissions change.
       </div>}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'center' }}>
+      <div className="t-permission-choices">
         {readOnly ? (
           <div
             style={{
@@ -99,11 +99,12 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
           </div>
         ) : (
         <>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="t-permission-group t-permission-group--deny">
           {rejectOptions.map((o) => (
             <Button
               key={o.optionId}
               variant="secondary"
+              size="decision"
               className="t-permission-choice t-permission-choice--deny"
               disabled={o.disabled}
               onClick={() => onRespond(o.optionId)}
@@ -112,12 +113,13 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
             </Button>
           ))}
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <div className="t-permission-group t-permission-group--allow">
           {allowOptions.map((o) => {
             return (
               <Button
                 key={o.optionId}
                 variant="secondary"
+                size="decision"
                 className="t-permission-choice"
                 disabled={o.disabled}
                 aria-describedby={o.kind === 'allow_always' ? `${scopeId}-always` : o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}

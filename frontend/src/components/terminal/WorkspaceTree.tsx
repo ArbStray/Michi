@@ -249,7 +249,7 @@ export default function WorkspaceTree({
     isBranchMenuTarget,
     renamingNodeId,
     endRename,
-  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer, listsWorkspaces: true });
+  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer, listsWorkspaces: true, chatViewActive });
 
   const toggleWorkspace = useCallback(
     (projectId: string) =>

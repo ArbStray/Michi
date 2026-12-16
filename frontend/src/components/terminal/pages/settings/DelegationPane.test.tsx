@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCapabilities, AgentModelInfo } from '../../../../services/api/agentRuntime';
 import type { DelegationPolicyV1 } from '../../../../services/api/delegationPolicies';
@@ -141,35 +141,94 @@ describe('Settings › Delegation', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Ultrafast' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' })).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' }).querySelector('svg[data-effort]')?.getAttribute('data-effort')).toBe('1');
-    fireEvent.click(screen.getByRole('radio', { name: 'Whole workspace' }));
-    expect(screen.getByText('Edits in a Git worktree of its own; you apply its changes. Without Git, edits in place.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Git worktree' }));
     click('Save');
 
     await screen.findByRole('button', { name: 'Simple research' });
     expect(api.save).toHaveBeenCalledWith('local', USER, {
       nativeSubagents: 'prompt',
       profiles: { 'codex-quick': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'xhigh', serviceTier: 'ultrafast' } },
-      rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'write', when: 'One question, nothing to change' }],
+      rules: [{ taskClass: 'simple_research', profile: 'codex-quick', access: 'worktree', when: 'One question, nothing to change' }],
     }, 2);
     expect(screen.queryByRole('heading', { level: 1, name: 'Simple research' })).toBeNull();
   });
 
-  it('edits selected folders and saves normalized paths', async () => {
+  it('Access is a ladder of four tiers, lowest first, each with its figure and one line; the rows under the chosen one are within it', async () => {
+    policies({ user: policy() });
+    renderPane();
+    fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
+    const ladder = screen.getByRole('radiogroup', { name: 'Access' });
+    const rows = Array.from(ladder.querySelectorAll<HTMLElement>('.settings-radio__option'));
+    expect(rows.map((row) => [row.querySelector('.settings-radio__label')?.textContent, row.querySelector('.settings-radio__description')?.textContent])).toEqual([
+      ['Read-only', 'Reads the workspace folder. Changes nothing.'],
+      ['Git worktree', 'Edits a copy without ignored files. Changes land after review.'],
+      ['Workspace folder', 'Edits in place, ignored files too. Changes land at once.'],
+      ['Full access', 'Edits your home folder and temp files. Changes land at once.'],
+    ]);
+    expect(rows.map((row) => row.querySelector('svg.delegation-access__figure')?.getAttribute('data-tier'))).toEqual(['read', 'worktree', 'folder', 'full']);
+    const radios = within(ladder).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((radio) => radio.checked)).toEqual([true, false, false, false]);
+    // Each line describes its radio; none is greyed while the page cannot tell whether a workspace has Git.
+    expect(radios.map((radio) => document.getElementById(radio.getAttribute('aria-describedby')!)?.textContent)).toEqual(rows.map((row) => row.querySelector('.settings-radio__description')?.textContent));
+    expect(radios.some((radio) => radio.disabled)).toBe(false);
+    expect(ladder.querySelector('[data-unavailable]')).toBeNull();
+    fireEvent.click(radios[2]);
+    expect(rows.map((row) => row.classList.contains('is-active'))).toEqual([false, false, true, false]);
+    // No copy says a tier writes somewhere else than its line says.
+    expect(screen.queryByText(/Without Git/)).toBeNull();
+  });
+
+  it('Limit to folders shows only under Git worktree and Workspace folder; Full access says what still asks', async () => {
+    policies({ user: policy() });
+    renderPane();
+    fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
+    const tier = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+    const limit = () => screen.queryByRole<HTMLInputElement>('checkbox', { name: 'Limit to folders' });
+    const note = () => screen.queryByText('Sending, pushing, publishing and deleting still ask you.');
+    const shown = () => [!!limit(), !!note()];
+    expect(shown()).toEqual([false, false]);
+    tier('Git worktree');
+    expect(shown()).toEqual([true, false]);
+    expect(limit()!.checked).toBe(false);
+    // Off, there is no folder to enter.
+    expect(screen.queryByRole('textbox', { name: 'Folders' })).toBeNull();
+    // What the chosen tier asks for sits under its own row.
+    expect(limit()!.closest('.settings-radio__detail')?.previousElementSibling?.querySelector('.settings-radio__label')?.textContent).toBe('Git worktree');
+    tier('Workspace folder');
+    expect(shown()).toEqual([true, false]);
+    expect(limit()!.closest('.settings-radio__detail')?.previousElementSibling?.querySelector('.settings-radio__label')?.textContent).toBe('Workspace folder');
+    tier('Full access');
+    expect(shown()).toEqual([false, true]);
+    // A note in the page's quiet ink with the shield, not an alert.
+    expect(note()!.closest('p')?.className).toBe('settings-row__note delegation-access__note');
+    expect(note()!.closest('p')?.querySelector('svg')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    tier('Read-only');
+    expect(shown()).toEqual([false, false]);
+  });
+
+  it('limits a tier to folders and saves normalized paths; the list waits while another tier is picked', async () => {
     policies({ user: policy() });
     api.save.mockImplementation(async (_connection, _ref, body) => ({ ok: true, value: { ...policy(), ...body, revision: 3 } }));
     renderPane();
     fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
     const tier = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
-    expect(screen.getByRole('radio', { name: 'Read-only' })).toBeTruthy();
-    tier('Selected folders');
+    tier('Workspace folder');
+    // The box and its name are one target.
+    fireEvent.click(screen.getByText('Limit to folders'));
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Limit to folders' }).checked).toBe(true);
     const input = () => screen.getByRole('textbox', { name: 'Folders' });
     const enter = (value: string) => {
       fireEvent.change(input(), { target: { value } });
       fireEvent.keyDown(input(), { key: 'Enter' });
     };
+    // On with no folder yet: Save names it, until there is one.
+    click('Save');
+    expect(footerProblems()).toEqual(['Add at least one folder.']);
+    enter('./docs/guide/');
+    expect(footerProblems()).toEqual([]);
     enter('../docs');
     expect(screen.getByRole('alert').textContent).toContain('leaves the workspace');
-    enter('./docs/guide/');
     enter('docs/');
     expect(screen.queryByRole('button', { name: 'Remove docs/guide' })).toBeNull();
     enter('./docs');
@@ -180,14 +239,104 @@ describe('Settings › Delegation', () => {
     click('Remove temporary');
     fireEvent.change(input(), { target: { value: 'e2e/specs/' } });
     click('Add folder');
-    tier('Whole workspace');
-    expect(screen.queryByLabelText('Folders')).toBeNull();
-    tier('Selected folders');
+    // The figure of a narrowed tier fills only a part of the folder: the folder's own outline is read, one box in it written.
+    const filled = (name: string) => screen.getByRole('radio', { name }).closest('label')!.querySelectorAll('.delegation-access__figure rect[fill-opacity]').length;
+    expect([filled('Workspace folder'), filled('Git worktree')]).toEqual([1, 1]);
+    tier('Full access');
+    expect(screen.queryByRole('textbox', { name: 'Folders' })).toBeNull();
+    tier('Git worktree');
     expect(screen.getByRole('button', { name: 'Remove docs' })).toBeTruthy();
     click('Save');
     await screen.findByRole('button', { name: 'Simple research' });
     expect(api.save).toHaveBeenCalledWith('local', USER, expect.objectContaining({ rules: [{ ...policy().rules[0],
-      access: 'scoped_write', writable: ['docs', 'e2e/specs'] }] }), 2);
+      access: 'worktree', writable: ['docs', 'e2e/specs'] }] }), 2);
+    // The list says the tier and how far it is narrowed.
+    const row = screen.getByRole('button', { name: 'Simple research' });
+    expect(document.getElementById(row.getAttribute('aria-describedby')!)?.textContent).toBe('Codex GPT-6.1 Sol · High · Git worktree · 2 folders');
+  });
+
+  it('a route saved before the four tiers opens as Workspace folder with its folders, and saves as that', async () => {
+    // The backend's own answer, read by the real parser: write and scoped_write are what older policies hold.
+    const actual = await vi.importActual<typeof import('../../../../services/api/delegationPolicies')>('../../../../services/api/delegationPolicies');
+    const legacy = { ...policy(), rules: [
+      { taskClass: 'docs_update', profile: 'codex-quick', access: 'scoped_write', writable: ['docs', 'e2e/specs'] },
+      { taskClass: 'small_change', profile: 'codex-quick', access: 'write' },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      version: 1, policy: legacy, usage: { version: 1, days: 7, byTaskClass: {} }, inherited: null,
+    }), { status: 200 })));
+    api.view.mockImplementation(actual.fetchDelegationView);
+    api.save.mockImplementation(async (_connection, _ref, body) => ({ ok: true, value: { ...policy(), ...body, revision: 3 } }));
+    try {
+      renderPane();
+      const scoped = await screen.findByRole('button', { name: 'Docs update' });
+      const summary = (row: HTMLElement) => document.getElementById(row.getAttribute('aria-describedby')!)?.textContent;
+      expect(summary(scoped)).toBe('Codex GPT-6.1 Sol · High · Workspace folder · 2 folders');
+      expect(summary(screen.getByRole('button', { name: 'Small change' }))).toBe('Codex GPT-6.1 Sol · High · Workspace folder');
+      // Reading changes nothing to save.
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Small change' }));
+      expect((screen.getByRole('radio', { name: 'Workspace folder' }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Limit to folders' }).checked).toBe(false);
+      click('Delegation');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Docs update' }));
+      expect((screen.getByRole('radio', { name: 'Workspace folder' }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Limit to folders' }).checked).toBe(true);
+      expect(screen.getByRole('button', { name: 'Remove docs' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Remove e2e/specs' })).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('When'), { target: { value: 'Docs only' } });
+      click('Save');
+      await screen.findByRole('button', { name: 'Docs update' });
+      expect(api.save).toHaveBeenCalledWith('local', USER, expect.objectContaining({ rules: [
+        { taskClass: 'docs_update', profile: 'codex-quick', access: 'folder', writable: ['docs', 'e2e/specs'], when: 'Docs only' },
+        { taskClass: 'small_change', profile: 'codex-quick', access: 'folder' },
+      ] }), 2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('in a workspace known to have no Git, Git worktree stays in place, greyed, with the reason; a route that has it keeps it', async () => {
+    const worktree = policy({ scope: 'workspace', rules: [
+      { taskClass: 'code_change', profile: 'codex-quick', access: 'worktree', writable: ['docs'] },
+      { taskClass: 'simple_research', profile: 'codex-quick', access: 'read' },
+    ] });
+    policies({ user: policy(), workspace: worktree });
+    const view = api.view.getMockImplementation()!;
+    // The backend's view says whether the scope's workspace is a Git repository; your defaults have no workspace.
+    api.view.mockImplementation(async (connection: string, ref: typeof USER) => ({ ...await view(connection, ref), workspaceIsGit: false }));
+    renderPane();
+    await screen.findByRole('button', { name: 'Simple research' });
+    fireEvent.click(screen.getByRole('button', { name: 'Simple research' }));
+    // Your defaults reach every workspace: nothing is said there.
+    expect(screen.getByRole('radiogroup', { name: 'Access' }).querySelector('[data-unavailable]')).toBeNull();
+    click('Delegation');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'This workspace' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Code change' }));
+    const row = () => screen.getByRole('radio', { name: 'Git worktree' }) as HTMLInputElement;
+    const line = () => document.getElementById(row().getAttribute('aria-describedby')!)?.textContent;
+    const labels = () => Array.from(screen.getByRole('radiogroup', { name: 'Access' }).querySelectorAll('.settings-radio__label')).map((label) => label.textContent);
+    // The route has it: it stays chosen and can be chosen again, and its line says what its Runs do here.
+    expect(labels()).toEqual(['Read-only', 'Git worktree', 'Workspace folder', 'Full access']);
+    expect([row().checked, row().disabled, row().closest('label')!.hasAttribute('data-unavailable')]).toEqual([true, false, true]);
+    expect(line()).toBe('Not a Git repository: runs on this route stay read-only here.');
+    // Its Runs read only here: there are no folders to limit.
+    expect(screen.queryByRole('checkbox', { name: 'Limit to folders' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Workspace folder' }));
+    expect(line()).toBe('Needs a Git repository.');
+    expect(row().disabled).toBe(false);
+    fireEvent.click(row());
+    expect(row().checked).toBe(true);
+    click('Delegation');
+
+    // A route on another tier cannot take it here.
+    fireEvent.click(await screen.findByRole('button', { name: 'Simple research' }));
+    expect(labels()).toEqual(['Read-only', 'Git worktree', 'Workspace folder', 'Full access']);
+    expect([row().checked, row().disabled, row().closest('label')!.hasAttribute('data-unavailable')]).toEqual([false, true, true]);
+    expect(line()).toBe('Needs a Git repository.');
   });
 
   it('Back keeps a route’s edits for the list’s Save; Cancel puts the route back', async () => {
@@ -236,7 +385,7 @@ describe('Settings › Delegation', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Select model/ }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT-6.1 Sol' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol' })).toBeTruthy());
-    fireEvent.click(screen.getByRole('radio', { name: 'Whole workspace' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Full access' }));
     click('Add route');
     await waitFor(() => expect(footerProblems()).toEqual(['Speed tier "turbo" is not valid. Use the tier\'s id']));
     click('Add route');
@@ -245,7 +394,7 @@ describe('Settings › Delegation', () => {
     expect(api.save).toHaveBeenLastCalledWith('local', USER, {
       nativeSubagents: 'prompt',
       profiles: { 'codex-gpt-6-1-sol': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol' } },
-      rules: [{ taskClass: 'small_change', profile: 'codex-gpt-6-1-sol', access: 'write' }],
+      rules: [{ taskClass: 'small_change', profile: 'codex-gpt-6-1-sol', access: 'full' }],
     }, null);
     // Without the backend's usage, the rows show none.
     expect(screen.queryByRole('img', { name: /in the last 7 days/ })).toBeNull();

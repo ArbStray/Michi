@@ -16,6 +16,7 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const service = require('../electron/dist/backgroundService.js');
 const { AttentionDesktopFeed, ATTENTION_DESKTOP_STREAM_PATH } = require('../electron/dist/attentionNotifications.js');
+const { preventSleepMode, SleepBlocker } = require('../electron/dist/powerSave.js');
 const startupTracePath = require.resolve('../electron/dist/startupTrace.js');
 
 // ── Startup tracing (env is read when metrics.ts loads, so each case runs in its own process) ──
@@ -99,6 +100,38 @@ test('MICHI_FRAME_METRICS tags the URL with its window but does not echo console
   assert.equal(result.childRunId, null);
 });
 
+// ── Sleep blocker (powerSave.ts) ──
+
+test('preventSleep: an explicit true always holds the blocker, an explicit false never, and otherwise it follows the work', () => {
+  assert.deepEqual([{ preventSleep: true }, { preventSleep: false }, {}, null, { preventSleep: 'yes' }, []].map(preventSleepMode),
+    ['always', 'never', 'while-working', 'while-working', 'while-working', 'while-working']);
+  const make = (mode) => {
+    const log = [];
+    let next = 0;
+    const blocker = new SleepBlocker({ blocker: { start: (type) => { log.push(`start:${type}`); return ++next; }, stop: (id) => log.push(`stop:${id}`) } });
+    blocker.setMode(mode);
+    return { blocker, log };
+  };
+
+  const working = make('while-working');
+  assert.deepEqual(working.log, [], 'idle: the computer may sleep');
+  working.blocker.setBusy(true);
+  working.blocker.setBusy(true);
+  assert.equal(working.blocker.holding(), true);
+  working.blocker.setBusy(false);
+  working.blocker.setBusy(false);
+  assert.deepEqual(working.log, ['start:prevent-app-suspension', 'stop:1']);
+
+  const always = make('always');
+  always.blocker.setBusy(true);
+  always.blocker.setBusy(false);
+  assert.deepEqual(always.log, ['start:prevent-app-suspension'], 'held from launch, whatever the work');
+
+  const never = make('never');
+  never.blocker.setBusy(true);
+  assert.deepEqual(never.log, []);
+});
+
 // ── Attention desktop feed lifecycle (start after health, restart on handoff, stop on quit) ──
 
 async function feedServer(t, respond = (res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders(); }) {
@@ -173,6 +206,38 @@ test('the feed waits for a backend port and passes on only well-formed frames', 
   assert.deepEqual(seen, [['snapshot', ['attn-1']], ['notification', 'attn-2'], ['resolved', 'attn-1'], ['changed', 'items']],
     'a snapshot of another protocol and a target this build cannot place are dropped');
   assert.deepEqual(logs, [['INFO', 'attention desktop feed connected', { port: backend.port }]]);
+});
+
+test('the sleep blocker hears the backend\'s work_activity frames, and that nothing runs once a connection is gone', async (t) => {
+  const backend = await feedServer(t);
+  const seen = [];
+  const feed = new AttentionDesktopFeed({
+    port: () => backend.port, ...noop, reconnectBaseMs: 5,
+    onWorkActivity: (busy) => seen.push(busy ? 'busy' : 'idle'),
+    onDisconnected: () => seen.push('gone'),
+  });
+  t.after(() => feed.stop());
+  feed.start();
+  await until(() => backend.open.size === 1, 'the stream');
+  const [first] = backend.open;
+  first.write('event: work_activity\ndata: {"busy":true}\n\n');
+  first.write('event: work_activity\ndata: {"busy":"yes"}\n\n');
+  await until(() => seen.length === 1, 'the busy frame');
+  // The backend goes away mid-work.
+  first.destroy();
+  await until(() => seen.length === 2, 'the disconnect');
+  await until(() => backend.open.size === 1, 'the reconnected stream');
+  const [second] = backend.open;
+  second.write('event: work_activity\ndata: {"busy":false}\n\n');
+  await until(() => seen.length === 3, 'the idle frame');
+  // A restart's replaced connection says nothing after the new one has spoken.
+  feed.restart();
+  await until(() => backend.streams() === 3 && backend.open.size === 1, 'the restarted stream');
+  const [third] = backend.open;
+  third.write('event: work_activity\ndata: {"busy":true}\n\n');
+  await until(() => seen.at(-1) === 'busy', 'the restarted busy frame');
+  await sleep(40);
+  assert.deepEqual(seen, ['busy', 'gone', 'idle', 'gone', 'busy'], 'a malformed frame is dropped');
 });
 
 test('a refused stream is retried until the backend accepts it, logged once per status', async (t) => {

@@ -6,9 +6,9 @@ export function remoteSignInLabel(provider: RemoteCredentialProvider = REMOTE_CR
   return `Refresh ${provider.name} sign-in`;
 }
 
-/** Warning the remote inspection reports for an expired cookie; null when nothing is checked. */
+/** Warning the remote inspection reports for an expired session; null when nothing is checked. */
 export function remoteCredentialExpiredWarning(provider: RemoteCredentialProvider = REMOTE_CREDENTIALS): string | null {
-  if (!provider.remoteCookie || !provider.remoteCommand) return null;
+  if (!provider.remoteCheckCommand || !provider.remoteCommand) return null;
   return `${provider.name} credentials on this remote machine have expired. Run ${provider.remoteCommand.join(' ')} before starting a chat.`;
 }
 
@@ -35,23 +35,23 @@ export function remoteSignInCommand(target: RemoteAuthenticationTarget, provider
 }
 
 /**
- * Python for the remote inspection script. Reads only cookie expiry fields and
- * appends remoteCredentialExpiredWarning() to result['runtimeWarnings'].
+ * Python for the remote inspection script. Runs remoteCheckCommand, reads only
+ * its validity and expiry, and appends remoteCredentialExpiredWarning() to
+ * result['runtimeWarnings']. A missing command or unreadable answer warns nothing.
  */
 export function remoteCredentialCheckPython(provider: RemoteCredentialProvider = REMOTE_CREDENTIALS): string {
   const warning = remoteCredentialExpiredWarning(provider);
-  if (!provider.remoteCookie || !warning) return '';
-  return `cookie = home / ${JSON.stringify(provider.remoteCookie.path)}
-if cookie.is_file():
+  if (!provider.remoteCheckCommand || !warning) return '';
+  return `session_check = ${JSON.stringify(provider.remoteCheckCommand)}
+session_binary = shutil.which(session_check[0], path=os.pathsep.join([str(home / '.toolbox/bin'), os.environ.get('PATH', ''), '/usr/local/bin', '/opt/homebrew/bin']))
+if session_binary:
     try:
-        expiries = []
-        for line in cookie.read_text().splitlines():
-            if line.startswith('#HttpOnly_'): line = line[len('#HttpOnly_'):]
-            elif line.startswith('#'): continue
-            fields = line.split('\\t')
-            if len(fields) >= 7 and ${JSON.stringify(provider.remoteCookie.domain)} in fields[0] and fields[4].isdigit(): expiries.append(int(fields[4]))
-        if expiries and all(expiry > 0 and expiry <= time.time() for expiry in expiries):
-            result['runtimeWarnings'].append(${JSON.stringify(warning)})
-    except OSError: pass
+        output = subprocess.run([session_binary] + session_check[1:], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout.decode('utf-8', 'replace').strip()
+        session = json.loads(output)
+        if isinstance(session, dict) and isinstance(session.get('is_valid'), bool):
+            expires = session.get('expiration_time')
+            if not session['is_valid'] or (isinstance(expires, (int, float)) and not isinstance(expires, bool) and 0 < expires <= time.time()):
+                result['runtimeWarnings'].append(${JSON.stringify(warning)})
+    except Exception: pass
 `;
 }

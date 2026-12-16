@@ -290,9 +290,8 @@ export default function BranchRow({
                   : focused ? '2px solid var(--term-accent)'
                   : '2px solid transparent',
               }),
-          // Same as ThreadRow: focus/selection changes colour and fill, not
-          // weight. Only an unread branch changes weight, alongside its dot.
-          color: focused || selected || menuOpen || unread ? 'var(--term-fg)' : 'var(--term-mid)',
+          // Match ThreadRow: focus changes the fill, unread changes the title.
+          color: unread ? 'var(--term-fg)' : 'var(--term-mid)',
           fontWeight: unread ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',

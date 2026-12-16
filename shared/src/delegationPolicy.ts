@@ -1,4 +1,4 @@
-import type { WorktreeBase } from './agentRuns';
+import { executionEnvironmentAccess, type ExecutionEnvironmentSnapshotV1, type WorktreeBase } from './agentRuns';
 import { REASONING_LEVELS, type RuntimeReasoning } from './reasoning';
 import { isServiceTierId } from './runtimeContracts';
 import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './writableFolders';
@@ -27,7 +27,7 @@ import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './wr
  *   DELETE same three paths, ?expectedRevision= optional -> 204 | 404 | 409 { error: 'policy_changed', current }
  *   GET    /delegation-policies-usage/:scope[/:id]  -> { version: 1, days: 7, byTaskClass: Record<string, number[]> }
  *          Counts Runs in rolling 24-hour windows, oldest first, using the delegation recorded at spawn.
- *   GET    /delegation-policies-view/:scope[/:id]   -> { version: 1, policy, usage, inherited: { scope, policy, usage } | null }
+ *   GET    /delegation-policies-view/:scope[/:id]   -> { version: 1, policy, usage, inherited: { scope, policy, usage } | null, workspaceIsGit? }
  *          Settings › Delegation in one read: the scope's policy and usage and, while it has no policy,
  *          the nearest one it follows (a chat's workspace's, else the user's).
  *
@@ -59,19 +59,30 @@ export const DELEGATION_SCOPES = ['user', 'workspace', 'chat'] as const;
 export type DelegationScope = typeof DELEGATION_SCOPES[number];
 
 /**
- * How far a rule lets its Runs go, lowest first: read reads the workspace;
- * scoped_write also writes the folders the rule lists (writable); write
- * changes the whole workspace. Where a Run works follows from its access and
- * whether the workspace is a Git repository: read in the workspace folder,
- * scoped_write in its own worktree (in place, those folders only, without
- * Git), write in its own worktree only. A rule's access is a ceiling: a
- * spawn may ask for less (delegationGrantWithin), never more.
+ * How far a Run may go, lowest first (owner 2026-12-11):
+ * - read: reads the workspace folder, writes nothing.
+ * - worktree: writes in a Git worktree of its own, which holds no ignored
+ *   file; its changes come back as a commit to review. Git only.
+ * - folder: writes in place in the workspace folder, ignored files too.
+ * - full: writes in place and anywhere else on the machine but the protected
+ *   locations (credentials, Michi's data). Sending, pushing, publishing and
+ *   deleting still ask, as on every tier.
+ * writable (folders) narrows worktree and folder; it is not a tier.
+ * A rule's access is a ceiling: a spawn may ask for less
+ * (delegationGrantWithin), never more, and one that names none gets the
+ * lowest tier that writes here (defaultDelegationAccess).
  */
-export const DELEGATION_ACCESS = ['read', 'scoped_write', 'write'] as const;
+export const DELEGATION_ACCESS = ['read', 'worktree', 'folder', 'full'] as const;
 export type DelegationAccess = typeof DELEGATION_ACCESS[number];
 
-/** Values policies and Runs recorded before the three tiers, read as these. */
-const LEGACY_DELEGATION_ACCESS: Readonly<Record<string, DelegationAccess>> = { read_only: 'read', git_worktree: 'write' };
+/**
+ * Values policies and Runs recorded before the four tiers, read as these.
+ * write and scoped_write wrote in a worktree with Git and in place without:
+ * as a ceiling that is folder, whose default is that same placement.
+ */
+const LEGACY_DELEGATION_ACCESS: Readonly<Record<string, DelegationAccess>> = {
+  read_only: 'read', git_worktree: 'folder', scoped_write: 'folder', write: 'folder',
+};
 
 /** An access as written, a legacy value read as its tier; null when it is neither. */
 export function delegationAccessOf(value: unknown): DelegationAccess | null {
@@ -80,27 +91,64 @@ export function delegationAccessOf(value: unknown): DelegationAccess | null {
   return Object.prototype.hasOwnProperty.call(LEGACY_DELEGATION_ACCESS, value) ? LEGACY_DELEGATION_ACCESS[value] : null;
 }
 
-/** Whether Runs with this access write: scoped_write and write do. */
+/**
+ * Whether a spawn's access is a value from before the four tiers that wrote
+ * (write, scoped_write, git_worktree). An agent that asks for one asks to
+ * write where it always did: the default placement, not in place.
+ */
+export function delegationAccessIsLegacyWrite(value: unknown): boolean {
+  return typeof value === 'string' && value !== 'read_only' && Object.prototype.hasOwnProperty.call(LEGACY_DELEGATION_ACCESS, value);
+}
+
+/** Whether Runs with this access write: every tier but read. */
 export function delegationAccessWrites(access: DelegationAccess): boolean {
   return access !== 'read';
 }
 
-/** An access with the folders a scoped_write one may write. */
+/** Whether this access may be narrowed to folders (writable): worktree and folder. */
+export function delegationAccessTakesFolders(access: DelegationAccess): boolean {
+  return access === 'worktree' || access === 'folder';
+}
+
+/** A tier's place in DELEGATION_ACCESS, lowest 0. */
+export function delegationAccessRank(access: DelegationAccess): number {
+  return DELEGATION_ACCESS.indexOf(access);
+}
+
+/** Whether a tier can run in this workspace: worktree needs Git. */
+export function delegationAccessAvailable(access: DelegationAccess, workspaceIsGit: boolean): boolean {
+  return access !== 'worktree' || workspaceIsGit;
+}
+
+/** An access with the folders it is narrowed to. */
 export interface DelegationGrant {
   access: DelegationAccess;
-  /** Normalized folders; scoped_write only. */
+  /** Normalized folders; worktree and folder only. */
   writable?: readonly string[];
 }
 
 /**
- * Whether `asked` is at most `ceiling`: read < scoped_write < write, and a
- * scoped_write ceiling holds a scoped_write ask only when each folder asked
- * is one of its folders or inside one.
+ * Whether `asked` is at most `ceiling`: read < worktree < folder < full, and
+ * a ceiling narrowed to folders holds an ask that writes only when it is
+ * narrowed too, each folder one of the ceiling's or inside one.
  */
 export function delegationGrantWithin(asked: DelegationGrant, ceiling: DelegationGrant): boolean {
-  if (asked.access === 'read' || ceiling.access === 'write') return true;
-  if (ceiling.access === 'read' || asked.access === 'write') return false;
-  return foldersWithin(asked.writable ?? [], ceiling.writable ?? []);
+  if (asked.access === 'read') return true;
+  if (delegationAccessRank(asked.access) > delegationAccessRank(ceiling.access)) return false;
+  if (!ceiling.writable) return true;
+  return asked.writable !== undefined && foldersWithin(asked.writable, ceiling.writable);
+}
+
+/**
+ * The tier a spawn that names none gets under `ceiling`: the lowest that
+ * writes here, a worktree with Git and in place without. A worktree
+ * ceiling without Git reads only (owner 2026-12-11). Asking for more, such
+ * as folder for a task on ignored files, is the caller's to say.
+ */
+export function defaultDelegationAccess(ceiling: DelegationAccess, workspaceIsGit: boolean): DelegationAccess {
+  if (ceiling === 'read') return 'read';
+  if (workspaceIsGit) return 'worktree';
+  return ceiling === 'worktree' ? 'read' : 'folder';
 }
 
 /** prompt: the agent is only told the policy. redirect: Michi also refuses the runtime's own subagent tool (Claude's Agent/Task) and points to spawn_agent. */
@@ -130,9 +178,9 @@ export interface DelegationRuleV1 {
   profile: string;
   /** The most its Runs may do; a spawn may ask for less. */
   access: DelegationAccess;
-  /** scoped_write only, and required there: the folders its Runs may write, relative to the workspace and normalized. */
+  /** worktree and folder only, optional: the folders its Runs may write, relative to the workspace and normalized. */
   writable?: string[];
-  /** For scoped_write and write Runs that work in a worktree. */
+  /** For Runs of a rule that writes when they work in a worktree. */
   worktreeBase?: WorktreeBase;
   /** When the work counts as this class, in the user's words, for the agent. */
   when?: string;
@@ -213,9 +261,13 @@ export interface AgentRunDelegationV1 {
   taskClass: string | null;
   profileName: string;
   profile: DelegationProfileV1;
-  /** What this Run was given: the rule's access or less. */
+  /**
+   * What this Run was given: the rule's access or less. Runs recorded before
+   * the four tiers read as folder (legacy write); where one worked is in its
+   * executionEnvironment (executionEnvironmentTier).
+   */
   access: DelegationAccess;
-  /** scoped_write only: the folders this Run may write. */
+  /** worktree and folder only: the folders this Run may write. */
   writable?: string[];
 }
 
@@ -225,9 +277,22 @@ export function readRunDelegation(value: unknown): AgentRunDelegationV1 | null {
   const access = raw ? delegationAccessOf(raw.access) : null;
   if (!raw || !access) return null;
   const { writable, ...rest } = raw as unknown as AgentRunDelegationV1;
-  const folders = access === 'scoped_write' ? readWritableFolders(writable) : null;
-  if (access === 'scoped_write' && !folders?.ok) return null;
+  const listed = delegationAccessTakesFolders(access) && (writable !== undefined || raw.access === 'scoped_write');
+  const folders = listed ? readWritableFolders(writable) : null;
+  if (listed && !folders?.ok) return null;
   return { ...rest, access, ...(folders?.ok ? { writable: folders.folders } : {}) };
+}
+
+/**
+ * The tier a Run actually ran on, from where it worked: its own worktree,
+ * the workspace read-only, in place, or in place with the machine's reach.
+ * Display reads this, not the recorded access, which for Runs from before
+ * the four tiers is a ceiling.
+ */
+export function executionEnvironmentTier(snapshot: ExecutionEnvironmentSnapshotV1): DelegationAccess {
+  if (snapshot.kind === 'git_worktree') return 'worktree';
+  if (executionEnvironmentAccess(snapshot) === 'read_only') return 'read';
+  return snapshot.reach === 'machine' ? 'full' : 'folder';
 }
 
 /** A field of a policy that is wrong, and how to fix it. */
@@ -350,20 +415,22 @@ function readRules(read: Reader, value: unknown, profileNames: readonly string[]
     }
     const access = delegationAccessOf(raw.access);
     if (!access) {
-      read.problem(`${path}.access`, `${path}.access must be read, scoped_write or write`,
-        'Use read for research and review, scoped_write with writable folders for work that writes only there, write for work that changes the workspace');
+      read.problem(`${path}.access`, `${path}.access must be read, worktree, folder or full`,
+        'Use read for research and review, worktree for changes to review before they land, folder for work that writes in place (ignored files too), full for work outside the workspace');
     }
     let writable: string[] | undefined;
-    if (access === 'scoped_write') {
+    const hasWritable = raw.writable !== undefined && raw.writable !== null;
+    if (access && delegationAccessTakesFolders(access) && (hasWritable || raw.access === 'scoped_write')) {
+      // scoped_write always listed its folders; read as folder it keeps them.
       const folders = readWritableFolders(raw.writable);
       if (folders.ok) writable = folders.folders;
       else read.problem(`${path}.writable`, raw.writable === undefined ? 'scoped_write needs writable folders' : folders.message, folders.fix);
-    } else if (raw.writable !== undefined && raw.writable !== null) {
-      read.problem(`${path}.writable`, 'writable requires scoped_write access', 'Remove writable or choose scoped_write');
+    } else if (hasWritable) {
+      read.problem(`${path}.writable`, 'writable narrows worktree or folder access only', 'Remove writable or choose worktree or folder');
     }
     const base = raw.worktreeBase;
     if (base !== undefined && access !== null && !delegationAccessWrites(access)) {
-      read.problem(`${path}.worktreeBase`, 'worktreeBase requires scoped_write or write access', 'Remove worktreeBase or choose an access that writes');
+      read.problem(`${path}.worktreeBase`, 'worktreeBase requires an access that writes', 'Remove worktreeBase or choose an access that writes');
     } else if (base !== undefined && base !== 'head' && base !== 'checkout') {
       read.problem(`${path}.worktreeBase`, 'Unknown worktreeBase', 'Use head or checkout');
     }

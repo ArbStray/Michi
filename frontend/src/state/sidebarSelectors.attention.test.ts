@@ -50,6 +50,20 @@ describe('nodeAttention', () => {
     expect(nodeAttention('n1', failed(), null, NOW)).toBe('failed');
   });
 
+  it('says Paused while a failed turn waits for its Auth sign-in, focused or not; a reset or a backoff is not marked at all', () => {
+    const auth = { reason: 'auth' as const, at: NOW - 1000, n: 1, of: 3 };
+    expect(nodeAttention('n1', failed({ errorPlan: auth }), null, NOW)).toBe('paused');
+    expect(nodeAttention('n1', failed({ errorPlan: auth, viewedAt: NOW }), 'n1', NOW)).toBe('paused');
+    expect(nodeAttention('n1', failed({ errorPlan: { reason: 'limited', at: NOW + 60_000, n: 1, of: 1 } }), null, NOW)).toBe('none');
+    expect(nodeAttention('n1', failed({ errorPlan: { reason: 'throttled', at: NOW + 60_000, n: 2, of: 5 } }), null, NOW)).toBe('none');
+    // Declined or never planned: the failure is marked as before.
+    expect(nodeAttention('n1', failed({ errorPlan: null }), null, NOW)).toBe('failed');
+    // A turn running again is not paused, whatever an old record says.
+    expect(nodeAttention('n1', node({ status: 'streaming', errorPlan: auth }), null, NOW)).toBe('none');
+    expect(maxAttention('paused', 'failed')).toBe('failed');
+    expect(maxAttention('none', 'paused')).toBe('paused');
+  });
+
   it('drops a failure once the node was viewed after it, and on the row being read', () => {
     expect(nodeAttention('n1', failed({ viewedAt: NOW - 500 }), null, NOW)).toBe('none');
     expect(nodeAttention('n1', failed(), 'n1', NOW)).toBe('none');

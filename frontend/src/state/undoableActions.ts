@@ -1,5 +1,6 @@
 import { useCallback, useRef, type MutableRefObject } from 'react';
 import type { ChatNodeState, Project } from './chatTypes';
+import { isBlankBranch } from './conversationVisibility';
 import { paneItemTitle, type PaneItem } from './paneItems';
 import { threadTitle } from './spaceConversations/liveStatus';
 import { recordUndo, recordUndoGroup } from './undoStack';
@@ -27,7 +28,7 @@ export interface RawUndoableActions {
   unarchiveProject: (projectId: string) => void;
   deleteProject: (projectId: string) => void;
   restoreProject: (projectId: string) => void;
-  closePane: (paneId: string) => void;
+  closePane: (paneId: string, reason?: 'phone-budget') => void;
   restorePaneInSlot: (slot: { projectId: string; treeId: string | null }, paneId: string, index: number, focused: boolean) => void;
   registerPaneItem: (item: PaneItem) => void;
   revealNode: (nodeId: string) => boolean;
@@ -253,13 +254,17 @@ export function useUndoableActions(raw: RawUndoableActions, state: UndoableActio
     latest.current.clearTreeSelection();
   }, [treeSelection, unarchiveTree]);
 
-  const closePane = useCallback((paneId: string) => {
+  const closePane = useCallback((paneId: string, reason?: 'phone-budget') => {
+    // Budget eviction drops UI state, not the branch, and is not a user action to undo.
+    if (reason === 'phone-budget') { latest.current.closePane(paneId, reason); return; }
     const project = projectsRef.current.find((p) => p.id === activeProjectIdRef.current);
     const index = slotPanes.indexOf(paneId);
     const item = paneItemsRef.current[paneId];
     const focused = focusedPane === paneId;
+    // A blank branch goes with its pane (useDiscardBlankBranch): nothing to reopen.
+    const discarded = !item && isBlankBranch(nodesRef.current[paneId]);
     latest.current.closePane(paneId);
-    if (!project || index < 0 || (item && SURFACE_PANES.has(item.kind))) return;
+    if (!project || index < 0 || discarded || (item && SURFACE_PANES.has(item.kind))) return;
     const slot = { projectId: project.id, treeId: project.activeTreeId };
     const node = nodesRef.current[paneId];
     recordUndo({

@@ -72,13 +72,23 @@ function addInstallDirs(env: Record<string, string>, ctx: InstallDirsContext): v
  * holds no user's tools. A new object, read when called. Names compare in
  * upper case, as Windows does.
  */
+/**
+ * The backend's own production mode (a remote backend runs with
+ * NODE_ENV=production). Passed on, npm leaves out devDependencies and a test
+ * run loads React's production build. Agents' processes and the shells Michi
+ * starts for the person (terminalEnvironment) drop it.
+ */
+export function isBackendNodeEnv(key: string, value: string): boolean {
+  return key.toUpperCase() === 'NODE_ENV' && value === 'production';
+}
+
 export function agentSpawnEnv(base: NodeJS.ProcessEnv = process.env, ctx: InstallDirsContext = {}): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined) continue;
     const name = key.toUpperCase();
     if (name.startsWith('MICHI_') ? !AGENT_MICHI.has(name) : BACKEND.has(name)) continue;
-    if (name === 'NODE_ENV' && value === 'production') continue;
+    if (isBackendNodeEnv(name, value)) continue;
     env[key] = value;
   }
   if (process.env.MICHI_CLOUD !== '1') addInstallDirs(env, ctx);

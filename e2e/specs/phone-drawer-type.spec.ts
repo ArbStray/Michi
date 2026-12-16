@@ -142,10 +142,10 @@ async function settings(page: Page) {
 
 const EXPECTED: Record<Preset, unknown> = {
   s: {
-    backgroundWork: { title: 11, running: 11, scope: 11, runDescription: 14, subagentName: 14, metaLine: 11 },
-    artifacts: { title: 11, count: 11, name: 14, meta: 11 },
+    backgroundWork: { title: 12, running: 12, scope: 12, runDescription: 14, subagentName: 14, metaLine: 12 },
+    artifacts: { title: 12, count: 12, name: 14, meta: 12 },
     settings: {
-      list: { title: 11, groupLabel: 11, rowLabel: 14, rowValue: 14 },
+      list: { title: 12, groupLabel: 12, rowLabel: 14, rowValue: 14 },
       appearance: { rowLabel: 14, rowDescription: 12, optionDescription: 12 },
     },
   },
@@ -175,7 +175,7 @@ for (const preset of ['s', 'l'] as const) {
 test('a wide window keeps the desktop drawer sizes', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await boot(page, 'l');
-  expect(await backgroundWork(page)).toEqual({ title: 11, running: 11, scope: 11, runDescription: 12, subagentName: 12, metaLine: 10 });
+  expect(await backgroundWork(page)).toEqual({ title: 12, running: 12, scope: 12, runDescription: 12, subagentName: 12, metaLine: 12 });
 });
 
 test('a Pages view in a phone drawer reads at the size of the page inline', async ({ page }) => {

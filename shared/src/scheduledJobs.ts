@@ -17,6 +17,15 @@ export type ScheduledJobSchedule =
 /** fresh: every run opens a new thread. persistent: runs append to one thread. */
 export type ScheduledJobSessionMode = 'fresh' | 'persistent';
 
+export type ScheduledJobRunMode = 'interactive' | 'unattended';
+
+/** Nobody is watching: each run is isolated, hidden from conversations and uses Trust. */
+export const UNATTENDED_JOB_FIELDS = {
+  sessionMode: 'fresh',
+  permissionMode: 'trust',
+  visibility: 'scheduled',
+} as const;
+
 /**
  * Where a run's thread shows. workspace: among the workspace's conversations.
  * scheduled: only on the Scheduled page, read-only, until the user moves it
@@ -91,6 +100,8 @@ export interface ScheduledJobDto {
   sessionMode: ScheduledJobSessionMode;
   /** Absent from older backends: workspace. */
   visibility?: ScheduledJobVisibility;
+  /** Absent from older backends: interactive. */
+  runMode?: ScheduledJobRunMode;
   notify: boolean;
   enabled: boolean;
   /** Set after repeated failures; cleared by resuming the job. */
@@ -99,7 +110,19 @@ export interface ScheduledJobDto {
   nextRunAt: number | null;
   lastRunAt: number | null;
   lastStatus: ScheduledJobRunStatus | null;
+  /**
+   * The last run's error, or why the scheduler last skipped a due run:
+   * "Skipped the 09:00 run: the last run was still running" (the workspace
+   * missing, in Trash or archived; the last run still running or not yet
+   * confirmed stopped; the job claimed by another Michi process). A skip note stays beside a run
+   * that then succeeds when it was written while that run ran.
+   */
   lastError: string | null;
+  /**
+   * Failed or timed-out runs in a row. A run the user stopped, one that met
+   * a usage or rate limit, and one stopped by an expired sign-in (Auth
+   * included) do not count, so they never pause the job.
+   */
   consecutiveFailures: number;
   activeRunId: string | null;
   persistentNodeId: string | null;
@@ -124,6 +147,40 @@ export interface ScheduledJobRunDto {
   error: string | null;
   /** The run's thread shows only in Scheduled (not moved to its workspace). Absent: false. */
   scheduledOnly?: boolean;
+  /**
+   * A scheduled run that started SCHEDULED_RUN_LATE_AFTER_MS or more after
+   * `scheduledFor` (the computer slept, Michi was not running, or every run
+   * slot was taken), in words: "Scheduled for 09:00, ran 42 min late". The
+   * time reads in the job's cron timezone, else the backend's. Absent for an
+   * on-time or manual run, and from older backends.
+   */
+  lateNote?: string;
+}
+
+/** How late a scheduled run starts before its run says so (ScheduledJobRunDto.lateNote). */
+export const SCHEDULED_RUN_LATE_AFTER_MS = 60_000;
+
+/** Why the scheduler skipped a due run, as a skip note (ScheduledJobDto.lastError) ends. */
+export const SCHEDULED_SKIP_REASONS = {
+  stillRunning: 'the last run was still running',
+  unconfirmedStop: 'the last run has not confirmed it stopped',
+  claimedElsewhere: 'another Michi process on this data claimed it',
+  workspaceMissing: 'the workspace is missing or in Trash',
+  workspaceArchived: 'the workspace is archived',
+  jobDeleted: 'the job was deleted',
+} as const;
+
+/** "Skipped the 09:00 run: <reason>"; "Skipped a run: <reason>" when the run had no due time (`clock` null). */
+export function scheduledSkipNote(clock: string | null, reason: string): string {
+  return `Skipped ${clock === null ? 'a run' : `the ${clock} run`}: ${reason}`;
+}
+
+const SKIP_NOTE = /^Skipped (?:the (\d{1,2}:\d{2}) run|a run): (.+)$/s;
+
+/** A skip note's due time ("09:00", null when it had none) and reason; null for any other text. */
+export function parseScheduledSkipNote(text: string | null | undefined): { clock: string | null; reason: string } | null {
+  const match = typeof text === 'string' ? SKIP_NOTE.exec(text) : null;
+  return match ? { clock: match[1] ?? null, reason: match[2] } : null;
 }
 
 /**
@@ -147,6 +204,7 @@ export interface ScheduledJobInput {
   permissionMode?: ChatPermissionMode;
   sessionMode?: ScheduledJobSessionMode;
   visibility?: ScheduledJobVisibility;
+  runMode?: ScheduledJobRunMode;
   notify?: boolean;
   enabled?: boolean;
   timeoutSeconds?: number;
@@ -255,6 +313,7 @@ export const SCHEDULED_JOB_LIMITS = {
  * while the user has not chosen a default in Settings › Background.
  */
 export const SCHEDULED_JOB_DEFAULTS = {
+  runMode: 'interactive' as ScheduledJobRunMode,
   permissionMode: 'trust' as ChatPermissionMode,
   sessionMode: 'persistent' as ScheduledJobSessionMode,
   visibility: 'workspace' as ScheduledJobVisibility,

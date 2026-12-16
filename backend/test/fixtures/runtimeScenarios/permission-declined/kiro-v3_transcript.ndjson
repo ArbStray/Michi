@@ -1,0 +1,15 @@
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:init","method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"michi","version":"1.0.0"}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:init","result":{"protocolVersion":1}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:new","method":"session/new","params":{"cwd":"$cwd","mcpServers":[],"_meta":{"kiro":{}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:new","result":{"sessionId":"native-session"}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:turn","method":"session/prompt","params":{"sessionId":"native-session","prompt":[{"type":"text","text":"Run echo hello after approval."}]}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_start"}}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"tool_call","toolCallId":"native-tool","title":"Run command","kind":"execute","status":"pending","rawInput":{"command":"echo hello"}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":9001,"method":"session/request_permission","params":{"sessionId":"native-session","toolCall":{"toolCallId":"native-tool","status":"pending","title":"echo hello"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"},{"optionId":"reject","name":"Reject","kind":"reject_once"}],"_meta":{"kiro":{"toolId":"run_command","consent":{"capability":"shell","resource":"echo hello"}}}}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":9001,"result":{"outcome":{"outcome":"selected","optionId":"reject"}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"native-tool","status":"failed","content":[{"type":"content","content":{"type":"text","text":"Tool use was rejected by the user."}}]}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Not run."}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_completion","elapsedTime":4321,"promptTurnSummaries":[{"unit":"credit","usage":0.25}]}}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"native-session","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_end","stopReason":"end_turn"}}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:turn","result":{"stopReason":"end_turn"}}}
+{"type":"runtime_exit","code":0}

@@ -53,6 +53,8 @@ A rule that can fail belongs in a test or lint rule, not here
 - Streaming, queues, cancellation, hydration, persistence: cover the
   transitions and the failure paths, plus the isolated E2E spec when the
   browser is involved.
+- CSS selectors, hover or pointer state: `frontend/src/designScans.css.test.js`
+  plus `e2e/specs/hover-restyle-budget.spec.ts`.
 - Run from the repository root; paths after `-w frontend --` are relative to
   `frontend/`. Pass the selected files in one invocation per workspace. In a
   shared dirty checkout name files instead of using `test:changed`. Zero

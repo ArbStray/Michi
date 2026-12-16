@@ -46,6 +46,7 @@ import type { ProposeDelegationPolicyResult } from '../services/delegationPolici
 import { callerWorkspaceCwd, resolveCaller } from '../services/runs/callerContext';
 import { scheduledSubagentRefusal, scheduledTurnAgentRuns, type ScheduledTurnAgentRuns } from '../services/scheduledJobs/agentRuns';
 import { chatBranchRunId } from '../services/runs/runSources';
+import { startRunElsewhere } from '../services/crossMachine/crossMachineWrites';
 import { MAX_BRANCHES_PER_CALL } from './toolBridge';
 
 // The Agent Run tool names and invoker live in michi-runtime
@@ -182,6 +183,13 @@ async function listAgents(deps: AgentRunToolBridgeDeps, ownerUserId: string, wor
 }
 
 async function spawnAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>, meta: AgentRunToolCallMeta) {
+  if (args.workspaceId !== undefined) {
+    const caller = deps.caller;
+    const result = await startRunElsewhere({ ownerUserId: caller.ownerUserId, workspaceId: caller.workspaceId,
+      nodeId: caller.kind === 'conversation' ? caller.parentNodeId : null, isAgentRun: caller.kind === 'agent_run' }, args);
+    if (result.isError) throw new Error(result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
   const surface = args.surface ?? 'headless';
   if (surface === 'thread') return spawnThreads(deps, args, meta);
   if (surface !== 'headless') throw spawnRefusal('surface must be "headless" or "thread"', 'Leave surface out to start an Agent Run');
@@ -194,7 +202,7 @@ async function spawnAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unk
   const needsWorkspace = (policy !== null && (args.taskClass !== undefined || args.profile !== undefined)) || args.baseRef !== undefined;
   const workspaceCwd = deps.workspaceCwd ?? callerWorkspaceCwd;
   const workspaceIsGit = needsWorkspace && isGitWorkspaceSync(workspaceCwd(ownerUserId, workspaceId) ?? process.cwd());
-  const { request, delegation } = spawnAgentRequest({ ...args, completionMode: completionMode(args.completionMode) }, {
+  const { request, delegation, note } = spawnAgentRequest({ ...args, completionMode: completionMode(args.completionMode) }, {
     workspaceId, anchor, chat: chat !== null, policy, workspaceIsGit,
     defaultCapabilities: (runtimeId, writes) => deps.defaultCapabilities?.(ownerUserId, workspaceId, runtimeId, writes) ?? { version: 1, entries: [] },
   });
@@ -233,7 +241,7 @@ async function spawnAgent(deps: AgentRunToolBridgeDeps, args: Record<string, unk
   }
   const watch = deps.watches.watchSpawnedRun(run);
   void deps.coordinator.start(ownerUserId, run.id).catch(() => undefined);
-  return { version: 1, run: compactRun(run), ...(delegation ? { delegation } : {}), ...(watch ? { watchId: watch.id } : {}) };
+  return { version: 1, run: compactRun(run), ...(delegation ? { delegation } : {}), ...(note ? { note } : {}), ...(watch ? { watchId: watch.id } : {}) };
 }
 
 function spawnRefusal(message: string, fix: string): Error {

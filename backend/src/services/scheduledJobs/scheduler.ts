@@ -24,6 +24,7 @@ import {
   type ScheduledJobRunEventPhase,
   type ScheduledJobRunStatus,
   type ScheduledJobRunTrigger,
+  type ScheduledJobSchedule,
   type ScheduledJobsSchedulerStatus,
   type ConversationUpdates,
   type MaintenancePlan,
@@ -49,6 +50,7 @@ import {
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { log } from '../logger';
 import type { ScheduledJobEventBus } from './events';
+import { isSkipNote, lateNote, skipNote, SKIP_REASONS, stopIsNotJobFailure } from './runNotes';
 import {
   toJobDto,
   toRunDto,
@@ -231,8 +233,11 @@ function readablePlanTurns(plan: MaintenancePlan, feed: ConversationUpdates, unr
   return turns;
 }
 
-function summaryOf(record: ScheduledJobRunRecord): ScheduledJobRunDto {
-  return toRunDto(record);
+/** A run as the API gives it; `schedule` (its job's) gives a late run its lateNote. */
+function summaryOf(record: ScheduledJobRunRecord, schedule?: ScheduledJobSchedule): ScheduledJobRunDto {
+  const dto = toRunDto(record);
+  const late = schedule ? lateNote(record, schedule) : null;
+  return late ? { ...dto, lateNote: late } : dto;
 }
 
 export class ScheduledJobScheduler {
@@ -396,8 +401,8 @@ export class ScheduledJobScheduler {
     return changed as Partial<ParsedJobFields>;
   }
 
-  createJob(raw: unknown): ScheduledJobDto {
-    return this.createExecution(raw);
+  createJob(raw: unknown, fixedId?: string): ScheduledJobDto {
+    return this.createExecution(raw, undefined, fixedId);
   }
 
   /** Internal ledger entry: no public job, recurring due time or job quota. */
@@ -405,12 +410,12 @@ export class ScheduledJobScheduler {
     return this.createExecution(raw, ownerUserId);
   }
 
-  private createExecution(raw: unknown, maintenanceOwner?: string): ScheduledJobDto {
+  private createExecution(raw: unknown, maintenanceOwner?: string, fixedId?: string): ScheduledJobDto {
     const fields = maintenanceOwner === undefined ? this.validateCreate(raw) : parseJobCreate(raw, this.validationContext(true));
     const { conversationUpdates, ...jobFields } = fields;
     const now = this.clock();
     const record: ScheduledJobRecord = {
-      id: this.createId(),
+      id: fixedId ?? this.createId(),
       ownerUserId: maintenanceOwner ?? null,
       executionKind: maintenanceOwner === undefined ? 'scheduled' : 'maintenance',
       ...jobFields,
@@ -502,9 +507,9 @@ export class ScheduledJobScheduler {
       && JSON.stringify(body.schedule) === JSON.stringify(current.schedule);
     if (sameAt) {
       const { schedule: _unchanged, ...rest } = body;
-      return parseJobPatch(rest, this.validationContext());
+      return parseJobPatch(rest, this.validationContext(), current.runMode);
     }
-    return parseJobPatch(raw, this.validationContext());
+    return parseJobPatch(raw, this.validationContext(), current.runMode);
   }
 
   /** Managed maintenance jobs must retain the restricted scheduled-send contract. */
@@ -578,14 +583,15 @@ export class ScheduledJobScheduler {
   }
 
   listRuns(jobId: string): ScheduledJobRunDto[] {
-    if (!this.repo.getJob(jobId)) throw new ScheduledJobNotFoundError('Scheduled job not found');
-    return this.repo.listRuns(jobId).map(summaryOf);
+    const job = this.repo.getJob(jobId)?.record;
+    if (!job) throw new ScheduledJobNotFoundError('Scheduled job not found');
+    return this.repo.listRuns(jobId).map((run) => summaryOf(run, job.schedule));
   }
 
   getRun(runId: string): ScheduledJobRunDto {
     const run = this.repo.getRun(runId);
     if (!run) throw new ScheduledJobNotFoundError('Run not found');
-    return summaryOf(run);
+    return summaryOf(run, this.repo.getJob(run.jobId)?.record.schedule);
   }
 
   preview(raw: unknown): ScheduledJobPreviewResponse {
@@ -777,27 +783,24 @@ export class ScheduledJobScheduler {
       for (const job of this.repo.listScheduledJobs()) {
         if (job.nextRunAt === null || job.nextRunAt > now) break;
         if (this.activeCount() >= this.maxConcurrentRuns) break;
-        const unavailable = !this.deps.workspaceExists(job.workspaceId) ? 'the workspace is missing or in Trash'
-          : this.deps.workspaceArchived?.(job.workspaceId) ? 'the workspace is archived' : null;
+        const unavailable = !this.deps.workspaceExists(job.workspaceId) ? SKIP_REASONS.workspaceMissing
+          : this.deps.workspaceArchived?.(job.workspaceId) ? SKIP_REASONS.workspaceArchived : null;
         if (unavailable) {
           // Keep the schedule moving so the job does not spin, and resumes once its workspace is back.
-          this.repo.updateJob(job.id, {
-            nextRunAt: this.nextAfterScheduledRun(job, now),
-            lastError: `Skipped: ${unavailable}`,
-            updatedAt: now,
-          });
+          this.skipOccurrence(job, unavailable, now);
           continue;
         }
         const held = this.heldByMetaAgentGuard(job);
         if (held) {
-          this.repo.updateJob(job.id, { nextRunAt: this.nextAfterScheduledRun(job, now), lastError: `Skipped: ${held}`, updatedAt: now });
+          this.skipOccurrence(job, held, now);
           continue;
         }
+        // Held, not skipped: the job stays due and starts once a slot or the old claim frees up (its run then says how late).
         const result = this.launch(job, 'scheduled', now);
         if (!result.run && (result.reason === 'capacity' || result.reason === 'unresolved_execution' || result.reason === 'lease_lost')) break;
         if (!result.run) {
           // Still running (overlap) or claimed elsewhere: skip this occurrence.
-          this.repo.updateJob(job.id, { nextRunAt: this.nextAfterScheduledRun(job, now), updatedAt: now });
+          this.skipOccurrence(job, this.skipReasonFor(job.id, result.reason), now);
         }
       }
       await yieldToRequests();
@@ -931,6 +934,25 @@ export class ScheduledJobScheduler {
     return computeNextRun(job.schedule, now);
   }
 
+  /**
+   * The due run does not start: the schedule moves on to the next one, and
+   * the job's lastError says which run was skipped and why (skipNote), for
+   * the Scheduled page and the log.
+   */
+  private skipOccurrence(job: ScheduledJobRecord, reason: string, now: number): void {
+    const note = skipNote(job.schedule, job.nextRunAt, reason);
+    this.repo.updateJob(job.id, { nextRunAt: this.nextAfterScheduledRun(job, now), lastError: note, updatedAt: now });
+    log.info('scheduler', 'skipped a due run', { jobId: job.id, dueAt: job.nextRunAt, reason });
+  }
+
+  /** Why the claim of a due run came back empty (repository.claimRun), in skipNote's words. */
+  private skipReasonFor(jobId: string, reason: NonNullable<RunAdmissionResult['reason']>): string {
+    if (reason === 'missing') return SKIP_REASONS.jobDeleted;
+    if (reason === 'not_due') return SKIP_REASONS.claimedElsewhere;
+    // A running row: the last run goes on. Only a claim left: its execution has not confirmed it stopped.
+    return this.repo.getJob(jobId)?.activeRunId ? SKIP_REASONS.stillRunning : SKIP_REASONS.unconfirmedStop;
+  }
+
   /** A failed maintenance check on the profile a run would use now holds scheduled maintenance runs. */
   private heldByMetaAgentGuard(job: ScheduledJobRecord): string | null {
     const owner = job.ownerUserId ?? LOCAL_AGENT_OWNER_ID;
@@ -981,6 +1003,9 @@ export class ScheduledJobScheduler {
       requireDue: job.executionKind !== 'maintenance' && trigger === 'scheduled',
     });
     if (!result.run) return result;
+    // A due run that came late (asleep, not running, or no free slot) still runs once; its run says how late.
+    const late = lateNote(result.run, job.schedule);
+    if (late) log.info('scheduler', 'starting a due run late', { jobId: job.id, runId: result.run.id, scheduledFor: result.run.scheduledFor, note: late });
     const active: ActiveRun = {
       run: result.run, lease: this.lease, controller: new AbortController(),
       jobId: job.id, handle: null, stopCause: null, finalized: false, executionEnded: false,
@@ -1120,7 +1145,7 @@ export class ScheduledJobScheduler {
           const plan = active.maintenancePlan = skipRemovedMaintenanceSources({ ...authority, planId: claimed.id, now: this.clock() });
           const feed = readConversationUpdates({ workspaceId: job.workspaceId, ownerUserId, backendConnectionId: 'local' },
             // The maintenance reader fetches source messages from durable descriptors, including oversized turns.
-            { after: plan.after, through: plan.through, includeMessages: false, limit: 100 });
+            { after: plan.after, through: plan.through, includeMessages: false, limit: 100 }, { includeAgentRunWakes: true });
           const turns = readablePlanTurns(plan, feed, queued
             ? 'A reconsidered conversation source is no longer readable; progress retained'
             : 'A pending maintenance source is no longer readable; progress retained');
@@ -1135,7 +1160,8 @@ export class ScheduledJobScheduler {
           }
         } else {
           page = readConversationUpdates({ workspaceId: job.workspaceId,
-            ownerUserId, backendConnectionId: 'local' }, { after: cursor, includeMessages: !managedMaintenance });
+            ownerUserId, backendConnectionId: 'local' }, { after: cursor, includeMessages: !managedMaintenance },
+            { includeAgentRunWakes: !!managedMaintenance });
         }
         active.conversationBatch = page;
         if (!page.turns.length) {
@@ -1410,13 +1436,19 @@ export class ScheduledJobScheduler {
     }
     if (!finished || !job) return;
 
-    const failed = status === 'failed' || status === 'timed_out';
+    // A job's own run that met a usage limit or an expired sign-in is not its failure, as a Stop
+    // (cancelled) is not: neither counts toward the auto-pause. Maintenance keeps counting them, as
+    // its sign-in retry and backoff read the count (maintenanceCoordinator.ts).
+    const exempt = job.executionKind !== 'maintenance' && stopIsNotJobFailure(error);
+    const failed = (status === 'failed' || status === 'timed_out') && !exempt;
     const failures = status === 'succeeded' ? 0 : failed ? job.consecutiveFailures + 1 : job.consecutiveFailures;
     // A check-in never pauses its lane: each one stands alone, and the planner's retry spaces them (P6).
     const pauseNow = failed && !active.checkin && !job.autoPaused && failures >= SCHEDULED_JOB_LIMITS.autoPauseThreshold;
+    // A skip written while this run ran (the next due run found it still running) stays beside its success.
+    const skippedMeanwhile = isSkipNote(job.lastError) && job.updatedAt >= active.run.startedAt;
     const update: JobUpdate = {
       lastStatus: status,
-      lastError: status === 'succeeded' ? null : error,
+      lastError: status === 'succeeded' ? (skippedMeanwhile ? job.lastError : null) : error,
       consecutiveFailures: failures,
       updatedAt: now,
     };

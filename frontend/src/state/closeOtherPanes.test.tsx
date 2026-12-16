@@ -29,7 +29,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
   return <PrefsProvider><ChatProvider>{children}</ChatProvider></PrefsProvider>;
 }
 
-async function mount(singlePageMode: boolean, withBrowser: boolean) {
+async function mount(singlePageMode: boolean, withBrowser: boolean, excluded?: ReadonlySet<string>) {
   localStorage.clear();
   sessionStorage.clear();
   localStorage.setItem('michi:v1:prefs', JSON.stringify({ singlePageMode }));
@@ -41,7 +41,7 @@ async function mount(singlePageMode: boolean, withBrowser: boolean) {
   sessionStorage.setItem('michi:panes:items:v1', JSON.stringify({
     [BROWSER]: { id: BROWSER, kind: 'browser', projectId: 'p1', treeId: 't1', title: 'Browser', createdAt: 1, surfaceId: 'web', url: 'https://example.com' },
   }));
-  const view = renderHook(() => ({ store: useChatStore(), panes: useChatPanes(), nodes: useChatNodesSnapshot(), ...useCloseOtherPanes() }), { wrapper });
+  const view = renderHook(() => ({ store: useChatStore(), panes: useChatPanes(), nodes: useChatNodesSnapshot(), ...useCloseOtherPanes(excluded) }), { wrapper });
   await waitFor(() => expect(view.result.current.store.activeProject?.id).toBe('p1'));
   act(() => view.result.current.store.setPaneWidth('b', 480));
   return view;
@@ -67,5 +67,14 @@ describe('useCloseOtherPanes', () => {
     // Its width waits for the next pane; alone, it fills the strip (paneLayout.test.ts).
     expect(result.current.nodes.b.paneWidth).toBe(480);
     expect(result.current.canCloseOtherPanes('b')).toBe(false);
+  });
+
+  it('leaves the panes it is told to keep, as a phone keeps its tree branches', async () => {
+    const keep = new Set(['a']);
+    const view = await mount(false, false, keep);
+    expect(view.result.current.canCloseOtherPanes('c')).toBe(true);
+    act(() => view.result.current.closeOtherPanes('c'));
+    expect(slotPanes(view.result.current)).toEqual(['a', 'c']);
+    expect(view.result.current.canCloseOtherPanes('c')).toBe(false);
   });
 });

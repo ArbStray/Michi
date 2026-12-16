@@ -4,7 +4,7 @@ import { THREAD_STATE_LIMITS } from 'michi-shared';
 import { remoteEntityIdentity, serverEntityId } from '../../../config/backendIdentity';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendConnections';
 import { fetchThreadStates } from '../../../services/api/spacesHome';
-import { startVisiblePoll } from '../../../state/visiblePoll';
+import { isResourceReadInFlight, loadResource, pollResource, readResource, resourceKey, subscribeResource } from '../../../state/pages/resourceCache';
 
 /** How often an open, visible task board re-reads its conversations; focusing the window reads them too. */
 const REFRESH_MS = 60_000;
@@ -57,37 +57,39 @@ export function useThreadStatesAcross(nodeIdsByConnection: ReadonlyMap<string, r
       setState({ key, byNode: NONE, failed: false });
       return undefined;
     }
-    let live = true;
-    let latest = 0;
-    const controller = new AbortController();
-    const readConnection = (connection: string, ids: string[]) => {
-      const batches: string[][] = [];
-      for (let at = 0; at < ids.length; at += THREAD_STATE_LIMITS.nodeIds) batches.push(ids.slice(at, at + THREAD_STATE_LIMITS.nodeIds));
-      return Promise.all(batches.map((batch) => fetchThreadStates(connection, { nodeIds: batch, signal: controller.signal })))
-        .then((answers) => answers.flat().map((item) => [serverEntityId(item.nodeId, connection), item] as const));
+    const sources = sets.map(([connection, ids]) => ({
+      connection, ids, resource: resourceKey('thread-states', connection, JSON.stringify(ids)),
+    }));
+    const update = () => {
+      if (sources.some(({ resource }) => isResourceReadInFlight(resource))) return;
+      const snapshots = sources.map(({ resource }) => readResource<ReadonlyMap<string, ThreadCardItem>>(resource));
+      if (snapshots.some((snapshot) => snapshot.status === 'loading')) return;
+      const failed = new Set(sources.filter((_, index) => snapshots[index].error !== null).map(({ connection }) => connection));
+      setState((current) => ({
+        key: failed.size === 0 ? key : current.key,
+        byNode: new Map([
+          ...[...current.byNode].filter(([, item]) => failed.has(cardConnection(item))),
+          ...snapshots.flatMap((snapshot) => snapshot.error === null ? [...(snapshot.data ?? NONE)] : []),
+        ]),
+        failed: failed.size > 0,
+      }));
     };
-    const load = () => {
-      const request = ++latest;
-      void Promise.allSettled(sets.map(([connection, ids]) => readConnection(connection, ids))).then((results) => {
-        if (!live || request !== latest) return;
-        if (results.every((result) => result.status === 'fulfilled')) {
-          setState({ key, byNode: new Map(results.flatMap((result) => (result as PromiseFulfilledResult<Array<readonly [string, ThreadCardItem]>>).value)), failed: false });
-          return;
-        }
-        setState((current) => {
-          const failedConnections = new Set(sets.filter((_, index) => results[index].status === 'rejected').map(([connection]) => connection));
-          const kept = [...current.byNode].filter(([, item]) => failedConnections.has(cardConnection(item)));
-          const fresh = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
-          return { ...current, byNode: new Map([...kept, ...fresh]), failed: true };
-        });
-      });
-    };
-    load();
-    const stopPolling = startVisiblePoll(load, { intervalMs: REFRESH_MS });
+    const stopPolling = sources.map(({ connection, ids, resource }) => {
+      const load = (dedupe = false) => {
+        void loadResource(resource, async (signal) => {
+          const batches: string[][] = [];
+          for (let at = 0; at < ids.length; at += THREAD_STATE_LIMITS.nodeIds) batches.push(ids.slice(at, at + THREAD_STATE_LIMITS.nodeIds));
+          const answers = await Promise.all(batches.map((batch) => fetchThreadStates(connection, { nodeIds: batch, signal })));
+          return new Map(answers.flat().map((item) => [serverEntityId(item.nodeId, connection), item]));
+        }, undefined, { dedupe });
+      };
+      load(true);
+      return pollResource(resource, REFRESH_MS, load);
+    });
+    const unsubscribe = sources.map(({ resource }) => subscribeResource(resource, update));
     return () => {
-      live = false;
-      controller.abort();
-      stopPolling();
+      unsubscribe.forEach((stop) => stop());
+      stopPolling.forEach((stop) => stop());
     };
   }, [enabled, key]);
   return useMemo(() => ({ byNode: state.byNode, loaded: state.key === key, failed: state.failed }), [state, key]);

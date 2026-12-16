@@ -350,6 +350,93 @@ describe('ScheduledJobScheduler', () => {
     assert.equal(scheduler.getJob(job.id).nextRunAt, now + 60_000);
   });
 
+  test('a skipped occurrence says which run was skipped and why, and stays beside the run that kept it from starting', async () => {
+    const scheduler = makeScheduler();
+    const job = scheduler.createJob({ ...baseJob, schedule: { kind: 'cron', expression: '*/5 * * * *', timezone: 'UTC' } });
+    scheduler.start();
+    await scheduler.tick();
+    now = Date.parse('2026-10-16T12:05:00Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(executor.started.length, 1);
+    now = Date.parse('2026-10-16T12:10:00Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(executor.started.length, 1);
+    assert.equal(scheduler.getJob(job.id).lastError, 'Skipped the 12:10 run: the last run was still running');
+
+    executor.started[0].resolve({ status: 'succeeded', summary: 'done', error: null });
+    await settle();
+    const after = scheduler.getJob(job.id);
+    assert.equal(after.lastStatus, 'succeeded');
+    assert.equal(after.lastError, 'Skipped the 12:10 run: the last run was still running', 'the skip it caused stays readable');
+
+    executor.autoResolve = { status: 'succeeded', summary: 'done', error: null };
+    now = Date.parse('2026-10-16T12:15:00Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(executor.started.length, 2);
+    assert.equal(scheduler.getJob(job.id).lastError, null, 'a run with no skip beside it clears the note');
+  });
+
+  test('a due run that starts late runs once and says when it was due and how late it ran', async () => {
+    const scheduler = makeScheduler();
+    executor.autoResolve = { status: 'succeeded', summary: 'done', error: null };
+    const job = scheduler.createJob({ ...baseJob, schedule: { kind: 'cron', expression: '0 9 * * *', timezone: 'UTC' } });
+    assert.equal(job.nextRunAt, Date.parse('2026-10-17T09:00:00Z'));
+    scheduler.start();
+    await scheduler.tick();
+    // Asleep through 09:00 and the next two days' runs too: one catch-up run.
+    now = Date.parse('2026-10-19T09:42:30Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(executor.started.length, 1);
+    const [late] = scheduler.listRuns(job.id);
+    assert.equal(late.scheduledFor, Date.parse('2026-10-17T09:00:00Z'));
+    assert.equal(late.lateNote, 'Scheduled for Oct 17 09:00, ran 2 d late');
+    assert.equal(scheduler.getRun(late.id).lateNote, late.lateNote);
+    assert.equal(scheduler.getJob(job.id).nextRunAt, Date.parse('2026-10-20T09:00:00Z'));
+
+    now = Date.parse('2026-10-20T09:42:59Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(scheduler.listRuns(job.id)[0].lateNote, 'Scheduled for 09:00, ran 42 min late');
+
+    now = Date.parse('2026-10-21T09:00:20Z');
+    await scheduler.tick();
+    await settle();
+    assert.equal(scheduler.listRuns(job.id)[0].lateNote, undefined, 'a run within a minute of its time is on time');
+    const manual = await scheduler.runNow(job.id);
+    await settle();
+    assert.equal(manual.lateNote, undefined);
+  });
+
+  test('a usage limit or an expired sign-in is not a failure and never pauses the job; other failures still count', async () => {
+    const scheduler = makeScheduler();
+    const job = scheduler.createJob(baseJob);
+    const stops = [
+      'Claude AI usage limit reached|1760000000',
+      'ThrottlingException: Rate exceeded (429 Too Many Requests)',
+      'Auth credentials have expired. Run ssh-add and try again.',
+      'The security token included in the request is expired',
+      'Not logged in · Please run /login',
+    ];
+    for (const error of stops) {
+      executor.autoResolve = { status: 'failed', summary: null, error };
+      await scheduler.runNow(job.id);
+      await settle();
+      const current = scheduler.getJob(job.id);
+      assert.equal(current.lastStatus, 'failed', error);
+      assert.equal(current.lastError, error, 'the run still says what stopped it');
+      assert.equal(current.consecutiveFailures, 0, error);
+    }
+    assert.equal(scheduler.getJob(job.id).autoPaused, false, 'five such stops in a row do not pause the job');
+    executor.autoResolve = { status: 'failed', summary: null, error: 'boom' };
+    await scheduler.runNow(job.id);
+    await settle();
+    assert.equal(scheduler.getJob(job.id).consecutiveFailures, 1);
+  });
+
   test('does not run a job while its workspace is archived, and runs it again once unarchived', async () => {
     let archived = false;
     const scheduler = makeScheduler({ workspaceArchived: (id) => archived && id === 'ws-a' });
@@ -363,7 +450,7 @@ describe('ScheduledJobScheduler', () => {
     assert.equal(executor.started.length, 0, 'the due run is skipped');
     const skipped = scheduler.getJob(job.id);
     assert.equal(skipped.nextRunAt, now + 3_600_000, 'the schedule keeps moving');
-    assert.equal(skipped.lastError, 'Skipped: the workspace is archived');
+    assert.match(skipped.lastError ?? '', /^Skipped the \d\d:\d\d run: the workspace is archived$/);
     assert.equal(skipped.enabled, true);
     await assert.rejects(() => scheduler.runNow(job.id), /The workspace for this job is archived/);
     assert.equal(scheduler.listRuns(job.id).length, 0);

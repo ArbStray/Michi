@@ -1,16 +1,17 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { lastInputWasKeyboard } from '../../lib/inputModality';
+import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, EASE } from '../../motion/tokens';
 
 const RAPID_EDIT_MS = 150;
 
 function EditorLayer({ children }: { children: ReactNode }) {
   const present = useIsPresent();
-  const reduced = useReducedMotionConfig();
-  return <motion.div className="comment-editor-layer" inert={!present} aria-hidden={!present || undefined}
-    initial={{ opacity: 0, y: reduced ? 0 : 4 }} animate={{ opacity: 1, y: 0, transition: { duration: DUR.collapse, ease: EASE.out } }}
-    exit={{ opacity: 0, y: reduced ? 0 : -4, transition: { duration: DUR.dismiss, ease: EASE.out, opacity: { duration: DUR.dismiss, ease: 'linear' } } }}>
+  const still = useStillLayer(present);
+  return <motion.div className="comment-editor-layer" inert={!present} aria-hidden={!present || undefined} style={still?.style}
+    initial={still ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: { duration: DUR.collapse, ease: EASE.out } }}
+    exit={still ? still.exit : { opacity: 0, y: -4, transition: { duration: DUR.dismiss, ease: EASE.out, opacity: { duration: DUR.dismiss, ease: 'linear' } } }}>
     {children}
   </motion.div>;
 }

@@ -95,6 +95,8 @@ describe('a task’s details', () => {
 
   it('say an agent set a status a person has not changed, and nothing for one not set', () => {
     const { unmount } = render(<Harness initial={taskDatabase([task({ task: 'Ship docs', status: 'done' })])} />);
+    // Done is folded to its heading until its line is pressed.
+    fireEvent.click(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: 'Done 1' }));
     expect(within(details('Ship docs')).getByText('Set by an agent from the conversations')).toBeTruthy();
     unmount();
     render(<Harness initial={taskDatabase([task({ task: 'Idea for later' })])} />);

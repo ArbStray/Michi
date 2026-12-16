@@ -1,3 +1,4 @@
+import type { AcpFlavor } from './flavor';
 import type { FormFieldValue } from "michi-shared";
 
 export type AcpUpdate = Record<string, any>;
@@ -138,7 +139,7 @@ export interface AcpCancelSettlement {
  * Per-runtime ACP personality. The shared client owns NDJSON JSON-RPC
  * transport; the profile owns spawn/auth/protocol and vendor extensions.
  */
-export interface AcpProfile {
+export interface AcpProfile extends AcpFlavor {
     readonly runtimeId: string;
     /** Used in logs / startup marks. Kiro keeps "kiro" for bit-identical logs. */
     readonly logLabel: string;
@@ -182,39 +183,6 @@ export interface AcpProfile {
      * inherits this process's environment. Called once per start().
      */
     spawnEnvironment?(hostEnv: (() => NodeJS.ProcessEnv) | undefined): NodeJS.ProcessEnv | undefined;
-    /**
-     * Called after initialize. Return params for `authenticate`, or null/undefined
-     * to skip (Kiro has no authenticate step).
-     */
-    buildAuthenticate?(init: AcpInitializeResult): Record<string, unknown> | null | undefined;
-    /** Called at the start of start(). Throw a readable error if binary/auth is missing. */
-    preflight?(): void;
-    /** Fields added to session/new or session/load params after cwd and mcpServers (e.g. `_meta`). */
-    sessionParams?(kind: "new" | "load", options: AcpSessionOptions): Record<string, unknown>;
-    /** Adapt session info (from replies and config updates) before the client keeps it. */
-    normalizeSessionInfo?(info: AcpSessionInfo): AcpSessionInfo;
-    /** Fields added to a selected permission outcome's result, after `outcome`. */
-    permissionResultMeta?(request: AcpPermissionRequest, optionId: string): Record<string, unknown>;
-    /**
-     * The usage_summary a prompt yields before its turn_end, from the metadata
-     * buffered for the session and the session/prompt result (whose standard
-     * `usage` carries token counts). Undefined: the default (a `meteringUsage`
-     * summary, if any).
-     */
-    usageSummary?(buffered: Record<string, any> | undefined, promptResult?: Record<string, any>): AcpUpdate | undefined;
-    /** Transform permission options before they reach the session queue / UI. */
-    mapPermissionOptions?(options: unknown[]): unknown[];
-    /**
-     * Handle an incoming JSON-RPC *request* (has id + method) that the transport
-     * does not recognize. Return true if handled (including after an async reply).
-     * The transport never drops unknown blocking requests: unhandled ones get
-     * JSON-RPC -32601.
-     */
-    handleIncomingRequest?(msg: AcpIncomingRequest, ctx: AcpHandlerContext): boolean | Promise<boolean>;
-    /** Handle a vendor notification (no reply required). Return true if consumed. */
-    handleNotification?(msg: AcpIncomingNotification, ctx: AcpHandlerContext): boolean;
-    /** Extra processing of each session/update once it is queued or routed (e.g. tracking subagent ownership). */
-    onSessionUpdate?(sessionId: string, update: AcpUpdate, ctx: AcpHandlerContext): void;
 }
 
 /** The `error` of a JSON-RPC reply from the agent, unchecked. */

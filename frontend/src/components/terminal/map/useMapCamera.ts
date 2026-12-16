@@ -11,6 +11,7 @@ import {
   type Size,
 } from './mapCamera';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
+import { DUR } from '../../../motion/tokens';
 
 // Imperative pan/zoom camera for the Map graph view.
 //
@@ -25,7 +26,7 @@ import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 /** Idle time after the last wheel/gesture event before the gesture ends. */
 const SETTLE_MS = 140;
 /** Duration of animated camera moves (button zoom, FIT, auto re-framing). */
-const TWEEN_MS = 220;
+const TWEEN_MS = DUR.move * 1000;
 /** Pointer travel before a press on empty canvas counts as a pan. */
 const DRAG_SLOP = 3;
 const BUTTON_ZOOM_STEP = 1.2;
@@ -115,7 +116,9 @@ export function useMapCamera({
     frameRef.current = 0;
     const tween = tweenRef.current;
     if (tween) {
-      const t = Math.min(1, (now - tween.start) / TWEEN_MS);
+      // A frame's timestamp can come a few ms before the glide's start, when the
+      // move began inside that frame; below 0 the ease would step backwards.
+      const t = Math.min(1, Math.max(0, (now - tween.start) / TWEEN_MS));
       camRef.current = t >= 1 ? tween.to : lerpCamera(tween.from, tween.to, easeOutCubic(t));
       if (t >= 1) tweenRef.current = null;
     }

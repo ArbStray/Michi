@@ -45,6 +45,11 @@ function presetDecision(policy: AgentPermissionPolicyV1, category: AgentPolicyCa
   return AgentPolicyDecision.Deny;
 }
 
+/** What a Definition's own ceiling decides for `category`; one that sets no policy leaves the platform's. */
+export function definitionDecision(policy: AgentPermissionPolicyV1 | null, category: AgentPolicyCategory): AgentPolicyDecision {
+  return presetDecision(policy ?? DEFAULT_PLATFORM_POLICY, category);
+}
+
 function minimumDecision(policies: readonly AgentPermissionPolicyV1[], category: AgentPolicyCategory): AgentPolicyDecision {
   return policies.map((policy) => presetDecision(policy, category))
     .reduce((left, right) => rank[left] <= rank[right] ? left : right);

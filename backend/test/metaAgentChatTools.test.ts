@@ -19,7 +19,7 @@ import { registerRuntime } from '../src/agents/registry';
 import { configureThreadMessaging, type ThreadMessagingDeps } from '../src/agents/threadMessageTool';
 import { ensureAssistant } from '../src/assistant/store';
 import { assistantTool } from '../src/assistant/tools';
-import { startConversationTool } from '../src/services/metaAgent/startConversation';
+import { startConversationInBackground, startConversationTool } from '../src/services/metaAgent/startConversation';
 import { getDelegation } from '../src/services/companion/repository';
 import { updateMetaAgentSettings } from '../src/services/metaAgent/settings';
 import { updateAgentConfig } from '../src/services/agentConfig';
@@ -613,6 +613,33 @@ describe('Meta agent chat window tools', () => {
     }
     assert.deepEqual(asked, ['From a note', 'Relayed', 'No turn', 'Unreadable']);
     assert.equal(h.started.length, 1);
+  });
+
+  test('Michi’s start in the background answers once the conversation exists; one whose session does not open is removed and says why (owner, 2026-12-11)', async () => {
+    const h = harness();
+    const v = { ownerUserId: null, workspaceId: assistant.workspaceId, nodeId: assistant.nodeId };
+    const approve = async () => ({ approved: true as const });
+    const ensureSession = h.deps.ensureSession;
+    let open!: () => void;
+    const opening = new Promise<void>((resolve) => { open = resolve; });
+    h.deps.ensureSession = async (input) => { await opening; return ensureSession(input); };
+    const started = await startConversationInBackground(v, { workspaceId: 'ws-b', title: 'Review · CR-1', text: 'Review it' }, approve,
+      { startedFrom: { kind: 'today', itemId: 'i-1', auto: false } }, h.deps);
+    assert.deepEqual([started.workspaceId, started.title, getNode(started.nodeId)?.workspace_id], ['ws-b', 'Review · CR-1', 'ws-b']);
+    assert.equal(h.started.length, 0, 'its session is still opening');
+    open();
+    await started.begun;
+    assert.deepEqual(h.started.map((turn) => [turn.nodeId, turn.text, turn.userMetadata?.startedFrom]),
+      [[started.nodeId, 'Review it', { kind: 'today', itemId: 'i-1', auto: false }]]);
+    assert.equal(getDelegation(started.nodeId), null, 'Michi does not follow it');
+
+    const trees = () => (getDb().prepare('SELECT COUNT(*) AS n FROM trees').get() as { n: number }).n;
+    const before = trees();
+    h.deps.ensureSession = async () => { throw new Error('codex is not signed in'); };
+    const failed = await startConversationInBackground(v, { workspaceId: 'ws-b', title: 'Review · CR-2', text: 'Review it' }, approve, {}, h.deps);
+    await assert.rejects(failed.begun, { message: 'codex is not signed in' });
+    assert.equal(trees(), before, 'the conversation that never opened is gone');
+    await assert.rejects(startConversationInBackground(v, { workspaceId: assistant.workspaceId, title: 'x', text: 'x' }, approve, {}, h.deps), /^Error: workspace not found/);
   });
 
   test('start_conversation through the slot asks in the chat window and leaves no thread when the session fails', async () => {

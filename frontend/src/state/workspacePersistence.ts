@@ -55,7 +55,7 @@ import {
   showWorkspaceSyncNotice,
 } from './workspaceSyncNotices';
 import type { WorkspaceStructureChange } from 'michi-shared';
-import { backendEntityId, remoteEntityIdentity, serverEntityId } from '../config/backendIdentity';
+import { backendEntityId, namesRemoteEntity, remoteEntityIdentity, serverEntityId } from '../config/backendIdentity';
 import { backendRequestOptions } from '../services/api/backendRequest';
 import { supportsArtifactWriteAnswers, workspaceCommandsBody } from '../services/api/persistence';
 import {
@@ -80,7 +80,8 @@ import {
 } from './remoteSnapshotCache';
 import { installMatchingPage, mergeFreshOverCached, pageBehindNodes, pageShowable, type CachedOrigin } from './remoteCacheMerge';
 import { markRemoteFirstPaint, resetRemoteFirstPaint } from './remoteFirstPaint';
-import { rememberedPaneTreeIds } from './paneState';
+import { rememberedPaneNodeIds, rememberedPaneTreeIds } from './paneState';
+import { isFirstScreenSnapshot, markStructurePartial } from './structureCompleteness';
 import {
   connectionRevision,
   isLocalProject,
@@ -699,6 +700,25 @@ function nodeCommandPatch(
   };
 }
 
+/**
+ * The part of `patch` that differs from `known` (the projection the backend
+ * holds): node.patch writes only the keys it carries, so a field this window
+ * did not change keeps whatever another window wrote since. A draft carries
+ * the window it was typed in.
+ */
+function changedNodeFields(patch: Record<string, unknown>, known: string): Record<string, unknown> {
+  const held = JSON.parse(known) as Record<string, unknown>;
+  const changed: Record<string, unknown> = { id: patch.id };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'composer_draft_window_id') continue;
+    if (!(key in held) || JSON.stringify(held[key]) !== JSON.stringify(value)) changed[key] = value;
+  }
+  if ('composer_draft' in changed && 'composer_draft_window_id' in patch) {
+    changed.composer_draft_window_id = patch.composer_draft_window_id;
+  }
+  return changed;
+}
+
 function noteDurableViewedAt(known: Map<string, number>, nodeId: string, node: ChatNodeState | undefined): void {
   if (node?.viewedAt !== undefined) known.set(nodeId, node.viewedAt);
 }
@@ -763,7 +783,7 @@ export function buildExplicitWorkspaceCommands(
       && known === JSON.stringify(nodeCommandPatch(row, nodes[nodeId], windowId, true))) continue;
     const draftWindow = 'composer_draft' in row && windowId;
     commands.push({ type: 'node.upsert', payload: { ...row, ...(draftWindow ? { composer_draft_window_id: windowId } : {}) } });
-    commands.push({ type: 'node.patch', payload: patch });
+    commands.push({ type: 'node.patch', payload: known === undefined ? patch : changedNodeFields(patch, known) });
     nodeProjectionUpdates.set(nodeId, projection);
   }
   // Draft-only writes must not replay stale pane/graph fields from this window.
@@ -2903,6 +2923,8 @@ export function useWorkspacePersistence({
      */
     const awaitLocalSnapshot = async (): Promise<{
       localWorkspaces: unknown[];
+      /** Only the first screen of the local structure; a full read follows hydration (useStructureSync). */
+      localPartial: boolean;
       remotes: Promise<RemoteDiscovery>;
     } | null> => {
       for (;;) {
@@ -2941,12 +2963,18 @@ export function useWorkspacePersistence({
           // Meta mode: structure + per-node counts, NO message bodies. Bodies
           // for the active tree are eager-loaded below; other trees load on
           // demand when opened. This is what shrinks the boot payload from the
-          // whole-forest 13MB to a ~structural fraction.
-          const localWorkspaces = await fetchAllWorkspacesMeta(LOCAL_BACKEND_CONNECTION_ID);
+          // whole-forest 13MB to a ~structural fraction. Only the first screen
+          // of it: each workspace's recent threads, its active one and those
+          // this window's restored panes show; the rest follows hydration.
+          const paneNodeIds = rememberedPaneNodeIds()
+            .filter((id) => !namesRemoteEntity(id) && !id.includes(',') && id.length <= 256);
+          const localWorkspaces = await fetchAllWorkspacesMeta(LOCAL_BACKEND_CONNECTION_ID, undefined, {
+            firstScreen: { nodeIds: paneNodeIds },
+          });
           resolveLocalReachable();
           if (cancelled) return null;
           setHydrationError(null);
-          return { localWorkspaces, remotes: discoverRemotes() };
+          return { localWorkspaces, localPartial: isFirstScreenSnapshot(localWorkspaces), remotes: discoverRemotes() };
         } catch (error) {
           if (cancelled) return null;
           setHydrationError(error instanceof Error ? error.message : String(error));
@@ -3253,7 +3281,7 @@ export function useWorkspacePersistence({
       try {
         const localResult = await awaitLocalSnapshot();
         if (cancelled || localResult === null) return;
-        const { localWorkspaces, remotes } = localResult;
+        const { localWorkspaces, localPartial, remotes } = localResult;
         // A window last on a remote workspace opens on its cached copy (read-only)
         // rather than on a local workspace while the remote is asked.
         const cachedBoot = await validCachedBoot();
@@ -3357,6 +3385,8 @@ export function useWorkspacePersistence({
               if (!backendConnectionProvisional(projectConnectionId(project))) noteProjectHeld(heldSinceRef.current, project, 0);
             }
             clearDurableLocalStorageMirror(storageKeyRef.current);
+            // Before hydration ends: the structure sync reads the rest as soon as it does.
+            if (localPartial) markStructurePartial(LOCAL_BACKEND_CONNECTION_ID);
             finishHydration('backend');
         } else {
           // Backend has no workspaces for this user. Michi has always shipped

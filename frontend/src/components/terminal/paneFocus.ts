@@ -18,3 +18,15 @@ export function focusPaneComposer(within: Element | null | undefined): boolean {
   editor.focus({ preventScroll: !onScreenKeyboardUp() });
   return document.activeElement === editor;
 }
+
+/**
+ * Opens the model picker of the pane that holds `within`, as a press on its
+ * composer's model chip would (Switch model… on a failed line). False when
+ * that pane shows no chip, or the chip is locked.
+ */
+export function openPaneModelPicker(within: Element | null | undefined): boolean {
+  const trigger = within?.closest('.terminal-pane')?.querySelector<HTMLButtonElement>('.composer-model-trigger');
+  if (!trigger || trigger.getAttribute('aria-disabled') === 'true') return false;
+  trigger.click();
+  return true;
+}

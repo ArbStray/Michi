@@ -341,7 +341,7 @@
   height: 18px;
   padding: 0 7px;
   border: 1px solid var(--landing-accent-soft);
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   background: var(--landing-accent-tint);
   color: var(--landing-accent);
   font-family: var(--landing-ui);

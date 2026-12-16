@@ -1,7 +1,7 @@
 # Michi 产品 UX / 交互准则
 
-定位：讲 Michi 的界面该做什么、为什么。实现层（token、时长、过渡、组件状态）以 [DESIGN.md](../../DESIGN.md) 和 [tokens](tokens.md)、[motion](motion.md)、[transitions](transitions.md)、[states](states.md) 为准，本文只引用其 ID（TK/MO/TR/ST），不复述数值。
-优先级：owner 决定 > DESIGN.md > 本准则 > 书本建议。owner 的决定在 §4；书目、证据、书本与 Michi 的冲突见 [ux-guidelines-sources.md](ux-guidelines-sources.md)。
+定位：讲 Michi 的界面该做什么、为什么。实现层（token、时长、过渡、组件状态）以代码和它的测试为准（`frontend/src/motion/tokens.ts`、`frontend/src/index.css` 的 `--t-*`、`frontend/src/designScans.*.test.js` 和 CSS 测试），本文只引用 ID（TK/MO/TR/ST，出自 `4f9c3a4f8` 删除的设计文档，git 历史里可查），不复述数值。
+优先级：owner 决定 > 代码与测试 > 本准则 > 书本建议。owner 的决定在 §4；书目、证据、书本与 Michi 的冲突见 [ux-guidelines-sources.md](ux-guidelines-sources.md)。
 规则 ID 为 `UX-<域>-<两位数>`。标题行最多两个书目标签，至少有一个已核查书目标签或一个 `[OWNER 日期 ref]`；ref 是 Michi Memory（m: / c:）、DESIGN 的决定 ID 或记录决定的提交 / 文件。「Michi」行只写要求，没做到的写在「差距」行。
 
 ## 1. Michi 设计立场
@@ -30,7 +30,7 @@
 | Job | 主路径 | 守住 |
 |---|---|---|
 | 开新研究 | Home composer 或 ⌘T → 选 workspace（最近优先）→ 发送 | 一个动作一个名字（UX-CT-04）；各选单排序一致（UX-IA-06） |
-| 分支探索 | composer ⌘↩ / follow-up 行 B / 选中文本 Quote / agent 扇出 / Map | 新分支在侧栏与 Map 同步出现（UX-IA-02） |
+| 分支探索 | composer ⌘↩ / follow-up 行 B / 选中文本 Branch / agent 扇出 / Map | 新分支在侧栏与 Map 同步出现（UX-IA-02） |
 | 对比多模型 | `/compare` → 计划卡 → Start → 并排 → 原对话里综合 | 先复述再执行（UX-AG-05）；并排同尺度（UX-VS-05） |
 | 合并结论 | Merge / Digest / 存 Artifact / Page | 按 §2.5 选路；结论回链来源（UX-AG-08） |
 | 找回旧内容 | ⌘K 全文 / Recent / Map Timeline / Trash | 结果带路径（UX-IA-05）；Trash、Archived 直达（UX-IA-01） |
@@ -161,6 +161,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 已定：从 ⌘K、通知、侧栏打开时新开 pane（现状，§4）。
 - 已定（owner 2026-12-06）：多个 pane 时打开 ⌘J 面板（Chat 或 Today）不压扁 pane：pane 保持原宽，条横向滚到焦点 pane 完整可见；只有一个 pane 时照旧变窄（MO-21）。
 - 已定（owner 2026-12-07）：⌘K 选 workspace 后，侧栏把该 workspace 的标题滚到列表顶部，下面是它的对话；列表顺序不变（UX-IA-06）。靠近列表末尾的 workspace 滚到列表尽头为止（`e2e/specs/palette-workspace-reveal.spec.ts`）。
+- 已定（owner 2026-12-11）：Recent 没有 workspace 标题，⌘K 选 workspace 后列表停在原来的滚动位置，不滚到那个 workspace 上次开着的对话。Home 和其他页面上焦点变化都不滚侧栏，只有聊天视图里的焦点才滚（`useSidebarTreeController.ts` 的 reveal，`e2e/specs/palette-workspace-reveal.spec.ts`）。
 - 已定（owner 2026-12-10）：侧栏点 workspace 标题（或按 Enter / Space）只展开、收起，不切换 workspace，主区不换页；打开它的对话、⌘K 或行上的 + 才切换（`e2e/specs/sidebar-navigation.spec.ts`）。
 - 不要：同一入口这次替换、下次新开。
 - 检查：连点同一个 artifact 两次，pane 数不变。
@@ -172,7 +173,8 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 已定（owner 2026-12-09）：Michi 面板头部照常 Watching 时不出字，只留名字和点；工作中桌面保留文字（ST-02），手机只留脉动点；来源连续三次检查失败时写 `Can’t check mail ›`（用 Today 的词，多个写 `Can’t check 2 sources`），点开 Today 的健康区；托盘照常写 `Watching · checked 2m ago`（`shared/src/companionStatus.ts`）。
 - 已定（owner 2026-12-09）：Pages upkeep 只停了部分 workspace、别的照常更新时，只在 Pages 的 Details 里那个 workspace 的行显示：✕、`Stopped: <原因>`，按原因给 Retry · Change runtime，Open 保留；不出红框，Settings 和侧栏不亮红点。owner 知道这与「失败立即可见」冲突：Details 收起时看不到。全部停了照旧出红框（`frontend/src/state/metaAgent/metaAgentStatus.ts`）。
 - 已定（owner 2026-12-10）：面板开着时 ⌘J 一律关闭，焦点在页面上也一样，不再先把焦点移进输入框；⇧⌘J 在 Today 上一律关闭，在 Chat 上切到 Today（`frontend/src/state/companion/companionPanel.ts` 的 `toggleCompanionPanel`）。
-- Michi：同步正常不显示，持续失败出 `WorkspaceSyncNotice`（ST-17）；本机 Authentication 失效不在顶栏加图标，留在 Today 的健康区（见上一条已定）；成功的工具调用只留目的行。
+- 已定（owner 2026-12-11）：Today 的 ✦ Start 在对话建好后就关闭弹窗，不等会话打开和第一轮开始，那一行转圈；会话没打开时对话移除，那一行写 `Couldn’t start: <原因>`、点不开，✦ 重新可用，不弹 toast（`backend/src/services/companion/itemWork.ts`）。
+- Michi：同步正常不显示，持续失败出 `WorkspaceSyncNotice`（ST-17）；本机 Auth 失效不在顶栏加图标，留在 Today 的健康区（见上一条已定）；成功的工具调用只留目的行。
 - 理由：H1 要求有后果的动作必须告知；正常同步对用户没有后果，失败时才有（Michi 对 H1 的引申，见附录）。[CALM] 只支持一半：Case 说指示灯只在相关时亮，也主张明确告诉人一切正常；正常零 UI 成立的前提是失败信号可靠，即本条的检查项。
 - 不要：显示 WebSocket、hydration、心跳这类内部状态；同步真失败时继续静默。
 - 检查：让后端拒绝保存，横幅出现；恢复后自动消失。
@@ -290,6 +292,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-IN-02** 模式显示在注意焦点上：权限模式、编辑重发、临时对话一眼可辨。[RAS][DOET]
 - 已实现（owner 2026-11-26）：Ask、Approve for me、Trust、YOLO 各一个图形，YOLO 生效时 chip 用危险色。
+- 已定（owner 2026-12-11）：Agent Run 的权限分四档，由低到高：只读 < Git worktree < Workspace folder（原地改，含 ignored 文件）< Full access（工作目录、home 和临时目录；owner 2026-12-11 实测后改定，四个 runtime 一致，文案 "Edits your home folder and temp files."）。Workspace folder 和 Full access 的 shell 命令点名的路径超出这一档的范围（folder：工作目录和临时目录；full：再加 home）就先问。路由的档位是上限；不指定时用这里最低能写的一档：有 Git 用 worktree，没有 Git 原地改。没有 Git 时，worktree 路由的 Run 只读。限定文件夹只收窄 worktree 和 folder 两档，本身不是一档。旧的 write、scoped_write 读作 folder。Full access 只放宽写文件的位置：发送、推送、发布和删除仍要审批，~/.ssh、~/.aws 仍拦截，~/.michi 只读。它的标记用中性色，不用 YOLO 的危险色。Settings 用阶梯（C）。
 - Michi：YOLO 有独有图形，生效时 chip 或边框用危险色（ST-16）；编辑重发至少两个信号（边框色 + 原位编辑标记），Esc 退出。切换 runtime 时权限 chip 的选项集合和顺序不变，不支持的项灰显并写原因（ST-12），不移除；当前模式在新 runtime 上不可用时显式降级，chip 上显示降级后的模式。
 - 不要：模式只在设置时出现一次；icon-only 时两种模式看起来一样；静默换成别的模式。
 - 检查：紧凑模式下四种权限模式截图可区分；从 Claude 切到 Kiro，chip 选项数不变。
@@ -486,7 +489,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 ### MO 动效的目的
 
 **UX-MO-01** 每个动效说得出目的：方位、因果、反馈或注意力；说不出就删。[DIA][UPD] [OWNER 2026-11-14 MO-Q4、MO-Q11]
-- Michi：新分支从父行长出（方位）；TR-18 的块展开滚入视野（因果）；复制后原地 ✓（反馈）；后台到达一次性标记（注意力，TR-23）。时长和曲线取 MO-04、MO-05、TK-29；循环只动 opacity / transform（MO-13）；减弱动效两个触发一个状态，移动直接到位、出现和消失最多淡入淡出（MO-14、MO-15，Map 镜头按 TR-44）。
+- Michi：新分支从父行长出（方位）；TR-18 的块展开滚入视野（因果）；复制后原地 ✓（反馈）；后台到达一次性标记（注意力，TR-23）。时长和曲线取 MO-04、MO-05、TK-29；循环只动 opacity / transform（MO-13）；减弱动效两个触发一个状态，移动、出现和消失都一帧到位（§4 2026-12-13，Map 镜头按 TR-44）。
 - 不要：confetti、庆祝动画；为"愉悦"加动画；高频面板分段编排入场。
 - 检查：motion.md 的动效清单每项写得出目的；DESIGN.md 自查清单里的两次减弱动效切换结果一致。
 
@@ -617,7 +620,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 **UX-SE-03** 一个设置只有一个家；别处用链接，不复制。[MESS][DI]
 - 已实现（owner 2026-11-26）：Scheduled 页头的齿轮打开 Settings › Scheduled jobs。
-- 差距：⌘K 还不能搜设置。
+- 现状：⌘K 的 Settings 组用 Settings 自己的搜索找设置，选中即打开 Settings 并定位到该项；Keyboard shortcuts 页不进此组，快捷键已是命令（`frontend/src/components/terminal/CommandPalette.settings.test.tsx`）。
 - Michi：Scheduled 的设置收拢到一处（现在分在 Scheduled、Settings › Scheduled jobs、Settings › Michi）；Pages settings 与 Settings › Michi 的 Pages 分区合一；在 ⌘K 输入设置名可直达该项。
 - 不要：同名设置在两处各一份；同一个名字指抽屉又指设置行。
 - 检查：每个设置在 ⌘K 里只有一个结果。
@@ -633,6 +636,15 @@ Voice chart（写作时逐行自查）[SWUX]：
 - Michi：每个实验开关在 [docs/features](../features/README.md) 有状态页，写清默认值、毕业条件或删除条件；Digest 这类核心概念不长期藏在 Experimental；文档写的入口路径与界面一致。
 - 不要：每个想法都落成一个用户可见开关；文档指向已经搬走的设置位置。
 - 检查：每个 Experimental 开关都能在 docs/features 索引里找到。
+
+**UX-SE-06** ACP Registry 的 agent 由用户自己装成 runtime `acp-<id>`，装、更新、删都只在用户请求时发生。
+- 已定（owner 2026-12-10）：目录取自 `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`。只有两种可装：本平台带 sha256 的二进制，或钉死在目录版本上的 npx；其余列出但不可装，原因写 `uvx_unsupported`、`no_sha256`、`no_build_for_platform`。kiro、antigravity、claude-acp、codex-acp、pi-acp 不列（目录里 Antigravity 的 id 是 `antigravity-acp`，一并不列）。
+- 已定（owner 2026-12-10）：首次安装要确认，确认里写明它会把代码发给自己的模型提供方；更新时下载主机或分发方式变了，再确认一次。
+- 已定（owner 2026-12-10）：打开 Registry 时检查更新，一天最多一次，只标 updateAvailable，不自动装。更新不打断正在跑的回合，下一回合用新版本。
+- 已定（owner 2026-12-10）：能力取自 ACP initialize 的回答，不做 probe（`agent-skills/runtime-probe/SKILL.md` 的例外）；装在跑这个对话的 Backend 所在的机器上，远程 workspace 就装在远程机器上。
+- 已定（owner 2026-12-10）：删掉 agent 后，它的旧对话照样能读；继续这个对话时给出明确的错误（`runtime_not_installed`），不崩。
+- 已定（owner 2026-12-10）：入口在 Settings › Runtime & model 的 Runtimes 组，最后一行进 Registry 页（mock `mocks/acp-registry-settings`）；有新版本只在 Runtimes 那一行提示，不点亮 Settings 入口或侧栏。
+- 现状：phase 1 只有后端（`backend/src/routes/acpRegistry.ts`、`runtime/src/adapters/acpRegistry/`），Settings 的界面在 phase 2。
 
 ### LR 学习、空状态与可发现性
 
@@ -693,6 +705,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 旧消息上的 Retry | 截断不变；非最新一条先在消息下出编辑态同一行脚注（Replaces this message and everything after it），确认才执行；最新一条仍一键 | UX-IN-05 | 已定 · 2026-11-29 |
 | Pages Home 首段的行宽 | 首段限 75ch；对话正文仍不限宽 | UX-VS-03 | 已定 · 2026-11-29 |
 | 数据保留期限 | upkeep 工具输出任务结束 1 天、对话工具输出 7 天后只留头尾 1 KB、Page 撤销 7 天、修订第一版整页其余只留标题和来源、维护回执 1 天、Agent Run 事件结束 7 天（Run 记录保留） | UX-AG-09 | 已定 · 2026-11-29 |
+| 流回放事件 | 按 turn 存进 data.db（`turn_stream_events`），只为断线重连回放，保留 1 天；过期后回放回到读 turn 记录 | UX-AG-09 | 已定 · owner 2026-12-10 |
 | 回合改动记录 | 存运行时报告的改动，30 天后只留文件清单，单个回合超过 1 MB 只存文件清单，随对话一起删除；按回合的 Review 读这份记录 | UX-AG-09 | 已定 · 2026-12-02 |
 | Michi 按钮首次打开前的「新」点 | 去掉，徽章只在有数时出现 | UX-LR-01 | 已定 · 2026-11-29 |
 | Scheduled 新任务默认开 Notify；默认通知档 All | 都保留 | UX-AT-01 | 已定 · 2026-11-29 |
@@ -701,6 +714,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
+| backend 重启中断的 turn | 自动续跑（reason `restart`，同一条 auto-continue 来源行），不看「Auto-continue your chats」开关；Stop 过的不续，3 次连续、5 分钟内 3 次封顶 | UX-CT-03 | 已定 · owner 2026-12-10 |
 | 失败 turn 的恢复动作放哪 | 只在失败那一行：一个按钮，其它恢复方式进 ▾，说明和原文进 Details；发送键一直是发送，回复的操作行不再有 Retry | UX-CT-03、UX-AG-07、ST-21 | 已定、已实现 · `b3bf8f54d` |
 | 顶栏的两个加号 | New pane 用方框加号；New thread 和输入框的加号不变；仍不加字 | UX-CT-01、UX-PD-03 | 已定、已实现 · `909e8fa20` |
 | Home 输入框的 workspace chip 悬停变 ×、点一下清空 | 保留，是有意做的 | ST-20 | 已定 · 2026-12-07 |
@@ -742,7 +756,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 开关 pane 时的滑动和变宽 | 去掉：布局一帧到位；新 pane 只让内容淡入 120ms（EASE.out，不位移，pane 底色不淡）；关闭一帧消失，不淡出 | UX-MO-01 | 已定、已实现 · `d8ae4e410` |
 | ⌘J 停靠面板开关 | 和 pane 一样：一帧到位，面板内容淡入 120ms，关闭一帧；多个 pane 时条照样 220ms 滚到焦点 pane | UX-MO-01、MO-21 | 已定、已实现 · `d8ae4e410` |
 | 新开 pane 时 pane 条的横向滚动 | 保留 220ms 平滑滚动；关闭、切焦点等其余情况一帧到位 | UX-MO-01 | 已定、已实现 · `d8ae4e410` |
-| 减弱动效时 | 布局和滚动一帧到位，内容照样淡入 120ms | UX-MO-01、MO-14 | 已定、已实现 · `d8ae4e410` |
+| 减弱动效时 | 布局和滚动一帧到位，内容照样淡入 120ms | UX-MO-01、MO-14 | 已被 2026-12-13 的「减弱动效时」取代 |
 
 2026-12-08 owner 看完 Background work 里展开的 subagent 的 mock（`mocks/bg-subagent-default/`，Before / S / M / L）后定了下表：
 
@@ -777,7 +791,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 回合不等的 agent 在折叠块里那一行（spawn_agent 的 wake、notify、detach，Claude 的 `run_in_background`） | A：一启动就落定，叠行写 `Started 4 agents`，单行写任务和 `started`；不转 spinner，之后的运行、完成、失败、停止都不改它；和回合在等的 agent 并排时记作 `N started`。回合在等的（wait、同步 Agent）照旧 | UX-AG-03 | 已定、已实现 · `40427685f` |
-| 它们的实时状态和结果 | 回复下面现有的 Subagents 行（`MessageSubagents`）和 Background work；不扩展后台命令那条线 | UX-AG-03 | 已定、已实现 · `40427685f` |
+| 它们的实时状态和结果 | 回复下面现有的 Subagents 行（`MessageSubagents`）和 Background work；不扩展后台命令那条线 | UX-AG-03 | 已定、已实现 · `40427685f`；全部 Done 时按 2026-12-15 的表 |
 
 2026-12-09 owner 看完桌面 Comment 弹窗的 B/A（`mocks/comment-composer-redesign/`，A 现状、B 回复条、C 一行、D 批注卡）后定了下表：
 
@@ -789,6 +803,56 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 输入框聚焦的提示 | 弹窗外框亮成类型色，替换 `287bfa5b3` 那条 2px 线 | UX-A11Y-05 | 已定、已实现 · `145b471ce` |
 | 文件预览的 Send to 行 | 放在输入行下面，同一个框里 | UX-PD-03 | 已定、已实现 · `145b471ce` |
 | 手机底部 sheet | 不改，留着标题和引用 | UX-PH-01 | 已定 · 2026-12-09 |
+| 选区栏的 Quote | 去掉入口：选区栏只有 Branch、Comment，⌘' 不再引用；旧消息里已存的 Quote 下划线和卡片照常显示（owner 2026-12-10） | UX-PD-01 | 已定、已实现 |
+
+2026-12-10 owner 看完 composer 评论卡的字号调整（`mocks/comment-chip-tune/`，现状加 5 个只调尺寸的版本）后定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| composer 评论卡的字号、图标和高度 | 评论为主 + 随内容高：布局不变（三张一排、横滚）；评论用输入框正文字号（`--composer-body-size`），引用一行 `--fs-sm` 弱色、去掉灰底，气泡 14px；卡高随内容，一排对齐最高那张 | UX-VS-01 | 已定、已实现 · `31935cd8c` |
+| 引用的标记 | 评论卡里的引用加评论色的点状下划线，和页面上已存段落的下划线一致 | UX-VS-01 | 已定、已实现 · `31935cd8c` |
+
+2026-12-11 owner 看完原地运行 shell 代码块的 mock（`mocks/inplace-run/`）后定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 哪些代码块能原地运行、▷ 放哪 | 回答里语言是 bash、sh、zsh、shell、console 的代码块；▷ 放在复制旁边（`.michi-code-actions`），跟复制一样悬停出现、触屏常显；运行中 ▷ 换成 ■，一直显示；回答还在写、归档的对话不给 ▷ | UX-AG-01、UX-PD-01 | 已定、已实现 · `768a4da23` |
+| 跑在哪、谁能触发 | 这个 workspace 的 Backend：`$SHELL -lc`，目录是 workspace 文件夹，环境不带 Backend 的机密，stdin 关着；只有人点 ▷ 才跑，agent 触发不了；断线不停，重连按 seq 补回；同一块正在跑时再点不会再跑一遍 | UX-AG-01 | 已定、已实现 · `768a4da23` |
+| 输出放哪、存哪 | 接在代码块下面，重跑替换；底栏左边 ✓ / ✕、退出码和用时，右边引用到输入框、复制输出、在 Terminal 打开、清除；你停的写 Stopped，不算失败；输出只在 Backend 内存里，不进模型上下文、不写 data.db | UX-ST-01、UX-CT-01 | 已定、已实现 · `768a4da23` |
+| 什么时候先确认 | 看不全才问：多行、横向被截断、含隐藏字符（bidi、零宽、控制字符，标成 `U+202E` 这样的红块）时先弹出完整命令、目录和机器，点 Run 才跑；一行看得全就直接跑；同一块确认过再跑不问 | UX-RV-01 | 已定、已实现 · `768a4da23` |
+| 手机和浏览器 | 跟 Settings › Browser access › Terminal 同一个开关；关着时 ▷ 换成锁，点按说明去电脑上打开 | UX-PH-01 | 已定、已实现 · `768a4da23` |
+| 远程 workspace | 代码块标题栏标出跑命令的机器 | UX-ST-01 | 已定、已实现 · `768a4da23` |
+| 侧栏里远程 workspace 的标记 | 名字后面紧跟一朵 faint 色的云（2026-12-15 改，原来是服务器图标，和中文名挨着像「吕」）；云是自己画的：约 x 高、底边平、落在基线上，宽约为高的 1.6 倍；手机 workspace 列表的机器名前也用它，机器标题（Scheduled、Connections、Today）仍用服务器图标；去掉 `REMOTE` 字样；机器名在 HoverTip 和行的无障碍名里；不放行尾，悬停时的 › ⋯ + 会把它挤走（owner 在 `mocks/remote-ws-icon/` 选了位置 B1，在 `mocks/remote-ws-mark-v2/` 选了云 M2） | UX-CT-01、UX-PD-03 | 已定、已实现 · `92ad2b9a0`、`70edfa5ef` |
+
+2026-12-13 owner 看完 One Theme 取舍的 mock（`mocks/one-theme-pick/`）后定了下表。没采用的：磨砂玻璃照旧，主按钮仍用强调色，时长不收成 3 档，抽屉入场和菜单入场（0.97→1、120ms）不变。
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 胶囊形 | 芯片、胶囊按钮、tab、分段控件、标签改成 4px；计数 Badge、点、开关、头像保持圆 | UX-VS-07 | 已定、已实现 · `eff30fc26` |
+| 大圆角 | 桌面 8px → 4px；手机上和 composer 一起圆的那一族仍是 8px（TK-Q4） | UX-VS-07 | 已定、已实现 · `eff30fc26` |
+| 线条图标描边 | 1.25px → 1.5px（空状态 30px 图标仍是 1.3） | UX-VS-07 | 已定、已实现 · `eff30fc26` |
+| 界面字号下限 | 9–11px 一律抬到 12px，12px 及以上不动；`--fs-2xs`、`--fs-xs`、`--fs-sm` 留着，手机字号档按它们分档 | UX-VS-07 | 已定、已实现 · `530c871c8`、`9d22e08d2` |
+| 文字画的符号 | `›`、`±`、`↑↓↵`、InfoTip 的 `?`、单字符键帽也跟着到 12px，不开例外 | UX-VS-07 | 已定（owner 2026-12-13）、保持现状 · `530c871c8` |
+| 离开动效 | 模态框、toast、notice、列表项离开：165ms，Sticky 曲线 `cubic-bezier(1, 0, 0.83, 1)`；菜单淡出 80ms 不变 | UX-MO-01 | 已定、已实现 · `fdc23119e` |
+| 分支飞行 | 250ms，Expressive 曲线 `cubic-bezier(0.84, 0, 0.16, 1)` | UX-MO-01 | 已定、已实现 · `fdc23119e` |
+| 回弹 | 任务完成 ✓ 和看板卡片重排不再用弹簧：✓ 165ms Expressive，卡片 250ms Responsive `cubic-bezier(0, 0, 0, 1)`；Map 卡片和 caption 圆点入场的过冲照旧（MO-Q3） | UX-MO-01 | 已定、已实现 · `fdc23119e`、`94b3efd67` |
+| 运行中的指示 | 不再呼吸：运行中的点和图标换成 spinner，live 标签静止；Map 卡片光晕改成静止的强调色边框；侧栏的运行条和 workflow 进度段是静止的运行色；骨架屏、打字点、听写麦克风、终端重连点、Map 的流动虚线照旧（取代 MO-Q4 的呼吸） | UX-MO-01、UX-AT-04 | 已定、已实现 · `fdc23119e` |
+| 失败到达 | 不再红色淡出，状态图标左右抖一次（-5 → 5 → 0px，165ms）；Settings 提示的失败闪烁照旧 | UX-MO-01 | 已定、已实现 · `fdc23119e` |
+| 停留高亮 | 去掉查找、跳转、引用的闪烁和新 pane 的光晕；跳转和滚动照旧，选区、查找命中、评论下划线这类持久标记照旧 | UX-MO-01 | 已定、已实现 · `fdc23119e` |
+| 其余高亮 | 照旧，不归「停留高亮」：Page 块定位和被改写、引用进输入框、Today 检查有变和从通知打开、设置搜索命中、时间轴拖动目标及松手淡出、侧栏新分支行的底色、@ 提及变 chip（对照见 `mocks/one-theme-followup/`） | UX-MO-01 | 已定（owner 2026-12-13）、保持现状 |
+| 减弱动效时 | 两个触发同一结果：所有动画和过渡 0ms，淡入淡出也没有；spinner 静止；流式文字照旧按块出现（MO-Q5） | UX-MO-01、MO-14 | 已定、已实现 · `fdc23119e` |
+
+2026-12-14 owner 定了任务看板的 Done 列（owner 的看板 595 个任务里 440 个是 Done，Board 每列先画 200 张卡，页面又慢又乱）：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 任务看板的 Done 列 | 默认折成一行：状态、数量和一个 ›，不画卡片；整行可点、› 转 90°（UX-PD-02，`FoldLine.tsx`），不加 Show/Hide 文字。点开后照旧先画 200 张，其余在 `N more` 后；再点收起，下次点开从第一页重来。开合只属于正显示的这个视图，不保存，每次打开或换视图都重新折起。折起时照样接卡片（鼠标和键盘都行），数量跟着变，键盘放下后焦点落在这一行。All tasks 的看板、窄 pane 里画成表格的看板同样折起；另建的按 Status 分组的 Table、List 不折。和 Scheduled 折叠时不显示数字不同，这一行 owner 要数量 | UX-PD-01、UX-PD-02 | 已定（owner 2026-12-14）、已实现（`dbModel.ts` `foldedGroupKey`，`BoardView.fold.test.tsx`） |
+
+2026-12-15 owner 看完 Subagents 全部 Done 的 B/A（`mocks/subagents-done-recede/`，现状、A 原位变淡、B 收进 meta 行）后定了下表（近 14 天 579 个 Run 以 wake 完成，结果都写进了随后的回复）：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 全部 Done 时的 Subagents 行 | B：不画这一行；回复 meta 行的时间后面加一段 `◇ N agents`（手机只写 `◇ N`，放不下字），同色同字号，点开 Background work。跟 meta 行一起出现：最新回复常显，更早的回复悬停或点一下才显示。回复接着同一轮时放在这一轮最后一段的 meta 行。有 Running（含 In background）、Failed 或 Stopped 时照旧整行；Stopped 不收，因为分不清你停的和被打断的 | UX-AG-03、UX-PD-01 | 已定、已实现 · `03ae971f5` |
 
 ## 5. 设计评审清单
 

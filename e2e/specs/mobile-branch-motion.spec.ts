@@ -168,7 +168,7 @@ test('reopening a closed branch stays instant', async ({ page }) => {
   expect(await framedPaneAnimations(page)).toBe(0);
 });
 
-test('reduced motion fades the branch in without moving anything', async ({ page }) => {
+test('reduced motion puts the branch there without moving or fading anything', async ({ page }) => {
   await boot(page, true);
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).click();
   await page.locator(PANE('root')).getByRole('textbox', { name: 'Message' }).fill('A tangent');

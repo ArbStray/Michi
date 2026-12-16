@@ -134,6 +134,19 @@ describe('scheduled job agent tools', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  test('create, list and update carry the run mode and show it in approvals', async () => {
+    const result = parse(await call('create_scheduled_job', { ...hourly, runMode: 'unattended' }));
+    assert.equal(result.job.runMode, 'unattended');
+    assert.match(asked[0].lines.join('\n'), /Run mode: Unattended/);
+    assert.ok(asked[0].presentation?.facts?.some((fact) => fact.text === 'Unattended'));
+    const listed = parse(await call('list_scheduled_jobs', {}));
+    assert.equal(listed.jobs[0].runMode, 'unattended');
+    const updated = parse(await call('update_scheduled_job', { jobId: result.job.jobId, runMode: 'interactive' }));
+    assert.equal(updated.job.runMode, 'interactive');
+    assert.match(asked[1].lines.join('\n'), /Run mode: Unattended → Interactive/);
+    assert.equal(updated.job.sessionMode, 'fresh');
+  });
+
   test('create asks once with the saved values and defaults to trust', async () => {
     const result = parse(await call('create_scheduled_job', hourly));
 
@@ -162,6 +175,7 @@ describe('scheduled job agent tools', () => {
     assert.match(drawn.facts!.find((fact) => fact.icon === 'time-limit')!.text, /^\d+ minutes?$/);
     assert.deepEqual(drawn.facts!.filter((fact) => fact.icon !== 'time-limit'), [
       { icon: 'next', text: 'First run Mon, Oct 19 · in 2d 21h' },
+      { icon: 'schedule', text: 'Interactive' },
       { icon: 'permissions', strong: 'Trust', text: 'runs tools without asking', tone: 'warn' },
       { icon: 'thread', text: 'One thread' },
       { icon: 'notify', text: 'Notify' },
@@ -183,7 +197,7 @@ describe('scheduled job agent tools', () => {
     parse(await call('create_scheduled_job', { ...hourly, permissionMode: 'yolo' }));
     const [job] = scheduler.listJobs();
     parse(await call('run_scheduled_job', { jobId: job.id }));
-    assert.deepEqual(asked[1].presentation!.facts![0], { icon: 'permissions', strong: 'YOLO', text: 'full access, without asking', tone: 'danger' });
+    assert.deepEqual(asked[1].presentation!.facts![1], { icon: 'permissions', strong: 'YOLO', text: 'full access, without asking', tone: 'danger' });
     assert.deepEqual(asked[1].presentation!.body, { text: hourly.prompt });
     parse(await call('update_scheduled_job', { jobId: job.id, name: 'Weekly' }));
     assert.deepEqual(asked[2].presentation, { verb: 'Change', subject: 'Digest' });

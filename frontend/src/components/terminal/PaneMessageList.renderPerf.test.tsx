@@ -36,7 +36,7 @@ vi.mock('./icons', async (importOriginal) => {
   };
   return {
     ...actual,
-    ChatIcon: counted('merge notice', actual.ChatIcon),
+    MergeIcon: counted('merge notice', actual.MergeIcon),
     WarningIcon: counted('MCP error', actual.WarningIcon),
   };
 });
@@ -64,7 +64,9 @@ function makeNode(messages: ChatMessage[]): ChatNodeState {
 
 const prefs: Prefs = { ...DEFAULT_PREFS, showThoughts: true };
 // Stable across renders, as TPane's handlers are.
-const handlers = { onRetryTurn: vi.fn(), onContinueFollowUp: vi.fn(), onBranchFollowUp: vi.fn() };
+const handlers = { onRetryTurn: vi.fn(), onContinueFollowUp: vi.fn(), onBranchFollowUp: vi.fn(), onMentionClick: vi.fn() };
+// TPane hands the list its merge sources from a selector that keeps them while they look the same.
+const mergeSources = [{ nodeId: 'n-source', title: 'Source', ask: null, messages: 2, gone: false }];
 
 function renderList(node: ChatNodeState, onOpenBranch: (id: string) => void) {
   return (
@@ -74,6 +76,7 @@ function renderList(node: ChatNodeState, onOpenBranch: (id: string) => void) {
       contentStyle={{}}
       streaming
       {...handlers}
+      mergeSources={node.mergeSources ? mergeSources : undefined}
       anchorsByMessage={new Map()}
       onOpenBranch={onOpenBranch}
     />

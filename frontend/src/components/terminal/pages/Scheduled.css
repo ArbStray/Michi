@@ -79,8 +79,10 @@
 .sched-row[data-paused] .trash-row-title { color: var(--term-mid); }
 .sched-row[data-paused] .trash-row-icon { opacity: .6; }
 .sched-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.sched-note-short { display: none; }
 .sched-next[data-tone='danger'] { color: var(--term-danger-text); }
 .sched-next[data-tone='active'] { color: var(--term-run); }
+.sched-next[data-tone='waiting'] { color: var(--term-waiting-text); }
 .sched-last { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; font-size: var(--fs-md); color: var(--term-muted); white-space: nowrap; }
 .sched-last-status { display: inline-flex; align-items: center; gap: 6px; color: var(--term-mid); }
 .sched-last-time { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
@@ -89,10 +91,18 @@
 .sched-status-dot { width: 7px; height: 7px; border-radius: var(--ui-radius-pill); background: var(--term-faint); flex-shrink: 0; }
 .sched-status-dot[data-tone='ok'] { background: var(--term-digest); }
 .sched-status-dot[data-tone='error'] { background: var(--term-danger); }
-.sched-status-dot[data-tone='active'] { background: var(--term-run); animation: sched-pulse var(--t-loop) ease-in-out infinite; }
+/* A run in flight: the dot's place holds the spinner (index.css .term-dot-i--run). */
+.sched-status-dot[data-tone='active'] { background: transparent; }
+/* Shapes, so a status reads without colour (UX-ST-07): a failure's ×, a skipped run's hollow ring. */
+.sched-status-dot[data-mark='failed'] { display: inline-flex; align-items: center; justify-content: center; width: 8px; height: 8px; background: none; color: var(--term-danger); }
+.sched-status-dot[data-mark='skipped'] { background: none; box-shadow: inset 0 0 0 1.5px var(--term-faint); }
+.sched-status-dot[data-mark='stopped'] { display: inline-flex; align-items: center; justify-content: center; background: none; color: var(--term-faint); }
+/* A run that started late: a ring around its mark, in the waiting hue. */
+.sched-status-dot[data-late] { outline: 1.5px solid var(--term-select); outline-offset: 1.5px; }
+/* The row's recent runs, oldest first, ending in the latest. */
+.sched-strip { display: inline-flex; align-items: center; gap: 5px; padding: 0 2px; }
 .sched-spin { animation: sched-spin var(--t-loop-fast) linear infinite; color: var(--term-run); }
 @keyframes sched-spin { to { transform: rotate(360deg); } }
-@keyframes sched-pulse { 50% { opacity: .35; } }
 
 .sched-empty { min-height: 300px; padding: 32px 16px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
 .sched-empty > svg { color: var(--term-faint); stroke-width: 1.3; margin-bottom: 17px; }
@@ -212,7 +222,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sched-spin, .sched-status-dot[data-tone='active'], .sched-loading span { animation: none; }
+  .sched-spin, .sched-loading span { animation: none; }
   .sched-row .trash-row-title, .sched-row .trash-row-icon { transition: none; }
 }
 
@@ -222,6 +232,11 @@
   .sched-heading-text { flex: 1 1 0; }
   .terminal-scheduled .sched-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 0 0 0 3px; min-height: 70px; }
   .sched-last { display: none; }
+  /* Without the last-run column the note stands for the row's state: it takes
+     the schedule's place and its phone words when something went off schedule. */
+  .trash-row-meta[data-off] .sched-when, .trash-row-meta[data-off] .sched-next-sep { display: none; }
+  .trash-row-meta[data-off] .sched-note-short { display: inline; }
+  .trash-row-meta[data-off] .sched-note-wide:has(+ .sched-note-short) { display: none; }
   .terminal-scheduled .sched-row + .sched-row::before { left: 31px; right: 4px; }
   .sched-banner { flex-direction: column; align-items: flex-start; }
 }

@@ -224,7 +224,7 @@ function LaneRow({ node, events, streaming, isRoot, scale, onFocus }: LaneRowPro
             color: 'var(--term-run)',
             background: 'var(--term-run-f)',
           }}>
-            <span className="map-card__live-dot">●</span> LIVE
+            <span>●</span> LIVE
           </span>
         )}
       </div>
@@ -293,7 +293,7 @@ function LaneRow({ node, events, streaming, isRoot, scale, onFocus }: LaneRowPro
                 fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-2xs)',
                 color: live ? 'var(--term-run)' : 'var(--term-muted)',
               }}>
-                {live && <span className="map-card__live-dot">● </span>}
+                {live && <span>● </span>}
                 {live ? 'now' : `${formatAxisLabel(e.resolvedAt, scale.end - scale.start)}${isForked ? ' · forked' : ''}`}
               </div>
               <div style={{

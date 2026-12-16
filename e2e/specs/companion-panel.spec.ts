@@ -1,3 +1,4 @@
+import { expectDecisionSize } from '../fixtures/decisionSize';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { DEFAULT_COMPANION_SETTINGS, formatCompanionThreadMessage, type CompanionCardDto, type CompanionCheckinChangeDto } from '../../shared/src/companion';
 import { installMockApi } from '../fixtures/mockApi';
@@ -1178,6 +1179,8 @@ test('Today applies a live group, disbands it and undoes just the remembered cho
   await today.getByRole('button', {name:'Disband group'}).click();
   await expect(today.getByRole('button', {name:/Marmot work/})).toHaveCount(0);
   await expect(today.getByRole('button', {name:/Unpublished drafts/})).toBeVisible();
+  // A toast's action is a decision too: 32px with 13px text.
+  await expectDecisionSize(page.locator('[data-sonner-toast] [data-button]'));
   await page.getByRole('button', {name:'Undo', exact:true}).click();
   await expect.poll(() => undone).toBe(true);
 });

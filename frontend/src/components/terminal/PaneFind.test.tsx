@@ -7,12 +7,6 @@ import { FindQueryContext, usePaneFindFolds } from './findFolds';
 import type { AssistantBlock, ChatMessage, ToolCallState } from '../../state/chatTypes';
 import { MetaChatDecorationsContext } from '../../state/metaChat/metaChatDecorations';
 
-const flashed = vi.hoisted(() => [] as Range[]);
-vi.mock('./paneFindMatches', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./paneFindMatches')>(),
-  flashMatchOverlay: (range: Range) => { flashed.push(range); return () => {}; },
-}));
-
 // jsdom has Range and TreeWalker but no CSS Custom Highlight API or scrolling.
 class FakeHighlight {
   readonly ranges: Range[];
@@ -21,6 +15,8 @@ class FakeHighlight {
 const highlights = new Map<string, FakeHighlight>();
 const scrolled: Element[] = [];
 const painted = () => highlights.get('pane-find')?.ranges ?? [];
+/** The hit the counter stands on, among the painted ones. */
+const visitedHit = () => painted()[Number(document.querySelector('.t-pane-find-counter')!.textContent!.split(' / ')[0]) - 1];
 
 const message = (id: string, role: 'user' | 'assistant', text: string): ChatMessage =>
   ({ id, role, text, toolCalls: [], streaming: false }) as ChatMessage;
@@ -28,11 +24,11 @@ const message = (id: string, role: 'user' | 'assistant', text: string): ChatMess
 /** How a turn failed: its message then ends the transcript with the failure line. */
 interface Failure { errorKind: string; errorMessage: string }
 
-function Frame({ m, failed }: { m: ChatMessage; failed?: Failure }) {
+function Frame({ m, failed, showThoughts = false }: { m: ChatMessage; failed?: Failure; showThoughts?: boolean }) {
   return (
     <div data-msg-id={m.id}>
       <MessageBlock
-        m={m} index={0} isDark={false} copyText={() => ''} onRetry={() => {}} showThoughts={false}
+        m={m} index={0} isDark={false} copyText={() => ''} onRetry={() => {}} showThoughts={showThoughts}
         density="comfortable" usageInfo={m.role === 'assistant' ? { durationMs: 1_000, totalTokens: 1_200 } : undefined}
         isErrorTail={!!failed} errorKind={failed?.errorKind} errorMessage={failed?.errorMessage}
       />
@@ -65,14 +61,14 @@ it('opens with a fade, closes immediately, and mounts an existing bar settled', 
 });
 
 /** TPane's wiring: the transcript's shut blocks mount what may hold the query. */
-function FoldPane({ messages, open = true, failed }: { messages: ChatMessage[]; open?: boolean; failed?: Failure }) {
+function FoldPane({ messages, open = true, failed, showThoughts }: { messages: ChatMessage[]; open?: boolean; failed?: Failure; showThoughts?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const folds = usePaneFindFolds(open);
   return (
     <>
       <div ref={rootRef}>
         <FindQueryContext.Provider value={folds.query}>
-          {messages.map((m, i) => <Frame key={m.id} m={m} failed={i === messages.length - 1 ? failed : undefined} />)}
+          {messages.map((m, i) => <Frame key={m.id} m={m} failed={i === messages.length - 1 ? failed : undefined} showThoughts={showThoughts} />)}
         </FindQueryContext.Provider>
       </div>
       <PaneFind open={open} rootRef={rootRef} onClose={() => {}} onSearch={folds.onSearch} searched={folds.searched} />
@@ -90,6 +86,8 @@ const toolBlock = (tool: ToolCallState, after = ''): AssistantBlock =>
 const turn = (id: string, blocks: AssistantBlock[], toolCalls: ToolCallState[], streaming = false): ChatMessage =>
   ({ id, role: 'assistant', text: '', toolCalls, blocks, streaming }) as ChatMessage;
 const answerBlock = (id: string, rawText: string): AssistantBlock => ({ id, kind: 'answer', rawText });
+const thinkingBlock = (id: string, rawText: string, streaming = false): AssistantBlock =>
+  ({ id, kind: 'thinking', rawText, streaming, startedAt: 1_000, endedAt: streaming ? undefined : 3_000 });
 
 const isShut = (range: Range) => !!range.startContainer.parentElement?.closest('[hidden]');
 const stepRow = (command: string) => [...document.querySelectorAll<HTMLButtonElement>('button.agent-line--step')]
@@ -119,7 +117,6 @@ describe('PaneFind', () => {
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     highlights.clear();
     scrolled.length = 0;
-    flashed.length = 0;
   });
 
   it('returns null when open is false', () => {
@@ -162,21 +159,23 @@ describe('PaneFind', () => {
     expect(counter()).toBe('1 / 1');
   });
 
-  it('moves through the painted hits on Enter, scrolling to and flashing each', async () => {
+  it('moves through the painted hits on Enter, scrolling to each and flashing nothing', async () => {
     render(<Pane messages={[question, answer]} />);
     await search('michi');
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(counter()).toBe('2 / 2');
-    expect(flashed.at(-1)).toBe(painted()[1]);
-    expect(flashed.at(-1)!.toString()).toBe('Michi');
+    expect(visitedHit().toString()).toBe('Michi');
     expect(scrolled.at(-1)!.textContent).toBe(answer.text);
 
     fireEvent.keyDown(input(), { key: 'Enter' }); // wraps
     expect(counter()).toBe('1 / 2');
-    expect(flashed.at(-1)).toBe(painted()[0]);
+    expect(scrolled.at(-1)!.textContent).toBe(question.text);
 
     fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
-    expect(flashed.at(-1)).toBe(painted()[1]);
+    expect(counter()).toBe('2 / 2');
+    expect(scrolled.at(-1)!.textContent).toBe(answer.text);
+    // The hit is marked by the find highlight alone: nothing is overlaid on it to fade.
+    expect(document.querySelector('.t-find-flash')).toBeNull();
   });
 
   it('jumps to a hit instead of scrolling smoothly under Reduce motion', async () => {
@@ -204,7 +203,6 @@ describe('PaneFind', () => {
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(onVisitMatch).toHaveBeenLastCalledWith(painted()[1]);
     expect(scrolled).toEqual([]);
-    expect(flashed).toEqual([]);
 
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(release).toHaveBeenCalledTimes(1);
@@ -258,7 +256,7 @@ describe('PaneFind', () => {
     expect(document.querySelector('.agent-line-steps')).toBeNull();
   });
 
-  it('opens the shut blocks around a hit it visits, flashes it, and leaves them open after closing', async () => {
+  it('opens the shut blocks around a hit it visits and leaves them open after closing', async () => {
     const tools = [bash('t1', 'nothing here'), bash('t2', 'src/HoverBar.tsx')];
     const said = 'Looking for the HoverBar.';
     const m = turn('a1', [answerBlock('p', said), ...tools.map((tool) => toolBlock(tool, said))], tools);
@@ -267,7 +265,7 @@ describe('PaneFind', () => {
     fireEvent.keyDown(input(), { key: 'Enter' });
 
     expect(counter()).toBe('2 / 2');
-    const visited = flashed.at(-1)!;
+    const visited = visitedHit();
     expect(visited.toString()).toBe('HoverBar');
     expect(visited.startContainer.isConnected).toBe(true);
     expect(isShut(visited)).toBe(false);
@@ -301,15 +299,73 @@ describe('PaneFind', () => {
     expect(painted().map(isShut)).toEqual([true, false]);
 
     fireEvent.keyDown(input(), { key: 'Enter' }); // the answer
-    expect(isShut(flashed.at(-1)!)).toBe(false);
+    expect(isShut(visitedHit())).toBe(false);
     expect(work.getAttribute('aria-expanded')).toBe('false');
     fireEvent.keyDown(input(), { key: 'Enter' }); // wraps to the folded one
     expect(counter()).toBe('1 / 2');
-    expect(flashed.at(-1)!.toString()).toBe('HoverBar');
-    expect(isShut(flashed.at(-1)!)).toBe(false);
+    expect(visitedHit().toString()).toBe('HoverBar');
+    expect(isShut(visitedHit())).toBe(false);
     expect(work.getAttribute('aria-expanded')).toBe('true');
     expect(groupRow().getAttribute('aria-expanded')).toBe('true');
     expect(stepRow('git t2').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('never searches a thought: not its shut body, the conclusion its line shows, or its prose opened', async () => {
+    const m = turn('a3', [
+      thinkingBlock('th', 'Check the toolbar first.\n\nThe HoverBar lives in the toolbar.'),
+      answerBlock('f', 'Moved the HoverBar into the row.'),
+    ], []);
+    render(<FoldPane messages={[m]} showThoughts />);
+    const thought = screen.getByRole('button', { name: /Thought for/ });
+    expect(thought.textContent).toContain('The HoverBar lives in the toolbar.');
+
+    await search('toolbar');
+    expect(counter()).toBe('0 / 0');
+    expect(document.querySelector('.agent-line-thought')).toBeNull();
+
+    await search('hoverbar');
+    expect(counter()).toBe('1 / 1');
+    expect(visitedHit().startContainer.textContent).toBe('Moved the HoverBar into the row.');
+
+    fireEvent.click(thought);
+    expect(document.querySelector('.agent-line-thought')!.textContent).toContain('Check the toolbar first.');
+    await search('toolbar');
+    expect(counter()).toBe('0 / 0');
+    await search('hoverbar');
+    expect(counter()).toBe('1 / 1');
+  });
+
+  it('leaves a finished turn\'s work fold shut when only its thoughts hold the query, and still finds its calls', async () => {
+    const tools = [bash('t1', 'src/HoverBar.tsx'), bash('t2', 'merged')];
+    const m = turn('a4', [
+      thinkingBlock('th1', 'Where is the toolbar defined?'),
+      toolBlock(tools[0]),
+      answerBlock('n', 'Found it.'),
+      thinkingBlock('th2', 'The toolbar file is found.'),
+      toolBlock(tools[1]),
+      answerBlock('f', 'Moved the HoverBar into the row.'),
+    ], tools);
+    render(<FoldPane messages={[m]} showThoughts />);
+    const work = screen.getByRole('button', { name: /Worked for/ });
+
+    await search('toolbar');
+    expect(counter()).toBe('0 / 0');
+    expect(document.querySelector('.agent-line-thought')).toBeNull();
+
+    await search('hoverbar');
+    expect(counter()).toBe('1 / 2');
+    expect(painted().map(isShut)).toEqual([true, false]);
+    expect(painted().every((range) => !range.startContainer.parentElement!.closest('.agent-line-thought'))).toBe(true);
+    expect(work.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('does not count the thought a streaming turn previews on its line', async () => {
+    const m = turn('a5', [thinkingBlock('th', 'Reading the toolbar now. Then the', true)], [], true);
+    render(<FoldPane messages={[m]} showThoughts />);
+    expect(document.querySelector('.agent-line__rest.is-thought')?.textContent).toBe('Reading the toolbar now.');
+
+    await search('toolbar');
+    expect(counter()).toBe('0 / 0');
   });
 
   it('keeps its place in shut blocks while a reply streams more calls into them', async () => {
@@ -320,7 +376,7 @@ describe('PaneFind', () => {
     expect(counter()).toBe('1 / 2');
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(counter()).toBe('2 / 2');
-    const visited = flashed.at(-1)!;
+    const visited = visitedHit();
 
     view.rerender(<FoldPane messages={[live([...tools, bash('t3', 'src/HoverBar.test.tsx')])]} />);
     await waitFor(() => expect(counter()).toBe('2 / 3'));
@@ -345,7 +401,7 @@ describe('PaneFind', () => {
 
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(show.getAttribute('aria-expanded')).toBe('true');
-    const visited = flashed.at(-1)!;
+    const visited = visitedHit();
     expect(visited.toString()).toBe('HoverBar');
     expect(visited.startContainer.isConnected).toBe(true);
     expect(isShut(visited)).toBe(false);
@@ -368,8 +424,8 @@ describe('PaneFind', () => {
 
     fireEvent.keyDown(input(), { key: 'Enter' });
     expect(details.getAttribute('aria-expanded')).toBe('true');
-    expect(flashed.at(-1)!.toString()).toBe('overloaded_error');
-    expect(isShut(flashed.at(-1)!)).toBe(false);
+    expect(visitedHit().toString()).toBe('overloaded_error');
+    expect(isShut(visitedHit())).toBe(false);
   });
 
   it('opens a long message whose clamp hides the hit it visits, not one whose hit shows', async () => {

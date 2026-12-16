@@ -27,12 +27,11 @@ import { listReadyModelsTool, proposeMultiModelPlanTool, type MultiModelToolCall
 import { proposeWorkflowTool, runWorkflowTool } from "../workflowScriptTool";
 import { LOCAL_AGENT_OWNER_ID } from "../../services/agentOwner";
 import {
-    inspectPaneTool,
-    readPaneOutputTool,
     listPanesTool,
     waitPaneTool,
     type PaneInspectionToolBinding,
 } from "../paneInspectionTools";
+import { inspectPaneAnywhere, readPaneOutputAnywhere } from "../../services/crossMachine/crossMachineReads";
 import { assertWithinCwd, PathSandboxError, resolveToCwd } from "../tools/pathSandbox";
 import { executeRead, type TurnImageQuota } from "../tools/read";
 import { executeLs } from "../tools/ls";
@@ -54,6 +53,8 @@ import { type ArtifactToolName } from "../artifactToolNames";
 import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
 import { askUserApprover } from "../hostApproval";
 import { workspaceInstructionsTool } from "../workspaceInstructionsTool";
+import { CHAT_EDIT_TOOLS } from "../chatEditTools";
+import { manageThreadsTool } from "../manageThreadsTool";
 import { formatWebSearchForAgent, isWebSearchEnabled, searchWeb } from "../../services/webSearch";
 import { fetchContent, formatFetchContentForAgent } from "../../services/webFetch";
 
@@ -322,6 +323,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     // A temporary chat reads no other conversation, and no other reads it (globalContext.temporaryChatRefuses).
     const callerNodeId = chatNodeOf(opts.owner) ?? null;
     const temporaryChat = () => ({ content: [{ type: "text", text: TEMPORARY_CHAT_MESSAGE }], details: { status: "temporary_chat" } });
+    // A read on another machine that did not run is an error (crossMachine/crossMachineReads.ts); this machine's answer as they did.
+    const withReadError = <T extends object>(response: T, result: object) => ("isError" in result && result.isError ? { ...response, isError: true } : response);
     const skillRoots = () => opts.skillReadRoots?.() ?? [];
     const paneBinding: PaneInspectionToolBinding = {
         ownerUserId: ownerUserId ?? null,
@@ -346,7 +349,32 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                 const name = t.name;
                 return { name, label: name === 'read_settings' ? 'Read settings' : 'Update settings', description: t.description, parameters,
                     ...(name === 'update_settings' ? { executionMode: 'sequential' as const } : {}),
-                    execute: async (_id: string, args: unknown) => chatSettingsTool(name, { nodeId: callerNodeId, ownerUserId }, args) };
+                    execute: async (_id: string, args: unknown, signal?: AbortSignal) => chatSettingsTool(name, { nodeId: callerNodeId, ownerUserId }, args, askUserApprover(piAskUserChannel(opts.requestUserInput, signal), "Settings")) };
+            }
+            case 'update_user_instructions':
+            case 'edit_skill':
+            case 'edit_custom_agent': {
+                if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                const { tool, header, label } = CHAT_EDIT_TOOLS[t.name];
+                return { name: t.name, label, description: t.description, parameters,
+                    executionMode: 'sequential' as const,
+                    execute: async (_id: string, args: unknown, signal?: AbortSignal) => {
+                        const { __tool_use_purpose: _purpose, ...input } = (args ?? {}) as Record<string, unknown>;
+                        const result = await tool(
+                            { ownerUserId, workspaceId, nodeId: callerNodeId ?? null, isAgentRun: isRunOwner(opts.owner) }, input,
+                            askUserApprover(piAskUserChannel(opts.requestUserInput, signal), header));
+                        return { ...result, details: result };
+                    } };
+            }
+            case "manage_threads": {
+                if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
+                return { name: t.name, label: "Manage threads", description: t.description, parameters,
+                    executionMode: "sequential" as const,
+                    execute: async (_id: string, args: unknown, signal?: AbortSignal) => {
+                        const result = await manageThreadsTool({ ownerUserId, workspaceId, nodeId: callerNodeId ?? null, isAgentRun: isRunOwner(opts.owner) },
+                            args, askUserApprover(piAskUserChannel(opts.requestUserInput, signal), "Threads"));
+                        return { ...result, details: result };
+                    } };
             }
             case "update_workspace_instructions": {
                 // Chat-only: the workspace comes from the calling thread, and the
@@ -503,14 +531,14 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     parameters,
                     execute: async (_id: string, args: any) => {
                         if (temporaryChatRefuses(callerNodeId)) return temporaryChat();
-                        const result = gc.listThreads(
+                        const result = await gc.listThreads(
                             workspaceId,
                             ownerUserId ?? null,
                             typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
                             parentChatId,
-                            { includeScheduledRuns: args?.includeScheduledRuns === true },
+                            { includeScheduledRuns: args?.includeScheduledRuns === true, machine: typeof args?.machine === "string" ? args.machine : undefined },
                         );
-                        return { content: [{ type: "text", text: result.text }], details: result };
+                        return withReadError({ content: [{ type: "text", text: result.text }], details: result }, result);
                     },
                 };
             }
@@ -531,9 +559,9 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             String(args?.query ?? ""),
                             args?.scope === "all" ? "all" : "current",
                             typeof args?.limit === "number" ? args.limit : 10,
-                            { includeScheduledRuns: args?.includeScheduledRuns === true },
+                            { includeScheduledRuns: args?.includeScheduledRuns === true, machine: typeof args?.machine === "string" ? args.machine : undefined },
                         );
-                        return { content: [{ type: "text", text: result.text }], details: result };
+                        return withReadError({ content: [{ type: "text", text: result.text }], details: result }, result);
                     },
                 };
             }
@@ -616,8 +644,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         if (typeof args?.messageId === "string") opts.messageId = args.messageId;
                         if (typeof args?.charOffset === "number") opts.charOffset = args.charOffset;
                         const hasOpts = Object.keys(opts).length > 0;
-                        const result = gc.readNode(workspaceId, ownerUserId ?? null, String(args?.nodeId ?? ""), hasOpts ? opts : undefined, callerNodeId);
-                        return { content: [{ type: "text", text: result.text }], details: result };
+                        const result = await gc.readNode(workspaceId, ownerUserId ?? null, String(args?.nodeId ?? ""), hasOpts ? opts : undefined, callerNodeId);
+                        return withReadError({ content: [{ type: "text", text: result.text }], details: result }, result);
                     },
                 };
             }
@@ -646,8 +674,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     parameters,
                     execute: async (_id: string, args: any) => {
                         if (temporaryChatRefuses(callerNodeId, [String(args?.nodeId ?? "")])) return temporaryChat();
-                        const result = gc.readNodeOverview(workspaceId, ownerUserId ?? null, String(args?.nodeId ?? ""), callerNodeId);
-                        return { content: [{ type: "text", text: result.text }], details: result };
+                        const result = await gc.readNodeOverview(workspaceId, ownerUserId ?? null, String(args?.nodeId ?? ""), callerNodeId);
+                        return withReadError({ content: [{ type: "text", text: result.text }], details: result }, result);
                     },
                 };
             }
@@ -660,7 +688,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     parameters,
                     execute: async (_id: string, args: any) => {
                         if (temporaryChatRefuses(callerNodeId, paneArgumentNodeIds(args))) return temporaryChat();
-                        const result = inspectPaneTool(paneBinding, {
+                        const result = await inspectPaneAnywhere(paneBinding, {
                             paneId: typeof args?.paneId === "string" ? args.paneId : undefined,
                             nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                             runId: typeof args?.runId === "string" ? args.runId : undefined,
@@ -681,7 +709,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     parameters,
                     execute: async (_id: string, args: any) => {
                         if (temporaryChatRefuses(callerNodeId, paneArgumentNodeIds(args))) return temporaryChat();
-                        const result = readPaneOutputTool(paneBinding, {
+                        const result = await readPaneOutputAnywhere(paneBinding, {
                             paneId: typeof args?.paneId === "string" ? args.paneId : undefined,
                             nodeId: typeof args?.nodeId === "string" ? args.nodeId : undefined,
                             runId: typeof args?.runId === "string" ? args.runId : undefined,
@@ -760,8 +788,8 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                         const result = await sendToThreadTool(
                             { ownerUserId: ownerUserId ?? null, workspaceId, nodeId, isAgentRun: false },
                             {
-                                nodeId: args?.nodeId, text: args?.text, requestApproval: args?.requestApproval,
-                                wait: args?.wait, wake: args?.wake, timeoutMs: args?.timeoutMs,
+                                nodeId: args?.nodeId, workspaceId: args?.workspaceId, title: args?.title, text: args?.text,
+                                requestApproval: args?.requestApproval, wait: args?.wait, wake: args?.wake, timeoutMs: args?.timeoutMs,
                             },
                             askUserThreadMessageApprover(piAskUserChannel(opts.requestUserInput, signal)),
                             undefined,
@@ -902,15 +930,15 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                     ...(toolName === "delete_artifact" ? { executionMode: "sequential" as const } : {}),
                     execute: async (_id: string, args: any, signal?: AbortSignal) => {
                         const { __tool_use_purpose: _purpose, ...input } = (args ?? {}) as Record<string, unknown>;
-                        let deleted: DeletedArtifact | undefined;
+                        const deleted: DeletedArtifact[] = [];
                         // A delete's own single-use card on the question channel (like a
                         // scheduled job change); without the channel nothing is deleted.
                         const result = await artifactTool(toolName, { ownerUserId: ownerUserId ?? null, workspaceId, cwd }, input, {
                             approve: askUserApprover<ArtifactApprovalRequest>(piAskUserChannel(opts.requestUserInput, signal), "Artifacts"),
-                            onDeleted: (value) => { deleted = value; },
+                            onDeleted: (value) => { deleted.push(value); },
                         });
-                        // eventMapper reports details.deleted to the thread's stream (artifact_deleted).
-                        return { ...result, details: { ...result, ...(deleted ? { deleted } : {}) } };
+                        // eventMapper reports each of details.deleted to the thread's stream (artifact_deleted).
+                        return { ...result, details: { ...result, ...(deleted.length > 0 ? { deleted } : {}) } };
                     },
                 };
             }

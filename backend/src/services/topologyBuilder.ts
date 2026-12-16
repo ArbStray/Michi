@@ -83,14 +83,15 @@ function buildNodeJson(
   n: NodeRecord,
   incoming: EdgeRecord[],
   currentNodeId: string | undefined,
+  refOf: (id: string) => string,
 ): NodeJson {
-  const out: NodeJson = { id: n.id, title: n.title };
+  const out: NodeJson = { id: refOf(n.id), title: n.title };
   if (!n.parent_node_id) out.root = true;
   if (n.id === currentNodeId) out.current = true;
-  if (n.parent_node_id) out.parent = n.parent_node_id;
-  const mergeSources = incoming.filter((e) => e.kind === 'merge').map((e) => e.source_node_id);
+  if (n.parent_node_id) out.parent = refOf(n.parent_node_id);
+  const mergeSources = incoming.filter((e) => e.kind === 'merge').map((e) => refOf(e.source_node_id));
   if (mergeSources.length) out.merge_sources = mergeSources;
-  const links = incoming.filter((e) => e.kind === 'link').map((e) => e.source_node_id);
+  const links = incoming.filter((e) => e.kind === 'link').map((e) => refOf(e.source_node_id));
   if (links.length) out.links = links;
   return out;
 }
@@ -136,8 +137,13 @@ export function buildTopology(
   db: DatabaseSync,
   workspaceId: string,
   currentNodeId?: string,
-  options: { includeScheduledRuns?: boolean } = {},
+  options: {
+    includeScheduledRuns?: boolean;
+    /** How node and thread ids are written; another machine's caller reads them as its references (globalContext.EntityRefOf). */
+    refOf?: (id: string) => string;
+  } = {},
 ): TopologyResult {
+  const refOf = options.refOf ?? ((id: string) => id);
   const wsRow = db
     .prepare('SELECT id, name FROM workspaces WHERE id = ?')
     .get(workspaceId) as unknown as { id: string; name: string } | undefined;
@@ -216,11 +222,11 @@ export function buildTopology(
     const rootNode = treeNodes.find((n) => !n.parent_node_id);
     const resolvedTitle = hidden.has(tree.root_node_id) ? null : tree.name ?? rootNode?.title ?? null;
     const t: ThreadJson = {
-      id: tree.id,
+      id: refOf(tree.id),
       title: resolvedTitle,
       node_count: nodeCount,
       nodes: treeNodes.map((n) =>
-        buildNodeJson(n, incomingEdgesByTarget.get(n.id) ?? [], currentNodeId),
+        buildNodeJson(n, incomingEdgesByTarget.get(n.id) ?? [], currentNodeId, refOf),
       ),
     };
     // Attach the most recent overview entry (if any node in this tree has one).
@@ -250,7 +256,7 @@ export function buildTopology(
     threads,
   };
   if (currentTreeId && currentNodeId) {
-    payload.current = { thread: currentTreeId, node: currentNodeId };
+    payload.current = { thread: refOf(currentTreeId), node: refOf(currentNodeId) };
   }
 
   const serialize = (p: TopologyJson) => JSON.stringify(p, null, 2);

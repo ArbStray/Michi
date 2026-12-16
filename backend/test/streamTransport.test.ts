@@ -342,6 +342,30 @@ test('forwards terminal streams, input and resize with their own methods only', 
   assert.equal(f.requests.length, allowed.length);
 });
 
+test('command runs allow only output streams through the mux, including remote proxies', async t => {
+  const f = await fixture(t);
+  const { socket, frames } = await f.connect();
+  const id = 'run-0123456789abcdef';
+  const allowed = [
+    `/api/command-runs/${id}/stream?after=12&instance=abc&clientId=w1`,
+    `/api/backend-connections/remote/proxy/command-runs/${id}/stream?clientId=p1`,
+  ];
+  allowed.forEach((path, i) => socket.send(JSON.stringify({ type: 'open', id: `ok-${i}`, path, method: 'GET' })));
+  await until(() => allowed.every((_, i) => frames.some(frame => frame.type === 'headers' && frame.id === `ok-${i}`)));
+  assert.deepEqual(f.requests.map(request => request.path).sort(), [...allowed].sort());
+  const rejected = [
+    { path: `/api/command-runs/${id}/stream`, method: 'POST' },
+    { path: `/api/command-runs/${id}/stop`, method: 'POST' },
+    { path: `/api/command-runs/${id}`, method: 'DELETE' },
+    { path: '/api/command-runs', method: 'POST' },
+    { path: '/api/command-runs', method: 'GET' },
+    { path: '/api/command-runs/not-a-run/stream', method: 'GET' },
+  ];
+  rejected.forEach((open, i) => socket.send(JSON.stringify({ type: 'open', id: `no-${i}`, ...open })));
+  await until(() => frames.filter(frame => frame.type === 'error').length === rejected.length);
+  assert.equal(f.requests.length, allowed.length);
+});
+
 test('dictation permits only GET stream and POST audio through the mux', async t => {
   const f = await fixture(t);
   const { socket, frames } = await f.connect();

@@ -158,9 +158,9 @@ export function stepView(tool: ToolCallState, recovered: boolean, roots: readonl
     rest: error || stepDetail(tool, roots),
     restKind: error ? 'error' : 'cmd',
     frag: isStoppedStatus(tool.status) ? { tone: 'calm', text: 'stopped' }
-      : !failed ? null
-        : recovered ? { tone: 'calm', text: 'rerun passed' }
-          : denied ? { tone: 'calm', text: 'denied' }
+      : denied ? { tone: 'calm', text: 'denied' }
+        : !failed ? null
+          : recovered ? { tone: 'calm', text: 'rerun passed' }
             : redirected ? { tone: 'calm', text: 'redirected' }
               : code !== undefined ? { tone: 'danger', text: `exit${NBSP}${code}` }
                 : { tone: 'danger', text: 'failed', ...(error ? { srOnly: true } : {}) },

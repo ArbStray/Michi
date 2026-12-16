@@ -14,7 +14,8 @@ import React, {
 } from 'react';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { useKeyboardDismiss } from '../../hooks/useKeyboardDismiss';
-import { onScreenKeyboardUp, useKeyboardFit } from '../../hooks/useKeyboardInset';
+import { onScreenKeyboardUp } from '../../hooks/useKeyboardInset';
+import { isIOS, useKeyboardLift } from '../../hooks/useKeyboardLift';
 import { DUR, EASE, KEYBOARD_MOVE } from '../../motion/tokens';
 import { boxOf, composerGhost, type Box, composerMotionAllowed, morphComposer, snapshotComposer, type ComposerSnapshot } from './composerMorph';
 
@@ -66,6 +67,8 @@ export interface ComposerShellProps {
   onDrop?: (e: DragEvent<HTMLDivElement>) => void;
   /** TPane only: how far a phone keyboard lifts the floating card, so the transcript keeps room under it. */
   onKeyboardLift?: (px: number) => void;
+  /** Focus or input in the message field, including a field that was already focused. */
+  onInputActivity?: () => void;
 }
 
 export interface ComposerShellHandle {
@@ -250,6 +253,23 @@ const FIELD = [
 /** A pressable composer control: chips (+, @, agent, model) and action buttons. */
 const TOOLBAR_CONTROL = 'button, [role="button"], .t-toolbar-chip, .t-action-btn';
 
+/** Safari reads the field's position at focus time to decide whether to pan. */
+function holdFieldForFocus(el: HTMLElement): void {
+  const box = el.getBoundingClientRect();
+  const dy = Math.round(window.innerHeight / 4 - box.height / 2 - box.top);
+  const transform = el.style.transform;
+  el.style.transform = `translate(-9999px, ${dy}px)`;
+  let timer = 0;
+  const restore = () => {
+    el.removeEventListener('focus', restore);
+    window.clearTimeout(timer);
+    el.style.transform = transform;
+  };
+  el.addEventListener('focus', restore);
+  // A cancelled press may never focus. Restore before the next paint either way.
+  timer = window.setTimeout(restore, 0);
+}
+
 /**
  * Pure-visual composer shell. Owns the card frame (border, shadow,
  * focus state) and the caret/toolbar row layout. Knows nothing about
@@ -285,11 +305,9 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
     const [isFocused, setIsFocused] = useState(false);
     const phone = usePhoneLayout();
     const canCollapse = collapsible && phone;
-    // While its field has focus on a phone, the floating card rides on the
-    // keyboard: iOS pans the page only as far as the caret, which left the
-    // send row under the keyboard's form bar. The phone's pane runs to the
-    // layout viewport's bottom, so the keyboard's inset is the lift.
-    const keyboard = useKeyboardFit(phone && isFocused && position === 'absolute');
+    // The page stays still at focus; the card and its transcript clearance
+    // rise together, including the iPhone's floating form bar.
+    const { keyboard, liftForKeyboard } = useKeyboardLift(phone && isFocused && position === 'absolute');
     const keyboardLift = keyboard?.bottom ?? 0;
     const onKeyboardLiftRef = useRef(onKeyboardLift);
     onKeyboardLiftRef.current = onKeyboardLift;
@@ -466,6 +484,10 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
       if (target.closest(TOOLBAR_CONTROL) || target.closest('.composer-pre-blocks-scroll, [data-composer-pre-block]') || fieldHasFocus()) return;
       const el = field();
       if (!el) return;
+      if (position === 'absolute' && isIOS()) {
+        holdFieldForFocus(el);
+        liftForKeyboard();
+      }
       el.focus({ preventScroll: true });
       if (el instanceof HTMLTextAreaElement) {
         el.setSelectionRange(el.value.length, el.value.length);
@@ -477,6 +499,14 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         selection?.removeAllRanges();
         selection?.addRange(range);
       }
+    };
+
+    const handleMouseDownCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (position !== 'absolute' || !isIOS() || fieldHasFocus()) return;
+      const el = field();
+      if (!el?.contains(e.target as Node)) return;
+      holdFieldForFocus(el);
+      liftForKeyboard();
     };
 
     // Phone: pressing a toolbar control that does not open a menu (+, @,
@@ -544,6 +574,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         data-collapsed={collapsed || undefined}
         onFocus={() => { setIsFocused(true); if (canCollapse) engage(); }}
         onClickCapture={canCollapse ? handleClickCapture : undefined}
+        onMouseDownCapture={phone ? handleMouseDownCapture : undefined}
         onMouseDown={phone ? handleMouseDown : undefined}
         onCompositionStart={hintAsPlaceholder ? () => setComposing(true) : undefined}
         onCompositionEnd={hintAsPlaceholder ? () => setComposing(false) : undefined}
@@ -595,6 +626,8 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
         )}
         <div
           className="terminal-composer__input"
+          onFocus={props.onInputActivity}
+          onInput={props.onInputActivity}
           style={{
             display: 'flex',
             alignItems: 'flex-start',

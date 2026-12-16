@@ -21,9 +21,10 @@ import { linkedConversationWaits, useLiveThreads } from '../liveThreads';
 import { isImeComposing } from '../../../../../lib/ime';
 import { addRowOp, boardColumnTakes, boardDropOps, boardDropRefusal, boardKeyValue, boardReorderOps, cellEditLabel, rowMoveBackOp } from '../dbOps';
 import { TaskCardBody, taskCardDescribedBy } from './TaskCard';
+import { FoldLine } from '../../../FoldLine';
 import { GroupHeading, groupSums, RowFacts, rowTitle, useReportDrawn } from './RowBits';
-import type { DbViewProps } from './viewTypes';
-import { EASE, SPRING } from '../../../../../motion/tokens';
+import type { DbGroupFold, DbViewProps } from './viewTypes';
+import { EASE, TRANSITION } from '../../../../../motion/tokens';
 
 /** Cards drawn per column before "N more" (Michi pages a column past 200). */
 export const BOARD_PAGE = 200;
@@ -68,7 +69,7 @@ const still: SortingStrategy = () => null;
 /** The carried card settling into its place: as a sheet put down, not a spring. */
 const DROP = { duration: 180, easing: `cubic-bezier(${EASE.drawer.join(',')})` };
 /** Cards that change column travel there; the rest of each column closes up or makes room. */
-const CARD_MOTION = { layout: SPRING.soft };
+const CARD_MOTION = { layout: TRANSITION.travel };
 /** A card travelling to another column passes over the ones it leaves. */
 const LIFT: CSSProperties = { position: 'relative', zIndex: 1 };
 /** The longest a lift lasts (a hold, not a motion timing): it drops then if no trip has ended it. */
@@ -178,6 +179,10 @@ export function findBoardCard(root: ParentNode | null, column: string | null, ro
   return cardsIn(root, column).find((el) => el.dataset.threadId === row) ?? null;
 }
 
+/** The line that opens and folds a column. */
+const foldToggleOf = (root: ParentNode | null, column: string) =>
+  [...(root?.querySelectorAll<HTMLElement>('.michi-db-col') ?? [])].find((el) => el.dataset.column === column)?.querySelector<HTMLElement>('.michi-db-col__head button') ?? null;
+
 /**
  * Whether a card let go over a column but not over a card was dropped below the
  * column's last card, where the pointer is, not where the carried card's top
@@ -211,11 +216,21 @@ const collide: CollisionDetection = (args) => {
  * that value; inside its column it puts the card in order, unless the view
  * sorts its rows. On All threads only In progress and Done take a card. A
  * column's + adds a card there, except on All tasks, which also keeps the order
- * its cards have on their workspace's own board.
+ * its cards have on their workspace's own board. A column folded shut (a task
+ * board's Done) draws its heading and no cards, and takes a card all the same.
  */
-export function BoardView({ db, view, config, groups, groupColumn: by, prefs, edit, handlers, threadOf, now, notice, onDrawn }: DbViewProps) {
+export function BoardView({ db, view, config, groups, groupColumn: by, prefs, edit, handlers, threadOf, now, notice, onDrawn, fold }: DbViewProps) {
   const [shown, setShown] = useState<Record<string, number>>({});
-  const limits = useMemo(() => groups.map((g) => shown[slot(g.key)] ?? BOARD_PAGE), [groups, shown]);
+  const shut = fold && !fold.open ? fold.key : undefined;
+  // Opened again, a column starts from its first page.
+  const foldColumn = useMemo<DbGroupFold | undefined>(() => fold && {
+    ...fold,
+    toggle: () => {
+      setShown(({ [slot(fold.key)]: _, ...rest }) => rest);
+      fold.toggle();
+    },
+  }, [fold]);
+  const limits = useMemo(() => groups.map((g) => (g.key === shut ? 0 : shown[slot(g.key)] ?? BOARD_PAGE)), [groups, shown, shut]);
   const drawn = useMemo(() => groups.map((g, i) => g.rows.slice(0, limits[i])), [groups, limits]);
   // Another view or grouping is another board: nothing put down, arriving or travelling carries over to it.
   const scope = `${view.id}\n${by?.id ?? ''}`;
@@ -293,11 +308,12 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
   useLayoutEffect(() => {
     const want = refocus.current;
     if (!want) return;
-    const el = findBoardCard(boardRef.current, want.column, want.row);
+    // Put into a column folded shut, the card is not drawn: focus goes to the line that opens the column.
+    const el = want.column !== null && want.column === shut ? foldToggleOf(boardRef.current, want.column) : findBoardCard(boardRef.current, want.column, want.row);
     if (!el) return;
     refocus.current = null;
     el.focus();
-  }, [columns]);
+  }, [columns, shut]);
   const sensors = useSensors(useSensor(PointerSensor, POINTER), useSensor(KeyboardSensor, KEYBOARD));
   // Each column's sortable ids stay one array while they are the same ids, so its cards are not all drawn again.
   const sortRef = useRef(new Map<string, string[]>());
@@ -440,37 +456,45 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
             const count = g.count + (counts?.[i] ?? 0);
             const group = count === g.count ? g : { ...g, count };
             const arrived = arrivals.get(slot(g.key));
+            const folds = !!fold && g.key === fold.key;
+            const closed = folds && !fold.open;
+            // Folded shut, no card is drawn to arrive: the check settles for the ones put down here.
+            const cheer = closed ? live.filter((l) => !l.order && l.to === g.key).map((l) => l.row.id).join(' ') : arrived?.join(' ');
+            const cards = columns[i].map((row, j) => (
+              <BoardCard
+                key={row.id}
+                db={db}
+                row={row}
+                column={g.key}
+                sortId={sortIds[i][j]}
+                layoutId={once ? layoutIdOf(row.id) : undefined}
+                layoutKey={drag ? CARRYING : sortIds[i]}
+                lift={!!arrived?.includes(row.id) && !movedTo.has(row.id)}
+                facts={facts}
+                thread={threadOf(row.id)}
+                now={now}
+                handlers={handlers}
+                movable={movable}
+              />
+            ));
             return (
               <BoardColumn
                 key={slot(g.key)}
                 columnKey={g.key}
                 name={label(g.key)}
-                head={<GroupHeading db={db} column={by} group={group} showCount={prefs.showCounts} sums={groupSums(db, g, db.columns, prefs.sums)} roll cheer={arrived?.join(' ')} />}
+                // A folding column's count is what its line says, whatever the view shows on the others.
+                head={<GroupHeading db={db} column={by} group={group} showCount={prefs.showCounts || folds} sums={groupSums(db, g, db.columns, prefs.sums)} roll cheer={cheer} />}
+                fold={folds ? foldColumn : undefined}
                 over={here && !refused}
                 refused={refused}
-                rest={g.rows.length + (counts?.[i] ?? 0) - columns[i].length}
+                rest={closed ? 0 : g.rows.length + (counts?.[i] ?? 0) - columns[i].length}
                 onMore={() => setShown((s) => ({ ...s, [slot(g.key)]: (s[slot(g.key)] ?? BOARD_PAGE) + BOARD_PAGE }))}
-                addLabel={addable ? (tasks ? 'New task' : 'New') : undefined}
+                addLabel={addable && !closed ? (tasks ? 'New task' : 'New') : undefined}
                 onAdd={(text) => add(g.key, text)}
               >
                 <SortableContext items={sortIds[i]} strategy={reorder ? verticalListSortingStrategy : still}>
-                  {columns[i].map((row, j) => (
-                    <BoardCard
-                      key={row.id}
-                      db={db}
-                      row={row}
-                      column={g.key}
-                      sortId={sortIds[i][j]}
-                      layoutId={once ? layoutIdOf(row.id) : undefined}
-                      layoutKey={drag ? CARRYING : sortIds[i]}
-                      lift={!!arrived?.includes(row.id) && !movedTo.has(row.id)}
-                      facts={facts}
-                      thread={threadOf(row.id)}
-                      now={now}
-                      handlers={handlers}
-                      movable={movable}
-                    />
-                  ))}
+                  {/* A folding column's cards leave together, as one element: taken out one by one, each measures the page again (seconds for 200). */}
+                  {closed ? null : folds ? <div className="michi-db-col__cards">{cards}</div> : cards}
                 </SortableContext>
               </BoardColumn>
             );
@@ -488,11 +512,16 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
   );
 }
 
-/** One column: its heading, its cards (a page at a time), a drop target even when empty, and its + at the foot. While a card it will not take is over it, it says why. */
-function BoardColumn({ columnKey, name, head, over, refused, rest, onMore, addLabel, onAdd, children }: {
+/**
+ * One column: its heading, its cards (a page at a time), a drop target even when empty, and its + at the foot.
+ * While a card it will not take is over it, it says why. A column that folds has its heading as the line that
+ * opens and folds it (UX-PD-02).
+ */
+function BoardColumn({ columnKey, name, head, fold, over, refused, rest, onMore, addLabel, onAdd, children }: {
   columnKey: string | null;
   name: string;
   head: React.ReactNode;
+  fold?: DbGroupFold;
   over: boolean;
   refused: string | null;
   rest: number;
@@ -515,7 +544,9 @@ function BoardColumn({ columnKey, name, head, over, refused, rest, onMore, addLa
       data-over={over ? 'true' : undefined}
       data-refused={refused ? 'true' : undefined}
     >
-      <header className="michi-db-col__head">{head}</header>
+      <header className="michi-db-col__head">
+        {fold ? <FoldLine className="michi-db-fold" lead={null} open={fold.open} onToggle={fold.toggle}>{head}</FoldLine> : head}
+      </header>
       {children}
       {over && <div className="michi-db-col__drop" aria-hidden="true" />}
       {refused && <p className="michi-db-col__note">{refused}</p>}

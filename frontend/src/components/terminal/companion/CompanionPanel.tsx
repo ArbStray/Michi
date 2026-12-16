@@ -44,7 +44,8 @@ import { ActionMenu } from '../../ui/ActionMenu';
 import { ensureCompanionTurnSource } from '../../../state/companion/companionTurnSource';
 import { DUR, EASE } from '../../../motion/tokens';
 import { PANE_DOCK_EVENT, paneEntrance } from '../paneMotion';
-import { companionWaitingItems } from '../../../state/companion/companionToday';
+import { companionScheduledRunTarget, companionWaitingItems } from '../../../state/companion/companionToday';
+import { requestOpenScheduledRun } from '../../../state/attentionOpenRequests';
 import { MetaChatRevealPageContext } from '../spaces/metaChat/metaChatRevealPage';
 import { PAGE_HELPER_DRAFT_EVENT, type PageHelperDraftRequest } from '../../../state/pages/pageHelperDraft';
 import { AssistantApiError, resetAssistant } from '../../../services/api/assistant';
@@ -54,6 +55,7 @@ import { CompanionActivity } from './CompanionActivity';
 import { CompanionChatTab } from './CompanionChatTab';
 import { CompanionToday } from './CompanionToday';
 import { openCompanionSettings, useOpenCompanionTarget } from './companionTargets';
+import { showPeerApproval } from '../../../state/peerApprovals';
 import './companion.css';
 
 // What each message to V carries is read when the user sends it, panel shown or not (F1a-review #1).
@@ -144,6 +146,11 @@ async function startNewConversation(nodeId: string): Promise<void> {
 function statusParts(text: string): [string, string | null] {
   const at = text.indexOf(' · ');
   return at < 0 ? [text, null] : [text.slice(0, at), text.slice(at + ' · '.length)];
+}
+
+/** The agent's dot in its status tone; while it works the spinner turns in the dot's place. */
+function CompanionAvatar({ tone = 'off' }: { tone?: string }) {
+  return <span className={tone === 'working' ? 'companion-avatar term-dot-i--run' : 'companion-avatar'} data-tone={tone} aria-hidden="true" />;
 }
 
 function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose, onHistory, onActivity, todayRef, moreRef }: {
@@ -261,12 +268,12 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
   if (compact) {
     // A phone: one row, the name then the tabs. The dot keeps the status's tone; its words show,
     // in the place of Needs you, only when they ask for something or say Michi is off: a check-in's
-    // Stop, Authentication expired, a source it can't check, Off. While it works the dot pulses alone.
+    // Stop, Auth expired — refresh your credentials, a source it can't check, Off. While it works the spinner turns alone.
     const notable = !!line && (!!line.stoppable || line.tone === 'warn' || line.tone === 'off');
     return (
       <header className="companion-head" data-compact="">
         <div className="companion-head__top">
-          <span className="companion-avatar" data-tone={line?.tone ?? 'off'} aria-hidden="true" />
+          <CompanionAvatar tone={line?.tone} />
           <span className="companion-head__name" title={name}>{name}</span>
           {tabs}
           {notable ? status : needsPill}
@@ -284,7 +291,7 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
           <>
             <span className="companion-caption-edge" aria-hidden="true" />
             <div className="companion-caption" data-companion-caption="">
-              <span className="companion-avatar" data-tone={line?.tone ?? 'off'} aria-hidden="true" />
+              <CompanionAvatar tone={line?.tone} />
               <span className="companion-head__name" title={name}>{name}</span>
               {status}
             </div>
@@ -304,7 +311,7 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
   return (
     <header className="companion-head">
       <div className="companion-head__top">
-        <span className="companion-avatar" data-tone={line?.tone ?? 'off'} aria-hidden="true" />
+        <CompanionAvatar tone={line?.tone} />
         <span className="companion-head__name" title={name}>{name}</span>
         {status}
         {actions}
@@ -415,6 +422,18 @@ function CompanionPanel({ narrow, page, covered, settled }: {
 
   const onOpenItem = useCallback((item: CompanionItemDto) => {
     if (item.status === 'new') markCompanionItemsSeen([item.id]);
+    // A new thread another machine asks to start: no conversation yet, so the corner card that answers it comes up.
+    if (typeof item.facts.peerApproval === 'string') {
+      if (narrow) closeCompanionPanel();
+      showPeerApproval(item.facts.peerApproval);
+      return;
+    }
+    const scheduled = companionScheduledRunTarget(item);
+    if (scheduled) {
+      if (narrow) closeCompanionPanel();
+      requestOpenScheduledRun(scheduled);
+      return;
+    }
     if (!item.target) return;
     const target = item.target;
     // Over the page in a narrow window an item closes the panel, a link here and a

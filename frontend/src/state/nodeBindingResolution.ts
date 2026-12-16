@@ -54,11 +54,14 @@ export interface PendingNodeBindingOverride {
  * new runtime's catalog to populate them.
  */
 export function resolveNodeBinding(
-  node: Pick<ChatNodeState, 'runtimeId' | 'providerId' | 'modelId' | 'reasoning'> | null | undefined,
+  node: Pick<ChatNodeState, 'runtimeId' | 'providerId' | 'modelId' | 'reasoning' | 'nextModelSelection'> | null | undefined,
   agentStatus: AgentStatus | null | undefined,
   pendingOverride?: PendingNodeBindingOverride | null,
   providers?: readonly AgentProviderInfo[],
 ): ResolvedNodeBinding {
+  if (node?.nextModelSelection && node.nextModelSelection.runtimeId === node.runtimeId) {
+    node = { ...node, modelId: node.nextModelSelection.modelId, reasoning: node.nextModelSelection.reasoning };
+  }
   const effectiveRuntime =
     pendingOverride?.runtime ??
     node?.runtimeId ??

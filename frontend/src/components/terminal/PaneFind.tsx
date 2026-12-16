@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { usePaneVisibilityTransition } from './paneStatusMotion';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
 import { isImeComposing } from '../../lib/ime';
-import { flashMatchOverlay, usePaneFindMatches } from './paneFindMatches';
+import { usePaneFindMatches } from './paneFindMatches';
 import { revealFindMatch } from './findFolds';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons';
 
@@ -12,7 +12,7 @@ export interface PaneFindProps {
   rootRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   /**
-   * Brings a visited match into view and flashes it; returns what lets it
+   * Brings a visited match into view; returns what lets it
    * go when the next one is visited. The chat pane passes its jumpToMessage,
    * which holds the match while a streaming reply grows below it. Without
    * it, the match is scrolled to once.
@@ -51,7 +51,7 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
   const [debounced, setDebounced] = useState('');
   const [currentIdx, setCurrentIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const cancelFlashRef = useRef<(() => void) | null>(null);
+  const cancelVisitRef = useRef<(() => void) | null>(null);
   const searchedQuery = onSearch ? searched ?? '' : debounced;
   const [matches, recollect] = usePaneFindMatches(rootRef, open ? searchedQuery : '');
 
@@ -106,10 +106,10 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
     return () => { highlights.delete(HIGHLIGHT_NAME); };
   }, [matches]);
 
-  useEffect(() => () => cancelFlashRef.current?.(), []);
+  useEffect(() => () => cancelVisitRef.current?.(), []);
 
   // A new query starts from its first match. Typing only updates the
-  // highlight and counter; scrolling and the flash wait for Enter or the
+  // highlight and counter; scrolling waits for Enter or the
   // prev/next buttons. A transcript change (a streaming reply) keeps the place.
   useEffect(() => {
     setCurrentIdx(0);
@@ -128,13 +128,13 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
     // this commit; the list is read again so it holds the opened text.
     const root = rootRef.current;
     if (root && revealFindMatch(range, root)) range = recollect()[next] ?? range;
-    cancelFlashRef.current?.();
+    cancelVisitRef.current?.();
     if (onVisitMatch) {
-      cancelFlashRef.current = onVisitMatch(range);
+      cancelVisitRef.current = onVisitMatch(range);
       return;
     }
+    cancelVisitRef.current = null;
     range.startContainer.parentElement?.scrollIntoView({ block: 'center', behavior: smoothScrollBehavior() });
-    cancelFlashRef.current = flashMatchOverlay(range);
   }
 
   return (

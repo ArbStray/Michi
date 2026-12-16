@@ -12,6 +12,7 @@ import { WORKFLOW_CHIP, WORKFLOW_NEEDS_YOU_CHIP } from './workflows/workflowPres
 const ATTENTION_CHIP: Record<Exclude<RowAttention, 'none'>, { label: string; color: string }> = {
   waiting: WORKFLOW_NEEDS_YOU_CHIP,
   failed: WORKFLOW_CHIP.failed,
+  paused: WORKFLOW_CHIP.paused,
 };
 
 /**
@@ -22,6 +23,7 @@ const ATTENTION_CHIP: Record<Exclude<RowAttention, 'none'>, { label: string; col
 const ATTENTION_LABEL: Record<Exclude<RowAttention, 'none'>, string> = {
   waiting: 'needs you',
   failed: 'last turn failed',
+  paused: 'paused until signed in',
 };
 
 /** The row's name plus its state, for `aria-label`. */
@@ -30,8 +32,9 @@ export function attentionLabel(parts: ReadonlyArray<string | false | undefined>,
 }
 
 /**
- * A sidebar row's state, in words and no fill: a turn waiting on you, or a
- * last turn that failed (R2, see RowAttention). Nothing in every other state —
+ * A sidebar row's state, in words and no fill: a turn waiting on you, a
+ * last turn that failed, or one paused until its machine is signed in again
+ * (R2, see RowAttention). Nothing in every other state —
  * running, open and unread stay the rail's and the dot's job.
  *
  * A two-line card row puts it on its workspace line after a `·` (`sep`), so

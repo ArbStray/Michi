@@ -8,6 +8,8 @@ import { prunePageRevisionSnapshots } from './pages/repository';
 import { pruneToolOutputs } from './repository/toolOutputs';
 import { pruneTurnChanges } from './repository/turnChanges';
 import { TURN_CHANGES_KEPT_DAYS } from './review/turnChanges';
+import { mainThreadDb } from './turnPersistence.mainAdapter';
+import { pruneTurnStreamEvents } from './turnStreamEvents';
 
 /**
  * The retention sweep: data the owner keeps only for a while (2026-11-29,
@@ -47,6 +49,8 @@ export const DATA_RETENTION_STEPS: readonly RetentionStep[] = [
   { name: 'agentRunEvents', prune: (now) => pruneAgentRunEvents(now, 10) },
   // A turn's diff is at most 1 MiB (TURN_CHANGES_MAX_BYTES); 20 is at most 20 MiB of text set to NULL.
   { name: 'turnChanges', prune: (now) => pruneTurnChanges(now, TURN_CHANGES_KEPT_DAYS, 20) },
+  // A turn's replay rows are about its answer and tool output once (turnStreamEvents.ts); 20 turns a batch.
+  { name: 'turnStreamEvents', prune: (now) => pruneTurnStreamEvents(mainThreadDb, now, 20) },
 ];
 
 /** A step stops after this many batches in one sweep; the next sweep carries on. */

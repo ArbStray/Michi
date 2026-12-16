@@ -4,7 +4,7 @@ import type { AgentStatus, PermissionRequest, TreeMessagePageEntry } from '../se
 import type { MentionKind, MentionRecord } from '../components/mentions';
 import type { AttachmentRef } from '../lib/composerAttachments';
 import type { UserInputAnswer, UserInputQuestion } from '../services/chatStreamEvents';
-import type { AgentRunWakeSource, AutoContinueSource, BranchOverviewEntry, LeanNodeField, StartedFromSource, SteeringReport, TurnEndMark } from 'michi-shared';
+import type { AgentRunWakeSource, AutoContinuePlan, AutoContinueSource, BranchOverviewEntry, CrWakeSource, LeanNodeField, StartedFromSource, SteeringReport, TurnEndMark } from 'michi-shared';
 import type { CompanionPostMetadata, CompanionSendSource, CompanionTurnMetadata, DurableMessageMetadata, NarrationOption, ThreadMessageSource, TurnStartAssistantMetadata } from 'michi-shared';
 import type { PaneItem, PaneLauncherChoice } from './paneItems';
 
@@ -183,6 +183,7 @@ export interface UserSendMeta {
   providerId?: string;
   modelId?: string;
   reasoning?: AgentReasoning | null;
+  manualModelSelection?: boolean;
   /**
    * The send isn't the composer's (a prompt the ⌘J assistant was asked to
    * send, a reply to a selection): leave the node's composer draft as it is.
@@ -198,7 +199,7 @@ export interface UserSendMeta {
 }
 
 /** Runtime binding fields a send or retry passes through to ensureSession. */
-export type SendBindingMeta = Pick<UserSendMeta, 'runtimeId' | 'providerId' | 'modelId' | 'reasoning'>;
+export type SendBindingMeta = Pick<UserSendMeta, 'runtimeId' | 'providerId' | 'modelId' | 'reasoning' | 'manualModelSelection'>;
 
 export interface CreateChildChatOptions {
   anchorMessageId?: string;
@@ -258,6 +259,8 @@ export interface ChatMessage {
    * got; the transcript draws it as one line, the text a click away.
    */
   agentRunWake?: AgentRunWakeSource;
+  /** User messages: Michi sent this one because a CR the chat follows changed; its source line names the CR. */
+  crWake?: CrWakeSource;
   /** User messages: the first of a conversation Michi opened from a Today item or a spawning chat, which its source line names. */
   startedFrom?: StartedFromSource;
   /** Unix ms when this message was created (user) or when the assistant turn began. Optional - legacy persisted messages lack it. */
@@ -454,6 +457,8 @@ export interface ChatNodeState {
   providerId?: string | null;
   modelId?: string | null;
   reasoning?: AgentReasoning | null;
+  /** Authoritative next-turn selection: the pending choice, or the committed binding after it applies. */
+  nextModelSelection?: Pick<import('michi-shared').PendingChatModelChange, 'runtimeId' | 'modelId' | 'reasoning'> | null;
   /** Live catalog for this session; refreshed on reconnect, never a global default. */
   sessionState?: AgentSessionState;
   commandResult?: { command: string; status: 'running' | 'completed' | 'error'; message: string };
@@ -631,6 +636,16 @@ export interface ChatNodeState {
   warning?: import('michi-shared').RuntimeWarning | null;
   errorRecoverable?: boolean;
   errorCompletedAt?: number;
+  /** The failed turn's error frame `resetsAt`: when the provider said its usage limit resets (epoch ms). Live only. */
+  errorResetsAt?: number;
+  /**
+   * The continuation Michi waits to start for the failed turn (errorTurnId):
+   * at a usage limit's reset, after a throttle's backoff, or once Auth is
+   * signed in again (backend services/autoContinue.ts). Hydration reads it
+   * from the turn's answer (autoContinuePlan); a live failure leaves it
+   * undefined until its backend is asked (turnStreamEffects). null: none waits.
+   */
+  errorPlan?: AutoContinuePlan | null;
   /**
    * Persisted composer draft for this node. Lets the user switch threads,
    * workspaces, or panes without losing partially-written text and @mentions.
@@ -970,7 +985,9 @@ export type ChatAction =
     }
   | { type: 'recover-original-result'; nodeId: string; turnId: string; assistantId: string; assistant: ChatMessage; lastSeq: number; cursor: 'foreground' | 'background' }
   | { type: 'error-recovery'; nodeId: string; state?: 'checking' | 'unavailable' }
-  | { type: 'error'; nodeId: string; assistantId: string; message: string; errorKind?: string; recoverable?: boolean; completedAt?: number; turnId?: string }
+  /** What the failed turn's backend answered about its continuation, or that the user declined it (null). */
+  | { type: 'error-plan'; nodeId: string; turnId: string; plan: AutoContinuePlan | null }
+  | { type: 'error'; nodeId: string; assistantId: string; message: string; errorKind?: string; recoverable?: boolean; completedAt?: number; resetsAt?: number; turnId?: string }
   | {
       type: 'observer-turn-start';
       nodeId: string;
@@ -1192,6 +1209,8 @@ export interface ChatContextValue {
   rerunLastTurn: (nodeId: string, fromIndex?: number, binding?: SendBindingMeta) => void;
   /** Carry on a turn a restart or expired credentials cut short, or one its answer marks stopped or ended early, with a continuation prompt; the original request is not re-sent. */
   resumeLastTurn: (nodeId: string, binding?: SendBindingMeta) => void;
+  /** Don't resume: the continuation Michi waits to start for the failed turn is withdrawn on its backend; the line turns into a plain failure. */
+  declineAutoContinue: (nodeId: string) => Promise<void>;
   /** Trim from a given user message index and resend with new (edited) text. */
   /** False, and nothing sent, while a turn runs on the conversation. */
   editAndResend: (nodeId: string, fromIndex: number, newText: string, binding?: SendBindingMeta) => boolean;
@@ -1347,7 +1366,7 @@ export interface ChatContextValue {
   /** Open a secure native browser surface. */
   openBrowserPane: (url?: string) => string;
   /** The Terminal open beside the active thread, else a new one in the active workspace (⌃`). Throws without a user workspace. */
-  openTerminalPane: () => string;
+  openTerminalPane: (workspaceId?: string) => string;
   /** Patch serializable pane metadata such as title, URL, or view mode. */
   updatePaneItem: (paneId: string, patch: Partial<PaneItem>) => void;
   /** Non-node pane descriptors, keyed by pane id. Runtime objects never enter React state. */
@@ -1362,6 +1381,8 @@ export interface ChatContextValue {
   focusNonce: number;
   /** The globally-focused chat node id (independent of open panes). null = none. */
   focusedNodeId: string | null;
+  /** Opened unread thread kept in Recent until another conversation or a new turn. */
+  heldUnreadTreeId: string | null;
   setFocusedNodeId: (nodeId: string | null) => void;
   /** How many panes to render side-by-side. Overflow panes live in the tab strip. */
   viewMode: ViewMode;
@@ -1374,7 +1395,7 @@ export interface ChatContextValue {
    * into the outgoing thread's slot.
    */
   openPaneInTree: (projectId: string, treeId: string | null, nodeId: string) => void;
-  closePane: (nodeId: string) => void;
+  closePane: (nodeId: string, reason?: 'phone-budget') => void;
   focusPane: (nodeId: string) => void;
   /** Zoom a pane (focusing it) so it fills the pane strip alone; null ends the zoom. */
   zoomPane: (nodeId: string | null) => void;
@@ -1385,8 +1406,11 @@ export interface ChatContextValue {
   selection: ReadonlySet<string>;
   toggleSelection: (nodeId: string) => void;
   clearSelection: () => void;
-  /** `temporary`: a temporary chat (Home's switch), marked as one at once. */
-  createThread: (modeId?: string, options?: { temporary?: boolean }) => string | null;
+  /**
+   * `temporary`: a temporary chat (Home's switch), marked as one at once.
+   * `beside`: open it as a pane after those on screen, keeping the thread shown.
+   */
+  createThread: (modeId?: string, options?: { temporary?: boolean; beside?: boolean }) => string | null;
   setChatPermissionMode: (nodeId: string, choice: import('michi-shared').ChatPermissionChoice) => Promise<void>;
   /** Save the chat's Ultracode choice; its live session takes it at once. */
   setChatUltracode: (nodeId: string, enabled: boolean) => Promise<void>;
@@ -1515,6 +1539,7 @@ export type ChatProjectsValue = Pick<
   | 'warmFailedError'
   | 'refreshAgentStatus'
   | 'focusedNodeId'
+  | 'heldUnreadTreeId'
   | 'selection'
   | 'hydrated'
   | 'hydrationError'
@@ -1559,6 +1584,7 @@ export type ChatActionsValue = Pick<
   | 'retryLastTurn'
   | 'rerunLastTurn'
   | 'resumeLastTurn'
+  | 'declineAutoContinue'
   | 'editAndResend'
   | 'createChildChat'
   | 'createBlankChild'
@@ -1580,6 +1606,7 @@ export type ChatActionsValue = Pick<
   | 'toggleSelection'
   | 'clearSelection'
   | 'restoreLastDeletion'
+  | 'restoreDeletion'
   | 'createThread'
   | 'archiveTree'
   | 'unarchiveTree'

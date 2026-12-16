@@ -112,6 +112,8 @@ describe('sidebar reveal when opening a search result (navigateToNode)', () => {
     await act(async () => { rootA = (await storeRef.createThread()) ?? ''; });
     await act(async () => { rootB = (await storeRef.createThread()) ?? ''; });
     await act(async () => { childB = await storeRef.createBlankChild(rootB); });
+    // A conversation: a blank branch has no row to reveal.
+    act(() => { storeRef.renameNode(childB, 'Deep'); });
     const treeA = storeRef.activeProject!.trees.find((t) => t.rootNodeId === rootA)!.id;
     const treeB = storeRef.activeProject!.trees.find((t) => t.rootNodeId === rootB)!.id;
 
@@ -149,6 +151,8 @@ describe('sidebar reveal when opening a search result (navigateToNode)', () => {
       let childOld = '';
       await act(async () => { rootOld = (await storeRef.createThread()) ?? ''; });
       await act(async () => { childOld = await storeRef.createBlankChild(rootOld); });
+      // A conversation: a blank branch has no row to reveal.
+      act(() => { storeRef.renameNode(childOld, 'Deep'); });
       // six fresher threads push the first one past THREAD_PREVIEW_LIMIT (5)
       for (let i = 0; i < 6; i++) await act(async () => { await storeRef.createThread(); });
 
@@ -205,6 +209,8 @@ describe('sidebar reveal when opening a search result (navigateToNode)', () => {
     let childB = '';
     await act(async () => { rootB = (await storeRef.createThread()) ?? ''; });
     await act(async () => { childB = await storeRef.createBlankChild(rootB); });
+    // A conversation: a blank branch has no row to reveal.
+    act(() => { storeRef.renameNode(childB, 'Deep'); });
     // tree B stays the ACTIVE tree of wsTarget
 
     await act(async () => { await storeRef.createProject('wsOther', undefined); });

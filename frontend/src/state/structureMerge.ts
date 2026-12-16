@@ -47,7 +47,7 @@ import type { PendingBackendDeletes } from './workspacePersistence';
  * back (serializeNodeRow leaves them out): a re-read takes the backend's
  * value, a cleared one included, whatever this window holds.
  */
-export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'originJobId', 'claimedAt'] as const satisfies ReadonlyArray<keyof ChatNodeState>;
+export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'originJobId', 'claimedAt', 'nextModelSelection'] as const satisfies ReadonlyArray<keyof ChatNodeState>;
 
 /** Questions only the persistence layer can answer (see useWorkspacePersistence). */
 export interface StructureEditGuards {

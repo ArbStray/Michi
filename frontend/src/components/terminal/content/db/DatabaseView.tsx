@@ -6,7 +6,7 @@ import { openMichiAssistant, type MichiAssistantPage } from '../../../../state/c
 import { EMPTY_SELECTION, applySelectionClick, type ThreadSelection } from '../threads/selection';
 import { dialogOf, isEditableTarget, type ThreadItemHandlers } from '../threads/threadItem';
 import { escapeIsForPage } from '../../escapeLayers';
-import { applyView, dateColumn, effectiveConfig, emptyConfig, isThreadsDb, limitGroups, rowsInOrder, startValues, type DbGroup } from './dbModel';
+import { applyView, dateColumn, effectiveConfig, emptyConfig, foldedGroupKey, isThreadsDb, limitGroups, rowsInOrder, startValues, type DbGroup } from './dbModel';
 import { databaseTitle } from './dbLabels';
 import { addRowOp, deleteRowsOps, rowContextItem } from './dbOps';
 import { pickView, readGroupPrefs, writeGroupPrefs, type GroupPrefs } from './dbPrefs';
@@ -23,7 +23,7 @@ import { GalleryView } from './views/GalleryView';
 import { ListView } from './views/ListView';
 import { TableView } from './views/TableView';
 import { TimelineView } from './views/TimelineView';
-import type { DbEdit, DbViewProps } from './views/viewTypes';
+import type { DbEdit, DbGroupFold, DbViewProps } from './views/viewTypes';
 import '../michi.css';
 import '../threads/threads.css';
 import './db.css';
@@ -137,10 +137,21 @@ export function DatabaseView({
 
   const [paging, setPaging] = useState({ view: view.id, limit: ROWS_PAGE });
   const limit = paging.view === view.id ? paging.limit : ROWS_PAGE;
-  const paged = useMemo(
-    () => (drawn === 'board' || drawn === 'calendar' ? { groups, rest: 0 } : limitGroups(groups, limit)),
-    [drawn, groups, limit],
-  );
+  // A task board's Done starts folded each time the view is shown; opening it lasts until then.
+  const foldKey = foldedGroupKey(db, view, groupColumn);
+  const [foldOpen, setFoldOpen] = useState({ view: view.id, open: false });
+  if (foldOpen.view !== view.id) setFoldOpen({ view: view.id, open: false });
+  const fold = useMemo<DbGroupFold | undefined>(() => (foldKey === undefined ? undefined : {
+    key: foldKey,
+    open: foldOpen.open,
+    toggle: () => setFoldOpen((s) => ({ view: s.view, open: !s.open })),
+  }), [foldKey, foldOpen.open]);
+  const paged = useMemo(() => {
+    if (drawn === 'board' || drawn === 'calendar') return { groups, rest: 0 };
+    // The rows a closed fold keeps back are not drawn, so they are not counted against the page either.
+    const closed = drawn === 'table' && fold && !fold.open;
+    return limitGroups(closed ? groups.map((g) => (g.key === fold.key ? { ...g, rows: [] } : g)) : groups, limit);
+  }, [drawn, fold, groups, limit]);
 
   // The rows the view draws, in its reading order: the peek's ↑/↓ and Shift-click ranges go by these.
   const [reported, setReported] = useState<{ view: string; ids: string[] }>({ view: '', ids: [] });
@@ -246,7 +257,7 @@ export function DatabaseView({
   const tabId = (id: string) => `${uid}-tab-${id}`;
   const panelId = `${uid}-panel`;
 
-  const props: DbViewProps = { db, view, config, groups: paged.groups, groupColumn, prefs, edit, handlers, threadOf, now, notice, onDrawn };
+  const props: DbViewProps = { db, view, config, groups: paged.groups, groupColumn, prefs, edit, handlers, threadOf, now, notice, onDrawn, fold };
   let body: React.ReactNode;
   switch (drawn) {
     case 'board': body = <BoardView {...props} />; break;

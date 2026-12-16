@@ -1,5 +1,6 @@
 import { serverEntityId } from '../../config/backendIdentity';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
+import { frameDeadline } from '../../lib/frameDeadline';
 
 /** A block, or a row of a database, to show once its page has rendered it. */
 export interface PageRevealTarget {
@@ -51,8 +52,8 @@ export function flashRevealed(el: Element): () => void {
 }
 /** A jump holds its target until its top keeps still this many frames (TPane jumpToMessage)… */
 const STABLE_FRAMES = 3;
-/** …or this many frames pass. */
-const HOLD_FRAMES = 60;
+/** …or this long passes. */
+const HOLD_MS = 1000;
 /** What the user does to take the scroll back from a hold. */
 const LET_GO = ['wheel', 'touchstart', 'keydown'] as const;
 
@@ -96,7 +97,7 @@ function find(target: PageRevealTarget): { element: HTMLElement; block: boolean 
  */
 function holdCentred(element: HTMLElement, onEnd: () => void): () => void {
   let frame = 0;
-  let frames = 0;
+  const inTime = frameDeadline(HOLD_MS);
   let stable = 0;
   let last = Number.NaN;
   let holding = true;
@@ -112,7 +113,7 @@ function holdCentred(element: HTMLElement, onEnd: () => void): () => void {
     const top = element.getBoundingClientRect().top;
     stable = Math.abs(top - last) < 1 ? stable + 1 : 0;
     last = top;
-    if (stable < STABLE_FRAMES && ++frames < HOLD_FRAMES) frame = requestAnimationFrame(hold);
+    if (stable < STABLE_FRAMES && inTime()) frame = requestAnimationFrame(hold);
     else stop();
   };
   for (const type of LET_GO) window.addEventListener(type, stop, { capture: true, passive: true });

@@ -405,7 +405,6 @@ describe('raised selection surfaces', () => {
     for (const key of ['--sel-bar-fg', '--sel-bar-mid', '--sel-bar-muted']) {
       expect(contrastRatio(resolveColor(vars[key]), background)).toBeGreaterThanOrEqual(4.5);
     }
-    expect(contrastRatio(resolveColor(vars['--sel-bar-action-fg']), resolveColor(vars['--sel-bar-action-bg']))).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(resolveColor(vars['--sel-bar-focus']), background)).toBeGreaterThanOrEqual(3);
     for (const key of ['--sel-bar-comment', '--sel-bar-branch']) {
       expect(contrastRatio(resolveColor(vars[key]), background)).toBeGreaterThanOrEqual(3);

@@ -1,6 +1,7 @@
-import { test, expect, type Route } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import type { BackgroundTaskInfo, BackgroundTasksUpdateV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
+import { openThreadFromSidebar } from '../fixtures/shell';
 
 /**
  * Background commands, browser-side: a Claude chat whose agent left two
@@ -42,7 +43,7 @@ function frame(update: BackgroundTasksUpdateV1): string {
   return `event: background_tasks\ndata: ${JSON.stringify(envelope)}\n\n`;
 }
 
-test('a chat\'s background commands are counted, listed in the drawer, read live and stopped', async ({ page }) => {
+async function checkBackgroundCommands(page: Page, phone: boolean) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const stops: string[] = [];
@@ -74,15 +75,20 @@ test('a chat\'s background commands are counted, listed in the drawer, read live
   await installMockApi(page, { workspaces: [workspace], custom });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
-  await page.locator(`.terminal-sidebar [data-sidebar-row="${NODE}"]`).click();
+  await openThreadFromSidebar(page, 'FE CR fixes');
   await expect(page.locator('[data-msg-id="answer"]')).toBeVisible();
 
-  const badge = page.getByTestId('pane-background-work-badge');
-  await expect(badge).toHaveText('2');
-  await expect(badge).toHaveAttribute('aria-label', '2 commands running. Show background work');
+  if (!phone) {
+    const badge = page.getByTestId('pane-background-work-badge');
+    await expect(badge).toHaveText('2');
+    await expect(badge).toHaveAttribute('aria-label', '2 commands running. Show background work');
+  }
   // The transcript says so too, under the reply, and opens the same drawer.
   const line = page.getByTestId('background-commands-line');
   await expect(line).toHaveText('2 commandsFull build of updated sample UI branch, Wait for sample UI build result');
+  await expect(line.locator('[data-spinner]')).toHaveCount(1);
+  const spinner = line.locator('[data-spinner]');
+  await expect.poll(() => spinner.evaluate(el => getComputedStyle(el).animationName)).toBe('agentLineSpin');
   await page.evaluate(() => document.fonts.ready);
   await page.locator('.terminal-pane').first().screenshot({ path: test.info().outputPath('background-commands-line.png') });
   await line.getByRole('button').click();
@@ -111,5 +117,16 @@ test('a chat\'s background commands are counted, listed in the drawer, read live
 
   await card.getByTestId('background-command-stop').click();
   await expect.poll(() => stops).toEqual([`/background-tasks/${NODE}/b-fps/stop`]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => spinner.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
   expect(errors).toEqual([]);
-});
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test.describe(`${viewport.width}px`, () => {
+    test.use({ viewport, isMobile: viewport.width === 390, hasTouch: viewport.width === 390 });
+    test('a chat\'s background commands are counted, listed in the drawer, read live and stopped', async ({ page }) => {
+      await checkBackgroundCommands(page, viewport.width === 390);
+    });
+  });
+}

@@ -10,6 +10,7 @@ import {
   type TerminalStreamEvent,
   type TerminalSummary,
 } from 'michi-shared';
+import { isBackendNodeEnv } from '../agents/agentSpawnEnv';
 
 /** The part of node-pty's IPty this host uses. */
 export interface PtyProcess {
@@ -110,18 +111,21 @@ export function terminalEnvironment(env: NodeJS.ProcessEnv): Record<string, stri
     if (typeof value !== 'string' || SECRET_ENV.test(key)) continue;
     // A backend Electron forks runs as Node; programs started in the shell must not.
     if (key === 'ELECTRON_RUN_AS_NODE') continue;
+    // Nor in the backend's production mode: npm install there skips every
+    // devDependency (michi update from this Terminal, 2026-12-15).
+    if (isBackendNodeEnv(key, value)) continue;
     result[key] = value;
   }
   return { ...result, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
 }
 
-function defaultShell(env: NodeJS.ProcessEnv): string {
+export function defaultShell(env: NodeJS.ProcessEnv): string {
   if (env.SHELL && path.isAbsolute(env.SHELL)) return env.SHELL;
   if (process.platform === 'win32') return 'powershell.exe';
   return fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash';
 }
 
-function usableCwd(cwd: unknown): string {
+export function usableCwd(cwd: unknown): string {
   if (typeof cwd === 'string' && path.isAbsolute(cwd)) {
     try { if (fs.statSync(cwd).isDirectory()) return cwd; } catch { /* fall back */ }
   }

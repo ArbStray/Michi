@@ -3,12 +3,13 @@ import { createPortal, flushSync } from 'react-dom';
 import { AnimatePresence, motion, useIsPresent, type MotionStyle } from 'motion/react';
 import { usePhoneLayout } from '../hooks/usePhoneLayout';
 import { useKeyboardInset } from '../hooks/useKeyboardInset';
+import { lowerKeyboardFrom } from '../hooks/useDismissKeyboardOnDrag';
 import { prefersReducedMotion } from '../hooks/useReducedMotion';
 import { DUR, EASE } from '../motion/tokens';
 import { useOverlaySwap } from './ui/useOverlaySwap';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
 import { isImeComposing } from '../lib/ime';
-import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, PlusIcon, QuoteIcon } from './terminal/icons';
+import { ArrowUpIcon, BranchIcon, ChatIcon, CloseIcon, PlusIcon } from './terminal/icons';
 import { focusPaneComposer } from './terminal/paneFocus';
 
 interface ViewRect {
@@ -97,8 +98,6 @@ export interface SelectionActionsProps {
   containerRef: React.RefObject<HTMLElement | null>;
   /** Opt-in resource identity for serializable file drafts; callers must also key this component. */
   selectionDraftKey?: string;
-  /** Quote-reply to the current pane/node. Return false to keep the action open. */
-  onQuote: (quoted: string, range?: Range, context?: unknown) => void | boolean;
   /** Branch: create a child thread seeded with the quote + a prompt. False retains the draft. */
   onBranch: (quoted: string, prompt: string, anchorMessageId?: string, range?: Range, context?: unknown) => void | boolean;
   /**
@@ -109,7 +108,7 @@ export interface SelectionActionsProps {
   branchAs?: SelectionBranchAs;
   /**
    * Comment: queue a reply-to-selection on the current node. Unlike
-   * Quote / Branch this does not send or branch anything - the comment
+   * Branch this does not send or branch anything - the comment
    * sits in the node's pendingComments until the next outgoing prompt
    * is submitted, at which point TPane flushes them all into a
    * prepended markdown block. Return false to retain the draft after validation fails.
@@ -221,7 +220,7 @@ const POSITION_DEADZONE = 8;
  * Text-selection action bar + composer, rendered via portal so it can
  * escape pane clipping and overlap neighboring panes.
  *
- *   1. Select text inside containerRef → `[branch] [comment] [quote reply]`
+ *   1. Select text inside containerRef → `[branch] [comment]`
  *      bar appears beside the selection. For a touch selection it leaves the
  *      platform edit menu's slot free on both sides (`placeTouchPopup`); on a
  *      phone it covers the pane's composer instead (`placeDock`).
@@ -231,15 +230,12 @@ const POSITION_DEADZONE = 8;
  *      a compact quote preview and input. The textarea steals native selection
  *      focus, so we keep painting a lightweight highlight over the saved
  *      source range.
- *   3. Submit (⌘↵) → onBranch / onComment with (quoted, body). Esc /
- *      click away / selection cleared → close. Quote reply is one-shot:
- *      clicking it fires `onQuote(quoted)` without ever opening a
- *      composer.
+ *   3. Submit (Enter) → onBranch / onComment with (quoted, body). Esc /
+ *      click away / selection cleared → close.
  */
 export default function SelectionActions({
   containerRef,
   selectionDraftKey,
-  onQuote,
   onBranch,
   branchAs = 'branch',
   onComment,
@@ -414,8 +410,7 @@ export default function SelectionActions({
           }
           return;
         }
-        if (!containerRef.current?.contains(anchor.range.commonAncestorContainer)
-          || anchor.range.toString().trim() !== anchor.text) return;
+        if (!rangeLive(anchor.range, containerRef.current)) return;
         const measured = measureRange(anchor.range, containerRef.current);
         if (!measured) return;
         // Scroll / resize must track the text 1:1. The dead-zone exists for
@@ -454,7 +449,7 @@ export default function SelectionActions({
     window.getSelection()?.removeAllRanges();
   }, [selectionDraftKey]);
 
-  // Closed from inside (Esc, ×, sending, quoting), the popup hands the
+  // Closed from inside (Esc, ×, sending), the popup hands the
   // keyboard to the pane composer, else to the transcript, in the commit that
   // takes it away (ST-10). An outside press leaves focus where it lands.
   const refocusRef = useRef(false);
@@ -528,19 +523,12 @@ export default function SelectionActions({
     } else {
       return;
     }
-    if (result !== false) closeFromPopup();
-  }, [anchor, prompt, composerMode, onBranch, onComment, closeFromPopup]);
-
-  const fireQuote = useCallback(() => {
-    if (!anchor) return;
-    const args: Parameters<typeof onQuote> = [anchor.text, anchor.range];
-    if (anchor.hasContext) args.push(anchor.context);
-    if (onQuote(...args) === false) return;
-    // The quote lands in the pane's composer; focus it in this tap so a
-    // phone's keyboard comes up with it.
-    focusPaneComposer(containerRef.current);
+    if (result === false) return;
+    // A saved comment ends the typing: on a phone the keyboard goes down
+    // instead of passing to the pane composer.
+    if (composerMode === 'comment') lowerKeyboardFrom(popupRef.current);
     closeFromPopup();
-  }, [anchor, onQuote, closeFromPopup, containerRef]);
+  }, [anchor, prompt, composerMode, onBranch, onComment, closeFromPopup]);
 
   const replaceContext = useCallback((context: unknown) => {
     setAnchor((previous) => previous ? { ...previous, context, hasContext: true } : previous);
@@ -560,9 +548,6 @@ export default function SelectionActions({
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         openComposer('branch');
-      } else if (e.key === "'" && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        fireQuote();
       } else if (e.key === ';' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         openComposer('comment');
@@ -570,7 +555,7 @@ export default function SelectionActions({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [anchor, composerMode, openComposer, closeFromPopup, fireQuote]);
+  }, [anchor, composerMode, openComposer, closeFromPopup]);
 
   // Reset measured size whenever the popup mode/content changes so we can
   // re-measure with the new layout instead of carrying stale dimensions.
@@ -758,11 +743,10 @@ export default function SelectionActions({
 
   // The passage stays lit on the page while its composer is open, and the
   // desktop composer shows no quote then: the light is the quote. A draft
-  // restored without its range, a passage whose text has changed, or one
-  // scrolled out of view lights nothing, so the composer shows it instead.
+  // restored without its range, a passage re-rendered away, or one scrolled
+  // out of view lights nothing, so the composer shows it instead.
   const passageLit = composerOpen && !!anchor.range && anchor.highlightRects.length > 0
-    && !!containerRef.current?.contains(anchor.range.commonAncestorContainer)
-    && anchor.range.toString().trim() === anchor.text;
+    && rangeLive(anchor.range, containerRef.current);
   const highlight = passageLit && (
     <div className={styles.highlightLayer} data-tone={composerMode} aria-hidden="true">
       {anchor.highlightRects.map((rect, i) => (
@@ -922,16 +906,6 @@ export default function SelectionActions({
                 <ChatIcon size="sm" />
                 Comment
               </button>
-              <button
-                type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={fireQuote}
-                className={styles.barBtn}
-                aria-label="Quote"
-              >
-                <QuoteIcon size="sm" />
-                Quote
-              </button>
               {dock && (
                 <button
                   type="button"
@@ -1044,6 +1018,16 @@ function SelectionContent({ ref, morph, contentKey, children }: {
 function uiRadiusPx(): number | undefined {
   const px = parseFloat(document.documentElement.style.getPropertyValue('--ui-radius'));
   return Number.isFinite(px) ? px : undefined;
+}
+
+/**
+ * Whether a saved range still covers text in the container. A live Range
+ * collapses when the nodes it spans are removed, so that is the test; its
+ * text is not compared with the selection's, which Chromium serializes with a
+ * line break between blocks where `Range.toString()` has none.
+ */
+function rangeLive(range: Range, container: HTMLElement | null): boolean {
+  return !range.collapsed && !!container?.contains(range.commonAncestorContainer);
 }
 
 function sameSelection(anchor: Anchor, text: string, range: Range): boolean {
@@ -1644,11 +1628,13 @@ const TERMINAL_CSS = `
 .sel-actions-term-send {
   display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px;
   padding: 0; border: 0; border-radius: var(--ui-radius); cursor: pointer;
-  background: var(--sel-bar-action-bg); color: var(--sel-bar-action-fg);
+  /* The mode's tone, as its edge and the lit passage: one colour for the
+     whole composer. Its ground is the ink, at the tone's 3:1 on the bar. */
+  background: var(--sel-tone); color: var(--sel-bar-bg);
   transition: background var(--t-quick) ease, color var(--t-quick) ease, opacity var(--t-quick) ease;
 }
 @media (hover: hover) {
-  .sel-actions-term-send:hover:not(:disabled) { background: color-mix(in srgb, var(--sel-bar-action-bg) 88%, var(--sel-bar-fg)); }
+  .sel-actions-term-send:hover:not(:disabled) { background: color-mix(in srgb, var(--sel-tone) 88%, var(--sel-bar-fg)); }
 }
 .sel-actions-term-send:disabled { background: transparent; color: var(--sel-bar-muted); opacity: 0.5; cursor: not-allowed; }
 /* Nothing lit to point at (a draft restored without its range, a passage

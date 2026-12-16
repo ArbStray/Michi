@@ -415,11 +415,12 @@ export function ComposerModelPicker({
       <ChevronRightIcon />
     </button>
   );
-  const option = (id: string, label: string, checked: boolean, action: () => void | Promise<void>, description?: string, disabled = false) => (
+  const option = (id: string, label: string, checked: boolean, action: () => void | Promise<void>, description?: string, disabled = false, note?: string) => (
     <button key={id} type="button" role="menuitemradio" aria-checked={checked} disabled={disabled || listSaving}
       className={`composer-picker-row${blinkingId === `${page}-${id}` ? ' ui-menu-blink' : ''}`}
       onClick={() => confirm(`${page}-${id}`, () => { if (checked) navigate('overview'); else void select(action, 'overview'); })}>
       <span className="composer-picker-copy"><span className="composer-picker-value">{label}</span>{description && <span className="composer-picker-caption">{description}</span>}</span>
+      {note && <span className="composer-picker-caption michi-menu-where">{note}</span>}
       <span className="michi-menu-glyph" aria-hidden="true">{checked && <CheckIcon />}</span>
     </button>
   );
@@ -471,7 +472,7 @@ export function ComposerModelPicker({
               {catalogStatus}
               <div role="menu" aria-label="Models" className="composer-picker-options">
                 {resolvedBinding.model && !providerModels.some((model) => model.id === resolvedBinding.model) && !query && option('current', modelLabel, true, () => {}, 'Current model')}
-                {filteredModels.map((model) => option(model.id, model.label || model.id, model.id === resolvedBinding.model, () => onSaveModel(model.id), model.description || (caps?.providerModels && model.label !== model.id ? model.id : undefined)))}
+                {filteredModels.map((model) => option(model.id, model.label || model.id, model.id === resolvedBinding.model, () => onSaveModel(model.id), model.description || (caps?.providerModels && model.label !== model.id ? model.id : undefined), false, model.imageInput === false ? 'No images' : undefined))}
               </div>
               {query && !filteredModels.length && <div className="composer-picker-status" role="status">No matching models</div>}
             </>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MessageBlock } from './MessageBlock';
 import type { ChatMessage } from '../../state/chatTypes';
 import { rememberRuntimeLabels, resetSkillCatalogs } from '../../state/skillCatalog';
@@ -107,6 +107,88 @@ describe('failed turn explanation', () => {
     finish({ ok: true });
     expect(await screen.findByText('Connection restored — select Retry to resend.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'More recovery actions' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  describe('while Michi waits to continue the turn by itself', () => {
+    const base = { m: message, index: 0, isDark: false, showThoughts: false, density: 'comfortable' as const, copyText: () => '', isErrorTail: true, runtimeId: 'claude' };
+    const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('a usage limit is quiet, with a clock and its time; Don’t resume, then the plain red line', async () => {
+      const at = Date.now() + 3 * 60 * 60_000;
+      const onRetry = vi.fn();
+      let declined!: () => void;
+      const onDeclineContinuation = vi.fn(() => new Promise<void>((resolve) => { declined = resolve; }));
+      const props = { ...base, errorKind: 'provider_limited', errorMessage: 'You’ve hit your limit · resets 3pm', onRetry,
+        retryModels: [{ id: 'gpt-5', label: 'GPT-5' }], onRetryOnModel: vi.fn(), onDeclineContinuation };
+      const { container, rerender } = render(<MessageBlock {...props} errorPlan={{ reason: 'limited', at, n: 1, of: 1, resetsAt: at - 1000 }} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe(`Usage limit reached · resumes at ${clock(at)}`);
+      // Waiting, not failed: no red, a clock instead of the ×, told rather than alerted.
+      expect(container.querySelector('.error-tail')?.getAttribute('data-tone')).toBe('wait');
+      expect(screen.getByTestId('error-tail-words').getAttribute('role')).toBe('status');
+      fireEvent.click(screen.getByRole('button', { name: 'More recovery actions' }));
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Retry now', 'Retry on GPT-5', 'Switch model…']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Retry now' }));
+      expect(onRetry).toHaveBeenCalledOnce();
+      const own = screen.getByTestId('error-tail-decline');
+      expect(own.textContent).toBe('Don’t resume');
+      fireEvent.click(own);
+      expect(onDeclineContinuation).toHaveBeenCalledOnce();
+      expect((own as HTMLButtonElement).disabled).toBe(true);
+      declined();
+      // The store drops the plan once the backend withdrew it: the line is the ordinary failure.
+      rerender(<MessageBlock {...props} errorPlan={null} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('Usage limit reached · this turn');
+      expect(container.querySelector('.error-tail')?.getAttribute('data-tone')).toBeNull();
+      expect(screen.getByTestId('error-tail-words').getAttribute('role')).toBe('alert');
+      expect(screen.getByTestId('error-tail-retry').textContent).toBe('Retry');
+    });
+
+    it('a throttle counts down to its retry, with Retry now, and draws its five backoff steps by shape', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      const now = Date.now();
+      const onRetry = vi.fn();
+      const { container } = render(<MessageBlock {...base} errorKind="provider_overloaded" errorMessage="API Error: 429" onRetry={onRetry}
+        onDeclineContinuation={async () => {}} errorPlan={{ reason: 'throttled', at: now + 222_000, n: 3, of: 5 }} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('Throttled · retrying in 3:42');
+      act(() => { vi.advanceTimersByTime(2000); });
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('Throttled · retrying in 3:40');
+      fireEvent.click(screen.getByTestId('error-tail-retry'));
+      expect(onRetry).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+      const steps = [...container.querySelectorAll('.error-tail__backoff > li')];
+      expect(steps.map((step) => [step.textContent, step.getAttribute('data-step')])).toEqual([
+        ['1m', 'past'], ['2m', 'past'], ['4m', 'now'], ['8m', 'next'], ['16m', 'next'],
+      ]);
+      expect(container.querySelector('.error-tail__backoff')?.getAttribute('aria-label')).toBe('Try 3 of 5');
+      expect(steps[2].getAttribute('aria-current')).toBe('step');
+      fireEvent.click(screen.getByRole('button', { name: 'More recovery actions' }));
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Switch model…', 'Don’t retry']);
+    });
+
+    it('five throttled retries that all failed are the plain red line', () => {
+      render(<MessageBlock {...base} errorKind="provider_overloaded" onRetry={() => {}} errorPlan={null}
+        errorSource={{ n: 5, of: 5, reason: 'throttled', fromTurnId: 't4' }} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('Still throttled after 5 tries · this turn');
+      expect(screen.getByTestId('error-tail-retry').textContent).toBe('Retry');
+    });
+
+    it('a lapsed Auth names its machine and waits for the sign-in, with Resume now and Don’t resume behind the ▾', () => {
+      const failedAt = new Date(2026, 11, 11, 13, 2).getTime();
+      const onRetry = vi.fn();
+      const { container } = render(<MessageBlock {...base} errorKind="credentials_expired" onRetry={onRetry} onDeclineContinuation={async () => {}}
+        errorMessage="Run ssh-add to refresh Auth" errorFailedAt={failedAt} errorPlan={{ reason: 'auth', at: failedAt, n: 1, of: 3 }} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('SSH expired on this computer · resumes after sign-in');
+      expect(container.querySelector('.error-tail')?.getAttribute('data-tone')).toBe('wait');
+      expect(screen.getByTestId('error-tail-retry').textContent).toBe('Resume now');
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+      expect(container.querySelector('.error-tail__body p')?.textContent)
+        .toBe(`The turn stopped when this computer’s SSH expired at ${clock(failedAt)}. It carries on by itself once this computer is signed in.`);
+      fireEvent.click(screen.getByRole('button', { name: 'More recovery actions' }));
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Don’t resume']);
+      fireEvent.click(screen.getByTestId('error-tail-retry'));
+      expect(onRetry).toHaveBeenCalledOnce();
+    });
   });
 
   it.each(['connection', 'auth'])('uses the registered runtime label for %s, including the connection probe', async (errorKind) => {

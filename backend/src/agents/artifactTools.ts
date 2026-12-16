@@ -27,7 +27,8 @@
  *    runtime (Codex approves Michi's MCP tools itself, so a runtime prompt
  *    would not reach the user there) and in every permission mode. Trust,
  *    YOLO, grants and session trust never answer it; a decline, no answer or
- *    no user to ask deletes nothing.
+ *    no user to ask deletes nothing. A call naming several artifacts asks
+ *    once, its card listing every one; the user approves that list as shown.
  *
  * list and search run without a prompt (agents/permissionPolicy.ts), and so
  * does delete at the runtime level, since its own card is the approval. The
@@ -75,19 +76,19 @@ export interface DeletedArtifact {
   name: string;
 }
 
-/** delete_artifact's card. */
+/** delete_artifact's card: one for every call, whether it names one artifact or several. */
 export interface ArtifactApprovalRequest extends HostApprovalRequest {
   toolName: "delete_artifact";
-  artifactName: string;
+  artifactNames: string[];
 }
 
 export interface ArtifactToolHooks {
   /**
-   * Asks the user to approve one deletion (askUserApprover over the session's
-   * ask_user channel, or Pi's single-use prompt). Absent: nothing is deleted.
+   * Asks the user to approve one call's deletions (askUserApprover over the
+   * session's ask_user channel, or Pi's single-use prompt). Absent: nothing is deleted.
    */
   approve?: HostApprover<ArtifactApprovalRequest>;
-  /** Called once the registration is gone, before the result is returned. */
+  /** Called once per artifact whose registration is gone, before the result is returned. */
   onDeleted?: (deleted: DeletedArtifact) => void;
 }
 
@@ -102,6 +103,8 @@ const SEARCH_MAX_LIMIT = 50;
 const SEARCH_QUERY_MAX_CHARS = 200;
 /** Keywords past this many are ignored. */
 const SEARCH_MAX_TERMS = 8;
+/** Artifacts one delete_artifact call may name, all on one card. */
+export const DELETE_MAX_NAMES = 50;
 /** Document bodies one search reads at most. */
 export const SEARCH_MAX_FILES_READ = 100;
 /** Bytes read from one document; the rest of a longer one is not searched. */
@@ -621,9 +624,8 @@ function searchTool(s: ArtifactSession, args: Record<string, unknown>): Artifact
 
 // ── delete_artifact ──────────────────────────────────────────────────────────
 
-/** The one artifact this name names: exactly, else ignoring case. */
-function namedArtifact(s: ArtifactSession, name: string): ContextRow {
-  const rows = workspaceArtifacts(s);
+/** The one artifact this name names among the workspace's: exactly, else ignoring case. */
+function namedArtifact(rows: ContextRow[], name: string): ContextRow {
   const exact = rows.filter((row) => row.name === name);
   const candidates = exact.length > 0 ? exact : rows.filter((row) => artifactNameKey(row.name) === artifactNameKey(name));
   if (candidates.length === 0) {
@@ -635,35 +637,113 @@ function namedArtifact(s: ArtifactSession, name: string): ContextRow {
   return candidates[0];
 }
 
-const TYPE_LABELS: Record<ArtifactType, string> = { doc: "Document", file: "File", image: "Image", link: "Link" };
-
-/** What the card shows: which artifact, where it points, and what deleting it does. */
-function deleteLines(row: ContextRow): string[] {
-  return [
-    `Type: ${TYPE_LABELS[typeOf(row)]}${isPinned(row) ? " (pinned)" : ""}`,
-    row.url ? `Link: ${row.url}` : `File: ${row.file_path}`,
-    row.url
-      ? "Removes it from this workspace's Artifacts; it can no longer be @-mentioned."
-      : "Removes it from this workspace's Artifacts; it can no longer be @-mentioned. The file itself is not deleted.",
-  ];
+/** The names a call asks to delete: `name` for one, `names` for several. */
+function deleteNamesArg(args: Record<string, unknown>): string[] {
+  const several = args.names !== undefined && args.names !== null;
+  if (!several) return [nameArg(args.name)];
+  if (args.name !== undefined && args.name !== null) {
+    throw new ToolError("INVALID_ARGUMENT", "pass name for one artifact or names for several, not both");
+  }
+  if (!Array.isArray(args.names) || args.names.length === 0) {
+    throw new ToolError("INVALID_ARGUMENT", "names must be a list of artifact @names from list_artifacts or search_artifacts");
+  }
+  if (args.names.length > DELETE_MAX_NAMES) {
+    throw new ToolError("INVALID_ARGUMENT", `names takes at most ${DELETE_MAX_NAMES} artifacts per call; ask about the rest in another call`);
+  }
+  return args.names.map(nameArg);
 }
 
-function notDeleted(approval: Exclude<HostApprovalResult, { approved: true }>, name: string): ArtifactToolResult {
-  if (approval.reason === "unavailable") {
-    return errorResult("APPROVAL_UNAVAILABLE", `this session cannot ask the user to confirm a deletion; @${name} was not deleted`);
+/**
+ * The artifacts these names name, each once (two spellings of one name are
+ * one artifact). Every name must name one: otherwise nothing is asked, and
+ * the error says which names to fix.
+ */
+function namedArtifacts(s: ArtifactSession, names: string[]): ContextRow[] {
+  const rows = workspaceArtifacts(s);
+  if (names.length === 1) return [namedArtifact(rows, names[0])];
+  const named = new Map<string, ContextRow>();
+  const problems: ToolError[] = [];
+  for (const name of names) {
+    try {
+      const row = namedArtifact(rows, name);
+      named.set(row.id, row);
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error;
+      problems.push(error);
+    }
   }
+  if (problems.length > 0) {
+    throw new ToolError(problems[0].code, `${problems.map((problem) => problem.message).join(" ")} Nothing was asked or deleted.`);
+  }
+  return [...named.values()];
+}
+
+const TYPE_LABELS: Record<ArtifactType, string> = { doc: "Document", file: "File", image: "Image", link: "Link" };
+
+function typeLabel(row: ContextRow): string {
+  return `${TYPE_LABELS[typeOf(row)]}${isPinned(row) ? " (pinned)" : ""}`;
+}
+
+/**
+ * The card: which artifacts, where each points, and what deleting them does.
+ * One artifact keeps its own card; several are one line each
+ * (`@name: Type · file`), which the card draws as a list.
+ */
+function deleteCard(rows: ContextRow[]): ArtifactApprovalRequest {
+  const artifactNames = rows.map((row) => row.name);
+  if (rows.length === 1) {
+    const [row] = rows;
+    return {
+      toolName: "delete_artifact",
+      artifactNames,
+      title: `Delete artifact “@${row.name}”?`,
+      lines: [
+        `Type: ${typeLabel(row)}`,
+        row.url ? `Link: ${row.url}` : `File: ${row.file_path}`,
+        row.url
+          ? "Removes it from this workspace's Artifacts; it can no longer be @-mentioned."
+          : "Removes it from this workspace's Artifacts; it can no longer be @-mentioned. The file itself is not deleted.",
+      ],
+      approveLabel: "Delete",
+      presentation: { danger: true, verb: "Delete", subject: `@${row.name}` },
+    };
+  }
+  const count = `${rows.length} artifacts`;
+  return {
+    toolName: "delete_artifact",
+    artifactNames,
+    title: `Delete ${count}?`,
+    lines: [
+      ...rows.map((row) => `@${row.name}: ${typeLabel(row)} · ${row.url ?? row.file_path}`),
+      rows.every((row) => row.url)
+        ? "Removes them from this workspace's Artifacts; they can no longer be @-mentioned."
+        : "Removes them from this workspace's Artifacts; they can no longer be @-mentioned. Their files are not deleted.",
+    ],
+    approveLabel: `Delete ${count}`,
+    presentation: { danger: true, verb: "Delete", subject: count },
+  };
+}
+
+function notDeleted(approval: Exclude<HostApprovalResult, { approved: true }>, names: string[]): ArtifactToolResult {
+  const nothing = names.length === 1 ? `@${names[0]} was not deleted` : `none of the ${names.length} artifacts was deleted`;
+  if (approval.reason === "unavailable") {
+    return errorResult("APPROVAL_UNAVAILABLE", `this session cannot ask the user to confirm a deletion; ${nothing}`);
+  }
+  const retry = names.length > 1 && approval.note
+    ? "Follow the user's note: if it keeps some of them, you may call delete_artifact again with only the others; otherwise do not retry unless the user asks."
+    : "Do not retry unless the user asks.";
   return jsonResult({
     status: "not_deleted",
     reason: approval.reason,
-    artifact: name,
+    ...(names.length === 1 ? { artifact: names[0] } : { artifacts: names }),
     ...(approval.note ? { userNote: approval.note } : {}),
     next: approval.reason === "no_answer"
-      ? `The user did not answer; @${name} was not deleted. Do not retry unless the user asks.`
-      : `The user declined; @${name} was not deleted. Do not retry unless the user asks.`,
+      ? `The user did not answer; ${nothing}. Do not retry unless the user asks.`
+      : `The user declined; ${nothing}. ${retry}`,
   });
 }
 
-/** Whether the artifact differs from the card's: its name, type, file or link (deleteLines), or any later save. */
+/** Whether the artifact differs from the card's: its name, type, file or link (deleteCard), or any later save. */
 function changedSinceCard(shown: ContextRow, current: ContextRow): boolean {
   return current.name !== shown.name
     || typeOf(current) !== typeOf(shown)
@@ -675,22 +755,49 @@ function changedSinceCard(shown: ContextRow, current: ContextRow): boolean {
 async function deleteTool(
   s: ArtifactSession, caller: ArtifactToolCaller, args: Record<string, unknown>, hooks: ArtifactToolHooks,
 ): Promise<ArtifactToolResult> {
-  const row = namedArtifact(s, nameArg(args.name));
+  const rows = namedArtifacts(s, deleteNamesArg(args));
   // Every deletion is the user's own decision, whatever the permission mode.
   const approval = hooks.approve
-    ? await hooks.approve({
-        toolName: "delete_artifact",
-        artifactName: row.name,
-        title: `Delete artifact “@${row.name}”?`,
-        lines: deleteLines(row),
-        approveLabel: "Delete",
-        presentation: { danger: true, verb: "Delete", subject: `@${row.name}` },
-      })
+    ? await hooks.approve(deleteCard(rows))
     : { approved: false as const, reason: "unavailable" as const };
-  if (!approval.approved) return notDeleted(approval, row.name);
+  if (!approval.approved) return notDeleted(approval, rows.map((row) => row.name));
   // The approval may have waited minutes: the session must still reach the
-  // workspace, and the approved artifact (by id, not by name) must still be there.
-  const current = workspaceArtifacts(session(caller)).find((candidate) => candidate.id === row.id);
+  // workspace, and each approved artifact (by id, not by name) must still be there.
+  const now = new Map(workspaceArtifacts(session(caller)).map((row) => [row.id, row]));
+  if (rows.length === 1) return deleteOne(s, rows[0], now.get(rows[0].id), hooks);
+  const deleted: ContextRow[] = [];
+  const kept: Array<{ artifact: string; reason: "gone" | "changed" }> = [];
+  for (const row of rows) {
+    const current = now.get(row.id);
+    if (!current) kept.push({ artifact: row.name, reason: "gone" });
+    else if (changedSinceCard(row, current)) kept.push({ artifact: current.name, reason: "changed" });
+    else {
+      removeRegistration(s, current, hooks);
+      deleted.push(current);
+    }
+  }
+  return jsonResult({
+    status: deleted.length === 0 ? "not_deleted" : kept.length > 0 ? "partly_deleted" : "deleted",
+    deleted: deleted.map(artifactView),
+    ...(kept.length > 0
+      ? {
+          notDeleted: kept,
+          next: "These left this workspace's Artifacts, or were saved or changed, while the user decided, so they are no longer what the card showed; they were not deleted. "
+            + "If one that is still there should go, call delete_artifact again so the user can confirm it as it is now.",
+        }
+      : {}),
+    ...(deleted.length > 0
+      ? {
+          note: `Removed ${deleted.length === 1 ? "1 artifact" : `${deleted.length} artifacts`} from this workspace's Artifacts; they can no longer be @-mentioned. `
+            + "Their files were not deleted. To register one again, call save_artifact with the same name and its filePath as path, "
+            + "or update_artifact with the same name for a document; the user can add a link again with the Artifacts drawer's + button.",
+        }
+      : {}),
+  });
+}
+
+/** One artifact's deletion, as the card showed it. */
+function deleteOne(s: ArtifactSession, row: ContextRow, current: ContextRow | undefined, hooks: ArtifactToolHooks): ArtifactToolResult {
   if (!current) {
     throw new ToolError("NOT_FOUND", `@${row.name} left this workspace's Artifacts while the user decided; nothing was deleted.`);
   }
@@ -705,15 +812,22 @@ async function deleteTool(
         + "If it should still go, call delete_artifact again so the user can confirm it as it is now.",
     });
   }
-  // The registration only: the file (a registered user file, or a .contexts/ document) stays.
-  // Its id is tombstoned with it, so no window's stale copy can save it back.
-  deleteContextAtomically(current.id, s.userId);
-  hooks.onDeleted?.({ contextId: current.id, name: current.name });
+  removeRegistration(s, current, hooks);
   return jsonResult({
     status: "deleted",
     artifact: artifactView(current),
     note: `Removed @${current.name} from this workspace's Artifacts; it can no longer be @-mentioned. ${restoreHint(current)}`,
   });
+}
+
+/**
+ * The registration only: the file (a registered user file, or a .contexts/
+ * document) stays. Its id is tombstoned with it, so no window's stale copy
+ * can save it back.
+ */
+function removeRegistration(s: ArtifactSession, row: ContextRow, hooks: ArtifactToolHooks): void {
+  deleteContextAtomically(row.id, s.userId);
+  hooks.onDeleted?.({ contextId: row.id, name: row.name });
 }
 
 /** How the deleted artifact can be registered again, as the tools and the Artifacts drawer actually allow. */

@@ -8,7 +8,7 @@
   gap: 6px;
   height: 20px;
   padding: 0 9px;
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   font-size: var(--fs-sm);
   font-weight: 500;
   white-space: nowrap;

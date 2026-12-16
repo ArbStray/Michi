@@ -25,7 +25,7 @@ const POLICY: DelegationPolicyBodyV1 = {
   profiles: { 'codex-quick': SOL },
   rules: [
     { taskClass: 'simple_research', profile: 'codex-quick', access: 'read', when: 'One clear question, nothing to change' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'write' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'worktree' },
   ],
   limits: { maxConcurrentPerChat: 3, maxWallTimeMs: 600_000 },
 };
@@ -70,8 +70,11 @@ describe('DelegationPolicyCard', () => {
     expect(routes.every((route) => route.querySelector('.dp-target .mm-avatar'))).toBe(true);
     expect(routes.map((route) => texts(route as HTMLElement, '.dp-line .mm-pill'))).toEqual([
       ['Extra high', 'Ultrafast', 'Read-only'],
-      ['Extra high', 'Ultrafast', 'worktree'],
+      ['Extra high', 'Ultrafast', 'Git worktree'],
     ]);
+    // The pill leads with the tier's glyph; hover says what the tier does.
+    expect(routes.map((route) => route.querySelector('.mm-pill[data-access] svg') !== null)).toEqual([true, true]);
+    expect(routes[1].querySelector('.mm-pill[data-access]')?.getAttribute('title')).toBe('Edits a copy without ignored files. Changes land after review.');
     expect(texts(root, '.dp-when')).toEqual(['One clear question, nothing to change']);
     // The limits and the built-in subagents' mode are pills at the foot; Claude's own subagents are not a default here.
     const defaults = root.querySelector('[data-testid="delegation-defaults"]') as HTMLElement;
@@ -86,13 +89,36 @@ describe('DelegationPolicyCard', () => {
   });
 
   it.each([
-    { writable: ['docs'], label: '1 folder' },
-    { writable: ['docs', 'e2e/specs'], label: '2 folders' },
-  ])('lists the paths in the $label pill', ({ writable, label }) => {
-    const policy: DelegationPolicyBodyV1 = { ...POLICY, rules: [{ ...POLICY.rules[0], access: 'scoped_write', writable }] };
+    { access: 'worktree' as const, writable: ['docs'], label: 'Git worktree · 1 folder' },
+    { access: 'folder' as const, writable: ['docs', 'e2e/specs'], label: 'Workspace folder · 2 folders' },
+  ])('a narrowed route’s pill reads $label and lists the paths', ({ access, writable, label }) => {
+    const policy: DelegationPolicyBodyV1 = { ...POLICY, rules: [{ ...POLICY.rules[0], access, writable }] };
     render(card({ draft: draft({ policy }), current: saved({ ...policy, rules: [{ ...policy.rules[0], writable: ['src'] }] }) }));
-    expect(screen.getByTitle(writable.join(', ')).textContent).toBe(label);
+    const pill = screen.getByTitle(writable.join(', '));
+    expect(pill.textContent).toBe(label);
+    expect(pill.getAttribute('data-access')).toBe(access);
     expect(screen.queryByText('Same as the saved policy')).toBeNull();
+    // The change line says what it was narrowed to before, by count.
+    expect(screen.getByTestId('delegation-policy-card').querySelector('.dp-was')?.textContent).toContain(`${label.split(' · ')[0]} · 1 folder`);
+  });
+
+  it('each tier’s pill is its glyph and name; Full access says what still asks, in quiet ink', () => {
+    const rule = POLICY.rules[0];
+    const policy: DelegationPolicyBodyV1 = { ...POLICY, rules: [
+      { ...rule, taskClass: 'research', access: 'read', when: undefined },
+      { ...rule, taskClass: 'code_change', access: 'worktree', when: undefined },
+      { ...rule, taskClass: 'mock_builds', access: 'folder', when: undefined },
+      { ...rule, taskClass: 'machine_setup', access: 'full', when: undefined },
+    ] };
+    render(card({ draft: draft({ policy }) }));
+    const pills = Array.from(screen.getByTestId('delegation-policy-card').querySelectorAll<HTMLElement>('.mm-pill[data-access]'));
+    expect(pills.map((pill) => [pill.dataset.access, pill.textContent])).toEqual([
+      ['read', 'Read-only'], ['worktree', 'Git worktree'], ['folder', 'Workspace folder'], ['full', 'Full access'],
+    ]);
+    expect(pills.every((pill) => pill.querySelector('svg'))).toBe(true);
+    const notes = screen.getAllByText('Sending, pushing, publishing and deleting still ask you.');
+    expect(notes).toHaveLength(1);
+    expect(notes[0].closest('[data-testid="delegation-rule"]')?.querySelector('.dp-tag')?.textContent).toBe('Machine setup');
   });
 
   it('quotes the guidance and shows the defaults as dashed pills', () => {
@@ -111,7 +137,7 @@ describe('DelegationPolicyCard', () => {
     expect(root.querySelector('.gmeta')?.textContent).toBe('Replaces version 2');
     expect(Array.from(root.querySelectorAll('.dp-changes li')).map((item) => [item.getAttribute('data-kind'), item.textContent])).toEqual([
       ['changed', 'ChangedSimple research → Codex GPT-6.1 Sol · Extra high · Ultrafast · Read-only (was Codex GPT-6.1 Sol · High · Read-only)'],
-      ['added', 'AddedSimple exec → Codex GPT-6.1 Sol · Extra high · Ultrafast · Whole workspace'],
+      ['added', 'AddedSimple exec → Codex GPT-6.1 Sol · Extra high · Ultrafast · Git worktree'],
       ['removed', 'RemovedReview → Claude · Read-only'],
       ['native', 'ChangedBuilt-in subagents: Allowed → Use routes'],
       ['limits', 'ChangedLimits: None → 3 at once per chat · 10 min per run'],

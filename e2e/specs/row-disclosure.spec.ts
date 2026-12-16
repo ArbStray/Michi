@@ -5,7 +5,8 @@ import { installMockApi } from '../fixtures/mockApi';
  * A transcript row that folds opens from anywhere on it, not only from its
  * chevron or a Show (UX-PD-02): a scheduled job's receipt, a sent message's
  * quote and comment, an Answered line and a source line. The chevron's ::after covers the row; jsdom has no layout,
- * so only a browser can say what a click on the row's words lands on.
+ * so only a browser can say what a click on the row's words lands on. A receipt with no details opens what it names
+ * from anywhere on it: View's ::after covers the row (ST-20).
  */
 
 const NODE = 'rows-node';
@@ -26,6 +27,17 @@ const scheduled = {
   output: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(created) }] }),
   startedAt: 1_000, endedAt: 2_000,
 };
+const createdPage = {
+  id: 't2', title: 'mcp__michi__create_page', kind: 'other', status: 'completed', inputJson: '{}',
+  output: JSON.stringify({
+    result: { resource: { kind: 'page', id: 'pg-plan' }, applied: [], proposed: [], rejected: [] },
+    michiPageWrite: {
+      kind: 'michiPageWrite', resourceKind: 'page', resourceId: 'pg-plan', workspaceId: 'rows-ws', title: 'Handoff plan',
+      created: true, appliedCount: 0, proposedCount: 0, affectedTargetIds: [],
+    },
+  }),
+  startedAt: 2_000, endedAt: 3_000,
+};
 const workspace = {
   workspace: { id: 'rows-ws', name: 'Rows', active_tree_id: 'rows-tree', created_at: 1 },
   trees: [{ id: 'rows-tree', workspace_id: 'rows-ws', root_node_id: NODE, name: 'Rows', created_at: 1, last_active_at: 1 }],
@@ -40,9 +52,10 @@ const workspace = {
       }),
     },
     {
-      id: 'answer', node_id: NODE, role: 'assistant', seq: 2, content: 'Scheduled.', tool_calls: JSON.stringify([scheduled]),
+      id: 'answer', node_id: NODE, role: 'assistant', seq: 2, content: 'Scheduled.', tool_calls: JSON.stringify([scheduled, createdPage]),
       blocks: JSON.stringify([
         { id: 'b-t1', kind: 'tool', toolCallId: 't1', section: 'answer', rawOffset: 0 },
+        { id: 'b-t2', kind: 'tool', toolCallId: 't2', section: 'answer', rawOffset: 0 },
         { id: 'a1', kind: 'answer', rawText: 'Scheduled.' },
       ]),
     },
@@ -98,6 +111,18 @@ test('a scheduled job receipt opens and closes from its words; View and the open
 
   await clickOn(page, row.locator('.receipt-row__object'));
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('a created page receipt opens the page from its words, not only from View', async ({ page }) => {
+  await boot(page);
+  const row = page.locator('[data-msg-id="answer"] .receipt-row[data-receipt="page"]');
+  await expect(row).toContainText('Handoff plan');
+  for (const part of ['.receipt-row__verb', '.receipt-row__object', '.receipt-row__meta']) {
+    expect(await hitAt(row.locator(part), 'button')).toBe('View');
+  }
+  await expect(page.getByRole('button', { name: 'Close Handoff plan' })).toHaveCount(0);
+  await clickOn(page, row.locator('.receipt-row__object'));
+  await expect(page.getByRole('button', { name: 'Close Handoff plan' })).toBeVisible();
 });
 
 test('a sent quote and comment unfold from their text', async ({ page }) => {

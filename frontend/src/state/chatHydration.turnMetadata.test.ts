@@ -78,6 +78,17 @@ describe('hydrated errors retain unknown execution semantics', () => {
     expect(node.errorKind).toBeUndefined();
   });
 
+  it('reads back the continuation a failed turn waits for, so a reload, another window or the phone shows the same line', () => {
+    const receipt = { id: 'n1', status: 'error', last_turn_id: 'limited', last_turn_status: 'error', last_turn_error: 'You’ve hit your limit', last_turn_completed_at: 7 };
+    expect(mapNodeRowScalars({ ...receipt, last_turn_plan: JSON.stringify({ reason: 'limited', at: 900, n: 1, of: 1, resetsAt: 800 }) }).errorPlan)
+      .toEqual({ reason: 'limited', at: 900, n: 1, of: 1, resetsAt: 800 });
+    expect(mapNodeRowScalars({ ...receipt, last_turn_plan: JSON.stringify({ reason: 'auth', at: 7, n: 1, of: 3 }) }).errorPlan)
+      .toEqual({ reason: 'auth', at: 7, n: 1, of: 3 });
+    // None waits: known, not to be asked again.
+    expect(mapNodeRowScalars({ ...receipt, last_turn_plan: null }).errorPlan).toBeNull();
+    expect(mapNodeRowScalars({ ...receipt, last_turn_plan: '{"reason":"elsewhere"}' }).errorPlan).toBeNull();
+  });
+
   it('stays unknown when the receipt does not prove a failure', () => {
     for (const receipt of [
       { last_turn_id: 'done', last_turn_status: 'completed', last_turn_error: null },
@@ -135,6 +146,15 @@ describe('a stored Agent Run wake', () => {
     expect(row({ agentRunWake: { kind: 'later', runIds: [] } }).agentRunWake).toBeUndefined();
     expect(row({ agentRunWake: { kind: 'end' } }).agentRunWake).toBeUndefined();
     expect(row({ agentRunWake: { kind: 'end', runIds: [] } }, 'assistant').agentRunWake).toBeUndefined();
+  });
+});
+
+describe('a stored CR follow wake', () => {
+  it('keeps the CR and the kinds of change it tells, and drops a malformed one', () => {
+    const row = (metadata: unknown, role = 'user') => mapMessageRow({ id: 'u', node_id: 'n', role, content: 'CR-123456 changed.', seq: 0, created_at: 1, metadata: JSON.stringify(metadata) });
+    expect(row({ crWake: { cr: 'CR-123456', events: ['approved', 'comment', 'later'] } }).crWake).toEqual({ cr: 'CR-123456', events: ['comment', 'approved'] });
+    expect(row({ crWake: { cr: 'cr-1' } }).crWake).toBeUndefined();
+    expect(row({ crWake: { cr: 'CR-123456', events: [] } }, 'assistant').crWake).toBeUndefined();
   });
 });
 

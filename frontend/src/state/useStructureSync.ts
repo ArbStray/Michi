@@ -19,6 +19,11 @@ import {
   type StructureRefreshRequest,
 } from './structureSync';
 import { WORKSPACE_STRUCTURE_READ_EVENT, type WorkspaceStructureReadRequest } from './workspaceSyncNotices';
+import {
+  markStructureComplete,
+  partialStructureConnections,
+  subscribeStructureCompleteness,
+} from './structureCompleteness';
 
 export interface StructureSyncPersistence {
   adoptBackendStructure(adoption: StructureAdoption): void;
@@ -124,6 +129,8 @@ export async function refreshWorkspaceStructure(
       readStartedAt,
       guards: deps.persistence.structureGuards,
     }));
+    // Everything the connection holds is in: a first screen (structureCompleteness) is whole now.
+    if (batched) markStructureComplete(connectionId);
     return;
   }
   throw new Error('This window kept writing the workspaces being re-read');
@@ -155,6 +162,23 @@ export function useStructureSync(deps: StructureSyncDeps): (connectionId: string
     machineRef.current?.scheduler.stop();
     machineRef.current = null;
   }, []);
+  // A first screen (structureCompleteness) is followed by one full read of
+  // its connection, as a gap in the feed is: retried until it succeeds.
+  useEffect(() => {
+    if (!deps.hydrated) return;
+    const requested = new Set<string>();
+    const backfill = () => {
+      for (const connectionId of partialStructureConnections()) {
+        if (requested.has(connectionId)) continue;
+        requested.add(connectionId);
+        machine().scheduler.request(connectionId, { kind: 'full' });
+      }
+      // Complete again: a later first screen of it is read anew.
+      for (const connectionId of requested) if (!partialStructureConnections().includes(connectionId)) requested.delete(connectionId);
+    };
+    backfill();
+    return subscribeStructureCompleteness(backfill);
+  }, [deps.hydrated, machine]);
   // The persistence layer asks for a re-read to rebase (a conflict) or to
   // take the backend's state back (discarded unsaved changes).
   useEffect(() => {

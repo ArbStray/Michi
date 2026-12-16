@@ -548,6 +548,29 @@ describe('handing it to Michi (owner, 2026-11-23)', () => {
     expect(actions.openWork).toHaveBeenCalledWith(done);
   });
 
+  it('says why a start never began, with no conversation to open, and offers its ✦ again (owner, 2026-12-11)', () => {
+    const actions = workActions();
+    const failed = { ...reviewItem, work: { id: 'w1', intent: 'review', label: 'Review', origin: 'user' as const, workspaceId: 'ws-a', nodeId: 'n-gone',
+      startedAt: NOW - 1000, state: 'failed' as const, summary: 'Couldn’t start: codex is not signed in', endedAt: NOW - 1000, stale: false, neverOpened: true as const } };
+    media('(hover: hover) and (pointer: fine)');
+    withWork(actions, {}, [failed]);
+    const line = document.querySelector<HTMLElement>('.companion-work')!;
+    expect([line.tagName, line.textContent]).toEqual(['SPAN', 'Couldn’t start: codex is not signed in']);
+    expect(screen.queryByRole('button', { name: /Open the conversation/ })).toBeNull();
+    fireEvent.click(line);
+    expect(within(screen.getByRole('toolbar', { name: 'Actions' })).getByRole('button', { name: /Review/ })).toBeTruthy();
+    cleanup();
+
+    // A phone's sheet says the same, and opens nothing.
+    media('none', true);
+    withWork(actions, {}, [failed]);
+    fireEvent.click(screen.getByRole('button', { name: 'Parser fix, urgent' }));
+    const sheet = screen.getByRole('dialog');
+    expect(within(sheet).queryByRole('button', { name: /Couldn’t start/ })).toBeNull();
+    fireEvent.click(within(sheet).getByText('Couldn’t start: codex is not signed in'));
+    expect(actions.openWork).not.toHaveBeenCalled();
+  });
+
   describe('why a review is back with you (owner, 2026-12-09)', () => {
     const review = (facts: CompanionItemDto['facts'], work?: Partial<NonNullable<CompanionItemDto['work']>>): CompanionItemDto => ({
       ...reviewItem,

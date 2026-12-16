@@ -130,7 +130,7 @@ export function forgetKnownAgentRuns(runs: Readonly<Record<string, LocatedAgentR
  * shell registers it (components/terminal/agentRuns/useAgentRunOpener.ts);
  * the chat store opens a server notice's Run through it.
  */
-type AgentRunOpener = (identity: AgentResourceIdentity, workspaceId: string) => void;
+type AgentRunOpener = (identity: AgentResourceIdentity, workspaceId?: string, conversationId?: string) => void;
 let opener: AgentRunOpener | null = null;
 
 export function setAgentRunOpener(next: AgentRunOpener | null): () => void {
@@ -138,8 +138,9 @@ export function setAgentRunOpener(next: AgentRunOpener | null): () => void {
   return () => { if (opener === next) opener = null; };
 }
 
-export function openAgentRun(identity: AgentResourceIdentity, workspaceId: string): void {
-  opener?.(identity, workspaceId);
+/** `conversationId`: the conversation the Run shows in, when the caller knows it and this window may not have loaded the Run. */
+export function openAgentRun(identity: AgentResourceIdentity, workspaceId?: string, conversationId?: string): void {
+  opener?.(identity, workspaceId, conversationId);
 }
 
 /** The chat a loaded Run belongs to, by the backend's id: its parent chat, else its root Run's. */

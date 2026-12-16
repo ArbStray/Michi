@@ -51,7 +51,7 @@ input.memory-field.ui-input { width: 200px; }
 .memory-from code { overflow-wrap: anywhere; }
 .memory-from small { color: var(--term-muted); font-size: var(--fs-md); }
 .memory-words { display: flex; flex-wrap: wrap; gap: 4px; }
-.memory-words span { padding: 1px 8px; border: 1px solid var(--term-line); border-radius: var(--ui-radius-pill); color: var(--term-mid); font-size: var(--fs-md); }
+.memory-words span { padding: 1px 8px; border: 1px solid var(--term-line); border-radius: var(--ui-radius); color: var(--term-mid); font-size: var(--fs-md); }
 
 /* A phone: finger-sized targets, and the fields full width. */
 .terminal-settings--drawer[data-stacked] .memory-more button { min-height: 48px; padding-left: 56px; }

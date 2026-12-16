@@ -4,6 +4,7 @@
 // runtime/test/helpers/goldenWriteGuard.cjs, frontend/vitest.config.mts, scripts/requireE2ePort.cjs for
 // e2e/playwright.config.ts) and by scripts/preflight.mjs, worktree-setup.mjs and kill-stale-dev.mjs.
 // A *Problem function returns null, or one or two lines: what is wrong, where, and the command that fixes it.
+const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -233,13 +234,33 @@ function sharedBuildProblem(root = ROOT) {
     + `changed after the last build, so tests would load the old michi-shared.\n${fix}`;
 }
 
-// Without E2E_PORT, e2e/playwright.config.ts uses port 3001 and reuses any server that answers there: in a
-// worktree that is usually another checkout's dev server, and the run would test that checkout's code.
+// Without E2E_PORT, e2e/playwright.config.ts uses port 3001, the main checkout's dev server port: a worktree's run
+// would stop at that server (devServerOwner), or hold the port the main checkout's `npm run dev` needs.
 function e2ePortProblem(env = process.env, root = ROOT) {
   if (env.E2E_PORT || env.MICHI_E2E_PORT || !readMarker(root)) return null;
-  return `E2E_PORT is not set in this linked worktree (${root}): Playwright would reuse whatever dev server answers `
-    + 'on port 3001, which can be another checkout\'s.\n'
+  return `E2E_PORT is not set in this linked worktree (${root}): port 3001 belongs to the main checkout's dev server.\n`
     + 'Fix: set an unused port, e.g. E2E_PORT=3101 npm run test:e2e -- e2e/specs/<name>.spec.ts';
+}
+
+// Which checkout a dev server serves: frontend/vite.config.mts answers it at CHECKOUT_PATH, and
+// e2e/playwright.config.ts reuses a running server only when the answer is its own. A hash of the real path,
+// so the answer does not show the path.
+const CHECKOUT_PATH = '/__michi_checkout';
+
+function checkoutId(root = ROOT) {
+  return createHash('sha256').update(fs.realpathSync(root)).digest('hex').slice(0, 16);
+}
+
+// Prints `answer:` and the body for any HTTP response, nothing when no server answers.
+const OWNER_PROBE = "fetch(process.argv[1], { signal: AbortSignal.timeout(2000) })"
+  + ".then(async (r) => process.stdout.write('answer:' + (r.ok ? await r.text() : r.status)), () => {})";
+
+// 'none' when nothing answers at baseUrl, 'own' when the server there serves this checkout, and 'other' for
+// any other server: another checkout's, or a dev server started before CHECKOUT_PATH existed.
+function devServerOwner(baseUrl, root = ROOT) {
+  const probe = spawnSync(process.execPath, ['-e', OWNER_PROBE, `${baseUrl}${CHECKOUT_PATH}`], { encoding: 'utf8', timeout: 5000 });
+  if (!probe.stdout) return 'none';
+  return probe.stdout === `answer:${checkoutId(root)}` ? 'own' : 'other';
 }
 
 function checkoutProblem(root = ROOT) {
@@ -259,10 +280,13 @@ function guardTests({ root = ROOT, sharedBuild = false, env = process.env } = {}
 }
 
 module.exports = {
+  CHECKOUT_PATH,
   MARKER,
   PASSED,
   checkResolution,
+  checkoutId,
   checkoutProblem,
+  devServerOwner,
   e2ePortProblem,
   guardTests,
   installedProblem,

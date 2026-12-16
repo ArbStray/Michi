@@ -17,6 +17,7 @@ import { graphNodePresence, recordEnsuredGraphNode } from './graphCommands';
 import type { TreeRowChange } from './graphCommandTypes';
 import { currentStructureOrigin, runWithStructureOrigin } from './structureEvents';
 import type { DurableTurnSnapshot } from 'michi-shared';
+import type { TurnWriteSnapshot } from './turnStreamEvents';
 import { DomainError, type SerializedDomainError } from './domainErrors';
 
 declare const __MICHIBUNDLE__: boolean | undefined;
@@ -230,7 +231,7 @@ export const dbWorker = {
    * Async version of dbRepository.checkpointTurn(), resolving the bytes it
    * rewrote (turnPersistence.core coreCheckpointTurn) for checkpoint pacing.
    */
-  checkpointTurn(snapshot: DurableTurnSnapshot): Promise<{ payloadBytes: number | null }> {
+  checkpointTurn(snapshot: TurnWriteSnapshot): Promise<{ payloadBytes: number | null }> {
     return snapshotRpc<{ payloadBytes: number | null }>('checkpointTurn', snapshot);
   },
 
@@ -238,7 +239,7 @@ export const dbWorker = {
    * Async version of dbRepository.finalizeTurn().
    * Must await — the caller needs the durability guarantee before broadcasting done.
    */
-  finalizeTurn(snapshot: DurableTurnSnapshot): Promise<void> {
+  finalizeTurn(snapshot: TurnWriteSnapshot): Promise<void> {
     return snapshotRpc<void>('finalizeTurn', snapshot);
   },
 };

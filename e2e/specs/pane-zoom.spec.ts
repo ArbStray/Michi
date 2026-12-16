@@ -4,6 +4,8 @@ import { COMPOSER_EDITOR } from '../fixtures/shell';
 
 const strip = (page: Page) => page.locator('.terminal-dashboard');
 const caption = (page: Page, id: string) => page.locator(`[data-pane-caption-id="${id}"]`);
+const tabs = (page: Page) => page.getByRole('tablist', { name: 'Open panes' }).getByRole('tab');
+const selectedTab = (page: Page) => page.getByRole('tablist', { name: 'Open panes' }).locator('[role="tab"][aria-selected="true"]');
 
 async function seedThreePanes(page: Page) {
   await installMockApi(page, {
@@ -74,7 +76,7 @@ async function press(page: Page, key: string, init: KeyboardEventInit = {}) {
 test.describe('pane zoom', () => {
   test.use({ viewport: { width: 1480, height: 900 } });
 
-  test('a double-clicked caption fills the strip, follows focus and gives the layout back', async ({ page }, info) => {
+  test('a double-clicked caption fills the strip, turns the captions into tabs that move the zoom, and gives the layout back', async ({ page }, info) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     await seedThreePanes(page);
@@ -86,29 +88,35 @@ test.describe('pane zoom', () => {
     await expect.poll(async () => (await shown(page)).panes).toEqual([{ id: 'second', width: before.available }]);
     // The hidden panes stay mounted with their content.
     await expect(strip(page).locator('[data-node-id="root"] .pane-entry-surface')).toHaveCount(1);
-    const exit = page.getByTestId('pane-zoom-exit');
-    await expect(exit).toHaveAccessibleName('Exit zoom, 2 more panes');
-    await expect(page.locator('[data-pane-caption-id]:not([aria-hidden="true"])')).toHaveCount(1);
+    // Every pane keeps a tab; the captions give way to them.
+    await expect(tabs(page)).toHaveText(['root conversation', 'second conversation', 'third conversation']);
+    await expect(selectedTab(page)).toHaveText('second conversation');
+    await expect(page.locator('[data-pane-caption-id]')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('zoomed.png') });
 
-    // Ctrl+Tab moves focus, and the zoom goes with it.
+    // Ctrl+Tab moves focus, and the zoom and its tab go with it.
     await press(page, 'Tab', { ctrlKey: true, metaKey: false });
     await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'third');
+    await expect(selectedTab(page)).toHaveText('third conversation');
 
-    // Hovering the pill lists the hidden panes; picking one moves the zoom.
-    await exit.hover();
-    const hidden = page.getByTestId('pane-zoom-hidden-list');
-    await expect(hidden.getByRole('menuitem')).toHaveText(['root conversation', 'second conversation']);
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: info.outputPath('hidden-list.png') });
-    await hidden.getByRole('menuitem', { name: 'root conversation' }).click();
+    // Picking a tab moves the zoom there.
+    await tabs(page).filter({ hasText: 'root conversation' }).click();
     await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'root');
-    await expect(hidden).toHaveCount(0);
+    await expect.poll(async () => (await shown(page)).panes).toEqual([{ id: 'root', width: before.available }]);
 
-    await exit.click();
+    await page.getByTestId('pane-zoom-exit').click();
     await expect(strip(page)).not.toHaveAttribute('data-pane-zoomed');
+    await expect(page.getByRole('tablist', { name: 'Open panes' })).toHaveCount(0);
+    await expect(page.locator('[data-pane-caption-id]')).toHaveCount(3);
     await expect.poll(async () => (await shown(page)).panes.map(pane => pane.width)
       .every(width => Math.abs(width - before.panes[0].width) <= 1)).toBe(true);
+
+    // Double-clicking a tab gives the layout back too, as double-clicking a caption zoomed it.
+    await caption(page, 'second').getByText('second conversation').dblclick();
+    await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'second');
+    await tabs(page).filter({ hasText: 'third conversation' }).dblclick();
+    await expect(strip(page)).not.toHaveAttribute('data-pane-zoomed');
+    await expect(page.locator('[data-pane-caption-id]')).toHaveCount(3);
     expect(errors).toEqual([]);
   });
 

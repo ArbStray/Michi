@@ -13,6 +13,29 @@ export function composerEditor(scope: Page | Locator): Locator {
   return scope.locator(COMPOSER_EDITOR);
 }
 
+/**
+ * The command palette's row for `label` itself, not a longer command that
+ * starts with it ("Map as doc"): the label is followed only by its shortcut.
+ */
+export function paletteRow(page: Page, label: string): Locator {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page.getByRole('dialog', { name: 'Command palette' })
+    .getByRole('listitem')
+    .filter({ hasText: new RegExp(`^${escaped}(?![ a-z])`) });
+}
+
+/** Opens the shared palette through Search, including the phone's drawer entry. */
+export async function openThreadView(page: Page, view: 'map' | 'digest'): Promise<void> {
+  const search = page.getByRole('button', { name: 'Search', exact: true });
+  if (!(await search.isVisible())) {
+    await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+  }
+  await search.click();
+  const label = view === 'map' ? 'Map' : 'Thread digest';
+  await page.getByPlaceholder('Search chats, commands, messages…').fill(label);
+  await paletteRow(page, label).click();
+}
+
 export type ShellArea = 'conversations' | 'spaces' | 'scheduled' | 'settings';
 
 /** One of the left rail's area buttons. Its accessible name carries its badge, so match by area. */

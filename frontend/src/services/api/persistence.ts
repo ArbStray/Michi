@@ -1,4 +1,4 @@
-import { serverEntityId } from '../../config/backendIdentity';
+import { connectionIdFromApiUrl, serverEntityId } from '../../config/backendIdentity';
 import { backendFetch } from './backendRequest';
 import { isWorkspaceStructureCursor, parseLeanNodeFields, redactRemoteLog, type ProfileActivityDay, type ProfileActivitySnapshot, type WorkspaceStructureCursor } from 'michi-shared';
 import {
@@ -97,17 +97,26 @@ export async function fetchWorkspaceStructure(id: string, signal?: AbortSignal):
 /**
  * The workspaces of a `/workspaces/all` body, each stamped with the lean node
  * fields the response names (shared/leanNodeFields), so a workspace payload
- * held on its own still says which fields its rows deferred. A body without
- * the marker (an older backend, a local read) comes back as it is.
+ * held on its own still says which fields its rows deferred, and with
+ * `firstScreen: true` when the body is a first screen that left trees out
+ * (see isFirstScreenSnapshot, structureCompleteness). A body without either marker (an older
+ * backend, a full read) comes back as it is.
  */
 export function workspacesFromMetaBody(body: unknown): unknown[] {
-  const { workspaces, leanNodeFields } = (body ?? {}) as { workspaces?: unknown; leanNodeFields?: unknown };
+  const { workspaces, leanNodeFields, partial } = (body ?? {}) as { workspaces?: unknown; leanNodeFields?: unknown; partial?: unknown };
   if (!Array.isArray(workspaces)) return [];
   const lean = parseLeanNodeFields(leanNodeFields);
-  if (lean.length === 0) return workspaces;
+  const firstScreen = partial === true;
+  if (lean.length === 0 && !firstScreen) return workspaces;
   return workspaces.map((workspace) => (workspace && typeof workspace === 'object'
-    ? { ...workspace, leanNodeFields: lean } : workspace));
+    ? { ...workspace, ...(lean.length > 0 ? { leanNodeFields: lean } : {}), ...(firstScreen ? { firstScreen: true } : {}) }
+    : workspace));
 }
+
+/** Threads per workspace a first-screen read keeps by recency (see fetchAllWorkspacesMeta). */
+const FIRST_SCREEN_TREES = 15;
+/** Most thread ids a first-screen read names; the backend takes up to 200. */
+const FIRST_SCREEN_NODE_IDS = 100;
 
 /**
  * Lazy-load hydration payload: every workspace's structure + per-node
@@ -115,10 +124,29 @@ export function workspacesFromMetaBody(body: unknown): unknown[] {
  * via {@link fetchTreeMessages}. Throws on unreachability so the hydration
  * barrier can retry. A remote connection asks for lean rows: the heavy node
  * fields come with each tree's page.
+ *
+ * `firstScreen` asks for the first screen only: every workspace, each with its
+ * {@link FIRST_SCREEN_TREES} most recent threads, its active one and those of
+ * `nodeIds` (the window's open panes). isFirstScreenSnapshot tells
+ * whether the backend left anything out; one that predates the mode answers
+ * with everything.
  */
-export async function fetchAllWorkspacesMeta(connectionId?: string, signal?: AbortSignal): Promise<unknown[]> {
+export async function fetchAllWorkspacesMeta(
+  connectionId?: string,
+  signal?: AbortSignal,
+  options: { firstScreen?: { nodeIds: readonly string[] } } = {},
+): Promise<unknown[]> {
+  let query = '';
+  if (options.firstScreen) {
+    const named = options.firstScreen.nodeIds.slice(0, FIRST_SCREEN_NODE_IDS).map(encodeURIComponent).join(',');
+    query = `&firstTrees=${FIRST_SCREEN_TREES}${named ? `&nodes=${named}` : ''}`;
+  }
+  return workspacesFromMetaBody(await readAllWorkspacesMeta(connectionId, query, signal));
+}
+
+async function readAllWorkspacesMeta(connectionId: string | undefined, query: string, signal?: AbortSignal): Promise<unknown> {
   const lean = !isLocalConnectionId(connectionId) ? '&lean=1' : '';
-  const res = await backendFetch(`${backendApiBase(connectionId)}/workspaces/all?meta=1${lean}`, { signal });
+  const res = await backendFetch(`${backendApiBase(connectionId)}/workspaces/all?meta=1${lean}${query}`, { signal });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail = typeof body?.error === 'string' ? ': ' + redactRemoteLog(body.error).slice(0, 2000) : '';
@@ -133,7 +161,7 @@ export async function fetchAllWorkspacesMeta(connectionId?: string, signal?: Abo
   if (isWorkspaceStructureCursor(body?.structureCursor)) {
     hydrationStructureCursors.set(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, body.structureCursor);
   }
-  return workspacesFromMetaBody(body);
+  return body;
 }
 
 /** Lazy-load: all message-body rows for one tree. Backend orders by (node, seq). */
@@ -263,6 +291,23 @@ export async function fetchNodeWorkspace(
   const body = await res.json() as { workspaceId?: unknown; treeId?: unknown };
   if (typeof body.workspaceId !== 'string' || !body.workspaceId) throw new Error('fetchNodeWorkspace: unexpected answer');
   return { workspaceId: body.workspaceId, treeId: typeof body.treeId === 'string' ? body.treeId : null };
+}
+
+/**
+ * A title for the chat made now, from what the user wrote in it, by the call
+ * that titles a new chat (backend routes/threadTitles.ts). Stores nothing.
+ * Throws with the backend's reason when it can't make one.
+ */
+export async function generateChatTitle(nodeId: string, signal?: AbortSignal): Promise<string> {
+  const base = nodeBackendApiBase(nodeId);
+  const res = await backendFetch(`${base}/nodes/${encodeURIComponent(serverEntityId(nodeId, connectionIdFromApiUrl(base)))}/title`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal,
+  });
+  const body = await res.json().catch(() => ({})) as { title?: unknown; error?: unknown };
+  if (!res.ok || typeof body.title !== 'string' || !body.title.trim()) {
+    throw new Error(typeof body.error === 'string' && body.error !== 'not_found' ? body.error : 'Couldn’t make a title');
+  }
+  return body.title.trim();
 }
 
 export interface PersistenceCapabilities {
@@ -481,6 +526,22 @@ export async function purgeWorkspaceNodes(
   });
   if (!res.ok) throw new Error(`purgeWorkspaceNodes failed: ${res.status}`);
   return res.json();
+}
+
+/**
+ * Discard blank branches whose panes closed. The backend discards (tombstones,
+ * as a purge does) only the ones that hold nothing there either; resolves with
+ * the ids it discarded.
+ */
+export async function discardBlankBranches(workspaceId: string, nodeIds: string[]): Promise<string[]> {
+  const res = await backendFetch(`${workspaceBackendApiBase(workspaceId)}/workspaces/${serverEntityId(workspaceId)}/blank-branches/discard`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nodeIds }),
+  });
+  if (!res.ok) throw new Error(`discardBlankBranches failed: ${res.status}`);
+  const body = await res.json() as { nodeIds?: unknown };
+  return Array.isArray(body.nodeIds) ? body.nodeIds.filter((id): id is string => typeof id === 'string') : [];
 }
 
 export async function moveTreeToWorkspace(

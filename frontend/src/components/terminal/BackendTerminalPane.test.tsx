@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalStreamEvent } from 'michi-shared';
 import BackendTerminalPane from './BackendTerminalPane';
+import { clearTerminalPaste, pasteIntoTerminal } from '../../state/terminalPaste';
 
 const state = vi.hoisted(() => {
   class TerminalApiError extends Error {
@@ -10,7 +11,7 @@ const state = vi.hoisted(() => {
   return {
     TerminalApiError,
     phone: true,
-    terminals: [] as Array<{ written: string[]; inputListener?: (data: string) => void }>,
+    terminals: [] as Array<{ written: string[]; inputListener?: (data: string) => void; providers: unknown[] }>,
     links: [] as Array<{ handlers: { onEvent(e: TerminalStreamEvent): void; onStatus(s: string): void; onEnd(e: Error): void }; writes: string[]; start: ReturnType<typeof import('vitest').vi.fn> }>,
     create: vi.fn(),
     restart: vi.fn(),
@@ -30,6 +31,9 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   constructor(options: Record<string, unknown>) { this.options = options; state.terminals.push(this); }
   loadAddon() {}
   open() {}
+  providers: unknown[] = [];
+  registerLinkProvider(provider: unknown) { this.providers.push(provider); return { dispose: () => { this.providers = this.providers.filter((p) => p !== provider); } }; }
+  parser = { registerOscHandler: () => ({ dispose() {} }) };
   onData(listener: (data: string) => void) { this.inputListener = listener; return { dispose() {} }; }
   reset() { this.written.length = 0; }
   write(data: string) { this.written.push(data); }
@@ -62,9 +66,37 @@ beforeEach(() => {
   state.terminals.length = 0;
   state.links.length = 0;
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { clearTerminalPaste(item.id); vi.unstubAllGlobals(); });
 
 describe('BackendTerminalPane', () => {
+  it('pastes once when the shell is ready, including a reconnect with no reset', async () => {
+    const paste = pasteIntoTerminal(item.id, 'echo hello');
+    render(<BackendTerminalPane item={item} connectionId="local" />);
+    await act(async () => {});
+    const link = state.links[0];
+    act(() => link.handlers.onStatus('open'));
+    expect(link.writes).toEqual([]);
+    act(() => link.handlers.onEvent({ type: 'reset', seq: 0, instance: 'one', data: '', exited: false }));
+    await paste;
+    expect(link.writes).toEqual(['\x1b[200~echo hello\x1b[201~']);
+    act(() => link.handlers.onStatus('reconnecting'));
+    const next = pasteIntoTerminal(item.id, 'pwd');
+    act(() => link.handlers.onStatus('open'));
+    await next;
+    expect(link.writes).toEqual(['\x1b[200~echo hello\x1b[201~', '\x1b[200~pwd\x1b[201~']);
+  });
+  it('makes the addresses and file paths in its output links, on a phone and on a desktop', async () => {
+    for (const phone of [true, false]) {
+      state.phone = phone;
+      const view = render(<BackendTerminalPane item={item} connectionId="local" />);
+      await act(async () => {});
+      const terminal = state.terminals[state.terminals.length - 1];
+      expect(terminal.providers).toHaveLength(1);
+      view.unmount();
+      expect(terminal.providers).toHaveLength(0);
+    }
+  });
+
   it('explains that Terminal is off for phones instead of showing an error', async () => {
     state.create.mockRejectedValue(new state.TerminalApiError(403, 'terminal_phone_off', 'off'));
     render(<BackendTerminalPane item={item} connectionId="local" />);

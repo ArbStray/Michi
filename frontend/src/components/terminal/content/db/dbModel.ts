@@ -1,4 +1,5 @@
-import type { MichiDatabase, MichiDbViewConfig } from 'michi-shared';
+import type { MichiDatabase, MichiDbColumn, MichiDbView, MichiDbViewConfig } from 'michi-shared';
+import { isTaskDb, TASK_COLUMN } from 'michi-shared';
 import { michiOneLine } from '../michiPlainText';
 import { applyView as applySharedView, isAgentOneLiner, type ConversationLookup } from '../../../../../../shared/src/database/viewModel';
 
@@ -16,4 +17,17 @@ export function applyView(
     oneLineText: michiOneLine,
     ...extra,
   });
+}
+
+/**
+ * The group a view draws as its heading alone until it is opened: Done on a
+ * task database's board, where most tasks end up (owner 2026-12-14). The
+ * board's narrow form, a table, folds the same group.
+ */
+export function foldedGroupKey(
+  db: Pick<MichiDatabase, 'role'>,
+  view: Pick<MichiDbView, 'type'>,
+  groupColumn: Pick<MichiDbColumn, 'id'> | undefined,
+): string | undefined {
+  return isTaskDb(db) && view.type === 'board' && groupColumn?.id === TASK_COLUMN.status ? 'done' : undefined;
 }

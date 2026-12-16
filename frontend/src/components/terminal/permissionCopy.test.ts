@@ -25,6 +25,17 @@ describe('permissionCopy', () => {
     const copy = permissionCopy(request('Run tests', 'npm test'), tool({ command: 'npm test', __tool_use_purpose: 'Run the tests' }), undefined);
     expect(copy).toEqual({ headline: 'Run the tests', detail: '$ npm test' });
   });
+
+  it('shows the command once when the runtime labels it, as every runtime’s request does', () => {
+    // permissionRequestEvent's detail on Claude, Codex and Kiro alike, for the call the request names by toolCallId.
+    expect(permissionCopy(request('Approve bash?', 'Command: echo hello'), tool({ command: 'echo hello' }), '/home/me/p'))
+      .toEqual({ headline: 'Approve bash?', detail: '$ echo hello\n  in ~/p' });
+    expect(permissionCopy(request('Approve bash?', 'Description: Run the tests\nCommand: npm test'),
+      tool({ command: 'npm test', description: 'Run the tests' }), undefined)).toEqual({ headline: 'Run the tests', detail: '$ npm test' });
+    // A forced ask's reason stays.
+    expect(permissionCopy(request('Approve bash?', 'Michi asks before a push.\n\nCommand: git push'), tool({ command: 'git push' }), undefined))
+      .toEqual({ headline: 'Approve bash?', detail: '$ git push\nMichi asks before a push.' });
+  });
 });
 
 describe('tildePath', () => {

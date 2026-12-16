@@ -10,7 +10,6 @@
 .settings-history__row.delegation-route { grid-template-columns: 28px minmax(0, 1fr) auto 52px; }
 .delegation-route .settings-history__meta > span { white-space: nowrap; }
 .delegation-route[data-static] .settings-history__open { cursor: default; }
-.delegation-route .settings-history__kind[data-access='write'] { color: var(--term-mauve); }
 /* Where it goes and its Runs take no clicks: the row's button under them opens it. */
 .delegation-route__target,
 .delegation-usage { position: relative; z-index: 1; pointer-events: none; }
@@ -62,7 +61,7 @@
 .delegation-start { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .settings-row .delegation-start { justify-content: flex-end; }
 
-/* ── A route's level: its head, then When → Runs on → Access on one line ── */
+/* ── A route's level: its head, then When → Runs on → Access as steps down one line ── */
 .delegation-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 4px 18px; }
 .delegation-head__name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .terminal-settings .delegation-head h1.terminal-settings-heading { margin: 0; min-width: 0; overflow-wrap: anywhere; cursor: text; }
@@ -88,9 +87,7 @@
 .delegation-step__label { display: flex; align-items: center; gap: 10px; height: 32px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; letter-spacing: var(--ls-caps-wide); text-transform: uppercase; }
 .delegation-step__node { position: relative; z-index: 1; display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--term-alt); color: var(--term-mid); box-shadow: 0 0 0 3px var(--term-surface); }
 .delegation-step__body { min-width: 0; }
-.delegation-step__help { margin: 8px 0 0; color: var(--term-muted); font-size: var(--fs-md); }
 .delegation-step .settings-row__note { margin: 8px 0 0; }
-.delegation-step .delegation-field { padding: 12px 0 0; }
 /* When grows with what it says, three lines to eight. */
 .delegation-when.ui-input { display: block; min-height: calc(3 * 1.6em + 12px); max-height: calc(8 * 1.6em + 12px); padding: 6px 10px; font-size: var(--fs-lg); line-height: 1.6; resize: none; field-sizing: content; }
 @supports not (field-sizing: content) { .delegation-when.ui-input { resize: vertical; } }
@@ -102,19 +99,56 @@ button.delegation-target[data-empty] { border-style: dashed; }
 .delegation-target__chevron { flex: none; color: var(--term-muted); }
 .delegation-route-delete { margin: 14px 4px 0; }
 
-.delegation-field { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; }
+/* ── Access: the four tiers as a ladder, lowest first. The rows are Settings'
+   Radio (controls.tsx) in a frame of their own: each has its reach drawn
+   and said in one line, and the chosen row opens what only
+   it asks for. The longer selectors outrank the card and drawer looks of
+   .settings-radio in Settings.css. ── */
+.terminal-settings .delegation-step .delegation-access.settings-radio { margin: 0; padding: 0; border: 1px solid var(--term-line); }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option {
+  align-items: center; gap: 10px; min-height: 0; padding: 7px 12px; background: var(--term-surface);
+}
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option::before { content: none; }
+.terminal-settings .delegation-step .delegation-access.settings-radio :is(.settings-radio__option, .settings-radio__detail) + .settings-radio__option { border-top: 1px solid var(--term-line); }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__input { margin-top: 0; }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__label { color: var(--term-mid); font-size: var(--fs-md); font-weight: 500; }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__description { margin-top: 0; }
+/* A route's tier is a ceiling: the tiers under the chosen one are within a Run's reach too. */
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option:has(~ .settings-radio__option.is-active) { box-shadow: inset 2px 0 0 var(--term-line-s); }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option.is-active { background: var(--term-alt); box-shadow: inset 2px 0 0 var(--term-fg); }
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option.is-active .settings-radio__label { color: var(--term-fg); }
+/* A tier this workspace cannot run keeps its place, greyed; its line says why. */
+.terminal-settings .delegation-step .delegation-access.settings-radio .settings-radio__option[data-unavailable] :is(.settings-radio__label, .settings-radio__description) { color: var(--term-faint); }
+.delegation-access .settings-radio__option[data-unavailable] .delegation-access__figure { opacity: 0.5; }
+.delegation-access .settings-radio__option:has(:disabled),
+.delegation-access .settings-radio__input:disabled { cursor: not-allowed; }
+/* Under the chosen row, from where its words start: 12 + the radio's 16 + 10 + the figure's 46 + 10. */
+.delegation-access .settings-radio__detail { padding: 0 12px 10px 94px; background: var(--term-alt); box-shadow: inset 2px 0 0 var(--term-fg); }
+.terminal-settings .delegation-step .delegation-access .settings-radio__detail > :first-child { margin-top: 0; }
+/* The figure's reach is drawn in the row's ink (AccessReachFigure, icons.tsx). */
+.delegation-access__figure { display: block; flex: none; color: var(--term-fg); }
+/* Full access: what still asks, in the quiet ink of a note (not a warning). */
+.delegation-access__note { display: flex; gap: 6px; }
+.delegation-access__note > svg { flex: none; margin-top: 3px; color: var(--term-mid); }
+/* Limit to folders: the switch and its name are one target; on, the folders follow. */
+.delegation-limit { padding-top: 2px; }
+.delegation-limit__toggle { display: flex; align-items: center; gap: 8px; width: fit-content; cursor: pointer; }
+.delegation-limit__toggle .settings-row__label { font-size: var(--fs-md); }
+.delegation-folders { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding-top: 8px; }
 .delegation-folder-list, .delegation-folder-input { display: flex; gap: 8px; }
-.delegation-folder-list { flex-wrap: wrap; margin-bottom: 4px; }
-.delegation-folder { max-width: 100%; height: auto; padding: 0 2px 0 6px; }
+.delegation-folder-list { flex-wrap: wrap; }
+.delegation-folder { max-width: 100%; height: auto; min-height: 24px; padding: 0 2px 0 6px; font-family: var(--font-mono); }
 .delegation-folder .t-icon-btn { flex: none; min-width: 24px; min-height: 24px; }
-.delegation-folder-input .ui-input { flex: 1; min-width: 0; }
+.delegation-folder-input { flex: 1 1 200px; min-width: 0; }
+.delegation-folder-input .ui-input { flex: 1; width: 0; min-width: 0; font-family: var(--font-mono); }
 .delegation-folder-input .ui-btn { flex: none; min-height: 24px; }
+.delegation-folders > .delegation-problems { flex: 1 1 100%; margin: 0; }
 @media (pointer: coarse) {
   .delegation-folder .t-icon-btn, .delegation-folder-input .ui-btn { min-width: 40px; min-height: 40px; }
+  .delegation-limit__toggle { min-height: 40px; }
 }
-.delegation-field .settings-row__desc { margin: 0 0 4px; }
 .delegation-notes.ui-input { resize: vertical; line-height: 1.5; }
-.terminal-settings[data-stacked] :is(.delegation-field .ui-input, .delegation-when.ui-input, .delegation-head__input.ui-input) { font-size: 16px; }
+.terminal-settings[data-stacked] :is(.delegation-folder-input .ui-input, .delegation-when.ui-input, .delegation-head__input.ui-input) { font-size: 16px; }
 /* A phone: each step's name above its control, which takes the width. */
 .terminal-settings[data-stacked] .delegation-head { flex-direction: column; align-items: flex-start; gap: 10px; }
 .terminal-settings[data-stacked] .delegation-step { grid-template-columns: minmax(0, 1fr); padding: 14px; }
@@ -122,11 +156,11 @@ button.delegation-target[data-empty] { border-style: dashed; }
 .terminal-settings[data-stacked] .delegation-step__label { height: auto; }
 .terminal-settings[data-stacked] button.delegation-target { width: 100%; height: 44px; }
 .terminal-settings[data-stacked] .delegation-target__chevron { margin-left: auto; }
-.terminal-settings[data-stacked] .delegation-step .ui-segmented { display: flex; width: 100%; }
-.terminal-settings[data-stacked] .delegation-step .ui-segmented__option { flex: 1 1 0; justify-content: center; min-height: 40px; padding: 4px 8px; white-space: normal; word-break: keep-all; text-align: center; }
-/* The words carry the choice where three share a phone's width; the model's name keeps the chip's room. */
-.terminal-settings[data-stacked] .delegation-step .ui-segmented__option > svg,
+/* The model's name keeps the chip's room. */
 .terminal-settings[data-stacked] .delegation-target .delegation-chip__level { display: none; }
+/* A tier's row is a touch target; what the chosen one opens takes the row's width. */
+.terminal-settings[data-stacked] .delegation-step .delegation-access.settings-radio .settings-radio__option { min-height: 48px; }
+.terminal-settings[data-stacked] .delegation-access .settings-radio__detail { padding-left: 12px; }
 .delegation-problems { color: var(--term-danger-text); font-size: var(--fs-md); }
 .delegation-problems p { margin: 0; }
 .terminal-settings[data-page='delegation'] .settings-form-footer { flex-wrap: wrap; justify-content: flex-start; }

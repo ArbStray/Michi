@@ -24,8 +24,15 @@ vi.mock('./agentRuns/agentRunPermissionWaits', async () => {
   return { ...actual, useAgentRunPermissionWaits: vi.fn(() => []), useAnswerAgentRunPermission: () => answerRun };
 });
 
+const answerPeer = vi.fn((_wait: unknown, _optionId: string) => Promise.resolve());
+vi.mock('../../state/peerApprovals', async () => {
+  const actual = await vi.importActual<typeof import('../../state/peerApprovals')>('../../state/peerApprovals');
+  return { ...actual, usePeerApprovals: vi.fn(() => []), answerPeerApproval: (wait: unknown, optionId: string) => answerPeer(wait, optionId) };
+});
+
 import * as chatStore from '../../state/chatStore';
 import * as runWaits from './agentRuns/agentRunPermissionWaits';
+import * as peerApprovals from '../../state/peerApprovals';
 import { setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 
 const actions = {
@@ -91,8 +98,72 @@ describe('AskUserNotice', () => {
     vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
     vi.mocked(chatStore.useChatProjects).mockReturnValue({ projects: [] } as never);
     vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
     focusPane(null);
     setPanePresenceDashboardVisible(false);
+  });
+
+  const peerWait = (since: number): peerApprovals.PeerApprovalWait => ({
+    key: 'peer:local:mac-id:req-1', connectionId: 'local',
+    approval: {
+      id: 'mac-id:req-1', machineName: 'devbox', fromMachine: 'Mac', fromTitle: 'Release prep', workspaceName: 'michi-dev',
+      title: 'Soak test r4', text: 'Run the soak test r4.', runtimeLabel: 'Kiro', permissionLabel: 'Ask', createdAt: since,
+    },
+  });
+
+  it('asks for a new thread another machine wants as a permission card, answered in place with Deny or Allow once', async () => {
+    withNodes({});
+    const since = new Date(2026, 11, 11, 2, 3).getTime();
+    const wait = peerWait(since);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([wait]);
+    render(<AskUserNotice />);
+    const region = card();
+    expect(within(region).getByText('devbox')).toBeTruthy();
+    expect(region.textContent).toContain('2:03 AM');
+    expect(within(region).getByText('Start a thread in michi-dev')).toBeTruthy();
+    expect(within(region).getByText('From Mac · “Release prep”')).toBeTruthy();
+    expect(within(region).getByText('Run the soak test r4.')).toBeTruthy();
+    expect(within(region).getByText('Kiro · Ask')).toBeTruthy();
+    const deny = within(region).getByRole('button', { name: 'Deny' });
+    const allow = within(region).getByRole('button', { name: 'Allow once' });
+    expect(deny.compareDocumentPosition(allow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Nothing to open yet: its head is not a link to a conversation.
+    fireEvent.click(within(region).getByText('Start a thread in michi-dev'));
+    expect(actions.revealNode).not.toHaveBeenCalled();
+    fireEvent.click(within(region).getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(answerPeer).toHaveBeenCalledWith(wait, 'deny'));
+    expect(actions.resolvePermission).not.toHaveBeenCalled();
+  });
+
+  it('opens on a peer approval when its Today row asks for it, though the card was shrunk', async () => {
+    withNodes({});
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([peerWait(Date.now() - MINUTE)]);
+    render(<AskUserNotice />);
+    fireEvent.click(within(card()).getByRole('button', { name: 'Shrink Needs you' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull());
+    act(() => { peerApprovals.showPeerApproval('mac-id:req-1'); });
+    expect((await screen.findByRole('region', { name: 'Needs you queue' })).textContent).toContain('Start a thread in michi-dev');
+  });
+
+  it.each([
+    { kind: 'agent_run' as const, title: 'Start an Agent Run in michi-dev', traits: ['Writes in its own worktree', 'Kiro'], lead: undefined, text: 'Run the soak test r4.' },
+    { kind: 'scheduled_job' as const, title: 'Create a scheduled job in michi-dev', traits: ['Trust', 'Notify'], lead: 'Every day at 9:00', text: 'Check the build and post failures.' },
+  ])('asks to create $kind using its actual details and a primary Allow once', async ({ kind, title, traits, lead, text }) => {
+    withNodes({});
+    const wait = peerWait(new Date(2026, 11, 11, 2, 3).getTime());
+    Object.assign(wait.approval, { kind, traits, lead, text });
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([wait]);
+    render(<AskUserNotice />);
+    const region = card();
+    expect(within(region).getByText(title)).toBeTruthy();
+    expect(region.textContent).toContain('2:03 AM');
+    expect(within(region).getByText(lead ? `${lead} · ${text}` : text)).toBeTruthy();
+    expect(within(region).getByText(traits.join(' · '))).toBeTruthy();
+    expect(within(region).queryByRole('button', { name: 'Always allow' })).toBeNull();
+    const allow = within(region).getByRole('button', { name: 'Allow once' });
+    expect(allow.className).toContain('ui-btn--primary');
+    fireEvent.click(allow);
+    await waitFor(() => expect(answerPeer).toHaveBeenCalledWith(wait, 'allow'));
   });
 
   it('leaves out an unfocused visible pane and returns its approval when scrolled away or hidden', async () => {

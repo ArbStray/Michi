@@ -18,10 +18,10 @@ vi.mock('./spaces/SpacesPage', async () => {
     ),
   };
 });
-vi.mock('./scheduled/useScheduledJobs', () => {
-  const snapshot = () => ({ jobs: [], loading: false, unavailable: false });
-  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
-});
+vi.mock('./scheduled/useScheduledJobs', () => ({
+  useScheduledJobs: () => ({ jobs: [], loading: false, unavailable: false }),
+  useScheduledJobsSnapshot: () => ({ machines: [] }),
+}));
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/pages/useSpacesHome', async () => {
   const actual = await vi.importActual<typeof import('../../state/pages/useSpacesHome')>('../../state/pages/useSpacesHome');
@@ -78,7 +78,7 @@ describe('TerminalShell: All tasks', () => {
     expect(row.getAttribute('aria-current')).toBe('page');
     expect(await within(row).findByLabelText('5 tasks')).toBeTruthy();
 
-    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Pages$/ }));
+    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Overview$/ }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('spaces home');
     fireEvent.click(within(sidebar()).getByRole('button', { name: /^All tasks/ }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('all tasks');

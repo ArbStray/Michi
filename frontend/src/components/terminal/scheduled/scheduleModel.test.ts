@@ -9,7 +9,7 @@ import {
   scheduleToDraft,
   type ScheduleDraft,
 } from './scheduleModel';
-import { validateJobForm, formValueFromJob } from './ScheduledJobEditor';
+import { changeJobRunMode, validateJobForm, formValueFromJob } from './ScheduledJobEditor';
 
 const base: ScheduleDraft = { ...defaultScheduleDraft(Date.parse('2026-10-16T12:00:00')), timezone: 'Asia/Tokyo' };
 
@@ -93,6 +93,20 @@ describe('time helpers', () => {
 });
 
 describe('validateJobForm', () => {
+  it('defaults to Interactive and saves the fixed Unattended fields', () => {
+    const value = { ...formValueFromJob(null, { workspaceId: 'ws' }), name: 'Check', prompt: 'Check it', permissionMode: 'ask' as const };
+    expect(value.runMode).toBe('interactive');
+    const changed = changeJobRunMode(value, 'unattended');
+    expect(changed).toMatchObject({ runMode: 'unattended', sessionMode: 'fresh', permissionMode: 'trust', visibility: 'scheduled' });
+    const input = validateJobForm(changed).input;
+    expect(input).toMatchObject({ runMode: 'unattended', sessionMode: 'fresh', permissionMode: 'trust', visibility: 'scheduled' });
+    const reopened = formValueFromJob(input as import('michi-shared').ScheduledJobDto, { workspaceId: 'ws' });
+    expect(reopened.runMode).toBe('unattended');
+    expect(validateJobForm(changeJobRunMode(reopened, 'interactive')).input).toMatchObject({
+      runMode: 'interactive', sessionMode: 'fresh', permissionMode: 'trust', visibility: 'scheduled',
+    });
+  });
+
   it('requires a name, workspace, prompt and valid schedule', () => {
     const empty = formValueFromJob(null, { workspaceId: '' });
     const { errors, input } = validateJobForm(empty);

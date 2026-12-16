@@ -34,7 +34,7 @@ describe('Appearance at a glance', () => {
     expect(advanced().getAttribute('aria-expanded')).toBe('true');
     expect(document.getElementById(advanced().getAttribute('aria-controls')!)).toBeTruthy();
     expect(rowNames().slice(11)).toEqual(['Interface font', 'Composer size', 'Sidebar timestamps', 'Sidebar glass',
-      'Single-pane reading width', 'Chrome rules']);
+      'Single-pane reading width', 'Pane dividers']);
     fireEvent.click(advanced());
     expect(rowNames()).toHaveLength(11);
   });
@@ -261,7 +261,7 @@ describe('Appearance on a phone', () => {
     expect(screen.queryByRole('slider', { name: 'Default pane width' })).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Single-pane reading width' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Pane width mode' })).toBeNull();
-    expect(screen.queryByText('Chrome rules')).toBeNull();
+    expect(screen.queryByText('Pane dividers')).toBeNull();
     // What a phone does use stays.
     expect(screen.getByRole('slider', { name: 'Sidebar glass' })).toBeTruthy();
     expect(screen.getByText('Sidebar timestamps')).toBeTruthy();

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 
-async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure') {
+async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure', unread = false) {
   await installMockApi(page, { custom: async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/agent-runs') {
@@ -21,11 +21,12 @@ async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure')
     }
     return false;
   } });
-  await page.addInitScript(view => {
+  await page.addInitScript(({ view, unread }) => {
     const ids = ['root', 'branch', 'other'];
     const nodes = Object.fromEntries(ids.map(nodeId => [nodeId, {
       nodeId, kind: 'chat', chatId: null, projectId: 'navigation-ws',
       title: `${nodeId} conversation`, status: 'idle', followUps: [],
+      ...(unread && nodeId === 'other' ? { lastAssistantAt: Date.now() - 500 } : {}),
       messages: [{ id: `${nodeId}-message`, role: 'user', text: `${nodeId} content`, toolCalls: [], createdAt: 1 }],
     }]));
     localStorage.setItem('michi:migrated', '1');
@@ -50,8 +51,40 @@ async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure')
     }));
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'navigation-ws::tree': ['root'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'navigation-ws::tree': null }));
-  }, sidebarView);
+  }, { view: sidebarView, unread });
   await page.goto('/');
+}
+
+for (const phone of [false, true]) {
+  test(`Unread holds an opened conversation until another opens (${phone ? 'phone drawer' : 'desktop'})`, async ({ page }) => {
+    if (phone) await page.setViewportSize({ width: 390, height: 844 });
+    await bootNavigation(page, 'activity', true);
+    const sidebar = page.locator('.terminal-sidebar');
+    const openDrawer = async () => {
+      if (phone) await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
+    };
+    const bucket = () => sidebar.evaluate((element) => {
+      let label: string | null = null;
+      for (const row of element.querySelectorAll('.activity-time-label, [data-sidebar-row]')) {
+        if (row.classList.contains('activity-time-label')) label = row.textContent;
+        else if (row.getAttribute('data-sidebar-row') === 'other') return label;
+      }
+      return null;
+    });
+    await openDrawer();
+    await expect(sidebar.locator('[data-sidebar-row="other"]')).toBeVisible();
+    await expect.poll(bucket).toBe('Unread');
+    await sidebar.locator('[data-sidebar-row="other"]').click();
+    await expect(page.locator('.terminal-dashboard > [data-node-id="other"]')).toBeVisible();
+    if (phone) await expect(sidebar).toHaveCount(0);
+    await openDrawer();
+    await expect.poll(bucket).toBe('Unread');
+    await sidebar.locator('[data-sidebar-row="root"]').click();
+    await expect(page.locator('.terminal-dashboard > [data-node-id="root"]')).toBeVisible();
+    if (phone) await expect(sidebar).toHaveCount(0);
+    await openDrawer();
+    await expect.poll(bucket).toBe('Earlier');
+  });
 }
 
 for (const view of ['activity', 'structure'] as const) {

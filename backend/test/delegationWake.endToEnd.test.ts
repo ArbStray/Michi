@@ -39,7 +39,7 @@ const PARENT = 'parent-node';
 const POLICY: DelegationPolicyBodyV1 = {
   nativeSubagents: 'redirect',
   profiles: { astra: { runtimeId: 'codex', modelId: 'openai.gpt-6.2-astra', reasoning: 'high', serviceTier: 'ultrafast' } },
-  rules: [{ taskClass: 'exec', profile: 'astra', access: 'write' }],
+  rules: [{ taskClass: 'exec', profile: 'astra', access: 'folder' }],
 };
 
 const PLATFORM: AgentPermissionPolicyV1 = {

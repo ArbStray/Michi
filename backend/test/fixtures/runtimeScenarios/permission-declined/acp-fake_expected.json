@@ -1,0 +1,64 @@
+[
+  {
+    "event": "tool_call",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "Run command",
+      "status": "pending",
+      "kind": "execute",
+      "inputJson": "{\"command\":\"echo hello\"}"
+    }
+  },
+  {
+    "event": "permission_request",
+    "data": {
+      "requestId": "<id-2>",
+      "toolCallId": "<id-1>",
+      "title": "Approve bash?",
+      "detail": "Command: echo hello",
+      "options": [
+        {
+          "optionId": "allow",
+          "name": "Allow once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "reject",
+          "name": "Reject",
+          "kind": "reject_once"
+        },
+        {
+          "optionId": "michi:allow_always",
+          "name": "Always allow this tool",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "michi:allow_session",
+          "name": "Trust all tools for this session",
+          "kind": "allow_session"
+        }
+      ],
+      "source": "acp_permission"
+    }
+  },
+  {
+    "event": "tool_call_update",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "",
+      "status": "declined"
+    }
+  },
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Not run."
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "end_turn"
+    }
+  }
+]

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PendingSessionAcquisitions, assertSessionReusable, sessionIdentity } from '../../core/sessionAcquisition';
 import { interactiveOwner, sameOwner } from '../../contract/types';
-import { assertReleaseOwnership } from '../../core/release';
+import { SessionLifecycleOwner } from '../../core/sessionLifecycle';
 import { normalizeWorkspaceCwd } from '../../core/pathSandbox';
 import type {
   AgentReasoning,
@@ -39,6 +39,12 @@ export interface ClaudeSessionManagerDeps {
   waitForWarm?: boolean;
   sessionsPerSlot?: number;
   onSelfTurn?: (info: SelfTurnInfo & { session: AgentSession }) => void;
+  /**
+   * The runtime titles chats beside the turn (ClaudeRuntime.generateTitle),
+   * so the stable prompt asks for no [TITLE:] line. Fixed for the manager's
+   * life: warm and cold spawns share one prompt.
+   */
+  sidecarTitles?: boolean;
 }
 
 export interface CreateClaudeSessionOptions {
@@ -99,7 +105,13 @@ export class ClaudeSessionManager {
   private readonly metadataOutputMode: MetadataOutputMode;
   private readonly host: RuntimeHost;
   private pendingSpawns = 0;
-  private shuttingDown = false;
+  /**
+   * One CLI process per session; warm processes are pool entries that count
+   * against the cap. The warm pool stays its own policy (ClaudeWarmPool):
+   * its rule, a profile-neutral process rebound to a chat on take, has no
+   * counterpart on a shared daemon or a per-folder kiro-cli.
+   */
+  private readonly lifecycle: SessionLifecycleOwner;
 
   constructor(private readonly deps: ClaudeSessionManagerDeps) {
     this.host = deps.options.host;
@@ -111,7 +123,27 @@ export class ClaudeSessionManager {
       disabled: deps.poolDisabled,
       sessionsPerSlot: deps.sessionsPerSlot,
     });
+    this.lifecycle = new SessionLifecycleOwner({
+      topology: 'per-session',
+      nativeResume: true,
+      idleTimeoutMs: deps.options.limits.sessionIdleTtlMs,
+      processCap: deps.concurrencyCap,
+      warmPoolSize: deps.poolDisabled ? 0 : this.pool.sessionsPerSlot,
+      turns: () => this.host.backgroundTurns,
+      owner: (id) => this.active.get(id)?.owner,
+      acquisitions: this.acquisitions,
+      nativeIdle: (id) => {
+        const session = this.active.get(id)!;
+        // A check-in session has no transcript to resume; its own discard ends it.
+        if (session.ephemeral) return { blocker: 'ephemeral' };
+        const blocker = session.idleReleaseBlocker();
+        return blocker ? { blocker } : { since: session.getIdleSince() };
+      },
+      dispose: (id) => this.disposeSession(id),
+    });
   }
+
+  private get shuttingDown(): boolean { return this.lifecycle.isClosing; }
 
   waitForRelease(id: string): Promise<void> { return this.acquisitions.waitForRelease(id); }
 
@@ -125,25 +157,14 @@ export class ClaudeSessionManager {
   }
 
   /**
-   * ClaudeRuntime.idleRelease: a live chat session, not ephemeral and not
-   * being acquired, whose process has nothing to keep it (idleReleaseBlocker)
-   * and that nothing has used for limits.sessionIdleTtlMs. Warm processes
-   * are not in `active`, so they never come up here.
+   * ClaudeRuntime.idleRelease: a live chat session, not ephemeral, not
+   * being acquired and not held by its owner's turn, whose process has
+   * nothing to keep it (idleReleaseBlocker) and that nothing has used for
+   * limits.sessionIdleTtlMs. Warm processes are not in `active`, so they
+   * never come up here.
    */
   idleRelease(id: string, now: number): IdleReleaseVerdict {
-    const keep = (reason: string): IdleReleaseVerdict => ({ action: 'keep', reason });
-    const ttl = this.deps.options.limits.sessionIdleTtlMs;
-    if (!(ttl > 0)) return keep('disabled');
-    if (this.shuttingDown || this.acquisitions.has(id)) return keep('acquiring');
-    const session = this.active.get(id);
-    if (!session) return keep('unknown_session');
-    if (ownerMode(session.owner) !== 'interactive') return keep('not_chat');
-    // A check-in session has no transcript to resume; its own discard ends it.
-    if (session.ephemeral) return keep('ephemeral');
-    const blocker = session.idleReleaseBlocker();
-    if (blocker) return keep(blocker);
-    if (now - session.getIdleSince() < ttl) return keep('recent');
-    return { action: 'release' };
+    return this.lifecycle.idleRelease(id, now);
   }
 
   getCompatible(
@@ -327,12 +348,11 @@ export class ClaudeSessionManager {
   }
 
   async releaseSession(sessionId: string, expectedOwner?: RuntimeSessionOwner): Promise<void> {
-    return this.acquisitions.release(sessionId, () => this.disposeSession(sessionId, expectedOwner));
+    return this.lifecycle.release(sessionId, expectedOwner, 'manual_shutdown');
   }
 
-  private async disposeSession(sessionId: string, expectedOwner?: RuntimeSessionOwner): Promise<void> {
+  private async disposeSession(sessionId: string): Promise<void> {
     const session = this.active.get(sessionId);
-    if (session && expectedOwner) assertReleaseOwnership(session.owner, expectedOwner);
     if (session) {
       await session.dispose();
     }
@@ -343,13 +363,20 @@ export class ClaudeSessionManager {
   }
 
   async shutdown(): Promise<void> {
-    this.shuttingDown = true;
-    const poolShutdown = this.pool.shutdown();
-    await Promise.allSettled([...this.pendingSessions].map((s) => s.dispose()));
-    await poolShutdown;
-    await Promise.allSettled([...this.active.values()].map((s) => s.dispose()));
-    this.pendingSessions.clear();
-    this.active.clear();
+    let poolShutdown: Promise<void> | undefined;
+    await this.lifecycle.shutdown(
+      // Starts first: a warm or cold spawn must not land after its pool or slot is gone.
+      async () => {
+        poolShutdown = this.pool.shutdown();
+        await Promise.allSettled([...this.pendingSessions].map((s) => s.dispose()));
+      },
+      () => poolShutdown,
+      async () => {
+        await Promise.allSettled([...this.active.values()].map((s) => s.dispose()));
+        this.pendingSessions.clear();
+        this.active.clear();
+      },
+    );
   }
 
   /**
@@ -362,7 +389,7 @@ export class ClaudeSessionManager {
   private systemPromptFor(toolProfile: RuntimeToolProfile | undefined): string {
     const restricted = this.host.profile.isRestricted(toolProfile);
     return this.host.prompt.stableSystemPrompt(this.metadataOutputMode,
-      !restricted && toolProfile?.assistant !== true, !restricted, restricted, toolProfile);
+      !restricted && toolProfile?.assistant !== true, !restricted, restricted, toolProfile, this.deps.sidecarTitles !== true);
   }
 
   private async spawnWarmSession(cwd: string, model: string): Promise<ClaudeSession> {
@@ -402,25 +429,25 @@ export class ClaudeSessionManager {
     if (this.shuttingDown) {
       throw new ClaudeConcurrencyError('ClaudeRuntime is shutting down');
     }
-    if (kind === 'active') {
-      await this.reclaimForActive();
-    } else {
-      await this.reclaimForWarm();
-    }
-
-    if (this.totalCount() >= this.deps.concurrencyCap) {
-      throw new ClaudeConcurrencyError(
-        `ClaudeRuntime concurrency limit ${this.deps.concurrencyCap} reached; no idle sessions were reclaimable`,
-      );
-    }
-
-    this.pendingSpawns += 1;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.pendingSpawns = Math.max(0, this.pendingSpawns - 1);
-    };
+    // Warm spawns never evict other warm entries: with multi-session slots,
+    // a landed entry immediately triggers a refill, so evict-for-warm churns
+    // the pool forever when the cap is at or below the warm target. At cap,
+    // this throws and spawnWarmSlot swallows it; take() misses and the
+    // caller cold-spawns.
+    const evict = kind === 'active'
+      ? async () => await this.pool.evictOldest('capacity_evicted_for_active') || await this.reclaimActiveSession()
+      : null;
+    return this.lifecycle.admit(() => this.totalCount(), evict, () => new ClaudeConcurrencyError(
+      `ClaudeRuntime concurrency limit ${this.deps.concurrencyCap} reached; no idle sessions were reclaimable`,
+    ), () => {
+      this.pendingSpawns += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        this.pendingSpawns = Math.max(0, this.pendingSpawns - 1);
+      };
+    });
   }
 
   private trackPendingSession(session: ClaudeSession): () => void {
@@ -431,22 +458,6 @@ export class ClaudeSessionManager {
       released = true;
       this.pendingSessions.delete(session);
     };
-  }
-
-  private async reclaimForActive(): Promise<void> {
-    while (this.totalCount() >= this.deps.concurrencyCap) {
-      if (await this.pool.evictOldest('capacity_evicted_for_active')) continue;
-      if (await this.reclaimActiveSession()) continue;
-      break;
-    }
-  }
-
-  private async reclaimForWarm(): Promise<void> {
-    // Warm spawns never evict other warm entries: with multi-session slots,
-    // a landed entry immediately triggers a refill, so evict-for-warm churns
-    // the pool forever when the cap is at or below the warm target. At cap,
-    // reserveSlot throws and spawnWarmSlot swallows it; take() misses and
-    // the caller cold-spawns.
   }
 
   private totalCount(): number {
@@ -496,6 +507,8 @@ export class ClaudeSessionManager {
     const holdsBackground = (session: ClaudeSession) => session.getState() === 'idle' && session.hasBackgroundWork();
     const candidates = [...this.active.entries()]
       .filter(([, session]) => {
+        // A completed answer can leave its owner turn running cleanup in this process.
+        if (this.lifecycle.ownerTurnActive(session.owner)) return false;
         const state = session.getState();
         if (holdsBackground(session) && now - session.getLastUsedAt() < BACKGROUND_RECLAIM_PROTECT_MS) return false;
         return state === 'crashed' || state === 'disposed' || state === 'idle';

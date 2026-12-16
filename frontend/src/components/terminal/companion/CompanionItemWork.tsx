@@ -49,6 +49,9 @@ export const useCompanionWork = (): CompanionWorkActions | null => useContext(Wo
 /** An item's work that still has a say on its row: running, waiting, or with a result. */
 export const workRuns = (work: CompanionItemWorkDto | null | undefined): boolean => work?.state === 'running' || work?.state === 'waiting';
 
+/** An item's work with a conversation to open: not one that never began (`Couldn’t start: …`, its conversation removed). */
+export const workOpens = (work: CompanionItemWorkDto | null | undefined): boolean => !!work && work.neverOpened !== true;
+
 /** What the row's work line says (WorkLine), in words. */
 export function companionWorkWords(item: CompanionItemDto, work: CompanionItemWorkDto): string {
   switch (work.state) {
@@ -121,14 +124,21 @@ export function WorkLine({ item }: { item: CompanionItemDto }) {
     : work.state === 'waiting' ? <HandIcon size="sm" />
       : work.state === 'failed' ? <WarningIcon size="sm" />
         : <CompanionGlyph size="sm" />;
+  const content = (
+    <>
+      <GlyphSwap glyph={work.state}>{icon}</GlyphSwap>
+      <span className="companion-work__text"><LabelSwap k={work.state} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><CompanionVisibleText text={words} /></LabelSwap></span>
+      <WorkMark item={item} />
+    </>
+  );
+  // A start that never began has no conversation to open: its line only says why.
+  if (!workOpens(work)) return <span className="companion-work" data-state={work.state} title={words}>{content}</span>;
   return (
     <button type="button" className="companion-work" data-state={work.state} data-stale={work.stale ? '' : undefined}
       title={work.stale ? `${words} · from before the latest change` : words}
       aria-label={`${name}: ${words}. Open the conversation`}
       onClick={(event) => { event.stopPropagation(); actions?.openWork(item); }}>
-      <GlyphSwap glyph={work.state}>{icon}</GlyphSwap>
-      <span className="companion-work__text"><LabelSwap k={work.state} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}><CompanionVisibleText text={words} /></LabelSwap></span>
-      <WorkMark item={item} />
+      {content}
     </button>
   );
 }

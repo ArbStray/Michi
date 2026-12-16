@@ -37,6 +37,25 @@ export function mergeLegacyComposerDraft(raw: string | null | undefined, draft: 
 }
 
 /**
+ * Whether a stored composer draft holds nothing in any window: none stored,
+ * or only window drafts that were cleared (windows write an empty draft as
+ * null). A legacy draft, a spawn outbox or anything unreadable counts as
+ * something, so a caller about to discard the node keeps it.
+ */
+export function composerDraftIsEmpty(raw: string | null | undefined): boolean {
+  if (raw == null || raw === '') return true;
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return false; }
+  if (value === null) return true;
+  if (typeof value !== 'object' || Array.isArray(value)) return false;
+  const { [WINDOW_DRAFTS]: drafts, ...rest } = value as Record<string, unknown>;
+  if (Object.keys(rest).length > 0) return false;
+  if (drafts == null) return true;
+  return typeof drafts === 'object' && !Array.isArray(drafts)
+    && Object.values(drafts as Record<string, unknown>).every((draft) => draft === null);
+}
+
+/**
  * Drops a legacy agent-spawn outbox (a child's first prompt, which windows
  * once sent themselves), blank included, and keeps window drafts; undefined
  * when there is no outbox. The backend starts a spawned child's first turn

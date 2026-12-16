@@ -11,6 +11,10 @@ const SILENT_SUCCESS_PATHS = [
   /^\/chats\/[^/]+\/heartbeat$/,
   // The tray's minute refresh (electron/tray.ts TRAY_STALE_REFRESH_MS): about 1,440 a day.
   /^\/companion\/tray$/,
+  // Cross-machine P1: a window's read of the approvals other machines ask for (every 20 s),
+  // and another machine's pull of its reply queue (every 15 s). Decisions and writes still log.
+  /^\/peer-approvals$/,
+  /^\/peer\/v1\/replies$/,
 ];
 
 const POLLING_PATHS = [
@@ -43,8 +47,9 @@ export const VIA_HEADER = 'x-michi-via';
 export function isPhoneRequest(headers: Record<string, string | string[] | undefined>): boolean {
   return headers[VIA_HEADER] === 'phone';
 }
-export type AccessVia = 'phone' | 'desktop-proxy';
-const VIA_VALUES: ReadonlySet<string> = new Set<AccessVia>(['phone', 'desktop-proxy']);
+/** desktop-peer: another machine's backend reading threads through its saved connection (routes/peer.ts). */
+export type AccessVia = 'phone' | 'desktop-proxy' | 'desktop-peer';
+const VIA_VALUES: ReadonlySet<string> = new Set<AccessVia>(['phone', 'desktop-proxy', 'desktop-peer']);
 
 type RequestHeaders = Record<string, string | string[] | undefined>;
 

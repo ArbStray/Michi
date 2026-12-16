@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
-  LEGACY_ALIAS, SRC, TOKEN_LITERAL_FALLBACK, cssSource, findingsOf, hoverGated, inState, nameOf, ratchetReport, readBaseline, readSource,
-  sourceFiles, textHits, tsSource,
+  LEGACY_ALIAS, MIN_FONT_PX, ROUND_RADIUS, SRC, TOKEN_LITERAL_FALLBACK, cssSource, findingsOf, fontSizeProperties,
+  hoverGated, inState, nameOf, ratchetReport, readBaseline, readSource, roundRadiusHits, roundSizes,
+  shrinksBelowFloor, smallFontSizes, sourceFiles, textHits, tsSource,
 } from './designScans.shared.js';
 
 /**
@@ -35,11 +36,45 @@ const classOf = (element) => text(element.attrs.get('className'));
 const hasClass = (element, name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(classOf(element));
 // A template literal that holds style rules: `selector { prop: value }`.
 const cssIn = (file) => file.templates.filter((template) => /[^{}]+\{[^{}]*:[^{}]*\}/.test(template.text));
+/** The object literal around an offset, as its text between the braces. */
+function objectAround(code, at) {
+  let start = 0;
+  let end = code.length;
+  for (let i = at - 1, depth = 0; i >= 0; i--) {
+    if (code[i] === '}') depth++;
+    else if (code[i] === '{' && depth-- === 0) { start = i + 1; break; }
+  }
+  for (let i = at, depth = 0; i < code.length; i++) {
+    if (code[i] === '{') depth++;
+    else if (code[i] === '}' && depth-- === 0) { end = i; break; }
+  }
+  return code.slice(start, end);
+}
+/** Whether the inline style around an offset sizes a round shape (roundSizes): its width, height and minWidth as written. */
+function roundInline(file, at) {
+  const object = objectAround(file.code, at);
+  const size = (name) => object.match(new RegExp(`(?<![\\w-])${name}:\\s*([^,}\\n]+)`))?.[1].trim();
+  return roundSizes({ width: size('width'), height: size('height'), minWidth: size('minWidth') });
+}
+// A Tailwind class that rounds fully: a class states no size, so it cannot show a round shape.
+const ROUND_CLASS = /(?<![\w-])rounded(?:-[a-z]{1,2})?-(?:full|\(--ui-radius-pill\)|\[var\(--ui-radius-pill\)\])(?![\w-])/;
 // What a hover class changes, which an inline value of the same property cancels.
 const HOVER_CLASSES = { 't-hover-fg': /\bcolor\s*:/, 't-hover-accent': /\bcolor\s*:/, 't-hover-bg-alt': /\bbackground(?:Color)?\s*:/ };
 const UNSAFE_CLASS = /(?<![\w-])text-(?:muted|secondary|sidebar|card|popover|background|primary|danger)(?![\w-])|(?<![\w-])(?:bg|text|border|ring|fill|stroke)-(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|white|black)(?:-\d{2,3})?(?![\w-])/;
+// A retry on frames capped by a count: `++n < 60` next to requestAnimationFrame, or a *_FRAMES constant other than a count of still frames.
+const FRAME_COUNT_WAIT = /\b(?![A-Z_]*STABLE)[A-Z_]*FRAMES\s*=\s*\d|(?:\+\+\s*\w+|\w+\s*\+\+)\s*<\s*[\w.]+[^;\n]*requestAnimationFrame|requestAnimationFrame\([^;\n]*(?:\+\+\s*\w+|\w+\s*\+\+)\s*<\s*[\w.]+/g;
 const LIBRARY_PROPERTY = /^--(?:tw|mantine|shiki)-|^--(?:width|offset-top|mobile-offset-top)$/;
 const VAR_READ = /var\(\s*(--[\w-]+)/g;
+/** Whether an expression gives a text size under 12px: a px length or an unfloored `0.9em` in a string, or a bare number (px in React and SVG) that is not a factor. */
+function smallFontSize(expression) {
+  if (smallFontSizes(expression).length) return true;
+  if ((expression.match(/'[^']*'|"[^"]*"|`[^`]*`/g) ?? []).some(shrinksBelowFloor)) return true;
+  const bare = expression.replace(/^\{?\s*(['"])\s*(\d*\.?\d+)\s*\1\s*\}?$/, '$2').replace(/'[^']*'|"[^"]*"|`[^`]*`/g, "''");
+  return [...bare.matchAll(/(?<![\w.$])(\d+\.?\d*|\.\d+)(?![\w.%])/g)].some((match) => {
+    const size = Number(match[1]);
+    return size > 0 && size < MIN_FONT_PX && !/[*/]\s*$/.test(bare.slice(0, match.index)) && !/^\s*[*/]/.test(bare.slice(match.index + match[0].length));
+  });
+}
 
 const SCANS = [
   {
@@ -218,6 +253,23 @@ const SCANS = [
     good: ['const FADE = { duration: DUR.enter, ease: EASE.out };', "toast('Saved', { duration: 10_000 });", 'const none = { duration: 0 };'],
   },
   {
+    key: 'MO frame-count wait',
+    id: 'MO',
+    rule: 'A wait or hold that retries on requestAnimationFrame gives up by the clock, never after a count of frames: a 120Hz display runs a count in half the time.',
+    fix: 'start `const inTime = frameDeadline(ms)` (lib/frameDeadline.ts) with the wait and retry while `inTime()`; a count of still frames (STABLE_FRAMES) is fine.',
+    find: (file) => textHits(file, FRAME_COUNT_WAIT),
+    bad: [
+      'if (++tries < 60) frame = requestAnimationFrame(step);',
+      'frame = requestAnimationFrame(stable < 3 && ++settle < 60 ? hold : done);',
+      'const FOCUS_FRAMES = 30;',
+    ],
+    good: [
+      'if (inTime()) frame = requestAnimationFrame(step);',
+      'frame = requestAnimationFrame(stable < 3 && holding() ? hold : done);',
+      'const STABLE_FRAMES = 3;',
+    ],
+  },
+  {
     key: 'TK-30 curve typed out',
     id: 'TK-30',
     rule: 'No easing curve is retyped: curves come from `EASE` (motion/tokens.ts), through `cssBezier()` where CSS wants a string.',
@@ -227,7 +279,7 @@ const SCANS = [
       ...propHits(file, (prop) => prop.name === 'ease' && /^\[\s*-?[\d.]/.test(prop.value)),
     ]),
     bad: ["const style = { transition: 'width var(--t-enter) cubic-bezier(.4,0,1,1)' };", 'const GLIDE = { duration: DUR.move, ease: [0.25, 1, 0.5, 1] };'],
-    good: ['const EASE_OUT_CSS = cssBezier(EASE.out); const GLIDE = { duration: DUR.move, ease: EASE.out };', 'const FLIGHT = `cubic-bezier(${EASE.inOut.join(\', \')})`;'],
+    good: ['const EASE_OUT_CSS = cssBezier(EASE.out); const GLIDE = { duration: DUR.move, ease: EASE.out };', 'const FLIGHT = `cubic-bezier(${EASE.expressive.join(\', \')})`;'],
   },
   {
     key: 'TK-01 literal token fallback',
@@ -238,6 +290,63 @@ const SCANS = [
     find: (file) => (file.name === 'components/AppErrorBoundary.tsx' ? [] : textHits(file, TOKEN_LITERAL_FALLBACK)),
     bad: ["const style = { fontFamily: 'var(--font-mono, ui-monospace, monospace)' };"],
     good: ["const style = { fontFamily: 'var(--font-mono)', background: 'var(--term-hover-bg, var(--term-alt))', width: 'var(--term-pane-min, 320px)' };"],
+  },
+  {
+    key: 'TK-20 round radius',
+    id: 'TK-20',
+    rule: '`--ui-radius-pill` rounds round shapes only, in inline styles, CSS strings and classes: a dot or avatar (equal `width` and `height`), a count badge (`minWidth` equal to `height`), a bar at most 8px thick. A chip, tag, tab or button takes `--ui-radius`; no `rounded-full`.',
+    fix: "write borderRadius: 'var(--ui-radius)' on a chip, tag, tab or button; a round shape states its equal width and height in the same style object.",
+    find: (file) => [
+      ...propHits(file, (prop) => prop.name === 'borderRadius' && ROUND_RADIUS.test(prop.value) && !roundInline(file, prop.at)),
+      ...cssIn(file).flatMap((template) => roundRadiusHits(cssSource(file.name, template.text), (at, shown) => file.hit(template.at + at, shown))),
+      ...stringHits(file, ROUND_CLASS),
+    ],
+    bad: [
+      "const style = { border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius-pill)', padding: '1px 7px' };",
+      'const CSS = `\n.x-chip { height: 20px; padding: 0 9px; border-radius: var(--ui-radius-pill); }\n`;',
+      'const chip = <span className="rounded-full px-2">Off</span>;',
+    ],
+    good: [
+      "const style = { width: 6, height: 6, borderRadius: 'var(--ui-radius-pill)' };",
+      "const dot = {\n  width: size,\n  height: size,\n  borderRadius: 'var(--ui-radius-pill)',\n  ...extra,\n};",
+      'const CSS = `\n.x-dot { width: 6px; height: 6px; border-radius: var(--ui-radius-pill); }\n`;',
+      "const style = { borderRadius: 'var(--ui-radius)', padding: '1px 7px' };",
+    ],
+  },
+  {
+    key: 'TK-10 font size under 12px',
+    id: 'TK-10',
+    rule: 'No interface text is set below 12px: not by an inline `fontSize`, a `fontSize` attribute, a `text-[…px]` class, a size in a CSS string or a custom property a font size reads; a size that shrinks from another (`0.88em`) has a floor, `max(12px, …)`.',
+    fix: "write 'var(--fs-md)' (12px), the smallest step of the type scale, or 'max(12px, 0.88em)' for a relative size, and give the element the room its text needs instead of shrinking the text.",
+    find: (file, { sizeProps = new Set() } = {}) => {
+      const sizes = new Set([...sizeProps, ...fontSizeProperties([], [file.text])]);
+      return [
+        ...propHits(file, (prop) => (prop.name === 'fontSize' || prop.name.startsWith('--fs-') || sizes.has(prop.name)) && smallFontSize(prop.value)),
+        ...elementHits(file, (element) => ['fontSize', 'font-size'].some((name) => smallFontSize(text(element.attrs.get(name))))),
+        ...file.strings.flatMap((string) => {
+          const found = [...string.text.matchAll(/(?<![\w-])text-\[([\d.]+)px\]|(?:^|[;{\s])(?:font(?:-size)?|--fs-[\w-]+):\s*([^;}]*)/g)]
+            .find(([, cls, declared]) => (cls ? Number(cls) < MIN_FONT_PX : smallFontSizes(declared).length > 0 || shrinksBelowFloor(declared)));
+          return found ? [file.hit(string.at, found[0])] : [];
+        }),
+      ];
+    },
+    bad: [
+      'const style = { fontSize: 11 };',
+      "const style = { color: 'var(--term-mid)', fontSize: compact ? '10px' : 'var(--fs-md)' };",
+      'const a = <text x={4} y={12} fontSize={10}>42</text>;',
+      'const a = <span className="text-[10px] text-fg-muted">New</span>;',
+      'const CSS = `.x-tag { font-size: 10.5px; }`;',
+      "const vars = { '--row-size': '11px' }; const style = { fontSize: 'var(--row-size)' };",
+      "const style = { fontSize: '0.85em' };",
+    ],
+    good: [
+      "const style = { fontSize: 'var(--fs-md)', lineHeight: 1.4, padding: '2px 6px' };",
+      'const style = { fontSize: 14, borderWidth: 1 }; const a = <Icon size={10} />;',
+      "const style = { fontSize: 'calc(var(--fs-xl) + 1px)' }; const scaled = { fontSize: base * 0.9 };",
+      'const a = <span className="text-[13px] text-xs">New</span>;',
+      'const CSS = `.x-tag { font-size: var(--fs-md); padding: 0 4px; }`;',
+      "const style = { fontSize: 'max(12px, 0.85em)', lineHeight: '1.2em' };",
+    ],
   },
   {
     key: 'TK-24 shadow literal',
@@ -298,10 +407,15 @@ describe('design rules in components', () => {
   // Parsing every source takes seconds, so the scans share one read.
   let scripts;
   const sources = () => (scripts ??= read((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|\.d\.ts$/.test(name), (name, raw) => tsSource(ts, name, raw)));
+  // What a scan needs beyond its own file: the custom properties a font size reads, in a stylesheet or inline.
+  let shared;
+  const context = () => (shared ??= {
+    sizeProps: fontSizeProperties(read((name) => name.endsWith('.css'), cssSource), sources().map(({ text: raw }) => raw)),
+  });
 
   for (const scan of SCANS) {
     it(`${scan.key}: ${scan.rule}`, () => {
-      const report = ratchetReport(scan, findingsOf(scan, sources()), baseline[scan.key]);
+      const report = ratchetReport(scan, findingsOf(scan, sources(), context()), baseline[scan.key]);
       if (report) throw new Error(report);
     }, 30_000);
 

@@ -30,7 +30,8 @@
     pointer-events: none;
     transition: opacity var(--t-quick) ease;
   }
-  [data-presentation='page']:is(:hover, :has(:focus-visible), :has([aria-expanded='true'])) :is(.michi-db__bar, .michi-db-th--check, .michi-db-td--check, .michi-db-th--add, .michi-db-new-row) {
+  /* An opened menu keeps them shown; a group's fold line left open (a task board's Done) is not one. */
+  [data-presentation='page']:is(:hover, :has(:focus-visible), :has([aria-expanded='true']:not(.t-fold-line__toggle))) :is(.michi-db__bar, .michi-db-th--check, .michi-db-td--check, .michi-db-th--add, .michi-db-new-row) {
     opacity: 1;
     pointer-events: auto;
   }

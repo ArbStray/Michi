@@ -40,6 +40,16 @@ describe('All tasks in the database views', () => {
     expect(cardOf('Ship the release').closest('.michi-db-slot')?.getAttribute('data-movable')).toBe('true');
   });
 
+  it('folds Done on its board as a workspace’s own board does', () => {
+    const shipped = { databaseId: 'db-a', row: row('r9', { task: 'Cut the branch', status: 'done' }) };
+    render(<DatabaseView db={allTasksBoard({ ...dto, rows: [...dto.rows, shipped] })} edit={vi.fn(async () => true)} viewId={TASK_VIEW.board} onViewChange={vi.fn()} threadOf={() => undefined} now={Date.now()} services={{}} />);
+    const line = screen.getByRole('button', { name: 'Done 1' });
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Cut the branch')).toBeNull();
+    fireEvent.click(line);
+    expect(cardOf('Cut the branch').dataset.column).toBe('done');
+  });
+
   it('keeps the rows and the columns of a table as they are', () => {
     render(<Harness viewId={TASK_VIEW.table} />);
     expect(screen.queryByRole('button', { name: '+ New row' })).toBeNull();

@@ -124,7 +124,7 @@ describe('ComposerPermissionControl runtime ownership', () => {
     const chip = screen.getByRole('button', { name: 'Permissions: Ask' });
     expect(chip.title).toContain(hint);
     fireEvent.click(chip);
-    expect((await screen.findByText(/full access where supported/)).textContent).toContain(hint);
+    expect((await screen.findByText(/lifts the runtime’s sandbox/)).textContent).toContain(hint);
     expect(screen.getByText(/keeps the runtime’s sandbox/).textContent).not.toContain(hint);
   });
 

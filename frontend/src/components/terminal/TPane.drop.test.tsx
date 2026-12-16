@@ -110,13 +110,7 @@ vi.mock('../../state/prefs', async () => {
 });
 
 // Stub heavy child components that reach into additional contexts.
-vi.mock('../SelectionActions', () => ({
-  default: ({ onQuote }: { onQuote: (quote: string) => void }) => (
-    <button type="button" data-testid="quote-selection" onClick={() => onQuote('fresh quote')}>
-      quote
-    </button>
-  ),
-}));
+vi.mock('../SelectionActions', () => ({ default: () => null }));
 vi.mock('../MentionEditor', () => ({
   default: React.forwardRef(function MentionEditorStub(props: any, ref: any) {
     React.useImperativeHandle(ref, () => ({ focus: () => {}, editor: null }));
@@ -279,14 +273,13 @@ describe('TPane composer draft freshness', () => {
   });
 
   it('submits same-tick text, mentions, and quote from the latest editor state', async () => {
-    mockNode.composerDraft = { value: 'seed', mentions: [] };
+    mockNode.composerDraft = { value: 'seed', mentions: [], quotedText: 'fresh quote' };
     mockEditorMentions = [
       { start: 4, end: 11, kind: 'node', refId: 'n2', label: 'Thread' },
     ];
     render(<TPane nodeId="n1" />);
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId('quote-selection'));
       fireEvent.change(screen.getByTestId('composer-editor'), {
         target: { value: 'ask @Thread' },
       });
@@ -413,18 +406,6 @@ describe('TPane composer draft freshness', () => {
     errorSpy.mockRestore();
   });
 
-  it('clears the file source when a new assistant selection replaces the quote', async () => {
-    mockNode.composerDraft = {value:'',mentions:[],quotedText:'file selection',quoteSource:{type:'artifact',filePath:'/doc.txt'}};
-    render(<TPane nodeId="n1" />);
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('quote-selection'));
-      fireEvent.change(screen.getByTestId('composer-editor'),{target:{value:'explain'}});
-      fireEvent.click(screen.getByTestId('editor-submit'));
-    });
-    expect(sendMessageFn.mock.calls[0][2].quoteSource).toBeUndefined();
-    expect(sendMessageFn.mock.calls[0][1]).toContain('previous assistant reply');
-  });
-
   it.each([false,true])('restores dequeued comment context with structured metadata=%s', async (structured) => {
     const source = {type:'artifact' as const,filePath:'/doc.txt'};
     const comment = {id:'c1',quotedText:'selected',body:'fix',createdAt:1,source};
@@ -450,6 +431,27 @@ describe('TPane composer draft freshness', () => {
     delete mockNode.pendingQueued;
     await act(async () => { fireEvent.click(screen.getByTestId('editor-submit')); });
     expect(sendMessageFn.mock.calls[0][2].attachments).toEqual([shot]);
+  });
+
+  it('holds an image the chat’s model can’t read: Enter and Send do not send, the row says why, Remove lets it go', async () => {
+    const shot = { name: 'shot.png', absPath: '/tmp/p1/.attachments/shot.png', relPath: '.attachments/shot.png' };
+    mockAgentStatus = { runtime: 'codex', availableRuntimes: [], capabilities: { modes: false } };
+    mockNode.runtimeId = 'codex';
+    mockNode.sessionState = { runtimeId: 'codex', modelId: 'gpt-5-codex',
+      availableModels: [{ id: 'gpt-5-codex', label: 'GPT-5 Codex', imageInput: false }] } as ChatNodeState['sessionState'];
+    mockNode.pendingQueued = [{ id: 'q1', value: 'look', mentions: [], attachments: [shot], queuedAt: 1 }];
+    render(<TPane nodeId="n1" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Edit queued message: look' })); });
+    delete mockNode.pendingQueued;
+    expect(screen.getByRole('status').textContent).toContain('GPT-5 Codex can’t read images');
+    await act(async () => { fireEvent.click(screen.getByTestId('editor-submit')); });
+    const send = screen.getByRole('button', { name: /^Send\. Remove the image or switch model/ });
+    expect(send.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { fireEvent.click(send); });
+    expect(sendMessageFn).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remove image' })); });
+    await act(async () => { fireEvent.click(screen.getByTestId('editor-submit')); });
+    expect(sendMessageFn).toHaveBeenCalledOnce();
   });
 
   it('puts a dequeued message in front of what was typed since, keeping its quote and attachments', async () => {

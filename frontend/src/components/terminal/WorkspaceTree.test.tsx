@@ -2,6 +2,7 @@ import type React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, cleanup, waitFor, within } from '@testing-library/react';
 import WorkspaceTree from './WorkspaceTree';
+import { SIDEBAR_ROW_GEOM } from './sidebarRowStyle';
 import { ChatProvider, useChatActions, useChatProjects } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
@@ -105,6 +106,11 @@ function renderTree() {
   renderTreeWith(fixture());
 }
 
+
+/** Where a row's title starts, from the sidebar edge: the row box sits
+ *  SIDEBAR_ROW_GEOM.inset in, and its left padding carries the indent. */
+const titleX = (el: HTMLElement) => SIDEBAR_ROW_GEOM.inset + parseFloat(el.style.paddingLeft);
+
 describe('WorkspaceTree', () => {
   it('closes a branch menu on a second press of its ⋯', async () => {
     renderTree();
@@ -138,9 +144,9 @@ describe('WorkspaceTree', () => {
 
     const row = (nodeId: string) =>
       document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`)!;
-    expect(row('childA').style.paddingLeft).toBe('43px');
-    expect(row('second').style.paddingLeft).toBe('43px');
-    expect(row('grand').style.paddingLeft).toBe('55px');
+    expect(titleX(row('childA'))).toBe(43);
+    expect(titleX(row('second'))).toBe(43);
+    expect(titleX(row('grand'))).toBe(55);
     // No connector lines: nothing bordered sits in front of a branch title.
     for (const id of ['childA', 'second', 'grand']) {
       const lines = [...row(id).querySelectorAll<HTMLElement>('[aria-hidden]')].filter(
@@ -667,7 +673,7 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     const branches = [...document.querySelectorAll<HTMLElement>('[data-sidebar-row]')]
       .filter((el) => ['childA', 'second', 'grand'].includes(el.dataset.sidebarRow!));
     expect(branches.map((el) => el.dataset.sidebarRow)).toEqual(['childA', 'second', 'grand']);
-    expect(branches.map((el) => el.style.paddingLeft)).toEqual(['43px', '43px', '43px']);
+    expect(branches.map(titleX)).toEqual([43, 43, 43]);
     expect(row('childA')!.hasAttribute('aria-expanded')).toBe(false);
     expect(row('childA')!.querySelector('[data-card-caret]')).toBeNull();
   });

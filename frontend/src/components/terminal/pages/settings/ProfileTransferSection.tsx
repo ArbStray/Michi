@@ -10,7 +10,7 @@ import {
   type ProfileSectionId,
   type ProfileSectionPlan,
 } from 'michi-shared';
-import { Button, Switch } from '../../../ui/controls';
+import { Button, Checkbox } from '../../../ui/controls';
 import {
   getKnownBackendConnections, isLocalConnectionId, LOCAL_BACKEND_CONNECTION_ID, subscribeBackendConnections,
 } from '../../../../config/backendConnections';
@@ -236,13 +236,15 @@ function ProfilePreview({ flow, busy, onToggle, onImport, onCancel }: {
       {preview.sections.map((plan) => {
         const notes = plan.notes.map(noteText).filter((text): text is string => !!text);
         return <li key={plan.id} className="settings-profile__section" data-empty={!actionable(plan) || undefined}>
-          <div className="settings-profile__section-text">
-            <span className="settings-profile__section-name">{PROFILE_SECTION_LABELS[plan.id]}</span>
-            <span className="settings-profile__counts">{counts(plan)}</span>
-            {notes.map((text) => <span key={text} className="settings-profile__note">{text}</span>)}
-          </div>
-          <Switch on={chosen.has(plan.id)} disabled={!actionable(plan) || !!busy}
-            aria-label={`Import ${PROFILE_SECTION_LABELS[plan.id]}`} onChange={(on) => onToggle(plan.id, on)} />
+          <label className="settings-profile__pick">
+            <Checkbox checked={chosen.has(plan.id)} disabled={!actionable(plan) || !!busy}
+              aria-label={`Import ${PROFILE_SECTION_LABELS[plan.id]}`} onChange={(on) => onToggle(plan.id, on)} />
+            <span className="settings-profile__section-text">
+              <span className="settings-profile__section-name">{PROFILE_SECTION_LABELS[plan.id]}</span>
+              <span className="settings-profile__counts">{counts(plan)}</span>
+              {notes.map((text) => <span key={text} className="settings-profile__note">{text}</span>)}
+            </span>
+          </label>
         </li>;
       })}
     </ul>

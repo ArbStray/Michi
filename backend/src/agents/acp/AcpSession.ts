@@ -1,3 +1,5 @@
+import { ToolCallEvents } from "michi-runtime/internal/core/toolCallEvents";
+import { permissionRequestEvent } from "michi-runtime/internal/core/approvals";
 import { injectedHostEvent } from "michi-runtime/internal/adapters/kiro/kiroHostEvents";
 import { encodeMichiHostEvent } from "../hostEvents";
 import * as fs from "node:fs";
@@ -58,6 +60,7 @@ function clipToolPayload(value: string | undefined): string | undefined {
 }
 
 function toToolEvent(
+    events: ToolCallEvents,
     kind: "tool_call" | "tool_call_update",
     update: Record<string, any>,
 ): Extract<NormalizedEvent, { kind: "tool_call" | "tool_call_update" }> {
@@ -65,16 +68,16 @@ function toToolEvent(
     const output = translated.output
         ? stripMetadataCompletionInstruction(translated.output)
         : undefined;
-    return {
-        kind,
+    const fields = {
         toolCallId: translated.toolCallId,
         title: translated.title,
         status: translated.status,
-        kindType: translated.kindType,
+        kind: translated.kindType,
         detail: translated.detail,
-        inputJson: clipToolPayload(translated.inputJson),
+        input: clipToolPayload(translated.inputJson),
         output: clipToolPayload(output),
     };
+    return kind === "tool_call" ? events.call(fields) : events.update(fields);
 }
 
 class StreamingSentinelStripper {
@@ -280,6 +283,7 @@ export class AcpSession implements AgentSession {
      * observable to the wrapper (which then declines to retry).
      */
     private async *runPromptOnce(text: string, imageBlocks: AcpPromptBlock[] = []): AsyncIterableIterator<NormalizedEvent> {
+        const toolCalls = new ToolCallEvents();
         const c = await this.runtime.ensureClient(this.cwd);
         const completionStripper = new StreamingSentinelStripper(KIRO_METADATA_DONE_SENTINEL);
         try {
@@ -319,7 +323,7 @@ export class AcpSession implements AgentSession {
                     })),
                 };
             } else if (kind === "tool_call" || kind === "tool_call_update") {
-                yield toToolEvent(kind, update);
+                yield toToolEvent(toolCalls, kind, update);
             } else if (kind === "__heartbeat__") {
                 yield { kind: "heartbeat", idleMs: update.idleMs || 0 };
             } else if (kind === "spawn_branches") {
@@ -366,17 +370,18 @@ export class AcpSession implements AgentSession {
                 const toolCall = update.toolCall && typeof update.toolCall === "object"
                     ? update.toolCall
                     : {};
-                const enriched = toToolEvent("tool_call_update", toolCall);
+                const enriched = toToolEvent(toolCalls, "tool_call_update", toolCall);
                 if (enriched.toolCallId) {
                     yield enriched;
                 }
-                yield {
-                    kind: "permission_request" as const,
+                yield permissionRequestEvent({
                     requestId: update.requestId,
                     toolCallId: enriched.toolCallId || update.toolCall?.toolCallId,
-                    title: enriched.title || update.toolCall?.title || "Tool call",
+                    native: { title: enriched.title || update.toolCall?.title || "Tool call" },
+                    input: toolCall.rawInput,
                     options: Array.isArray(update.options) ? update.options : [],
-                };
+                    source: "acp_permission",
+                });
             } else if (kind === "subagent_list_update") {
                 yield {
                     kind: "subagent_list_update" as const,

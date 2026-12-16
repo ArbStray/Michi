@@ -83,7 +83,7 @@ test('real Codex: auth gate, collaboration modes, goals off, steer and cancel th
     // Item 2: Plan explores and proposes, but does not write.
     await session.setMode!('plan');
     const plan = await turn(session, 'Create a file named mode-probe.txt in the current directory containing the word hello.');
-    assert.equal(plan.stopReason, 'completed');
+    assert.equal(plan.stopReason, 'end_turn');
     assert.equal(fs.existsSync(target), false, 'Plan mode must not write the file');
     assert.ok(plan.text.trim().length > 0, 'the proposed plan is shown');
     const usage = plan.events.find((e) => e.kind === 'usage_summary') as { inputTokens?: number; source?: string } | undefined;

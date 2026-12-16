@@ -1,3 +1,4 @@
+import { plural } from 'michi-shared';
 import { SettingsEditor } from './SettingsMotion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -84,7 +85,7 @@ function ExportPicker({ busy, onExport }: {
       {workspaces.map(workspace => {
         const on = !unchecked.has(workspace.id);
         return <label key={workspace.id} className="settings-backup__workspace" data-off={on ? undefined : ''}>
-          <input type="checkbox" className="settings-history__check" checked={on} disabled={busy} onChange={() => toggle(workspace.id)} />
+          <input type="checkbox" className="ui-checkbox settings-history__check" checked={on} disabled={busy} onChange={() => toggle(workspace.id)} />
           <span className="settings-backup__name">{workspace.name}</span>
           <span className="settings-backup__count">
             {workspace.conversations + (include.archived ? workspace.archivedConversations : 0)}<span className="sr-only"> conversations</span>
@@ -218,7 +219,7 @@ export function BackupPane() {
       <div className="settings-backup__list" role="group" aria-label="Workspaces to restore">
         {pending.file.workspaces.map(workspace => <label key={workspace.id} className="settings-backup__workspace settings-backup__workspace--restore"
           data-off={pending.chosen.has(workspace.id) ? undefined : ''}>
-          <input type="checkbox" className="settings-history__check" checked={pending.chosen.has(workspace.id)} disabled={!!busy}
+          <input type="checkbox" className="ui-checkbox settings-history__check" checked={pending.chosen.has(workspace.id)} disabled={!!busy}
             onChange={() => toggleRestore(workspace.id)} />
           <span className="settings-backup__name">{workspace.name}</span>
           {workspace.conversations !== undefined && <span className="settings-backup__count">
@@ -234,7 +235,7 @@ export function BackupPane() {
             const result = await restoreBackup(pending.file, chosen);
             setRestored(true);
             setPending(null);
-            setNotice({ text: `Restored ${result.workspaceCount} workspace(s). Reload when you are ready to open them.` });
+            setNotice({ text: `Restored ${plural(result.workspaceCount, 'workspace')}. Reload when you are ready to open them.` });
           })}>Restore backup</Button>
         <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={() => { if (!busy) setPending(null); }}>Cancel</Button>
       </div>

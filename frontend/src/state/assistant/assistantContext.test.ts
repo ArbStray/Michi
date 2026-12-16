@@ -57,7 +57,25 @@ describe('formatAssistantContext', () => {
       .toBe('- node: Other (michi://node/n2)');
   });
 
-  it('gives a remote machine’s pane, document or item no link, since the assistant’s tools read only this machine', () => {
+  it('gives a remote thread a link the tools read there once its machine said it can be read; its documents stay unreadable', () => {
+    const readable = (connectionId: string) => (connectionId === 'dev-box' ? 'devbox' : null);
+    expect(formatAssistantContext({ kind: 'pane', nodeId: 'remote:dev-box:n9', title: 'Fix CI' }, [
+      { kind: 'thread', id: 'remote:dev-box:t7', title: 'Docs', text: 'Two links left' },
+      { kind: 'thread', id: 'remote:mini:t8', title: 'Other' },
+      { kind: 'block', id: 'remote:dev-box:b1', projectId: 'remote:dev-box:p1', title: 'Goals' },
+    ], readable)).toBe([
+      'On screen: Michi thread “Fix CI” on devbox (michi://node/remote%3Adev-box%3An9)',
+      '- thread: Docs (michi://node/remote%3Adev-box%3At7 on devbox) — Two links left',
+      '- thread: Other (on a remote machine, which your tools can\'t read)',
+      '- block: Goals (on a remote machine, which your tools can\'t read)',
+    ].join('\n'));
+    expect(formatAssistantContext({ kind: 'page', projectId: 'remote:dev-box:p1', title: 'Plan' }, [], readable))
+      .toBe('On screen: Workspace document “Plan”, on a remote machine, which your tools can\'t read');
+    expect(sentContextChips(formatAssistantContext({ kind: 'pane', nodeId: 'remote:dev-box:n9', title: 'Fix CI' }, [], readable)!).chips)
+      .toEqual([{ kind: 'screen', label: 'Michi thread “Fix CI” on devbox' }]);
+  });
+
+  it('gives a remote machine’s pane, document or item no link while its machine has not said it can be read', () => {
     expect(formatAssistantContext({ kind: 'pane', nodeId: 'remote:dev-box:n9', title: 'Fix CI' }, [
       { kind: 'thread', id: 'remote:dev-box:t7', title: 'Docs', text: 'Two links left' },
     ])).toBe([

@@ -457,7 +457,7 @@ describe('delete_artifact', () => {
     const { json } = await call('delete_artifact', { name: '@notes' }, alice, { approve, onDeleted: (d) => deleted.push(d) });
     assert.deepEqual(asked, [{
       toolName: 'delete_artifact',
-      artifactName: 'notes',
+      artifactNames: ['notes'],
       title: 'Delete artifact “@notes”?',
       lines: [
         'Type: Document (pinned)',
@@ -598,7 +598,7 @@ describe('delete_artifact', () => {
     assert.equal((await call('delete_artifact', { name: 'SPEC' })).json.artifact.name, 'Spec');
     assert.deepEqual(listContexts('ws-a', 'alice').map((row) => row.name).sort(), ['PLAN', 'Plan']);
     // The ambiguous name was never put to the user.
-    assert.deepEqual(asked.map((request) => request.artifactName), ['spec', 'Spec']);
+    assert.deepEqual(asked.map((request) => request.artifactNames), [['spec'], ['Spec']]);
   });
 
   test('a name in another Unicode normalization names the same artifact', async () => {
@@ -620,6 +620,128 @@ describe('delete_artifact', () => {
     assert.deepEqual(asked, []);
     assert.deepEqual(reported, []);
     assert.equal(listContexts('ws-b', 'bob').length, 1);
+  });
+});
+
+describe('delete_artifact with several names', () => {
+  test('asks once, listing each artifact with its type and file or link; approved, removes every registration and keeps the files', async () => {
+    artifact('c-notes', 'ws-a', 'notes', { pinned_at: 5 });
+    artifact('c-site', 'ws-a', 'site', { type: 'link', file_path: '', url: 'https://example.com', kind: null });
+    artifact('c-plan', 'ws-a', 'plan');
+    doc(cwdA, 'notes', 'keep me');
+    const deleted: DeletedArtifact[] = [];
+    const { json } = await call('delete_artifact', { names: ['@notes', 'site', 'plan'] }, alice, { approve, onDeleted: (d) => deleted.push(d) });
+    assert.deepEqual(asked, [{
+      toolName: 'delete_artifact',
+      artifactNames: ['notes', 'site', 'plan'],
+      title: 'Delete 3 artifacts?',
+      lines: [
+        '@notes: Document (pinned) · .contexts/notes.md',
+        '@site: Link · https://example.com',
+        '@plan: Document · .contexts/plan.md',
+        "Removes them from this workspace's Artifacts; they can no longer be @-mentioned. Their files are not deleted.",
+      ],
+      approveLabel: 'Delete 3 artifacts',
+      presentation: { danger: true, verb: 'Delete', subject: '3 artifacts' },
+    }]);
+    assert.equal(json.status, 'deleted');
+    assert.deepEqual(json.deleted.map((entry: any) => entry.name), ['notes', 'site', 'plan']);
+    assert.equal(json.notDeleted, undefined);
+    assert.match(json.note, /^Removed 3 artifacts .*Their files were not deleted/);
+    assert.deepEqual(deleted, [
+      { contextId: 'c-notes', name: 'notes' }, { contextId: 'c-site', name: 'site' }, { contextId: 'c-plan', name: 'plan' },
+    ]);
+    assert.deepEqual(listContexts('ws-a', 'alice'), []);
+    assert.equal(fs.readFileSync(path.join(cwdA, '.contexts', 'notes.md'), 'utf8'), 'keep me');
+  });
+
+  test('links only: the card says nothing about files', async () => {
+    artifact('c-a', 'ws-a', 'a', { type: 'link', file_path: '', url: 'https://a.example', kind: null });
+    artifact('c-b', 'ws-a', 'b', { type: 'link', file_path: '', url: 'https://b.example', kind: null });
+    await call('delete_artifact', { names: ['a', 'b'] });
+    assert.doesNotMatch(asked[0].lines.at(-1)!, /file/i);
+  });
+
+  test('the card is the approval for every one: declined or unanswered, none is deleted or reported', async () => {
+    artifact('c-a', 'ws-a', 'a');
+    artifact('c-b', 'ws-a', 'b');
+    const deleted: DeletedArtifact[] = [];
+    answer = { approved: false, reason: 'declined' };
+    const declined = await call('delete_artifact', { names: ['a', 'b'] }, alice, { approve, onDeleted: (d) => deleted.push(d) });
+    assert.deepEqual(declined.json, {
+      status: 'not_deleted', reason: 'declined', artifacts: ['a', 'b'],
+      next: 'The user declined; none of the 2 artifacts was deleted. Do not retry unless the user asks.',
+    });
+    // A note (typed instead of Delete) may keep some: the agent may ask again for the others.
+    answer = { approved: false, reason: 'declined', note: 'keep @b' };
+    const noted = await call('delete_artifact', { names: ['a', 'b'] }, alice, { approve, onDeleted: (d) => deleted.push(d) });
+    assert.equal(noted.json.userNote, 'keep @b');
+    assert.match(noted.json.next, /if it keeps some of them, you may call delete_artifact again with only the others/);
+    answer = { approved: false, reason: 'no_answer' };
+    const unanswered = await call('delete_artifact', { names: ['a', 'b'] }, alice, { approve, onDeleted: (d) => deleted.push(d) });
+    assert.match(unanswered.json.next, /^The user did not answer; none of the 2 artifacts was deleted\. Do not retry/);
+    const unavailable = await call('delete_artifact', { names: ['a', 'b'] }, alice, {});
+    assert.match(unavailable.text, /^APPROVAL_UNAVAILABLE: .*; none of the 2 artifacts was deleted$/);
+    assert.equal(asked.length, 3);
+    assert.deepEqual(deleted, []);
+    assert.deepEqual(listContexts('ws-a', 'alice').map((row) => row.id).sort(), ['c-a', 'c-b']);
+  });
+
+  test('one removed and one saved again while the user decided are kept; the rest are deleted', async () => {
+    artifact('c-a', 'ws-a', 'a');
+    artifact('c-b', 'ws-a', 'b');
+    artifact('c-c', 'ws-a', 'c');
+    const deleted: DeletedArtifact[] = [];
+    const meanwhile = async (request: ArtifactApprovalRequest) => {
+      asked.push(request);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      deleteContext('c-a', 'alice');
+      upsertAgentContextMetadata({ workspaceId: 'ws-a', nodeId: 'n-1', name: 'b', filePath: 'reports/b.md', size: 9, userId: 'alice' });
+      return { approved: true } as const;
+    };
+    const { json } = await call('delete_artifact', { names: ['a', 'b', 'c'] }, alice, { approve: meanwhile, onDeleted: (d) => deleted.push(d) });
+    assert.equal(json.status, 'partly_deleted');
+    assert.deepEqual(json.deleted.map((entry: any) => entry.name), ['c']);
+    assert.deepEqual(json.notDeleted, [{ artifact: 'a', reason: 'gone' }, { artifact: 'b', reason: 'changed' }]);
+    assert.match(json.next, /no longer what the card showed; they were not deleted\. .*call delete_artifact again/);
+    assert.deepEqual(deleted, [{ contextId: 'c-c', name: 'c' }]);
+    assert.deepEqual(listContexts('ws-a', 'alice').map((row) => [row.id, row.file_path]), [['c-b', 'reports/b.md']]);
+  });
+
+  test('every name must name one artifact, or nothing is asked: the error names each one to fix', async () => {
+    artifact('c-a', 'ws-a', 'a');
+    artifact('c-1', 'ws-a', 'Plan');
+    artifact('c-2', 'ws-a', 'PLAN');
+    artifact('c-bob', 'ws-b', 'bobs');
+    const { result, text } = await call('delete_artifact', { names: ['a', 'missing', 'plan', 'bobs'] });
+    assert.equal(result.isError, true);
+    assert.match(text, /^NOT_FOUND: this workspace has no artifact named @missing\./);
+    assert.match(text, /@plan matches 2 artifacts/);
+    assert.match(text, /no artifact named @bobs\. .* Nothing was asked or deleted\.$/);
+    assert.deepEqual(asked, []);
+    assert.equal(listContexts('ws-a', 'alice').length, 3);
+  });
+
+  test('two spellings of one artifact are one; names of one asks with its own card', async () => {
+    artifact('c-spec', 'ws-a', 'Spec');
+    const { json } = await call('delete_artifact', { names: ['Spec', '@SPEC'] });
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].title, 'Delete artifact “@Spec”?');
+    assert.equal(asked[0].approveLabel, 'Delete');
+    assert.equal(json.status, 'deleted');
+    assert.equal(json.artifact.name, 'Spec');
+  });
+
+  test('name and names together, an empty or blank list, or more than 50 are refused before asking', async () => {
+    artifact('c-a', 'ws-a', 'a');
+    const many = Array.from({ length: 51 }, (_, i) => `a${i}`);
+    for (const args of [{ name: 'a', names: ['a'] }, { names: [] }, { names: 'a' }, { names: ['a', ' '] }, { names: many }]) {
+      const { text } = await call('delete_artifact', args);
+      assert.match(text, /^INVALID_ARGUMENT/, JSON.stringify(args).slice(0, 40));
+    }
+    assert.match((await call('delete_artifact', { names: many })).text, /at most 50/);
+    assert.deepEqual(asked, []);
+    assert.equal(listContexts('ws-a', 'alice').length, 1);
   });
 });
 
@@ -796,6 +918,30 @@ describe('Pi built-in tools', () => {
     assert.deepEqual(listContexts('ws-a', 'alice'), []);
   });
 
+  test('a delete of several asks once and reports artifact_deleted for each', async () => {
+    artifact('c-a', 'ws-a', 'a');
+    artifact('c-b', 'ws-a', 'b');
+    const prompts: Array<{ questions: UserInputQuestion[]; signal?: AbortSignal }> = [];
+    const tools = await piTools(chatOwner('n-a'), {
+      requestUserInput: async (questions: UserInputQuestion[], signal?: AbortSignal) => {
+        prompts.push({ questions, signal });
+        return [{ question: questions[0].question, answer: 'Delete 2 artifacts' }];
+      },
+    });
+    const result = await tools.find((candidate: any) => candidate.name === 'delete_artifact').execute('call', { names: ['a', 'b'] });
+    assert.equal(JSON.parse(result.content[0].text).status, 'deleted');
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(prompts[0].questions[0].options.map((option) => option.label), ['Delete 2 artifacts', 'Cancel']);
+    const ctx = { cumulative: { inputTokens: 0, outputTokens: 0, totalCost: 0 }, runStartMs: 0 };
+    const events = [...mapAgentEvent({ type: 'tool_execution_end', toolName: 'delete_artifact', toolCallId: 'call', isError: false, result }, ctx)]
+      .filter((event) => event.kind === 'host_event');
+    assert.deepEqual(events, [
+      { kind: 'host_event', type: 'artifact_deleted', payload: { contextId: 'c-a', name: 'a' } },
+      { kind: 'host_event', type: 'artifact_deleted', payload: { contextId: 'c-b', name: 'b' } },
+    ]);
+    assert.deepEqual(listContexts('ws-a', 'alice'), []);
+  });
+
   test('Trust and YOLO, even with a grant, still ask before a delete', async () => {
     for (const mode of ['trust', 'yolo'] as const) {
       artifact(`c-${mode}`, 'ws-a', `notes-${mode}`);
@@ -844,6 +990,7 @@ describe('catalog entries', () => {
     const deleteDescription = BUILTIN_TOOLS.find((tool) => tool.name === 'delete_artifact')!.description;
     assert.match(deleteDescription, /never deleted/);
     assert.match(deleteDescription, /asks the user to confirm every deletion, in every permission mode/);
+    assert.match(deleteDescription, /names for several \(at most 50\), which the user confirms on one card/);
   });
 
   test("no runtime prompt for any of them under any runtime's name: delete asks through its own card instead", () => {

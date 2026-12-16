@@ -205,7 +205,7 @@ function JobSection({ job, switched, unreachable, late, onRetry }: {
   if (job.phase === 'running') {
     const headline = unreachable ? 'Michi is restarting…'
       : job.stage === 'switching' ? 'Switching to the new build. Running chats are interrupted.'
-        : `Building ${short(job.target)} beside the running Michi. This takes a few minutes; you can keep chatting.`;
+        : `Building ${short(job.target)} beside the running Michi. You can keep chatting meanwhile.`;
     return <SettingsSection title="Updating" className="self-update">
       <p className="settings-row__note" role="status"><SettingsStatusLabel kind={unreachable ? 'unreachable' : switched ? 'switched' : job.stage}>{headline}</SettingsStatusLabel></p>
       {!unreachable && <p className="settings-row__note self-update__detail">{job.message}</p>}

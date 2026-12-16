@@ -17,6 +17,8 @@ import type { ChatMessage } from '../../state/chatTypes';
  * one fold; a turn that told the user something ends its fold and the told
  * text follows it, so the transcript keeps its order. A turn with a card
  * (an approval, a question, a form) is never folded: it waits on the user.
+ * Nor is the turn Michi wrote to hold an Agent Run another machine asked for
+ * (cross-machine P2): the user here allowed the Run, and it shows under it.
  */
 
 export interface CollabFold {
@@ -52,6 +54,9 @@ const personSteer = (m: ChatMessage) => m.role === 'user' && !!m.steered && isPe
 /** Approvals, questions and drawn cards wait on the user: their turn stays in view. */
 const hasCard = (m: ChatMessage) => m.role === 'assistant' && !!m.blocks?.some((b) => b.kind === 'user-input' || b.kind === 'blocks');
 
+/** The user message of a turn that holds another machine's Agent Run (shared ThreadMessageSource.about). */
+const holdsPeerRun = (m: ChatMessage) => !!m.threadMessage?.about && m.threadMessage.kind !== 'reply';
+
 /** Folds keyed by their first index. `streaming`: the thread's tail turn is running. */
 export function planCollabFolds(messages: readonly ChatMessage[], streaming: boolean): Map<number, CollabFold> {
   const folds = new Map<number, CollabFold>();
@@ -66,10 +71,12 @@ export function planCollabFolds(messages: readonly ChatMessage[], streaming: boo
     while (end < messages.length && (messages[end].role !== 'user' || messages[end].autoContinue || messages[end].steered)) end += 1;
     // A person who steered into it reads its answer; a card waits on them.
     const turn = messages.slice(i + 1, end);
-    if (turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }
+    if (holdsPeerRun(m) || turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }
     const fold: CollabFold = open ?? { start: i, end, sources: [], live: false, told: [] };
     fold.end = end;
-    fold.sources.push(m.threadMessage?.fromTitle ?? 'another thread');
+    // A thread on another machine says where it is: "Soak test r4 on devbox".
+    const from = m.threadMessage?.fromTitle ?? 'another thread';
+    fold.sources.push(m.threadMessage?.fromMachine ? `${from} on ${m.threadMessage.fromMachine}` : from);
     fold.live = streaming && end === messages.length;
     for (let k = i + 1; k < end; k++) {
       for (const text of toldTexts(messages[k])) fold.told.push({ messageIndex: k, text });

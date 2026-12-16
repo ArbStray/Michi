@@ -549,6 +549,38 @@ test('an updated Codex CLI restarts the idle main app-server and the next turn r
   assert.equal(session.needsRecovery(), false);
 });
 
+test('the replaced-CLI check runs on the shared lifecycle timer every minute and stops at shutdown', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  const { runtime: value, client } = runtime(t);
+  const session = await create(value, 'updated-cli-timer');
+  const shutdowns = () => client.calls.filter((call) => call.method === 'shutdown').length;
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  client.replaced = true;
+  t.mock.timers.tick(59_999);
+  await settle();
+  assert.equal(shutdowns(), 0);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(shutdowns(), 1, 'restarted from the periodic check');
+  assert.equal(session.needsRecovery(), true, 'its session resumes its thread on the new app-server');
+  await value.shutdown();
+  const after = shutdowns();
+  client.running = true;
+  t.mock.timers.tick(10 * 60_000);
+  await settle();
+  assert.equal(shutdowns(), after, 'no check after shutdown');
+});
+
+test('shutdown stops the shared app-server even when a session cannot be released', async (t) => {
+  const { runtime: value, client } = runtime(t);
+  const stuck = await create(value, 'stuck-release');
+  await create(value, 'clean-release');
+  (stuck as any).dispose = async () => { throw new Error('mcp cleanup failed'); };
+  await assert.rejects(value.shutdown(), /mcp cleanup failed/);
+  assert.equal(client.calls.filter((call) => call.method === 'shutdown').length, 1, 'the app-server process tree is stopped');
+  assert.equal((value as any).sessions.size, 0, 'every other session was released');
+});
+
 test('an updated Codex CLI waits while a turn runs on the main app-server', async (t) => {
   const { runtime: value, client } = runtime(t);
   const busy = await create(value, 'updated-cli-busy');

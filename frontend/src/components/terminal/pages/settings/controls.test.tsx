@@ -22,4 +22,29 @@ describe('Settings Radio', () => {
     fireEvent.click(off);
     expect(changed).toHaveBeenCalledWith('off');
   });
+
+  it('draws an option’s figure in its row, opens the chosen option’s detail under it, and keeps one that cannot run in place', () => {
+    const changed = vi.fn();
+    const opts = [
+      { value: 'low', label: 'Low', description: 'Reads.', figure: <svg data-testid="figure-low" />, detail: <p>Low detail</p> },
+      { value: 'mid', label: 'Mid', description: 'Needs Git.', unavailable: true, disabled: true, detail: <p>Mid detail</p> },
+      { value: 'high', label: 'High', description: 'Writes.', unavailable: true, detail: <p>High detail</p> },
+    ];
+    const { rerender } = render(<><h2 id="tiers">Tiers</h2><Radio labelledBy="tiers" className="ladder" value="low" onChange={changed} opts={opts} /></>);
+    const group = screen.getByRole('radiogroup', { name: 'Tiers' });
+    expect(group.className).toBe('settings-radio ladder');
+    const row = (name: string) => within(group).getByRole('radio', { name }).closest('label')!;
+    expect(row('Low').contains(screen.getByTestId('figure-low'))).toBe(true);
+    // Only the chosen option's detail shows, right after its row and outside its label.
+    expect(screen.getByText('Low detail').parentElement).toBe(row('Low').nextElementSibling);
+    expect(screen.queryByText('Mid detail')).toBeNull();
+    expect([row('Low'), row('Mid'), row('High')].map((label) => label.hasAttribute('data-unavailable'))).toEqual([false, true, true]);
+    expect((within(group).getByRole('radio', { name: 'Mid' }) as HTMLInputElement).disabled).toBe(true);
+    // Unavailable alone leaves it selectable.
+    fireEvent.click(within(group).getByRole('radio', { name: 'High' }));
+    expect(changed).toHaveBeenCalledWith('high');
+    rerender(<><h2 id="tiers">Tiers</h2><Radio labelledBy="tiers" value="high" onChange={changed} opts={opts} /></>);
+    expect(screen.queryByText('Low detail')).toBeNull();
+    expect(screen.getByText('High detail').parentElement).toBe(row('High').nextElementSibling);
+  });
 });

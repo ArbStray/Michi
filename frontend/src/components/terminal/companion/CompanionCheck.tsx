@@ -154,7 +154,7 @@ export function CompanionCheckStrip({ check, name, onPoint }: { check: Companion
       aria-label={`${name}: ${view.look === 'waiting' ? 'looks after the sources' : view.look === 'running' ? 'looking' : 'looked'}`}>
       <CompanionGlyph size="sm" />
       <span className="companion-check__label">{name}</span>
-      {view.look === 'running' && <span className="companion-check__dot companion-check__dot--breathe" aria-hidden="true" />}
+      {view.look === 'running' && <SpinnerIcon variant="line" size="sm" className="companion-check__spin" aria-hidden="true" />}
       {view.look === 'done' && <CheckIcon size="sm" className="companion-check__done" aria-hidden="true" />}
     </span>
   );

@@ -156,7 +156,7 @@ describe('Settings › <name>', () => {
     const robin = section('Robin');
     const power = within(robin).getByRole('switch', { name: 'Robin' });
     expect(power.getAttribute('aria-checked')).toBe('false');
-    expect(row('Robin').textContent).toContain("Off · changes below apply when it's on");
+    expect(row('Robin').textContent).toContain('Changes below apply when it’s on.');
     // Off: nothing is greyed out or folded away.
     expect(screen.getByRole('switch', { name: 'Michi conversations' })).toHaveProperty('disabled', false);
     expect(screen.getByRole('heading', { name: 'Instructions' })).toBeTruthy();

@@ -49,7 +49,7 @@ afterEach(() => {
 test("a person's edit or automatic resend stamps the shared prefs it changes; a seed, an unchanged value and a local pref do not", () => {
   const from = Date.now();
   const result = writePrefsChecked({
-    edits: { uiFont: 'Mono', messageFont: SERVER_PREF_DEFAULTS.messageFont, trashTTLDays: 0 },
+    edits: { uiFont: 'Mono', composerFontSize: SERVER_PREF_DEFAULTS.composerFontSize, trashTTLDays: 0 },
     auto: { focusDim: 8 },
     seeds: { showSidebarTimestamps: true },
     base: { focusDim: 20 },
@@ -89,8 +89,8 @@ test('a seed and the migration from SQLite stamp nothing and tell no one', () =>
 
 test('the plain writes (an older window, update_settings, the notification level) stamp only the shared prefs whose value changed', () => {
   const from = Date.now();
-  writePrefs({ uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, focusDim: 8, notifications: 'off', trashTTLDays: 0, sidebarExpanded: true });
-  assert.deepEqual(disk().prefs, { uiFont: 'Inter', messageFont: SERVER_PREF_DEFAULTS.messageFont, focusDim: 8, notifications: 'off', trashTTLDays: 0 });
+  writePrefs({ uiFont: 'Inter', composerFontSize: SERVER_PREF_DEFAULTS.composerFontSize, focusDim: 8, notifications: 'off', trashTTLDays: 0, sidebarExpanded: true });
+  assert.deepEqual(disk().prefs, { uiFont: 'Inter', composerFontSize: SERVER_PREF_DEFAULTS.composerFontSize, focusDim: 8, notifications: 'off', trashTTLDays: 0 });
   assert.deepEqual(Object.keys(stamps()).sort(), ['focusDim', 'notifications']);
   assertStampedHere('focusDim', from);
   assertStampedHere('notifications', from);
@@ -135,21 +135,21 @@ test('a merge takes each newer entry with its stamp, ignores older ones, breaks 
   const at = { at: T, by: 'mac' };
   setDisk({
     unrelated: { kept: true },
-    prefs: { uiFont: 'Inter', focusDim: 8, messageFont: 'Geist', showSidebarTimestamps: true },
-    prefsSync: { uiFont: at, focusDim: at, messageFont: at, showSidebarTimestamps: at },
+    prefs: { uiFont: 'Inter', focusDim: 8, composerFontSize: 14.5, showSidebarTimestamps: true },
+    prefsSync: { uiFont: at, focusDim: at, composerFontSize: at, showSidebarTimestamps: at },
   });
   const changed = importSharedPrefs(file({
     uiFont: { value: 'Mono', at: T + 1, by: 'devdesktop' },
     focusDim: { value: 12, at: T - 1, by: 'zzz' },
-    messageFont: { value: 'Serif', at: T, by: 'mad' },
+    composerFontSize: { value: 18, at: T, by: 'mad' },
     showSidebarTimestamps: { value: false, at: T, by: 'mab' },
     // Newer, with the value held: only its stamp is taken.
     followUpCount: { value: SERVER_PREF_DEFAULTS.followUpCount, at: T + 5, by: 'devdesktop' },
   }), { now: T + HOUR });
-  assert.deepEqual(changed, ['uiFont', 'messageFont']);
-  assert.deepEqual(disk().prefs, { uiFont: 'Mono', focusDim: 8, messageFont: 'Serif', showSidebarTimestamps: true, followUpCount: SERVER_PREF_DEFAULTS.followUpCount });
+  assert.deepEqual(changed, ['uiFont', 'composerFontSize']);
+  assert.deepEqual(disk().prefs, { uiFont: 'Mono', focusDim: 8, composerFontSize: 18, showSidebarTimestamps: true, followUpCount: SERVER_PREF_DEFAULTS.followUpCount });
   assert.deepEqual(disk().prefsSync, {
-    uiFont: { at: T + 1, by: 'devdesktop' }, focusDim: at, messageFont: { at: T, by: 'mad' }, showSidebarTimestamps: at,
+    uiFont: { at: T + 1, by: 'devdesktop' }, focusDim: at, composerFontSize: { at: T, by: 'mad' }, showSidebarTimestamps: at,
     followUpCount: { at: T + 5, by: 'devdesktop' },
   });
   assert.deepEqual(disk().unrelated, { kept: true });
@@ -175,7 +175,7 @@ test('a merge ignores values of another kind or too large, times more than a day
     terminalPalette: { value: 'x'.repeat(257), at: now, by },
     userInstructions: { value: 'x'.repeat(USER_INSTRUCTIONS_MAX_LENGTH + 1), at: now, by },
     sidebarDensity: { value: 'compact', at: now + DAY + 1, by },
-    messageFont: { value: 'Serif', at: now, by: 'x'.repeat(257) },
+    uiFont: { value: 'Inter', at: now, by: 'x'.repeat(257) },
     trashTTLDays: { value: 0, at: now, by },
     enableAgentRuns: { value: true, at: now, by },
     bogus: { value: 1, at: now, by },
@@ -274,4 +274,12 @@ test('listeners hear changes a person made here, not merges, claims or seeds; on
   unsubscribe();
   writePrefs({ uiFont: 'Inter' });
   assert.deepEqual(heard, [['uiFont']], 'unsubscribed');
+});
+
+test('retired messageFont values are ignored by writes, exports and incoming sync', () => {
+  setDisk({ prefs: { messageFont: 'Source Serif 4', uiFont: 'Inter' } });
+  writePrefs({ messageFont: 'Geist' });
+  assert.equal(disk().prefs?.messageFont, 'Source Serif 4');
+  assert.equal(exportSharedPrefs().entries.messageFont, undefined);
+  assert.deepEqual(importSharedPrefs(file({ messageFont: { value: 'Geist', at: T, by: 'other' } }), { now: T }), []);
 });

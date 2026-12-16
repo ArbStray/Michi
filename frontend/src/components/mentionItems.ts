@@ -43,6 +43,13 @@ export interface CrossTreeGroup {
 export interface MentionCandidates {
   sameTree: readonly ChatNodeState[];
   crossTree: readonly CrossTreeGroup[];
+  /** Any conversation this window holds, by id: what a pasted thread link names (threadLinkPaste.ts). */
+  node?: (nodeId: string) => ChatNodeState | undefined;
+}
+
+/** What a conversation's chip and @ row are called: its title, else the start of its first message. */
+export function nodeMentionLabel(node: ChatNodeState): string {
+  return node.title || node.messages.find(m => m.role === 'user')?.text.slice(0, 50) || node.nodeId;
 }
 
 export const NO_MENTION_CANDIDATES: MentionCandidates = { sameTree: [], crossTree: [] };
@@ -114,7 +121,7 @@ export function buildAtMentionItems(
   for (const node of sameTreeNodes) {
     if (node.nodeId === currentNodeId) continue;
     if (!hasMentionableContent(node)) continue;
-    const title = node.title || node.messages.find(m => m.role === 'user')?.text.slice(0, 50) || node.nodeId;
+    const title = nodeMentionLabel(node);
     const token = `node:${node.nodeId}`;
     if (q && !title.toLowerCase().includes(q) && !node.nodeId.toLowerCase().includes(q)) continue;
     const msgCount = mentionMessageCount(node);
@@ -135,7 +142,7 @@ export function buildAtMentionItems(
       for (const node of nodes) {
         if (node.nodeId === currentNodeId) continue;
         if (!hasMentionableContent(node)) continue;
-        const title = node.title || node.messages.find(m => m.role === 'user')?.text.slice(0, 50) || node.nodeId;
+        const title = nodeMentionLabel(node);
         if (q && !title.toLowerCase().includes(q) && !treeTitle.toLowerCase().includes(q)) continue;
         const msgCount = mentionMessageCount(node);
         const updatedAt = node.lastAssistantAt ?? node.messages[node.messages.length - 1]?.createdAt;

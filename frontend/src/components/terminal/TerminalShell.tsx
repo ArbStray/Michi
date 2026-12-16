@@ -13,6 +13,7 @@ import { AnimatePresence, animate, useMotionValue } from 'motion/react';
 import { useSwipeTrack, type SwipeTrack } from '../../hooks/useEdgeSwipe';
 import { useBackSwipe, useSystemBack } from '../../hooks/useBackNavigation';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { usePhonePaneLifecycle } from '../../state/usePhonePaneLifecycle';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { useUndoShortcut } from '../../hooks/useUndoShortcut';
 import { escLayerOpen, modalOpen, useBackLayer } from '../../lib/backStack';
@@ -332,6 +333,7 @@ export default function TerminalShell() {
   // A phone shows one pane at a time: nothing to zoom. It also lays the
   // <name> panel over the page (narrowMode below is the same predicate).
   const phoneLayout = usePhoneLayout();
+  usePhonePaneLifecycle(phoneLayout);
   // What Pages shows, for the panel's messages from there (DESIGN-v2 §1.3) and the topbar's crumb.
   const spacesChatView = React.useMemo<SpacesChatView>(() => {
     if (page === 'space' && spaceRoute.type === 'space') {
@@ -1099,6 +1101,8 @@ export default function TerminalShell() {
       ref={shellRef}
       className="terminal-shell"
       data-sidebar-layout={profileFullscreen ? 'hidden' : narrowMode ? 'overlay' : 'docked'}
+      // An attribute, not `.terminal-shell:has(.terminal-sidebar…)`: a :has() here makes every hover restyle the window (PF-01).
+      data-sidebar-collapsed={sidebarCollapsedEffective || undefined}
       style={{
         ...cssVars,
         width: '100%',
@@ -1138,7 +1142,7 @@ export default function TerminalShell() {
         artifactsOpen={artifactsOpen}
         artifactsAsPages={unifiedPages}
         remoteRecoveryControl={<RemoteRecoveryIndicator onOpenDetails={openRemoteRecovery} />}
-        spacesCrumb={spacesSettingsOpen ? 'Settings' : page === 'spaces' ? (spacesHome.kind === 'all-tasks' ? 'All tasks' : spacesChatView.kind === 'workspace' ? spacesChatView.name : 'Home') : undefined}
+        spacesCrumb={spacesSettingsOpen ? 'Settings' : page === 'spaces' ? (spacesHome.kind === 'all-tasks' ? 'All tasks' : spacesChatView.kind === 'workspace' ? spacesChatView.name : undefined) : undefined}
         onAreaHome={page === 'scheduled' ? openScheduledHome : undefined}
         areaCrumb={page === 'scheduled' ? scheduledCrumb ?? undefined : undefined}
       />

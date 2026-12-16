@@ -1,12 +1,12 @@
-import { executionEnvironmentAccess, runtimeShortLabel } from 'michi-shared';
-import type { AgentRunDtoV1, AgentRunStatus, RuntimeProfileV1 } from 'michi-shared';
+import { executionEnvironmentTier, runtimeShortLabel } from 'michi-shared';
+import type { AgentRunDtoV1, AgentRunStatus, DelegationAccess, RuntimeProfileV1 } from 'michi-shared';
 import type {
   AgentResourceIdentity,
   LocatedAgentResource,
 } from '../../../state/agentIdentity';
 import { identityOf } from '../../../state/agentIdentity';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
-import { folderCountLabel, taskClassLabel, tierLabel } from '../delegation/delegationPresentation';
+import { accessSummary, taskClassLabel, tierLabel } from '../delegation/delegationPresentation';
 
 export type LocatedAgentRun = LocatedAgentResource<AgentRunDtoV1>;
 
@@ -45,13 +45,18 @@ export function runDisplayName(run: AgentRunDtoV1): string {
   return run.definitionId === null && /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(name) ? taskClassLabel(name) : name;
 }
 
-/** Where the Run works: "Read-only", "Git worktree", or "In place" when it writes the workspace folder itself; with its folder count when it writes only some. */
+/**
+ * The access tier the Run ran on, read from where it worked, not from the
+ * access it was given: a Run recorded before the four tiers in a worktree of
+ * its own is Git worktree.
+ */
+export function environmentTier(run: AgentRunDtoV1): DelegationAccess {
+  return executionEnvironmentTier(run.executionEnvironment);
+}
+
+/** The Run's tier in words: "Read-only", "Git worktree", "Workspace folder" or "Full access", with its folder count when it writes only some. */
 export function environmentLabel(run: AgentRunDtoV1): string {
-  const environment = run.executionEnvironment;
-  if (executionEnvironmentAccess(environment) === 'read_only') return 'Read-only';
-  const where = environment.kind === 'git_worktree' ? 'Git worktree' : 'In place';
-  const folders = environment.writable?.length;
-  return folders ? `${where} · ${folderCountLabel(folders)}` : where;
+  return accessSummary(environmentTier(run), run.executionEnvironment.writable);
 }
 
 /**

@@ -6,10 +6,11 @@ import type {
   ScheduledJobInput,
   ScheduledJobSessionMode,
   ScheduledJobVisibility,
+  ScheduledJobRunMode,
 } from 'michi-shared';
-import { SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS, SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION } from 'michi-shared';
+import { UNATTENDED_JOB_FIELDS, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS, SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION } from 'michi-shared';
 import { ModalShell } from '../../ui/ModalShell';
-import { Button, Switch } from '../../ui/controls';
+import { Button, Checkbox } from '../../ui/controls';
 import { Radio } from '../pages/settings/controls';
 import { createScheduledJob, previewScheduledJobSchedule, updateScheduledJob } from '../../../services/api/scheduledJobs';
 import { applyWorkspaceCommands } from '../../../services/api/persistence';
@@ -45,6 +46,7 @@ export interface JobFormValue {
   permissionMode: ChatPermissionMode;
   sessionMode: ScheduledJobSessionMode;
   visibility: ScheduledJobVisibility;
+  runMode: ScheduledJobRunMode;
   notify: boolean;
   timeoutMinutes: number;
 }
@@ -66,6 +68,7 @@ export function formValueFromJob(job: ScheduledJobDto | null, defaults: { worksp
       permissionMode: SCHEDULED_JOB_DEFAULTS.permissionMode,
       sessionMode: defaults.sessionMode ?? SCHEDULED_JOB_DEFAULTS.sessionMode,
       visibility: SCHEDULED_JOB_DEFAULTS.visibility,
+      runMode: SCHEDULED_JOB_DEFAULTS.runMode,
       notify: SCHEDULED_JOB_DEFAULTS.notify,
       timeoutMinutes: SCHEDULED_JOB_DEFAULTS.timeoutSeconds / 60,
     };
@@ -82,9 +85,14 @@ export function formValueFromJob(job: ScheduledJobDto | null, defaults: { worksp
     permissionMode: job.permissionMode,
     sessionMode: job.sessionMode,
     visibility: job.visibility ?? 'workspace',
+    runMode: job.runMode ?? 'interactive',
     notify: job.notify,
     timeoutMinutes: Math.round(job.timeoutSeconds / 60),
   };
+}
+
+export function changeJobRunMode(value: JobFormValue, runMode: ScheduledJobRunMode): JobFormValue {
+  return { ...value, ...(runMode === 'unattended' ? UNATTENDED_JOB_FIELDS : {}), runMode };
 }
 
 export function validateJobForm(value: JobFormValue): { input?: ScheduledJobInput; errors: Partial<Record<'name' | 'workspaceId' | 'prompt' | 'schedule' | 'timeout', string>> } {
@@ -113,6 +121,8 @@ export function validateJobForm(value: JobFormValue): { input?: ScheduledJobInpu
       permissionMode: value.permissionMode,
       sessionMode: value.sessionMode,
       visibility: value.visibility,
+      runMode: value.runMode,
+      ...(value.runMode === 'unattended' ? UNATTENDED_JOB_FIELDS : {}),
       notify: value.notify,
       timeoutSeconds: timeout * 60,
     },
@@ -309,6 +319,11 @@ function ChoiceList<T extends string>({ label, value, options, onChange }: {
   );
 }
 
+const RUN_MODE_OPTIONS: ReadonlyArray<{ value: ScheduledJobRunMode; label: string; description: string }> = [
+  { value: 'interactive', label: 'Interactive', description: 'Can ask you for input and approvals.' },
+  { value: 'unattended', label: 'Unattended', description: 'Questions and approvals are refused.' },
+];
+
 const SESSION_OPTIONS: ReadonlyArray<{ value: ScheduledJobSessionMode; label: string; description: string }> = [
   { value: 'fresh', label: 'New thread each run', description: 'Every run starts clean in its own thread.' },
   { value: 'persistent', label: 'One ongoing thread', description: 'Runs add to the same conversation, so the agent remembers earlier results.' },
@@ -399,7 +414,7 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
               placeholder="Morning briefing" value={value.name} onChange={(event) => setValue({ ...value, name: event.target.value })} />
           </Field>
           <Field label="Workspace" htmlFor="sched-workspace" error={errors.workspaceId}
-            hint="The agent works in this workspace's folder. Results appear as threads here.">
+            hint="The agent works in this workspace’s folder.">
             <select id="sched-workspace" className="ui-select" value={value.workspaceId} {...invalidProps('sched-workspace', errors.workspaceId)}
               onChange={(event) => chooseWorkspace(event.target.value)}>
               {!value.workspaceId && <option value="">Choose a workspace…</option>}
@@ -421,12 +436,20 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
             onChange={(schedule) => { setValue({ ...value, schedule }); setErrors((current) => ({ ...current, schedule: undefined })); }} />
           <p className="sched-field-hint sched-catchup">If Michi is off or asleep at run time, the job runs once when it is back.</p>
           <AgentFields value={value} onChange={setValue} />
-          <ChoiceList label="Permissions" value={value.permissionMode} options={permissionOptions}
-            onChange={(permissionMode) => setValue({ ...value, permissionMode })} />
-          <ChoiceList label="Thread" value={value.sessionMode} options={SESSION_OPTIONS}
-            onChange={(sessionMode) => setValue({ ...value, sessionMode })} />
-          <ChoiceList label="Runs show" value={value.visibility} options={VISIBILITY_OPTIONS}
-            onChange={(visibility) => setValue({ ...value, visibility })} />
+          <ChoiceList label="Run mode" value={value.runMode} options={RUN_MODE_OPTIONS}
+            onChange={(mode) => setValue(changeJobRunMode(value, mode))} />
+          {value.runMode === 'unattended' ? (
+            <p className="sched-field-hint">Trust · New thread each run · Only in Scheduled</p>
+          ) : (
+            <>
+              <ChoiceList label="Permissions" value={value.permissionMode} options={permissionOptions}
+                onChange={(permissionMode) => setValue({ ...value, permissionMode })} />
+              <ChoiceList label="Thread" value={value.sessionMode} options={SESSION_OPTIONS}
+                onChange={(sessionMode) => setValue({ ...value, sessionMode })} />
+              <ChoiceList label="Runs show" value={value.visibility} options={VISIBILITY_OPTIONS}
+                onChange={(visibility) => setValue({ ...value, visibility })} />
+            </>
+          )}
           <div className="sched-grid">
             <Field label="Time limit (minutes)" htmlFor="sched-timeout" error={errors.timeout}>
               <input id="sched-timeout" className="ui-input" type="number" min={MIN_TIMEOUT_MINUTES} max={MAX_TIMEOUT_MINUTES} value={value.timeoutMinutes}
@@ -436,7 +459,7 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
             <div className="sched-field">
               <span className="sched-field-label">Notifications</span>
               <label className="sched-toggle">
-                <Switch on={value.notify} onChange={(notify) => setValue({ ...value, notify })} aria-label="Notify when a run finishes" />
+                <Checkbox checked={value.notify} onChange={(notify) => setValue({ ...value, notify })} />
                 <span>Notify me when a run finishes</span>
               </label>
             </div>

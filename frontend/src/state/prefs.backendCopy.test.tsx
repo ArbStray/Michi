@@ -359,3 +359,15 @@ describe('server prefs changed outside this window (another machine\'s settings 
     expect(api.fetchPrefs).toHaveBeenCalledTimes(3);
   });
 });
+
+it('applies a newly agent-writable composer size live without resaving it', async () => {
+  vi.useFakeTimers();
+  api.fetchPrefs.mockResolvedValue({ composerFontSize: 14.5, ...PERMISSIONS });
+  await act(async () => { mount(); });
+  api.fetchPrefs.mockResolvedValue({ composerFontSize: 18, ...PERMISSIONS });
+  await act(async () => { window.dispatchEvent(new Event(CHAT_SETTINGS_CHANGED_EVENT)); });
+  expect(current?.composerFontSize).toBe(18);
+  expect(document.documentElement.style.getPropertyValue('--composer-body-size')).toBe('18px');
+  await debounce();
+  expect(api.savePrefs).not.toHaveBeenCalled();
+});

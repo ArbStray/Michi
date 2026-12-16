@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { TaskActivity } from 'michi-shared';
 import { fetchTaskActivity } from '../../../services/api/taskDatabase';
+import { resetResourcesForTests } from '../../../state/pages/resourceCache';
 import { resetOpenedTasks, useTaskUpkeep } from './useTaskUpkeep';
 
 vi.mock('../../../services/api/taskDatabase', () => ({ fetchTaskActivity: vi.fn() }));
@@ -14,12 +15,30 @@ const marked = (marks: TaskActivity['marks']): TaskActivity => ({ suggestions: [
 const input = { connectionId: 'local', workspaceId: 'ws', databaseId: 'db', revision: 3, enabled: true };
 
 beforeEach(() => {
+  resetResourcesForTests();
   localStorage.clear();
   resetOpenedTasks();
   vi.mocked(fetchTaskActivity).mockReset();
 });
 
 describe('useTaskUpkeep', () => {
+  it('shares a revision refresh and ignores the superseded answer in both boards', async () => {
+    const answers: Array<(activity: TaskActivity) => void> = [];
+    vi.mocked(fetchTaskActivity).mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+    const { result, rerender } = renderHook((props) => [useTaskUpkeep(props), useTaskUpkeep(props)], { initialProps: input });
+    expect(fetchTaskActivity).toHaveBeenCalledTimes(1);
+    const originalSignal = vi.mocked(fetchTaskActivity).mock.calls[0][0].signal!;
+    const seen = result.current[0].seen;
+    rerender({ ...input, revision: 4 });
+    expect(originalSignal.aborted).toBe(true);
+    expect(fetchTaskActivity).toHaveBeenCalledTimes(2);
+    const now = Date.now();
+    await act(async () => { answers[1](marked([{ rowId: 'r1', kind: 'updated', at: now }])); });
+    await act(async () => { answers[0](marked([{ rowId: 'r1', kind: 'new', at: now }])); });
+    expect(result.current.map((board) => board.markOf('r1'))).toEqual(['updated', 'updated']);
+    expect(result.current[0].seen).toBe(seen);
+  });
+
   it('marks a task until its details are opened, and again after a newer change', async () => {
     const now = Date.now();
     vi.mocked(fetchTaskActivity)

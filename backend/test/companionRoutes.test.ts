@@ -353,7 +353,7 @@ describe('Companion routes', () => {
       startConversation: async (input) => {
         started.push(input);
         seedConversation({ nodeId: 'n-work', workspaceId: input.workspaceId, turns: [{ status: 'active', startedAt: T0 }] });
-        return { workspaceId: input.workspaceId, nodeId: 'n-work', title: input.title };
+        return { workspaceId: input.workspaceId, nodeId: 'n-work', title: input.title, begun: Promise.resolve() };
       },
     });
     try {

@@ -77,7 +77,12 @@ export function permissionCopy(permission: Pick<PermissionRequest, 'title' | 'de
     lines.push(`$ ${command}`);
     if (cwd) lines.push(`  in ${tildePath(cwd)}`);
   }
-  const extra = permission.detail?.trim();
+  // The runtime's detail labels the call's lines (`Description: …`, `Command: …`, permissionRequestEvent): one the card shows already is left out.
+  const shown = (line: string) => {
+    const bare = line.trim().replace(/^(?:Description|Command): /, '');
+    return bare === headline || (!!command && lines.length > 0 && bare === command);
+  };
+  const extra = permission.detail?.split('\n').filter((line) => !shown(line)).join('\n').trim();
   if (extra && extra !== command && !lines.some((line) => line.includes(extra))) lines.push(extra);
   return { headline, detail: lines.length ? lines.join('\n') : undefined };
 }

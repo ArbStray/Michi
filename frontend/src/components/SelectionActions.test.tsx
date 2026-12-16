@@ -73,7 +73,7 @@ describe('SelectionActions', () => {
 
   it('lets the lit passage stand for the quote while composing', () => {
     const onComment = vi.fn();
-    render(<ContextHarness onQuote={vi.fn()} onBranch={vi.fn()} onComment={onComment}
+    render(<ContextHarness onBranch={vi.fn()} onComment={onComment}
       captureSelectionContext={() => ({ source: 'original.md' })}
       getSelectionSourceLabel={context => (context as { source: string }).source}
       renderSelectionContext={() => <span>Send to original thread</span>} />);
@@ -91,8 +91,39 @@ describe('SelectionActions', () => {
     expect(onComment).toHaveBeenCalledWith('immutable source text', 'Comment on the original passage', expect.any(Range), { source: 'original.md' });
   });
 
+  it('lights a passage that spans blocks, whose selection text has a line break its range text lacks', () => {
+    function TwoBlocks() {
+      const ref = React.useRef<HTMLDivElement>(null);
+      React.useEffect(() => {
+        if (ref.current) ref.current.getBoundingClientRect = () => rect(0, 0, 400, 300);
+      }, []);
+      return <div ref={ref}><p>first block</p><p>second block</p>
+        <SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} /></div>;
+    }
+    render(<TwoBlocks />);
+    const selection = window.getSelection()!;
+    // Chromium serializes a selection across blocks with a line break between
+    // them; Range.toString() joins the text nodes with none (jsdom gives both
+    // the latter, so the selection's is stubbed to the browser's).
+    const toString = vi.spyOn(selection, 'toString').mockReturnValue('first block\nsecond block');
+    act(() => {
+      const range = document.createRange();
+      range.setStart(screen.getByText('first block').firstChild!, 0);
+      range.setEnd(screen.getByText('second block').firstChild!, 'second block'.length);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    expect(document.querySelector('.sel-actions-term-highlight-layer[data-tone="comment"]')).toBeTruthy();
+    expect(screen.queryByLabelText('Selected passage')).toBeNull();
+    toString.mockRestore();
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+  });
+
   it('shows the passage and its source when nothing on the page is lit for it', () => {
-    const props = { onQuote: vi.fn(), onBranch: vi.fn(), onComment: vi.fn(),
+    const props = { onBranch: vi.fn(), onComment: vi.fn(),
       captureSelectionContext: () => ({ source: 'original.md' }),
       getSelectionSourceLabel: (context: unknown) => (context as { source: string }).source,
       selectionDraftKey: 'unlit/file' };
@@ -111,7 +142,7 @@ describe('SelectionActions', () => {
 
   it('words Branch as asking in a new chat where the conversation cannot branch', () => {
     const onBranch = vi.fn();
-    render(<ContextHarness onQuote={vi.fn()} onBranch={onBranch} onComment={vi.fn()} branchAs="new-chat" />);
+    render(<ContextHarness onBranch={onBranch} onComment={vi.fn()} branchAs="new-chat" />);
     selectContextSource();
     expect(screen.queryByRole('button', { name: 'Branch' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ask in new chat' }));
@@ -133,7 +164,7 @@ describe('SelectionActions', () => {
       }, []);
       return (
         <div className="terminal-pane">
-          <div ref={ref}><span>immutable source text</span><SelectionActions containerRef={ref} onQuote={vi.fn()} onBranch={vi.fn()} onComment={vi.fn()} /></div>
+          <div ref={ref}><span>immutable source text</span><SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} /></div>
           <div className="terminal-composer"><div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} /></div>
         </div>
       );
@@ -152,7 +183,7 @@ describe('SelectionActions', () => {
     const capture = vi.fn(() => token);
     const initialComment = vi.fn();
     const currentComment = vi.fn();
-    const props = { onQuote: vi.fn(), onBranch: vi.fn(), onComment: initialComment, captureSelectionContext: capture };
+    const props = { onBranch: vi.fn(), onComment: initialComment, captureSelectionContext: capture };
     const { rerender } = render(<ContextHarness {...props} />);
     selectContextSource();
     const newerCapture = vi.fn(() => ({ snapshot: 'v2', target: 'thread B' }));
@@ -176,7 +207,7 @@ describe('SelectionActions', () => {
     const renderContext: SelectionActionsProps['renderSelectionContext'] = (context, replace) => (
       <button onClick={() => replace(replacement)}>Target: {(context as typeof token).target}</button>
     );
-    render(<ContextHarness onQuote={vi.fn()} onComment={callback} onBranch={callback}
+    render(<ContextHarness onComment={callback} onBranch={callback}
       captureSelectionContext={() => token} renderSelectionContext={renderContext} />);
     selectContextSource();
     fireEvent.click(screen.getByRole('button', { name: mode === 'comment' ? 'Comment' : 'Branch' }));
@@ -192,23 +223,21 @@ describe('SelectionActions', () => {
     expect(callback.mock.calls[1].at(-1)).toBe(replacement);
   });
 
-  it('retains quote actions after rejection and carries the captured context on retry', () => {
-    const token = { target: 'thread A' };
-    const onQuote = vi.fn().mockReturnValueOnce(false);
-    render(<ContextHarness onQuote={onQuote} onBranch={vi.fn()} onComment={vi.fn()} captureSelectionContext={() => token} />);
+  it('offers Branch and Comment only, and no Quote shortcut', () => {
+    render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} />);
     selectContextSource();
-    fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
-    expect(screen.getByRole('button', { name: 'Quote' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
-    expect(onQuote).toHaveBeenLastCalledWith('immutable source text', expect.any(Range), token);
-    expect(screen.queryByRole('button', { name: 'Quote' })).toBeNull();
+    const bar = screen.getByRole('group', { name: 'Selection actions' });
+    expect([...bar.querySelectorAll('button')].map(b => b.getAttribute('aria-label'))).toEqual(['Branch', 'Comment']);
+    fireEvent.keyDown(window, { key: "'", metaKey: true });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Selection actions' })).toBeTruthy();
   });
 
   it.each(['comment', 'branch'] as const)('restores an opted-in %s draft and its captured context after outside click and remount', async (mode) => {
     const key = `restore-${mode}`;
     const token = { snapshot: { text: 'version one' }, target: 'original thread' };
     const callback = vi.fn();
-    const props = { onQuote: vi.fn(), onBranch: callback, onComment: callback,
+    const props = { onBranch: callback, onComment: callback,
       captureSelectionContext: vi.fn(() => token), selectionDraftKey: key };
     const first = render(<ContextHarness {...props} />);
     selectContextSource();
@@ -244,7 +273,7 @@ describe('SelectionActions', () => {
   });
 
   it('isolates persisted drafts by resource key and clears a restored draft on explicit cancel', () => {
-    const props = { onQuote: vi.fn(), onBranch: vi.fn(), onComment: vi.fn(), captureSelectionContext: () => ({ target: 'A' }) };
+    const props = { onBranch: vi.fn(), onComment: vi.fn(), captureSelectionContext: () => ({ target: 'A' }) };
     const initial = render(<ContextHarness {...props} selectionDraftKey="backend-A/file-one" />);
     selectContextSource();
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
@@ -263,7 +292,7 @@ describe('SelectionActions', () => {
 
   it.each([{ isComposing: true }, { keyCode: 229 }])('keeps the comment draft on the Esc that ends an IME composition (%o)', (ime) => {
     // A key of its own: a draft left under a shared key comes back on the next render.
-    render(<ContextHarness onQuote={vi.fn()} onBranch={vi.fn()} onComment={vi.fn()} selectionDraftKey={`ime/${JSON.stringify(ime)}`} />);
+    render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} selectionDraftKey={`ime/${JSON.stringify(ime)}`} />);
     selectContextSource();
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
     const draft = screen.getByRole('textbox');
@@ -273,7 +302,7 @@ describe('SelectionActions', () => {
   });
 
   it('plays the entrance for a new selection but shows a draft restored with its view settled', () => {
-    const props = { onQuote: vi.fn(), onBranch: vi.fn(), onComment: vi.fn(), selectionDraftKey: 'entrance/file' };
+    const props = { onBranch: vi.fn(), onComment: vi.fn(), selectionDraftKey: 'entrance/file' };
     const first = render(<ContextHarness {...props} />);
     selectContextSource();
     const popup = () => document.body.querySelector('.sel-actions-popup') as HTMLElement;
@@ -291,7 +320,7 @@ describe('SelectionActions', () => {
     const root = document.documentElement.style;
     root.setProperty('--ui-radius', '6px');
     try {
-      render(<ContextHarness onQuote={vi.fn()} onBranch={vi.fn()} onComment={vi.fn()} />);
+      render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} />);
       selectContextSource();
       const popup = document.body.querySelector('.sel-actions-popup') as HTMLElement;
       expect(popup.style.borderRadius).toBe('6px');
@@ -309,7 +338,6 @@ describe('SelectionActions', () => {
 
   it('opens a comment composer when the Comment button is clicked and fires onComment on Enter', async () => {
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     function Harness() {
@@ -325,7 +353,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -366,7 +393,6 @@ describe('SelectionActions', () => {
 
     expect(onComment).toHaveBeenCalledWith('selected source text', 'my reply body', expect.anything());
     expect(onBranch).not.toHaveBeenCalled();
-    expect(onQuote).not.toHaveBeenCalled();
     // It closes after submit: it fades out as a ghost that is no longer a
     // layer (no Esc routing, no focus, hidden from assistive tech), then goes.
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -380,7 +406,6 @@ describe('SelectionActions', () => {
 
   it('opens the comment composer via ⌘; global hotkey', () => {
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     function Harness() {
@@ -396,7 +421,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -429,7 +453,6 @@ describe('SelectionActions', () => {
 
   it('fires onBranch when the footer Branch button is clicked in branch mode', async () => {
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     function Harness() {
@@ -445,7 +468,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -494,7 +516,6 @@ describe('SelectionActions', () => {
     // off the compositor thread. The popup's *size* only changes with mode /
     // selected text / draft, so scroll must not trigger a remeasure.
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     let popupMeasures = 0;
@@ -512,7 +533,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -557,7 +577,6 @@ describe('SelectionActions', () => {
 
   it('holds the bar position when a selection edit barely moves it, and follows a real move', () => {
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     let lineRects = [rect(300, 200, 120, 18), rect(300, 222, 160, 18)];
@@ -579,7 +598,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -646,7 +664,7 @@ describe('SelectionActions', () => {
           <p>first paragraph</p>
           <div><span style={{ userSelect: 'none' }}>Ran 16 commands, read 3 files</span></div>
           <p>second paragraph</p>
-          <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+          <SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} />
         </div>
       );
     }
@@ -681,7 +699,7 @@ describe('SelectionActions', () => {
         return (
           <div ref={ref}>
             hello world foobar
-            <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+            <SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} />
           </div>
         );
       }
@@ -726,7 +744,6 @@ describe('SelectionActions', () => {
     // scroll-driven repositioning, or the bar visibly lags a slow scroll and
     // then snaps once the accumulated delta crosses the threshold.
     const onBranch = vi.fn();
-    const onQuote = vi.fn();
     const onComment = vi.fn();
 
     let lineRects = [rect(300, 200, 120, 18), rect(300, 222, 160, 18)];
@@ -748,7 +765,6 @@ describe('SelectionActions', () => {
           <SelectionActions
             containerRef={ref}
             onBranch={onBranch}
-            onQuote={onQuote}
             onComment={onComment}
           />
         </div>
@@ -796,7 +812,7 @@ describe('SelectionActions', () => {
       return (
         <div ref={ref}>
           hello world foobar
-          <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+          <SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} />
         </div>
       );
     }
@@ -864,7 +880,7 @@ describe('SelectionActions', () => {
       return (
         <div ref={ref}>
           hello world foobar
-          <SelectionActions containerRef={ref} onBranch={vi.fn()} onQuote={vi.fn()} onComment={vi.fn()} />
+          <SelectionActions containerRef={ref} onBranch={vi.fn()} onComment={vi.fn()} />
         </div>
       );
     }
@@ -951,7 +967,7 @@ describe('SelectionActions on a phone', () => {
     vi.useRealTimers();
   });
 
-  function Harness({ onBranch = vi.fn(), onQuote = vi.fn(), scrollBy }: { onBranch?: () => void; onQuote?: () => void; scrollBy?: (options: ScrollToOptions) => void }) {
+  function Harness({ onBranch = vi.fn(), scrollBy }: { onBranch?: () => void; scrollBy?: (options: ScrollToOptions) => void }) {
     const ref = React.useRef<HTMLDivElement>(null);
     const composerRef = React.useRef<HTMLDivElement>(null);
     React.useEffect(() => {
@@ -969,7 +985,7 @@ describe('SelectionActions on a phone', () => {
       <div className="terminal-pane">
         <div ref={ref}>
           hello world foobar
-          <SelectionActions containerRef={ref} onBranch={onBranch} onQuote={onQuote} onComment={vi.fn()} />
+          <SelectionActions containerRef={ref} onBranch={onBranch} onComment={vi.fn()} />
         </div>
         <div ref={composerRef} className="terminal-composer">
           <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} />
@@ -1042,13 +1058,27 @@ describe('SelectionActions on a phone', () => {
     expect(document.activeElement).toBe(document.querySelector('.sel-actions-popup textarea'));
   });
 
-  it('focuses the pane composer in the tap that quotes', () => {
-    const onQuote = vi.fn();
-    render(<Harness onQuote={onQuote} />);
-    select('touch');
-    fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
-    expect(onQuote).toHaveBeenCalledWith('hello', expect.any(Range));
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+  describe('saving a comment', () => {
+    afterEach(() => { delete (window as { visualViewport?: unknown }).visualViewport; });
+    const saveComment = () => {
+      render(<Harness />);
+      select('touch');
+      fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+      fireEvent.change(document.querySelector('.sel-actions-popup textarea')!, { target: { value: 'a note' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
+    };
+
+    it('lowers the on-screen keyboard instead of moving it to the composer', () => {
+      const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+      saveComment();
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('hands a hardware keyboard to the composer', () => {
+      saveComment();
+      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+    });
   });
 
   it('keeps a mouse selection beside the text', () => {

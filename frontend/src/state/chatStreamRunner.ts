@@ -126,7 +126,7 @@ export function runChatStream({
   let streamCancel: (() => void) | null = null;
   const streamedFollowUps: string[] = [];
   const MAX_BRACKET_HOLD = 4096; // safety cap for malformed / unclosed brackets
-  const effects = createTurnStreamEffects({ nodeId, workspaceId: () => workspaceId });
+  const effects = createTurnStreamEffects({ nodeId, workspaceId: () => workspaceId, dispatch });
   const observePageTool = (tool: Parameters<typeof effects.tool>[0] & { turnId?: string }) => {
     effects.tool(tool, tool.turnId || currentTurnId || currentAssistantId);
   };
@@ -429,17 +429,18 @@ export function runChatStream({
       return true;
     },
     onErrorPayload: (data) => {
-      handleError(data.message, data.turnId, data.code, data.recoverable, data.completedAt);
+      handleError(data.message, data.turnId, data.code, data.recoverable, data.completedAt, data.resetsAt);
     },
     onError: (message, _assistantId, turnId, code) => handleError(message, turnId, code),
     ...extraHandlers,
   };
 
-  function handleError(message: string, turnId?: string, code?: string, recoverable?: boolean, completedAt?: number) {
+  function handleError(message: string, turnId?: string, code?: string, recoverable?: boolean, completedAt?: number, resetsAt?: number) {
       effects.runtimeMessage(message);
       if (skill && (code === 'skill_not_found' || code === 'skills_unavailable')) onSkillRejected?.();
       if (turnId) currentTurnId = turnId;
-      dispatch({ type: 'error', nodeId, assistantId: currentAssistantId, message, errorKind: code, recoverable, completedAt, turnId: currentTurnId || undefined });
+      dispatch({ type: 'error', nodeId, assistantId: currentAssistantId, message, errorKind: code, recoverable, completedAt, resetsAt, turnId: currentTurnId || undefined });
+      effects.failed(currentTurnId || undefined);
       // Not reached through streamMessage, which waits out a 409 turn_active
       // and resends instead of reporting it (stream.ts).
       if (code === 'turn_active' && rejectedDraft) {

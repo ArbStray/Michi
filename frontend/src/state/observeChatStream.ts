@@ -59,7 +59,7 @@ export function createBackgroundTurnBinding({
     let turnId = '';
     // Every window that shows a turn asks for sign-in on its credential error
     // and clears the notice when it completes, whichever window sent it.
-    const effects = createTurnStreamEffects({ nodeId, workspaceId });
+    const effects = createTurnStreamEffects({ nodeId, workspaceId, dispatch });
 
     const rememberEnvelope = (incomingAssistantId?: string, incomingTurnId?: string) => {
       if (incomingAssistantId) assistantId = incomingAssistantId;
@@ -218,15 +218,18 @@ export function createBackgroundTurnBinding({
         if (!aborted) onStreamComplete?.();
         onTerminal?.();
       },
-      onErrorPayload: (data) => handleError(data.message, data.assistantId, data.turnId, data.code, data.recoverable, data.completedAt),
+      onErrorPayload: (data) => handleError(data.message, data.assistantId, data.turnId, data.code, data.recoverable, data.completedAt, data.resetsAt),
       onError: (message, incomingAssistantId, incomingTurnId, code) => handleError(message, incomingAssistantId, incomingTurnId, code),
     };
-    function handleError(message: string, incomingAssistantId?: string, incomingTurnId?: string, code?: string, recoverable?: boolean, completedAt?: number) {
+    function handleError(message: string, incomingAssistantId?: string, incomingTurnId?: string, code?: string, recoverable?: boolean, completedAt?: number, resetsAt?: number) {
         rememberEnvelope(incomingAssistantId, incomingTurnId);
         settleCancellationObservation(chatId, turnId, { state: 'error', detail: message });
         effects.runtimeMessage(message);
         effects.end(false);
-        if (assistantId) dispatch({ type: 'error', nodeId, assistantId, message, errorKind: code, recoverable, completedAt, turnId });
+        if (assistantId) {
+          dispatch({ type: 'error', nodeId, assistantId, message, errorKind: code, recoverable, completedAt, resetsAt, turnId });
+          effects.failed(turnId);
+        }
         onTurnEnd?.('error', nodeId);
         onTerminal?.();
     }

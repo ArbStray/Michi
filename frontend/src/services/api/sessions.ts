@@ -129,6 +129,7 @@ export async function checkRuntimeHealth(
 export type ResumeStrategy = 'fresh' | 'live' | 'exact' | 'compatible';
 
 export interface EnsureSessionOptions {
+  manualModelSelection?: boolean;
   nodeId: string;
   signal?: AbortSignal;
   chatId?: string | null;
@@ -253,10 +254,20 @@ const REMOTE_RECOVERY_RETRY_START_MS = 500;
 const REMOTE_RECOVERY_RETRY_MAX_MS = 4_000;
 const REMOTE_RECOVERY_RETRY_BUDGET_MS = 30_000;
 
+/** Speculative restore: no user-facing error, retry, or binding changes in the renderer. */
+export async function prewarmSession(nodeId: string, workspaceId?: string): Promise<void> {
+  const base = workspaceId ? workspaceBackendApiBase(workspaceId) : nodeBackendApiBase(nodeId);
+  await backendFetch(`${base}/nodes/${encodeURIComponent(serverEntityId(nodeId))}/prewarm-session`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(60_000),
+  });
+}
+
 export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureSessionResult> {
   const startedAt = Date.now();
   startupMark('ensure_session_start', { nodeId: opts.nodeId, chatId: opts.chatId, cwd: opts.cwd, workspaceId: opts.workspaceId });
   const body: Record<string, unknown> = {};
+  if (opts.manualModelSelection) body.manualModelSelection = true;
   if (opts.chatId) body.chatId = opts.chatId;
   if (opts.cwd) body.cwd = opts.cwd;
   if (opts.workspaceId) body.workspaceId = opts.workspaceId;
@@ -405,4 +416,11 @@ export async function executeChatCommand(
     throw new Error(err.error || `executeCommand failed: ${res.status}`);
   }
   return res.json();
+}
+
+/** Save a user's next-turn pick even while the current response is running. */
+export async function saveChatModelSelection(nodeId: string, selection: { modelId?: string; reasoning?: AgentReasoning | null }): Promise<void> {
+  await jsonResponse(await backendFetch(`${nodeBackendApiBase(nodeId)}/chats/${encodeURIComponent(serverEntityId(nodeId))}/set-model`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...selection, defer: true }),
+  }), 'saveChatModelSelection');
 }

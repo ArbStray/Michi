@@ -45,6 +45,24 @@ describe('streamDigestGeneration', () => {
     assert.match(fake.prompt(), /# Previous digest/);
   });
 
+  it('names a tool call by its title as first seen when an update leaves it unchanged', async () => {
+    const fake = manager([
+      { kind: 'tool_call', toolCallId: 'tool1', title: 'Read notes', status: 'pending' },
+      // An update carries a title only when it changes: "" leaves it, and its status, as they were.
+      { kind: 'tool_call_update', toolCallId: 'tool1', title: '', status: 'in_progress' },
+      { kind: 'tool_call_update', toolCallId: 'tool1', title: 'Read notes.md', status: '' },
+      { kind: 'tool_call_update', toolCallId: 'tool1', title: '', status: 'completed' },
+      { kind: 'chunk', text: '# Result' },
+      { kind: 'turn_end' },
+    ]);
+    const statuses: string[] = [];
+    for await (const event of streamDigestGeneration(fake.chatManager, request)) if (event.kind === 'status') statuses.push(event.text);
+    assert.deepEqual(statuses, [
+      'Preparing digest...', 'Generating digest...',
+      'Read notes (pending)', 'Read notes (in_progress)', 'Read notes.md (in_progress)', 'Read notes.md (completed)',
+    ]);
+  });
+
   it('keeps the reply\'s metadata markers out of the final document, but not quoted ones', async () => {
     const fake = manager([
       { kind: 'chunk', text: '[TITLE: Internal]\n# Result\n\nEnd replies with `[BRANCH-OVERVIEW: one line]`.\n\n' },

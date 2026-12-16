@@ -44,7 +44,7 @@
   height: 42px;
   border: 1px solid var(--term-line);
   border-right: 0;
-  border-radius: var(--ui-radius-pill) 0 0 var(--ui-radius-pill);
+  border-radius: var(--ui-radius) 0 0 var(--ui-radius);
   background: var(--term-surface);
   color: var(--term-muted);
   box-shadow: var(--term-float-shadow);
@@ -134,7 +134,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .transcript-scrubber__grip, .transcript-scrubber__bubble { transition: opacity var(--t-soft); }
+  .transcript-scrubber__grip, .transcript-scrubber__bubble { transition: none; }
   .transcript-scrubber__grip, .transcript-scrubber__bubble { transform: none; }
   .transcript-scrubber__text[data-dir] { animation: none; }
 }

@@ -24,12 +24,14 @@ import type { ShownImage } from 'michi-runtime/internal/core/showImage';
 import { HOME_SECTION_KEYS, HOME_SECTION_SHORT_TITLES, LAYOUT_RULE_SECTION_LIMITS, PAGE_LAYOUT_RULE_LIMITS, PAGE_WRITE_TOOL_NAMES, isSystemWorkspaceSettings, type PageLayoutRule } from 'michi-shared';
 import { BUILTIN_TOOLS, SCHEDULE_TIME_GUIDANCE, SCHEDULE_TIME_UPDATE_NOTE, type BuiltinTool, type ParamField, type ParamObjectShape, type ParamSpec } from '../agents/builtinTools';
 import {
-  inspectPaneTool,
   listPanesTool,
-  readPaneOutputTool,
   waitPaneTool,
   type PaneInspectionToolBinding,
 } from '../agents/paneInspectionTools';
+import {
+  crossMachineReference, inspectPaneAnywhere, listThreadsThere, listWorkspacesAcrossMachines, localSearchRows, readNodeThere,
+  readPaneOutputAnywhere, searchAcrossMachines, type CrossMachineCaller,
+} from '../services/crossMachine/crossMachineReads';
 import { readMetaAgentConversationUpdatesTool } from '../agents/conversationUpdatesTool';
 import type { ActivePageTurnAttributionGetter, PageToolName } from '../agents/pageToolNames';
 import { runPageTool } from '../agents/pageTools';
@@ -207,6 +209,36 @@ function navigableNodeWorkspace(ctx: AssistantToolContext, nodeId: string) {
   if (!workspace) throw new ToolInputError(`node not found: ${nodeId}`);
   return navigableWorkspace(ctx, workspace.id);
 }
+
+/** This machine's workspaces as list_workspaces shows them. */
+function localWorkspaces(ctx: AssistantToolContext) {
+  const counts = new Map<string, { open: number; archived: number }>();
+  const rows = getDb().prepare(`SELECT workspace_id,
+      SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END) AS open,
+      SUM(CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END) AS archived
+    FROM trees GROUP BY workspace_id`).all() as Array<{ workspace_id: string; open: number; archived: number }>;
+  for (const row of rows) counts.set(row.workspace_id, { open: Number(row.open), archived: Number(row.archived) });
+  return listWorkspaces(ctx.ownerUserId ?? undefined)
+    .filter((ws) => ws.deleted_at == null && !isSystemWorkspaceSettings(ws.settings))
+    .map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      cwd: parseFolders(ws)[0]?.path ?? ws.cwd ?? null,
+      archived: ws.archived_at != null,
+      threads: counts.get(ws.id)?.open ?? 0,
+      archivedThreads: counts.get(ws.id)?.archived ?? 0,
+      aiNavigation: getAiGlobalContext(ws.id, ctx.ownerUserId ?? undefined),
+      updatedAt: ws.updated_at,
+    }));
+}
+
+/** The assistant reads other machines by its own rules (crossMachine/crossMachineReads.ts): no session workspace gates it. */
+function assistantCaller(ctx: AssistantToolContext): CrossMachineCaller {
+  return { ownerUserId: ctx.ownerUserId, sessionWorkspaceId: null, assistant: true };
+}
+
+const MACHINE_ARG = 'Only when the user asks about another machine: that connected machine\'s name, or \'all\' for this machine and every connected one. '
+  + 'Its ids (remote:…) work as they are in the other thread tools and route there.';
 
 // ── The catalog ─────────────────────────────────────────────────────────────
 
@@ -441,27 +473,14 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
     name: 'list_workspaces',
     label: 'List workspaces',
     description: 'List the user\'s Michi workspaces as JSON: id, name, folder, whether archived, how many threads each has (open and archived), and aiNavigation: false where the user turned off "Let AI navigate this workspace", whose threads you cannot read. Start here to find where work lives; pass a workspace id to list_threads, list_panes or search_messages.',
-    parameters: { object: {} },
-    execute: async (ctx) => {
-      const counts = new Map<string, { open: number; archived: number }>();
-      const rows = getDb().prepare(`SELECT workspace_id,
-          SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END) AS open,
-          SUM(CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END) AS archived
-        FROM trees GROUP BY workspace_id`).all() as Array<{ workspace_id: string; open: number; archived: number }>;
-      for (const row of rows) counts.set(row.workspace_id, { open: Number(row.open), archived: Number(row.archived) });
-      const workspaces = listWorkspaces(ctx.ownerUserId ?? undefined)
-        .filter((ws) => ws.deleted_at == null && !isSystemWorkspaceSettings(ws.settings))
-        .map((ws) => ({
-          id: ws.id,
-          name: ws.name,
-          cwd: parseFolders(ws)[0]?.path ?? ws.cwd ?? null,
-          archived: ws.archived_at != null,
-          threads: counts.get(ws.id)?.open ?? 0,
-          archivedThreads: counts.get(ws.id)?.archived ?? 0,
-          aiNavigation: getAiGlobalContext(ws.id, ctx.ownerUserId ?? undefined),
-          updatedAt: ws.updated_at,
-        }));
-      return json({ workspaces });
+    parameters: { object: { machine: f('string', { optional: true, description: MACHINE_ARG }) } },
+    execute: async (ctx, args) => {
+      const { machine } = parse(z.object({ machine: z.string().trim().min(1).max(120).optional() }), args);
+      if (machine) {
+        const result = await listWorkspacesAcrossMachines(assistantCaller(ctx), machine, () => localWorkspaces(ctx));
+        return text(result.text, result.isError === true);
+      }
+      return json({ workspaces: localWorkspaces(ctx) });
     },
   },
   {
@@ -473,6 +492,11 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const refused = temporaryChat(ctx);
       if (refused) return refused;
       const { workspaceId } = parse(z.object({ workspaceId: workspaceIdField }), args);
+      const remote = crossMachineReference(workspaceId);
+      if (remote) {
+        const result = await listThreadsThere(assistantCaller(ctx), remote);
+        return text(result.text, result.isError === true);
+      }
       const workspace = navigableWorkspace(ctx, workspaceId);
       // Read as that workspace's own sessions would: its gates, its threads.
       const result = listThreads(workspace.id, ctx.ownerUserId, workspace.id);
@@ -487,6 +511,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       query: f('string', { description: 'Case-insensitive keywords.' }),
       workspaceId: f('string', { optional: true, description: 'Only this workspace (from list_workspaces).' }),
       limit: f('number', { optional: true, description: `1..${SEARCH_LIMIT_MAX}, default 10.` }),
+      machine: f('string', { optional: true, description: MACHINE_ARG }),
     } },
     execute: async (ctx, args) => {
       const refused = temporaryChat(ctx);
@@ -495,7 +520,16 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         query: z.string().trim().min(1).max(500),
         workspaceId: workspaceIdField.optional(),
         limit: z.number().int().min(1).max(SEARCH_LIMIT_MAX).optional(),
+        machine: z.string().trim().min(1).max(120).optional(),
       }), args);
+      const workspaceRef = crossMachineReference(input.workspaceId);
+      if (workspaceRef || (input.machine && !input.workspaceId)) {
+        const result = await searchAcrossMachines(assistantCaller(ctx), {
+          query: input.query, limit: input.limit ?? 10, machine: input.machine, workspaceRef: workspaceRef ?? undefined,
+          local: () => localSearchRows(ctx.ownerUserId, input.query, input.limit ?? 10, false),
+        });
+        return text(result.text, result.isError === true);
+      }
       const workspace = input.workspaceId ? navigableWorkspace(ctx, input.workspaceId) : null;
       const limit = input.limit ?? 10;
       // The assistant's own conversations (this question included) are not
@@ -537,6 +571,11 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
         charOffset: z.number().int().min(0).optional(),
       }), args);
       const { nodeId, ...opts } = input;
+      const remote = crossMachineReference(nodeId);
+      if (remote) {
+        const result = await readNodeThere(assistantCaller(ctx), 'read_node', remote, { ...opts, messageIds: true });
+        return text(result.text, result.isError === true);
+      }
       const workspace = navigableNodeWorkspace(ctx, nodeId);
       const result = readNode(workspace.id, ctx.ownerUserId, nodeId, { ...opts, messageIds: true }, ctx.nodeId);
       return text(result.text, result.status !== 'ok');
@@ -551,6 +590,11 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const refused = temporaryChat(ctx, nodeIdArg(args));
       if (refused) return refused;
       const { nodeId } = parse(z.object({ nodeId: z.string().trim().min(1).max(160) }), args);
+      const remote = crossMachineReference(nodeId);
+      if (remote) {
+        const result = await readNodeThere(assistantCaller(ctx), 'read_node_overview', remote);
+        return text(result.text, result.isError === true);
+      }
       const workspace = navigableNodeWorkspace(ctx, nodeId);
       const result = readNodeOverview(workspace.id, ctx.ownerUserId, nodeId, ctx.nodeId);
       return text(result.text, result.status !== 'ok');
@@ -588,7 +632,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const refused = temporaryChat(ctx, paneArgumentNodeIds(args)) ?? refusesWorkflowRun(args);
       if (refused) return refused;
       const raw = isObject(args) ? args : {};
-      return inspectPaneTool(paneBinding(ctx), {
+      return inspectPaneAnywhere(paneBinding(ctx), {
         paneId: typeof raw.paneId === 'string' ? raw.paneId : undefined,
         nodeId: typeof raw.nodeId === 'string' ? raw.nodeId : undefined,
         runId: typeof raw.runId === 'string' ? raw.runId : undefined,
@@ -605,7 +649,7 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       const refused = temporaryChat(ctx, paneArgumentNodeIds(args)) ?? refusesWorkflowRun(args);
       if (refused) return refused;
       const raw = isObject(args) ? args : {};
-      return readPaneOutputTool(paneBinding(ctx), {
+      return readPaneOutputAnywhere(paneBinding(ctx), {
         paneId: typeof raw.paneId === 'string' ? raw.paneId : undefined,
         nodeId: typeof raw.nodeId === 'string' ? raw.nodeId : undefined,
         runId: typeof raw.runId === 'string' ? raw.runId : undefined,
@@ -730,7 +774,7 @@ const SCHEDULE_TOOLS: readonly AssistantTool[] = [
     'Create a scheduled job in one of the user\'s workspaces: Michi sends `prompt` to an agent on the schedule and the reply appears in a new thread of that workspace (or one persistent thread). '
       + 'When the user\'s settings ask for it, they approve the job on a card that names its workspace; if they decline, do not retry unless they ask. Runs use the agent and model from the user\'s Settings, not yours. '
       + `Refused in archived workspaces. ${NAVIGATION_NOTE.replace('Leaves out', 'Refused in')} Jobs run only while Michi's backend is running. ${SCHEDULE_TIME_GUIDANCE}`,
-    { object: { workspaceId: f('string', { description: 'The workspace the job runs in, from list_workspaces.' }), ...jobSpec('create_scheduled_job').parameters.object } },
+    { object: { ...jobSpec('create_scheduled_job').parameters.object, workspaceId: f('string', { description: 'The workspace the job runs in, from list_workspaces. A remote reference asks the user on that machine and returns the creation result here.' }) } },
     true),
   scheduleTool('update_scheduled_job', 'Change scheduled job',
     `Change a scheduled job; it stays in its workspace. Pass only the fields to change. Pausing (enabled: false and nothing else) happens right away; every other change needs the user's approval. ${SCHEDULE_TIME_UPDATE_NOTE}`,

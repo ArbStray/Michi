@@ -109,5 +109,5 @@ test('every retention step runs against a migrated database', async () => {
   const { DATA_RETENTION_STEPS } = await import('../src/services/dataRetention');
   const result = await runRetentionSweep(DATA_RETENTION_STEPS, { pause: async () => {} });
   assert.deepEqual(result.failed, []);
-  assert.deepEqual(Object.keys(result.changed), ['toolOutputs', 'pageChangeBodies', 'pageRevisionSnapshots', 'maintenanceReceipts', 'agentRunEvents', 'turnChanges']);
+  assert.deepEqual(Object.keys(result.changed), ['toolOutputs', 'pageChangeBodies', 'pageRevisionSnapshots', 'maintenanceReceipts', 'agentRunEvents', 'turnChanges', 'turnStreamEvents']);
 });

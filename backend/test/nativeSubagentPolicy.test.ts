@@ -10,11 +10,27 @@ const POLICY: DelegationPolicyV1 = {
   profiles: { 'codex-quick': { runtimeId: 'codex' } },
   rules: [
     { taskClass: 'simple_research', profile: 'codex-quick', access: 'read', when: 'one question' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'write' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'folder' },
   ],
 };
 
 describe('Claude\'s own subagents under the delegation policy', () => {
+  test('spawn and policy schemas expose the four tiers and folders narrow only writing tiers', () => {
+    for (const canBranch of [true, false]) {
+      const fields = agentRunToolDefinition('spawn_agent', canBranch).parameters.object;
+      assert.deepEqual(fields.access.enum, ['read', 'worktree', 'folder', 'full']);
+      assert.match(fields.access.description!, /ignored files such as mocks/);
+      assert.match(fields.writable.description!, /worktree or folder/);
+    }
+    const policy = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.policy.type;
+    assert.ok(typeof policy === 'object' && 'object' in policy);
+    const rules = policy.object.rules.type;
+    assert.ok(typeof rules === 'object' && 'array' in rules);
+    assert.ok(typeof rules.array === 'object' && 'object' in rules.array);
+    assert.deepEqual(rules.array.object.access.enum, ['read', 'worktree', 'folder', 'full']);
+    assert.match(rules.array.object.worktreeBase.description!, /placed in a worktree/);
+  });
+
   test('the policy tool identifies where redirect is enforced', () => {
     const policy = agentRunToolDefinition('propose_delegation_policy', true).parameters.object.policy.type;
     assert.ok(typeof policy === 'object' && 'object' in policy);

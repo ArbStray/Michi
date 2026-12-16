@@ -1,6 +1,6 @@
 # Skills: the Michi skill library and runtime skills
 
-Applies to: local desktop/web and self-hosted remote backends. Source checked: 2026-11-12. Hosted multi-user deployments (`MICHI_CLOUD=1`) keep no skill library, have no built-in skills and list no runtime skills. How each runtime loads library skills depends on that runtime's version; the table below states Michi's integration, not a real-provider acceptance test.
+Applies to: local desktop/web and self-hosted remote backends. Source checked: 2026-12-13. Hosted multi-user deployments (`MICHI_CLOUD=1`) keep no skill library, have no built-in skills and list no runtime skills. How each runtime loads library skills depends on that runtime's version; the table below states Michi's integration, not a real-provider acceptance test.
 
 ## What a skill is
 
@@ -30,7 +30,7 @@ Each backend has its own library: a remote backend keeps its own, on that server
 
 In ordinary chats every runtime gets every library skill that is on. Michi never writes into a runtime's own folders (`~/.claude`, `~/.codex`, `~/.kiro`, `~/.agents`, `~/.gemini`): it links the library into a mount and passes that mount to the runtime's sessions where the runtime can load one, and every runtime's agent in an ordinary chat also has the `michi_skills` tool, which lists the library and reads a skill's files. An Agent Run has `michi_skills` only when its worker's tools include it. The Pages Assistant (your agent's ⌘J / Ctrl+J conversation) also has `michi_skills`, but its / menu offers no skills.
 
-An ordinary chat's first message names, by name and description, the skills its agent may load with `michi_skills` that its runtime does not list itself: the built-in skills agents may load, plus the library's skills on Kiro V2, Crew and Antigravity. Skills only you run (`disable-model-invocation: true`) are not named. Agent Runs, the Pages Assistant and maintenance get no such list.
+An ordinary chat's first message names, by name and description, the skills its agent may load with `michi_skills` that its runtime does not list itself: the built-in skills agents may load, plus the library's skills on Kiro V2, Crew, Antigravity, ACP Registry agents. Skills only you run (`disable-model-invocation: true`) are not named. Agent Runs, the Pages Assistant and maintenance get no such list.
 
 | Runtime | Library skills reach it as | `/name` in the composer runs as |
 | --- | --- | --- |
@@ -38,7 +38,6 @@ An ordinary chat's first message names, by name and description, the skills its 
 | Codex | An extra skill root of Michi's Codex app-server | A Codex skill input |
 | Kiro | V3 (the default engine): an additional folder of each chat session. V2: the `michi_skills` tool | Michi puts the skill into the message |
 | Pi | Skill paths of the Pi session | Michi puts the skill into the message |
-| Crew, Antigravity | The `michi_skills` tool | Michi puts the skill into the message |
 
 Codex and Kiro offer everything in their mount to their model, so their mounts leave out `disable-model-invocation: true` skills; `/name` still runs such a skill. The skill folders in a mount are links to the library folders: whatever an agent writes into one changes the library skill itself.
 
@@ -46,7 +45,7 @@ In Claude, a library skill whose name a personal or project skill also uses stil
 
 ## Built-in skills
 
-Michi ships skills of its own, listed under **Built-in** in Settings › Skills. `/compare <question>` asks several models the same question: the chat's agent works out what to compare (asking at most one round of questions), then proposes a multi-model plan that you start from its card. Only you run it; it needs the multi-model plan tools, which ordinary chats have unless the backend sets `MICHI_DISABLE_MULTI_MODEL=1`.
+Michi ships skills of its own, listed under **Built-in** in Settings › Skills. `/compare <question>` asks several models the same question: the chat's agent works out what to compare (asking at most one round of questions), then proposes a multi-model plan that you start from its card. Each model answers on its own, then a separate read-only model compares the answers and its synthesis arrives in the chat (see `runtime-capabilities`). Only you run it; it needs the multi-model plan tools, which ordinary chats have unless the backend sets `MICHI_DISABLE_MULTI_MODEL=1`.
 
 Built-in skills are read-only: open one to read its instructions, or turn it off with **Enabled**. They have no folder and are never mounted, so on every runtime, Claude and Codex included, `/name` runs as Michi putting the skill into the message. A library skill of the same name does not replace a built-in one: both are listed, each with its source (**Michi** or **Built-in**). `michi_skills` lists and reads the built-in skills agents may load (`builtin: true` reads one beside a library skill of its name).
 
@@ -58,8 +57,8 @@ Michi reads a runtime's listing again when it is more than about 30 seconds old,
 
 ## Run a skill from the composer
 
-1. Type `/`. Commands come first, then skills; the highlighted row's description and argument hint show beside the menu (on touch screens each row shows its description under its name, without the hint).
-2. Pick a row to run exactly that one. When a command and a skill share a name, both are listed and the skill's row says **Skill**; when two skills share it, each skill's row names its source (**Michi**, **Built-in** or the runtime). If you type the name without picking, the command runs; among skills of the same name, a library skill runs first, then a built-in one, then the runtime's.
+1. Type `/`. Commands come first, then skills; with Settings › Experimental › Workflows on, the workflow templates you can run follow the built-in skills, labelled **Workflow** (see `custom-agents`). The highlighted row's description and argument hint show beside the menu (on touch screens each row shows its description under its name, without the hint).
+2. Pick a row to run exactly that one. When a command and a skill share a name, both are listed and the skill's row says **Skill**; when two skills share it, each skill's row names its source (**Michi**, **Built-in**, **Workflow** or the runtime). If you type the name without picking, the command runs; among skills of the same name, a library skill runs first, then a built-in one, then the runtime's.
 3. The text after the name is the skill's arguments.
 4. A skill turn follows the skill's instructions for its output, so Michi does not ask that reply for a title, follow-up questions or a branch overview.
 5. Library changes reach new chats at once; a running chat may keep the skills it loaded when it started.

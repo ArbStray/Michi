@@ -23,7 +23,7 @@ export interface WorkspaceInstructionsCaller {
   workspaceId: string | null;
 }
 
-/** As the card quotes a text: whole, line breaks kept (UserInputBanner reads a quoted change as Was / Now). */
+/** As the card quotes a text: whole, line breaks kept (UserInputBanner shows a quoted change as a diff). */
 function quoted(text: string): string {
   return `“${text.replace(/\r\n?/g, "\n").trim()}”`;
 }

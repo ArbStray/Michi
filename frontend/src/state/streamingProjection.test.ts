@@ -43,14 +43,13 @@ describe('weaveToolCalls — streaming gating', () => {
     expect(toolIdsByGroup(segs)).toEqual([]);
   });
 
-  it('emits no chip when smooth-covered position has no markdown-safe boundary', () => {
-    // smoothText opens a bold span that hasn't closed — there is no safe
-    // markdown boundary anywhere; streaming → wait.
+  it('puts a reached tool after the text while it streams, inside open markup too', () => {
     const segs = weaveToolCalls('open **bold', 11, [tool('a', 0)], identity, {
       forceFinal: false,
     });
-    expect(toolIdsByGroup(segs)).toEqual([]);
+    expect(segs.map((s) => s.kind)).toEqual(['text', 'tool-group']);
     expect(texts(segs)).toEqual(['open **bold']);
+    expect(toolIdsByGroup(segs)).toEqual([['a']]);
   });
 });
 
@@ -73,31 +72,18 @@ describe('answer streaming state', () => {
 });
 
 describe('weaveToolCalls — tool grouping', () => {
-  it('coalesces adjacent tools at the same boundary into one group', () => {
+  it('groups the reached tools after the text, in their order', () => {
     const smooth = 'before\n\nafter';
     const segs = weaveToolCalls(
       smooth,
       smooth.length,
-      [tool('a', 0), tool('b', 0), tool('c', 0)],
+      [tool('a', 8), tool('b', 0), tool('c', 3)],
       identity,
       { forceFinal: false },
     );
-    // \n\n at 6–7, safe at 8.
-    expect(texts(segs)).toEqual([smooth.slice(0, 8), smooth.slice(8)]);
+    expect(segs.map((s) => s.kind)).toEqual(['text', 'tool-group']);
+    expect(texts(segs)).toEqual(['before\n\nafter']);
     expect(toolIdsByGroup(segs)).toEqual([['a', 'b', 'c']]);
-  });
-
-  it('keeps tools separated only by blank text in one group', () => {
-    const smooth = 'before\n\n\n\nafter';
-    const segs = weaveToolCalls(
-      smooth,
-      smooth.length,
-      [tool('a', 6), tool('b', 10)],
-      identity,
-      { forceFinal: true },
-    );
-    expect(toolIdsByGroup(segs)).toEqual([['a', 'b']]);
-    expect(texts(segs)).toEqual(['before\n\n', 'after']);
   });
 
   it('forceFinal: undefined-offset tools coalesce with a trailing group', () => {
@@ -109,7 +95,7 @@ describe('weaveToolCalls — tool grouping', () => {
       identity,
       { forceFinal: true },
     );
-    // a snaps to text.length (no boundary, forceFinal); b appends.
+    // a sits after the text; b, with no offset, joins it once final.
     expect(toolIdsByGroup(segs)).toEqual([['a', 'b']]);
   });
 });

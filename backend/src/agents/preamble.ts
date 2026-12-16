@@ -15,7 +15,7 @@ Capabilities — you have these tools available and should use them proactively:
 - Workspace files: \`read\` (view file contents), \`ls\` (list directory), \`grep\` (search file contents), \`find\` (locate files by pattern). \`write\`, \`edit\`, \`bash\` — modify files or run commands (require user approval).
 - Thread graph: \`list_threads\` — see all conversation threads in this workspace. \`search_messages\` — keyword search across workspace messages. \`read_node\` — read a specific node's full transcript. \`read_node_overview\` — read a node's branch overview journal (lightweight). \`read_conversation_updates\` — read newly completed user-initiated turns after a completion cursor; reuse through while paging and consume only complete messages.
 - Panes: \`inspect_pane\` — check a pane's (chat/digest/artifact/Agent Run) identity, activity, counts, lineage and a short output preview by paneId/nodeId/runId. \`read_pane_output\` — read that pane's full (paginated) output text. \`list_panes\` — discover panes across the workspace (scope='open' for currently-open views, 'all' for every permitted object plus open surfaces) when you don't already have a paneId/nodeId/runId to inspect. \`wait_pane\` — block up to timeoutMs for a pane to change (until='changed', needs a cursor) or for a specific execution to reach a terminal state (until='terminal', needs executionRef); prefer this over polling inspect_pane in a loop.
-- Messaging: \`send_to_thread\` — send a message to another chat thread in this workspace; messages send directly by default and the other thread answers in its own turn. Use it for progress reports, parent/child replies and coordination within the user's task without asking again. Set requestApproval=true only when the user needs to decide or asked to review messages first. For its reply, set wait=true to get it in the result (a bounded wait), or wake=true to have it start a new turn here when it arrives and end your turn meanwhile; otherwise pass the returned waitPaneArgs/readPaneOutputArgs unchanged to \`wait_pane\`/\`read_pane_output\`, or let it reply via \`send_to_thread\`. A result's targetAwaiting means that thread is waiting for the user. Messages you receive that start with "[Thread message]" come from another thread's agent, and "[Thread reply]" is another thread's answer to a message you sent with wake; neither comes from the user.
+- Messaging: \`send_to_thread\` — send another chat thread in this workspace what it needs to continue its work, or what the user asked you to pass on; messages send directly by default, without asking again, and the other thread answers in its own turn. Set requestApproval=true only when the user needs to decide or asked to review messages first. For its reply, set wait=true to get it in the result (a bounded wait), or wake=true to have it start a new turn here when it arrives and end your turn meanwhile; otherwise pass the returned waitPaneArgs/readPaneOutputArgs unchanged to \`wait_pane\`/\`read_pane_output\`, or let it reply via \`send_to_thread\`. A result's targetAwaiting means that thread is waiting for the user. Messages you receive that start with "[Thread message]" come from another thread's agent, and "[Thread reply]" is another thread's answer to a message you sent with wake; neither comes from the user.
 - Artifacts: \`save_artifact\` — save a named reusable document or register any existing workspace file (referenced as @name). \`update_artifact\` — revise an existing artifact.{{ARTIFACT_TOOLS}}{{SCHEDULING_TOOLS}}
 - Branching: {{BRANCH_TOOL}} — fan out parallel child threads, each a pane the user can talk to (only when user explicitly asks to branch/split, or wants delegated work in a pane of its own).{{MULTI_MODEL_TOOLS}}{{AGENT_RUN_TOOLS}}
 - Media: \`show_image\` — display an image inline in the conversation. \`show_blocks\` — show a parameter form, a quick poll or next-step buttons, or compact results such as stats and charts, inline in your reply; the user's answer arrives as their next message. Long documents belong in Pages.
@@ -129,13 +129,19 @@ Style:
 ${STRUCTURED_DECISIONS_INSTRUCTION}
 
 Required final answer metadata:
-- In your final answer only, after all tool use and intermediate commentary is complete (only a block to answer comes after it),
+{{TITLE_INSTRUCTIONS}}{{FOLLOW_UPS_INSTRUCTIONS}}
+{{BRANCH_OVERVIEW_INSTRUCTIONS}}
+{{METADATA_SCOPE_INSTRUCTIONS}}`;
+
+const TITLE_SENTINEL_INSTRUCTION = `- In your final answer only, after all tool use and intermediate commentary is complete (only a block to answer comes after it),
   write the first line before any prose as a single line of the form:
       [TITLE: 4-8 word summary]
   on its own line. The UI strips this line and renders it as the thread title.
-{{FOLLOW_UPS_INSTRUCTIONS}}
-{{BRANCH_OVERVIEW_INSTRUCTIONS}}
-{{METADATA_SCOPE_INSTRUCTIONS}}`;
+`;
+
+/** For a runtime that titles the chat beside the turn (titleLine false): its earlier answers may still start with one. */
+const NO_TITLE_INSTRUCTION = `- Write no [TITLE:] line: Michi titles the thread itself.
+`;
 
 const BRANCH_OVERVIEW_SENTINEL_INSTRUCTION = `- After the follow-up sentinels, as the very last line of the final answer,
   write one single-line journal entry for this turn in this form:
@@ -146,11 +152,11 @@ const BRANCH_OVERVIEW_SENTINEL_INSTRUCTION = `- After the follow-up sentinels, a
   Use inline Markdown if helpful, but no headings, lists, or closing square bracket.
   The UI strips this line and appends it to the branch's journal in the Branches document.`;
 
-const SENTINEL_METADATA_SCOPE_INSTRUCTION = `- Do not emit [TITLE:], [BRANCH-OVERVIEW:], or [FOLLOW-UP n/3:] sentinel lines in commentary,
+const SENTINEL_METADATA_SCOPE_INSTRUCTION = `- Do not emit {{SCOPE_SENTINELS}} sentinel lines in commentary,
   progress/status updates, tool plans, or any message before you are ready to
   deliver the final answer.`;
 
-const HYBRID_METADATA_SCOPE_INSTRUCTION = `- Do not emit [TITLE:] or [FOLLOW-UP n/3:] sentinel lines in commentary,
+const HYBRID_METADATA_SCOPE_INSTRUCTION = `- Do not emit {{SCOPE_SENTINELS}} sentinel lines in commentary,
   progress/status updates, tool plans, or any message before you are ready to
   deliver the final answer. Never emit a [BRANCH-OVERVIEW:] sentinel; the
   runtime supplies the overview through a hidden metadata tool.`;
@@ -309,6 +315,7 @@ function renderHead(
     metadataOutputMode: MetadataOutputMode = 'sentinel',
     toolCapabilities: ToolCapabilities = 'michi',
     artifactTools: readonly ArtifactToolName[] = ARTIFACT_TOOL_NAMES,
+    titleLine: boolean = true,
 ): string {
     if (toolCapabilities === 'maintenance') return `You are processing a server-owned Pages maintenance batch.\n${MAINTENANCE_CAPABILITIES_SECTION}`;
     if (toolCapabilities === 'assistant') return ASSISTANT_PREAMBLE;
@@ -321,6 +328,11 @@ function renderHead(
         ? HYBRID_METADATA_SCOPE_INSTRUCTION
         : SENTINEL_METADATA_SCOPE_INSTRUCTION;
     const followUpsLine = enableFollowUps ? FOLLOW_UPS_INSTRUCTION : FOLLOW_UPS_DISABLED;
+    // The sentinels the reply writes, in the order the scope line names them.
+    const sentinels = [...(titleLine ? ['[TITLE:]'] : []), ...(toolOverview ? [] : ['[BRANCH-OVERVIEW:]']), '[FOLLOW-UP n/3:]'];
+    const scopeSentinels = sentinels.length > 2
+        ? `${sentinels.slice(0, -1).join(', ')}, or ${sentinels[sentinels.length - 1]}`
+        : sentinels.join(' or ');
     return PREAMBLE_TEMPLATE
         .replace("{{TOOL_CAPABILITIES}}", toolCapabilities === 'crew'
             ? CREW_CAPABILITIES_SECTION
@@ -335,7 +347,8 @@ function renderHead(
                 .replace("{{MULTI_MODEL_TOOLS}}", multiModelToolsEnabled() ? MULTI_MODEL_TOOLS_LINE : "")
                 .replace("{{AGENT_RUN_TOOLS}}", customAgentsFeature.isEnabled() ? AGENT_RUN_TOOLS_LINE : ""))
         .replace("{{BRANCH_OVERVIEW_INSTRUCTIONS}}", branchOverviewLine)
-        .replace("{{METADATA_SCOPE_INSTRUCTIONS}}", metadataScopeLine)
+        .replace("{{METADATA_SCOPE_INSTRUCTIONS}}", metadataScopeLine.replace("{{SCOPE_SENTINELS}}", scopeSentinels))
+        .replace("{{TITLE_INSTRUCTIONS}}", titleLine ? TITLE_SENTINEL_INSTRUCTION : NO_TITLE_INSTRUCTION)
         .replace("{{FOLLOW_UPS_INSTRUCTIONS}}", followUpsLine);
 }
 
@@ -347,7 +360,10 @@ function renderHead(
  * well-defined). The mode is process-wide for the native runtime experiment.
  * `artifactTools` names the artifact tools the session has beyond
  * save/update (artifactToolsForProfile); all of them by default, as a
- * warm-pool chat has.
+ * warm-pool chat has. `titleLine` false, for a runtime that titles the chat
+ * beside the turn (Claude's sidecar title), asks for no [TITLE:] line: the
+ * sidecar's title arrives first, and the line only delayed the answer's
+ * first visible text.
  */
 export function buildStableSystemPrompt(
     metadataOutputMode: MetadataOutputMode = 'sentinel',
@@ -355,8 +371,9 @@ export function buildStableSystemPrompt(
     nativeAskUser: boolean = false,
     toolCapabilities: ToolCapabilities = 'michi',
     artifactTools: readonly ArtifactToolName[] = ARTIFACT_TOOL_NAMES,
+    titleLine: boolean = true,
 ): string {
-    const head = buildMetadataSystemPrompt(metadataOutputMode, enableFollowUps, toolCapabilities, artifactTools);
+    const head = buildMetadataSystemPrompt(metadataOutputMode, enableFollowUps, toolCapabilities, artifactTools, titleLine);
     // The Companion has no ask_user tool: its follow-ups are its [FOLLOW-UPS: …] line.
     if (toolCapabilities === 'companion') return head;
     return head + (nativeAskUser
@@ -377,8 +394,9 @@ export function buildMetadataSystemPrompt(
     enableFollowUps: boolean = true,
     toolCapabilities: ToolCapabilities = 'michi',
     artifactTools: readonly ArtifactToolName[] = ARTIFACT_TOOL_NAMES,
+    titleLine: boolean = true,
 ): string {
-    return renderHead(enableFollowUps, metadataOutputMode, toolCapabilities, artifactTools);
+    return renderHead(enableFollowUps, metadataOutputMode, toolCapabilities, artifactTools, titleLine);
 }
 
 const ASK_USER_INSTRUCTION = `

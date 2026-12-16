@@ -1,7 +1,7 @@
 // Hydration reads: whole-workspace loads, the lean meta payload and tree message pages,
 // with each error node's latest turn receipt.
 import type { StatementSync } from 'node:sqlite';
-import { LEAN_NODE_FIELD_COLUMNS } from 'michi-shared';
+import { isSystemWorkspaceSettings, LEAN_NODE_FIELD_COLUMNS } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 import { getWorkspace, listWorkspaces, type WorkspaceRow } from './workspaces';
 import { listTrees, type TreeRow } from './trees';
@@ -25,6 +25,8 @@ interface NodeTurnSummary {
   last_turn_status?: string | null;
   last_turn_error?: string | null;
   last_turn_completed_at?: number | null;
+  /** The continuation Michi waits to start for it: its answer's autoContinuePlan (JSON), while one waits. */
+  last_turn_plan?: string | null;
 }
 
 export interface FullWorkspaceData {
@@ -52,6 +54,7 @@ function withLastTurnSummaries<T extends NodeRow>(nodes: T[]): Array<T & NodeTur
       last_turn_status: turn.status,
       last_turn_error: turn.error,
       last_turn_completed_at: turn.completed_at,
+      last_turn_plan: turn.plan,
     } : node;
   });
 }
@@ -68,6 +71,8 @@ export interface LatestTurnRow {
   last_seq: number;
   error: string | null;
   completed_at: number | null;
+  /** Its assistant message's autoContinuePlan (JSON), while a continuation waits (services/autoContinue.ts). */
+  plan: string | null;
 }
 
 function latestTurns(nodeIds: string[]): Map<string, LatestTurnRow> {
@@ -77,8 +82,10 @@ function latestTurns(nodeIds: string[]): Map<string, LatestTurnRow> {
     const chunk = nodeIds.slice(i, i + CHUNK);
     const placeholders = chunk.map(() => '?').join(',');
     const rows = getDb().prepare(
-      `SELECT node_id, turn_id, status, last_seq, error, completed_at FROM turns t
-       WHERE node_id IN (${placeholders}) ORDER BY ${LATEST_TURN_ORDER}`,
+      `SELECT t.node_id, t.turn_id, t.status, t.last_seq, t.error, t.completed_at,
+         CASE WHEN json_valid(m.metadata) THEN json_extract(m.metadata, '$.autoContinuePlan') END AS plan
+       FROM turns t LEFT JOIN messages m ON m.id = t.assistant_message_id AND m.node_id = t.node_id
+       WHERE t.node_id IN (${placeholders}) ORDER BY ${LATEST_TURN_ORDER}`,
     ).all(...chunk) as unknown as LatestTurnRow[];
     for (const row of rows) {
       if (!latest.has(row.node_id)) latest.set(row.node_id, row);
@@ -193,6 +200,39 @@ function leanMetaNodeRow(row: NodeRowWithCount, keepOverview: ReadonlySet<string
 }
 
 export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean } = {}): MetaWorkspaceData[] {
+  return readAllWorkspacesMeta(userId, !!options.lean, null).workspaces;
+}
+
+/** What a first-screen read keeps of each workspace (see loadFirstScreenWorkspacesMeta). */
+export interface FirstScreenSelection {
+  /** Each workspace's this many most recently active listed threads. */
+  trees: number;
+  /** Threads the window shows (open panes, the visible thread): their trees come too. */
+  nodeIds: readonly string[];
+}
+
+/**
+ * The first screen of the meta payload: every workspace row, but of each
+ * user workspace's trees only its `trees` most recently active listed ones (not
+ * archived, root not in Trash), its pinned ones, its active tree, the trees of
+ * `nodeIds`, and the trees one cross-tree edge (merge, link, digest source)
+ * away from those; a system workspace comes whole. The nodes of those trees
+ * come as the full read brings them;
+ * an edge comes when both of its ends do; contexts come whole. `partial` says
+ * whether anything was left out: the window then reads the rest.
+ */
+export function loadFirstScreenWorkspacesMeta(
+  userId: string | undefined,
+  options: { lean?: boolean; firstScreen: FirstScreenSelection },
+): { workspaces: MetaWorkspaceData[]; partial: boolean } {
+  return readAllWorkspacesMeta(userId, !!options.lean, options.firstScreen);
+}
+
+function readAllWorkspacesMeta(
+  userId: string | undefined,
+  lean: boolean,
+  firstScreen: FirstScreenSelection | null,
+): { workspaces: MetaWorkspaceData[]; partial: boolean } {
   const db = getDb();
   const isCloud = process.env.MICHI_CLOUD === '1' && userId !== undefined;
 
@@ -200,7 +240,7 @@ export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean
   // workspace_id in JS. This replaces the previous N+1 pattern (6 queries per
   // workspace) with 6 queries total, independent of workspace count.
   const workspaces = listWorkspaces(userId);
-  if (workspaces.length === 0) return [];
+  if (workspaces.length === 0) return { workspaces: [], partial: false };
 
   const wsIds = new Set(workspaces.map(w => w.id));
 
@@ -229,17 +269,33 @@ export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean
     allContexts = db.prepare('SELECT * FROM contexts ORDER BY created_at ASC').all() as unknown as ContextRow[];
   }
 
+  // Only rows of the workspaces listed for this user (the owner scope above).
+  allTrees = allTrees.filter(t => wsIds.has(t.workspace_id));
+  allNodes = allNodes.filter(n => wsIds.has(n.workspace_id));
+  allEdges = allEdges.filter(e => wsIds.has(e.workspace_id));
+  let partial = false;
+  if (firstScreen) {
+    const kept = firstScreenTreeIds(workspaces, allTrees, allNodes, allEdges, firstScreen);
+    partial = kept.size < allTrees.length;
+    if (partial) {
+      // A node of no known tree is left as the full read leaves it.
+      const left = new Set(allTrees.filter(t => !kept.has(t.id)).map(t => t.id));
+      allTrees = allTrees.filter(t => kept.has(t.id));
+      allNodes = allNodes.filter(n => !n.tree_id || !left.has(n.tree_id));
+      const keptNodes = new Set(allNodes.map(n => n.id));
+      allEdges = allEdges.filter(e => keptNodes.has(e.source_node_id) && keptNodes.has(e.target_node_id));
+    }
+  }
+
   // Group by workspace_id
   const treesByWs = new Map<string, TreeRow[]>();
   for (const t of allTrees) {
-    if (!wsIds.has(t.workspace_id)) continue;
     const arr = treesByWs.get(t.workspace_id);
     if (arr) arr.push(t); else treesByWs.set(t.workspace_id, [t]);
   }
   // Nodes are grouped below, after the error nodes receive their turn receipts.
   const edgesByWs = new Map<string, EdgeRow[]>();
   for (const e of allEdges) {
-    if (!wsIds.has(e.workspace_id)) continue;
     const arr = edgesByWs.get(e.workspace_id);
     if (arr) arr.push(e); else edgesByWs.set(e.workspace_id, [e]);
   }
@@ -251,7 +307,7 @@ export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean
   }
 
   // Batched message counts — single GROUP BY across ALL nodes
-  const allNodeIds = allNodes.filter(n => wsIds.has(n.workspace_id)).map(n => n.id);
+  const allNodeIds = allNodes.map(n => n.id);
   const countByNode = new Map<string, number>();
   if (allNodeIds.length > 0) {
     // SQLite has a variable limit (~999 by default). Chunk if needed.
@@ -268,15 +324,15 @@ export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean
 
   // One receipt lookup for every error node across all workspaces.
   const nodesByWs = new Map<string, Array<NodeRow & NodeTurnSummary>>();
-  for (const n of withLastTurnSummaries(allNodes.filter(n => wsIds.has(n.workspace_id)))) {
+  for (const n of withLastTurnSummaries(allNodes)) {
     const arr = nodesByWs.get(n.workspace_id);
     if (arr) arr.push(n); else nodesByWs.set(n.workspace_id, [n]);
   }
 
-  return workspaces.map(ws => {
+  return { partial, workspaces: workspaces.map(ws => {
     const nodes = nodesByWs.get(ws.id) ?? [];
     const edges = edgesByWs.get(ws.id) ?? [];
-    const keepOverview = options.lean ? mergeSourceChains(edges) : null;
+    const keepOverview = lean ? mergeSourceChains(edges) : null;
     const nodesWithCount: NodeRowWithCount[] = nodes.map(n => {
       const row = { ...n, message_count: countByNode.get(n.id) ?? 0 };
       return keepOverview ? leanMetaNodeRow(row, keepOverview) : row;
@@ -289,7 +345,55 @@ export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean
       messages: [] as never[],
       contexts: contextsByWs.get(ws.id) ?? [],
     };
-  });
+  }) };
+}
+
+/** The trees a first-screen read keeps (see loadFirstScreenWorkspacesMeta). `trees` is newest first. */
+function firstScreenTreeIds(
+  workspaces: readonly WorkspaceRow[],
+  trees: readonly TreeRow[],
+  nodes: readonly NodeRow[],
+  edges: readonly EdgeRow[],
+  selection: FirstScreenSelection,
+): Set<string> {
+  const nodeById = new Map(nodes.map(n => [n.id, n] as const));
+  const kept = new Set<string>();
+  const recentByWs = new Map<string, number>();
+  // A system workspace (the assistant's) comes whole: a window's structure
+  // re-read leaves it to its own flows, so it would never fill in.
+  const whole = new Set(workspaces.filter(ws => isSystemWorkspaceSettings(ws.settings)).map(ws => ws.id));
+  for (const tree of trees) {
+    if (whole.has(tree.workspace_id)) {
+      kept.add(tree.id);
+      continue;
+    }
+    const root = nodeById.get(tree.root_node_id);
+    const listed = tree.archived_at == null && !!root && root.deleted_at == null;
+    const recent = recentByWs.get(tree.workspace_id) ?? 0;
+    if (listed && recent < selection.trees) {
+      recentByWs.set(tree.workspace_id, recent + 1);
+      kept.add(tree.id);
+    } else if (tree.pinned_at != null) {
+      kept.add(tree.id);
+    }
+  }
+  const treeIds = new Set(trees.map(t => t.id));
+  for (const ws of workspaces) if (ws.active_tree_id && treeIds.has(ws.active_tree_id)) kept.add(ws.active_tree_id);
+  for (const id of selection.nodeIds) {
+    const treeId = nodeById.get(id)?.tree_id;
+    if (treeId && treeIds.has(treeId)) kept.add(treeId);
+  }
+  // One cross-tree hop: a merge chat's sources, a digest's, a link's other end.
+  const crossTree = new Set<string>();
+  for (const edge of edges) {
+    const source = nodeById.get(edge.source_node_id)?.tree_id;
+    const target = nodeById.get(edge.target_node_id)?.tree_id;
+    if (!source || !target || source === target) continue;
+    if (kept.has(source)) crossTree.add(target);
+    if (kept.has(target)) crossTree.add(source);
+  }
+  for (const id of crossTree) if (treeIds.has(id)) kept.add(id);
+  return kept;
 }
 
 /**

@@ -1,10 +1,11 @@
 import React from 'react';
+import type { DelegationAccess } from 'michi-shared';
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
   AlarmClock, AppWindow, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight,
   AtSign, Bell, BellOff, BellRing, Brain, Calendar, ChartColumn, ChartGantt, ChevronsDownUp, ChevronsUpDown, Circle, CircleChevronDown, CircleHelp,
   CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Gauge, Ghost,
-  GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound,
+  GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound, Laptop,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
   Mic, Minus, Monitor, MoveRight, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
   Settings, SlidersHorizontal, Space, Split, SquareCheck, SquarePen, SquarePlus, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
@@ -26,11 +27,11 @@ export type IconSize = keyof typeof ICON_PX | number;
 export const iconPx = (size: IconSize = 'md'): number => (typeof size === 'number' ? size : ICON_PX[size]);
 
 /**
- * Every line icon's drawn stroke in CSS px, the same at every size: about the
- * stem of 12px Geist Medium, a little heavier than the regular labels beside
- * most icons (Geist 12px Regular is 1.01px).
+ * Every line icon's drawn stroke in CSS px, the same at every size: heavier
+ * than the regular labels beside most icons (Geist 12px Regular is 1.01px).
+ * index.css mirrors it as --icon-stroke.
  */
-export const STROKE_PX = 1.25;
+export const STROKE_PX = 1.5;
 /** The strokeWidth that draws STROKE_PX for an SVG on a `grid`-unit viewBox shown at `px`. */
 const strokeFor = (px: number, grid = 16): number => (STROKE_PX * grid) / px;
 
@@ -568,13 +569,14 @@ export function AgentIcon({ size, ...rest }: IconProps) {
 
 /**
  * The small solid diamond (◆) that marks background agent runs in captions,
- * tabs and the top bar. `running` breathes it (.agent-glyph-run).
+ * tabs and the top bar. While `running` the spinner turns in its place
+ * (.agent-glyph-run), as on an agent line.
  */
 export function AgentRunGlyph({ size = 10, running = false, className, ...rest }: IconProps & { running?: boolean }) {
+  if (running) return <SpinnerIcon size={size} variant="line" className={['agent-glyph-run', className ?? ''].filter(Boolean).join(' ')} {...rest} />;
   const { fill: _fill, stroke: _stroke, strokeWidth: _sw, ...solid } = base(size, rest);
-  const cls = [running ? 'agent-glyph-run' : '', className ?? ''].filter(Boolean).join(' ') || undefined;
   return (
-    <svg {...solid} className={cls}>
+    <svg {...solid} className={className}>
       <rect x="3.8" y="3.8" width="8.4" height="8.4" rx="1.8" transform="rotate(45 8 8)" fill="currentColor" />
     </svg>
   );
@@ -605,6 +607,44 @@ export function ShieldIcon({ size, ...rest }: IconProps) {
     <svg {...base(size, rest)}>
       <path d="M8 1.8l5 2v4.1c0 3-2.1 5.1-5 6.3-2.9-1.2-5-3.3-5-6.3V3.8z" />
       <path d="M5.8 8.1l1.6 1.6 3-3.1" />
+    </svg>
+  );
+}
+
+/** The inks of AccessReachFigure's parts: out of reach, read (an outline in ink), written (filled too). */
+const REACH = {
+  none: { stroke: 'var(--term-line-s)', strokeWidth: 1 },
+  read: { stroke: 'currentColor', strokeWidth: STROKE_PX },
+  write: { stroke: 'currentColor', strokeWidth: STROKE_PX, fill: 'currentColor', fillOpacity: 0.26 },
+} as const;
+
+/**
+ * How far an Agent Run access tier reaches, at a row's size (46 × 32, not an
+ * icon's square): this machine around the workspace folder, whose lower part
+ * is the files Git ignores (hatched), and a worktree's copy beside it, which
+ * has none of them and hands back a commit. An outline in ink is read, a
+ * fill is written; `narrowed` (to folders), only a part of what the tier
+ * writes is filled.
+ */
+export function AccessReachFigure({ tier, narrowed = false, ...rest }: Omit<IconProps, 'size'> & { tier: DelegationAccess; narrowed?: boolean }) {
+  const hatch = `access-reach-${React.useId().replace(/:/g, '')}`;
+  const folder = tier === 'worktree' ? REACH.none : tier === 'folder' && !narrowed ? REACH.write : REACH.read;
+  return (
+    <svg width={46} height={32} viewBox="0 0 46 32" fill="none" overflow="visible" aria-hidden={rest['aria-label'] ? undefined : true} focusable="false" data-tier={tier} {...rest}>
+      <pattern id={hatch} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <line x1="0.5" y1="0" x2="0.5" y2="4" {...REACH.none} />
+      </pattern>
+      <rect x=".75" y=".75" width="44.5" height="30.5" rx="4" {...(tier === 'full' ? REACH.write : REACH.none)} />
+      <rect x="5.5" y="19" width="16" height="5.5" fill={`url(#${hatch})`} />
+      <rect x="5" y="7" width="17" height="18" rx="2" {...folder} />
+      <path d="M5 18.5h17" stroke={folder.stroke} strokeWidth={folder.strokeWidth} />
+      {tier === 'folder' && narrowed && <rect x="8" y="10" width="11" height="5.5" rx="1" {...REACH.write} />}
+      {tier === 'worktree' && <>
+        <rect x="29" y="9" width="12" height="11" rx="2" {...(narrowed ? REACH.read : REACH.write)} />
+        {narrowed && <rect x="31.5" y="11.5" width="7" height="4" rx="1" {...REACH.write} />}
+        <path d="M22 14.5h7" {...REACH.read} />
+        <circle cx="25.5" cy="14.5" r="1.7" fill="currentColor" />
+      </>}
     </svg>
   );
 }
@@ -817,6 +857,21 @@ export function KeyboardHideIcon({ size, ...rest }: IconProps) {
   );
 }
 
+/**
+ * A workspace that lives on another machine. Drawn low and wide, about
+ * x-height tall and flat on the baseline, so beside a name it doesn't read as
+ * one more character the way the square server glyph did (owner 2026-12-15,
+ * mocks/remote-ws-mark-v2 M2). Three circles, left to right: (6,17.5) r3,
+ * (11.5,14) r5, (18,16.5) r4; the bottom edge sits on a 2x device pixel.
+ */
+export function CloudIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, 24)}>
+      <path d="M6 20.5A3 3 0 1 1 6.53 14.55A5 5 0 0 1 16.37 12.85A4 4 0 1 1 18 20.5Z" />
+    </svg>
+  );
+}
+
 export function PaneSwitchIcon({ size, liveLineClassName, ...rest }: IconProps & { liveLineClassName?: string }) {
   return (
     <svg {...base(size, rest, 24)}>
@@ -986,6 +1041,8 @@ export const InfoIcon = fromLucide(Info, 'InfoIcon');
 export const KanbanIcon = fromLucide(Kanban, 'KanbanIcon');
 export const KeyIcon = fromLucide(KeyRound, 'KeyIcon');
 export const KeyboardIcon = fromLucide(Keyboard, 'KeyboardIcon');
+/** This computer, beside ServerIcon's remote machines. */
+export const LaptopIcon = fromLucide(Laptop, 'LaptopIcon');
 export const GridIcon = fromLucide(LayoutGrid, 'GridIcon');
 export const IdeaIcon = fromLucide(Lightbulb, 'IdeaIcon');
 export const ListIcon = fromLucide(List, 'ListIcon');

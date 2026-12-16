@@ -208,6 +208,8 @@ describe('ChatScheduledJobExecutor', () => {
     const worker = new ChatScheduledJobExecutor({ getRuntime: fakeRuntime,
       ensureSession: async input => ({ id: input.nodeId, runtimeId: 'kiro' } as AgentSession),
       chatHub: {
+        getPendingPermission: hub.getPendingPermission.bind(hub), resolvePermission: hub.resolvePermission.bind(hub),
+        getPendingUserInput: hub.getPendingUserInput.bind(hub), resolveUserInput: hub.resolveUserInput.bind(hub),
         startRequestedSelfTurn: async args => { began(); await gate; attached = true;
           return { turnId: args.turnId, assistantId: 'reply', done, existing: false }; },
         cancel: (_chatId, id) => { cancelled.push({ id, attached }); return attached; },
@@ -237,6 +239,8 @@ describe('ChatScheduledJobExecutor', () => {
       acquireRestoreLock: async nodeId => { locks.push(nodeId); locked = true; return () => { locked = false; }; },
       isLiveSession: session => live && session === opened.at(-1),
       chatHub: {
+        getPendingPermission: hub.getPendingPermission.bind(hub), resolvePermission: hub.resolvePermission.bind(hub),
+        getPendingUserInput: hub.getPendingUserInput.bind(hub), resolveUserInput: hub.resolveUserInput.bind(hub),
         startRequestedSelfTurn: async args => {
           assert.equal(locked, true, 'the turn registers under the restore lock');
           starts.push(args.turnId);
@@ -388,6 +392,103 @@ describe('ChatScheduledJobExecutor', () => {
     release();
     await handle.done;
     assert.deepEqual(attention, ['approval']);
+  });
+
+  for (const kind of ['approval', 'question'] as const) {
+    test(`unattended answers a blocking ${kind} and finishes without attention`, async () => {
+      let release!: () => void;
+      const answered = new Promise<void>((resolve) => { release = resolve; });
+      const replies: number[] = [];
+      const attention: string[] = [];
+      const worker = new ChatScheduledJobExecutor({
+        chatHub: hub, getRuntime: fakeRuntime,
+        ensureSession: async (input) => ({
+          id: input.nodeId, runtimeId: 'kiro', getHistory: () => [], getPendingAssistant: () => undefined,
+          send: (prompt) => (async function* (): AsyncIterableIterator<NormalizedEvent> {
+            assert.match(prompt, /nobody is watching/i);
+            if (kind === 'approval') yield { kind: 'permission_request', requestId: 7, title: 'Write?', options: [] };
+            else yield { kind: 'user_input_request', requestId: 7, interactionId: 'question-7',
+              questions: [{ id: 'q', question: 'Which?', options: [], multiSelect: false }] };
+            await answered;
+            yield { kind: 'chunk', text: 'Continued after refusal' };
+            yield { kind: 'turn_end', stopReason: 'end_turn' };
+          })(),
+          cancelPermission: (id) => { replies.push(id); release(); },
+          skipUserInput: (id) => { replies.push(id); release(); },
+          cancel: () => { release(); },
+        }),
+      });
+      const hidden = job({ runMode: 'unattended', visibility: 'scheduled' });
+      new ScheduledJobsRepository().insertJob(hidden);
+      try {
+        const handle = await worker.start(hidden, run, { onAttention: (value) => attention.push(value) });
+        const outcome = await handle.done;
+        assert.equal(outcome.status, 'succeeded');
+        assert.deepEqual(replies, [7]);
+        assert.deepEqual(attention, []);
+        assert.equal(hub.getPendingPermission(handle.nodeId), null);
+        assert.equal(hub.getPendingUserInput(handle.nodeId), null);
+        assert.equal(getNode(handle.nodeId)?.scheduled_only_job_id, hidden.id);
+        assert.equal(listMessages(handle.nodeId)[0].content, hidden.prompt);
+        const again = await worker.start({ ...hidden, persistentNodeId: handle.nodeId }, run, { onAttention: () => {} });
+        await again.done;
+        assert.notEqual(again.nodeId, handle.nodeId);
+      } finally { release(); worker.dispose(); }
+    });
+  }
+
+  test('an unattended run that cannot skip a question fails instead of waiting for the user', async () => {
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => { release = resolve; });
+    const attention: string[] = [];
+    const worker = new ChatScheduledJobExecutor({ chatHub: hub, getRuntime: fakeRuntime,
+      ensureSession: async (input) => ({
+        id: input.nodeId, runtimeId: 'kiro', getHistory: () => [], getPendingAssistant: () => undefined,
+        send: () => (async function* (): AsyncIterableIterator<NormalizedEvent> {
+          yield { kind: 'user_input_request', requestId: 9, questions: [{ id: 'q', question: 'Which?', options: [], multiSelect: false }] };
+          await stopped;
+          yield { kind: 'turn_end', stopReason: 'cancelled' };
+        })(),
+        cancel: () => { release(); },
+      }),
+    });
+    const hidden = job({ runMode: 'unattended', visibility: 'scheduled' });
+    new ScheduledJobsRepository().insertJob(hidden);
+    try {
+      const handle = await worker.start(hidden, run, { onAttention: (value) => attention.push(value) });
+      const outcome = await handle.done;
+      assert.equal(outcome.status, 'failed');
+      assert.match(outcome.error ?? '', /does not support skipping/);
+      assert.deepEqual(attention, []);
+    } finally { release(); worker.dispose(); }
+  });
+
+  test('interactive questions still notify and wait for the user', async () => {
+    let release!: () => void;
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    events = [{ kind: 'user_input_request', requestId: 3, questions: [{ id: 'q', question: 'Which?', options: [], multiSelect: false }] },
+      { kind: 'turn_end', stopReason: 'end_turn' }];
+    const attention: string[] = [];
+    const worker = executor();
+    try {
+      const handle = await worker.start(job(), run, { onAttention: (value) => attention.push(value) });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(attention, ['input']);
+      assert.equal(hub.getPendingUserInput(handle.nodeId)?.requestId, 3);
+      release(); await handle.done;
+    } finally { release(); worker.dispose(); }
+  });
+
+  test('an inconsistent unattended job fails before opening a thread', async () => {
+    const worker = executor();
+    try {
+      for (const conflict of [{ sessionMode: 'persistent' }, { permissionMode: 'ask' }, { visibility: 'workspace' }] as const) {
+        await assert.rejects(worker.start(job({ runMode: 'unattended', visibility: 'scheduled', ...conflict }), run,
+          { onAttention: () => {} }), /An unattended job always uses/);
+      }
+      assert.equal(sessions.length, 0);
+      assert.equal(listTrees('ws-1').length, 0);
+    } finally { worker.dispose(); }
   });
 
   test('marks the thread as hosting a scheduled run until the turn settles', async () => {

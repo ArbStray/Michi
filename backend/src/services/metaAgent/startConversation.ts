@@ -192,14 +192,41 @@ function errorOf(error: unknown): McpTextResult {
   throw error;
 }
 
-export async function startConversationTool(
+/** The user's global runtime profile the conversation was given (globalProfile). */
+type ConversationProfile = Awaited<ReturnType<typeof globalProfile>>;
+
+/** A conversation whose node exists and whose session has not opened yet (createConversation). */
+interface CreatedConversation {
+  deps: ThreadMessagingDeps;
+  ownerUserId: string;
+  workspace: WorkspaceRow;
+  request: ReturnType<typeof parseArgs>;
+  nodeId: string;
+  treeId: string;
+  now: number;
+  profile: ConversationProfile;
+  worktree: Awaited<ReturnType<WorkConversationWorktreePort['prepare']>>;
+  /** Removes the conversation, and its worktree, when its session never opened. */
+  undo(): Promise<void>;
+}
+
+/** How beginning a created conversation ended: its first turn started or queued on a session of that runtime, or the result that says why not. */
+type BeginOutcome = { kind: 'started' | 'queued'; runtimeId: string } | { kind: 'failed'; result: McpTextResult };
+
+/**
+ * Checks the request, asks the user when the turn calls for it, and creates
+ * the conversation on the user's global profile (its worktree in a git
+ * workspace). Returns the result that says why not when it created nothing.
+ */
+async function createConversation(
   caller: StartConversationCaller,
   args: StartConversationArgs,
   approve: ThreadMessageApprover,
-  deps: ThreadMessagingDeps | null = threadMessagingDeps(),
-  worktrees: WorkConversationWorktreePort = workConversationWorktrees,
-  options: StartConversationOptions = {},
-): Promise<McpTextResult> {
+  deps: ThreadMessagingDeps | null,
+  worktrees: WorkConversationWorktreePort,
+  options: StartConversationOptions,
+): Promise<{ ok: true; created: CreatedConversation } | { ok: false; result: McpTextResult }> {
+  const refused = (result: McpTextResult) => ({ ok: false as const, result });
   let request: ReturnType<typeof parseArgs>;
   let ownerUserId: string;
   let workspace: WorkspaceRow;
@@ -209,9 +236,9 @@ export async function startConversationTool(
     workspace = targetWorkspace(ownerUserId, request.workspaceId);
     checkPage(ownerUserId, request.pageId);
   } catch (error) {
-    return errorOf(error);
+    return refused(errorOf(error));
   }
-  if (!deps) return codedErrorResult('UNAVAILABLE', 'starting conversations is not configured on this backend');
+  if (!deps) return refused(codedErrorResult('UNAVAILABLE', 'starting conversations is not configured on this backend'));
 
   const nodeId = `n-${randomUUID()}`;
   // The user asked for it in their own turn: no card (2026-11-12). Any other turn asks.
@@ -224,23 +251,23 @@ export async function startConversationTool(
   });
   if (!approval.approved) {
     if (approval.reason === 'unavailable') {
-      return codedErrorResult('APPROVAL_UNAVAILABLE', 'this runtime cannot ask the user for approval; no conversation was started');
+      return refused(codedErrorResult('APPROVAL_UNAVAILABLE', 'this runtime cannot ask the user for approval; no conversation was started'));
     }
-    return jsonResult({
+    return refused(jsonResult({
       status: 'declined',
       ...(approval.note ? { userNote: approval.note } : {}),
       next: declinedApprovalNext(approval.reason, 'nothing was started'),
-    });
+    }));
   }
 
   // The approval may have waited minutes: check the workspace and page again.
-  let profile: Awaited<ReturnType<typeof globalProfile>>;
+  let profile: ConversationProfile;
   try {
     workspace = targetWorkspace(ownerUserId, request.workspaceId);
     checkPage(ownerUserId, request.pageId);
     profile = await globalProfile(ownerUserId);
   } catch (error) {
-    return errorOf(error);
+    return refused(errorOf(error));
   }
 
   const now = Date.now();
@@ -266,17 +293,27 @@ export async function startConversationTool(
     if (worktree) await worktrees.discard(nodeId);
     rollback(nodeId, workspace.id, treeId);
   };
+  return { ok: true, created: { deps, ownerUserId, workspace, request, nodeId, treeId, now, profile, worktree, undo } };
+}
 
+/**
+ * Opens the created conversation's session and sends its first message as
+ * Michi's turn, waiting up to the deps' startWaitMs for that turn to start.
+ * A session that does not open removes the conversation.
+ */
+async function beginConversation(created: CreatedConversation, caller: StartConversationCaller, options: StartConversationOptions): Promise<BeginOutcome> {
+  const { deps, ownerUserId, workspace, request, nodeId, undo } = created;
+  const failed = (result: McpTextResult): BeginOutcome => ({ kind: 'failed', result });
   let session: AgentSession | null;
   try {
     session = await deps.ensureSession({ ownerUserId, workspaceId: workspace.id, nodeId });
   } catch (error) {
     await undo();
-    return codedErrorResult('UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    return failed(codedErrorResult('UNAVAILABLE', error instanceof Error ? error.message : String(error)));
   }
   if (!session) {
     await undo();
-    return codedErrorResult('UNAVAILABLE', 'could not open a session for the new conversation');
+    return failed(codedErrorResult('UNAVAILABLE', 'could not open a session for the new conversation'));
   }
 
   const turnId = deps.newTurnId();
@@ -286,7 +323,7 @@ export async function startConversationTool(
     markMichiStart(caller, { nodeId, turnId }, opened.runtimeId);
   } catch (error) {
     await undo();
-    return codedErrorResult('UNAVAILABLE', `could not mark the new conversation as Michi's work: ${error instanceof Error ? error.message : String(error)}`);
+    return failed(codedErrorResult('UNAVAILABLE', `could not mark the new conversation as Michi's work: ${error instanceof Error ? error.message : String(error)}`));
   }
   const start = startUnderRestoreLock(await deps.acquireRestoreLock(nodeId), opened, deps.isLiveSession, () => deps.startTurn({
     chatId: opened.id, nodeId, ownerUserId, turnId, text: request.text, displayText: request.text, session: opened,
@@ -297,8 +334,57 @@ export async function startConversationTool(
   });
   const outcome = await waitForStart(start, deps.startWaitMs);
   if (outcome.kind === 'failed') {
-    return codedErrorResult('UNAVAILABLE', outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
+    return failed(codedErrorResult('UNAVAILABLE', outcome.error instanceof Error ? outcome.error.message : String(outcome.error)));
   }
+  return { kind: outcome.kind, runtimeId: opened.runtimeId };
+}
+
+/** A refusal's `CODE: message` text as its message alone. */
+export function refusalText(result: McpTextResult): string {
+  return result.content.map((part) => part.text).join('\n').replace(/^[A-Z_]+: /, '').trim() || 'The conversation could not start';
+}
+
+/**
+ * Michi's own start that returns as soon as the conversation exists (a
+ * Today item's work, owner 2026-12-11): its session opens and its first
+ * turn begins afterwards, and `begun` settles then, rejecting with the
+ * reason it did not begin (a session that never opened removed the
+ * conversation, as startConversationTool does). Michi does not follow it
+ * and it has no progress card. Rejects with the refusal's message when it
+ * created nothing.
+ */
+export async function startConversationInBackground(
+  caller: StartConversationCaller,
+  args: { workspaceId: string; title: string; text: string },
+  approve: ThreadMessageApprover,
+  options: Omit<StartConversationOptions, 'follow'> = {},
+  deps: ThreadMessagingDeps | null = threadMessagingDeps(),
+  worktrees: WorkConversationWorktreePort = workConversationWorktrees,
+): Promise<{ workspaceId: string; nodeId: string; title: string; begun: Promise<void> }> {
+  const made = await createConversation(caller, args, approve, deps, worktrees, options);
+  if (!made.ok) throw new Error(refusalText(made.result));
+  const { created } = made;
+  const begun = beginConversation(created, caller, options).then((outcome) => {
+    if (outcome.kind === 'failed') throw new Error(refusalText(outcome.result));
+  });
+  // Whoever reads it attaches later: its rejection is never unhandled.
+  begun.catch(() => {});
+  return { workspaceId: created.workspace.id, nodeId: created.nodeId, title: created.request.title, begun };
+}
+
+export async function startConversationTool(
+  caller: StartConversationCaller,
+  args: StartConversationArgs,
+  approve: ThreadMessageApprover,
+  deps: ThreadMessagingDeps | null = threadMessagingDeps(),
+  worktrees: WorkConversationWorktreePort = workConversationWorktrees,
+  options: StartConversationOptions = {},
+): Promise<McpTextResult> {
+  const made = await createConversation(caller, args, approve, deps, worktrees, options);
+  if (!made.ok) return made.result;
+  const begun = await beginConversation(made.created, caller, options);
+  if (begun.kind === 'failed') return begun.result;
+  const { ownerUserId, workspace, request, nodeId, treeId, now, profile, worktree } = made.created;
   const followed = options.follow === false ? false : followStartedConversation(caller, { workspaceId: workspace.id, nodeId, title: request.title, now });
 
   let progressCard: ProgressCardDto | null = null;
@@ -312,10 +398,10 @@ export async function startConversationTool(
   const conversation: MichiConversationStart = {
     kind: 'michiConversationStart',
     nodeId, treeId, workspaceId: workspace.id, workspaceName: workspace.name, title: request.title,
-    runtimeId: session.runtimeId, modelId: profile.modelId, startedFromPageId: progressCard ? request.pageId : null,
+    runtimeId: begun.runtimeId, modelId: profile.modelId, startedFromPageId: progressCard ? request.pageId : null,
   };
   return jsonResult({
-    status: outcome.kind,
+    status: begun.kind,
     conversation,
     ...(progressCard ? { progressCard } : {}),
     ...(worktree ? { worktree: { branch: worktree.branch } } : {}),

@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, use
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, motion, useIsPresent, usePresenceData, useReducedMotionConfig, type TargetAndTransition, type Transition } from 'motion/react';
 import { DUR, EASE, LINE_MOTION, SPRING, cssBezier } from '../../motion/tokens';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
+import { useStillLayer } from '../../motion/reducedMotion';
 import { FindHiddenContext, useFindFold, useFindReveal, type FindProbe } from './findFolds';
 
 /**
@@ -16,7 +17,7 @@ import { FindHiddenContext, useFindFold, useFindReveal, type FindProbe } from '.
  * Tool updates arrive rAF-batched many times a second. Every target here is a
  * module constant keyed to a state (present, status kind, header mode), never
  * to streamed content, so re-rendering in the same state restarts nothing.
- * CSS loops (breathing dot, shimmer, spinner) stay on the inner elements;
+ * CSS loops (spinners, typing dots) stay on the inner elements;
  * motion drives only the wrappers around them.
  */
 
@@ -259,21 +260,20 @@ const GLYPH_FADE_OUT: Transition = { duration: DUR.soft, ease: 'linear' };
 const GLYPH_OUT: Transition = { default: GLYPH_SHRINK, opacity: GLYPH_FADE_OUT };
 const SCALE_IN: TargetAndTransition = { opacity: 1, scale: 1, transition: { default: SPRING.snappy, opacity: GLYPH_FADE_IN } };
 const SCALE_OUT: TargetAndTransition = { opacity: 0, scale: 0.5, transition: GLYPH_OUT };
-const GLYPH_OPACITY_IN: TargetAndTransition = { opacity: 1, transition: GLYPH_FADE_IN };
-const GLYPH_OPACITY_OUT: TargetAndTransition = { opacity: 0, transition: GLYPH_FADE_OUT };
 const GLYPH_LAYER: React.CSSProperties = { gridArea: '1 / 1', display: 'inline-flex', alignItems: 'center' };
 const GLYPH_LAYER_LEAVING: React.CSSProperties = { ...GLYPH_LAYER, pointerEvents: 'none' };
 
 /** A leaving glyph or label is no longer announced or clickable. */
 function GlyphLayer({ children }: { children: React.ReactNode }) {
   const present = useIsPresent();
-  const reduced = useReducedMotionConfig();
+  // Reduced motion is no motion: the swap is one frame (useStillLayer).
+  const still = useStillLayer(present);
   return (
     <motion.span
-      initial={reduced ? FADE_FROM : SCALE_FROM}
-      animate={reduced ? GLYPH_OPACITY_IN : SCALE_IN}
-      exit={reduced ? GLYPH_OPACITY_OUT : SCALE_OUT}
-      style={present ? GLYPH_LAYER : GLYPH_LAYER_LEAVING}
+      initial={still ? false : SCALE_FROM}
+      animate={SCALE_IN}
+      exit={still ? still.exit : SCALE_OUT}
+      style={present ? GLYPH_LAYER : still?.style ?? GLYPH_LAYER_LEAVING}
       aria-hidden={present ? undefined : true}
     >
       {children}
@@ -310,21 +310,21 @@ const SLOT_MOVE: Transition = { duration: DUR.move, ease: EASE.drawer };
  * a direct child of `<AnimatePresence initial={false}>`. It fades and scales
  * as GlyphSwap's glyphs do, and opens or closes its own width, with the
  * row's `gap` before it, so the glyphs beside it slide instead of jumping.
- * Under reduced motion it only fades (MO-15), its room changing at once.
+ * Under reduced motion it is there or gone in one frame, its room with it.
  * Glyph content sets its own aria-hidden.
  */
 export function GlyphSlot({ size, gap, children }: { size: number; gap: number; children: React.ReactNode }) {
   const present = useIsPresent();
-  const reduced = !!useReducedMotionConfig();
-  const closed = reduced ? { opacity: 0 } : { opacity: 0, scale: 0.5, width: 0, marginLeft: -gap };
+  const still = useStillLayer(present);
+  const closed = { opacity: 0, scale: 0.5, width: 0, marginLeft: -gap };
   return (
     <motion.span
       data-glyph-slot=""
       data-leaving={present ? undefined : ''}
-      initial={closed}
+      initial={still ? false : closed}
       animate={{ opacity: 1, scale: 1, width: size, marginLeft: 0, transition: { default: SLOT_MOVE, opacity: GLYPH_FADE_IN, scale: SPRING.snappy } }}
-      exit={{ ...closed, transition: { default: SLOT_MOVE, opacity: GLYPH_FADE_OUT, scale: GLYPH_SHRINK } }}
-      style={{ display: 'inline-flex', justifyContent: 'center', flexShrink: 0, width: size, pointerEvents: present ? undefined : 'none' }}
+      exit={still ? still.exit : { ...closed, transition: { default: SLOT_MOVE, opacity: GLYPH_FADE_OUT, scale: GLYPH_SHRINK } }}
+      style={{ display: 'inline-flex', justifyContent: 'center', flexShrink: 0, width: size, pointerEvents: present ? undefined : 'none', ...still?.style }}
     >
       {children}
     </motion.span>
@@ -335,9 +335,8 @@ export function GlyphSlot({ size, gap, children }: { size: number; gap: number; 
 // linear: waiting 30ms for an eased 120ms exit left the slot at a sixth of
 // its ink for the frames between.
 const LABEL_FROM = { opacity: 0, y: 4 } as const;
-const LABEL_FADE_IN: TargetAndTransition = { opacity: 1, transition: { duration: DUR.enter, ease: EASE.out } };
 const LABEL_FADE_OUT: TargetAndTransition = { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } };
-const LABEL_IN: TargetAndTransition = { ...LABEL_FADE_IN, y: 0 };
+const LABEL_IN: TargetAndTransition = { opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE.out } };
 const LABEL_OUT: TargetAndTransition = { opacity: 0, y: -4, transition: { default: { duration: DUR.dismiss, ease: EASE.out }, opacity: LABEL_FADE_OUT.transition } };
 
 const STATUS_IN: TargetAndTransition = { opacity: 1, transition: { duration: DUR.brief, ease: EASE.out } };
@@ -345,17 +344,17 @@ const STATUS_IN: TargetAndTransition = { opacity: 1, transition: { duration: DUR
 function LabelLayer({ as, style, fadeOnly = false, children }: { fadeOnly?: boolean; as: 'span' | 'div'; style?: React.CSSProperties; children: React.ReactNode }) {
   const present = useIsPresent();
   const Layer = as === 'div' ? motion.div : motion.span;
-  const reduced = useReducedMotionConfig();
+  const still = useStillLayer(present);
   return (
     <Layer
-      initial={fadeOnly || reduced ? FADE_FROM : LABEL_FROM}
-      animate={fadeOnly ? STATUS_IN : reduced ? LABEL_FADE_IN : LABEL_IN}
-      exit={fadeOnly || reduced ? LABEL_FADE_OUT : LABEL_OUT}
+      initial={still ? false : fadeOnly ? FADE_FROM : LABEL_FROM}
+      animate={fadeOnly ? STATUS_IN : LABEL_IN}
+      exit={still ? still.exit : fadeOnly ? LABEL_FADE_OUT : LABEL_OUT}
       aria-hidden={present ? undefined : true}
       // Inert as well as unclickable: a label of block content (`as="div"`) may hold buttons (MO-09).
       inert={present ? undefined : true}
       data-leaving={present ? undefined : ''}
-      style={{ gridArea: '1 / 1', minWidth: 0, pointerEvents: present ? undefined : 'none', ...style }}
+      style={{ gridArea: '1 / 1', minWidth: 0, pointerEvents: present ? undefined : 'none', ...style, ...still?.style }}
     >
       {children}
     </Layer>
@@ -436,10 +435,6 @@ const LINE_REST_DIP_IN: TargetAndTransition = {
   opacity: 1, transition: { duration: LINE_MOTION.restIn, delay: LINE_MOTION.restDelay, ease: EASE.out },
 };
 const LINE_REST_OUT: TargetAndTransition = { opacity: 0, transition: { duration: LINE_MOTION.restOut, ease: 'linear' } };
-// Under reduced motion the lead only fades, at the same timings: Motion would
-// otherwise jump the leaving words to their 3px offset (MO-15).
-const LINE_LEAD_FADE_IN: TargetAndTransition = { opacity: 1, transition: { duration: LINE_MOTION.labelIn, ease: EASE.out } };
-const LINE_LEAD_FADE_OUT: TargetAndTransition = { opacity: 0, transition: { duration: LINE_MOTION.labelOut, ease: 'linear' } };
 
 function LineLayer({ rest, dip, className, translate, children }: {
   rest: boolean;
@@ -449,14 +444,15 @@ function LineLayer({ rest, dip, className, translate, children }: {
   children: React.ReactNode;
 }) {
   const present = useIsPresent();
-  const reduced = !!useReducedMotionConfig();
+  const still = useStillLayer(present);
   return (
     <motion.span
       className={className}
       translate={translate}
-      initial={rest || reduced ? LINE_REST_FROM : LINE_LEAD_FROM}
-      animate={rest ? (dip ? LINE_REST_DIP_IN : LINE_REST_IN) : reduced ? LINE_LEAD_FADE_IN : LINE_LEAD_IN}
-      exit={rest ? LINE_REST_OUT : reduced ? LINE_LEAD_FADE_OUT : LINE_LEAD_OUT}
+      initial={still ? false : rest ? LINE_REST_FROM : LINE_LEAD_FROM}
+      animate={rest ? (dip ? LINE_REST_DIP_IN : LINE_REST_IN) : LINE_LEAD_IN}
+      exit={still ? still.exit : rest ? LINE_REST_OUT : LINE_LEAD_OUT}
+      style={still?.style}
       aria-hidden={present ? undefined : true}
       data-leaving={present ? undefined : ''}
       data-dip={rest && dip ? '' : undefined}
@@ -476,7 +472,7 @@ function LineLayer({ rest, dip, className, translate, children }: {
  * sliding. Reduced motion keeps only the opacity. The first label renders
  * settled.
  */
-export function LineSwap({ k, rest = false, lead, className, layerClassName, id, ariaHidden, translate, children }: {
+export function LineSwap({ k, rest = false, lead, className, layerClassName, id, ariaHidden, translate, findSkip, children }: {
   /** The layer's identity; null shows no layer (an empty rest leaves no empty layer behind). */
   k: string | null;
   rest?: boolean;
@@ -487,6 +483,8 @@ export function LineSwap({ k, rest = false, lead, className, layerClassName, id,
   id?: string;
   ariaHidden?: boolean;
   translate?: 'no';
+  /** Text the pane's find does not search (a thought's words). */
+  findSkip?: boolean;
   children: React.ReactNode;
 }) {
   // Decided once per layer, as its key arrives: a later render under the same
@@ -494,7 +492,7 @@ export function LineSwap({ k, rest = false, lead, className, layerClassName, id,
   const swapRef = useRef({ k, lead, dip: false });
   if (swapRef.current.k !== k) swapRef.current = { k, lead, dip: rest && swapRef.current.lead !== lead };
   return (
-    <span className={className} id={id} aria-hidden={ariaHidden || undefined}>
+    <span className={className} id={id} aria-hidden={ariaHidden || undefined} data-find-skip={findSkip ? '' : undefined}>
       <AnimatePresence initial={false}>
         {k !== null && <LineLayer key={k} rest={rest} dip={swapRef.current.dip} className={layerClassName} translate={translate}>{children}</LineLayer>}
       </AnimatePresence>
@@ -510,19 +508,16 @@ const LINE_GLYPH_OUT: TargetAndTransition = {
   transition: { default: { duration: LINE_MOTION.glyphOut, ease: EASE.out }, opacity: { duration: LINE_MOTION.glyphOut, ease: 'linear' } },
 };
 
-// Reduced motion: the same fades without the scale (MO-15).
-const LINE_GLYPH_FADE_IN: TargetAndTransition = { opacity: 1, transition: { duration: LINE_MOTION.glyphIn, ease: EASE.out } };
-const LINE_GLYPH_FADE_OUT: TargetAndTransition = { opacity: 0, transition: { duration: LINE_MOTION.glyphOut, ease: 'linear' } };
-
 function LineGlyphLayer({ className, children }: { className?: string; children: React.ReactNode }) {
   const present = useIsPresent();
-  const reduced = !!useReducedMotionConfig();
+  const still = useStillLayer(present);
   return (
     <motion.span
       className={className}
-      initial={reduced ? LINE_REST_FROM : LINE_GLYPH_FROM}
-      animate={reduced ? LINE_GLYPH_FADE_IN : LINE_GLYPH_IN}
-      exit={reduced ? LINE_GLYPH_FADE_OUT : LINE_GLYPH_OUT}
+      initial={still ? false : LINE_GLYPH_FROM}
+      animate={LINE_GLYPH_IN}
+      exit={still ? still.exit : LINE_GLYPH_OUT}
+      style={still?.style}
       data-leaving={present ? undefined : ''}
     >
       {children}
@@ -530,26 +525,39 @@ function LineGlyphLayer({ className, children }: { className?: string; children:
   );
 }
 
-/** The hanging status glyph: a new `glyph` scales in from .6 as the old one leaves. */
-export function LineGlyphSwap({ glyph, className, layerClassName, children }: {
+const LINE_GLYPH_STILL: TargetAndTransition = { x: 0, transition: { duration: 0 } };
+/** A failure's shake: the glyph goes left, right and back, once, and nothing is tinted. */
+export const LINE_GLYPH_SHAKE: TargetAndTransition = {
+  x: [-LINE_MOTION.shake, LINE_MOTION.shake, 0],
+  transition: { duration: DUR.mark, ease: 'linear' },
+};
+
+/**
+ * The hanging status glyph: a new `glyph` scales in from .6 as the old one
+ * leaves. `shake` turning on (a failure arriving on a shown line) shakes the
+ * slot once; a line that mounts failed, and reduced motion, stay still.
+ */
+export function LineGlyphSwap({ glyph, shake = false, className, layerClassName, children }: {
   glyph: string;
+  shake?: boolean;
   className?: string;
   layerClassName?: string;
   children: React.ReactNode;
 }) {
+  const reduced = !!useReducedMotionConfig();
   return (
-    <span className={className} aria-hidden>
+    <motion.span className={className} aria-hidden initial={false} animate={shake && !reduced ? LINE_GLYPH_SHAKE : LINE_GLYPH_STILL}>
       <AnimatePresence initial={false}>
         <LineGlyphLayer key={glyph} className={layerClassName}>{children}</LineGlyphLayer>
       </AnimatePresence>
-    </span>
+    </motion.span>
   );
 }
 
 const LINE_FLASH_FROM = { opacity: LINE_MOTION.flashFrom } as const;
 const LINE_FLASH_TO: TargetAndTransition = { opacity: 0, transition: { duration: LINE_MOTION.flash, ease: 'easeOut' } };
 
-/** One 12% → 0 danger tint (700ms) when a failure arrives on a shown line. None under reduced motion. */
+/** One 12% → 0 danger tint (700ms) when a Settings note turns to a failure. None under reduced motion. */
 export function LineFlash({ on, className }: { on: boolean; className?: string }) {
   const [onAtMount] = useState(on);
   const reduce = useReducedMotionConfig();
@@ -655,7 +663,7 @@ export interface LineDrawer {
  * row (260ms) or back under it (180ms) on the drawer curve, clipped to its own
  * box, and the blocks below follow its edge (FLIP from where they were drawn,
  * composited, so a toggle mid-way reverses from where things are). Under
- * reduced motion an open fades in (140ms) and a close is instant. Opening
+ * reduced motion an open and a close are both instant. Opening
  * scrolls the body into view (revealOpened); closing scrolls nothing back.
  */
 export function useLineDrawer(): LineDrawer {

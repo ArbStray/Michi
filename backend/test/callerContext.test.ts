@@ -12,7 +12,7 @@ const chat = { kind: 'conversation' as const, ownerUserId: 'owner', workspaceId:
 const policy: DelegationPolicyV1 = {
   version: 1, scope: 'workspace', scopeId: 'ws', revision: 2, updatedAt: 1, nativeSubagents: 'prompt',
   profiles: { worker: { runtimeId: 'runtime', modelId: 'model', reasoning: 'high' } },
-  rules: [{ taskClass: 'build', profile: 'worker', access: 'write', worktreeBase: 'head', when: 'Implement changes' }],
+  rules: [{ taskClass: 'build', profile: 'worker', access: 'folder', worktreeBase: 'head', when: 'Implement changes' }],
 };
 
 test('resolveCaller binds a chat invocation to its durable turn and prefers the runtime tool-call id', async () => {
@@ -51,7 +51,7 @@ test('resolveCaller takes a parent Run and Attempt directly from the session bin
 
 test('resolveExecutorProfile selects a taskClass with its access, worktree base and policy revision', () => {
   assert.deepEqual(resolveExecutorProfile(policy, { taskClass: 'build' }), {
-    ok: true, profile: policy.profiles.worker, access: 'write', worktreeBase: 'head', when: 'Implement changes',
+    ok: true, profile: policy.profiles.worker, access: 'folder', worktreeBase: 'head', when: 'Implement changes',
     source: { scope: 'workspace', scopeId: 'ws', revision: 2, profileName: 'worker', taskClass: 'build' },
   });
 });

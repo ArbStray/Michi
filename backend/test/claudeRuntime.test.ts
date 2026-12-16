@@ -259,6 +259,36 @@ describe('ClaudeRuntime', () => {
     }
   });
 
+  test("a chat's prompt asks for no title line while the sidecar titles it, and for one when the title model is off", async () => {
+    const mod = require(require.resolve('michi-runtime/internal/adapters/claude/claudeBinary'));
+    const prompts: string[] = [];
+    mod.spawnClaude = (args: { systemPromptAppend?: string }) => { prompts.push(String(args.systemPromptAppend)); return new MockClaudeChild(); };
+    const saved = process.env.MICHI_TITLE_MODEL_CLAUDE;
+    try {
+      for (const titleModel of [undefined, 'off']) {
+        if (titleModel === undefined) delete process.env.MICHI_TITLE_MODEL_CLAUDE;
+        else process.env.MICHI_TITLE_MODEL_CLAUDE = titleModel;
+        const runtime = new ClaudeRuntime({ ...claudeTestOptions(), bridge: bridge as any, mcpSlots: mcpRegistry as any });
+        try {
+          await runtime.newSession({ cwd: '/tmp', sessionId: `title-line-${titleModel ?? 'sidecar'}` } as any);
+        } finally {
+          await runtime.shutdown();
+        }
+      }
+    } finally {
+      if (saved === undefined) delete process.env.MICHI_TITLE_MODEL_CLAUDE;
+      else process.env.MICHI_TITLE_MODEL_CLAUDE = saved;
+    }
+    assert.equal(prompts.length, 2);
+    const [sidecar, off] = prompts;
+    assert.doesNotMatch(sidecar, /\[TITLE: 4-8 word summary\]/);
+    assert.match(sidecar, /Write no \[TITLE:\] line: Michi titles the thread itself\./);
+    assert.match(sidecar, /\[FOLLOW-UP 1\/3:/, 'follow-ups stay');
+    assert.match(sidecar, /\[BRANCH-OVERVIEW:/, 'the branch overview stays');
+    assert.match(off, /\[TITLE: 4-8 word summary\]/);
+    assert.doesNotMatch(off, /Write no \[TITLE:\] line/);
+  });
+
   // ── Case 2: warm() with pool disabled is a no-op ────────────────────────────
 
   test('warm() resolves without side effects when MICHI_CLAUDE_POOL_DISABLED=1', async () => {

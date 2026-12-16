@@ -9,7 +9,7 @@
 // node-pty still does not load, instead of leaving only an "Unavailable" row.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -61,12 +61,43 @@ export function nodePtyWarning(error, env) {
   ].join('\n');
 }
 
-export function runInstall(argv, { env = process.env, run = spawnSync, loadError = nodePtyLoadError, warn = console.warn } = {}) {
+// The Claude Agent SDK lists a native Claude Code build for every platform as
+// an optional dependency, about 400 MB each, and npm installs the glibc and
+// musl Linux builds side by side. Michi never starts them: every query passes
+// the user's installed claude as pathToClaudeCodeExecutable
+// (runtime/src/adapters/claude/claudeBinary.ts), and the backend build copies
+// only the SDK's JavaScript (backend/scripts/build.mjs).
+const UNUSED_SDK_BINARY = /^claude-agent-sdk-(?:darwin|linux|win32)-/;
+
+/** Removes the SDK's native Claude Code packages from `root`; returns their names. */
+export function removeUnusedSdkBinaries(root = REPO_ROOT) {
+  const scope = path.join(root, 'node_modules', '@anthropic-ai');
+  let names;
+  try { names = readdirSync(scope); } catch { return []; }
+  const removed = names.filter((name) => UNUSED_SDK_BINARY.test(name));
+  for (const name of removed) rmSync(path.join(scope, name), { recursive: true, force: true });
+  return removed;
+}
+
+/**
+ * `env` less NODE_ENV: under NODE_ENV=production npm leaves out every
+ * devDependency, and each Michi install builds from source with them (tsc,
+ * vite). A remote backend runs in production mode, so a shell it started
+ * passed that on: on 2026-12-15 `michi update` from Michi's Terminal
+ * installed none of the lockfile's 575 dev packages and the build found no tsc.
+ */
+export function installEnvironment(env = process.env) {
+  const { NODE_ENV: _mode, ...rest } = env;
+  return rest;
+}
+
+export function runInstall(argv, { env = process.env, run = spawnSync, loadError = nodePtyLoadError, warn = console.warn, removeBinaries = removeUnusedSdkBinaries } = {}) {
   if (argv.length === 0) throw new Error('usage: node scripts/native-install.mjs <npm command...>');
-  const installEnv = nodeGypEnvironment(env);
+  const installEnv = nodeGypEnvironment(installEnvironment(env));
   const result = run(argv[0], argv.slice(1), { env: installEnv, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) return result.status ?? 1;
+  removeBinaries();
   const warning = nodePtyWarning(loadError(), installEnv);
   if (warning) warn(warning);
   return 0;

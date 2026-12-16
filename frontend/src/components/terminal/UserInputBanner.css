@@ -194,8 +194,27 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 .ask-card-detail.is-quoted .ask-card-detail-value { color: var(--term-mid); }
 .ask-card-detail.is-quoted .ask-card-detail-value:not(.ask-change)::before { content: "“"; }
 .ask-card-detail.is-quoted .ask-card-detail-value:not(.ask-change)::after { content: "”"; }
-/* A change: the old value quiet and struck, the new one in full. Quoted
-   values keep their quotes; long ones stack as Was / Now. */
+/* A text change takes the card's full width, including on a phone. */
+.ask-card-detail.is-diff { display: block; grid-column: 1 / -1; min-width: 0; }
+.ask-text-diff { min-width: 0; }
+.ask-text-diff-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.ask-text-diff-counts {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+.ask-text-diff-added { color: var(--term-digest); }
+.ask-text-diff-removed { color: var(--term-danger-text); }
+/* Other facts: the old value quiet and struck, the new one in full;
+   long ones stack as Was / Now. */
 .ask-change { display: inline; }
 .ask-change del,
 .ask-change ins { text-decoration: none; }
@@ -212,10 +231,6 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 .ask-change.is-stacked .ask-change-after { font-weight: 400; }
 /* A long old text stays readable: the Was tag already says it is replaced. */
 .ask-change.is-stacked .ask-change-before { text-decoration: none !important; }
-.is-quoted .ask-change-before::before,
-.is-quoted .ask-change-after::before { content: "“"; }
-.is-quoted .ask-change-before::after,
-.is-quoted .ask-change-after::after { content: "”"; }
 /* A long value (a full prompt) starts as its first lines, with a toggle
    under it. Line breaks and indentation stay as written. */
 .ask-clamp {
@@ -456,9 +471,8 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
-/* Fill, hover, disabled and busy come from .ui-btn (ghost and primary, the Send recipe). */
-.ui-btn.ask-card-skip,
-.ui-btn.ask-card-submit { padding: 4px 12px; }
+/* Fill, hover, disabled and busy come from .ui-btn (ghost and primary, the Send
+   recipe); the size from .ui-btn--decision. */
 /* Every label a button can show shares one cell, so it keeps its width (ST-13). */
 .ask-card-btn-label { display: inline-grid; }
 .ask-card-btn-label > span {
@@ -467,11 +481,9 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 }
 .ask-card-btn-label > span:not([data-on]) { visibility: hidden; }
 
-/* ── Touch: tiles 44px, buttons 40px (ST-21) ── */
+/* ── Touch: tiles 44px, the arrows 40px (ST-21); the footer's buttons are .ui-btn--decision ── */
 @media (hover: none) and (pointer: coarse) {
   .ask-card-opt { min-height: 44px; }
-  .ui-btn.ask-card-skip,
-  .ui-btn.ask-card-submit { min-height: 40px; }
   .t-icon-btn.ask-nav-arrow {
     min-width: 40px;
     min-height: 40px;

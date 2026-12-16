@@ -1,4 +1,4 @@
-import type { BackendConnectionSummary, BackendConnectionTransport, RemoteConnectionDiagnostic } from 'michi-shared';
+import type { BackendConnectionSummary, BackendConnectionTransport, PeerReachability, RemoteConnectionDiagnostic } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
 import { streamRemoteOperation } from './remoteOperation';
 
@@ -19,6 +19,13 @@ export async function listBackendConnections(): Promise<BackendConnectionSummary
   if (!res.ok) throw new Error(`listBackendConnections failed: ${res.status}`);
   const body = await res.json();
   return Array.isArray(body.connections) ? body.connections : [];
+}
+
+/** Whether this machine's tools can read that one (backend services/crossMachine/peerClient.ts). */
+export async function fetchPeerReachability(id: string): Promise<PeerReachability> {
+  const res = await fetch(`${API_BASE_URL}/backend-connections/${encodeURIComponent(id)}/peer`);
+  if (!res.ok) throw new Error(`fetchPeerReachability failed: ${res.status}`);
+  return res.json() as Promise<PeerReachability>;
 }
 
 export async function testBackendConnection(

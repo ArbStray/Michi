@@ -240,6 +240,17 @@ test('Companion settings come back whole, through the same validation as Setting
   assert.equal(getCompanionSettings().displayName, 'Pip');
 });
 
+test('an unattended job stays unattended across profile export and import', async () => {
+  seed();
+  getDb().prepare("UPDATE scheduled_jobs SET run_mode='unattended', visibility='scheduled' WHERE id='job-nightly'").run();
+  const exported = await call<ProfileBundleEnvelope>('/profile-bundle/export', { passphrase: PASS });
+  wipe();
+  const imported = await call<ProfileImportResult>('/profile-bundle/import', { bundle: exported.body, passphrase: PASS, sections: ['scheduledJobs'] });
+  assert.deepEqual(imported.body.failed, []);
+  const saved = getDb().prepare('SELECT run_mode, session_mode, permission_mode, visibility, enabled FROM scheduled_jobs').get();
+  assert.deepEqual({ ...saved }, { run_mode: 'unattended', session_mode: 'fresh', permission_mode: 'trust', visibility: 'scheduled', enabled: 0 });
+});
+
 test('a crafted bundle cannot slip an unchecked SKILL.md in, and a carried job asks at most to be trusted', async () => {
   saveWorkspace({ id: 'ws-alpha', name: 'Alpha', created_at: 1, updated_at: 1 });
   const b64 = (text: string) => Buffer.from(text).toString('base64');

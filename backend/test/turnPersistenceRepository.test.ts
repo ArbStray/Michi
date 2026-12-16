@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { applyTurnEvent, createDurableTurn, type ChatStreamEvent } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
+import { conversationCompletionCounter, readableCompletedTurns } from '../src/services/conversationFeed';
 import {
   beginTurn,
   checkpointTurn,
@@ -61,6 +62,35 @@ describe('turn persistence repository', () => {
   afterEach(() => {
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('completed Agent Run wakes have Pages positions without becoming ordinary feed input', () => {
+    const snapshot = createDurableTurn({
+      turnId: 'wake-end', assistantId: 'a-wake-end', nodeId: 'node-1', workspaceId: 'ws-1',
+      displayUserText: 'The Agent Run ended.', selfInitiated: true, keepUserMessage: true,
+      userMetadata: { agentRunWake: { kind: 'end', runIds: ['run-1'] } }, startedAt: 1,
+    });
+    beginTurn(snapshot);
+    const read = (includeAgentRunWakes = false) => {
+      const { from, args } = readableCompletedTurns({
+        workspaceId: 'ws-1', ownerUserId: 'local-user', after: 0, through: conversationCompletionCounter('ws-1'),
+      }, { includeAgentRunWakes });
+      return getDb().prepare(`SELECT t.turn_id ${from} ORDER BY t.completion_seq`).all(...args)
+        .map(row => row.turn_id);
+    };
+    assert.deepEqual(read(true), [], 'an active wake is not queued');
+    const completed = applyTurnEvent(
+      applyTurnEvent(snapshot, event('chunk', { seq: 1, text: 'Reviewed and merged the Run.' })),
+      event('done', { seq: 2, stopReason: 'end_turn' }),
+    );
+    finalizeTurn(completed);
+    finalizeTurn(completed);
+    assert.equal(conversationCompletionCounter('ws-1'), 1, 'finalization allocates once');
+    assert.deepEqual(read(true), ['wake-end']);
+    assert.deepEqual(read(), [], 'ordinary readers skip the sequenced wake');
+    closeDb(); initDb();
+    assert.deepEqual(read(true), ['wake-end'], 'Pages can resume after restart');
+    assert.deepEqual(read(), []);
   });
 
   test('accepted steering persists once before the same assistant through checkpoint and finalization', () => {

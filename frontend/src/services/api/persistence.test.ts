@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyWorkspaceCommands, fetchAllWorkspacesMeta, fetchNodeWorkspace, fetchPersistenceCapabilities, fetchTreeMessages, fetchTreeMessagePage,
-  supportsArtifactWriteAnswers, supportsPaneInspection, workspacesFromMetaBody,
+  supportsArtifactWriteAnswers, supportsPaneInspection, takeHydrationStructureCursor, workspacesFromMetaBody,
 } from './persistence';
 import { RemoteServiceRecoveryError } from './remoteRecovery';
 import { fetchStream } from './streamTransport';
@@ -192,6 +192,37 @@ describe('a committed command batch names the artifacts whose upserts it skipped
       { operationId: 'op', commands, artifactIdentity: 'id' },
       { operationId: 'op-remote', commands, artifactIdentity: 'id' },
     ]);
+  });
+});
+
+describe('first-screen metadata', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('asks for the first screen with the window\'s threads, and marks what it left out', async () => {
+    const body = {
+      structureCursor: { epoch: 'e1', seq: 4 }, partial: true,
+      workspaces: [{ workspace: { id: 'ws' }, nodes: [], trees: [], edges: [] }],
+    };
+    const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(body)));
+    vi.stubGlobal('fetch', fetch);
+    const [first] = await fetchAllWorkspacesMeta('local', undefined, { firstScreen: { nodeIds: ['n-1', 'n-2'] } }) as Array<Record<string, unknown>>;
+    const url = new URL(fetch.mock.calls[0][0], 'http://localhost');
+    expect(url.searchParams.get('meta')).toBe('1');
+    expect(url.searchParams.get('firstTrees')).toBe('15');
+    expect(url.searchParams.get('nodes')).toBe('n-1,n-2');
+    expect(url.searchParams.has('lean')).toBe(false);
+    expect(first.firstScreen).toBe(true);
+    // The read's cursor, taken before it, as a full read's is.
+    expect(takeHydrationStructureCursor('local')).toEqual({ epoch: 'e1', seq: 4 });
+
+    // Nothing left out (or a backend that predates the mode): no marker; no thread list when none.
+    fetch.mockImplementation(async () => new Response(JSON.stringify({ ...body, partial: undefined })));
+    const [whole] = await fetchAllWorkspacesMeta('local', undefined, { firstScreen: { nodeIds: [] } }) as Array<Record<string, unknown>>;
+    expect('firstScreen' in whole).toBe(false);
+    expect(new URL(fetch.mock.calls[1][0], 'http://localhost').searchParams.has('nodes')).toBe(false);
+    // A full read asks for no first screen.
+    await fetchAllWorkspacesMeta('local');
+    expect(new URL(fetch.mock.calls[2][0], 'http://localhost').searchParams.has('firstTrees')).toBe(false);
   });
 });
 

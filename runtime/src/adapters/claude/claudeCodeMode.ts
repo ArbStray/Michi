@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import type { NormalizedEvent } from '../../contract/events';
-import { truncateToolPayload } from '../../contract/toolPayload';
+import { ToolCallEvents } from '../../core/toolCallEvents';
 
 /**
  * Claude Code's Code Mode (experimental, CLI 2.1.333+): the model writes
@@ -151,6 +151,7 @@ export function claudeCodeModeScripts(transcript: () => string | null, emit: (ev
   let messageId: string | null = null;
   /** Rows not yet given their code, by API message id: the row's id and the calls seen. */
   const open = new Map<string, { rowId: string; callIds: Set<string> }>();
+  const toolCalls = new ToolCallEvents();
 
   const settle = (final: boolean) => {
     if (open.size === 0) return;
@@ -160,15 +161,13 @@ export function claudeCodeModeScripts(transcript: () => string | null, emit: (ev
       const scripts = claudeScriptsFromTranscript(lines, id, row.callIds);
       if (scripts.length === 0 && !final) continue;
       open.delete(id);
-      emit({
-        kind: 'tool_call_update',
+      emit(toolCalls.update({
         toolCallId: row.rowId,
         title: CLAUDE_CODE_MODE_TOOL,
         status: 'completed',
-        kindType: 'tool',
         toolName: CLAUDE_CODE_MODE_TOOL,
-        ...(scripts.length > 0 ? { inputJson: truncateToolPayload({ code: scripts.join('\n\n') }) } : {}),
-      });
+        ...(scripts.length > 0 ? { input: { code: scripts.join('\n\n') } } : {}),
+      }));
     }
   };
 
@@ -200,10 +199,7 @@ export function claudeCodeModeScripts(transcript: () => string | null, emit: (ev
       }
       const rowId = `${messageId}:script`;
       open.set(messageId, { rowId, callIds: new Set([block.id]) });
-      emit({
-        kind: 'tool_call', toolCallId: rowId, title: CLAUDE_CODE_MODE_TOOL, status: 'in_progress',
-        kindType: 'tool', detail: '', toolName: CLAUDE_CODE_MODE_TOOL,
-      });
+      emit(toolCalls.call({ toolCallId: rowId, title: CLAUDE_CODE_MODE_TOOL, detail: '', toolName: CLAUDE_CODE_MODE_TOOL }));
     },
   };
 }

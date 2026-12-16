@@ -53,3 +53,23 @@ test('a phone types into the shell, with the keys its keyboard lacks above it', 
   await expect(keys.getByRole('button', { name: 'ctrl' })).toHaveAttribute('aria-pressed', 'false');
   await page.screenshot({ path: testInfo.outputPath('phone-terminal.png') });
 });
+
+test('the shell draws - % = ~ one cell wide, with no gap after them', async ({ page }, testInfo) => {
+  await installTerminalFixture(page, { allowed: true });
+  const menu = await openMenu(page);
+  // The mono face is loaded long before a terminal opens in use; xterm measures glyphs once, as it mounts.
+  await page.evaluate(() => document.fonts.load("13px 'Geist Mono'"));
+  await expect.poll(() => terminalLists(page)).toBeGreaterThan(0);
+  await menu.getByRole('button', { name: 'Terminal', exact: true }).click();
+  const pane = page.locator('[data-pane-kind="terminal"][data-terminal-status="ready"]');
+  await expect(pane.locator('.xterm-rows')).toContainText('~/Michi $');
+  await pane.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.type('dev-dsk 100% a==b ~/x');
+  await expect(pane.locator('.xterm-rows')).toContainText('dev-dsk 100% a==b ~/x');
+  // xterm measures a glyph as 32 copies of it and pads one it finds narrower than a cell with
+  // letter-spacing. Geist Mono's "liga" joins "--" and "%%", so with ligatures on these get a gap.
+  const padded = await pane.locator('.xterm-rows span').evaluateAll((spans) =>
+    spans.filter((span) => (span as HTMLElement).style.letterSpacing).map((span) => span.textContent));
+  await page.screenshot({ path: testInfo.outputPath('phone-terminal-punctuation.png') });
+  expect(padded).toEqual([]);
+});

@@ -42,6 +42,9 @@ import {
   plural,
   type UserInputApprovalFact,
 } from "michi-shared";
+import { getNode } from '../services/dbRepository';
+import { createJobElsewhere } from '../services/crossMachine/crossMachineWrites';
+import { crossMachineReference } from '../services/crossMachine/crossMachineReads';
 import { computeNextRun, systemTimeZone } from "../services/scheduledJobs/schedule";
 import {
   JobValidationError,
@@ -50,7 +53,7 @@ import {
   type ScheduledJobScheduler,
 } from "../services/scheduledJobs/scheduler";
 import type { ParsedJobFields } from "../services/scheduledJobs/validation";
-import { activeCompanionTaint, activeTurnTrust } from "../services/turnTrust";
+import { readOutsideContent, OUTSIDE_CONTENT_LINE } from "../services/turnTrust";
 import { isTemporaryChat } from "../services/memory/temporaryChat";
 
 import { askUserApprover, type HostApprovalRequest, type HostApprovalResult, type HostApprover } from "./hostApproval";
@@ -103,6 +106,10 @@ let configuredDeps: ScheduledJobToolDeps | null = null;
 /** Wired once at boot (server.ts); null when scheduling is off. Tests pass deps explicitly. */
 export function configureScheduledJobTools(deps: ScheduledJobToolDeps | null): void {
   configuredDeps = deps;
+}
+
+export function scheduledJobScheduler(): SchedulerApi | null {
+  return configuredDeps?.scheduler ?? null;
 }
 
 function toolError(error: unknown): McpTextResult {
@@ -247,6 +254,7 @@ function jobView(job: ScheduledJobDto, env: Env, full: boolean): Record<string, 
       status: job.lastStatus,
       ...(job.lastError ? { error: job.lastError } : {}),
     },
+    runMode: job.runMode ?? "interactive",
     permissionMode: job.permissionMode,
     sessionMode: job.sessionMode,
     visibility: visibilityOf(job),
@@ -266,6 +274,7 @@ function runView(run: ScheduledJobRunDto, env: Env): Record<string, unknown> {
     finished: timeView(run.finishedAt, env.timeZone),
     nodeId: run.nodeId,
     ...(run.scheduledOnly ? { scheduledOnly: true } : {}),
+    ...(run.lateNote ? { late: run.lateNote } : {}),
     ...(run.summary ? { summary: run.summary } : {}),
     ...(run.error ? { error: run.error } : {}),
   };
@@ -310,7 +319,7 @@ function schedulerNote(deps: ScheduledJobToolDeps, scope: JobScope, env: Env): s
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
-const EDITABLE_FIELDS = ["name", "prompt", "schedule", "sessionMode", "visibility", "permissionMode", "notify", "enabled", "timeoutSeconds"] as const;
+const EDITABLE_FIELDS = ["name", "prompt", "schedule", "runMode", "sessionMode", "visibility", "permissionMode", "notify", "enabled", "timeoutSeconds"] as const;
 type EditableField = typeof EDITABLE_FIELDS[number];
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -327,7 +336,7 @@ function normalizeSchedule(value: unknown): unknown {
 }
 
 /** Only editable fields; workspaceId and agent profile fields are never taken from the agent. */
-function pickFields(args: Record<string, unknown>): Partial<Record<EditableField, unknown>> {
+export function pickJobFields(args: Record<string, unknown>): Partial<Record<EditableField, unknown>> {
   const picked: Partial<Record<EditableField, unknown>> = {};
   for (const key of EDITABLE_FIELDS) {
     if (args[key] === undefined || args[key] === null) continue;
@@ -461,6 +470,7 @@ function createLines(fields: ParsedJobFields, env: Env, workspace: string | null
     ...(workspace ? [`Workspace: ${workspace}`] : []),
     `Schedule: ${describeJobSchedule(fields.schedule, env.timeZone)}`
       + (fields.enabled ? (next !== null ? `, first run ${runAtText(next, tz, env.now)}` : "") : " (starts paused)"),
+    `Run mode: ${fields.runMode === "unattended" ? "Unattended" : "Interactive"}`,
     `Permissions: ${PERMISSION_TEXT[fields.permissionMode]}`,
     `Thread: ${SESSION_TEXT[fields.sessionMode]}`,
     `Runs show: ${VISIBILITY_TEXT[fields.visibility]}`,
@@ -561,6 +571,7 @@ function createPresentation(fields: ParsedJobFields, env: Env, workspace: string
     fields.enabled
       ? (next !== null ? { icon: "next" as const, text: firstRunChip(next, tz, env, !week) } : null)
       : { icon: "next" as const, text: "Starts paused" },
+    { icon: "schedule" as const, text: fields.runMode === "unattended" ? "Unattended" : "Interactive" },
     PERMISSION_CHIP[fields.permissionMode],
     { icon: "thread" as const, text: THREAD_CHIP[fields.sessionMode] },
     ...(fields.notify ? [{ icon: "notify" as const, text: "Notify" }] : []),
@@ -575,7 +586,7 @@ function runPresentation(job: ScheduledJobDto, workspace: string | null | undefi
   return {
     verb: "Run",
     subject: job.name,
-    facts: [PERMISSION_CHIP[job.permissionMode], { icon: "thread", text: THREAD_CHIP[job.sessionMode] }, { icon: "time-limit", text: minutes(job.timeoutSeconds) }, ...workspaceChip(workspace)],
+    facts: [{ icon: "schedule", text: job.runMode === "unattended" ? "Unattended" : "Interactive" }, PERMISSION_CHIP[job.permissionMode], { icon: "thread", text: THREAD_CHIP[job.sessionMode] }, { icon: "time-limit", text: minutes(job.timeoutSeconds) }, ...workspaceChip(workspace)],
     body: { text: job.prompt.trim() },
   };
 }
@@ -616,6 +627,7 @@ function updateLines(job: ScheduledJobDto, patch: Partial<ParsedJobFields>, env:
       describeJobSchedule(patch.schedule, env.timeZone) + (next !== null ? `, next run ${runAtText(next, scheduleTimeZone(patch.schedule, env), env.now)}` : ""));
   }
   if (patch.enabled !== undefined) change("Status", status(job.enabled), status(patch.enabled));
+  if (patch.runMode !== undefined) change("Run mode", job.runMode === "unattended" ? "Unattended" : "Interactive", patch.runMode === "unattended" ? "Unattended" : "Interactive");
   if (patch.permissionMode !== undefined) change("Permissions", PERMISSION_TEXT[job.permissionMode], PERMISSION_TEXT[patch.permissionMode]);
   if (patch.sessionMode !== undefined) change("Thread", SESSION_TEXT[job.sessionMode], SESSION_TEXT[patch.sessionMode]);
   if (patch.visibility !== undefined) change("Runs show", VISIBILITY_TEXT[visibilityOf(job)], VISIBILITY_TEXT[patch.visibility]);
@@ -630,6 +642,7 @@ function updateLines(job: ScheduledJobDto, patch: Partial<ParsedJobFields>, env:
 
 function runLines(job: ScheduledJobDto): string[] {
   return [
+    `Run mode: ${job.runMode === "unattended" ? "Unattended" : "Interactive"}`,
     `Permissions: ${PERMISSION_TEXT[job.permissionMode]}`,
     `Thread: ${SESSION_TEXT[job.sessionMode]}`,
     `Prompt: ${quotedPrompt(job.prompt)}`,
@@ -662,6 +675,12 @@ export async function scheduledJobTool(
   approve: ScheduledJobApprover,
   deps: ScheduledJobToolDeps | null = configuredDeps,
 ): Promise<McpTextResult> {
+  const args = asRecord(rawArgs);
+  // Only another machine's workspace routes elsewhere: a local workspaceId is still ignored (the session's workspace wins).
+  if (name === 'create_scheduled_job' && crossMachineReference(args.workspaceId)) {
+    if (caller.nodeId && deps?.isScheduledRunNode(caller.nodeId)) return codedErrorResult('UNSUPPORTED', 'scheduled jobs cannot be managed from inside a scheduled run');
+    return createJobElsewhere(caller, args);
+  }
   return runTool(name, (d) => chatScope(caller, d), rawArgs, approve, deps);
 }
 
@@ -680,6 +699,10 @@ export async function assistantScheduledJobTool(
   approve: ScheduledJobApprover,
   deps: ScheduledJobToolDeps | null = configuredDeps,
 ): Promise<McpTextResult> {
+  const args = asRecord(rawArgs);
+  if (name === 'create_scheduled_job' && crossMachineReference(args.workspaceId)) {
+    return createJobElsewhere({ ...caller, workspaceId: caller.nodeId ? getNode(caller.nodeId)?.workspace_id ?? null : null, isAgentRun: false, assistant: true }, args);
+  }
   return runTool(name, () => assistantScope(caller), rawArgs, approve, deps);
 }
 
@@ -731,21 +754,6 @@ function listJobs(deps: ScheduledJobToolDeps, scope: JobScope, args: Record<stri
   });
 }
 
-/**
- * The chat's running turn read content from outside the conversation (an
- * untrusted source: services/turnTrust.ts), or its live session took in
- * check-in material on an earlier turn; a read that fails counts as one.
- */
-function readOutsideContent(nodeId: string): boolean {
-  try {
-    return activeCompanionTaint(nodeId) !== null || activeTurnTrust(nodeId)?.untrusted === true;
-  } catch {
-    return true;
-  }
-}
-
-/** Why a create asks although the user's setting does not. */
-const OUTSIDE_CONTENT_LINE = "Michi asks because this conversation read content from outside it.";
 const OUTSIDE_CONTENT_NOTE = "This conversation read outside content";
 
 /** A note goes before the quoted prompt, which must stay the last line (the card reads it to the end). */
@@ -767,7 +775,7 @@ async function createJob(
 ): Promise<McpTextResult> {
   refuseInTemporaryChat(scope, "no job was created");
   const workspace = scope.createWorkspace(args);
-  const input = { ...pickFields(args), workspaceId: workspace.id };
+  const input = { ...pickJobFields(args), workspaceId: workspace.id };
   // Validate first so the user is never asked to approve something invalid,
   // and so the card shows the saved values (defaults applied).
   const fields = deps.scheduler.validateCreate(input);
@@ -807,7 +815,7 @@ async function updateJob(
 ): Promise<McpTextResult> {
   const jobId = requireJobId(args);
   const job = ownJob(deps, scope, jobId);
-  const patch = pickFields(args);
+  const patch = pickJobFields(args);
   if (Object.keys(patch).length === 0) throw new CodedToolError("INVALID_ARGUMENT", "pass at least one field to change");
   const changed = deps.scheduler.validateUpdate(job.id, patch);
   const keys = Object.keys(changed);
@@ -855,7 +863,7 @@ async function runJob(
   return jsonResult({
     status: "started",
     runId: run.id,
-    next: "The run opens its own thread in the job's workspace. Call list_scheduled_jobs with this jobId later to see its result; do not wait in a loop.",
+    next: `The run opens ${visibilityOf(job) === "scheduled" ? "only in Scheduled" : "in the job's workspace"}. Call list_scheduled_jobs with this jobId later to see its result; do not wait in a loop.`,
   });
 }
 

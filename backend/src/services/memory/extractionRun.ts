@@ -5,6 +5,7 @@ import type { AgentRuntime } from '../../agents/types';
 import { isAssistantWorkspace } from '../../assistant/identity';
 import { workspaceOwnerMatches } from '../agentOwner';
 import { parseTurnMessage, readableTurnsFrom, turnMessageBounds } from '../conversationUpdates';
+import { WITHOUT_AGENT_RUN_WAKES_SQL } from '../conversationFeed';
 import { getDb, runInTransaction } from '../db';
 import { getAiGlobalContext } from '../dbRepository';
 import { log } from '../logger';
@@ -764,8 +765,8 @@ export function readExtractionTurn(location: TurnLocation, ownerUserId: string):
     const { metadata } = parsed;
     const initial = row.id === location.userMessageId;
     if (row.role === 'user') {
-      // An Agent Run wake's prompt is Michi's, not the person's words.
-      if (metadata?.agentRunWake !== undefined) continue;
+      // An Agent Run's or a CR follow's wake prompt is Michi's, not the person's words.
+      if (metadata?.agentRunWake !== undefined || metadata?.crWake !== undefined) continue;
       if (row.head.trim()) user.push(row.head);
       if (initial) {
         userAt = row.created_at;
@@ -1121,8 +1122,8 @@ const UNREADABLE_RECEIPT = 'unreadable';
 /** A turn of the conversation was running at that time. */
 const TURN_RAN_AT_SQL = 'SELECT 1 FROM turns WHERE node_id = ? AND started_at <= ? AND (completed_at IS NULL OR completed_at > ?) LIMIT 1';
 /** The conversation's turns after a position that had completed by then: what waited when a run was planned. */
-const WAITING_AT_SQL = `SELECT COUNT(*) AS n FROM turns WHERE node_id = ? AND status = 'completed' AND user_message_id IS NOT NULL
-  AND completion_seq > ? AND completed_at <= ?`;
+const WAITING_AT_SQL = `SELECT COUNT(*) AS n FROM turns t WHERE t.node_id = ? AND t.status = 'completed' AND t.user_message_id IS NOT NULL
+  AND t.completion_seq > ? AND t.completed_at <= ? ${WITHOUT_AGENT_RUN_WAKES_SQL}`;
 
 /**
  * The user came back to the run's conversation and typed in it after the run

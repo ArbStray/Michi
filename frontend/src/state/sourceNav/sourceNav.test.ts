@@ -8,7 +8,7 @@ vi.mock('sonner', () => ({ toast }));
 
 import {
   claimSourceJump, dismissSourceBack, getSourceNavState, openConversationFromSpaces, openExactSourcePopover, openPopoverSource, openThreadCard,
-  registerSourceNavigator, requestMessageJump, resetSourceNavForTests, returnToSourceOrigin, useSourceJump, type SourceOrigin,
+  registerSourceNavigator, requestMessageJump, resetSourceNavForTests, restoreScroll, returnToSourceOrigin, useSourceJump, type SourceOrigin,
 } from './sourceNav';
 
 const origin: SourceOrigin = { kind: 'page', backendConnectionId: 'local', workspaceId: 'ws-1', pageId: 'p1', title: 'Michi 0.9 发布' };
@@ -125,6 +125,22 @@ describe('source navigation', () => {
     act(() => { dismissSourceBack(); });
     rerender();
     expect(result.current).toBeNull();
+  });
+
+  it('keeps trying to restore the scroll for three seconds on a 120Hz display', () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length; });
+    const doc = scroller(0);
+    Object.defineProperty(doc, 'scrollHeight', { configurable: true, value: 900 });
+    restoreScroll({ selector: '.terminal-content-col .michi-doc', top: 1200 });
+    // A frame every 8.3ms; the page is tall enough to hold the position after 2s.
+    while (frames.length && now < 2000) { now += 1000 / 120; frames.shift()!(now); }
+    Object.defineProperty(doc, 'scrollHeight', { configurable: true, value: 2400 });
+    while (frames.length && now < 4000) { now += 1000 / 120; frames.shift()!(now); }
+    expect(doc.scrollTop).toBe(1200);
+    vi.restoreAllMocks();
   });
 
   it('Back returns to the page at the scroll position it had and clears the bar; closing the bar only clears it', async () => {

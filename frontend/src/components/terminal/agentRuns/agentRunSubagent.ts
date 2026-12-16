@@ -1,4 +1,4 @@
-import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial, michiBareToolName } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunStatus, AgentRunWaitingReason, isAgentRunTerminal, isDelegatedSubagentRun, latestRunPermissionDenial, michiBareToolName, upgradeStoredToolCall } from 'michi-shared';
 import type { AgentRunDtoV1, AgentRunEventV1, AgentRunInteractionDtoV1, JsonValue, SubagentActivity, SubagentInfo, SubagentSource } from 'michi-shared';
 import { backendEntityId, serverEntityId } from '../../../config/backendIdentity';
 import { agentResourceKey, type AgentResourceIdentity } from '../../../state/agentIdentity';
@@ -101,7 +101,8 @@ function runToolCalls(events: readonly AgentRunEventV1[]): ToolCallState[] {
     };
     if (!['in_progress', 'pending', 'running'].includes(status) && next.endedAt === undefined) next.endedAt = event.createdAt;
     if (prior) byId.delete(id);
-    byId.set(id, next);
+    // A Run stored before the runtime layer normalized kinds keeps its runtime's own.
+    byId.set(id, upgradeStoredToolCall(next));
   }
   return [...byId.values()].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
 }

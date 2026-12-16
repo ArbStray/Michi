@@ -16,6 +16,7 @@ import { chatOwner } from './helpers/owners';
 import { getRuntimeManager } from '../src/agents/sessionRegistry';
 import { registerRuntime } from '../src/agents/registry';
 import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descriptors';
+import { UI_ONLY_SERVER_PREFS } from 'michi-shared';
 import { getAgentConfig, updateAgentConfig } from '../src/services/agentConfig';
 
 const caller = { nodeId: 'node-settings', ownerUserId: null };
@@ -60,7 +61,7 @@ test('field-level conflicts preserve manual changes while other requested fields
     assert.equal(getNotificationLevel(), 'approval-only');
     assert.equal(readPrefs()?.notifications, 'approval-only');
     assert.equal((await update([change('messageFontSize', '16', '18')])).isError, undefined);
-    assert.deepEqual(events, ['notifications', 'messageFontSize']);
+    assert.deepEqual(events, ['prefs', 'prefs']);
     assert.equal((await update([change('messageFontSize', '18', '80')])).isError, true);
     assert.equal(readPrefs()?.messageFontSize, 18);
     assert.equal((await update([change('permissionMode', 'ask', 'trust')])).isError, true);
@@ -95,5 +96,107 @@ test('hosted reads and updates cannot cross owners or expose installation-wide p
     const read = await chatSettingsTool('read_settings', alice, {});
     assert.doesNotMatch(read.content[0]!.text, /messageFontSize|userInstructions/);
     assert.equal((await chatSettingsTool('update_settings', alice, { changes: [change('messageFontSize', '18', '15')] })).isError, true);
-  } finally { if (previous === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = previous; }
+  } finally { getDb().prepare("UPDATE workspaces SET owner_user_id=NULL WHERE id='ws'").run(); if (previous === undefined) delete process.env.MICHI_CLOUD; else process.env.MICHI_CLOUD = previous; }
+});
+
+
+test('new free prefs validate their own types and ranges and run the shared prefs effects', async () => {
+  const { setPrefsWrittenHandler } = await import('../src/services/prefsApply');
+  let applied = 0;
+  setPrefsWrittenHandler(() => { applied += 1; });
+  writePrefs({ terminalPalette: 'slate', followUpCount: 3, focusDim: 20 });
+  for (const item of [change('terminalPalette', 'slate', 'bone'), change('followUpCount', '3', '2'), change('focusDim', '20', '35')]) {
+    assert.equal((await update([item])).isError, undefined);
+  }
+  assert.equal(applied, 3);
+  for (const item of [change('terminalPalette', 'bone', 'made-up'), change('followUpCount', '2', '4'), change('focusDim', '35', '101'), change('paneRules', 'true', 'yes')]) {
+    const result = await update([item]);
+    assert.equal(JSON.parse(result.content[0]!.text).changes[0].status, 'invalid');
+  }
+  setPrefsWrittenHandler(() => {});
+});
+
+test('one single-use card covers a batch, enables Agent Runs, and rechecks values after the wait', async () => {
+  const { CustomAgentsFeatureGate } = await import('../src/services/customAgentsFeatureGate');
+  const { setPrefsWrittenHandler } = await import('../src/services/prefsApply');
+  const gate = new CustomAgentsFeatureGate();
+  setPrefsWrittenHandler(() => { gate.apply(readPrefs()); });
+  writePrefs({ enableAgentRuns: false, trashTTLDays: 30 });
+  let cards = 0;
+  const result = await chatSettingsTool('update_settings', caller, { changes: [
+    change('enableAgentRuns', 'false', 'true'), change('trashTTLDays', '30', '7'),
+  ] }, async (request) => {
+    cards += 1;
+    assert.deepEqual(request.lines, ['Agent Runs: “false” → “true”', 'Trash retention in days: “30” → “7”']);
+    return { approved: true };
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(cards, 1);
+  assert.equal(gate.isEnabled(), true);
+  const conflict = await chatSettingsTool('update_settings', caller, { changes: [change('trashTTLDays', '7', '90')] }, async () => {
+    writePrefs({ trashTTLDays: 14 });
+    return { approved: true };
+  });
+  assert.equal(JSON.parse(conflict.content[0]!.text).changes[0].status, 'conflict');
+  assert.equal(readPrefs()?.trashTTLDays, 14);
+  setPrefsWrittenHandler(() => {});
+});
+
+test('declined or unavailable cards write nothing, and UI-only prefs name Settings', async () => {
+  writePrefs({ trashTTLDays: 30 });
+  for (const reason of ['declined', 'unavailable'] as const) {
+    const result = await chatSettingsTool('update_settings', caller, { changes: [change('trashTTLDays', '30', '7')] }, async () => ({ approved: false, reason }));
+    assert.match(result.content[0]!.text, reason === 'unavailable' ? /APPROVAL_UNAVAILABLE/ : /declined/);
+    assert.equal(readPrefs()?.trashTTLDays, 30);
+  }
+  for (const key of ['enableScriptWorkflows', 'claudeCodeMode']) {
+    const result = await update([change(key, 'false', 'true')]);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]!.text, /Settings/);
+  }
+  // Your instructions have their own card tool; Settings, the phone and other machines still save them.
+  const instructions = await update([change('userInstructions', '', 'Be brief.')]);
+  assert.equal(instructions.isError, true);
+  assert.match(instructions.content[0]!.text, /update_user_instructions/);
+  const read = JSON.parse((await chatSettingsTool('read_settings', caller, { query: 'userInstructions' })).content[0]!.text);
+  assert.deepEqual(read.settings.map((setting: { key: string; writable: boolean; tool?: string }) => [setting.key, setting.writable, setting.tool]),
+    [['userInstructions', false, 'update_user_instructions']]);
+  assert.equal(UI_ONLY_SERVER_PREFS.includes('userInstructions'), false);
+});
+
+test('memory settings use their existing services and preserve the conversation mode lock', async () => {
+  const { getMemorySettings } = await import('../src/services/memory/memoryService');
+  const { requestAgentOwnerOrNull } = await import('../src/services/agentOwner');
+  const owner = requestAgentOwnerOrNull(undefined)!;
+  const current = getMemorySettings(owner).mode;
+  assert.equal((await update([change('memory.mode', current, 'off')])).isError, undefined);
+  assert.equal(getMemorySettings(owner).mode, 'off');
+  assert.equal((await update([change('memory.mode', 'off', 'explicit')])).isError, undefined);
+  assert.equal(getMemorySettings(owner).mode, 'auto');
+  const { getExtractionState } = await import('../src/services/memory/extractionRepository');
+  const extraction = getExtractionState(owner).paused ? 'paused' : 'running';
+  const other = extraction === 'paused' ? 'running' : 'paused';
+  assert.equal((await update([change('memory.extraction', extraction, other)])).isError, undefined);
+  assert.equal(getExtractionState(owner).paused, other === 'paused');
+  assert.equal((await update([change('memory.extraction', other, extraction)])).isError, undefined);
+  assert.equal(getExtractionState(owner).paused, extraction === 'paused');
+  const result = await update([change('chat.memory', 'learn', 'off')]);
+  assert.equal(result.isError, true);
+  assert.match(result.content[0]!.text, /memory_mode_locked/);
+});
+
+test('outside content requires a card even for a free preference, and reads report approval', async () => {
+  const { recordUntrustedSource } = await import('../src/services/turnTrust');
+  writePrefs({ paneRules: true });
+  recordUntrustedSource({ nodeId: caller.nodeId!, turnId: 'turn-settings' }, { tool: 'web_search', runtimeId: 'pi' });
+  try {
+    const read = await chatSettingsTool('read_settings', caller, { query: 'paneRules' });
+    assert.equal(JSON.parse(read.content[0]!.text).settings[0].approval, 'card');
+    const result = await chatSettingsTool('update_settings', caller, { changes: [change('paneRules', 'true', 'false')] }, async request => {
+      assert.ok(request.lines.includes('Michi asks because this conversation read content from outside it.'));
+      return { approved: false, reason: 'declined' };
+    });
+    assert.match(result.content[0]!.text, /declined/);
+    assert.equal(readPrefs()?.paneRules, true);
+  } finally { getDb().prepare('DELETE FROM turn_trust WHERE node_id=?').run(caller.nodeId); }
 });

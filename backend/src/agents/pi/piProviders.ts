@@ -9,7 +9,7 @@ import {
 } from "./providerModelDiscovery";
 import { getProviderApiKey } from "../../services/secrets";
 import type { PiModelInfo } from "./piModelTypes";
-import { OPENAI_COMPATIBLE_PROVIDER_ID, isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
+import { OPENAI_COMPATIBLE_PROVIDER_ID, imageInputOf, isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
 import { createHash } from 'node:crypto';
 import { readCustomPiEndpoint, type PiEndpoint } from '../../services/customPiEndpoint';
 import { customEndpointFetch } from './customEndpointFetch';
@@ -418,7 +418,8 @@ export async function listPiModels(provider: string, userId?: string): Promise<P
         );
         if (dynamic && dynamic.length > 0) {
             const piMod = await loadPiAi();
-            return dynamic.map((model) => ({ ...model, ...piModelReasoning(piMod, dynamicOpenRouterModel(model.model_id, model), info.supportsReasoning) }));
+            return dynamic.map((model) => ({ ...model, ...piModelReasoning(piMod, dynamicOpenRouterModel(model.model_id, model), info.supportsReasoning),
+                ...imageInputOf(model.input) }));
         }
         // fall through to static list below
     }
@@ -445,6 +446,8 @@ function toPiModelInfo(
         context_window_tokens:
             typeof model.contextWindow === "number" ? model.contextWindow : undefined,
         ...piModelReasoning(piMod, model, providerSupportsReasoning),
+        // The session reads the same `input` to decide whether the model sees images (PiSession).
+        ...imageInputOf(model.input),
     };
 }
 

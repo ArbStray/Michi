@@ -8,7 +8,7 @@ import { CheckIcon, FastForwardIcon, ShieldAskIcon, ShieldIcon, ShieldOffIcon, t
 import { composerGlyphPx, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { toast } from 'sonner';
-import { displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo } from '../../lib/chatPermissionModes';
+import { displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo, TRUST_WITHOUT_SANDBOX_DESCRIPTION, type DeclaredFullAccess } from '../../lib/chatPermissionModes';
 import { HoverTip } from '../ui/Popover';
 import { BusyLabel } from '../ui/controls';
 import { useElapsed } from '../ui/Loading';
@@ -37,6 +37,8 @@ interface PermissionControlProps {
   runtimeIds: readonly string[];
   /** Runtimes offering Approve for me (approveForMeRuntimeIds of the agent status). */
   approveForMeRuntimeIds?: readonly string[];
+  /** What runtimes that say report about YOLO (declaredFullAccess of the agent status). */
+  fullAccess?: DeclaredFullAccess;
   onChange: (mode: ChatPermissionChoice) => void | Promise<void>;
   disabled?: boolean;
   disabledReason?: string;
@@ -57,7 +59,7 @@ export function ComposerPermissionControl(props: PermissionControlProps) {
   return <PermissionChip {...props} crewOnly={crewOnly} crewStatus={crewStatus} />;
 }
 
-function PermissionChip({ mode, runtimeIds, approveForMeRuntimeIds = [], onChange, disabled = false, disabledReason, compact = false, scope = 'chat', yoloRestartHint, crewOnly, crewStatus }: PermissionControlProps & {
+function PermissionChip({ mode, runtimeIds, approveForMeRuntimeIds = [], fullAccess = {}, onChange, disabled = false, disabledReason, compact = false, scope = 'chat', yoloRestartHint, crewOnly, crewStatus }: PermissionControlProps & {
   crewOnly: boolean; crewStatus: ReturnType<typeof useCrewIntegration>;
 }) {
   const [anchor, setAnchor] = useState<PaneMenuAnchor | null>(null);
@@ -73,7 +75,7 @@ function PermissionChip({ mode, runtimeIds, approveForMeRuntimeIds = [], onChang
       : 'Install the crew-app directory from your Michi installation in Crew, grant sessionApproval, enable and approve Michi MCP Stub / Routed, then restart the Gateway. Chats and approvals stay in Michi.';
     setup = { label, detail };
   }
-  const supportsYolo = runtimeIds.some(supportsChatYolo);
+  const supportsYolo = runtimeIds.some((id) => supportsChatYolo(id, fullAccess));
   const supportsApprove = runtimeIds.some((id) => approveForMeRuntimeIds.includes(id));
   const displayedMode = displayedPermissionChoice(mode, supportsYolo, supportsApprove);
   const label = setup?.label ?? ORDERED_PERMISSION_CHOICES.find((choice) => choice.mode === displayedMode)?.label ?? 'Ask';
@@ -89,7 +91,7 @@ function PermissionChip({ mode, runtimeIds, approveForMeRuntimeIds = [], onChang
       disabled: unsupported,
       danger: choice.mode === 'yolo',
       sublabel: unsupported ? `Not on ${runtimeIds.map((id) => runtimeShortLabel(id) ?? id).join(', ')}` : [
-        choice.mode === 'trust' && !supportsYolo ? 'Approve tool requests automatically.'
+        choice.mode === 'trust' && !supportsYolo ? TRUST_WITHOUT_SANDBOX_DESCRIPTION
           : choice.mode === 'approve' ? `${choice.description}${approveScopeNote}` : choice.description,
         yoloRestartHint && supportsYolo && crossesYolo(choice.mode) ? yoloRestartHint : undefined,
       ].filter(Boolean).join(' '),

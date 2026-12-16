@@ -103,6 +103,7 @@ export interface ReadOnlyRunReach {
   readonly deniedPaths: readonly string[];
   /** Folders outside the cwd it reads without asking: skill folders and the other checkouts of its repository. */
   readonly freeRoots: readonly string[];
+  readonly michiRoots?: readonly string[];
   /**
    * With `secretFiles`: whether every file of the cwd was looked at, so the
    * secret-named ones (an `.env`, a key) are in deniedPaths. Codex's sandbox
@@ -269,10 +270,11 @@ export function readOnlyRunReach(cwd: string, sources: ReadOnlyRunReachSources =
     ...(sources.relocatedCredentials ?? []),
   ].map(canonicalPath);
   const secrets = options.secretFiles ? secretFilesUnder(root) : null;
-  const michi = unique(sources.michiDirs.map(canonicalPath))
-    .flatMap((dir) => denyAround(dir, [root, ...skillRoots]));
+  const michiRoots = unique(sources.michiDirs.map(canonicalPath));
+  const michi = michiRoots.flatMap((dir) => denyAround(dir, [root, ...skillRoots]));
   return {
     cwd: root,
+    michiRoots,
     home: sources.home,
     deniedPaths: unique([...credentials, ...michi, ...(secrets?.files ?? []).map(canonicalPath)]),
     freeRoots: unique([...skillRoots, ...sameRepositoryCheckouts(root).map(canonicalPath)]),

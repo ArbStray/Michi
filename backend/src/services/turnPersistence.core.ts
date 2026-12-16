@@ -31,6 +31,7 @@ import {
   isSilentCollaborationTurn,
   parseBranchOverviewEntries,
   serializeBranchOverviewEntries,
+  type ChatStreamEvent,
   type DurableMessage,
   type DurableTurnSnapshot,
   type TurnInputOrigin,
@@ -46,6 +47,7 @@ import {
   terminalNodeStatus,
   TURN_SQL,
 } from './turnPersistence.recipes';
+import { appendTurnStreamEvents, type TurnWriteSnapshot } from './turnStreamEvents';
 
 // ── DbPrimitives — the kitchen interface ───────────────────────────────────
 
@@ -316,8 +318,8 @@ export interface CoreCheckpointResult {
   turn: CoreTurnRow;
   /**
    * Bytes of the assistant row it rewrote (content, blocks, tool calls,
-   * metadata), which pace the turn's next checkpoint; null when it wrote
-   * nothing.
+   * metadata) and of the stream events it added (turnStreamEvents.ts), which
+   * pace the turn's next checkpoint; null when it wrote nothing.
    */
   payloadBytes: number | null;
 }
@@ -326,7 +328,7 @@ export interface CoreCheckpointResult {
  * Persist a bounded partial snapshot without marking the turn terminal.
  * No-op if the snapshot's seq is not ahead of the stored watermark.
  */
-export function coreCheckpointTurn(db: DbPrimitives, snapshot: DurableTurnSnapshot): CoreCheckpointResult {
+export function coreCheckpointTurn(db: DbPrimitives, snapshot: TurnWriteSnapshot): CoreCheckpointResult {
   return db.runInTransaction(() => {
     const row = getTurnRow(db, snapshot.turnId);
     if (!row) throw new Error(`turn ${snapshot.turnId} has not begun`);
@@ -337,7 +339,8 @@ export function coreCheckpointTurn(db: DbPrimitives, snapshot: DurableTurnSnapsh
     if (row.status !== 'active' || snapshot.lastAppliedSeq < (row.last_seq as number)) return { turn: row, payloadBytes: null };
 
     writeSteeredMessages(db, snapshot);
-    const payloadBytes = writeAssistantSnapshot(db, snapshot, checkpointTurnContent(snapshot));
+    const payloadBytes = writeAssistantSnapshot(db, snapshot, checkpointTurnContent(snapshot))
+      + appendTurnStreamEvents(db, snapshot);
     writeTurnNodeProjection(db, snapshot, false);
 
     const now = Date.now();
@@ -350,7 +353,7 @@ export function coreCheckpointTurn(db: DbPrimitives, snapshot: DurableTurnSnapsh
  * Atomically materialize the canonical terminal snapshot.
  * Throws if the snapshot is still 'active' (caller must set a terminal status).
  */
-export function coreFinalizeTurn(db: DbPrimitives, snapshot: DurableTurnSnapshot): CoreTurnRow {
+export function coreFinalizeTurn(db: DbPrimitives, snapshot: TurnWriteSnapshot): CoreTurnRow {
   if (snapshot.status === 'active') {
     throw new Error(`turn ${snapshot.turnId} cannot finalize while active`);
   }
@@ -366,7 +369,7 @@ export function coreFinalizeTurn(db: DbPrimitives, snapshot: DurableTurnSnapshot
  */
 function finalizeTurnRows(
   db: DbPrimitives,
-  snapshot: DurableTurnSnapshot,
+  snapshot: TurnWriteSnapshot,
   opts: { recordsCompletion: boolean },
 ): CoreTurnRow {
   const row = getTurnRow(db, snapshot.turnId);
@@ -398,8 +401,7 @@ function finalizeTurnRows(
   }
   let completionSeq: number | null = null;
   const scheduledInput = input?.scheduledJobId;
-  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput
-    && !agentRunWakeInput(db, row.user_message_id, snapshot)) {
+  if (snapshot.status === 'completed' && row.user_message_id !== null && !scheduledInput) {
     // Resolve the CURRENT workspace: a node may have moved since this turn began.
     const node = db.get<{ workspace_id: string }>('SELECT workspace_id FROM nodes WHERE id = ?', snapshot.nodeId);
     if (!node) throw new Error(`node ${snapshot.nodeId} does not exist`);
@@ -424,25 +426,26 @@ function finalizeTurnRows(
     completionSeq,
     snapshot.turnId,
   );
+  // The stored `done` carries the completion facts this transaction committed,
+  // as ChatHub's live `done` does (withCompletionFacts), so a replay counts the same.
+  if (snapshot.streamEvents?.length) {
+    const node = db.get<{ completion_seq: unknown; seen_completion_seq: unknown }>(
+      'SELECT completion_seq, seen_completion_seq FROM nodes WHERE id = ?', snapshot.nodeId,
+    );
+    const facts = typeof node?.completion_seq === 'number' && typeof node.seen_completion_seq === 'number'
+      ? { nodeCompletionSeq: node.completion_seq, nodeSeenCompletionSeq: node.seen_completion_seq }
+      : null;
+    appendTurnStreamEvents(db, {
+      ...snapshot,
+      streamEvents: snapshot.streamEvents.map(event => event.event === 'done' && facts
+        ? { ...event, data: { ...event.data, ...facts } } as ChatStreamEvent
+        : event),
+    });
+  }
   return getTurnRow(db, snapshot.turnId)!;
 }
 
 const hasText = (value: unknown): value is string => typeof value === 'string' && value !== '';
-
-/**
- * The turn's user message is an Agent Run wake's prompt
- * (DurableMessageMetadata.agentRunWake): Michi's handoff, not conversation
- * input. Such a turn takes no completion_seq, so the conversation feed
- * (conversationFeed.ts) and its readers (the Companion, memory, page
- * maintenance) leave it out, as they did while a wake turn stored no user
- * message.
- */
-function agentRunWakeInput(db: DbPrimitives, userMessageId: unknown, snapshot: DurableTurnSnapshot): boolean {
-  if (snapshot.userMessage?.metadata?.agentRunWake !== undefined) return true;
-  const stored = db.get<{ wake: unknown }>(`SELECT json_extract(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
-    '$.agentRunWake') AS wake FROM messages WHERE id = ? AND node_id = ?`, userMessageId, snapshot.nodeId);
-  return stored?.wake !== null && stored?.wake !== undefined;
-}
 
 /**
  * isSilentCollaborationTurn for this turn. A continuation Michi sent is
@@ -535,7 +538,7 @@ export type CoreBeginAndFinalizeResult =
  * identity or node holds, and for a turn of that id still active (which only
  * a begin of its own could have left).
  */
-export function coreBeginAndFinalizeTurn(db: DbPrimitives, snapshot: DurableTurnSnapshot): CoreBeginAndFinalizeResult {
+export function coreBeginAndFinalizeTurn(db: DbPrimitives, snapshot: TurnWriteSnapshot): CoreBeginAndFinalizeResult {
   if (snapshot.status === 'active') {
     throw new Error(`turn ${snapshot.turnId} cannot be posted while active`);
   }

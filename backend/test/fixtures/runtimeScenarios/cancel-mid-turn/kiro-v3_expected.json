@@ -1,0 +1,44 @@
+[
+  {
+    "event": "session_state",
+    "data": {
+      "runtimeId": "kiro",
+      "version": "<time>",
+      "nativeEngine": "v3",
+      "commands": [
+        {
+          "name": "clear",
+          "kind": "command",
+          "description": "Start Kiro on a fresh context; the messages stay in Michi"
+        },
+        {
+          "name": "tools",
+          "kind": "command",
+          "description": "Show the tools this chat has"
+        },
+        {
+          "name": "mcp",
+          "kind": "command",
+          "description": "Show the MCP servers and their status"
+        },
+        {
+          "name": "usage",
+          "kind": "command",
+          "description": "Show your Kiro usage"
+        }
+      ]
+    }
+  },
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Working."
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "cancelled"
+    }
+  }
+]

@@ -13,6 +13,7 @@ import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../ma
 import { ChatIcon, CheckIcon } from './icons';
 import { NeedsYouChip } from './chatBlocks/NeedsYouChip';
 import { ApprovalBody, drawsApproval } from './chatBlocks/ApprovalBody';
+import { ApprovalTextDiff } from './chatBlocks/ApprovalTextDiff';
 import { Button } from '../ui/controls';
 import { QuestionContext } from './chatBlocks/QuestionContext';
 import { areShortOptions, askOf, recommendedOf } from './chatBlocks/questionText';
@@ -192,17 +193,16 @@ const INLINE_CHANGE_MAX = 56;
 
 /**
  * A changed fact: the old value struck through and quiet, the new one in full.
- * Short values read on one line (`hourly → daily`); long ones and quoted texts
- * (a prompt) stack as Was / Now so neither is cut short.
+ * Short values read on one line (`hourly → daily`); long facts stack as Was / Now.
+ * Quoted text changes use ApprovalTextDiff.
  */
-function ChangeValue({ before, after, quoted, focusable, onResize }: {
+function ChangeValue({ before, after, focusable, onResize }: {
   before: string;
   after: string;
-  quoted: boolean;
   focusable: boolean;
   onResize?: () => void;
 }) {
-  const stacked = quoted || before.length + after.length > INLINE_CHANGE_MAX;
+  const stacked = before.length + after.length > INLINE_CHANGE_MAX;
   if (!stacked) {
     return (
       <span className="ask-card-detail-value ask-change">
@@ -315,7 +315,11 @@ function QuestionBody({ text, shape, focusable, onResize }: {
       <>
         <span className="ask-card-qtitle">{shape.title}</span>
         <div className="ask-card-details">
-          {shape.details.map((detail, i) => detail.label ? (
+          {shape.details.map((detail, i) => detail.label ? detail.quoted && detail.before !== undefined ? (
+            <div key={i} className="ask-card-detail is-diff">
+              <ApprovalTextDiff label={detail.label} before={detail.before} after={detail.value} />
+            </div>
+          ) : (
             <div key={i} className={`ask-card-detail${detail.quoted ? ' is-quoted' : ''}`}>
               <span className="ask-card-detail-label">{detail.label}</span>
               {detail.before === undefined ? (
@@ -324,7 +328,6 @@ function QuestionBody({ text, shape, focusable, onResize }: {
                 <ChangeValue
                   before={detail.before}
                   after={detail.value}
-                  quoted={!!detail.quoted}
                   focusable={focusable}
                   onResize={onResize}
                 />
@@ -816,6 +819,7 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
                   key={label}
                   variant={label === approval.decline ? 'ghost' : approving ? 'primary' : 'secondary'}
                   danger={approving && approval.danger}
+                  size="decision"
                   className="ask-approval-choice"
                   busy={sending === label}
                   busyLabel={`${label}…`}
@@ -1239,12 +1243,12 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
             </div>
           )}
           <div className="ask-card-actions">
-            <button type="button" className="ui-btn ui-btn--ghost ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--decision ask-card-skip" onClick={handleSkip} aria-disabled={busy} aria-busy={busy}>
               <KeptLabel label={sending === 'skip' ? SKIPPING_LABEL : skipLabel} labels={[skipLabel, SKIPPING_LABEL]} />
             </button>
             <button
               type="button"
-              className="ui-btn ui-btn--primary ask-card-submit"
+              className="ui-btn ui-btn--primary ui-btn--decision ask-card-submit"
               aria-disabled={busy}
               aria-busy={busy}
               onClick={isLastQuestion ? handleSubmit : () => goToStep(safeIdx + 1)}

@@ -49,6 +49,7 @@ describe('hydrateSavedState', () => {
     });
   });
 
+
   it('returns an empty state when version mismatches', () => {
     const hydrated = hydrateSavedState({ version: 99, projects: [], activeProjectId: null, nodes: {} });
     expect(hydrated.projects).toEqual([]);

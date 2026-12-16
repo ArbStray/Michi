@@ -5,6 +5,8 @@ import {
   companionSourceTroubles,
   companionItemRaise,
   companionGroupMatches,
+  backendEntityId,
+  entityConnectionId,
   type CompanionTodayGroup,
   type CompanionCheckinKind,
   type CompanionConfigurableSource,
@@ -12,6 +14,7 @@ import {
   type CompanionItemSubtype,
   type CompanionRunDto,
   type CompanionSettings,
+  type ScheduledRunTarget,
 } from 'michi-shared';
 import { companionClock, companionItemTime, companionItemWaitStart } from './companionView';
 
@@ -26,7 +29,8 @@ import { companionClock, companionItemTime, companionItemWaitStart } from './com
  *   mine     the user's own work, nobody else is blocked: one folded line
  *            per kind.
  *   aside    news, nothing to do: one fold.
- *   health   Michi cannot see, or cannot think: one line per cause, on top.
+ *   health   Michi cannot see, or cannot think, or a machine's sign-in ends
+ *            within the hour: one line per cause, on top.
  *
  * There is no brief: the header counts what waits, and the rows are the same
  * data, so the two can never disagree (the brief's headline was written once
@@ -265,9 +269,25 @@ interface RowSpec {
   member?(item: CompanionItemDto, now: number, name: string): Row;
 }
 
-const open = (label: string, item: CompanionItemDto): CompanionTodayAction | null => (item.target ? { kind: 'open', label, item } : null);
+/**
+ * An item opens its target. A new thread another machine asks to start has no
+ * conversation yet: its row opens the corner card that answers it (CompanionPanel, peerApprovals.ts).
+ */
+export function companionScheduledRunTarget(item: CompanionItemDto): ScheduledRunTarget | null {
+  if (item.subtype !== 'michi_scheduled_failed') return null;
+  const { jobId, runId } = item.facts;
+  const node = item.target?.kind === 'node' ? item.target : null;
+  const workspaceId = node?.workspaceId ?? item.facts.workspaceId;
+  if (typeof jobId !== 'string' || typeof runId !== 'string' || typeof workspaceId !== 'string') return null;
+  const connectionId = entityConnectionId(workspaceId);
+  return { jobId: backendEntityId(connectionId, jobId), runId: backendEntityId(connectionId, runId),
+    workspaceId, nodeId: node?.nodeId ?? null };
+}
+
+const opens = (item: CompanionItemDto) => item.target !== null || companionScheduledRunTarget(item) !== null || typeof item.facts.peerApproval === 'string';
+const open = (label: string, item: CompanionItemDto): CompanionTodayAction | null => (opens(item) ? { kind: 'open', label, item } : null);
 const first = (label: string, items: readonly CompanionItemDto[]): CompanionTodayAction | null => {
-  const target = items.find((item) => item.target !== null);
+  const target = items.find(opens);
   return target ? { kind: 'open', label, item: target } : null;
 };
 const threadsOf = (item: CompanionItemDto): number => factNumber(item, 'threadsAwaitingYou') ?? 1;
@@ -343,6 +363,16 @@ function reviewRow(item: CompanionItemDto): Row {
 /** A failed job's name, out of the title sources/michi.ts gives it ('Scheduled job "<name>" failed'). */
 const jobName = (item: CompanionItemDto): string => item.title.replace(/^Scheduled job "(.+)" (failed|timed out)$/, '$1');
 
+/**
+ * What a group of michi waits is: a conversation that asks, or a request from another machine
+ * (facts.peerApproval: a thread, an Agent Run or a scheduled job, none of them a conversation yet).
+ */
+const waitingNouns = (items: readonly CompanionItemDto[]): string => {
+  const requests = items.filter((item) => typeof item.facts.peerApproval === 'string').length;
+  const conversations = items.length - requests;
+  return [conversations ? plural(conversations, 'conversation') : '', requests ? plural(requests, 'request') : ''].filter(Boolean).join(' and ');
+};
+
 /** What each row of "Waiting on you" says, and the one step it offers. */
 const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
   'pipeline-prod': {
@@ -376,7 +406,7 @@ const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
   'michi-waiting': {
     one: (item) => ({ title: item.title, ...waitWords(item), action: open(item.facts.wait === 'approval' ? 'Go approve' : 'Go answer', item) }),
     many: (items) => ({
-      title: `${items.length} conversations need you`,
+      title: `${waitingNouns(items)} need you`,
       summary: list(items.map((item) => `${item.title} (${item.facts.wait === 'approval' ? 'approval' : 'answer'})`)),
       action: first('Start with the oldest', items),
     }),
@@ -524,7 +554,7 @@ const ASIDE_GROUPS: Readonly<Record<string, (items: readonly CompanionItemDto[])
 
 // ── health ──────────────────────────────────────────────────────────────────
 
-/** The sources Authentication's session stands in front of (the local conversations need none). */
+/** The sources Auth's session stands in front of (the local conversations need none). */
 const AUTH_SOURCES: readonly CompanionConfigurableSource[] = Object.freeze(['cr', 'pipeline', 'email', 'calendar']);
 
 const CHECKIN_KINDS: ReadonlySet<CompanionCheckinKind> = new Set(COMPANION_CHECKIN_KINDS);

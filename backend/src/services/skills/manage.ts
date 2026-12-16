@@ -64,6 +64,13 @@ function invalidName(name: string): SkillLibraryError {
   return new SkillLibraryError('invalid_skill', `"${name}" is not a skill name. ${problem}`, [problem]);
 }
 
+/** Validate an approval's complete SKILL.md without changing the library. */
+export function validateLibrarySkillContent(name: string, content: string): void {
+  requireLibrary();
+  if (!isValidSkillName(name)) throw invalidName(name);
+  validated(name, content);
+}
+
 /** Replace a SKILL.md whole, keeping its mode; a linked one is written where it points. */
 function writeSkillFile(file: string, content: string): void {
   writeFileAtomicSync(file, content, { mode: 'preserve', followSymlink: true });
@@ -90,8 +97,7 @@ function withoutSetting(state: SkillsState, name: string): SkillsState {
 /** A new skill, on. */
 export function createLibrarySkill(name: string, content: string): LibrarySkill {
   requireLibrary();
-  if (!isValidSkillName(name)) throw invalidName(name);
-  validated(name, content);
+  validateLibrarySkillContent(name, content);
   const root = skillLibraryRoot();
   const dir = path.join(root, name);
   if (exists(dir)) throw nameTaken(name);

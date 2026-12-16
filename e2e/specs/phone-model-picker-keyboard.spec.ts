@@ -7,7 +7,9 @@ const COMPOSER = '.terminal-dashboard .terminal-composer';
 // is simulated: the visual viewport never shrinks, so the field is kept by
 // its focus under a finger alone.
 test('a finger on the model chip and its rows leaves the field focused', async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ baseURL, viewport: { width: 440, height: 900 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ baseURL, viewport: { width: 440, height: 900 }, hasTouch: true, isMobile: true,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1',
+  });
   const page = await context.newPage();
   await installMockApi(page, { custom: async (route) => {
     if (!new URL(route.request().url()).pathname.endsWith('/agent/status')) return false;

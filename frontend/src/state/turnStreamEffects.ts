@@ -1,5 +1,7 @@
 import { backendConnectionIdForWorkspace } from '../config/backendConnections';
 import { invalidateTurnPageReceipt, parseTurnPageInvalidation } from '../lib/turnPageReceipt';
+import { fetchAutoContinuePlan } from '../services/api/autoContinue';
+import type { ChatAction } from './chatTypes';
 import { reportRemoteCredentialError, reportRemoteRuntimeReady } from './remoteAuthentication';
 
 interface ToolFrame {
@@ -27,15 +29,22 @@ export interface TurnStreamEffects {
   runtimeMessage(text: string): void;
   /** The turn ended: one that completed without a credential error clears its connection's sign-in notice. The next turn starts clean. */
   end(completed: boolean): void;
+  /**
+   * The turn failed: its backend is asked whether Michi will continue it by
+   * itself (a usage limit's reset, a throttle's backoff, Auth's sign-in),
+   * and the failed line shows the answer (`error-plan`).
+   */
+  failed(turnId: string | undefined): void;
 }
 
 /**
  * What a turn's stream does outside chat state, run alike by the sending
  * window's runner and by the binding of a turn it observes.
  */
-export function createTurnStreamEffects({ nodeId, workspaceId }: {
+export function createTurnStreamEffects({ nodeId, workspaceId, dispatch }: {
   nodeId: string;
   workspaceId: () => string | undefined;
+  dispatch?: (action: ChatAction) => void;
 }): TurnStreamEffects {
   let credentialFailed = false;
   // A tool's title, input and output can arrive in separate frames.
@@ -63,6 +72,13 @@ export function createTurnStreamEffects({ nodeId, workspaceId }: {
       if (completed && !credentialFailed) reportRemoteRuntimeReady(nodeId);
       credentialFailed = false;
       toolStates.clear();
+    },
+    failed(turnId) {
+      if (!dispatch || !turnId) return;
+      // The backend schedules it once the turn is final, just after this frame; the answer waits for a sign-in check.
+      fetchAutoContinuePlan(nodeId).then((waiting) => {
+        dispatch({ type: 'error-plan', nodeId, turnId, plan: waiting?.turnId === turnId ? waiting.plan : null });
+      }).catch(() => { /* An older backend, or unreachable: the line stays a plain failure. */ });
     },
   };
 }

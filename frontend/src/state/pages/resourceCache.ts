@@ -14,6 +14,7 @@ interface Entry<T> {
   snapshot: ResourceSnapshot<T>;
   generation: number;
   listeners: Set<() => void>;
+  pending: { controller: AbortController; promise: Promise<void>; version?: unknown } | null;
 }
 
 const entries = new Map<string, Entry<unknown>>();
@@ -25,6 +26,7 @@ function entry<T>(key: string): Entry<T> {
       snapshot: { data: null, status: 'loading', error: null, stale: false },
       generation: 0,
       listeners: new Set(),
+      pending: null,
     };
     entries.set(key, current as Entry<unknown>);
   }
@@ -54,7 +56,17 @@ export function useResource<T>(key: string): ResourceSnapshot<T> {
 }
 
 export function startResourceRead(key: string): number {
-  const current = entry(key);
+  return beginResourceRead(entry(key), null);
+}
+
+/** Whether loadResource still owns a read for this key. */
+export function isResourceReadInFlight(key: string): boolean {
+  return entry(key).pending !== null;
+}
+
+function beginResourceRead<T>(current: Entry<T>, pending: Entry<T>['pending']): number {
+  current.pending?.controller.abort();
+  current.pending = pending;
   current.generation += 1;
   publish(current, {
     ...current.snapshot,
@@ -71,6 +83,7 @@ export function startResourceRead(key: string): number {
 export function commitResourceRead<T>(key: string, generation: number, data: T): boolean {
   const current = entry<T>(key);
   if (current.generation !== generation) return false;
+  current.pending = null;
   publish(current, { data, status: 'ready', error: null, stale: false });
   return true;
 }
@@ -78,6 +91,7 @@ export function commitResourceRead<T>(key: string, generation: number, data: T):
 export function retainResource(key: string, generation: number): boolean {
   const current = entry(key);
   if (current.generation !== generation) return false;
+  current.pending = null;
   publish(current, { ...current.snapshot, status: current.snapshot.data === null ? 'error' : 'ready', error: null, stale: false });
   return true;
 }
@@ -85,6 +99,7 @@ export function retainResource(key: string, generation: number): boolean {
 export function failResourceRead(key: string, generation: number, error: unknown): boolean {
   const current = entry(key);
   if (current.generation !== generation) return false;
+  current.pending = null;
   const message = error instanceof Error ? error.message : 'Could not load this resource';
   publish(current, {
     data: current.snapshot.data,
@@ -98,18 +113,40 @@ export function failResourceRead(key: string, generation: number, error: unknown
 /**
  * Reads `load` into `key`: a read started later wins, and a failed read
  * keeps the last data, marked stale. A read aborted through `signal` changes
- * nothing.
+ * nothing. Shared readers can join an in-flight read of the same version.
+ * Poll holders own the request: the last holder leaving aborts it.
  */
-export function loadResource<T>(key: string, load: () => Promise<T>, signal?: AbortSignal): Promise<void> {
-  const generation = startResourceRead(key);
-  return load().then(
-    (data) => { commitResourceRead(key, generation, data); },
-    (error: unknown) => { if (!signal?.aborted) failResourceRead(key, generation, error); },
-  );
+export function loadResource<T>(
+  key: string,
+  load: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+  { dedupe = false, version }: { dedupe?: boolean; version?: unknown } = {},
+): Promise<void> {
+  const current = entry<T>(key);
+  if (dedupe && current.pending && current.pending.version === version) return current.pending.promise;
+  const controller = new AbortController();
+  const pending = { controller, version, promise: Promise.resolve() };
+  const generation = beginResourceRead(current, pending);
+  const abort = () => {
+    controller.abort();
+    if (current.pending === pending) {
+      current.pending = null;
+      current.generation += 1;
+    }
+  };
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  pending.promise = load(controller.signal).then(
+    (data) => { if (!controller.signal.aborted) commitResourceRead(key, generation, data); },
+    (error: unknown) => { if (!controller.signal.aborted) failResourceRead(key, generation, error); },
+  ).finally(() => { signal?.removeEventListener('abort', abort); });
+  return pending.promise;
 }
 
 export function writeResource<T>(key: string, data: T): void {
   const current = entry<T>(key);
+  current.pending?.controller.abort();
+  current.pending = null;
   current.generation += 1;
   publish(current, { data, status: 'ready', error: null, stale: false });
 }
@@ -131,13 +168,14 @@ const pollers = new Map<string, { holders: PollHolder[]; stop: () => void }>();
  */
 export function resetResourcesForTests(): void {
   for (const poller of pollers.values()) poller.stop();
+  for (const current of entries.values()) current.pending?.controller.abort();
   pollers.clear();
   entries.clear();
 }
 
 /**
  * One visible-tab poll and focus refresh per key, however many readers mount
- * it; each mount still reads on its own mount and page events. The poll runs
+ * it; callers can join mount and page-event reads through loadResource. The poll runs
  * the newest reader that doesn't defer to a remote's first paint.
  */
 export function pollResource(key: string, intervalMs: number, refresh: () => void, { deferred = false } = {}): () => void {
@@ -163,6 +201,12 @@ export function pollResource(key: string, intervalMs: number, refresh: () => voi
     if (owned.holders.length === 0 && pollers.get(key) === owned) {
       owned.stop();
       pollers.delete(key);
+      const current = entry(key);
+      if (current.pending) {
+        current.pending.controller.abort();
+        current.pending = null;
+        current.generation += 1;
+      }
     }
   };
 }

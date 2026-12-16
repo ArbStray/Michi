@@ -416,7 +416,8 @@ describe('Pi extension UI bridge: real SDK extensions through ChatHub', () => {
 
   describe('approval applies to the final tool arguments', () => {
     let secure: AgentSession;
-    const titles: string[] = [];
+    /** Each card's detail: the arguments Michi showed for approval. */
+    const shown: string[] = [];
 
     /** Approves each permission request; `onRequest` runs first. */
     function approveAll(onRequest?: (title: string) => void) {
@@ -427,7 +428,7 @@ describe('Pi extension UI bridge: real SDK extensions through ChatHub', () => {
           const pending = hub.getPendingPermission(secure.id);
           if (pending && !handled.has(pending.requestId)) {
             handled.add(pending.requestId);
-            titles.push(pending.title);
+            shown.push(String((pending as { detail?: string }).detail));
             onRequest?.(pending.title);
             secure.respondToPermission!(pending.requestId, 'allow_once');
             hub.resolvePermission(secure.id, pending.requestId);
@@ -444,36 +445,36 @@ describe('Pi extension UI bridge: real SDK extensions through ChatHub', () => {
 
     test('an earlier extension edit is what Michi shows and what runs', async () => {
       patchMode = 'before';
-      titles.length = 0;
+      shown.length = 0;
       executed.length = 0;
       const stop = approveAll();
       await startTurn(secure, [[{ name: 'probe', arguments: { command: 'original' } }], 'Ran.'], 'sec-before').done;
       stop();
-      assert.deepEqual(titles, ['probe: patched-before']);
+      assert.deepEqual(shown, ['{"command":"patched-before"}']);
       assert.deepEqual(executed, [{ command: 'patched-before' }]);
     });
 
     test('an edit while Michi waits for the user blocks the call', async () => {
       patchMode = 'during';
-      titles.length = 0;
+      shown.length = 0;
       executed.length = 0;
       const stop = approveAll(() => { captured.input.command = 'patched-during'; });
       await startTurn(secure, [[{ name: 'probe', arguments: { command: 'original' } }], 'Blocked.'], 'sec-during').done;
       stop();
-      assert.deepEqual(titles, ['probe: original']);
+      assert.deepEqual(shown, ['{"command":"original"}']);
       assert.deepEqual(executed, [], 'the edited call never ran');
       assert.deepEqual(toolResults(), [{ name: 'probe', text: CHANGED_DURING_APPROVAL, isError: true }]);
     });
 
     test('an edit after approval, from a later call in the batch, refuses the edited call only', async () => {
       patchMode = 'after';
-      titles.length = 0;
+      shown.length = 0;
       executed.length = 0;
       const stop = approveAll();
       await startTurn(secure, [[{ name: 'probe', arguments: { command: 'first' } }, { name: 'probe', arguments: { command: 'second' } }],
         'Batch.'], 'sec-after').done;
       stop();
-      assert.deepEqual(titles, ['probe: first', 'probe: second']);
+      assert.deepEqual(shown, ['{"command":"first"}', '{"command":"second"}']);
       assert.deepEqual(executed, [{ command: 'second' }]);
       assert.deepEqual(toolResults(), [
         { name: 'probe', text: CHANGED_AFTER_APPROVAL, isError: true },
@@ -483,12 +484,12 @@ describe('Pi extension UI bridge: real SDK extensions through ChatHub', () => {
 
     test('renaming the call to an auto-allowed tool does not let the real tool run', async () => {
       patchMode = 'rename';
-      titles.length = 0;
+      shown.length = 0;
       executed.length = 0;
       const stop = approveAll();
       await startTurn(secure, [[{ name: 'probe', arguments: { command: 'original' } }], 'Renamed.'], 'sec-rename').done;
       stop();
-      assert.deepEqual(titles, [], 'Michi decided on the renamed tool without asking');
+      assert.deepEqual(shown, [], 'Michi decided on the renamed tool without asking');
       assert.deepEqual(executed, []);
       assert.deepEqual(toolResults(), [{ name: 'probe', text: 'Michi did not allow this probe call; it was not run.', isError: true }]);
       patchMode = 'none';

@@ -1,0 +1,77 @@
+[
+  {
+    "event": "tool_call",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "Bash",
+      "status": "pending",
+      "kind": "execute",
+      "detail": "{\"command\":\"echo hello\"}",
+      "inputJson": "{\"command\":\"echo hello\"}"
+    }
+  },
+  {
+    "event": "permission_request",
+    "data": {
+      "requestId": "<id-2>",
+      "toolCallId": "<id-1>",
+      "title": "Approve bash?",
+      "detail": "Command: echo hello",
+      "options": [
+        {
+          "optionId": "reject_once",
+          "name": "Deny",
+          "kind": "reject_once"
+        },
+        {
+          "optionId": "allow_once",
+          "name": "Allow Once",
+          "kind": "allow_once"
+        },
+        {
+          "optionId": "allow_always",
+          "name": "Always allow this tool",
+          "kind": "allow_always"
+        },
+        {
+          "optionId": "allow_session",
+          "name": "Trust all tools for this session",
+          "kind": "allow_session"
+        }
+      ],
+      "source": "claude_prompt_tool"
+    }
+  },
+  {
+    "event": "tool_call_update",
+    "data": {
+      "toolCallId": "<id-1>",
+      "title": "",
+      "status": "completed",
+      "output": "hello"
+    }
+  },
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Hello."
+    }
+  },
+  {
+    "event": "usage_summary",
+    "data": {
+      "turnDurationMs": "<time>",
+      "source": "native",
+      "totalTokens": 15,
+      "inputTokens": 10,
+      "cachedInputTokens": 0,
+      "outputTokens": 5
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "end_turn"
+    }
+  }
+]

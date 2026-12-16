@@ -20,6 +20,9 @@ import './WorkflowRunCard.css';
 
 const MONO = 'var(--font-mono)';
 
+/** A script ask's answers as the card's Buttons: the first firm (the accent fill), a rejection quiet. */
+const ANSWER_BUTTON = { primary: 'primary', reject: 'ghost', other: 'secondary' } as const;
+
 /** An answer's weight: the first is the one to give, a rejection stays quiet. */
 function optionVariant(kind: string | undefined, primary: boolean): 'reject' | 'primary' | undefined {
   if (kind?.startsWith('reject')) return 'reject';
@@ -79,36 +82,34 @@ function ApprovalRow({ run, approval, busy, onAnswer }: {
       aria-label={`${approval.kind === 'question' ? 'Answer needed' : approval.kind && approval.kind !== 'tool' ? 'Decision needed' : 'Approval needed'}: ${approval.title}`}
       data-kind={approval.kind ?? 'tool'}
       data-testid="workflow-approval"
-      style={{ borderLeft: '2px solid var(--term-select)', background: 'var(--term-alt)', padding: '7px 10px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
+      style={{ borderLeft: '2px solid var(--term-select)', background: 'var(--term-alt)', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
-        <span style={{ fontSize: 'var(--fs-sm)', fontWeight: 600, color: 'var(--term-fg)' }}>{approval.title}</span>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '2px 8px', minWidth: 0 }}>
+        <span style={{ fontSize: 'var(--fs-lg)', fontWeight: 600, color: 'var(--term-fg)', overflowWrap: 'anywhere' }}>{approval.title}</span>
         {source.label && (
-          <span title={source.title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>
+          <span title={source.title} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 'var(--fs-sm)', color: 'var(--term-muted)' }}>
             {source.runtime && <RuntimeDot runtimeId={source.runtime} />}{source.label}
           </span>
         )}
       </div>
       {approval.detail && (
-        <pre className="term-scrollbar" style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontFamily: MONO, fontSize: 'var(--fs-xs)', lineHeight: 1.5, color: 'var(--term-mid)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+        <pre className="term-scrollbar" style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontFamily: MONO, fontSize: 'var(--fs-sm)', lineHeight: 1.5, color: 'var(--term-mid)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
           {approval.detail}
         </pre>
       )}
       {onAnswer && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {toolChoices
             ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={busy} onAnswer={onAnswer} />
             : approval.options.map((option, index) => (
-              <button
+              <Button
                 key={option.optionId}
-                type="button"
                 disabled={busy}
-                className="workflow-approval-option"
-                data-variant={optionVariant(option.kind, index === 0)}
+                variant={ANSWER_BUTTON[optionVariant(option.kind, index === 0) ?? 'other']}
                 onClick={() => onAnswer(approval.id, option.optionId)}
               >
                 {option.name}
-              </button>
+              </Button>
             ))}
         </div>
       )}

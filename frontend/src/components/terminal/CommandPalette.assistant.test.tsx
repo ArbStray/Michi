@@ -123,7 +123,7 @@ describe('CommandPalette and the assistant', () => {
       render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
       search('thread');
       expect(screen.queryByText(paletteRow('Archive current thread'))).toBeNull();
-      expect(screen.queryByText(paletteRow(/Archived thread/))).toBeNull();
+      expect(screen.queryByText(paletteRow(/^Archived thread ▸/))).toBeNull();
       expect(screen.getByText(paletteRow('New thread'))).toBeTruthy();
     } finally {
       palette.active = null;

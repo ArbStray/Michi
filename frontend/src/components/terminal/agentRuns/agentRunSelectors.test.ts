@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, AgentRunWaitingReason, type AgentRunDtoV1 } from 'michi-shared';
 import type { LocatedAgentResource } from '../../../state/agentIdentity';
 import {
-  environmentLabel, profileLabel, runDisplayName, serviceTierLabel,
+  environmentLabel, environmentTier, profileLabel, runDisplayName, serviceTierLabel,
 } from './agentRunSelectors';
 
 const HASH = 'c'.repeat(64);
@@ -45,15 +45,24 @@ describe('agentRunSelectors', () => {
     expect(profileLabel({ version: 1, runtimeId: 'codex', modelId: 'gpt-6.1-sol' })).toBe('Codex gpt-6.1-sol');
   });
 
-  it('labels the execution environment and its writable folders', () => {
+  it('reads the tier a Run ran on from where it worked, and names it with its writable folders', () => {
     const shared = located('a', 'run', AgentRunStatus.Running).value;
+    const at = (environment: Partial<AgentRunDtoV1['executionEnvironment']>) => {
+      const run = { ...shared, executionEnvironment: { ...shared.executionEnvironment, ...environment } };
+      return [environmentTier(run), environmentLabel(run)];
+    };
     // A Run recorded before access was kept reads the workspace it shares.
-    expect(environmentLabel(shared)).toBe('Read-only');
-    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_only' } })).toBe('Read-only');
-    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_write' } })).toBe('In place');
-    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, kind: 'git_worktree', baseCommit: 'abc' } })).toBe('Git worktree');
-    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, kind: 'git_worktree', writable: ['docs'] } })).toBe('Git worktree · 1 folder');
-    expect(environmentLabel({ ...shared, executionEnvironment: { ...shared.executionEnvironment, access: 'read_write', writable: ['docs', 'e2e/specs'] } })).toBe('In place · 2 folders');
+    expect(at({})).toEqual(['read', 'Read-only']);
+    expect(at({ access: 'read_only' })).toEqual(['read', 'Read-only']);
+    // In place, in the workspace folder: never "In place", which named no tier.
+    expect(at({ access: 'read_write' })).toEqual(['folder', 'Workspace folder']);
+    expect(at({ access: 'read_write', writable: ['docs', 'e2e/specs'] })).toEqual(['folder', 'Workspace folder · 2 folders']);
+    expect(at({ access: 'read_write', reach: 'machine' })).toEqual(['full', 'Full access']);
+    expect(at({ kind: 'git_worktree', access: 'read_write', baseCommit: 'abc' })).toEqual(['worktree', 'Git worktree']);
+    expect(at({ kind: 'git_worktree', writable: ['docs'] })).toEqual(['worktree', 'Git worktree · 1 folder']);
+    // A Run from before the four tiers: its environment has no access, and its delegation says write (now read as
+    // Workspace folder). It worked in a worktree of its own, so that is its tier.
+    expect(at({ kind: 'git_worktree', baseCommit: 'abc' })).toEqual(['worktree', 'Git worktree']);
   });
 
   it('names the speed tier a Run asked for, and standard when its model lacks it', () => {

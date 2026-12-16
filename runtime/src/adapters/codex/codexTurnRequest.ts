@@ -2,7 +2,7 @@
 // reads from the result. Pure; the session decides the policy, the text and
 // when the request goes out.
 import type { SkillTurnInvocation } from '../../contract/types';
-import { buildCodexCollaborationMode, isCodexModeKind } from './codexProtocol';
+import { buildCodexCollaborationMode, codexTextInput, isCodexModeKind, type v2 } from './codexProtocol';
 import type { CodexSkillInput } from './codexSkills';
 import { strictOutputSchema } from './codexStructured';
 
@@ -11,11 +11,11 @@ export function codexTurnInput(
   text: string,
   skill: CodexSkillInput | null | undefined,
   images: ReadonlyArray<{ absPath: string }>,
-): Array<Record<string, unknown>> {
+): v2.UserInput[] {
   return [
-    { type: 'text', text },
-    ...(skill ? [{ type: 'skill', name: skill.name, path: skill.path }] : []),
-    ...images.map((img) => ({ type: 'localImage', path: img.absPath })),
+    codexTextInput(text),
+    ...(skill ? [{ type: 'skill' as const, name: skill.name, path: skill.path }] : []),
+    ...images.map((img) => ({ type: 'localImage' as const, path: img.absPath })),
   ];
 }
 
@@ -38,7 +38,7 @@ export function codexTurnServiceTier(chosen: string | null | undefined, offered:
 export function codexTurnStartParams(turn: {
   policy: object;
   threadId: string;
-  input: Array<Record<string, unknown>>;
+  input: v2.UserInput[];
   effort: string | null;
   serviceTier?: string;
   modeId: string | null;

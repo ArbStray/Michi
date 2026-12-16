@@ -7,6 +7,7 @@ import type { UserInputAnswer } from '../../services/chatStreamEvents';
 
 vi.mock('../../state/prefs', () => ({
   usePrefs: () => ({ prefs: { reduceMotion: false } }),
+  useDiffViewPrefs: () => ({ layout: 'split', wrap: false, ignoreWhitespace: true }),
 }));
 
 function req(overrides: Partial<UserInputRequest> = {}): UserInputRequest {
@@ -519,9 +520,8 @@ describe('UserInputBanner', () => {
     render(<UserInputBanner userInput={req({ questions: [{ question: text, options: [{ label: 'Save changes' }, { label: 'Cancel' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
     expect(document.querySelectorAll('.ask-change-before')[0]?.textContent).toBe('Every hour');
     expect(document.querySelectorAll('.ask-change-after')[0]?.textContent).toBe('Every day');
-    // A quoted change stacks as Was / Now.
-    expect(document.querySelector('.ask-change.is-stacked .ask-change-before')?.textContent).toBe('Summarize → old.');
-    expect(screen.getByText('Summarize the archive.')).toBeTruthy();
+    expect(document.querySelector('[data-kind="del"] .diff-view__code')?.textContent).toBe('Summarize → old.');
+    expect(document.querySelector('[data-kind="add"] .diff-view__code')?.textContent).toBe('Summarize the archive.');
   });
 
   it('reads a full prompt over several lines as the last fact, collapsed until opened', () => {
@@ -554,7 +554,7 @@ describe('UserInputBanner', () => {
     expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('Create scheduled job “Sync”?');
   });
 
-  it('reads a changed multi-line prompt as Was / Now, each collapsed on its own', () => {
+  it('reads a changed multi-line prompt as one diff with both sides intact', () => {
     const before = 'Old rules.\n\nKeep them.';
     const after = Array.from({ length: 8 }, (_, i) => `Rule ${i + 1}.`).join('\n');
     const text = [
@@ -567,10 +567,9 @@ describe('UserInputBanner', () => {
       { label: 'Prompt', before, value: after, quoted: true },
     ]);
     render(<UserInputBanner userInput={req({ questions: [{ question: text, options: [{ label: 'Save changes' }], multiSelect: false }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(document.querySelector('.ask-change.is-stacked .ask-change-before')?.textContent).toBe(before);
-    // Only the long new text collapses.
-    expect(screen.getAllByRole('button', { name: /^Show all/ })).toHaveLength(1);
-    expect(document.querySelector('.ask-change-after')?.classList.contains('is-clamped')).toBe(true);
+    expect([...document.querySelectorAll('[data-kind="del"] .diff-view__code')].map((el) => el.textContent).join('\n')).toBe(before);
+    expect([...document.querySelectorAll('[data-kind="add"] .diff-view__code')].map((el) => el.textContent).join('\n')).toBe(after);
+    expect(screen.queryByRole('button', { name: /^Show all/ })).toBeNull();
   });
 
   it('keeps one-line quoted facts apart when no blank line follows', () => {

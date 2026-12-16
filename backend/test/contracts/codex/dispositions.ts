@@ -10,6 +10,8 @@ export interface DispositionGroup {
 // the mismatch instead of editing either official artifact to make them agree.
 export const tsOnlyNotifications: Record<string, string[]> = {
   '0.156.1': ['rawResponse/completed', 'rawResponseItem/completed'],
+  '0.175.0': ['rawResponse/completed', 'rawResponseItem/completed'],
+  '0.177.4': ['rawResponse/completed', 'rawResponseItem/completed'],
 };
 
 export const notifications: DispositionGroup[] = [
@@ -61,8 +63,10 @@ export const notifications: DispositionGroup[] = [
     reason: 'Raw-response subscription is not enabled; ResponseItem is not ThreadItem.' },
   { names: ['command/exec/outputDelta', 'process/outputDelta', 'process/exited', 'fs/changed'],
     disposition: 'ignored', reason: 'Standalone exec/process/fs APIs are not used.' },
+  { names: ['account/rateLimits/updated'], disposition: 'partial',
+    reason: 'Keeps the usage windows so a turn failed on usageLimitExceeded reports when they reset; no usage UI.', test: 'rate limits' },
   { names: ['mcpServer/oauthLogin/completed', 'mcpServer/event/stream/notification', 'account/updated',
-    'account/rateLimits/updated', 'account/login/completed', 'app/list/updated',
+    'account/login/completed', 'app/list/updated',
     'remoteControl/status/changed', 'externalAgentConfig/import/progress', 'externalAgentConfig/import/completed',
     'turn/moderationMetadata'], disposition: 'ignored',
     reason: 'Native account/catalog/OAuth/import/remote-control/metadata UIs are outside this adapter.' },
@@ -70,6 +74,16 @@ export const notifications: DispositionGroup[] = [
     reason: 'Drops the cached skills/list answers; the next listing asks app-server again.', test: 'skills' },
   { names: ['fuzzyFileSearch/sessionUpdated', 'fuzzyFileSearch/sessionCompleted'], disposition: 'ignored',
     reason: 'Native fuzzy-search API is not used.' },
+  { names: ['thread/sample/textDelta'], disposition: 'ignored',
+    reason: 'Provisional text for a thread/sample request on this connection; Michi never sends thread/sample.' },
+  { names: ['thread/search/partial'], disposition: 'ignored',
+    reason: 'Partial rows for a thread/search/stream request on this connection; Michi never sends it and keeps its own search.' },
+  { names: ['thread/prediction/updated'], disposition: 'ignored',
+    reason: 'Result of thread/prediction/request, which Michi never sends; follow-ups are Michi’s own.' },
+  { names: ['thread/readState/changed', 'thread/section/changed'], disposition: 'ignored',
+    reason: 'Native unread position and sidebar sections; Michi keeps its own thread state and never calls readState/update or section/move.' },
+  { names: ['account/gatewayOAuth/changed'], disposition: 'ignored',
+    reason: 'Gateway OAuth login progress for account/gatewayOAuth/login, which Michi never starts; login stays in the Codex CLI.' },
   { names: ['thread/realtime/started', 'thread/realtime/itemAdded', 'thread/realtime/item/started',
     'thread/realtime/item/transcript/delta', 'thread/realtime/item/completed', 'thread/realtime/transcript/delta',
     'thread/realtime/transcript/done', 'thread/realtime/outputAudio/delta', 'thread/realtime/sdp',
@@ -87,7 +101,6 @@ export const requests: DispositionGroup[] = [
     reason: 'Grant an empty subset until permission-profile UI and subset validation are implemented.', test: 'wire fallback' },
   { names: ['mcpServer/elicitation/request'], disposition: 'partial',
     reason: 'Typed forms in a chat become a user-input card naming the server; Runs, URL, verification and untyped forms are declined.', test: 'wire elicitation' },
-  { names: ['currentTime/read'], disposition: 'handled', reason: 'Whole Unix seconds.', test: 'wire fallback' },
   { names: ['item/tool/call', 'account/chatgptAuthTokens/refresh', 'attestation/generate', 'applyPatchApproval', 'execCommandApproval'],
     disposition: 'unsupported', reason: 'Not negotiated/registered, or legacy v1; return JSON-RPC method-not-found, never a command decision.', test: 'wire fallback' },
 ];
@@ -127,7 +140,35 @@ export const responseTypes: Record<string, string> = {
   'item/tool/call': 'DynamicToolCallResponse',
   'account/chatgptAuthTokens/refresh': 'ChatgptAuthTokensRefreshResponse',
   'attestation/generate': 'AttestationGenerateResponse',
-  'currentTime/read': 'CurrentTimeReadResponse',
   applyPatchApproval: 'ApplyPatchApprovalResponse',
   execCommandApproval: 'ExecCommandApprovalResponse',
+};
+
+/**
+ * Server requests the runtime still answers although the current official
+ * schema no longer declares them, because a CLI back to
+ * MIN_TESTED_CODEX_VERSION (runtime codexBinary.ts) can still send them. The
+ * inventory asserts this is exactly the set of CODEX_SERVER_REQUESTS missing
+ * from the baseline. `params` and `response` are copied verbatim from the
+ * protocol.schema.json of `lastCliVersion`: the newest baselined CLI that
+ * declares the method (CLIs between it and the current baseline were not
+ * baselined).
+ */
+export interface CompatibilityMethod {
+  lastCliVersion: string;
+  reason: string;
+  test: string;
+  params: object;
+  response: object;
+}
+
+export const compatibilityRequests: Record<string, CompatibilityMethod> = {
+  'currentTime/read': {
+    lastCliVersion: '0.156.1',
+    reason: 'Absent from the 0.175.0 schema; older CLIs read the client clock with it. Answered with whole Unix seconds.',
+    test: 'wire fallback',
+    params: { properties: { threadId: { type: 'string' } }, required: ['threadId'], title: 'CurrentTimeReadParams', type: 'object' },
+    response: { properties: { currentTimeAt: { description: 'Current time as whole Unix seconds.', format: 'int64', type: 'integer' } },
+      required: ['currentTimeAt'], title: 'CurrentTimeReadResponse', type: 'object' },
+  },
 };

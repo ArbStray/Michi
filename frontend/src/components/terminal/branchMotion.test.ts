@@ -13,7 +13,7 @@ it('recognises only a branch edge created in this moment', () => {
   expect(isFreshBranch(undefined, 'b', now)).toBe(false);
 });
 
-it('holds the parent in the viewport underneath the reduced push', () => {
+it('plays no push under reduced motion: the branch is simply there', () => {
   const parent = document.createElement('div');
   const child = document.createElement('div');
   Object.defineProperty(child, 'offsetLeft', { value: 390 });
@@ -22,7 +22,7 @@ it('holds the parent in the viewport underneath the reduced push', () => {
   document.documentElement.dataset.reduceMotion = 'on';
   try {
     const cancel = playBranchPush(child, parent, null);
-    expect(vi.mocked(parent.animate).mock.calls[0][0]).toEqual(Array(2).fill({ transform: 'translateX(390px)', visibility: 'visible' }));
+    expect(vi.mocked(parent.animate)).not.toHaveBeenCalled();
     cancel();
   } finally { Element.prototype.animate = original; delete document.documentElement.dataset.reduceMotion; }
 });

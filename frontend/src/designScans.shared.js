@@ -263,6 +263,38 @@ export function declarationHits(source, test) {
     .map((declaration) => source.hit(declaration.at, `${declaration.prop}: ${declaration.value}`)));
 }
 
+/** A read of the fully round radius (index.css :root). */
+export const ROUND_RADIUS = /var\(\s*--ui-radius-pill\s*\)/;
+const ROUND_BAR_PX = 8;
+// Round shapes whose size is not in the rule that rounds them: count badges
+// that grow with their number, and the ring a landing branch draws on the
+// phone's pane icon.
+const ROUND_BY_NAME = new Set(['.companion-tab__count', '.companion-fold__count', '.michi-doc-topic__open', '.mobile-pane-icon']);
+const pxOf = (value) => (/^[\d.]+(?:px)?$/.test(value ?? '') ? parseFloat(value) : NaN);
+
+/**
+ * Whether sizes make a round shape: a circle (equal width and height), a
+ * count badge (min-width equal to height) or a bar or thumb at most 8px
+ * thick, which --ui-radius rounds the same. Values are compared as written.
+ */
+export function roundSizes({ width, height, minWidth }) {
+  if (width && width === height) return true;
+  if (minWidth && minWidth === height) return true;
+  return pxOf(width) <= ROUND_BAR_PX || pxOf(height) <= ROUND_BAR_PX;
+}
+
+/** Style rules that take the fully round radius without being a round shape (tokens.md TK-20), each as a finding. */
+export function roundRadiusHits(source, hitAt = (at, shown) => source.hit(at, shown)) {
+  return source.rules.flatMap(({ selectors, declarations }) => {
+    const radius = declarations.find(({ prop, value }) => /^border(?:-\w+-\w+)?-radius$/.test(prop) && ROUND_RADIUS.test(value));
+    if (!radius) return [];
+    const value = (prop) => declarations.findLast((declaration) => declaration.prop === prop)?.value;
+    const round = roundSizes({ width: value('width'), height: value('height'), minWidth: value('min-width') })
+      || selectors.every((selector) => /::-webkit-scrollbar-thumb$/.test(selector) || ROUND_BY_NAME.has(selector));
+    return round ? [] : [hitAt(radius.at, `${selectors.join(', ')} { ${radius.prop}: ${radius.value} }`)];
+  });
+}
+
 /** The curves motion/tokens.ts names (EASE, KEYBOARD_MOVE), each as `a,b,c,d` in plain numbers. */
 export function tokenCurves() {
   const tokens = readFileSync(join(SRC, 'motion/tokens.ts'), 'utf8');
@@ -320,3 +352,63 @@ export function ratchetReport(scan, foundByFile, allowance = {}) {
   if (under.length) text.push(`${scan.id}: fewer violations than designScans.baseline.json lists under "${scan.key}" (the list only shrinks):`, ...under);
   return text.join('\n');
 }
+
+/** The smallest text the interface sets, in CSS px (owner 2026-12-13): below it, small text stops being readable. */
+export const MIN_FONT_PX = 12;
+
+/**
+ * The px lengths under MIN_FONT_PX a value types out as a text size. Zero
+ * (`font-size: 0` hides text) and an operand of a calc() or of a font
+ * shorthand's line-height (`- 1px`, `13px/10px`) are not sizes.
+ */
+export function smallFontSizes(value) {
+  const found = [];
+  for (const match of String(value).matchAll(/(?<![\w.#-])(\d*\.?\d+)px\b/g)) {
+    const px = Number(match[1]);
+    if (px > 0 && px < MIN_FONT_PX && !/[-+*/]\s*$/.test(value.slice(0, match.index))) found.push(match[0]);
+  }
+  return found;
+}
+
+/**
+ * Whether a size shrinks its text from another size (`0.88em`, `85%`,
+ * `* 0.9`) with no floor at the minimum: `max(12px, 0.88em)` has one.
+ */
+export function shrinksBelowFloor(value) {
+  if (!/(?<![\w.-])0?\.\d+em\b|(?<![\w.])\d{1,2}(?:\.\d+)?%|\*\s*0?\.\d+(?![\w.])/.test(value)) return false;
+  const floor = /\b(?:max|clamp)\(\s*([\d.]+)px\s*,/.exec(value);
+  return !(floor && Number(floor[1]) >= MIN_FONT_PX);
+}
+
+/**
+ * The custom properties that carry a text size: every `--fs-*`, and each name
+ * a `font-size` or `font` declaration, an inline `fontSize`, or another such
+ * property reads through var(). `stylesheets` are cssSource() results,
+ * `scripts` the text of .ts/.tsx files.
+ */
+export function fontSizeProperties(stylesheets, scripts = []) {
+  const names = new Set();
+  const read = (value) => {
+    let grew = false;
+    for (const [, name] of value.matchAll(/var\(\s*(--[\w-]+)/g)) {
+      if (!names.has(name)) {
+        names.add(name);
+        grew = true;
+      }
+    }
+    return grew;
+  };
+  // The value an inline `fontSize` is given, up to the comma or brace that ends it.
+  for (const script of scripts) for (const [, value] of script.matchAll(/\bfontSize\s*[:=]\s*((?:[^,\n(){}]|\((?:[^()]|\([^()]*\))*\))*)/g)) read(value);
+  const declarations = stylesheets.flatMap(({ rules }) => rules.flatMap((rule) => rule.declarations));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { prop, value } of declarations) {
+      if ((prop === 'font-size' || prop === 'font' || names.has(prop)) && read(value)) grew = true;
+    }
+  }
+  return names;
+}
+
+/** Whether a CSS property sets a text size: `font-size`, the `font` shorthand, a `--fs-*` step, or a property fontSizeProperties() found. */
+export const setsFontSize = (prop, sizeProps) => prop === 'font-size' || prop === 'font' || prop.startsWith('--fs-') || sizeProps.has(prop);

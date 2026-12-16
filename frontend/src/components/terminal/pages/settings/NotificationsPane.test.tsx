@@ -66,9 +66,9 @@ describe('Settings › Notifications', () => {
     expect(mocks.setPref).toHaveBeenCalledWith('notifications', 'all');
     const tips = within(chat).getAllByRole('button', { name: 'More about this setting' });
     fireEvent.click(tips[0]!);
-    expect(chat.textContent).toContain('One level for every notification: your conversations, Robin, scheduled jobs and agent runs, windows open or closed. '
-      + 'All: also when a conversation or a scheduled job with Notify finishes, and Michi’s updates. '
-      + 'Only when something needs me: approvals, questions, what needs you in Today, and a task of yours that failed.');
+    // The narrower level first, so All's "also" has something to add to.
+    expect(chat.textContent).toContain('Only when something needs me: approvals, questions, what needs you in Today, and a task of yours that failed. '
+      + 'All: also when a conversation or a scheduled job with Notify finishes, and Michi’s updates.');
     // Sounds, named as Settings search names it.
     expect(within(chat).getByRole('switch', { name: 'Notification sounds' })).toBeTruthy();
     expect(within(chat).getByText('Sounds')).toBeTruthy();

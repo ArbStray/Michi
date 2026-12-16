@@ -12,7 +12,7 @@ import {
   type OpenBackgroundWorkDetail,
 } from '../backgroundWork/backgroundWorkEvents';
 import { SubagentDetail } from './SubagentDetail';
-import { MessageSubagents, SubagentSummaryLine } from './SubagentRoster';
+import { MessageSubagents, MessageSubagentsMeta, SubagentSummaryLine } from './SubagentRoster';
 import { SUBAGENT_TONE_LABEL, delegationStatus, firstPlainLine, subagentDisplayName, subagentRowTitle, subagentSummary, inlineSubagentRoster, withConversationTone, withDelegationStatus } from './subagentPresentation';
 
 const cleanups: Array<() => void> = [];
@@ -546,7 +546,7 @@ describe('background agents', () => {
 
   /**
    * A delegation chip in the first assistant message of conversation
-   * node-1, and the conversation's Subagents line for the agent, rendered
+   * node-1, and the conversation's Subagents line and meta count for the agent, rendered
    * inside a store the test drives (`show` replaces the conversation's
    * messages after the launch message, and sets its status).
    */
@@ -578,19 +578,21 @@ describe('background agents', () => {
       React.useEffect(() => domain?.subscribeWorkspace('ws'), [domain]);
       return null;
     }
-    const { getByTestId } = inConversation(
+    const { getByTestId, queryByTestId } = inConversation(
       <ChatNodeStoreContext.Provider value={store}>
         <WorkflowDomainProvider api={api}>
           <Subscribe />
           <ToolCallGroup tools={tools} subagents={[launch]} />
           <MessageSubagents subagents={[launch]} />
+          <MessageSubagentsMeta subagents={[launch]} />
         </WorkflowDomainProvider>
       </ChatNodeStoreContext.Provider>,
     );
     return {
       line: () => getByTestId('subagent-summary'),
       // Its words, not its Details hint.
-      roster: () => getByTestId('message-subagents').querySelector('.agent-line__txt')?.textContent,
+      roster: () => queryByTestId('message-subagents')?.querySelector('.agent-line__txt')?.textContent,
+      meta: () => queryByTestId('message-subagents-meta')?.textContent,
       show: (later: ChatMessage[], status?: ChatNodeState['status']) => {
         current = conversation([...launched, ...later], status);
         act(() => { for (const listener of listeners) listener(); });
@@ -636,15 +638,19 @@ describe('background agents', () => {
     expect(line().textContent).not.toMatch(/Read a\.ts|❯|Stopped|Running/);
   });
 
-  it('keeps its launch line once a later turn brought its completion, which the Subagents line counts', () => {
+  it('keeps its launch line once a later turn brought its completion, which the meta line counts', () => {
     const launch = subagent({ sessionId: 'toolu_1', parentToolCallId: 'toolu_1', agentName: 'Explore', status: 'terminated', background: true, prompt: 'Scan', startedAt: 1_000, endedAt: 13_000 });
-    const { line, roster, show } = launchedInConversation(launch);
+    const { line, roster, meta, show } = launchedInConversation(launch);
+    expect(roster()).toBe('Subagents1 Running');
+    expect(meta()).toBeUndefined();
     // No duration: 12s was its launch turn, not the agent.
     expect(line().textContent).not.toContain('12s');
 
     // The CLI's own turn carries the completion.
     show([{ id: 'self', role: 'assistant', text: '', toolCalls: [], subagents: [subagent({ sessionId: 'toolu_1', status: 'terminated', outcome: 'completed', result: 'Found **two** readers.', usage: { durationMs: 42_000 } })] }]);
-    expect(roster()).toBe('Subagents1 Done');
+    // All Done: the meta line counts it, the Subagents line is gone (owner 2026-12-15).
+    expect(roster()).toBeUndefined();
+    expect(meta()).toBe('1 agent');
     expect(within(document.body).getByRole('button', { name: STARTED })).toBe(line());
     expect(line().textContent).not.toMatch(/Found two readers|Done|42s/);
   });
@@ -740,12 +746,47 @@ describe('message-level roster', () => {
   });
 
   it('opens the background work drawer from the line', () => {
-    const { getByTestId, requests } = inConversation(<MessageSubagents subagents={[finished]} />);
+    const working = subagent({ sessionId: 'run-1', agentName: 'researcher', status: 'working' });
+    const { getByTestId, requests } = inConversation(<MessageSubagents subagents={[working, finished]} />);
     const line = getByTestId('message-subagents');
     expect(line.tagName).toBe('BUTTON');
-    expect(line.textContent).toContain('1 Done');
+    expect(line.textContent).toContain('1 Running');
     expect(hintOf(line)).toBe('Show in background work');
     fireEvent.click(line);
+    expect(requests).toEqual([{ nodeId: 'node-1', subagentIds: ['run-1', 'toolu_1'] }]);
+  });
+
+  // Owner 2026-12-15 (mocks/subagents-done-recede, B).
+  it('counts the agents in the meta line instead of a line once every one is Done', () => {
+    const roster = [finished, subagent({ sessionId: 'done-2', status: 'terminated', outcome: 'completed' })];
+    const { queryByTestId, getByTestId, getByRole } = render(<><MessageSubagents subagents={roster} /><MessageSubagentsMeta subagents={roster} /></>);
+    expect(queryByTestId('message-subagents')).toBeNull();
+    expect(getByTestId('message-subagents-meta').textContent).toBe('2 agents');
+    // Outside a conversation there is no drawer to open.
+    expect(getByRole('img', { name: '2 subagents' })).toBe(getByTestId('message-subagents-meta'));
+  });
+
+  it.each([
+    ['runs', subagent({ sessionId: 'run-1', status: 'working' }), '1 Running'],
+    ['runs in background', subagent({ sessionId: 'bg-1', status: 'terminated', background: true }), '1 Running'],
+    ['failed', subagent({ sessionId: 'fail-1', status: 'terminated', outcome: 'failed', error: 'Tool crashed' }), '1 Failed'],
+    // A stop the person made and an interrupted agent read the same.
+    ['stopped', subagent({ sessionId: 'stop-1', status: 'terminated', outcome: 'cancelled' }), '1 Stopped'],
+  ])('keeps the line and no meta count while one agent %s', (_state, other, word) => {
+    const roster = [finished, other];
+    const { getByTestId, queryByTestId } = render(<><MessageSubagents subagents={roster} /><MessageSubagentsMeta subagents={roster} /></>);
+    expect(getByTestId('message-subagents').textContent).toContain(word);
+    expect(queryByTestId('message-subagents-meta')).toBeNull();
+  });
+
+  it('opens the background work drawer from the meta count', () => {
+    const { getByTestId, requests } = inConversation(<MessageSubagentsMeta subagents={[finished]} />);
+    const count = getByTestId('message-subagents-meta');
+    expect(count.tagName).toBe('BUTTON');
+    expect(count.getAttribute('aria-label')).toBe('1 subagent');
+    expect(count.textContent).toBe('1 agent');
+    expect(hintOf(count)).toBe('Show in background work');
+    fireEvent.click(count);
     expect(requests).toEqual([{ nodeId: 'node-1', subagentIds: ['toolu_1'] }]);
   });
 

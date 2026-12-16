@@ -146,6 +146,27 @@ export function kiroDescriptor(input: KiroDescriptorInput): RuntimeDescriptor {
 }
 
 /**
+ * The engine an ACP preset (createAcpPresetRuntime) runs on: one agent
+ * process per cwd with its sessions multiplexed, which a v3 setting
+ * elsewhere must not change.
+ */
+export const ACP_PRESET_ENGINE: KiroEngine = 'v2';
+
+/**
+ * An ACP preset's description without an instance: its multiplexed agent
+ * process, Michi's per-session MCP slots and no sidecar titles, with what
+ * the preset's flavor confirms and its own override.
+ */
+export function acpPresetDescriptor(
+    flavor: Pick<AcpAgentFlavor, 'cancelAck' | 'metersUsage'>,
+    override: KiroDescriptorOverride,
+): RuntimeDescriptor {
+    return kiroDescriptor({
+        engine: ACP_PRESET_ENGINE, clients: [], mcpSlots: 'per-session', sidecarTitles: false, flavor, override,
+    });
+}
+
+/**
  * Without an instance (no engine, no clients): the v2 shape of kiro-cli with
  * Michi's tools and sidecar titles. It stays the compatibility table a host
  * reports without an instance, although Michi now starts v3 by default, whose

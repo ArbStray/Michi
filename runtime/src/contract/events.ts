@@ -111,8 +111,12 @@ export type NormalizedEvent =
      * `retryable` says whether the same work may succeed if run again; hosts
      * use it instead of reading `error`. None of them says anything about
      * whether the turn's output was saved.
+     * `resetsAt` (epoch ms): when the provider said the usage limit that
+     * refused the turn resets, read from the provider's own report (Claude's
+     * rate_limit_event, Codex's account rate limits); absent when it gave
+     * none. Set only with the `provider_limited` code.
      */
-    | { kind: "runtime_error"; error: string; recoveryRequired?: boolean; code?: string; category?: RuntimeErrorCategory; retryable?: boolean }
+    | { kind: "runtime_error"; error: string; recoveryRequired?: boolean; code?: string; category?: RuntimeErrorCategory; retryable?: boolean; resetsAt?: number }
     /**
      * `structuredOutput`: set only in a session given an outputSchema
      * (RuntimeSessionBootstrapOptions) by a runtime whose structured output

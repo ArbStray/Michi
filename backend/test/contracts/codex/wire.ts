@@ -10,8 +10,8 @@ import type { CodexSession } from 'michi-runtime/internal/adapters/codex/CodexSe
 import type { RuntimePermissionDecision } from '../../../src/agents/types';
 import type { McpSlot } from '../../../src/services/mcpServer';
 import type { NormalizedEvent } from '../../../src/services/chatEvents';
-import { assertSchema } from './schema';
-import { responseTypes } from './dispositions';
+import { assertCompatibility, assertSchema } from './schema';
+import { compatibilityRequests, responseTypes } from './dispositions';
 import { fakeMcpRegistry } from '../../helpers/fakeMcpRegistry';
 import { chatOwner, runOwner } from '../../helpers/owners';
 import { codexTestOptions } from '../../helpers/codexTestOptions';
@@ -64,8 +64,10 @@ export async function wireClient(t: TestContext, cleanup = true, options: { star
   const client = new CodexAppServerClient({ spawnFn: () => child as unknown as ChildProcessWithoutNullStreams, initTimeoutMs: 1_000 });
   if (cleanup) t.after(() => client.shutdown());
   if (options.start !== false) await client.ensureStarted();
-  const send = (message: object, type?: 'ServerRequest' | 'ServerNotification') => {
-    if (type) assertSchema(type, message);
+  /** 'compatibility': a reviewed method the current schema dropped (dispositions.ts compatibilityRequests). */
+  const send = (message: object, type?: 'ServerRequest' | 'ServerNotification' | 'compatibility') => {
+    if (type === 'compatibility') assertCompatibility(String((message as { method?: unknown }).method), 'request', message);
+    else if (type) assertSchema(type, message);
     const jsonl = JSON.stringify(message) + '\n';
     // Exercise the actual JSONL reader, including a fragmented line.
     const split = Math.floor(jsonl.length / 2);
@@ -79,7 +81,8 @@ export async function wireClient(t: TestContext, cleanup = true, options: { star
     const value = values[0];
     assert.notEqual('result' in value, 'error' in value, 'result XOR error');
     assertSchema('error' in value ? 'JSONRPCError' : 'JSONRPCResponse', value);
-    if ('result' in value) assertSchema(responseTypes[method], value.result);
+    if ('result' in value && Object.hasOwn(compatibilityRequests, method)) assertCompatibility(method, 'response', value.result);
+    else if ('result' in value) assertSchema(responseTypes[method], value.result);
     return value;
   };
   return { client, outgoing, send, responses, response };

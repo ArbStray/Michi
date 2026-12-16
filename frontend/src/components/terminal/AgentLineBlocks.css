@@ -23,8 +23,9 @@
 .agent-line-run--thought + .agent-line-group,
 .agent-line-group + .agent-line-run--thought { margin-top: -12px; }
 /* A run that opens a message has no prose above it: the gap between messages
-   already separates it. */
-.terminal-message-assistant > :is(.agent-line-group, .agent-line-run--thought, .agent-line-workfold):first-child { margin-top: 0; }
+   already separates it. The pending dots' slot (MessageBlock) comes first
+   even when empty, so it does not count. */
+.terminal-message-assistant > :is(.agent-line-group, .agent-line-run--thought, .agent-line-workfold):nth-child(1 of :not(.t-pending-slot)) { margin-top: 0; }
 /* The count line under a message (MessageSubagents): a run's grid and type at
    the message's own distance. It sits in the answer's footer, so it never
    hangs: its diamond shares a centre with the meta line's copy glyph and the
@@ -176,14 +177,6 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line--step .agent-line__chev { opacity: 0; transition: opacity var(--t-soft) ease-out; }
 .agent-line--step:is(:hover, :focus-visible, [aria-expanded='true']) .agent-line__chev { opacity: 1; }
 
-.agent-line__flash {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--term-danger);
-  pointer-events: none;
-}
-
 /* Rotate the outer SVG: transforming its inner geometry relayouts the document every frame. */
 .agent-line-spin { transform-origin: center; animation: agentLineSpin var(--t-loop-fast) linear infinite; }
 @keyframes agentLineSpin { to { transform: rotate(360deg); } }
@@ -274,11 +267,11 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   padding: 3px 0 5px;
 }
 .agent-line-steps__thought .agent-line-thought {
-  --message-body-size: calc(var(--message-body-size-base, 16px) * 0.8125);
+  --message-body-size: max(12px, calc(var(--message-body-size-base, 16px) * 0.8125));
   --message-body-leading: 1.55;
 }
 .agent-line-thought {
-  --message-body-size: calc(var(--message-body-size-base, 16px) * 0.875);
+  --message-body-size: max(12px, calc(var(--message-body-size-base, 16px) * 0.875));
   --message-body-leading: 1.57;
   min-width: 0;
   color: var(--term-mid);

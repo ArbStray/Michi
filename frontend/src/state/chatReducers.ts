@@ -420,6 +420,8 @@ export function reduceNodes(
           errorRecovery: undefined,
           errorRecoverable: undefined,
           errorCompletedAt: undefined,
+          errorResetsAt: undefined,
+          errorPlan: undefined,
           followUps: [],
           followUpsGenerating: false,
           visibleResponseComplete: false,
@@ -484,6 +486,8 @@ export function reduceNodes(
           errorRecovery: undefined,
           errorRecoverable: undefined,
           errorCompletedAt: undefined,
+          errorResetsAt: undefined,
+          errorPlan: undefined,
             visibleResponseComplete: false,
             ...cursor,
           },
@@ -540,6 +544,8 @@ export function reduceNodes(
           errorRecovery: undefined,
           errorRecoverable: undefined,
           errorCompletedAt: undefined,
+          errorResetsAt: undefined,
+          errorPlan: undefined,
           // The backend clears follow_ups and their source when any turn begins (a post's too): match a reload.
           followUps: [],
           followUpsSourceMessageId: undefined,
@@ -876,6 +882,12 @@ export function reduceNodes(
       const n = nodes[action.nodeId];
       return n ? { ...nodes, [action.nodeId]: { ...n, errorRecovery: action.state } } : nodes;
     }
+    case 'error-plan': {
+      const n = nodes[action.nodeId];
+      // An answer about a turn the node no longer shows as failed changes nothing.
+      if (!n || n.status !== 'error' || n.errorTurnId !== action.turnId || n.errorPlan === action.plan) return nodes;
+      return { ...nodes, [action.nodeId]: { ...n, errorPlan: action.plan } };
+    }
     case 'error': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
@@ -893,7 +905,10 @@ export function reduceNodes(
                   }
                 : {
                     event: CHAT_STREAM_EVENTS.error,
-                    data: { message: action.message, code: action.errorKind, recoverable: action.recoverable, completedAt: action.completedAt },
+                    data: {
+                      message: action.message, code: action.errorKind, recoverable: action.recoverable, completedAt: action.completedAt,
+                      ...(action.resetsAt !== undefined ? { resetsAt: action.resetsAt } : {}),
+                    },
                   },
             )
           : m,
@@ -936,6 +951,9 @@ export function reduceNodes(
           errorRecovery: undefined,
           errorRecoverable: action.recoverable,
           errorCompletedAt: action.completedAt,
+          errorResetsAt: action.resetsAt,
+          // Asked of its backend now (turnStreamEffects failed): a continuation may wait for it.
+          errorPlan: undefined,
           messages: msgs,
           streamingIdleMs: undefined,
           pendingPermission: null,
@@ -1541,7 +1559,7 @@ export function reduceNodes(
               toolCallId: `spawn-${Date.now()}-${newlyCreated[0]?.nodeId ?? 'na'}`,
               title: `Spawned ${newlyCreated.length} branch${newlyCreated.length === 1 ? '' : 'es'}`,
               status: 'completed',
-              kind: 'spawn_branches',
+              kind: 'other',
               detail: newlyCreated.map((n) => n.title).join(', '),
               output: newlyCreated.map((n) => `→ ${n.title}`).join('\n'),
             },

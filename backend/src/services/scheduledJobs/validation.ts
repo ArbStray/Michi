@@ -1,11 +1,13 @@
 import {
   SCHEDULED_JOB_DEFAULTS,
   SCHEDULED_JOB_LIMITS,
+  UNATTENDED_JOB_FIELDS,
   isChatPermissionMode,
   type ChatPermissionMode,
   type ScheduledJobSchedule,
   type ScheduledJobSessionMode,
   type ScheduledJobVisibility,
+  type ScheduledJobRunMode,
 } from 'michi-shared';
 import { parseSchedule, ScheduleValidationError } from './schedule';
 
@@ -31,6 +33,7 @@ export interface ParsedJobFields {
   permissionMode: ChatPermissionMode;
   sessionMode: ScheduledJobSessionMode;
   visibility: ScheduledJobVisibility;
+  runMode: ScheduledJobRunMode;
   notify: boolean;
   enabled: boolean;
   timeoutSeconds: number;
@@ -106,6 +109,10 @@ const PARSERS: { [K in keyof ParsedJobFields]: FieldParser } = {
     if (value !== 'workspace' && value !== 'scheduled') throw new JobValidationError('Visibility must be workspace or scheduled');
     return value;
   },
+  runMode: (value) => {
+    if (value !== 'interactive' && value !== 'unattended') throw new JobValidationError('Run mode must be interactive or unattended');
+    return value;
+  },
   notify: (value) => bool(value, 'Notify'),
   enabled: (value) => bool(value, 'Enabled'),
   conversationUpdates: (value) => bool(value, 'Conversation updates'),
@@ -125,24 +132,46 @@ function asObject(raw: unknown): Record<string, unknown> {
   return raw as Record<string, unknown>;
 }
 
+const UNATTENDED_LABELS: Record<keyof typeof UNATTENDED_JOB_FIELDS, string> = {
+  sessionMode: 'New thread each run',
+  permissionMode: 'Trust permissions',
+  visibility: 'Only in Scheduled',
+};
+
+/** Validate explicitly named fields and fill those the mode fixes. Also used before execution. */
+export function runModeFields(runMode: ScheduledJobRunMode, named: Partial<ParsedJobFields>): Partial<ParsedJobFields> {
+  if (runMode !== 'unattended') return {};
+  for (const key of Object.keys(UNATTENDED_JOB_FIELDS) as Array<keyof typeof UNATTENDED_JOB_FIELDS>) {
+    if (named[key] !== undefined && named[key] !== UNATTENDED_JOB_FIELDS[key]) {
+      throw new JobValidationError(`An unattended job always uses ${UNATTENDED_LABELS[key]}`);
+    }
+  }
+  return { ...UNATTENDED_JOB_FIELDS };
+}
+
 export function parseJobCreate(raw: unknown, ctx: JobValidationContext): ParsedJobFields {
   const body = asObject(raw);
   const parsed: Record<string, unknown> = { ...DEFAULT_JOB_FIELDS, sessionMode: ctx.defaultSessionMode ?? DEFAULT_JOB_FIELDS.sessionMode };
+  const named: Partial<ParsedJobFields> = {};
   for (const key of Object.keys(PARSERS) as Array<keyof ParsedJobFields>) {
     // Required fields run their parser on undefined to get its message.
     if (body[key] === undefined && !REQUIRED.includes(key)) continue;
     parsed[key] = PARSERS[key](body[key], ctx);
+    Object.assign(named, { [key]: parsed[key] });
   }
+  Object.assign(parsed, runModeFields(parsed.runMode as ScheduledJobRunMode, named));
   return parsed as unknown as ParsedJobFields;
 }
 
 /** Only keys present in the body are validated and returned. */
-export function parseJobPatch(raw: unknown, ctx: JobValidationContext): Partial<ParsedJobFields> {
+export function parseJobPatch(raw: unknown, ctx: JobValidationContext, currentMode: ScheduledJobRunMode = 'interactive'): Partial<ParsedJobFields> {
   const body = asObject(raw);
   const parsed: Record<string, unknown> = {};
   for (const key of Object.keys(PARSERS) as Array<keyof ParsedJobFields>) {
     if (body[key] === undefined) continue;
     parsed[key] = PARSERS[key](body[key], ctx);
   }
+  const fixed = runModeFields((parsed.runMode ?? currentMode) as ScheduledJobRunMode, parsed as Partial<ParsedJobFields>);
+  if (parsed.runMode === 'unattended') Object.assign(parsed, fixed);
   return parsed as Partial<ParsedJobFields>;
 }

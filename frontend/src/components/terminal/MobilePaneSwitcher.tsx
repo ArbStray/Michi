@@ -8,17 +8,19 @@ import type { PaneLauncherChoice } from '../../state/paneItems';
 import { terminalTargetForWorkspace } from '../../state/terminalTarget';
 import { buildTree, type TreeNode } from '../../state/tree';
 import { paneTitle } from '../../state/paneLabels';
+import { isBlankBranch, isVisibleConversationNode } from '../../state/conversationVisibility';
 import { useCloseOtherPanes } from '../../state/closeOtherPanes';
+import { boundChatOfPane } from '../../state/boundReviewPanes';
 import { toast } from 'sonner';
 import type { PageId } from '../../state/commands';
 import { getElectron } from '../../lib/electronBridge';
 import { usePrefs } from '../../state/prefs';
 import { useBackgroundWorkIndicator } from './backgroundWork/BackgroundWorkButton';
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
-import { DUR, EASE } from '../../motion/tokens';
+import { TRANSITION } from '../../motion/tokens';
 import ContextMenu, { MenuPresence, menuOpenKey } from '../ContextMenu';
 import { PopoverSurface } from '../ui/Popover';
-import { branchMotionAllowed, branchMotionReduced, isFreshBranch, playBranchFlight, pulseBranchTarget, type BranchFlightOrigin } from './branchMotion';
+import { branchMotionAllowed, branchMotionReduced, isFreshBranch, playBranchFlight, type BranchFlightOrigin } from './branchMotion';
 import { ArtifactsIcon, BranchIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, DiffIcon, DigestIcon, FolderOpenIcon, GlobeIcon, LockIcon, PagesIcon, PaneSwitchIcon, TerminalIcon } from './icons';
 import { TemporaryChatGlyph } from './TemporaryChat';
 import { TerminalOffNote, useTerminalChoices } from './terminalChoices';
@@ -28,7 +30,7 @@ import './mobile.css';
 const FLIGHT_TAP_MS = 2000;
 /** The list lifts back toward its trigger as it fades (PopoverSurface keeps the
  *  ghost inert and roleless while it leaves). */
-const LIST_EXIT = { opacity: 0, y: -4, transition: { duration: DUR.exit, ease: EASE.out } };
+const LIST_EXIT = { opacity: 0, y: -4, transition: TRANSITION.exit };
 
 const openFailed = (error: unknown) => { toast.error(error instanceof Error ? error.message : 'Unable to open pane'); };
 
@@ -52,7 +54,6 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
   const { openPanes, tabPanes, focusedPane, paneItems = {} } = useChatPanes();
   const { openPane, focusPane, closePane, openLauncherPane, activateLauncherPane, openReviewPane, openTerminalPane, createBlankChild } = useChatActions();
   const readNode = useChatNodeReader();
-  const { closeOtherPanes, canCloseOtherPanes } = useCloseOtherPanes();
   const [open, setOpen] = useState(false);
   // An open pane's own menu (a long press on its row): what a tab's menu offers.
   const [rowMenu, setRowMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -65,14 +66,30 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
   const indicator = useBackgroundWorkIndicator(panes, paneItems, focusedPane ?? titlePaneId, activeProject?.id ?? '');
   // The workspace's live nodes, from the node status index: one set until one is added, trashed or restored.
   const alive = useLiveNodeIds(activeProject?.id);
+  // Blank branches remain reachable here after the phone evicts their UI.
+  const selectUnlisted = useCallback((nodes: Record<string, ChatNodeState>) => {
+    const unlisted: string[] = [];
+    for (const key of alive) if (!isVisibleConversationNode(nodes[key]) && !isBlankBranch(nodes[key])) unlisted.push(key);
+    return unlisted.sort();
+  }, [alive]);
+  const unlisted = useStructuralSelector(selectUnlisted, shallowArrayEqual);
   const rows = useMemo(() => {
     const root = activeProject && activeTreeRootNodeId(activeProject);
-    const result: { id: string; depth: number }[] = [];
-    const add = (node: TreeNode) => { result.push({ id: node.nodeId, depth: node.depth }); node.children.forEach(add); };
-    if (root && alive.has(root)) add(buildTree(root, activeProject!.edges, key => alive.has(key)));
-    for (const paneId of panes) if (paneItems[paneId]?.kind !== 'browser' && !result.some(row => row.id === paneId)) result.push({ id: paneId, depth: 0 });
+    const result: { id: string; depth: number; inTree: boolean }[] = [];
+    const add = (node: TreeNode) => { result.push({ id: node.nodeId, depth: node.depth, inTree: true }); node.children.forEach(add); };
+    const shown = (key: string) => alive.has(key) && (!unlisted.includes(key) || panes.includes(key));
+    if (root && alive.has(root)) add(buildTree(root, activeProject!.edges, shown));
+    for (const paneId of panes) if (paneItems[paneId]?.kind !== 'browser' && !result.some(row => row.id === paneId)) result.push({ id: paneId, depth: 0, inTree: false });
     return result;
-  }, [activeProject, alive, panes, paneItems]);
+  }, [activeProject, alive, unlisted, panes, paneItems]);
+  const treeIds = useMemo(() => new Set(rows.filter(row => row.inTree).map(row => row.id)), [rows]);
+  const keepReviewChat = rowMenu ? boundChatOfPane(rowMenu.id) : null;
+  const excludedFromCloseOthers = useMemo(() => {
+    // A bound Review cannot survive closing its chat.
+    return keepReviewChat ? new Set([...treeIds, keepReviewChat]) : treeIds;
+  }, [treeIds, keepReviewChat]);
+  const { closeOtherPanes, canCloseOtherPanes } = useCloseOtherPanes(excludedFromCloseOthers);
+  const titleCanClose = !!titlePaneId && panes.includes(titlePaneId) && !treeIds.has(titlePaneId);
   const rowIds = useMemo(() => rows.map(row => row.id), [rows]);
   // Stable selectors, so the structure version's cache holds between renders.
   const titlesSelector = useCallback(
@@ -106,12 +123,7 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
     knownRows.current = { tree: activeProject?.activeTreeId, ids: new Set(rows.map(row => row.id)) };
     if (previous.tree !== activeProject?.activeTreeId) return;
     const arrived = rows.find(row => !previous.ids.has(row.id) && row.id !== focusedPane && isFreshBranch(activeProject?.edges, row.id));
-    if (!arrived || !branchMotionAllowed()) return;
-    if (branchMotionReduced()) {
-      const target = paneIcon.current ?? trigger.current;
-      if (target) pulseBranchTarget(target);
-      return;
-    }
+    if (!arrived || !branchMotionAllowed() || branchMotionReduced()) return;
     const tap = lastTap.current;
     const from = tap && performance.now() - tap.at < FLIGHT_TAP_MS ? tap : { x: window.innerWidth / 2, y: window.innerHeight - 72 };
     setFlight({ id: arrived.id, from: { x: from.x, y: from.y } });
@@ -173,10 +185,10 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
   return <>
     <button ref={trigger} type="button" className="mobile-pane-trigger" aria-label={`Switch pane or view, ${title}`}
       disabled={drawerOpen} aria-haspopup="dialog" aria-expanded={open} aria-controls={id} data-working={working ? 'true' : undefined}
-      data-context-target={titlePaneId ? '' : undefined}
+      data-context-target={titleCanClose ? '' : undefined}
       onContextMenu={event => {
         event.preventDefault();
-        if (titlePaneId) setRowMenu({ id: titlePaneId, x: event.clientX, y: event.clientY });
+        if (titleCanClose) setRowMenu({ id: titlePaneId!, x: event.clientX, y: event.clientY });
       }} onClick={() => setOpen(value => !value)}>
       <span className="mobile-pane-title">{temporary && <TemporaryChatGlyph size={16} inline />}{title}</span>
       {count >= 2 && <><span ref={paneIcon} className="mobile-pane-icon"><PaneSwitchIcon size={20} liveLineClassName="mobile-pane-trigger__live" /></span>{count}</>}
@@ -192,26 +204,31 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
           unreadDigest={unreadDigest} artifactsAsPages={artifactsAsPages} toggleArtifacts={toggleArtifacts} trigger={trigger} launch={launch} openReview={() => reveal(openReviewPane)} openTerminal={() => reveal(openTerminalPane)} dismiss={dismiss} />
         <nav aria-label="Branches and panes" className="mobile-pane-rows">{rows.map((row, index) => {
           const isOpen = panes.includes(row.id);
-          return <div key={row.id} className="mobile-pane-item" data-current={focusedPane === row.id ? '' : undefined}
-            data-context-target={isOpen ? '' : undefined}
+          return <React.Fragment key={row.id}>
+            {!row.inTree && rows[index - 1]?.inTree && <div className="michi-menu-divider" role="separator" style={{ '--m-separatorInset': '12px' } as React.CSSProperties} />}
+            <div className="mobile-pane-item" data-current={focusedPane === row.id ? '' : undefined}
+            data-context-target={isOpen && !row.inTree ? '' : undefined}
             onContextMenu={event => {
               event.preventDefault();
-              if (isOpen) setRowMenu({ id: row.id, x: event.clientX, y: event.clientY });
+              if (isOpen && !row.inTree) setRowMenu({ id: row.id, x: event.clientX, y: event.clientY });
             }}>
             <button type="button" className="mobile-pane-row"
               style={{ '--pane-depth': Math.min(row.depth, 10) } as React.CSSProperties}
               aria-current={focusedPane === row.id ? 'page' : undefined}
               onClick={() => { if (isOpen) focusPane(row.id); else openPane(row.id); returnToChat(); dismiss(); }}>
               <span>{temporaries[index] && <TemporaryChatGlyph size={15} inline />}{titles[index]}</span>
-              {statuses[index] !== 'idle' && <i className="mobile-pane-status" data-status={statuses[index]} aria-label={statuses[index] === 'streaming' ? 'Working' : 'Error'} />}
+              {statuses[index] !== 'idle' && <i className={statuses[index] === 'streaming' ? 'mobile-pane-status term-dot-i--run' : 'mobile-pane-status'} data-status={statuses[index]} aria-label={statuses[index] === 'streaming' ? 'Working' : 'Error'} />}
             </button>
-            {/* The list stays open so several panes can be closed in a row; a
-                tree branch stays listed and can be reopened. */}
-            {isOpen && rows.length > 1 && <button type="button" className="mobile-pane-close" aria-label={`Close ${titles[index]}`}
-              onClick={event => { (event.currentTarget.previousElementSibling as HTMLButtonElement | null)?.focus({ preventScroll: true }); closePane(row.id); }}>
+            {isOpen && !row.inTree && <button type="button" className="mobile-pane-close" aria-label={`Close ${titles[index]}`}
+              onClick={event => {
+                const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('.mobile-pane-row') ?? []);
+                const at = buttons.indexOf(event.currentTarget.previousElementSibling as HTMLButtonElement);
+                (buttons[at - 1] ?? buttons[at + 1] ?? trigger.current)?.focus({ preventScroll: true });
+                closePane(row.id);
+              }}>
               <CloseIcon />
             </button>}
-          </div>;
+          </div></React.Fragment>;
         })}</nav>
         {workspaceControls && <button type="button" className="mobile-pane-action" onClick={() => { blankBranch(); dismiss(); }}>
           <BranchIcon />Blank branch

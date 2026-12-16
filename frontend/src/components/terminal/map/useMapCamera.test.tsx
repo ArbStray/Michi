@@ -152,6 +152,30 @@ describe('useMapCamera', () => {
     expect(getByTestId('pill').textContent).toBe('80|auto');
   });
 
+  it('never moves backwards on a first frame stamped before the glide started', () => {
+    const { getByTestId } = render(<Harness autoTarget={{ x: 0, y: 0, k: 1 }} />);
+    flushFrames();
+    // A click handled inside a frame gets that frame's callbacks, stamped with
+    // the frame's start: a little before the performance.now() the glide took.
+    let first = true;
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      const now = performance.now();
+      const [stamp, delay] = first ? [now - 4, 0] : [now + 16, 16];
+      first = false;
+      return setTimeout(() => cb(stamp), delay) as unknown as number;
+    });
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => clearTimeout(id));
+    try {
+      act(() => { controller!.zoomIn(); });
+      act(() => { vi.advanceTimersByTime(0); });
+      expect(parseTransform(getByTestId('world')).k).toBeGreaterThanOrEqual(1);
+      flushFrames();
+      expect(parseTransform(getByTestId('world')).k).toBeCloseTo(1.2);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('jumps instead of gliding while the in-app Reduce motion is on', () => {
     const { getByTestId } = render(<Harness autoTarget={{ x: 0, y: 0, k: 1 }} />);
     act(() => { controller!.zoomIn(); });

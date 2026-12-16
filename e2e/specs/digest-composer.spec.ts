@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR, CONVERSATION_COMPOSER } from '../fixtures/shell';
+import { COMPOSER_EDITOR, CONVERSATION_COMPOSER, openThreadView } from '../fixtures/shell';
 
 const markdown = '# Release decisions\n\nShip the editor improvements with focused regression coverage.\n\n## Next steps\n\nVerify attachments, context references, and first-turn Agent selection.';
 
@@ -64,7 +64,7 @@ async function bootDigest(page: Page) {
   await page.locator(COMPOSER_EDITOR).fill('Review the release decisions');
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect(page.getByText('Hello from mock kiro.').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Digest', exact: true }).click();
+  await openThreadView(page, 'digest');
   await page.getByRole('button', { name: 'Create digest', exact: true }).click();
   await expect(page.getByText('Release decisions', { exact: true }).first()).toBeVisible();
   await expect(page.locator(`${CONVERSATION_COMPOSER} ${COMPOSER_EDITOR}`)).toBeVisible();

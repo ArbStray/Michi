@@ -1,0 +1,5 @@
+{"type":"agent_event","event":{"type":"turn_start"}}
+{"type":"agent_event","event":{"type":"tool_execution_start","toolCallId":"call_pi_1","toolName":"bash","args":{"command":"echo hello"}}}
+{"type":"before_tool_call","toolCall":{"id":"call_pi_1","name":"bash","arguments":{"command":"echo hello"}},"args":{"command":"echo hello"},"expect":{"block":true,"reason":"user denied"}}
+{"type":"agent_event","event":{"type":"tool_execution_end","toolCallId":"call_pi_1","toolName":"bash","result":{"content":[{"type":"text","text":"user denied"}]},"isError":true}}
+{"type":"agent_event","event":{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Not run."}}}

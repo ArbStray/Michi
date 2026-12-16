@@ -15,8 +15,9 @@ describe('PermissionBanner source label', () => {
     const buttons = screen.getAllByRole('button');
     expect(explanation.compareDocumentPosition(buttons[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(buttons[1].getAttribute('aria-describedby')).toBe(explanation.id);
-    expect(buttons[0].parentElement?.parentElement?.style.gap).toBe('16px');
-    expect(buttons[0].parentElement?.style.gap).toBe('6px');
+    // The declines and the grants are two groups (index.css sets them apart, .t-permission-choices).
+    expect(buttons[0].closest('.t-permission-group--deny')).not.toBeNull();
+    expect(buttons[1].closest('.t-permission-group--allow')).not.toBeNull();
   });
 
   it('gives Always and Trust separate notes when both choices are offered', () => {

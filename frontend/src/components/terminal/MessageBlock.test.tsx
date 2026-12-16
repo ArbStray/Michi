@@ -15,6 +15,8 @@ import type { AssistantBlock, ChatMessage } from '../../state/chatTypes';
 import { rememberRuntimeLabels, resetSkillCatalogs } from '../../state/skillCatalog';
 import { MARKDOWN_REINTERPRET_HZ_STORAGE_KEY } from './markdownReinterpretationFlag';
 import { contentLang } from '../../lib/contentLang';
+import { setAgentRunOpener } from '../../state/agentRunNotifications';
+import { setKnownBackendConnections } from '../../config/backendConnections';
 
 vi.mock('../../lib/contentLang', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/contentLang')>();
@@ -161,6 +163,88 @@ describe('MessageBlock — role styling', () => {
     expect(marker?.getAttribute('title')).toMatch(/answer to a message this thread sent/);
     expect(container.querySelector('.terminal-message-user')).toBeNull();
     expect(container.querySelector('.terminal-message-system')?.textContent).toContain('The API section looks right.');
+  });
+
+  it('folds a reply from a thread on another machine into one row that names the machine and the thread, and unfolds it', async () => {
+    const { container, getByRole, queryByText } = renderMessage({
+      text: 'Soak r4 passed: 0 leaks.',
+      threadMessage: { fromNodeId: 'remote:conn-dev:n-dev-1', fromTitle: 'Soak test r4', kind: 'reply', hop: 2, fromMachine: 'devbox' },
+    });
+    expect(container.querySelector('.mm-plan-result__line')?.textContent).toBe('From devbox · “Soak test r4”');
+    expect(container.querySelector('.terminal-message-thread-source')).toBeNull();
+    expect(queryByText('Soak r4 passed: 0 leaks.')).toBeNull();
+    fireEvent.click(getByRole('button', { name: 'From devbox · “Soak test r4”' }));
+    await waitFor(() => expect(queryByText('Soak r4 passed: 0 leaks.')?.closest('.mm-plan-result__body')).toBeTruthy());
+    // What the other machine asked a thread here to do starts open.
+    const asked = renderMessage({
+      text: 'Run the soak test r4.',
+      threadMessage: { fromNodeId: 'peer:mac:n-mac-src', fromTitle: 'Release prep', hop: 1, fromMachine: 'Mac' },
+    });
+    expect(asked.container.querySelector('.mm-plan-result__line')?.textContent).toBe('From Mac · “Release prep”');
+    expect(asked.getByText('Run the soak test r4.')).toBeTruthy();
+    // So does the request for an Agent Run, in the thread that holds it.
+    const run = renderMessage({
+      text: 'Research the release.',
+      threadMessage: { fromNodeId: 'peer:mac:n-mac-src', fromTitle: 'Release prep', hop: 1, fromMachine: 'Mac', about: 'agent_run' },
+    });
+    expect(run.container.querySelector('.mm-plan-result__line')?.textContent).toBe('From Mac · “Release prep”');
+    expect(run.getByText('Research the release.')).toBeTruthy();
+    const declined = renderMessage({
+      text: 'The user on devbox declined it, so no thread was started there.',
+      threadMessage: { fromNodeId: 'remote:conn-dev:ws-dev', fromTitle: 'Soak test r4', kind: 'reply', hop: 2, fromMachine: 'devbox', declined: true },
+    });
+    expect(declined.container.querySelector('.mm-plan-result__line')?.textContent).toBe('From devbox · “Soak test r4” · Declined');
+  });
+
+  it.each([
+    ['completed', 'Done'], ['failed', 'Failed'], ['cancelled', 'Cancelled'],
+    ['interrupted', 'Stopped'], ['not_started', "Didn't start"],
+  ] as const)('labels a remote Run result %s and opens the thread holding the Run separately from unfolding its text', async (outcome, word) => {
+    const opener = vi.fn();
+    const detach = setAgentRunOpener(opener);
+    setKnownBackendConnections([{ id: 'conn-dev', name: 'devbox', transport: 'ssh', sshHost: 'dev', hasToken: true, createdAt: 1, updatedAt: 1 }]);
+    try {
+      const { container, getByRole, queryByText } = renderMessage({
+        text: 'Soak r3 result.',
+        threadMessage: { fromNodeId: 'remote:conn-dev:n-holder', fromTitle: 'Soak test r3', kind: 'reply', fromMachine: 'devbox',
+          about: 'agent_run', fromRunId: 'remote:conn-dev:run-3', outcome },
+      });
+      const caption = `From devbox · “Soak test r3” · ${word}`;
+      expect(container.querySelector('.mm-plan-result__line')?.textContent).toBe(caption);
+      expect(queryByText('Soak r3 result.')).toBeNull();
+      fireEvent.click(getByRole('button', { name: 'Open Soak test r3 on devbox' }));
+      expect(opener).toHaveBeenCalledWith({ backendConnectionId: 'conn-dev', id: 'run-3' }, undefined, 'remote:conn-dev:n-holder');
+      expect(queryByText('Soak r3 result.')).toBeNull();
+      fireEvent.click(getByRole('button', { name: caption }));
+      await waitFor(() => expect(queryByText('Soak r3 result.')).toBeTruthy());
+    } finally { detach(); setKnownBackendConnections([]); }
+  });
+
+  it('names a remote Run without a link when this window does not reach that machine', () => {
+    const { container } = renderMessage({
+      text: 'Soak r3 result.',
+      threadMessage: { fromNodeId: 'remote:conn-dev:n-holder', fromTitle: 'Soak test r3', kind: 'reply', fromMachine: 'devbox',
+        about: 'agent_run', fromRunId: 'remote:conn-dev:run-3', outcome: 'completed' },
+    });
+    expect(container.querySelector('.mm-plan-result__line')?.textContent).toBe('From devbox · “Soak test r3” · Done');
+    expect(container.querySelector('.terminal-message-thread-link')).toBeNull();
+  });
+
+  it.each([
+    ['agent_run', true, 'completed', 'Declined'],
+    ['agent_run', false, 'not_started', "Didn't start"],
+    ['scheduled_job', false, 'completed', 'Created'],
+    ['scheduled_job', true, 'completed', 'Declined'],
+    ['scheduled_job', false, 'failed', 'Failed'],
+  ] as const)('keeps %s results without an available target as fold-only rows (%s, %s)', (about, declined, outcome, word) => {
+    const { container, getByRole } = renderMessage({
+      text: 'Request result.',
+      threadMessage: { fromNodeId: 'remote:conn-dev:ws-dev', fromTitle: 'Check the build', kind: 'reply', fromMachine: 'devbox',
+        about, ...(declined ? { declined: true } : {}), outcome },
+    });
+    expect(container.querySelector('.mm-plan-result__line')?.textContent).toBe(`From devbox · “Check the build” · ${word}`);
+    expect(getByRole('button', { name: `From devbox · “Check the build” · ${word}` }).getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.terminal-message-thread-link')).toBeNull();
   });
 
   it('marks a message that ran a skill with where the skill came from, by the label its backend gave the runtime', () => {
@@ -531,6 +615,17 @@ describe('MessageBlock — user modules', () => {
     // clicks through until it shows (index.css, messageActions.css.test.js).
     expect(root.style.position).toBe('relative');
     expect(row.contains(getByRole('button', { name: /^Edit and resend:/ }))).toBe(true);
+  });
+
+  it('floats the action row of a line from elsewhere too, at its left edge, so a folded result holds no empty row', () => {
+    const { container } = renderMessage({
+      role: 'user',
+      text: 'Soak r3 result.',
+      threadMessage: { fromNodeId: 'remote:conn-dev:n-holder', fromTitle: 'Soak test r3', kind: 'reply', fromMachine: 'devbox', about: 'agent_run', outcome: 'completed' },
+    });
+    const row = container.querySelector('[data-message-action="copy"]')?.closest('.t-user-msg-actions') as HTMLElement | null;
+    expect(row?.classList.contains('t-user-msg-actions--start')).toBe(true);
+    expect(row?.style.justifyContent).toBe('flex-start');
   });
 });
 

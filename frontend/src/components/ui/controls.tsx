@@ -15,8 +15,12 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   /** Visual weight. Defaults to 'secondary' (bordered, transparent fill). */
   variant?: ButtonVariant;
-  /** Compact padding + smaller text. Pairs with any variant. */
-  size?: 'sm';
+  /**
+   * 'sm': compact padding and smaller text. 'decision': what a card, an
+   * approval, a notice or a toast asks the person to choose: 32px and
+   * --fs-lg with a mouse, 40px on touch (ST-21). Pairs with any variant.
+   */
+  size?: 'sm' | 'decision';
   /** Recolor to the danger token (fill for primary, text for the rest). */
   danger?: boolean;
   /**
@@ -37,7 +41,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const cls = [
     'ui-btn',
     variant !== 'secondary' && `ui-btn--${variant}`,
-    size === 'sm' && 'ui-btn--sm',
+    size && `ui-btn--${size}`,
     className,
   ]
     .filter(Boolean)
@@ -84,6 +88,9 @@ export interface SwitchProps {
  * presentational — wrap it in a ClickableRow / label for the tappable text.
  * Its look is CSS (.ui-switch in index.css), so a surface can restyle it:
  * Settings draws it larger (Settings.css).
+ * A switch applies the moment it moves. A choice that waits for Save, Create
+ * or Import is a Checkbox: people flip a switch and leave, and the change is
+ * lost (https://www.nngroup.com/articles/toggle-switch-guidelines/).
  */
 export function Switch({ on, onChange, disabled, busy, ...rest }: SwitchProps) {
   const ariaLabel = rest['aria-label'];
@@ -103,5 +110,29 @@ export function Switch({ on, onChange, disabled, busy, ...rest }: SwitchProps) {
     >
       <span className="ui-switch__knob" aria-hidden="true" />
     </button>
+  );
+}
+
+export interface CheckboxProps {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  'aria-label'?: string;
+}
+
+/**
+ * The 15px checkbox (.ui-checkbox in index.css). Presentational like Switch:
+ * wrap it and its text in a <label> so the whole row ticks it.
+ */
+export function Checkbox({ checked, onChange, disabled, ...rest }: CheckboxProps) {
+  return (
+    <input
+      type="checkbox"
+      className="ui-checkbox"
+      checked={checked}
+      disabled={disabled}
+      aria-label={rest['aria-label']}
+      onChange={(event) => onChange(event.target.checked)}
+    />
   );
 }

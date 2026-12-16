@@ -9,7 +9,7 @@ import { bareToolName } from './toolTitle';
 import { toolDurationMs } from './toolDuration';
 import { michiCopy, toolKind } from './toolKind';
 import { commandPhrase, readablePattern } from './commandPhrase';
-import { isPlumbing, mergeToolPhrases, repeatedCall, saysNothing, toolIntent, toolPhrase } from './toolPhrase';
+import { isPlumbing, mergeToolPhrases, saysNothing, toolIntent, toolPhrase } from './toolPhrase';
 import type { OutcomeIcon } from './toolEffect';
 import { changesState, toolOutcomeIcon } from './toolEffect';
 import { stepName } from './toolStep';
@@ -242,7 +242,7 @@ function toolCalls(byTool: ReadonlyArray<readonly ToolCallState[]>): NamedPhrase
   const ours: string[] = [];
   const others: string[] = [];
   for (const calls of shown) {
-    if (michiCopy(calls[0])) { ours.push(calls.length === 1 ? toolPhrase(calls[0]).text : repeatedCall(calls)); continue; }
+    if (michiCopy(calls[0])) { ours.push(...mergeToolPhrases(calls).map((p) => p.text)); continue; }
     const p = calls.length === 1 ? toolPhrase(calls[0]) : null;
     if (p?.said) { said.push(p.text); continue; }
     others.push(calls.length === 1 ? bareToolName(calls[0].title) : `${bareToolName(calls[0].title)} ${calls.length}${NBSP}times`);

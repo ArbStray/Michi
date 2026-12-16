@@ -293,9 +293,9 @@ export function WorkflowPlanCard({ run, identity, commands, pending, error, read
       {showScript && plan.script && <div id={scriptId}><ScriptView plan={plan} /></div>}
       <div className="wf-plan-actions">
         {plan.script && (
-          <button type="button" className="wf-plan-link" aria-expanded={showScript} aria-controls={showScript ? scriptId : undefined} onClick={() => setShowScript((value) => !value)}>
+          <Button aria-expanded={showScript} aria-controls={showScript ? scriptId : undefined} onClick={() => setShowScript((value) => !value)}>
             {showScript ? 'Hide script' : 'View script'}
-          </button>
+          </Button>
         )}
         <span className="wf-plan-origin" data-testid="workflow-plan-origin">{originLine(plan)}</span>
         <span className="wf-plan-spacer" />

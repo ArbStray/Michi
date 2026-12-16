@@ -14,10 +14,10 @@ import {
   type ParentInvocationAnchorV1,
   type SpawnAgentRunRequestV1,
   delegationAccessWrites,
-  delegationGrantWithin,
+  delegationAccessIsLegacyWrite,
 } from 'michi-shared';
 import { policyNeedsFilesystemWrite } from './runs/executionEnvironment';
-import { requestedDelegationGrant, resolveExecutorProfile } from '../services/runs/callerContext';
+import { profileSpawnCeiling, profileSpawnGrant, requestedDelegationGrant, resolveExecutorProfile } from '../services/runs/callerContext';
 import { delegatedPermissionPolicy, roleEnvironment } from '../services/workflows/roles';
 
 /**
@@ -43,6 +43,8 @@ export interface SpawnAgentRequest {
   request: SpawnAgentRunRequestV1;
   /** What the policy resolved, kept with the Run; null when the call named no taskClass or profile. */
   delegation: AgentRunDelegationV1 | null;
+  /** A resolved access fallback the parent needs to know before relying on the Run. */
+  note?: string;
 }
 
 const USAGE = 'Call spawn_agent with {taskClass, task} or {profile, task} under the chat\'s delegation policy, or {agentId, task}, '
@@ -50,7 +52,7 @@ const USAGE = 'Call spawn_agent with {taskClass, task} or {profile, task} under 
 
 const FIXES: Array<[prefix: string, fix: string]> = [
   ['spawn_agent.ephemeralDefinition', 'Give ephemeralDefinition a name and runtimeProfile.runtimeId; leave out what Michi can fill (capabilitySnapshot, permissionPolicy, contextPolicy)'],
-  ['spawn_agent.environment', 'Leave environment out, or pass {"version":1,"kind":"auto"}, {"version":1,"kind":"git_worktree"} (optional base: "checkout" or "head", or baseRef for a branch, tag or commit with base omitted or "head") or {"version":1,"kind":"shared_workspace","access":"read_only"}'],
+  ['spawn_agent.environment', 'Leave environment out, or pass {"version":1,"kind":"auto"}, {"version":1,"kind":"git_worktree"} (optional base: "checkout" or "head", or baseRef for a branch, tag or commit with base omitted or "head"), or {"version":1,"kind":"shared_workspace","access":"read_only"} (or "read_write", with optional writable folders or reach "machine")'],
   ['spawn_agent.contextManifest', 'Leave contextManifest out'],
   ['spawn_agent.permissionRestriction', 'Leave permissionRestriction out, or pass a whole version 1 permission policy'],
   ['spawn_agent.expectedResult', 'Leave expectedResult out, or pass {"version":1,"format":"result_bundle"}'],
@@ -68,7 +70,7 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-const CONTEXT_POLICY: AgentContextPolicyV1 = {
+export const CONTEXT_POLICY: AgentContextPolicyV1 = {
   version: 1, includeWorkspaceInstructions: true, allowMessageContext: true, allowFileContext: true,
   allowArtifactContext: true, maxEstimatedChars: AGENT_RUN_LIMITS.contextContent,
 };
@@ -88,9 +90,12 @@ const READ_ONLY: ExecutionEnvironmentRequestV1 = roleEnvironment('read-only', 'n
  */
 export function roleRunDefinition(input: {
   name: string; description: string; profile: DelegationProfileV1; permissionPolicy: AgentPermissionPolicyV1;
-  writes: boolean; capabilitySnapshot: EffectiveCapabilitySnapshotV1; inWorktree?: boolean; writable?: string[];
+  writes: boolean; capabilitySnapshot: EffectiveCapabilitySnapshotV1; inWorktree?: boolean; writable?: string[]; reach?: 'machine';
 }): EffectiveAgentDefinitionV1 {
-  const location = input.inWorktree === false ? 'You work in the workspace: your current directory. Change only what the task asks for.' : WORKTREE_INSTRUCTIONS;
+  const location = input.inWorktree === false
+    ? 'You work in the workspace folder itself: your current directory. Your changes land at once. Change only what the task asks for.'
+      + (input.reach === 'machine' ? ' You may also write in the home and temp folders where the task needs. Credential stores and Michi\'s data stay closed; sending, pushing, publishing and deleting still ask.' : '')
+    : WORKTREE_INSTRUCTIONS;
   const scope = input.writable ? ` Write only in these folders: ${input.writable.join(', ')}. Everything else is read-only.` : '';
   return {
     version: 1,
@@ -115,16 +120,15 @@ function delegated(args: Record<string, unknown>, context: SpawnAgentRequestCont
   const taskClass = text(args.taskClass);
   const resolved = resolveExecutorProfile(policy, taskClass ? { taskClass } : { profile: text(args.profile) ?? '' });
   if (!resolved.ok) throw refused(resolved.message, resolved.fix);
-  const asked = requestedDelegationGrant(args, resolved);
+  // A profile has no rule of its own: it reads unless it asks for what a rule gives that profile.
+  const ceiling = taskClass ? resolved : profileSpawnCeiling(policy, resolved.source!.profileName);
+  const asked = taskClass ? requestedDelegationGrant(args, resolved, context.workspaceIsGit)
+    : profileSpawnGrant(args, policy, resolved.source!.profileName, context.workspaceIsGit);
   if (!asked.ok) throw refused(asked.message, asked.fix);
-  if (taskClass && !delegationGrantWithin(asked, resolved)) {
-    const ceiling = resolved.access + (resolved.writable ? ` in ${resolved.writable.join(', ')}` : '');
-    throw refused(`taskClass "${taskClass}" allows at most ${ceiling}`, `Pass access at most ${ceiling}`);
-  }
   const { access, writable } = asked;
   const writes = delegationAccessWrites(access);
-  // Without Git a Run that writes works in the workspace folder (runWritesInPlace).
-  const inWorktree = writes && context.workspaceIsGit;
+  const inWorktree = access === 'worktree';
+  const reach = access === 'full' ? 'machine' as const : undefined;
   const { profile, source } = resolved;
   const delegation: AgentRunDelegationV1 = {
     version: 1, ...source!, profile, access, ...(writable ? { writable } : {}),
@@ -134,11 +138,16 @@ function delegated(args: Record<string, unknown>, context: SpawnAgentRequestCont
     description: resolved.when ?? `Delegated under ${scopeName}`,
     profile,
     permissionPolicy: delegatedPermissionPolicy(writes, policy.limits),
-    writes, inWorktree, writable,
+    writes, inWorktree, writable, reach,
     capabilitySnapshot: context.defaultCapabilities(profile.runtimeId, writes),
   });
-  const environment = writes ? roleEnvironment('write', inWorktree ? 'worktree' : 'none', resolved.worktreeBase, writable) : READ_ONLY;
-  return { ephemeralDefinition, environment, delegation };
+  const environment: ExecutionEnvironmentRequestV1 = reach
+    ? { version: 1, kind: 'shared_workspace', access: 'read_write', reach }
+    : writes ? roleEnvironment('write', inWorktree ? 'worktree' : 'none', ceiling.worktreeBase, writable) : READ_ONLY;
+  const note = resolved.access === 'worktree' && !context.workspaceIsGit && access === 'read'
+    && (args.access === undefined || delegationAccessIsLegacyWrite(args.access))
+    ? 'This Run reads only because its rule allows worktree writes and this workspace is not a Git repository.' : undefined;
+  return { ephemeralDefinition, environment, delegation, note };
 }
 
 /**
@@ -181,7 +190,7 @@ export function spawnAgentRequest(args: Record<string, unknown>, context: SpawnA
     const env = record(environment);
     if (!context.workspaceIsGit) throw refused('baseRef requires a Git workspace', 'Leave baseRef out or use a Git workspace');
     if (env?.kind !== 'git_worktree') throw refused('baseRef requires git_worktree access', resolved
-      ? 'Leave baseRef out or pass scoped_write or write access under a rule that allows it'
+      ? 'Leave baseRef out or pass worktree access under a rule that allows it'
       : 'Pass a git_worktree environment or leave baseRef out');
     if (!resolved && env.base === 'checkout') throw refused('baseRef cannot be used with base "checkout"', 'Leave base out or set it to "head"');
     environment = { ...env, base: resolved || env.base === undefined ? 'head' : env.base, baseRef: args.baseRef };
@@ -207,7 +216,8 @@ export function spawnAgentRequest(args: Record<string, unknown>, context: SpawnA
     ...context.anchor,
   };
   try {
-    return { request: parseSpawnAgentRunRequestV1(raw, 'spawn_agent'), delegation: resolved?.delegation ?? null };
+    return { request: parseSpawnAgentRunRequestV1(raw, 'spawn_agent'), delegation: resolved?.delegation ?? null,
+      ...(resolved?.note ? { note: resolved.note } : {}) };
   } catch (error) {
     if (!(error instanceof AgentRunContractError)) throw error;
     const fix = FIXES.find(([prefix]) => error.path.startsWith(prefix))?.[1] ?? USAGE;

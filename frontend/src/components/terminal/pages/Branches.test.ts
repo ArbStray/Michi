@@ -30,6 +30,19 @@ describe('buildBranchDocumentRows', () => {
     expect(rows.map((row) => row.nodeId)).toEqual(['root']);
   });
 
+  it('skips what no list shows, a blank branch among them', () => {
+    const nodes = {
+      root: node('root'),
+      blank: node('blank', { parentNodeId: 'root' }),
+      said: node('said', { parentNodeId: 'root', messages: [{ id: 'u1', role: 'user', text: 'hi', toolCalls: [] }] }),
+    };
+    const rows = buildBranchDocumentRows('root', [
+      { source: 'root', target: 'blank', kind: 'branch' },
+      { source: 'root', target: 'said', kind: 'branch' },
+    ], nodes);
+    expect(rows.map((row) => row.nodeId)).toEqual(['root', 'said']);
+  });
+
   it('derives the directory parentage from the same Markdown document order', () => {
     const documentRows = [
       { nodeId: 'root', depth: 0, title: 'Root', overview: null, entries: [], generated: false, streaming: false },

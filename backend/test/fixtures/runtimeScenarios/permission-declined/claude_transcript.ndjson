@@ -1,0 +1,9 @@
+{"type":"expect_outbound","message":{"type":"user","message":{"role":"user","content":"Run echo hello after approval."},"parent_tool_use_id":null,"session_id":"","uuid":"$id:user"}}
+{"type":"emit_inbound","message":{"type":"system","subtype":"init","session_id":"native-session"}}
+{"type":"emit_inbound","message":{"type":"assistant","message":{"content":[{"type":"tool_use","id":"native-tool","name":"Bash","input":{"command":"echo hello"}}]}}}
+{"type":"emit_inbound","message":{"sdk":"authorize","toolName":"Bash","input":{"command":"echo hello"},"toolUseId":"native-tool"}}
+{"type":"expect_outbound","message":{"sdk":"permission_result","result":{"behavior":"deny","message":"denied by user"}}}
+{"type":"emit_inbound","message":{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"native-tool","content":"denied by user","is_error":true}]}}}
+{"type":"emit_inbound","message":{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Not run."}}}}
+{"type":"emit_inbound","message":{"type":"result","subtype":"success","usage":{"input_tokens":10,"output_tokens":5}}}
+{"type":"runtime_exit","code":0}

@@ -294,6 +294,8 @@
   line-height: 1.6;
 }
 .subagent-foot__meta > span { white-space: pre; }
+/* The line's first item where it is what matters most (an Agent Run's tier). */
+.subagent-foot__meta > span[data-lead] { color: var(--term-fg); }
 .subagent-foot__action {
   display: inline-flex;
   flex-shrink: 0;

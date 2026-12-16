@@ -300,6 +300,8 @@ interface UseTreeActionsArgs {
   setNodes: Dispatch<SetStateAction<Record<string, ChatNodeState>>>;
   setPaneSlot: (projectId: string, treeId: string, panes: string[], focused: string | null) => void;
   ensurePaneSlot: (projectId: string, treeId: string, rootNodeId: string) => void;
+  /** Append a pane to a slot and focus it there (paneState openPaneInTree). */
+  openPaneInTree?: (projectId: string, treeId: string | null, nodeId: string) => void;
   setFocusedNodeId: Dispatch<SetStateAction<string | null>>;
   /** Switch the active workspace (createThread leaves the assistant's hidden one). */
   selectProject?: (projectId: string) => void;
@@ -330,6 +332,7 @@ export function useTreeActions({
   setNodes,
   setPaneSlot,
   ensurePaneSlot,
+  openPaneInTree,
   setFocusedNodeId,
   selectProject,
   deleteSubtree,
@@ -339,9 +342,15 @@ export function useTreeActions({
   adoptBackendStructure,
   bumpStructureVersion,
 }: UseTreeActionsArgs) {
-  const createThread = useCallback((modeId?: string, options?: { temporary?: boolean }) => {
+  const createThread = useCallback((modeId?: string, options?: { temporary?: boolean; beside?: boolean }) => {
     let projectId = activeProjectId;
     if (!projectId) return null;
+    // Beside: the thread opens as a pane after those on screen, in the slot
+    // shown now, as a new pane does (openLauncherPane), and that thread stays
+    // the active one. Not from the assistant's hidden workspace.
+    const besideSlot = options?.beside && openPaneInTree && !isSystemWorkspace(projects.find((p) => p.id === projectId))
+      ? { treeId: projects.find((p) => p.id === projectId)?.activeTreeId ?? null }
+      : null;
     // The assistant's hidden workspace is active only while its pane is open;
     // a thread started then goes to the user's workspace (the one they came
     // from), never where no list shows it.
@@ -359,13 +368,14 @@ export function useTreeActions({
     const now = Date.now();
     dispatch({ type: 'create', nodeId, projectId: targetId, modeId, ...(options?.temporary ? { temporary: true } : {}) });
     setProjects((prev) =>
-      prev.map((p) =>
-        p.id === targetId
-          ? reduceProject(p, { type: 'create-tree', treeId, rootNodeId: nodeId, now })
-          : p,
-      ),
+      prev.map((p) => {
+        if (p.id !== targetId) return p;
+        const next = reduceProject(p, { type: 'create-tree', treeId, rootNodeId: nodeId, now });
+        return besideSlot ? { ...next, activeTreeId: p.activeTreeId } : next;
+      }),
     );
-    setPaneSlot(targetId, treeId, [nodeId], nodeId);
+    if (besideSlot && openPaneInTree) openPaneInTree(targetId, besideSlot.treeId, nodeId);
+    else setPaneSlot(targetId, treeId, [nodeId], nodeId);
     setFocusedNodeId(nodeId);
     if (sidebarExpanded.workspaces[targetId] === false) {
       setSidebarExpanded({
@@ -383,6 +393,7 @@ export function useTreeActions({
     selectProject,
     dispatch,
     newNodeId,
+    openPaneInTree,
     setFocusedNodeId,
     setPaneSlot,
     setProjects,

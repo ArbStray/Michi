@@ -73,4 +73,45 @@ describe('splitFinishedTurn', () => {
     expect(splitFinishedTurn([thought, answer('a2', FINAL)], [], true)).toBeNull();
     expect(splitFinishedTurn([answer('a1', NOTE), thought, answer('a2', FINAL)], [], false)).toBeNull();
   });
+
+  // 2026-12-16: an answer, a show_blocks that failed, a thought, its retry's form and one closing
+  // line folded the whole answer as a note. Calls that only show or record are not work.
+  const ANSWER = '[TITLE: Menu]\n\n#### 结论\nKeep Regenerate title; drop Copy link.';
+  const CLOSE = 'That is one line in threadRowContextMenu.ts.';
+  const michiCall = (id: string, title: string, status: ToolCallState['status'] = 'completed'): ToolCallState => ({ id, title, status });
+
+  it('keeps the answer out when only a card, a question or a note to memory follows it', () => {
+    const work = [tool('t1', 0), answer('a1', NOTE), tool('t2', NOTE.length)];
+    const thought: AssistantBlock = { id: 'th', kind: 'thinking', rawText: 'Use keyvalue instead.' };
+    const form: AssistantBlock = { id: 'set', kind: 'blocks', blocks: [], fallbackText: '' };
+    const cases: Array<[string, AssistantBlock[], ToolCallState[]]> = [
+      ['a failed show_blocks, a thought and its retry', [answer('a2', ANSWER), tool('s1', ANSWER.length), thought, form, answer('a3', CLOSE)],
+        [michiCall('s1', 'mcp____michi_internal____show_blocks', 'failed')]],
+      ['a question (Kiro)', [answer('a2', ANSWER), tool('q1', ANSWER.length), answer('a3', CLOSE)], [michiCall('q1', 'Completed: @michi/ask_user')]],
+      ['a schema load, a plan card and a memory (Codex, Pi)', [answer('a2', ANSWER), tool('l1', ANSWER.length), tool('p1', ANSWER.length),
+        tool('m1', ANSWER.length), answer('a3', CLOSE)],
+        [michiCall('l1', 'tool_search'), michiCall('p1', 'michi_internal____propose_delegation_policy'), michiCall('m1', 'memory_save')]],
+    ];
+    for (const [name, after, calls] of cases) {
+      const split = splitFinishedTurn([...work, ...after], [bash('t1'), bash('t2'), ...calls], true);
+      expect(split?.work.map((b) => b.id), name).toEqual(['b-t1', 'a1', 'b-t2']);
+      expect(split?.final[0], name).toEqual(answer('a2', ANSWER));
+      expect(split?.final.at(-1), name).toEqual(answer('a3', CLOSE));
+      expect(split?.notes, name).toBe(1);
+    }
+    // Without a note, the work is one line and the turn stays as it is.
+    expect(splitFinishedTurn([tool('t1', 0), tool('t2', 0), ...cases[0][1]], [bash('t1'), bash('t2'), ...cases[0][2]], true)).toBeNull();
+  });
+
+  it('still folds an answer the agent replaced after more work', () => {
+    const blocks = [tool('t1', 0), answer('a1', ANSWER), tool('t2', ANSWER.length), answer('a2', CLOSE)];
+    const split = splitFinishedTurn(blocks, [bash('t1'), bash('t2')], true);
+    expect(split?.work.map((b) => b.id)).toEqual(['b-t1', 'a1', 'b-t2']);
+    expect(split?.final.map((b) => b.id)).toEqual(['a2']);
+  });
+
+  it('leaves a turn that only showed and recorded things alone', () => {
+    const blocks = [answer('a1', ANSWER), tool('q1', ANSWER.length), tool('m1', ANSWER.length), answer('a2', CLOSE)];
+    expect(splitFinishedTurn(blocks, [michiCall('q1', 'mcp____michi_internal____ask_user'), michiCall('m1', 'mcp____michi_internal____memory_save')], true)).toBeNull();
+  });
 });

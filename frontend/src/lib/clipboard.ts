@@ -22,20 +22,28 @@ export function canCopyImage(): boolean {
 async function asPng(blob: Blob): Promise<Blob> {
   if (blob.type === 'image/png') return blob;
   const url = URL.createObjectURL(blob);
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     // An SVG without a size of its own has no natural size to draw at.
     canvas.width = image.naturalWidth || 1024;
     canvas.height = image.naturalHeight || 1024;
     canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const drawn = canvas;
     return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((png) => (png ? resolve(png) : reject(new Error('Could not encode the image'))), 'image/png');
+      drawn.toBlob((png) => (png ? resolve(png) : reject(new Error('Could not encode the image'))), 'image/png');
     });
   } finally {
     URL.revokeObjectURL(url);
+    // A photo's canvas holds width × height × 4 bytes until it is sized to 0,
+    // and iPhone Safari caps what all canvases may hold (as frozenGlassBitmap).
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 }
 

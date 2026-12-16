@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LEGACY_ALIAS, TOKEN_LITERAL_FALLBACK, cssSource, declarationHits, findingsOf, hoverGated, inState, nameOf, ownState,
-  ratchetReport, readBaseline, readSource, sourceFiles, textHits, tokenCurves, typedCurves,
+  LEGACY_ALIAS, TOKEN_LITERAL_FALLBACK, cssSource, declarationHits, findingsOf, fontSizeProperties, hoverGated,
+  inState, nameOf, ownState, ratchetReport, readBaseline, readSource, roundRadiusHits, selectorsOf, setsFontSize,
+  shrinksBelowFloor, smallFontSizes, sourceFiles, textHits, tokenCurves, typedCurves,
 } from './designScans.shared.js';
 
 /**
@@ -28,6 +29,49 @@ const COLOUR_ONLY = /^(?:color|background|background-color|background-image|bord
 const LAYOUT = /(?:^|[\s,])(?:width|height|min-width|max-width|min-height|max-height|top|right|bottom|left|inset[\w-]*|padding[\w-]*|margin[\w-]*|gap|grid-template-\w+|font-size|line-height|flex-basis)\b/;
 // A state that stays until the user acts or nothing happens: a word of a class, an attribute or its value.
 const RESTING_STATE = /(?<![a-z\d])(?:unread|unseen|new|done|completed?|ok|success|ready|connected|online|synced|idle|verified)(?![a-z\d])/i;
+
+// The window's own containers: html, body, :root, #root, .terminal-shell, .terminal-body.
+const FRAME = /^(?:html|body)(?![\w-])|(?::root|#root|\.terminal-(?:shell|body))(?![\w-])/;
+
+/** The compounds of a selector, split at its top-level combinators. */
+function compoundsOf(selector) {
+  const compounds = [];
+  let depth = 0;
+  let current = '';
+  for (const char of `${selector} `) {
+    if (char === '(' || char === '[') depth++;
+    else if (char === ')' || char === ']') depth--;
+    if (depth === 0 && /[\s>+~]/.test(char)) {
+      if (current) compounds.push(current);
+      current = '';
+    } else current += char;
+  }
+  return compounds;
+}
+
+/** The compounds of a selector: each without its attribute selectors, and its own part without what its parentheses hold. */
+function ownCompounds(selector) {
+  return compoundsOf(selector).map((compound) => {
+    const bare = compound.replace(/\[[^\]]*\]/g, '');
+    return { compound: bare, own: ownState(bare).replace(/\[[^\]]*\]/g, '') };
+  });
+}
+
+const POINTER_STATE = /:(?:hover|active|focus|focus-within|focus-visible)(?![\w-])/;
+const classesOf = (text) => new Set([...text.replace(/:not\((?:[^()]|\([^()]*\))*\)/g, '').matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map(([, name]) => name));
+
+/** What each `:has(…)` of a compound holds, its nested parentheses kept. */
+function hasArguments(compound) {
+  const found = [];
+  for (let at = compound.indexOf(':has('); at >= 0; at = compound.indexOf(':has(', at + 1)) {
+    let depth = 0;
+    for (let i = at + 4; i < compound.length; i++) {
+      if (compound[i] === '(') depth++;
+      else if (compound[i] === ')' && --depth === 0) { found.push(compound.slice(at + 5, i)); break; }
+    }
+  }
+  return found;
+}
 
 /** The first time value of each comma-separated part of a transition or animation shorthand: its duration. */
 function durations(value) {
@@ -251,11 +295,42 @@ const SCANS = [
   {
     key: 'TK-10 font-size literal',
     id: 'TK-10',
-    rule: 'Chrome text sizes go through the type scale, `--fs-2xs` (9px) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
-    fix: 'write a token, e.g. `font-size: var(--fs-sm)` 11px, `var(--fs-md)` 12px, `var(--fs-lg)` 13px (index.css :root).',
+    rule: 'Chrome text sizes go through the type scale, `--fs-md` (12px) to `--fs-3xl` (18px), never a px literal and never a size between two steps.',
+    fix: 'write a token, e.g. `font-size: var(--fs-md)` 12px, `var(--fs-lg)` 13px, `var(--fs-xl)` 14px (index.css :root).',
     find: (file) => declarationHits(file, ({ prop, value }) => prop === 'font-size' && PX_LITERAL.test(value)),
-    bad: ['.label { font-size: 11px; }'],
-    good: ['.label { font-size: var(--fs-sm); }', '.prose th { font-size: 0.92em; }'],
+    bad: ['.label { font-size: 13px; }'],
+    good: ['.label { font-size: var(--fs-lg); }', '.prose th { font-size: 0.92em; }'],
+  },
+  {
+    key: 'TK-10 font size under 12px',
+    id: 'TK-10',
+    rule: 'No interface text is set below 12px: not by `font-size`, by a `font` shorthand, by a `--fs-*` step or by a custom property a font size reads; a size that shrinks from another (`0.88em`, `* 0.9`) has a floor, `max(12px, …)`.',
+    fix: 'write `var(--fs-md)` (12px), the smallest step of the type scale, or `max(12px, 0.88em)` for a relative size, and give the element the room its text needs instead of shrinking the text.',
+    // A sheet's own size properties count too, so a property and its only reader can sit in one file.
+    find: (file, { sizeProps }) => {
+      const sizes = new Set([...sizeProps, ...fontSizeProperties([file])]);
+      return declarationHits(file, ({ prop, value }) => setsFontSize(prop, sizes) && (smallFontSizes(value).length > 0 || shrinksBelowFloor(value)));
+    },
+    bad: [
+      '.tag { font-size: 10px; }',
+      '.tip { font: 600 10.5px/1 var(--ui-font); }',
+      ':root { --fs-xs: 11px; }',
+      '.pane { --pane-size: 11px; }\n.pane p { font-size: var(--pane-size); }',
+      '.x { font-size: max(9px, 0.8em); }',
+      '.prose code { font-size: 0.88em; }',
+      '.prose pre { font-size: calc(var(--message-body-size) * 0.9); }',
+      '.sub { font-size: 85%; }',
+    ],
+    good: [
+      '.tag { font-size: var(--fs-md); }',
+      '.tip { font: 600 12px/10px var(--ui-font); }',
+      '.x { font-size: calc(var(--message-body-size) - 1px); }',
+      '.gap { font-size: 0; }',
+      '.pane { --pane-gap: 4px; padding: var(--pane-gap); font-size: 12px; }',
+      '.prose code { font-size: max(12px, 0.88em); }',
+      '.prose pre { font-size: max(12px, calc(var(--message-body-size) * 0.9)); }',
+      '.prose h1 { font-size: 1.75em; line-height: 1.2; }',
+    ],
   },
   {
     key: 'TK-20 radius literal',
@@ -265,6 +340,25 @@ const SCANS = [
     find: (file) => declarationHits(file, ({ prop, value }) => /^border(?:-\w+-\w+)?-radius$/.test(prop) && /[1-9]/.test(withoutVars(value))),
     bad: ['.dot { border-radius: 50%; }', '.card { border-radius: calc(var(--ui-radius) + 2px); }'],
     good: ['.dot { border-radius: var(--ui-radius-pill); }', '.card { border-radius: var(--ui-radius) var(--ui-radius) 0 0; }'],
+  },
+  {
+    key: 'TK-20 round radius',
+    id: 'TK-20',
+    rule: '`--ui-radius-pill` rounds round shapes only: a dot, avatar, radio or thumb (equal `width` and `height`), a count badge (`min-width` equal to `height`), a bar at most 8px thick. A chip, tag, tab or button takes `--ui-radius`.',
+    fix: 'write `border-radius: var(--ui-radius)` on a chip, tag, tab or button; a round shape states its equal width and height in the rule that rounds it.',
+    find: (file) => roundRadiusHits(file),
+    bad: [
+      '.chip { height: 20px; padding: 0 9px; border-radius: var(--ui-radius-pill); }',
+      '.save { min-width: 64px; min-height: 40px; border-radius: var(--ui-radius-pill); }',
+      '.grip { width: 20px; height: 42px; border-radius: var(--ui-radius-pill) 0 0 var(--ui-radius-pill); }',
+    ],
+    good: [
+      '.dot { width: 6px; height: 6px; border-radius: var(--ui-radius-pill); }',
+      '.count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--ui-radius-pill); }',
+      '.meter { height: 6px; border-radius: var(--ui-radius-pill); }',
+      '.x::-webkit-scrollbar-thumb { border-radius: var(--ui-radius-pill); }',
+      '.chip { height: 20px; padding: 0 9px; border-radius: var(--ui-radius); }',
+    ],
   },
   {
     key: 'TK-24 shadow literal',
@@ -289,7 +383,7 @@ const SCANS = [
     key: 'TK-29 duration literal',
     id: 'TK-29',
     rule: 'No duration is retyped: a transition or animation takes its time from `--t-quick` … `--t-slow` or a loop token.',
-    fix: 'pick the token by what moves (index.css :root): --t-quick 60ms hovers, --t-soft 100ms state, --t-brief 120ms menus, --t-enter 180ms, --t-exit 110ms, --t-move 220ms, --t-collapse 160ms.',
+    fix: 'pick the token by what moves (index.css :root): --t-quick 60ms hovers, --t-soft 100ms state, --t-brief 120ms menus, --t-enter 180ms, --t-exit 165ms, --t-move 220ms, --t-collapse 160ms.',
     find: (file) => declarationHits(file, ({ prop, value }) => /^(?:transition|animation)(?:-duration)?$/.test(prop)
       && durations(value).some((time) => /^-?\d*\.?\d+m?s$/.test(time) && parseFloat(time) > 0.01)),
     bad: ['.x { transition: opacity 150ms ease; }', '.x { animation: pop var(--t-enter) both, glow 2s linear; }', '.x { transition-duration: 0.2s; }'],
@@ -298,11 +392,57 @@ const SCANS = [
   {
     key: 'TK-30 curve outside the tokens',
     id: 'TK-30',
-    rule: 'No new easing curve and no overshoot: a `cubic-bezier()` is one that motion/tokens.ts names (EASE.out, EASE.drawer, EASE.inOut, EASE.term = `--t-ease`).',
+    rule: 'No new easing curve and no overshoot: a `cubic-bezier()` is one that motion/tokens.ts names (EASE.out, EASE.drawer, EASE.term = `--t-ease`, EASE.responsive, EASE.sticky and EASE.expressive = `--t-ease-*`).',
     fix: 'use `var(--t-ease)` for a state change, EASE.out `cubic-bezier(0.23, 1, 0.32, 1)` for an entrance, EASE.drawer `cubic-bezier(0.32, 0.72, 0, 1)` for a panel; a new curve is named in motion/tokens.ts first.',
     find: (file, { curves }) => declarationHits(file, ({ value }) => typedCurves(value).some((curve) => !curves.has(curve))),
     bad: ['.x { transition: transform var(--t-enter) cubic-bezier(.34, 1.56, .64, 1); }'],
     good: ['.x { transition: transform var(--t-enter) cubic-bezier(.23, 1, .32, 1); }', '.x { transition: color var(--t-quick) var(--t-ease); }'],
+  },
+  {
+    key: 'PF-01 :has() on the window frame',
+    id: 'PF-01',
+    rule: 'No `:has()` on the window’s own containers (html, body, :root, #root, .terminal-shell, .terminal-body): Chromium keeps the mark until the DOM is rebuilt, and every hover anywhere then restyles the whole window.',
+    fix: 'render the state as an attribute where React knows it, e.g. `.terminal-shell:not([data-sidebar-collapsed])`, or move the `:has()` onto the component it reads.',
+    find: (file) => file.rules.flatMap(({ at, selectors }) => selectors
+      .filter((selector) => ownCompounds(selector).some(({ compound, own }) => /:has\(/.test(compound) && FRAME.test(own)))
+      .map((selector) => file.hit(at, selector))),
+    bad: [
+      ".terminal-shell[data-sidebar-layout='docked']:has(.terminal-sidebar:not([data-collapsed])) .terminal-topbar .terminal-topbar-main { box-shadow: none; }",
+      ':root:has(dialog[open]) { overflow: hidden; }',
+      'body:has(.modal) .x { opacity: 0; }',
+      '.terminal-shell:not(:has(.pane)) .empty { display: block; }',
+    ],
+    good: [
+      ".terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) .terminal-topbar .terminal-topbar-main { box-shadow: none; }",
+      '.terminal-shell .row:has(> .hit:hover) { background: var(--term-alt); }',
+      '.terminal-shell-note:has(.x), .body:has(.x) { color: var(--term-fg); }',
+      '.terminal-shell [data-x="body:has(a)"] { color: var(--term-fg); }',
+    ],
+  },
+  {
+    key: 'PF-02 :has() over its own kind’s hover',
+    id: 'PF-02',
+    rule: 'No `:has()` asks whether an element of its own kind inside it is hovered or focused (`.block:has(.block:hover)`): a container holds many of them, and every move between them restyles the whole container.',
+    fix: 'let the component mark the innermost one with an attribute (docPointer.ts sets `data-pointer` and `data-lit`) and select `.block:hover:not([data-pointer])`.',
+    find: (file) => file.rules.flatMap(({ at, selectors }) => selectors
+      .filter((selector) => compoundsOf(selector.replace(/\[[^\]]*\]/g, '')).some((compound) => {
+        const own = classesOf(ownState(compound));
+        return hasArguments(compound).some((argument) => selectorsOf(argument).flatMap(compoundsOf)
+          .some((piece) => POINTER_STATE.test(piece) && [...classesOf(piece)].some((name) => own.has(name))));
+      }))
+      .map((selector) => file.hit(at, selector))),
+    bad: [
+      '.michi-doc-block:has(.michi-doc-block:hover, .x:hover) > .michi-doc-toolbar { opacity: 0; }',
+      '.slot:is(:hover, :focus-within):not(:has(.slot:is(:hover, :focus-within))) > .add { opacity: 1; }',
+      '.tree .tree-row:has(> .tree-row:focus-visible) .label { color: var(--term-fg); }',
+    ],
+    good: [
+      '.michi-doc-block:hover:not([data-pointer]) > .michi-doc-toolbar { opacity: 0; }',
+      '.michi-doc-block:has(.michi-doc-block[data-active="true"]) > .michi-doc-toolbar { opacity: 0; }',
+      '.row:has(> .hit:hover) { background: var(--term-alt); }',
+      '.card:has(.card__link:hover) { border-color: var(--term-line-s); }',
+      '.slot:has(.other:not(.slot):hover) { color: var(--term-fg); }',
+    ],
   },
   {
     key: 'TR-38 palette change animates',
@@ -323,8 +463,14 @@ describe('design rules in stylesheets', () => {
     const text = readSource(path);
     return text === null ? [] : [cssSource(nameOf(path), text)];
   });
-  // What a scan needs beyond its own file: the curves motion/tokens.ts names, and every stylesheet's @keyframes.
-  const context = { curves: tokenCurves(), frames: new Map(sources.flatMap(({ keyframes }) => keyframes.map(({ name, body }) => [name, body]))) };
+  const scripts = sourceFiles((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$|\.d\.ts$/.test(name)).map((path) => readSource(path) ?? '');
+  // What a scan needs beyond its own file: the curves motion/tokens.ts names, every stylesheet's @keyframes,
+  // and the custom properties a font size reads, in a stylesheet or inline.
+  const context = {
+    curves: tokenCurves(),
+    frames: new Map(sources.flatMap(({ keyframes }) => keyframes.map(({ name, body }) => [name, body]))),
+    sizeProps: fontSizeProperties(sources, scripts),
+  };
 
   for (const scan of SCANS) {
     it(`${scan.key}: ${scan.rule}`, () => {

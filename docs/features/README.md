@@ -11,3 +11,4 @@ These pages describe implemented features and their limits.
 - [skills](skills.md)
 - [Encrypted profile transfer](profile-bundle.md)
 - [Settings sync](settings-sync.md)
+- [Unattended scheduled jobs](unattended-scheduled-jobs.md)

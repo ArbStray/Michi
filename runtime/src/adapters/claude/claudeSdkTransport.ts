@@ -23,6 +23,20 @@ function resolveInstalledClaudeSdk(): string {
   }
 }
 
+/**
+ * Every query sends its inline settings on argv. The Toolbox launcher adds
+ * its own --settings, and Claude Code exits on --initialize-fields=settings
+ * next to it (docs/validation/2026-12-10-claude-sdk-0.3.345-settings-probe.md);
+ * SDK 0.3.345 says a later release sends settings in initialize by default.
+ */
+function withSettingsOnArgv(sdk: ClaudeSdkModule): ClaudeSdkModule {
+  const query: ClaudeSdkModule['query'] = (params) => {
+    const options: Options & { settingsDelivery?: 'argv' | 'initialize' } = { ...params.options, settingsDelivery: 'argv' };
+    return sdk.query({ ...params, options });
+  };
+  return { ...sdk, query };
+}
+
 /** Preserve native ESM import in our CJS backend. Packaged builds copy the SDK
  * and its sibling modules into dist/claude-sdk; otherwise it is the host's
  * installed SDK, and a host without one gets a ClaudeSdkMissingError. */
@@ -31,7 +45,8 @@ export function loadClaudeSdk(): Promise<ClaudeSdkModule> {
     const bundled = path.join(__dirname, 'claude-sdk', 'sdk.mjs');
     const entry = fs.existsSync(bundled) ? bundled : resolveInstalledClaudeSdk();
     const nativeImport = new Function('url', 'return import(url)') as (url: string) => Promise<ClaudeSdkModule>;
-    modulePromise = nativeImport(pathToFileURL(entry).href).catch((error) => { modulePromise = undefined; throw error; });
+    modulePromise = nativeImport(pathToFileURL(entry).href).then(withSettingsOnArgv)
+      .catch((error) => { modulePromise = undefined; throw error; });
   }
   return modulePromise;
 }
@@ -236,8 +251,15 @@ export async function createClaudeSdkTransport(args: ClaudeSdkTransportOptions):
       if (args.codeMode !== undefined) delete env[CLAUDE_CODE_MODE_ENV];
       return args.quietTelemetry ? claudeEphemeralEnv(env) : env;
     })(),
-    extraArgs: { ...(args.bare && !restricted ? { bare: null } : {}), ...(args.includeHookEvents ? { 'include-hook-events': null } : {}),
-      ...(args.restrictedMode ? { restricted: null } : {}) },
+    // Summarized thinking text, as the terminal shows it: the SDK's default
+    // (omitted) streams Opus 5.x thinking blocks empty, so a turn showed
+    // nothing for the seconds it thought. Only visibility changes; thinking
+    // is billed the same. The flag alone, not the SDK's thinking option,
+    // which would also send --thinking=adaptive and override the model's and
+    // the user's own thinking choice. Models without display ignore it
+    // (probed: Haiku 4.5, Sonnet 4.6).
+    extraArgs: { 'thinking-display': 'summarized', ...(args.bare && !restricted ? { bare: null } : {}),
+      ...(args.includeHookEvents ? { 'include-hook-events': null } : {}), ...(args.restrictedMode ? { restricted: null } : {}) },
     canUseTool: (name, toolInput, context) => args.authorize(name, toolInput, context.toolUseID, context.signal),
     ...(args.elicit ? { onElicitation: (req, { signal }) => args.elicit!(req, signal).catch(() => ({ action: 'cancel' as const })) } : {}),
     hooks: { PreToolUse: [{ hooks: [async (hook, id, context) => {

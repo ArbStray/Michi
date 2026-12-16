@@ -11,7 +11,7 @@
 
 import type { StartedFromSource } from 'michi-shared';
 import { currentAssistantNodeId, ensureAssistant } from '../../assistant/store';
-import { startConversationTool } from '../metaAgent/startConversation';
+import { refusalText, startConversationInBackground, startConversationTool } from '../metaAgent/startConversation';
 import type { CompanionStartedConversation } from './cards';
 import { notOwner } from './errors';
 import type { CompanionService } from './types';
@@ -48,11 +48,6 @@ export function createNoopCompanionService(deps: NoopCompanionServiceDeps): Comp
   };
 }
 
-/** `CODE: message` (a start_conversation refusal) as the message alone. */
-function refusalMessage(text: string): string {
-  return text.replace(/^[A-Z_]+: /, '').trim() || 'The conversation could not start';
-}
-
 /**
  * Starts the conversation of an applied conversation.start card (R2.1) with
  * the Meta agent's start_conversation logic, as the agent's conversation V
@@ -62,19 +57,6 @@ function refusalMessage(text: string): string {
  * the reason it could not start.
  */
 export async function startCompanionDelegation(input: { workspaceId: string; title: string; text: string }): Promise<CompanionStartedConversation> {
-  return startAsMichi(input, true);
-}
-
-/**
- * Starts the conversation of a Today item's work (itemWork.ts) the same way,
- * except that the agent does not follow it: the item's row shows how it
- * stands, so nothing reports back into V.
- */
-export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }): Promise<CompanionStartedConversation> {
-  return startAsMichi(input, false);
-}
-
-async function startAsMichi(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }, follow: boolean): Promise<CompanionStartedConversation> {
   const agent = ensureAssistant();
   const result = await startConversationTool(
     { ownerUserId: null, workspaceId: agent.workspaceId, nodeId: agent.nodeId },
@@ -82,10 +64,10 @@ async function startAsMichi(input: { workspaceId: string; title: string; text: s
     async () => ({ approved: true }),
     undefined,
     undefined,
-    { follow, ...(input.startedFrom ? { startedFrom: input.startedFrom } : {}) },
+    { follow: true },
   );
   const text = result.content.map((part) => part.text).join('\n');
-  if (result.isError) throw new Error(refusalMessage(text));
+  if (result.isError) throw new Error(refusalText(result));
   let answer: { conversation?: { nodeId?: unknown; workspaceId?: unknown; title?: unknown } };
   try {
     answer = JSON.parse(text) as typeof answer;
@@ -101,4 +83,21 @@ async function startAsMichi(input: { workspaceId: string; title: string; text: s
     nodeId: conversation.nodeId,
     title: typeof conversation.title === 'string' ? conversation.title : input.title,
   };
+}
+
+/**
+ * Starts the conversation of a Today item's work (itemWork.ts) the same way,
+ * except that the agent does not follow it (the item's row shows how it
+ * stands, so nothing reports back into V) and that it returns once the
+ * conversation exists: `begun` settles when its session opened and its
+ * first turn began, or rejects with why not (owner, 2026-12-11).
+ */
+export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }): Promise<CompanionStartedConversation & { begun: Promise<void> }> {
+  const agent = ensureAssistant();
+  return startConversationInBackground(
+    { ownerUserId: null, workspaceId: agent.workspaceId, nodeId: agent.nodeId },
+    { workspaceId: input.workspaceId, title: input.title, text: input.text },
+    async () => ({ approved: true }),
+    input.startedFrom ? { startedFrom: input.startedFrom } : {},
+  );
 }

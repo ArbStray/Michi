@@ -609,6 +609,20 @@ describe('line chrome · subagents', () => {
     inputJson: JSON.stringify({ subagent_type: 'general-purpose', description: 'Compare retry libraries' }),
   });
 
+  it('shows a declined call as a calm denial, on every runtime\'s words for it', () => {
+    // Every runtime ends it `declined` (ToolCallEvents); a stored row says failed, with the denial in its output.
+    for (const denied of [
+      bash('d', 'git push origin dev', 'Push dev to origin', { status: 'declined', output: 'Tool use was rejected by the user.' }),
+      bash('d', 'git push origin dev', 'Push dev to origin', { status: 'failed', output: 'Permission to use Bash with command git push origin dev has been denied.' }),
+    ]) {
+      const { container, unmount } = render(<ToolCallGroup tools={[read('r1', 'src/a.ts'), denied]} />);
+      const frags = [...container.querySelectorAll('.agent-line__frag')].filter((frag) => frag.textContent);
+      expect(frags.map((frag) => frag.textContent)).toContain('denied');
+      expect(container.querySelector('.is-danger')).toBeNull();
+      unmount();
+    }
+  });
+
   it('counts a declined call and a redirected one side by side, calmly, in a run that did other work', () => {
     const denied = bash('d', 'git push origin dev', 'Push dev to origin', { status: 'failed', output: 'Permission to use Bash with command git push origin dev has been denied.' });
     const { container } = render(<ToolCallGroup tools={[read('r1', 'src/a.ts'), denied, task(refusal)]} />);

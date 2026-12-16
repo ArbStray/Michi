@@ -22,6 +22,7 @@ const TURN_ERROR_ACTIONS: Record<TurnErrorCode, TurnErrorAction> = {
   backend_restarted: 'resume-turn',
   turn_outcome_unknown: 'inspect-existing-turn',
   provider_overloaded: 'rerun-prompt',
+  provider_limited: 'rerun-prompt',
   provider_forbidden: 'rerun-prompt',
 };
 

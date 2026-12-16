@@ -88,6 +88,13 @@ export interface CompanionChangedFrame {
 }
 
 /**
+ * shared WORK_ACTIVITY_EVENT, on the same feed: whether the backend has work
+ * in progress, sent on connect and on each change (the sleep blocker,
+ * powerSave.ts).
+ */
+export const WORK_ACTIVITY_EVENT = 'work_activity';
+
+/**
  * Query parameter carrying a click's Companion target (JSON) into the window
  * it opened; preload.ts reads it into `initialCompanionTarget`.
  */
@@ -203,6 +210,11 @@ export function parseCompanionChangedFrame(value: unknown): CompanionChangedFram
   if (!isRecord(value) || value.type !== 'companion_changed') return null;
   if (typeof value.revision !== 'number' || !Number.isFinite(value.revision) || typeof value.reason !== 'string') return null;
   return { type: 'companion_changed', revision: value.revision, reason: value.reason };
+}
+
+/** A `work_activity` frame's busy flag; null for a malformed one. */
+export function parseWorkActivityFrame(value: unknown): boolean | null {
+  return isRecord(value) && typeof value.busy === 'boolean' ? value.busy : null;
 }
 
 /** Incremental SSE parser: feed text chunks, receive complete events. */
@@ -461,6 +473,10 @@ export interface AttentionDesktopFeedOptions {
   onConnected?(): void;
   /** A `companion_changed` frame: the agent's state moved (the tray fetches its data again). */
   onChanged?(event: CompanionChangedFrame): void;
+  /** A `work_activity` frame: the backend is busy or idle now. */
+  onWorkActivity?(busy: boolean): void;
+  /** A connection that had opened closed (the backend went away, or the feed stopped or restarted). */
+  onDisconnected?(): void;
   log?(level: 'INFO' | 'WARN', message: string, meta?: Record<string, unknown>): void;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
@@ -478,6 +494,8 @@ export class AttentionDesktopFeed {
   private stopped = true;
   /** Status of the last refusal: logged once, not on every retry. */
   private refusedStatus: number | null = null;
+  /** Connections opened so far: the latest is the one whose frames hold. */
+  private connections = 0;
 
   constructor(private readonly options: AttentionDesktopFeedOptions) {}
 
@@ -571,6 +589,11 @@ export class AttentionDesktopFeed {
         case ATTENTION_RESOLVED_EVENT:
           if (isRecord(parsed) && isText(parsed.id)) this.options.onResolved(parsed.id);
           return;
+        case WORK_ACTIVITY_EVENT: {
+          const busy = parseWorkActivityFrame(parsed);
+          if (busy !== null) this.options.onWorkActivity?.(busy);
+          break;
+        }
         case COMPANION_CHANGED_EVENT: {
           const changed = parseCompanionChangedFrame(parsed);
           if (changed) this.options.onChanged?.(changed);
@@ -593,6 +616,8 @@ export class AttentionDesktopFeed {
     }
     const parse = createSseParser((event, data) => this.handleFrame(event, data));
     let refused = false;
+    /** This connection's number once it opened; 0 until then. */
+    let opened = 0;
     const req = http.get({
       hostname: '127.0.0.1',
       port,
@@ -612,6 +637,7 @@ export class AttentionDesktopFeed {
       }
       this.attempt = 0;
       this.refusedStatus = null;
+      opened = ++this.connections;
       this.options.log?.('INFO', 'attention desktop feed connected', { port });
       this.options.onConnected?.();
       res.setEncoding('utf8');
@@ -620,6 +646,8 @@ export class AttentionDesktopFeed {
     // The backend writes a keepalive every 15s; silence means a dead connection.
     req.setTimeout(this.options.idleTimeoutMs ?? 60_000, () => req.destroy());
     req.on('close', () => {
+      // What it said holds no longer, whoever closed it, unless a newer connection has spoken since.
+      if (opened !== 0 && opened === this.connections) this.options.onDisconnected?.();
       // A request replaced by restart() or ended by stop() must not reconnect.
       if (this.request !== req) return;
       this.request = null;

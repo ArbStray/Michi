@@ -51,6 +51,7 @@ import { EASE } from '../motion/tokens';
 import { isImeComposing } from '../lib/ime';
 import { beginDictationEdit, DictationDecoration } from '../lib/dictation/editor';
 import { spaceBeforeMention } from './mentionSpacing';
+import { pasteThreadLink } from './threadLinkPaste';
 
 /**
  * An Enter or Tab the composer's input method still owns. Not isImeComposing:
@@ -867,6 +868,9 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
       },
       handleDOMEvents: {
         paste: (_view, event) => {
+          // A thread link pasted alone becomes its chip, before the host sees the paste.
+          const ed = editorRef.current;
+          if (ed && pasteThreadLink(ed, event as ClipboardEvent, () => mentionCandidatesRef.current?.(), currentNodeIdRef.current)) return true;
           onPasteRef.current?.(event as ClipboardEvent);
           // If the host handler called preventDefault (e.g. long-text→file),
           // tell ProseMirror to skip its default text insertion.

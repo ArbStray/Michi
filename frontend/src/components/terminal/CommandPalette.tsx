@@ -7,6 +7,7 @@ import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThr
 import { addToHomeDraft } from '../../state/homeDraft';
 import { workspacesByRecentUse } from '../../state/home/homeWorkspaceOrder';
 import { useNodeSearch } from '../../state/useNodeSearch';
+import { useStructureComplete } from '../../state/structureCompleteness';
 import { type NodeGroupedResult, type NodeGroupedSnippet } from '../../services/api';
 import { relativeTime } from '../../lib/relativeTime';
 import { requestDigest } from '../../lib/digestPrompt';
@@ -33,6 +34,11 @@ import { exportPanelEvent, revealWorkspaceEvent } from '../../state/appEvents';
 import { setTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import { isImeComposing } from '../../lib/ime';
 import { openTerminal } from './openTerminal';
+import { searchSettings } from './rail/settingsSearch';
+import { requestSettings } from './rail/settingsRequests';
+import { settingsGroupTitle, shownSettingsPages } from './rail/settingsPages';
+import { getElectron } from '../../lib/electronBridge';
+import { useWorkflowsSettingsShown } from '../../state/workflowScriptsAvailability';
 
 /** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
 const MATCH_INK = { background: 'var(--term-accent-btn-bg)', color: 'var(--term-accent-btn-fg)' } as const;
@@ -120,6 +126,7 @@ const SECTIONS: ReadonlyArray<readonly [CommandGroup, string]> = [
   ['nav', 'Navigate'],
   ['action', 'Actions'],
   ['workspace', 'Workspaces'],
+  ['setting', 'Settings'],
   ['chat', 'Chats'],
   ['fallback', 'Use it anyway'],
 ];
@@ -196,6 +203,9 @@ export function openWorkspaceFromPalette(
 
 const OPENING_ROWS = new Set(['companion.ask']);
 
+/** Settings rows the palette lists at most; the Settings window's search lists the rest. */
+const SETTING_ROWS = 5;
+
 export default function CommandPalette({
   onClose,
   setPage,
@@ -222,6 +232,7 @@ export default function CommandPalette({
     focusedPane,
     cancelStream,
     openTerminalPane,
+    agentStatus,
   } = useChatStore();
   const nodesSnapshot = useChatNodesSnapshot();
   const digestEnabled = usePrefs().prefs.digestEnabled === true;
@@ -261,6 +272,7 @@ export default function CommandPalette({
   const [searchAttempt, setSearchAttempt] = useState(0);
   const retrySearch = useCallback(() => setSearchAttempt((attempt) => attempt + 1), []);
   const nodeSearch = useNodeSearch(debouncedQuery, searchBackends, searchAttempt);
+  const structureComplete = useStructureComplete();
   const nodeResults = useMemo(
     () => nodeSearch.nodes.filter((r) => !hiddenWorkspaceIds.has(r.workspaceId) && isVisibleConversationNode(nodesSnapshot[r.nodeId])),
     [nodeSearch.nodes, hiddenWorkspaceIds, nodesSnapshot],
@@ -436,6 +448,38 @@ export default function CommandPalette({
       }),
     [activePage, focusedPane, cancelStream, selection, nodesSnapshot, allChats, revealNode, selectProject, activeProject, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion, threadProject, openTerminalPane],
   );
+  // Settings by name or by the words Settings' own search knows (its index,
+  // settingsSearch.ts), over the pages this window lists. Picking one opens
+  // Settings there and points at the setting, as a pick in Settings does.
+  const scriptWorkflows = useWorkflowsSettingsShown();
+  const customAgents = agentStatus?.customAgentsEnabled === true;
+  const settingRows = useMemo<Command[]>(() => {
+    const words = query.trim();
+    if (words.length < 2) return [];
+    const letters = words.split(/\s+/).filter((word) => word.length === 1).join(' ');
+    const electron = getElectron();
+    // Keyboard shortcuts lists commands, and their own rows here show their keys.
+    const pages = shownSettingsPages({ app: !!electron, customAgents, scriptWorkflows }).filter((page) => page !== 'shortcuts');
+    return searchSettings(words, pages, settingsGroupTitle, { name, vibrancy: !!electron?.hasVibrancy, runtime: agentStatus?.runtime })
+      .map((result): Command => {
+        // Where it is, less the group the Settings window lists its page under; nothing when that is its name.
+        const where = result.path.split(' › ').slice(1).join(' › ');
+        return {
+          id: `setting.${result.page}.${result.group ?? ''}.${result.label}`,
+          group: 'setting',
+          icon: 'settings',
+          label: result.label,
+          ...(where && where !== result.label ? { where } : {}),
+          run: () => requestSettings(result.page, result.label),
+          // Settings' search finds a word anywhere; here, as for every row, each word starts one.
+          meta: [result.description, result.group, ...(result.keywords ?? [])].filter(Boolean).join(' · '),
+        };
+      })
+      // A letter alone counts only in the name: the words a setting is found by are many.
+      .filter((row) => commandScore(row, words) !== null && (!letters || commandScore({ ...row, meta: undefined, where: undefined }, letters) !== null))
+      .slice(0, SETTING_ROWS)
+      .map(({ meta: _words, ...row }) => row);
+  }, [query, customAgents, scriptWorkflows, name, agentStatus?.runtime]);
   // In the order the rows show, section by section: the highlight, ↑/↓, the
   // ⌘1–9 numbers and Enter all index this list.
   const matched = useMemo(() => {
@@ -453,12 +497,16 @@ export default function CommandPalette({
       if (q && c.group === 'recent') return false;
       return true;
     });
+    // Settings' search has ranked its own rows.
+    shown.push(...settingRows);
     return SECTIONS.flatMap(([group]) => shown.filter((c) => c.group === group));
-  }, [cmds, query]);
+  }, [cmds, query, settingRows]);
   const showRecents = !query.trim();
   // Messages are searched once typing pauses; until they answer, nothing is known not to match.
   const searching = debouncedQuery !== query || nodeSearch.status === 'loading';
-  const nothingFound = !showRecents && matched.length === 0 && nodeResults.length === 0 && !searching;
+  // Nor while the window shows a first screen: its older threads are still loading.
+  const stillLoading = searching || !structureComplete;
+  const nothingFound = !showRecents && matched.length === 0 && nodeResults.length === 0 && !stillLoading;
   // A failed message search is not "no matches": it says so where the
   // messages would be, with a Retry row after every other row.
   const searchFailed = !showRecents && !searching && nodeSearch.status === 'error';
@@ -653,7 +701,7 @@ export default function CommandPalette({
           {matched.length === 0 && nodeResults.length === 0 && !searchFailed && (
             <div className="palette-empty" role="status">
               {showRecents ? 'No commands available'
-                : searching ? 'Searching…' : `No matches for “${query.trim()}”`}
+                : stillLoading ? 'Searching…' : `No matches for “${query.trim()}”`}
             </div>
           )}
           {SECTIONS.map(([g, label]) => {

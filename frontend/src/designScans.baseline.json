@@ -10,7 +10,7 @@
       "index.css": 4
     },
     "MO-14 reduced motion for both triggers": {
-      "index.css": 8
+      "index.css": 6
     },
     "ST-07 focus ring offset": {
       "components/terminal/content/page/mantine/michiMantine.css": 2,
@@ -44,18 +44,14 @@
       "index.css": 40
     },
     "TK-10 font-size literal": {
-      "components/terminal/ReceiptLedger.css": 1,
-      "components/terminal/assistant/assistant.css": 3,
+      "components/terminal/assistant/assistant.css": 1,
       "components/terminal/backendTerminal.css": 1,
       "components/terminal/companion/companion.css": 3,
-      "components/terminal/content/michi.css": 2,
       "components/terminal/content/page/michiPage.css": 3,
       "components/terminal/pages/settings/delegationSettings.css": 1,
       "components/terminal/pages/settings/history.css": 1,
-      "components/terminal/pageview/pageview.css": 1,
-      "components/terminal/review/review.css": 1,
-      "components/terminal/spaces/components/components.css": 9,
-      "components/terminal/spaces/pageChanges.css": 12,
+      "components/terminal/spaces/components/components.css": 5,
+      "components/terminal/spaces/pageChanges.css": 6,
       "components/terminal/spaces/spaces.css": 1,
       "index.css": 1
     },
@@ -84,7 +80,7 @@
       "index.css": 1
     },
     "TK-30 curve outside the tokens": {
-      "index.css": 4
+      "index.css": 3
     }
   },
   "tsx": {

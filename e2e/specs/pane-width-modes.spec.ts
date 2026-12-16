@@ -231,7 +231,7 @@ test.describe('pane width modes', () => {
     await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
     await expect(page.locator('.terminal-dashboard')).toBeVisible();
     await setMode(page, 'fixed');
-    // Layout and scroll land at once; the new pane's content still fades in (owner, 2026-12-08).
+    // Layout, scroll and the new pane's content all land at once: nothing fades.
     const opened = await page.evaluate(async () => {
       (document.querySelector('[aria-label="New pane"]') as HTMLButtonElement).click();
       await new Promise(requestAnimationFrame);
@@ -249,7 +249,7 @@ test.describe('pane width modes', () => {
       for (let i = 0; i < 12; i++) { await new Promise(requestAnimationFrame); scrolls.push(strip.scrollLeft); }
       return { ...first, moved: scrolls.some(left => left !== scroll) };
     });
-    expect(opened).toEqual({ trackMotion: 0, clocks: 0, fades: [120], moved: false });
+    expect(opened).toEqual({ trackMotion: 0, clocks: 0, fades: [], moved: false });
     await assertWidths(page, 'fixed', 2);
     await expect.poll(() => motionCount(page)).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });

@@ -16,6 +16,7 @@ import {
   subtreeOpenState,
   orderPinnedFirst,
   flattenBranches,
+  showsFocusedBranch,
   treeHasUnreadAmong,
   type NodePinnedAt,
   type OpenState,
@@ -33,7 +34,7 @@ import {
 } from './activityTruncation';
 import { withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
-import { isListedThread } from '../../state/conversationVisibility';
+import { isListedThread, isVisibleConversationNode } from '../../state/conversationVisibility';
 import { jobRowJob, newestJobRuns, recentKindOf } from '../../state/conversationOrigin';
 import { remoteConnectionIdsOf } from '../../config/backendConnections';
 import { useScheduledJobsSnapshot } from './scheduled/useScheduledJobs';
@@ -91,7 +92,6 @@ interface ActivityTree {
 }
 
 const NO_RUNNING_WORK: ReadonlySet<string> = new Set();
-const NO_TREES: ReadonlySet<string> = new Set();
 /** The list's preview cap for the life of the page; see visibleLimit below. */
 let rememberedVisibleLimit = ACTIVITY_PREVIEW_LIMIT;
 
@@ -150,26 +150,19 @@ export function deriveActivityData(
   nodes: Record<string, ChatNodeState>,
   workRunning: ReadonlySet<string> = NO_RUNNING_WORK,
   focusedNodeId: string | null = null,
-  /** Trees the list last showed under Unread (see `heldTreeId` below). */
-  shownUnread: ReadonlySet<string> = NO_TREES,
+  /** The opened unread thread ChatProvider keeps in place while it is read. */
+  heldUnreadTreeId: string | null = null,
   /** The node status index's unread candidates: a thread reaching none of them is read without a walk (null: walk each). */
   unreadCandidates: ReadonlySet<string> | null = null,
 ): ActivityData {
   const items: ActivityTree[] = [];
-  const focusedProjectId = focusedNodeId !== null ? nodes[focusedNodeId]?.projectId : undefined;
   for (const project of projects) {
     if (project.deletedAt || project.archivedAt) continue;
     const childrenOf = cachedBranchChildrenOf(project.edges);
-    // The thread being read keeps the Unread place it was opened from until
-    // the user switches to another thread: reading it must not pull its row
-    // out from under them.
-    const heldTreeId = shownUnread.size > 0 && focusedNodeId !== null && project.id === focusedProjectId
-      ? findTreeIdForNode(focusedNodeId, project)
-      : null;
     for (const tree of project.trees) {
       if (!isListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
       const running = hasRunningNode(tree, childrenOf, nodes, workRunning);
-      const held = tree.id === heldTreeId && shownUnread.has(tree.id);
+      const held = tree.id === heldUnreadTreeId;
       const unread = !running && (held || treeHasUnreadAmong(tree, project.edges, nodes, focusedNodeId, unreadCandidates, childrenOf));
       const bucket = getTimeBucket(tree.lastActiveAt, running, unread);
       items.push({ tree, project, isRunning: running, bucket });
@@ -200,7 +193,7 @@ export default function ActivityView({
   /** The list is the phone drawer's: its folder rows follow ST-36 (useSidebarTreeController). */
   phoneDrawer?: boolean;
 }) {
-  const { projects: allProjects, activeProjectId, focusedNodeId } = useChatProjects();
+  const { projects: allProjects, activeProjectId, focusedNodeId, heldUnreadTreeId } = useChatProjects();
   // The assistant's system workspace has no place in the activity list.
   const projects = useMemo(() => withoutSystemWorkspaces(allProjects), [allProjects]);
   const { openPanes, focusedPane } = useChatPanes();
@@ -224,15 +217,11 @@ export default function ActivityView({
   const workRunning = useRunningWorkNodeIds();
   const geom = SIDEBAR_ROW_GEOM;
 
-  // Trees under Unread at the last commit: opening one marks it read in the
-  // same update that focuses it, so only the list's previous state knows it
-  // was opened from there.
-  const shownUnreadRef = useRef<ReadonlySet<string>>(NO_TREES);
   // Threads that can reach no unread candidate skip their unread walk.
   const unreadCandidates = useUnreadCandidates();
   const activityData = useMemo(
-    () => deriveActivityData(projects, structuralNodes, workRunning, focusedNodeId, shownUnreadRef.current, unreadCandidates?.candidates ?? null),
-    [projects, structuralNodes, workRunning, focusedNodeId, unreadCandidates],
+    () => deriveActivityData(projects, structuralNodes, workRunning, focusedNodeId, heldUnreadTreeId, unreadCandidates?.candidates ?? null),
+    [projects, structuralNodes, workRunning, focusedNodeId, heldUnreadTreeId, unreadCandidates],
   );
   const activityItems = activityData.trees;
   const jobRuns = activityData.jobs;
@@ -254,11 +243,6 @@ export default function ActivityView({
     setScheduledOpen((open) => !open);
     setScheduledLimit(SCHEDULED_PREVIEW_LIMIT);
   }, []);
-  useEffect(() => {
-    shownUnreadRef.current = new Set(
-      activityItems.filter((item) => item.bucket === 'unread').map((item) => item.tree.id),
-    );
-  }, [activityItems]);
 
   const bucketGroups = useMemo(() => {
     const groups = new Map<TimeBucket, ActivityTree[]>();
@@ -298,8 +282,9 @@ export default function ActivityView({
   );
 
 
+  // Rows for what the Conversations sidebar lists (WorkspaceTree's isNodeAlive).
   const isAlive = useCallback(
-    (id: string) => !nodes[id]?.deletedAt,
+    (id: string) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]),
     [nodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
@@ -336,7 +321,7 @@ export default function ActivityView({
     isBranchMenuTarget,
     renamingNodeId,
     endRename,
-  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer });
+  } = useSidebarTreeController({ onActivate, branchIdsForProject, phoneDrawer, chatViewActive });
 
   // ── Node status for open-state bars ──
   const allChatIds = useMemo(
@@ -674,8 +659,7 @@ function ActivityTreeEntry({
   const isActive = tree.id === project.activeTreeId && project.id === activeProjectId;
   // In Activity view, threads default to expanded to show their branches
   const threadOpen = isThreadExpandedFn(tree.id, project.activeTreeId);
-  // The phone drawer marks one row: the current branch while it shows, else its thread (ST-36).
-  const marked = isActive && !(phoneDrawer && threadOpen && root.children.some((child) => child.nodeId === focusedNodeId));
+  const marked = isActive && !(threadOpen && showsFocusedBranch(root, focusedNodeId, isBranchExpanded));
   const threadOpenState = getSubtreeOpenState(tree.rootNodeId, project.edges);
 
   return (

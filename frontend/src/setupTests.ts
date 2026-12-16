@@ -23,6 +23,10 @@ if (typeof networkFetch === 'function') {
     if (method === 'GET' && new URL(url, 'http://localhost').pathname.endsWith('/api/review-drafts')) {
       return Promise.resolve(new Response('{"drafts":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
+    // Every failed turn asks its backend whether a continuation waits (state/turnStreamEffects.ts): none, unless a test stubs it.
+    if (method === 'GET' && /\/api\/nodes\/[^/]+\/auto-continue$/.test(new URL(url, 'http://localhost').pathname)) {
+      return Promise.resolve(new Response('{"plan":null}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    }
     return networkFetch(input, init);
   }) as typeof fetch;
 }
@@ -72,6 +76,7 @@ if (typeof globalThis.IntersectionObserver === 'undefined') {
   globalThis.IntersectionObserver = class IntersectionObserver {
     readonly root = null;
     readonly rootMargin = '0px';
+    readonly scrollMargin = '0px';
     readonly thresholds = [0];
     observe() {}
     unobserve() {}

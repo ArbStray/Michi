@@ -240,7 +240,8 @@ export function resolveMichiWaitingItem(nodeId: string, live: HomeLiveWaitReader
 }
 
 /**
- * A job's run ending well clears its failed item at once: the scheduler's
+ * A job's run ending well, or a later turn in its failed run's thread
+ * completing, clears its failed item at once: the scheduler's or the turn's
  * event confirms it, as a turn event confirms an answer, so the row does not
  * read "Retrying…" through two more polls. One whose latest run still failed
  * (or that runs again) keeps it.
@@ -250,6 +251,12 @@ export function resolveMichiJobItem(jobId: string, now = Date.now()): boolean {
   if (!item || item.status === 'resolved' || item.status === 'muted' || item.subtype !== 'michi_scheduled_failed') return false;
   if (failedJobRows(LOCAL_AGENT_OWNER_ID, now, jobId).length > 0) return false;
   return resolveItems([item.id], now).length > 0;
+}
+
+/** The jobs with a run in this thread: its turns may try one of them again (scheduledJobItems.ts). */
+export function jobsOfRunThread(nodeId: string): string[] {
+  return (getDb().prepare('SELECT DISTINCT job_id FROM scheduled_job_runs WHERE node_id=?').all(nodeId) as Array<{ job_id: string }>)
+    .map((row) => row.job_id);
 }
 
 // ── Observation states ──────────────────────────────────────────────────────
@@ -280,12 +287,28 @@ interface JobState {
   workspaceId: string;
   workspaceName: string;
   runId: string;
-  status: 'failed' | 'timed_out';
+  status: 'failed' | 'timed_out' | 'interrupted';
   error: string;
   finishedAt: number | null;
   nodeId: string | null;
   /** A run of it is going, or it is due and waits for a free slot (Today's Retry). */
   retrying: boolean;
+}
+
+/**
+ * A new thread another machine asks to start here (cross-machine P1,
+ * crossMachine/peerInbound.ts): it waits on this machine's user like an
+ * approval. Its row opens the corner card that answers it (facts.peerApproval).
+ */
+interface PeerState {
+  kind: 'peer';
+  operation?: string;
+  approvalId: string;
+  workspaceId: string;
+  workspaceName: string;
+  fromMachine: string;
+  fromTitle: string;
+  at: number;
 }
 
 const str = (value: unknown): value is string => typeof value === 'string';
@@ -319,7 +342,7 @@ function readJob(state: Record<string, unknown>): JobState | null {
     workspaceId: state.workspaceId,
     workspaceName: str(state.workspaceName) ? state.workspaceName : '',
     runId: state.runId,
-    status: state.status === 'timed_out' ? 'timed_out' : 'failed',
+    status: state.status === 'timed_out' || state.status === 'interrupted' ? state.status : 'failed',
     error: str(state.error) ? state.error : '',
     finishedAt: num(state.finishedAt) ? state.finishedAt : null,
     nodeId: str(state.nodeId) ? state.nodeId : null,
@@ -327,11 +350,64 @@ function readJob(state: Record<string, unknown>): JobState | null {
   };
 }
 
+function readPeer(state: Record<string, unknown>): PeerState | null {
+  if (state.kind !== 'peer' || !str(state.approvalId) || !str(state.workspaceId) || !num(state.at)) return null;
+  return {
+    kind: 'peer', operation: str(state.operation) ? state.operation : 'start_thread', approvalId: state.approvalId, workspaceId: state.workspaceId, at: state.at,
+    workspaceName: str(state.workspaceName) && state.workspaceName ? state.workspaceName : 'a workspace',
+    fromMachine: str(state.fromMachine) && state.fromMachine ? state.fromMachine : 'another machine',
+    fromTitle: str(state.fromTitle) ? state.fromTitle : '',
+  };
+}
+
+function draftPeer(objectKey: string, state: PeerState, now: number): ItemDraft {
+  return {
+    source: SOURCE, subtype: 'michi_waiting', itemKey: objectKey, version: state.approvalId, bucket: 'needs_you', severity: 'digest',
+    title: oneLine(`${state.operation === 'start_run' ? 'Start an Agent Run' : state.operation === 'create_scheduled_job' ? 'Create a scheduled job' : 'Start a thread'} in ${state.workspaceName}`, TITLE_MAX),
+    summary: oneLine(`Waiting for your approval: From ${state.fromMachine}${state.fromTitle ? ` · “${state.fromTitle}”` : ''}`, SUMMARY_MAX),
+    target: null,
+    facts: { peerApproval: state.approvalId, workspaceId: state.workspaceId, workspace: state.workspaceName, wait: 'approval', waitingSince: state.at },
+    observedAt: now,
+  };
+}
+
+interface PeerRow {
+  op: string;
+  source_machine_id: string;
+  request_id: string;
+  source_machine_name: string;
+  from_title: string | null;
+  workspace_id: string;
+  workspace_name: string;
+  workspace_settings: string | null;
+  created_at: number;
+}
+
+/** The new threads other machines wait to start in this owner's live workspaces. */
+function peerApprovalRows(owner: string, now: number): PeerRow[] {
+  return getDb().prepare(`SELECT r.op,r.source_machine_id,r.request_id,r.source_machine_name,r.from_title,r.workspace_id,
+        w.name AS workspace_name,w.settings AS workspace_settings,r.created_at
+      FROM peer_inbound_requests r JOIN workspaces w ON w.id=r.workspace_id
+      WHERE r.state='awaiting_approval' AND r.created_at>=?
+        AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND ${OWNER_SQL}
+      ORDER BY r.created_at LIMIT 50`).all(now - MICHI_ABANDONED_AFTER_MS, ...ownerParams(owner)) as unknown as PeerRow[];
+}
+
+/** Today's key for a peer approval. */
+export const peerApprovalItemKey = (approvalId: string) => `michi:peer:${approvalId}`;
+
+/** The user answered a peer approval: its Today row goes now, not two polls later. */
+export function resolvePeerApprovalItem(approvalId: string, now = Date.now()): boolean {
+  const item = getItemByKey(peerApprovalItemKey(approvalId));
+  if (!item || item.status === 'resolved' || item.status === 'muted') return false;
+  return resolveItems([item.id], now).length > 0;
+}
+
 /** What makes a conversation's state a new version (counts and ages never do). */
 const conversationVersion = (state: ConversationState) =>
   stableHash({ section: state.section, wait: state.wait, turnId: state.turnId, replyId: state.replyId, summary: state.summary });
 
-function observe(objectKey: string, state: ConversationState | JobState, version: string, now: number): Observation {
+function observe(objectKey: string, state: ConversationState | JobState | PeerState, version: string, now: number): Observation {
   return { source: SOURCE, objectKey, fingerprint: version, state: state as unknown as Record<string, unknown>, observedAt: now };
 }
 
@@ -370,7 +446,7 @@ function draftConversation(objectKey: string, state: ConversationState, now: num
 }
 
 function draftJob(objectKey: string, state: JobState, now: number): ItemDraft {
-  const verb = state.status === 'timed_out' ? 'timed out' : 'failed';
+  const verb = state.status === 'timed_out' ? 'timed out' : state.status === 'interrupted' ? 'was interrupted' : 'failed';
   return {
     source: SOURCE,
     subtype: 'michi_scheduled_failed',
@@ -403,21 +479,36 @@ interface JobRow {
 }
 
 /**
- * The user's enabled jobs (not the Meta agent's maintenance) whose latest
- * finished run failed or timed out, and whether one is being tried again:
- * a run going, or due now and waiting for a slot (the scheduler's due loop).
+ * A turn in the failed run's own thread after the run ended (a Continue, a
+ * Resume, or anything the user wrote there): the run is being tried again
+ * where it stopped, as a new run tries it again from the start. Completed is
+ * what a run's turn needs to succeed (chatExecutor's outcome).
+ */
+const laterTurnInRunThread = (status: 'active' | 'completed') => `EXISTS(SELECT 1 FROM turns t WHERE t.node_id=r.node_id
+  AND t.turn_id IS NOT r.turn_id AND t.started_at>=COALESCE(r.finished_at,r.started_at) AND t.status='${status}')`;
+
+/**
+ * The user's enabled jobs and finished one-shot Unattended jobs (never maintenance) whose latest
+ * finished run failed or timed out (or was interrupted in Unattended mode),
+ * unless a later turn in that run's thread completed, and whether one is
+ * being tried again: a run going, a later turn in its thread going, or due now
+ * and waiting for a slot (the scheduler's due loop).
  */
 function failedJobRows(owner: string, now: number, jobId?: string): JobRow[] {
   return getDb().prepare(`SELECT j.id AS job_id,j.name,j.workspace_id,w.name AS workspace_name,w.settings AS workspace_settings,
         r.id AS run_id,r.status,substr(r.error,1,400) AS error,r.finished_at,r.node_id,
         (EXISTS(SELECT 1 FROM scheduled_job_runs a WHERE a.job_id=j.id AND a.status='running')
+          OR ${laterTurnInRunThread('active')}
           OR (j.auto_paused=0 AND j.next_run_at IS NOT NULL AND j.next_run_at<=?)) AS retrying
       FROM scheduled_jobs j JOIN workspaces w ON w.id=j.workspace_id
       JOIN scheduled_job_runs r ON r.id=(SELECT l.id FROM scheduled_job_runs l WHERE l.job_id=j.id AND l.status<>'running'
         ORDER BY l.started_at DESC,l.rowid DESC LIMIT 1)
-      WHERE j.enabled=1 AND j.execution_kind='scheduled'
+      WHERE (j.enabled=1 OR (j.run_mode='unattended' AND json_extract(j.schedule, '$.kind')='at'))
+        AND j.execution_kind='scheduled'
         AND w.deleted_at IS NULL AND w.purged_at IS NULL AND w.archived_at IS NULL AND ${OWNER_SQL}
-        AND r.status IN ('failed','timed_out') AND (? IS NULL OR j.id=?)
+        AND (r.status IN ('failed','timed_out') OR (j.run_mode='unattended' AND r.status='interrupted'))
+        AND NOT ${laterTurnInRunThread('completed')}
+        AND (? IS NULL OR j.id=?)
       ORDER BY r.started_at DESC LIMIT ?`).all(now, ...ownerParams(owner), jobId ?? null, jobId ?? null, MAX_JOBS) as unknown as JobRow[];
 }
 
@@ -469,12 +560,13 @@ interface WorkerRow {
 /**
  * A user message nobody but the user wrote, as SQL on `u` (DESIGN-v2 §4):
  * not one of the agent's follow-ups (`companionSend`), not Michi's automatic
- * continuation of a turn (`autoContinue`) or Agent Run wake (`agentRunWake`),
+ * continuation of a turn (`autoContinue`), Agent Run wake (`agentRunWake`) or CR follow's wake (`crWake`),
  * and not a thread message from a conversation in the agent's own workspace
  * (`?` is that workspace list as JSON; the MVP's assistant sent those).
  */
 const HUMAN_MESSAGE_SQL = `(u.metadata IS NULL OR NOT json_valid(u.metadata) OR (json_extract(u.metadata,'$.companionSend') IS NULL
   AND json_extract(u.metadata,'$.autoContinue') IS NULL AND json_extract(u.metadata,'$.agentRunWake') IS NULL
+  AND json_extract(u.metadata,'$.crWake') IS NULL
   AND (json_extract(u.metadata,'$.threadMessage.fromNodeId') IS NULL OR json_extract(u.metadata,'$.threadMessage.fromNodeId') NOT IN
     (SELECT f.id FROM nodes f WHERE f.workspace_id IN (SELECT value FROM json_each(?))))))`;
 
@@ -528,14 +620,14 @@ interface FocusRow {
 
 /**
  * Conversations the user wrote in during the last three hours, newest first (≤ 5): a turn's [CURRENT FOCUS].
- * An Agent Run wake keeps its prompt as the turn's user message (`agentRunWake`), but Michi wrote it, not the user.
+ * An Agent Run wake (`agentRunWake`) and a CR follow's wake (`crWake`) keep their prompt as the turn's user message, but Michi wrote it, not the user.
  */
 function focusSnapshot(owner: string, live: HomeLiveWaitReader, now: number): CompanionFocusEntry[] {
   const recent = getDb().prepare(`SELECT n.id AS node_id,MAX(t.started_at) AS last_user_at
       FROM turns t JOIN messages um ON um.id=t.user_message_id AND um.node_id=t.node_id
       JOIN nodes n ON n.id=t.node_id JOIN workspaces w ON w.id=n.workspace_id LEFT JOIN trees tr ON tr.id=n.tree_id
       WHERE t.started_at>=? AND ${LIVE_SQL} AND ${OWNER_SQL} AND ${SCHEDULED_SQL}=''
-        AND (um.metadata IS NULL OR NOT json_valid(um.metadata) OR json_extract(um.metadata,'$.agentRunWake') IS NULL)
+        AND (um.metadata IS NULL OR NOT json_valid(um.metadata) OR (json_extract(um.metadata,'$.agentRunWake') IS NULL AND json_extract(um.metadata,'$.crWake') IS NULL))
       GROUP BY n.id ORDER BY last_user_at DESC LIMIT 25`).all(now - FOCUS_WINDOW_MS, ...ownerParams(owner)) as unknown as FocusRow[];
   const lastUser = new Map(recent.map((row) => [row.node_id, Number(row.last_user_at)]));
   const rows = rowsForNodes(owner, recent.map((row) => row.node_id)).filter((row) => readableWorkspace(row.workspace_settings));
@@ -630,14 +722,26 @@ class MichiSource implements CompanionMichiSource {
       .map((row) => {
         const state: JobState = {
           kind: 'job', jobId: row.job_id, name: oneLine(row.name, TITLE_MAX) || 'Scheduled job', workspaceId: row.workspace_id,
-          workspaceName: oneLine(row.workspace_name, 80), runId: row.run_id, status: row.status === 'timed_out' ? 'timed_out' : 'failed',
+          workspaceName: oneLine(row.workspace_name, 80), runId: row.run_id, status: row.status === 'timed_out' ? 'timed_out' : row.status === 'interrupted' ? 'interrupted' : 'failed',
           error: firstLine(row.error), finishedAt: row.finished_at, nodeId: row.node_id, retrying: row.retrying === 1,
         };
         return observe(`michi:job:${row.job_id}`, state, row.run_id, now);
       });
+    const peers = peerApprovalRows(this.owner, now)
+      .filter((row) => readableWorkspace(row.workspace_settings))
+      .map((row) => {
+        const approvalId = `${row.source_machine_id}:${row.request_id}`;
+        const state: PeerState = {
+          kind: 'peer', operation: row.op, approvalId, workspaceId: row.workspace_id, workspaceName: oneLine(row.workspace_name, 80),
+          fromMachine: oneLine(row.source_machine_name, 80), fromTitle: oneLine(row.from_title ?? '', TITLE_MAX), at: row.created_at,
+        };
+        return observe(peerApprovalItemKey(approvalId), state, approvalId, now);
+      });
+    counts.waiting += peers.length;
     const observations = [
       ...kept,
       ...jobs,
+      ...peers,
       listObservation(SOURCE, LIST_KEY, { ...counts, jobs: jobs.length, truncated: !complete }, now),
     ];
     const detail = [
@@ -685,7 +789,9 @@ class MichiSource implements CompanionMichiSource {
         continue;
       }
       const job = readJob(observation.state);
-      if (job) drafts.push(draftJob(observation.objectKey, job, input.now));
+      if (job) { drafts.push(draftJob(observation.objectKey, job, input.now)); continue; }
+      const peer = readPeer(observation.state);
+      if (peer) drafts.push(draftPeer(observation.objectKey, peer, input.now));
     }
     return drafts;
   }

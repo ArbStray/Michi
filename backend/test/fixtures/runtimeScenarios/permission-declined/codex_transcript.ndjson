@@ -1,0 +1,21 @@
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:init","method":"initialize","params":{"clientInfo":{"name":"michi","title":"Michi","version":"1.0.0"},"capabilities":{"experimentalApi":true}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:init","result":{}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","method":"initialized"}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:models","method":"model/list","params":{}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:models","result":{"data":[]}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:config","method":"config/read","params":{"cwd":"$cwd"}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:config","result":{"config":{}}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:thread","method":"thread/start","params":{"cwd":"$cwd","developerInstructions":"","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write","config":{"mcp_servers":{"__michi_internal__":{"url":"http://127.0.0.1:3000/api/mcp/fake-slot-1","headers":[],"default_tools_approval_mode":"approve","omit_tools_from":["deferred"]}},"features":{"goals":false}}}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:thread","result":{"thread":{"id":"native-session"}}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:mcp","method":"mcpServerStatus/list","params":{"threadId":"native-session","detail":"toolsAndAuthOnly"}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:mcp","result":{"data":[{"name":"__michi_internal__","runtimeStatus":"ready"}]}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":"$id:turn","method":"turn/start","params":{"threadId":"native-session","input":[{"type":"text","text":"Run echo hello after approval."}],"approvalPolicy":"untrusted","sandboxPolicy":{"type":"readOnly","networkAccess":false},"summary":"detailed"}}}
+{"type":"emit_inbound","message":{"jsonrpc":"2.0","id":"$id:turn","result":{"turn":{"id":"native-turn"}}}}
+{"type":"emit_inbound","message":{"method":"item/started","params":{"threadId":"native-session","turnId":"native-turn","item":{"type":"commandExecution","id":"native-tool","command":"echo hello","status":"inProgress"}}}}
+{"type":"emit_inbound","message":{"id":9001,"method":"item/commandExecution/requestApproval","params":{"threadId":"native-session","turnId":"native-turn","itemId":"native-tool","startedAtMs":0,"command":"echo hello"}}}
+{"type":"expect_outbound","message":{"jsonrpc":"2.0","id":9001,"result":{"decision":"decline"}}}
+{"type":"emit_inbound","message":{"method":"serverRequest/resolved","params":{"threadId":"native-session","requestId":9001}}}
+{"type":"emit_inbound","message":{"method":"item/completed","params":{"threadId":"native-session","turnId":"native-turn","item":{"type":"commandExecution","id":"native-tool","command":"echo hello","status":"declined"}}}}
+{"type":"emit_inbound","message":{"method":"item/agentMessage/delta","params":{"threadId":"native-session","turnId":"native-turn","itemId":"msg","delta":"Not run."}}}
+{"type":"emit_inbound","message":{"method":"turn/completed","params":{"threadId":"native-session","turn":{"id":"native-turn","status":"completed"}}}}
+{"type":"runtime_exit","code":0}

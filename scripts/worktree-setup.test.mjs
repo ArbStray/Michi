@@ -138,13 +138,13 @@ test('the command prints how to remove the worktree, links first', (t) => {
 test('tool caches stay in the worktree: none is linked, and an old cache link is dropped', (t) => {
   const { main, worktree } = repo(t);
   for (const dir of ['node_modules', join('frontend', 'node_modules')]) {
-    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest']) write(join(main, dir, cache, 'x'), '');
+    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest', '.experimental-vitest-cache']) write(join(main, dir, cache, 'x'), '');
   }
   mkdirSync(join(worktree, 'node_modules'));
   symlinkSync(join(main, 'node_modules', '.vite-temp'), join(worktree, 'node_modules', '.vite-temp'));
   setupWorktree(worktree);
   for (const dir of ['node_modules', join('frontend', 'node_modules')]) {
-    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest']) assert.equal(existsSync(join(worktree, dir, cache)), false, `${dir}/${cache}`);
+    for (const cache of ['.cache', '.vite', '.vite-temp', '.vitest', '.experimental-vitest-cache']) assert.equal(existsSync(join(worktree, dir, cache)), false, `${dir}/${cache}`);
   }
   write(join(worktree, 'frontend', 'node_modules', '.vite-temp', 'config.mjs'), '');
   assert.equal(existsSync(join(main, 'frontend', 'node_modules', '.vite-temp', 'config.mjs')), false);

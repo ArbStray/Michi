@@ -4,6 +4,7 @@ import { kbd } from '../../lib/platform';
 import { GlyphSwap } from './agentBlockMotion';
 import { ContextRing, type ContextRingProps } from './ContextRing';
 import { Button } from '../ui/controls';
+import { HoverTip } from '../ui/Popover';
 import { BranchIcon, CornerDownRightIcon, SendIcon, StopIcon, iconPx } from './icons';
 import { composerGlyphPx } from './PaneComposerToolbarLeft';
 
@@ -38,6 +39,11 @@ interface PaneComposerActionsProps {
   sendMode: PaneComposerSendMode;
   streaming: boolean;
   sendDisabled: boolean;
+  /**
+   * Why Send can't go now (an attachment the model can't read): the plate
+   * stays focusable, aria-disabled, and its tip says so (UX-RV-02).
+   */
+  sendBlockedReason?: string;
   onBranch: () => void;
   onSend: () => void;
   onStop: () => void;
@@ -58,6 +64,7 @@ export function PaneComposerActions({
   sendMode,
   streaming,
   sendDisabled,
+  sendBlockedReason,
   onBranch,
   onSend,
   onStop,
@@ -71,6 +78,7 @@ export function PaneComposerActions({
   // Send and Stop glyphs sit on the inset plate (index.css): 14px on its 26px, 16px on a phone's 32px.
   const glyph = iconPx(phone ? 'lg' : 'md');
   const glyphKind = composerGlyph(sendMode, streaming);
+  const blocked = sendMode === 'send' && !!sendBlockedReason;
   return (
     <>
       <ContextRing percentage={contextUsagePercentage} usageSummary={usageSummary} />
@@ -99,24 +107,28 @@ export function PaneComposerActions({
       {/* Dictation sits beside the plate on every layout, so it stays put when
           Branch or Steer appear (owner: the mic keeps one place, 2026-12-02). */}
       {dictation && <DictationButton dictation={dictation} phone={phone} />}
+      <HoverTip label={sendBlockedReason} disabled={!blocked}>
       <button
         type="button"
         className={
           sendMode === 'stop'
             ? 't-action-btn is-primary is-stop'
-            : streaming && !sendDisabled
+            : streaming && !sendDisabled && !blocked
               ? 't-action-btn is-queue'
               : 't-action-btn is-primary'
         }
-        onClick={sendMode === 'stop' ? onStop : onSend}
-        disabled={sendMode === 'send' && sendDisabled}
+        onClick={sendMode === 'stop' ? onStop : blocked ? undefined : onSend}
+        disabled={sendMode === 'send' && sendDisabled && !blocked}
+        aria-disabled={blocked || undefined}
         title={sendMode === 'stop' ? stopHint : undefined}
         aria-label={
           sendMode === 'stop'
             ? stopHint ? `Stop stream. ${stopHint}` : 'Stop stream'
-            : streaming
-              ? 'Send next (Enter). Sends after the current response'
-              : 'Send (Enter)'
+            : blocked
+              ? `Send. ${sendBlockedReason}`
+              : streaming
+                ? 'Send next (Enter). Sends after the current response'
+                : 'Send (Enter)'
         }
       >
         <GlyphSwap glyph={glyphKind} justify="center">
@@ -131,6 +143,7 @@ export function PaneComposerActions({
           }
         </span>
       </button>
+      </HoverTip>
     </>
   );
 }

@@ -7,9 +7,10 @@ import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames"
 import type { AgentRunToolName } from './runToolBridge';
 import { PAGE_TOOL_NAMES } from './pageToolNames';
 import { scriptWorkflowsFeature } from '../services/workflows/featureGate';
+import { customAgentsFeature } from '../services/customAgentsFeatureGate';
 import { SHOW_TO_USER_MAX_CHARS } from './showToUser';
 import {
-    AGENT_WRITABLE_SETTINGS, ARTIFACT_NAME_MAX_BYTES, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
+    UPDATE_SETTINGS_DESCRIPTION, AGENT_WRITABLE_SETTINGS, ARTIFACT_NAME_MAX_BYTES, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
     SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS,
 } from 'michi-shared';
 
@@ -69,8 +70,12 @@ export interface ParamField {
 }
 
 export type BuiltinToolName = "open_url"
+    | "manage_threads"
     | "read_settings" | "update_settings"
     | "update_workspace_instructions"
+    | "update_user_instructions"
+    | "edit_skill"
+    | "edit_custom_agent"
     | "michi_docs"
     | "michi_skills"
     | "list_workflows"
@@ -134,12 +139,17 @@ const JOB_EDITABLE_FIELDS = (required: boolean): Record<string, ParamField> => (
     name: f("string", { optional: !required, description: `Short name shown on the Scheduled page (max ${SCHEDULED_JOB_LIMITS.name} characters).` }),
     prompt: f("string", { optional: !required, description: "The message sent to the agent on every run. Self-contained: the run cannot see this conversation." }),
     schedule: { ...JOB_SCHEDULE_FIELD, optional: !required },
+    runMode: f("string", {
+        optional: true,
+        enum: ["interactive", "unattended"],
+        description: "interactive (default): the user can answer questions and approvals. unattended: nobody is watching; fixes fresh threads, Trust permissions and Scheduled-only visibility, and refuses questions and approvals.",
+    }),
     permissionMode: f("string", {
         optional: true,
         enum: ["ask", "trust", "yolo"],
         description: required
-            ? "Tool permissions while the job runs unattended. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
-            : "Tool permissions while the job runs unattended.",
+            ? "Tool permissions while the job runs. Defaults to trust (tools run without approval). Choose ask when the prompt may edit files or run commands; its approvals then wait for the user."
+            : "Tool permissions while the job runs.",
     }),
     sessionMode: f("string", {
         optional: true,
@@ -182,6 +192,9 @@ export const SCHEDULE_TIME_UPDATE_NOTE = "A new time is read as create_scheduled
 
 /** list_threads / search_messages: Scheduled-only runs are left out unless asked for. */
 const SCHEDULED_RUNS_OPT_IN = "Also include runs of scheduled jobs that show only on the Scheduled page. Only when the user asks about such a job's results.";
+/** Cross-machine reads (services/crossMachine): only when the user asks about another machine. */
+const MACHINE_LIST_OPT_IN = "Only when the user asks about another machine: without workspaceId, list the workspaces you may read on that connected machine (its name), or on every machine ('all').";
+const MACHINE_SEARCH_OPT_IN = "Only when the user asks about another machine: search that connected machine (its name), or every machine ('all'), instead of scope. Results name each machine; ids of another machine route there.";
 
 /** Scheduled Job management for the calling thread's workspace (agents/scheduledJobTools.ts). */
 const SCHEDULED_JOB_TOOLS: readonly BuiltinTool[] = [
@@ -200,7 +213,7 @@ const SCHEDULED_JOB_TOOLS: readonly BuiltinTool[] = [
             "reply appears in one ongoing thread or a new thread each run. The user approves it first only when their " +
             "settings ask for that; if they decline, do not retry unless they ask. Runs use the agent and model from Settings; the user can " +
             "change that on the Scheduled page. Jobs run only while Michi's backend is running. " + SCHEDULE_TIME_GUIDANCE,
-        parameters: { object: JOB_EDITABLE_FIELDS(true) },
+        parameters: { object: { ...JOB_EDITABLE_FIELDS(true), workspaceId: f("string", { optional: true, description: "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here." }) } },
     },
     {
         name: "update_scheduled_job",
@@ -399,13 +412,15 @@ const ARTIFACT_TOOLS: readonly BuiltinTool[] = [
     {
         name: "delete_artifact",
         description:
-            "Delete one artifact from this workspace's Artifacts by its @name, only when the user asks you to. This removes " +
-            "its registration, as the Artifacts drawer's Delete does: it leaves the drawer and can no longer be @-mentioned. " +
-            "Its file is never deleted: a registered file stays where it is and a document stays in .contexts/. Michi asks " +
-            "the user to confirm every deletion, in every permission mode; if they decline or do not answer, nothing is " +
-            "deleted. To register the file again, use save_artifact with its path.",
+            "Delete artifacts from this workspace's Artifacts by their @names, only when the user asks you to: name for one, " +
+            "names for several (at most 50), which the user confirms on one card listing every one. Deleting several, pass " +
+            "them in one call rather than one call each. This removes their registration, as the Artifacts drawer's Delete " +
+            "does: they leave the drawer and can no longer be @-mentioned. Files are never deleted: a registered file stays " +
+            "where it is and a document stays in .contexts/. Michi asks the user to confirm every deletion, in every permission " +
+            "mode; if they decline or do not answer, nothing is deleted. To register a file again, use save_artifact with its path.",
         parameters: { object: {
-            name: f("string", { minLength: 1, description: "The artifact's name, as in @name, from list_artifacts or search_artifacts." }),
+            name: f("string", { optional: true, minLength: 1, description: "One artifact's name, as in @name, from list_artifacts or search_artifacts." }),
+            names: f({ array: "string", itemMinLength: 1 }, { optional: true, minItems: 1, description: "Several artifacts' names, at most 50, all confirmed on one card. Pass name or names, not both." }),
         } },
     },
 ];
@@ -576,7 +591,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     },
     {
         name: "update_settings",
-        description: "Change Michi settings the user explicitly requested in this turn on this conversation’s backend. Read their current values with read_settings first. Pass each expected value and new value as text. Reports success or conflict separately for each change. Default runtime affects new chats; messageFontSize is desktop/web text in pixels (11–28); notifications is all, approval-only or off.",
+        description: UPDATE_SETTINGS_DESCRIPTION,
         parameters: { object: { changes: f({ array: { object: {
             key: f("string", { enum: AGENT_WRITABLE_SETTINGS }),
             expected: f("string", { description: "Current value from read_settings, written as text." }),
@@ -587,6 +602,39 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
         name: "update_workspace_instructions",
         description: "Replace the Instructions of this conversation's workspace: the text every chat in it is given (Workspace settings › Instructions). Pass the complete new text; an empty string removes them. The user approves each change on a card that shows the current and the new text. Chats in the workspace get the new text on their next turn.",
         parameters: { object: { instructions: f("string", { description: "The complete new instructions." }) } },
+    },
+    {
+        name: "update_user_instructions",
+        description: "Replace Your instructions in Settings for every workspace and runtime. Pass the complete text; empty text removes it. The user must approve a single-use card showing the complete current and new text. Applies to new chat sessions; running sessions keep their instructions. Available only in a user-sent turn of an ordinary, non-temporary chat.",
+        parameters: { object: { instructions: f("string", { description: "The complete new personal instructions. Private: never repeat them in your response." }) } },
+    },
+    {
+        name: "edit_skill",
+        description: "Create, update or delete a library skill, or enable/disable a built-in skill. Every change needs the user's single-use approval. Create/update take the complete SKILL.md, including name and description frontmatter and body. No bundled files; skills with bundled files must be deleted manually. Enable/disable target built-in skills only. Available only in a user-sent turn of an ordinary, non-temporary chat on a backend with a local skill library.",
+        parameters: { object: {
+            action: f("string", { enum: ["create", "update", "delete", "enable", "disable"] }),
+            name: f("string", { description: "The skill name." }),
+            content: f("string", { optional: true, description: "Complete SKILL.md for create/update only." }),
+        } },
+    },
+    {
+        name: "edit_custom_agent",
+        description: "List the Custom Agent definitions this workspace can use, or create, update, delete, enable or disable one. Every change needs the user's single-use approval. Create takes fields with at least name and runtimeProfile; update takes only the fields to change. A new agent may read, search, browse and save artifacts; only the user can let one write files, run shell commands or take external actions without asking, so set those to ask or deny. Available only while Agent Runs are on, in a user-sent turn of an ordinary, non-temporary chat.",
+        parameters: { object: {
+            action: f("string", { enum: ["list", "create", "update", "delete", "enable", "disable"] }),
+            agentId: f("string", { optional: true, description: "Definition id from list; for update, delete, enable and disable." }),
+            fields: f({ object: {}, additionalProperties: true }, { optional: true, description: "create/update: name, description, instructions, scope (workspace or global), runtimeProfile {version:1,runtimeId,providerId?,modelId?,reasoning?,modeId?}, fallbackChain, toolRefs, skillRefs, mcpServerRefs, permissionPolicy {version:1,preset:research|build|custom,categories:{read|search|browse|artifact_write|filesystem_write|shell_exec|external_action|spawn_agent: allow|ask|deny},maxDelegationDepth,maxConcurrentRuns,maxWallTimeMs,maxAttempts}, contextPolicy, defaultRunTtlMs." }),
+        } },
+    },
+    {
+        name: "manage_threads",
+        description: "Manage threads in this conversation's own workspace through an open Michi window. Use thread ids from list_threads (not node ids). Rename, pin, unpin, archive, unarchive, move to Trash or restore from Trash; workspace supports rename, pin and unpin. Trash always asks the user on a single-use card, and so does every change after this turn read outside content. Cannot archive or trash this turn's thread. Archived threads are read-only until unarchived. Only ordinary, non-temporary user-sent chat turns; no Agent Runs. The window must take the command within 30 seconds.",
+        parameters: { object: {
+            target: f("string", { enum: ["thread", "workspace"] }),
+            operation: f("string", { enum: ["rename", "pin", "unpin", "archive", "unarchive", "trash", "restore"] }),
+            threadId: f("string", { optional: true, description: "Thread (tree) id from list_threads, required for target thread." }),
+            name: f("string", { optional: true, description: "New name, required for rename." }),
+        } },
     },
     {
         name: "michi_docs",
@@ -713,8 +761,9 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "List threads (trees) and their nodes in this workspace as JSON. Use when user references prior work outside this thread. Not speculatively. Each thread has its own id (\"t-...\") and a nodes[] array; only node ids (\"n-...\") are valid input to read_node.",
         parameters: {
             object: {
-                workspaceId: f("string", { optional: true, description: "Defaults to current." }),
+                workspaceId: f("string", { optional: true, description: "Defaults to current. Another machine's workspace id (remote:…) lists its threads there." }),
                 includeScheduledRuns: f("boolean", { optional: true, description: SCHEDULED_RUNS_OPT_IN }),
+                machine: f("string", { optional: true, description: MACHINE_LIST_OPT_IN }),
             },
         },
     },
@@ -729,6 +778,7 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
                 scope: f("string", { optional: true, enum: ["current", "all"] }),
                 limit: f("integer", { optional: true, minimum: 1, maximum: 50, description: "1..50, default 10." }),
                 includeScheduledRuns: f("boolean", { optional: true, description: SCHEDULED_RUNS_OPT_IN }),
+                machine: f("string", { optional: true, description: MACHINE_SEARCH_OPT_IN }),
             },
         },
     },
@@ -936,8 +986,8 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
     {
         name: "send_to_thread",
         description:
-            "Send a message to another chat thread in this workspace. Sends directly by default for coordination " +
-            "within the user's task, including progress reports and replies to a parent. Do not ask again for " +
+            "Send another chat thread in this workspace what it needs to continue its work, such as an answer it " +
+            "asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for " +
             "already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear " +
             "or they asked to review messages first; if they decline, do not retry unless they ask. " +
             "The target thread answers in its own turn and sees the " +
@@ -951,10 +1001,17 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means " +
             "the target is waiting on the user, so your message, or its reply, comes only after the user answers " +
             "there. Only for threads that already have a conversation; never the current thread. Find nodeIds " +
-            "with list_threads or list_panes.",
+            "with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") " +
+            "sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) " +
+            "starts a new thread there with text as its first message, once the user on that machine allows it. " +
+            "There, wait is not available: use wake (a new thread always replies by wake); an offline machine " +
+            "gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: " +
+            "do not send again.",
         parameters: {
             object: {
-                nodeId: f("string", { description: "Target chat node id (\"n-...\") in this workspace." }),
+                nodeId: f("string", { optional: true, description: "Target chat node id (\"n-...\") in this workspace, or a thread reference of another machine (\"remote:...\"). Not with workspaceId." }),
+                workspaceId: f("string", { optional: true, description: "Another machine's workspace reference (\"remote:...\"): start a new thread there. Not with nodeId." }),
+                title: f("string", { optional: true, description: "With workspaceId: the new thread's title. Defaults to the first line of text." }),
                 text: f("string", { description: "The message. Self-contained: the target cannot see your thread." }),
                 requestApproval: f("boolean", { optional: true, description: "Ask the user before this message. Defaults to false; use only when a user decision is needed." }),
                 wait: f("boolean", { optional: true, description: "Wait for the target's reply and return it in this result. Not with wake." }),
@@ -972,7 +1029,8 @@ export const BUILTIN_TOOLS: readonly BuiltinTool[] = [
             "appears to them as an ordinary reply right after the fold. Use it only for what the user needs to know or do: a " +
             "result that changes what they expect, a decision only they can make, something to verify on a device. Write it to " +
             "read on its own, because the user did not see the folded exchange. Do not use it to relay routine " +
-            "acknowledgements, progress, or what only the sender needs. In any other turn, one the user started or a scheduled " +
+            "acknowledgements, progress, what only the sender needs, or what the user already said or saw in the " +
+            "sending thread. In any other turn, one the user started or a scheduled " +
             "job's run, the user reads your answer as it is: just answer, the call is refused there.",
         parameters: {
             object: {
@@ -1087,6 +1145,8 @@ export const CHAT_ONLY_BUILTIN_TOOLS: ReadonlySet<BuiltinToolName> = new Set<Bui
     "send_to_thread",
     "read_settings", "update_settings",
     "update_workspace_instructions",
+    "update_user_instructions", "edit_skill", "edit_custom_agent",
+    "manage_threads",
     "show_to_user",
     "propose_multi_model_plan",
     "list_ready_models",
@@ -1237,12 +1297,15 @@ export function listEnabledBuiltinTools(): readonly BuiltinTool[] {
     // Settings › Experimental › Workflows, read at call time: the MCP catalogs follow it at their next tools/list.
     // BUILTIN_TOOLS carries list_workflows, so with it off the list is always filtered, and with it on extended.
     const scripts = scriptWorkflowsFeature.isEnabled();
+    // Settings › Experimental › Agent Runs, read at call time like Workflows.
+    const customAgents = customAgentsFeature.isEnabled();
     // fetch_content follows web_search: the same deployment gate, then the same per-user setting in piTools.
     const enabled = BUILTIN_TOOLS.filter((tool) => (webSearch || (tool.name !== "web_search" && tool.name !== "fetch_content"))
         && (scheduling || !isScheduledJobToolName(tool.name))
-        && (skills || tool.name !== "michi_skills")
+        && (skills || (tool.name !== "michi_skills" && tool.name !== "edit_skill"))
         && (multiModel || !isMultiModelToolName(tool.name))
-        && (scripts || tool.name !== "list_workflows"));
+        && (scripts || tool.name !== "list_workflows")
+        && (customAgents || tool.name !== "edit_custom_agent"));
     if (!scripts) return enabled;
     return [...enabled.map((tool) => SCRIPT_RUN_PANE_TOOLS.get(tool.name) ?? tool), PROPOSE_WORKFLOW, RUN_WORKFLOW];
 }
@@ -1280,12 +1343,13 @@ function spawnAgentDefinition(canBranch: boolean): SharedToolDefinition {
         + 'end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. '
         + 'A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. '
         + 'notify tells the user when the Run ends, and detach reports nowhere.', parameters: { object: {
+        workspaceId: f('string', { optional: true, description: 'A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply.' }),
         surface: f('string', { optional: true, enum: canBranch ? ['headless', 'thread'] : ['headless'], description: canBranch ? 'headless (default): an Agent Run. thread: branch chats, as spawn_branches made them.' : 'Defaults to headless.' }),
         ...(canBranch ? { topics: f(BRANCH_TOPIC, { optional: true, description: 'With surface thread: the branches, each a title and a self-contained prompt. Instead of title and task.' }) } : {}),
         taskClass: f('string', { optional: true, description: 'A task class of the chat\'s delegation policy.' }),
         profile: f('string', { optional: true, description: 'A profile of the chat\'s delegation policy, for work no rule covers.' }),
-        access: f('string', { optional: true, enum: ['read', 'scoped_write', 'write'], description: "With taskClass: its rule's access or less. With profile: default read." }),
-        writable: f({ array: 'string' }, { optional: true, description: 'With access scoped_write: folders relative to the workspace it may write, such as ["docs/"]; within its rule\'s folders.' }),
+        access: f('string', { optional: true, enum: ['read', 'worktree', 'folder', 'full'], description: "With taskClass: its rule's access or less; left out, the lowest tier that writes here (a Git worktree, or in place without Git). folder writes in place, ignored files such as mocks/ too; full may also write the home and temp folders. With profile: read unless it asks for what a rule gives that profile." }),
+        writable: f({ array: 'string' }, { optional: true, description: 'With access worktree or folder: folders relative to the workspace it may write, such as ["docs/"]; within its rule\'s folders.' }),
         title: f('string', { optional: true, description: canBranch ? '3-6 words naming the work, in the user\'s language: the subagent\'s name in the chat, or the branch\'s title.' : '3-6 words naming the work in the user\'s language.' }),
         baseRef: f('string', { optional: true, description: "For a git_worktree Run, the branch, tag or commit its worktree starts from, without uncommitted changes. Default: the workspace checkout as the policy's worktreeBase says." }),
         agentId: optionalString(), ephemeralDefinition: optionalObject(),
@@ -1339,9 +1403,9 @@ export const AGENT_RUN_TOOL_DEFINITIONS: Record<AgentRunToolName, SharedToolDefi
                 rules: f({ array: { object: {
                     taskClass: f('string', { description: 'lowercase snake_case, e.g. simple_research.' }),
                     profile: f('string', { description: 'A name in profiles.' }),
-                    access: f('string', { enum: ['read', 'scoped_write', 'write'], description: 'read reads the workspace. scoped_write also writes the folders in writable. write changes the workspace in a Git worktree the parent agent reviews and integrates.' }),
-                    writable: f({ array: 'string' }, { optional: true, description: 'With scoped_write: the folders relative to the workspace this rule may write.' }),
-                    worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'For scoped_write and write, checkout includes uncommitted changes (default) and head starts from the last commit.' }),
+                    access: f('string', { enum: ['read', 'worktree', 'folder', 'full'], description: 'The access ceiling: read reads only; worktree writes in a Git worktree for review; folder writes in place, ignored files too; full may also write the home and temp folders. Without access a Run uses a worktree with Git, in place without Git (a worktree ceiling reads only without Git).' }),
+                    writable: f({ array: 'string' }, { optional: true, description: 'With worktree or folder: the folders relative to the workspace this rule may write; omitted, the whole folder.' }),
+                    worktreeBase: f('string', { optional: true, enum: ['checkout', 'head'], description: 'For Runs placed in a worktree: checkout includes uncommitted changes (default) and head starts from the last commit.' }),
                     when: f('string', { optional: true, description: 'When work belongs to this class, in the user\'s words.' }),
                 } } }, { minItems: 1 }),
                 nativeSubagents: f('string', { optional: true, enum: ['prompt', 'redirect'], description: 'With redirect, Claude blocks Agent and Task calls and directs you to spawn_agent. Other runtimes receive instructions to use spawn_agent. Default prompt.' }),

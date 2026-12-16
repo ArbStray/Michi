@@ -1,6 +1,6 @@
 /**
- * Tests for the Topbar right-cluster thread-view toggles (Branches / Map /
- * Digest) and the ‹ back crumb shown on those thread-scoped fullscreen pages.
+ * Thread views open outside the Topbar; their fullscreen pages retain the
+ * thread title and back crumb.
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -110,9 +110,10 @@ const baseProps = {
   navigation: { canBack: false, canForward: false, onBack: () => {}, onForward: () => {} },
 };
 
-describe('Topbar thread-view toggles', () => {
+describe('Topbar thread views', () => {
 
-  it('has no Digest toggle while Settings › Digest is off', async () => {
+  it.each([false, true])('omits Map, Digest and its unread dot (digestEnabled=%s)', async (digestEnabled) => {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ digestEnabled }));
     seed(
       { n1: makeChatNode('n1'), d1: makeUnreadDigestNode('d1') },
       [{ id: 't1', rootNodeId: 'n1', createdAt: BEFORE, lastActiveAt: BEFORE }],
@@ -121,32 +122,15 @@ describe('Topbar thread-view toggles', () => {
     openPanes(['n1']);
     render(
       <Wrap>
+        <HydratedProbe />
         <TerminalTopbar {...baseProps} onNav={vi.fn()} />
       </Wrap>,
     );
-    await screen.findByLabelText('Map');
+    await screen.findByTestId('hydrated-t1');
+    expect(screen.queryByLabelText('Map')).toBeNull();
     expect(screen.queryByLabelText('Digest')).toBeNull();
-  });
-
-  it('shows the unread dot on the Digest toggle when a digest is unread', async () => {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ digestEnabled: true }));
-    seed(
-      { n1: makeChatNode('n1'), d1: makeUnreadDigestNode('d1') },
-      [{ id: 't1', rootNodeId: 'n1', createdAt: BEFORE, lastActiveAt: BEFORE }],
-      't1',
-    );
-    openPanes(['n1']);
-    render(
-      <Wrap>
-        <TerminalTopbar {...baseProps} onNav={vi.fn()} />
-      </Wrap>,
-    );
-    await act(async () => {});
-    const digestBtn = await screen.findByLabelText('Digest');
-    expect(digestBtn.querySelector('span[aria-hidden]')).not.toBeNull();
-    // A read digest (or no digest) renders no dot — the Map toggle never has one.
-    const mapBtn = screen.getByLabelText('Map');
-    expect(mapBtn.querySelector('span[aria-hidden]')).toBeNull();
+    expect(document.querySelector('.terminal-topbar-right .shell-badge-dot')).toBeNull();
+    expect(screen.getByLabelText('Artifacts')).toBeTruthy();
   });
 
   it.each([

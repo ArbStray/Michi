@@ -1,5 +1,10 @@
 import {
   delegationAccessOf,
+  delegationAccessIsLegacyWrite,
+  delegationAccessRank,
+  delegationAccessTakesFolders,
+  defaultDelegationAccess,
+  delegationGrantWithin,
   readWritableFolders,
   resolveDelegationProfile,
   type DelegationAccess,
@@ -81,26 +86,56 @@ export function resolveExecutorProfile(policy: DelegationPolicyV1 | null, target
   };
 }
 
-/** Parse the grant the caller asked for. Only a matched taskClass supplies default folders. */
-export function requestedDelegationGrant(args: Record<string, unknown>, defaults: Pick<DelegationRuleV1, 'access' | 'writable'>):
+/**
+ * The ceiling of a spawn_agent call that names a profile: the highest access
+ * a rule of the policy gives that profile (an unnarrowed one before a
+ * narrowed one of the same tier), read when no rule names it. Such a call
+ * reads unless it asks for more (profileSpawnGrant).
+ */
+export function profileSpawnCeiling(policy: DelegationPolicyV1, profileName: string): Pick<DelegationRuleV1, 'access' | 'writable' | 'worktreeBase'> {
+  let best: DelegationRuleV1 | null = null;
+  for (const rule of policy.rules) {
+    if (rule.profile !== profileName) continue;
+    const rank = delegationAccessRank(rule.access) - (rule.writable ? 0.5 : 0);
+    if (!best || rank > delegationAccessRank(best.access) - (best.writable ? 0.5 : 0)) best = rule;
+  }
+  return best ? { access: best.access, ...(best.writable ? { writable: best.writable } : {}), ...(best.worktreeBase ? { worktreeBase: best.worktreeBase } : {}) } : { access: 'read' };
+}
+
+/** A profile spawn's grant: read when it names no access, else what it asks within profileSpawnCeiling. */
+export function profileSpawnGrant(args: Record<string, unknown>, policy: DelegationPolicyV1, profileName: string, workspaceIsGit: boolean): ReturnType<typeof requestedDelegationGrant> {
+  if (args.access === undefined && args.writable === undefined) return { ok: true, access: 'read' };
+  return requestedDelegationGrant(args, profileSpawnCeiling(policy, profileName), workspaceIsGit);
+}
+
+/** Resolve placement and folders, then check the grant against the matched rule (or read ceiling). */
+export function requestedDelegationGrant(args: Record<string, unknown>, ceiling: Pick<DelegationRuleV1, 'access' | 'writable'>, workspaceIsGit: boolean):
   | { ok: true; access: DelegationAccess; writable?: string[] }
   | { ok: false; message: string; fix: string } {
-  const access = args.access === undefined ? defaults.access : delegationAccessOf(args.access);
-  if (!access) return { ok: false, message: 'unknown delegation access', fix: 'Pass access "read", "scoped_write", or "write"' };
-  if (access !== 'scoped_write') {
-    if (args.writable !== undefined) return { ok: false, message: 'writable requires scoped_write access', fix: 'Leave writable out or pass access "scoped_write"' };
-    return { ok: true, access };
+  const access = args.access === undefined || delegationAccessIsLegacyWrite(args.access)
+    ? defaultDelegationAccess(ceiling.access, workspaceIsGit) : delegationAccessOf(args.access);
+  if (!access) return { ok: false, message: 'unknown delegation access', fix: 'Pass access "read", "worktree", "folder", or "full"' };
+  if (access === 'worktree' && !workspaceIsGit) {
+    return { ok: false, message: 'worktree access requires a Git workspace', fix: 'Pass folder, or leave access out' };
   }
-  const writable = args.writable === undefined && defaults.access === 'scoped_write' ? defaults.writable : args.writable;
-  if (writable === undefined) return { ok: false, message: 'scoped_write needs writable folders', fix: 'Pass writable: the folders it may write, such as ["docs/"]' };
-  const folders = readWritableFolders(writable);
-  return folders.ok ? { ok: true, access, writable: folders.folders } : folders;
+  if (args.writable !== undefined && !delegationAccessTakesFolders(access)) {
+    return { ok: false, message: 'writable narrows worktree or folder access only', fix: 'Leave writable out or pass access "worktree" or "folder"' };
+  }
+  const writable = delegationAccessTakesFolders(access) ? (args.writable === undefined ? ceiling.writable : args.writable) : undefined;
+  const folders = writable === undefined ? undefined : readWritableFolders(writable);
+  if (folders && !folders.ok) return folders;
+  const grant = { access, ...(folders?.ok ? { writable: folders.folders } : {}) };
+  if (!delegationGrantWithin(grant, ceiling)) {
+    const allowed = ceiling.access + (ceiling.writable ? ` in ${ceiling.writable.join(', ')}` : '');
+    return { ok: false, message: `the delegation policy allows at most ${allowed}`, fix: `Pass access at most ${allowed}` };
+  }
+  return { ok: true, ...grant };
 }
 
 export function callerPermissionPort(repository: Pick<AgentRunRepositoryPort, 'getRun'>): Required<ParentPermissionPort> {
   return {
     getRunEffectivePolicy: (owner, runId) => repository.getRun(owner, runId)?.effectiveDefinition.permissionPolicy ?? null,
-    // Spawning from an Ask chat is the consent point. A worktree isolates delegated writes.
+    // Spawning from an Ask chat is the consent point; the grant sets where a Run may write.
     // Ask, Trust and YOLO chats all supply the workspace ceiling already resolved for this spawn.
     getChatEffectivePolicy: (_owner, _workspace, _node, workspacePolicy) => workspacePolicy,
   };

@@ -143,7 +143,7 @@ describe('Codex: a headless outputSchema is every turn\'s outputSchema, the fina
       if (streamed) feed('item/agentMessage/delta', { itemId: 'answer', delta: '{"result":1}' });
       feed('item/completed', { item: { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '{"result":1}' } });
       feed('turn/completed', { turn: { status: 'completed' } });
-      assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'completed', structuredOutput: { result: 1 } });
+      assert.deepEqual(events.at(-1), { kind: 'turn_end', stopReason: 'end_turn', structuredOutput: { result: 1 } });
       assert.equal(events.flatMap(e => e.kind === 'chunk' ? [e.text] : []).join(''), '{"wrong":1}\n\n{"result":1}');
     }
   });
@@ -158,8 +158,8 @@ describe('Codex: a headless outputSchema is every turn\'s outputSchema, the fina
       return events.filter((event) => event.kind === 'turn_end');
     };
     assert.deepEqual(run(true, [['m1', 'Let me check the files.'], ['m2', '{"verdict":'], ['m2', '"APPROVED"}']]),
-      [{ kind: 'turn_end', stopReason: 'completed', structuredOutput: { verdict: 'APPROVED' } }]);
-    assert.deepEqual(run(true, [['m1', 'no json here']]), [{ kind: 'turn_end', stopReason: 'completed', structuredOutput: null }]);
-    assert.deepEqual(run(false, [['m1', '{"verdict":"APPROVED"}']]), [{ kind: 'turn_end', stopReason: 'completed' }]);
+      [{ kind: 'turn_end', stopReason: 'end_turn', structuredOutput: { verdict: 'APPROVED' } }]);
+    assert.deepEqual(run(true, [['m1', 'no json here']]), [{ kind: 'turn_end', stopReason: 'end_turn', structuredOutput: null }]);
+    assert.deepEqual(run(false, [['m1', '{"verdict":"APPROVED"}']]), [{ kind: 'turn_end', stopReason: 'end_turn' }]);
   });
 });

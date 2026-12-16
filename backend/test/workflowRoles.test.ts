@@ -11,7 +11,7 @@ const POLICY: DelegationPolicyV1 = {
   },
   rules: [
     { taskClass: 'review', profile: 'codex-quick', access: 'read' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'write' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'worktree' },
   ],
   limits: { maxWallTimeMs: 120_000, maxTokens: 50_000 },
 };
@@ -51,7 +51,7 @@ test('a worktree role takes the base from its matched rule', () => {
 });
 
 test('a scoped rule gives a write role only its folders in a worktree', () => {
-  const policy: DelegationPolicyV1 = { ...POLICY, rules: [{ taskClass: 'docs', profile: 'deep', access: 'scoped_write', writable: ['docs'], worktreeBase: 'head' }] };
+  const policy: DelegationPolicyV1 = { ...POLICY, rules: [{ taskClass: 'docs', profile: 'deep', access: 'worktree', writable: ['docs'], worktreeBase: 'head' }] };
   const scoped = role({ taskClass: 'docs' }, policy);
   assert.equal(scoped.access, 'write');
   assert.equal(scoped.permissionPolicy.preset, 'build');
@@ -60,19 +60,39 @@ test('a scoped rule gives a write role only its folders in a worktree', () => {
   assert.match(problems({ taskClass: 'docs', isolation: 'none' }, policy)[0].message, /writes only in a worktree/);
 });
 
-test('without Git a role that writes works in the checkout, a rule\'s role too, and asks for no worktree', () => {
-  const policy: DelegationPolicyV1 = { ...POLICY, rules: [...POLICY.rules, { taskClass: 'docs', profile: 'deep', access: 'scoped_write', writable: ['docs'] }] };
-  const exec = role({ taskClass: 'simple_exec' }, policy, false);
-  assert.equal(exec.isolation, 'none');
-  assert.deepEqual(exec.environment, { version: 1, kind: 'shared_workspace', access: 'read_write' });
-  assert.equal(stepIsolation(exec, undefined), 'none');
-  assert.equal(stepIsolationRefusal('r', exec, 'none'), null);
-  assert.equal(role({ taskClass: 'simple_exec', isolation: 'none' }, policy, false).isolation, 'none');
-  assert.deepEqual(role({ taskClass: 'docs' }, policy, false).environment, { version: 1, kind: 'shared_workspace', access: 'read_write', writable: ['docs'] });
+test('a worktree ceiling without Git reads only, including an explicit write ask', () => {
+  for (const access of [undefined, 'write']) {
+    const result = role({ taskClass: 'simple_exec', ...(access ? { access } : {}) }, POLICY, false);
+    assert.equal(result.access, 'read-only');
+    assert.equal(result.isolation, 'none');
+    assert.deepEqual(result.environment, { version: 1, kind: 'shared_workspace', access: 'read_only' });
+    assert.equal(result.permissionPolicy.preset, 'research');
+  }
+});
+
+test('folder and full ceilings default to worktrees with Git and allow in-place roles and steps', () => {
+  for (const access of ['folder', 'full'] as const) {
+    const policy: DelegationPolicyV1 = { ...POLICY, rules: [{ taskClass: 'build', profile: 'deep', access }] };
+    const git = role({ taskClass: 'build' }, policy, true);
+    assert.deepEqual(git.environment, { version: 1, kind: 'git_worktree' });
+    assert.equal(stepIsolationRefusal('r', git, 'none'), null);
+    assert.equal(stepIsolation(git, 'none'), 'none');
+    for (const workspaceIsGit of [true, false]) {
+      const inPlace = role({ taskClass: 'build', isolation: 'none' }, policy, workspaceIsGit);
+      assert.deepEqual(inPlace.environment, { version: 1, kind: 'shared_workspace', access: 'read_write' });
+    }
+    assert.deepEqual(role({ taskClass: 'build' }, policy, false).environment,
+      { version: 1, kind: 'shared_workspace', access: 'read_write' });
+    assert.match(problems({ taskClass: 'build', isolation: 'worktree' }, policy, false)[0].message, /not a Git repository/);
+  }
+});
+
+test('folder ceilings retain writable folders in place; worktree ceilings refuse in-place steps', () => {
+  const policy: DelegationPolicyV1 = { ...POLICY, rules: [{ taskClass: 'docs', profile: 'deep', access: 'folder', writable: ['docs'] }] };
+  assert.deepEqual(role({ taskClass: 'docs', isolation: 'none' }, policy).environment,
+    { version: 1, kind: 'shared_workspace', access: 'read_write', writable: ['docs'] });
+  assert.notEqual(stepIsolationRefusal('r', role({ taskClass: 'simple_exec' }), 'none'), null);
   assert.equal(role({ runtime: 'claude', access: 'write' }, policy, false).isolation, 'none');
-  assert.match(problems({ taskClass: 'simple_exec', isolation: 'worktree' }, policy, false)[0].message, /not a Git repository/);
-  assert.equal(problems({ taskClass: 'simple_exec', executor: 'thread' }, policy, false)[0].path, 'meta.agents.r.executor');
-  assert.equal(stepIsolationRefusal('r', role({ taskClass: 'simple_exec' }, policy, true), 'none') !== null, true, 'with Git the rule still keeps it to a worktree');
 });
 
 test('a taskClass rule caps what the role may do', () => {

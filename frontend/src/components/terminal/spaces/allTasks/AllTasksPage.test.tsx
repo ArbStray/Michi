@@ -6,6 +6,7 @@ import { editPageDatabase } from '../../../../services/api/pages';
 import { fetchThreadStates } from '../../../../services/api/spacesHome';
 import { fetchAllTasks, fetchTaskOrigin, saveAllTasksViews } from '../../../../services/api/taskDatabase';
 import { notifyPageChanged } from '../../../../state/pages/pageEvents';
+import { resetResourcesForTests } from '../../../../state/pages/resourceCache';
 import { setKnownBackendConnections } from '../../../../config/backendConnections';
 import AllTasksPage from './AllTasksPage';
 
@@ -60,6 +61,7 @@ const setStatus = async (title: string, status: string) => {
 };
 
 beforeEach(() => {
+  resetResourcesForTests();
   chat.projects = null;
   vi.mocked(fetchAllTasks).mockReset().mockResolvedValue(allTasks());
   vi.mocked(fetchThreadStates).mockReset().mockResolvedValue([]);
@@ -84,7 +86,10 @@ describe('All tasks', () => {
       { backendConnectionId: 'local', workspaceId: 'ws-a' },
     ));
     await waitFor(() => expect(notifyPageChanged).toHaveBeenCalledWith({ backendConnectionId: 'local', workspaceId: 'ws-a', databaseId: 'db-a' }));
-    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Done' })).getByText('Ship the release')).toBeTruthy());
+    // Done is folded to its heading: it counts the task, and draws it once opened.
+    const done = within(screen.getByRole('region', { name: 'Done' }));
+    fireEvent.click(await done.findByRole('button', { name: 'Done 1' }));
+    expect(done.getByText('Ship the release')).toBeTruthy();
     await waitFor(() => expect(drawer.querySelector('.michi-db-peek__origin')?.textContent).toBe('Created by you · 1m ago'));
     expect(fetchTaskOrigin).toHaveBeenCalledWith({ backendConnectionId: 'local', workspaceId: 'ws-a', databaseId: 'db-a', rowId: 'r1' });
   });

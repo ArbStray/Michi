@@ -5,6 +5,7 @@ import type { TerminalListResponse } from 'michi-shared';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import type { PaneItem } from '../../state/paneItems';
 import { MobilePaneSwitcher } from './MobilePaneSwitcher';
+import { usePhonePaneLifecycle } from '../../state/usePhonePaneLifecycle';
 
 const state = vi.hoisted(() => ({
   work: null as { total: number; restrictedCount: number; nodeId: string } | null,
@@ -61,6 +62,19 @@ it('lists indented titles from the active tree, ignores links and deleted branch
   expect(state.open).toHaveBeenCalledWith('closed');
   expect(screen.queryByRole('navigation')).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Switch pane or view, root' }));
+});
+
+it('keeps blank branches reachable after their panes close', () => {
+  const blank = (nodeId: string) => ({ nodeId, projectId: 'p', kind: 'chat', chatId: null, parentNodeId: 'root', messages: [], followUps: [], status: 'idle' }) as ChatNodeState;
+  state.nodes = { ...state.nodes, blank: blank('blank'), shown: blank('shown') };
+  state.project = { ...state.project!, chatIds: [...state.project!.chatIds, 'blank', 'shown'],
+    edges: [...state.project!.edges, { source: 'root', target: 'blank' }, { source: 'root', target: 'shown' }] };
+  state.panes = ['root', 'child', 'shown'];
+  render(<MobilePaneSwitcher {...menuProps} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Switch pane or view, root' }));
+  const list = screen.getByRole('dialog', { name: 'Branches and panes' });
+  expect(Array.from(list.querySelectorAll('.mobile-pane-row')).map(row => row.textContent)).toEqual(['root', 'child', 'closed', 'New branch', 'New branch']);
+  expect(within(list).getAllByRole('button', { name: 'New branch' }).map(row => row.style.getPropertyValue('--pane-depth'))).toEqual(['1', '1']);
 });
 
 it('opens with a single pane and shows the count when another chat opens', () => {
@@ -195,29 +209,55 @@ describe('new branch motion', () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it('only tints the switcher under reduced motion', () => {
+  it('plays nothing under reduced motion: no flight, no tint on the switcher', () => {
     document.documentElement.dataset.reduceMotion = 'on';
     const { rerender } = render(<MobilePaneSwitcher {...menuProps} />);
     addBranch('tangent', Date.now());
     rerender(<MobilePaneSwitcher {...menuProps} />);
     expect(flights()).toHaveLength(0);
-    expect(animate).toHaveBeenCalledTimes(1);
-    expect(animate.mock.contexts[0]).toBe(document.querySelector('.mobile-pane-icon'));
-    expect(JSON.stringify(animate.mock.calls[0][0])).not.toContain('transform');
+    expect(animate).not.toHaveBeenCalled();
   });
 });
 
-it('closes open panes from the list and keeps it open, with no close button on a closed branch', () => {
+it('keeps tree rows and their title free of close actions, with a separator before other panes', () => {
+  state.panes.push('other', 'review');
+  state.items.review = { id: 'review', kind: 'review', title: 'Review' } as PaneItem;
   render(<MobilePaneSwitcher {...menuProps} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Switch pane or view, root' }));
+  const trigger = screen.getByRole('button', { name: 'Switch pane or view, root' });
+  fireEvent.contextMenu(trigger, { clientX: 10, clientY: 10 });
+  expect(document.querySelector('[data-menu-item="close"]')).toBeNull();
+  fireEvent.click(trigger);
   const list = screen.getByRole('dialog', { name: 'Branches and panes' });
-  expect(within(list).getByRole('button', { name: 'Close root' })).toBeTruthy();
-  expect(within(list).queryByRole('button', { name: 'Close closed' })).toBeNull();
-  fireEvent.click(within(list).getByRole('button', { name: 'Close child' }));
-  expect(state.close).toHaveBeenCalledWith('child');
-  expect(state.focus).not.toHaveBeenCalled();
+  for (const name of ['root', 'child', 'closed']) {
+    expect(within(list).queryByRole('button', { name: `Close ${name}` })).toBeNull();
+    fireEvent.contextMenu(within(list).getByRole('button', { name }), { clientX: 10, clientY: 10 });
+    expect(document.querySelector('[data-menu-item="close"]')).toBeNull();
+  }
+  expect(within(list).getByRole('separator').nextElementSibling?.textContent).toBe('other');
+  fireEvent.click(within(list).getByRole('button', { name: 'Close other' }));
+  expect(state.close).toHaveBeenCalledWith('other');
+  expect(document.activeElement).toBe(within(list).getByRole('button', { name: 'closed' }));
   expect(screen.getByRole('navigation', { name: 'Branches and panes' })).toBeTruthy();
-  expect(document.activeElement).toBe(within(list).getByRole('button', { name: 'child' }));
+});
+
+it('closes the last outside pane and lets the shell lifecycle restore the tree root', () => {
+  state.panes = ['review']; state.focused = 'review';
+  state.items.review = { id: 'review', kind: 'review', title: 'Review' } as PaneItem;
+  function Shell() {
+    usePhonePaneLifecycle(true);
+    return <MobilePaneSwitcher {...menuProps} titlePaneId="review" />;
+  }
+  const view = render(<Shell />);
+  const trigger = screen.getByRole('button', { name: 'Switch pane or view, root' });
+  fireEvent.contextMenu(trigger);
+  expect(screen.getByRole('menuitem', { name: 'Close others' }).getAttribute('aria-disabled')).toBe('true');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('button', { name: 'Close Review' }));
+  expect(state.close).toHaveBeenCalledWith('review');
+  state.panes = [];
+  view.rerender(<Shell />);
+  expect(state.open).toHaveBeenCalledWith('root');
 });
 
 describe('views and new panes', () => {

@@ -137,10 +137,11 @@ function enroll(id: string): string {
 }
 
 /** A conversation turn of the workspace that finishes now. */
-function complete(workspaceId: string): void {
+function complete(workspaceId: string, wake = false): void {
   const nodeId = `node-${++seq}`;
   getDb().prepare("INSERT INTO nodes(id,workspace_id,kind,status,created_at) VALUES(?,?,'chat','idle',?)").run(nodeId, workspaceId, now);
-  const turn = createDurableTurn({ turnId: `turn-${seq}`, assistantId: `answer-${seq}`, nodeId, workspaceId, displayUserText: 'Ship it', startedAt: now });
+  const turn = createDurableTurn({ turnId: `turn-${seq}`, assistantId: `answer-${seq}`, nodeId, workspaceId, displayUserText: 'Ship it', startedAt: now,
+    ...(wake ? { selfInitiated: true, keepUserMessage: true, userMetadata: { agentRunWake: { kind: 'end' as const, runIds: ['run-1'] } } } : {}) });
   beginTurn(turn);
   const chunk = applyTurnEvent(turn, { event: 'chunk', data: { seq: 1, text: 'Shipped.' } } as ChatStreamEvent);
   finalizeTurn(applyTurnEvent(chunk, { event: 'done', data: { seq: 2, stopReason: 'end_turn' } } as ChatStreamEvent));
@@ -162,6 +163,19 @@ function plan(workspaceId: string, jobId: string, createdAt: number, extra: { re
 }
 
 describe('incremental Pages batches', () => {
+  test('Agent Run wake completions count toward the automatic Pages backlog trigger', () => {
+    enroll('a');
+    const busy = typing();
+    try {
+      for (let i = 0; i < CONSOLIDATION_LIMITS.waitingTrigger - 1; i++) complete('a', true);
+      assert.equal(maintenanceHasWork('a', OWNER, now, true), false);
+      complete('a', true);
+      assert.equal(maintenanceHasWork('a', OWNER, now, true), true);
+    } finally {
+      busy.stop();
+    }
+  });
+
   test('wait for an idle user, eight waiting turns or a turn two hours old; a manual start never waits', () => {
     enroll('a');
     complete('a');

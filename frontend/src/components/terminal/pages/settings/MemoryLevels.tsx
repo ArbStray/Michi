@@ -237,7 +237,7 @@ export function MemoryManageLevel({ onTurnOn, modeSaving, modeError, library, pr
   // Escape goes back, as it does from a topic or a memory; a search or the Add form takes it first.
   return <div className="memory-manage" data-entrance={enter || undefined} onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onBack(); } }}>
     <LevelHead backLabel="Memory" onBack={onBack} title="Your memories" />
-    <p className="settings-history__lede">{companion ? "Only Michi reads these memories." : "Agents read these in every conversation. Open a topic to see each memory in it."}</p>
+    <p className="settings-history__lede">{companion ? "Only Michi reads these memories." : "Agents read these in every conversation."}</p>
     {(companion || memoryOn || library.records.length > 0 || library.status !== 'ready') && <HistoryToolbar>
       <HistorySearch inputRef={search} value={query} onChange={onQuery} label="Search memories" placeholder="Search memories" />
       <select className="ui-select" aria-label="Show" value={shownFilter} onChange={(event) => onFilter(event.target.value)}>

@@ -15,10 +15,10 @@ vi.mock('./spaces/SpacesPage', async () => {
     default: ({ target }: { target: { kind: string; workspaceId?: string } }) => <div data-testid="spaces-main">{target.kind === 'workspace' ? `workspace home ${target.workspaceId}` : 'spaces home'}</div>,
   };
 });
-vi.mock('./scheduled/useScheduledJobs', () => {
-  const snapshot = () => ({ jobs: [], loading: false, unavailable: false });
-  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
-});
+vi.mock('./scheduled/useScheduledJobs', () => ({
+  useScheduledJobs: () => ({ jobs: [], loading: false, unavailable: false }),
+  useScheduledJobsSnapshot: () => ({ machines: [] }),
+}));
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/pages/useSpacesHome', async () => {
   const actual = await vi.importActual<typeof import('../../state/pages/useSpacesHome')>('../../state/pages/useSpacesHome');
@@ -94,7 +94,7 @@ describe('TerminalShell: a workspace home requested from anywhere', () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     fireEvent.click(rail('spaces'));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('spaces home');
-    expect(crumb()).toBe('PAGES›Home');
+    expect(crumb()).toBe('Pages');
 
     act(() => requestWorkspaceHome({ workspaceId: 'ws-1', backendConnectionId: 'local' }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('workspace home ws-1');
@@ -103,6 +103,6 @@ describe('TerminalShell: a workspace home requested from anywhere', () => {
 
     fireEvent.click(rail('spaces'));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('spaces home');
-    expect(crumb()).toBe('PAGES›Home');
+    expect(crumb()).toBe('Pages');
   });
 });

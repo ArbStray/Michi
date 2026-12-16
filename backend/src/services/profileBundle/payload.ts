@@ -85,6 +85,7 @@ export interface PortableJob {
   permissionMode: string;
   sessionMode: string;
   visibility: string;
+  runMode?: string;
   notify: boolean;
   timeoutSeconds: number;
 }
@@ -153,6 +154,7 @@ function job(value: unknown): PortableJob | null {
     permissionMode: str(value.permissionMode) ? value.permissionMode : 'ask',
     sessionMode: str(value.sessionMode) ? value.sessionMode : 'fresh',
     visibility: str(value.visibility) ? value.visibility : 'workspace',
+    runMode: str(value.runMode) ? value.runMode : 'interactive',
     notify: value.notify !== false,
     timeoutSeconds: optNum(value.timeoutSeconds) ?? 1800,
   };

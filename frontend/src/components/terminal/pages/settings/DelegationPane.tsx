@@ -14,28 +14,30 @@ import { modelDisplayLabel } from '../../../../lib/modelLabel';
 import { isImeComposing } from '../../../../lib/ime';
 import type { AgentStatus } from '../../../../services/api';
 import {
-  DELEGATION_ACCESS, DELEGATION_LIMITS, DELEGATION_SCOPES, deleteDelegationPolicy, fetchDelegationView, saveDelegationPolicy,
-  type DelegationPolicyV1, type DelegationProfileV1, type DelegationScope, type DelegationScopeRef, type DelegationViewV1,
+  DELEGATION_ACCESS, DELEGATION_LIMITS, DELEGATION_SCOPES, delegationAccessAvailable, delegationAccessTakesFolders, deleteDelegationPolicy, fetchDelegationView,
+  saveDelegationPolicy,
+  type DelegationAccess, type DelegationPolicyV1, type DelegationProfileV1, type DelegationScope, type DelegationScopeRef, type DelegationViewV1,
 } from '../../../../services/api/delegationPolicies';
 import { delegationViewKey, forgetDelegationViews, peekDelegationView, rememberDelegationView } from './delegationViewCache';
-import { ACCESS_LABEL, NATIVE_MODES, SCOPE_LABEL, tierLabel } from '../../delegation/delegationPresentation';
+import { ACCESS_HELP, ACCESS_ICON, ACCESS_LABEL, FULL_ACCESS_NOTE, NATIVE_MODES, SCOPE_LABEL, accessSummary, tierLabel } from '../../delegation/delegationPresentation';
 import { resolveComposerModel } from '../../composerReasoning';
 import { ComposerModelPicker } from '../../ComposerModelPicker';
 import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
 import { runtimeName } from '../../workflows/RuntimeDot';
-import { BranchIcon, ChevronLeftIcon, CloseIcon, CpuIcon, EditIcon, EyeIcon, FolderIcon, PlusIcon, QuoteIcon, ShieldIcon, SubagentIcon } from '../../icons';
+import { AccessReachFigure, ChevronLeftIcon, CloseIcon, CpuIcon, EditIcon, PlusIcon, QuoteIcon, ShieldIcon, SubagentIcon } from '../../icons';
 import { InlineRenameInput } from '../../../ui/InlineRenameInput';
 import { HoverTip } from '../../../ui/Popover';
-import { BusyLabel, Button, Switch } from '../../../ui/controls';
+import { BusyLabel, Button, Checkbox, Switch } from '../../../ui/controls';
 import { confirmDialog } from '../../../ui/ConfirmDialog';
 import { Segmented } from '../../../ui/Segmented';
+import { Radio } from './controls';
 import { findRowButton, HistoryEmpty, HistoryGroup } from './HistoryList';
 import { SettingsSkeleton, SettingsErrorRow } from './SettingsStatus';
 import { SettingsFormFooter, SettingsNavRow, SettingsRow, SettingsSection } from './SettingsSection';
 import { useSettingsEntrance, useSettingsBack, useSettingsHeaderAction, useSettingsPageTitle, useSettingsPhone } from './settingsPhone';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 import {
-  draftProblems, EMPTY_DRAFT, LIMITS, limitsLine, newRoute, routeProblems, routeTaskClass, sameBody, toBody, toDraft,
+  draftProblems, EMPTY_DRAFT, LIMITS, limitsLine, newRoute, routeIsLimited, routeProblems, routeTaskClass, sameBody, toBody, toDraft,
   type Draft, type LimitKey, type RouteEntry,
 } from './delegationDraft';
 import './history.css';
@@ -67,9 +69,6 @@ const AGENT_TARGET: Record<DelegationScope, string> = { user: 'every workspace',
 
 const NATIVE_OPTIONS = NATIVE_MODES.map(({ value, label }) => ({ value, label }));
 const nativeDescription = (mode: Draft['nativeSubagents']) => NATIVE_MODES.find((option) => option.value === mode)?.description;
-
-/** The glyph of each access, in a route's row and its level. */
-const ACCESS_ICON = { read: EyeIcon, scoped_write: FolderIcon, write: BranchIcon } as const;
 
 /** The last 7 days of a route's Runs, one bar a day, and their number. */
 function Usage({ counts }: { counts: readonly number[] }) {
@@ -103,7 +102,7 @@ function RouteRow({ route, connectionId, counts, onOpen }: {
   const label = route.label.trim() || 'Untitled route';
   const runtime = profile.runtimeId ? runtimeName(profile.runtimeId) : 'No runtime';
   const model = profile.modelId ? modelDisplayLabel(profile.runtimeId, profile.modelId, catalog.models) : 'Default model';
-  const summary = `${targetSummary(profile, runtime, model)} · ${ACCESS_LABEL[route.access]}`;
+  const summary = `${targetSummary(profile, runtime, model)} · ${accessSummary(route.access, routeIsLimited(route) ? route.writable : undefined)}`;
   const Access = ACCESS_ICON[route.access];
   const text = <>
     <span className="settings-history__title">{label}</span>
@@ -188,20 +187,12 @@ function RouteHead({ route, counts, invalid, onRename }: {
   </div>;
 }
 
-/** A field over the width of the page: name, what it is for, then the control. */
-function Field({ label, help, children }: { label: string; help: React.ReactNode; children: (id: string, describedBy: string) => React.ReactNode }) {
-  const id = useId();
-  return <div className="delegation-field">
-    <label className="settings-row__label" htmlFor={id}>{label}</label>
-    <p className="settings-row__desc" id={`${id}-help`}>{help}</p>
-    {children(id, `${id}-help`)}
-  </div>;
-}
-
+/** The folders a route's Runs may write: each as a chip, then one to add. */
 function FoldersField({ folders, onChange }: { folders: string[]; onChange: (folders: string[]) => void }) {
   const [input, setInput] = useState('');
   const [problem, setProblem] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const id = useId();
   const add = () => {
     const result = normalizeWritableFolder(input);
     if (!result.ok) {
@@ -225,7 +216,7 @@ function FoldersField({ folders, onChange }: { folders: string[]; onChange: (fol
     setProblem('');
     inputRef.current?.focus();
   };
-  return <Field label="Folders" help="Enter paths relative to the workspace.">{(id, help) => <>
+  return <div className="delegation-folders">
     {folders.length > 0 && <div className="delegation-folder-list">{folders.map((folder) => (
       <span className="delegation-chip delegation-folder" key={folder}>
         <span className="delegation-chip__model" title={folder}>{folder}</span>
@@ -239,14 +230,65 @@ function FoldersField({ folders, onChange }: { folders: string[]; onChange: (fol
       </span>
     ))}</div>}
     <div className="delegation-folder-input">
-      <input id={id} ref={inputRef} className="ui-input" placeholder="docs/" spellCheck={false} autoComplete="off" value={input}
-        aria-invalid={!!problem} aria-describedby={problem ? `${help} ${id}-problem` : help}
+      <input id={id} ref={inputRef} className="ui-input" aria-label="Folders" placeholder="docs/" spellCheck={false} autoComplete="off" value={input}
+        aria-invalid={!!problem} aria-describedby={problem ? `${id}-problem` : undefined}
         onChange={(event) => { setInput(event.target.value); setProblem(''); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); add(); } }} />
       <Button disabled={!input.trim()} onClick={add}>Add folder</Button>
     </div>
     {problem && <p id={`${id}-problem`} className="delegation-problems" role="alert">{problem}</p>}
-  </>}</Field>;
+  </div>;
+}
+
+const NEEDS_GIT = 'Needs a Git repository.';
+/** On a route that has Git worktree, in a workspace without Git: what its Runs do there. */
+const NEEDS_GIT_SAVED = 'Not a Git repository: runs on this route stay read-only here.';
+
+/**
+ * A route's access: the four tiers as a ladder, lowest first, each with its
+ * reach drawn (AccessReachFigure) and said in one line. A route's tier is a
+ * ceiling, so the rows under the chosen one are marked as within it. Under
+ * the chosen row: Limit to folders for the two tiers folders narrow, and for
+ * Full access what still asks. Git worktree in a workspace known to have no
+ * Git stays in its place, greyed, with the reason; a route that had it when
+ * its level opened can keep it.
+ */
+function AccessLadder({ route, labelledBy, workspaceIsGit, onChange }: {
+  route: RouteEntry;
+  labelledBy: string;
+  /** Absent where the page cannot tell (your defaults, an older backend): every tier is on offer. */
+  workspaceIsGit?: boolean;
+  onChange: (next: RouteEntry) => void;
+}) {
+  const choice = useChoiceEntrance();
+  // The tier the route had when its level opened stays selectable, whatever this workspace can run.
+  const [opened] = useState(route.access);
+  const limited = routeIsLimited(route);
+  const detail = (access: DelegationAccess) => {
+    if (access === 'full') return <p className="settings-row__note delegation-access__note"><ShieldIcon size="sm" /><span>{FULL_ACCESS_NOTE}</span></p>;
+    if (!delegationAccessTakesFolders(access)) return undefined;
+    return <div className="delegation-limit">
+      <label className="delegation-limit__toggle">
+        <Checkbox checked={route.limited} onChange={(on) => { choice.mark(); onChange({ ...route, limited: on }); }} />
+        <span className="settings-row__label">Limit to folders</span>
+      </label>
+      <ChoiceRows pointer={choice.pointer}>{route.limited && <FoldersField folders={route.writable} onChange={(writable) => onChange({ ...route, writable })} />}</ChoiceRows>
+    </div>;
+  };
+  return <Radio className="delegation-access" labelledBy={labelledBy} value={route.access} onChange={(access) => onChange({ ...route, access })}
+    opts={DELEGATION_ACCESS.map((access) => {
+      const selected = access === route.access;
+      const unavailable = workspaceIsGit !== undefined && !delegationAccessAvailable(access, workspaceIsGit);
+      return {
+        value: access,
+        label: ACCESS_LABEL[access],
+        description: unavailable ? (selected ? NEEDS_GIT_SAVED : NEEDS_GIT) : ACCESS_HELP[access],
+        figure: <AccessReachFigure className="delegation-access__figure" tier={access} narrowed={selected && limited} />,
+        unavailable,
+        disabled: unavailable && access !== opened,
+        detail: unavailable ? undefined : detail(access),
+      };
+    })} />;
 }
 
 /** One step of a route's line: its glyph on the line and its name, then its control. */
@@ -264,19 +306,19 @@ function Step({ icon, label, labelId, htmlFor, children }: { icon: React.ReactNo
  * chip of its row, which opens the composer's model picker; a pick there
  * changes the page's draft, which Save keeps.
  */
-function RouteEditor({ route, agentStatus, connectionId, onChange }: {
+function RouteEditor({ route, agentStatus, connectionId, workspaceIsGit, onChange }: {
   route: RouteEntry;
   agentStatus: AgentStatus | null;
   connectionId: string;
+  workspaceIsGit?: boolean;
   onChange: (next: RouteEntry) => void;
 }) {
-  const choice = useChoiceEntrance();
   const { profile } = route;
   const [menu, setMenu] = useState<PaneMenuAnchor | null>(null);
   const catalog = useRuntimeCatalog({ enabled: !!profile.runtimeId, pickerOpen: !!menu, connectionId, runtime: profile.runtimeId, provider: profile.providerId });
   const binding = targetBinding(profile);
   const tiers = resolveComposerModel(binding, agentStatus, catalog.models, catalog.providers)?.serviceTiers ?? [];
-  const ids = { when: useId(), runsOn: useId(), access: useId(), accessHelp: useId() };
+  const ids = { when: useId(), runsOn: useId(), access: useId() };
   const setProfile = (patch: Partial<DelegationProfileV1>) => onChange({ ...route, profile: { ...profile, ...patch } });
   const tierMissing = !!profile.serviceTier && !catalog.loading && !catalog.error && !tiers.some((tier) => tier.id === profile.serviceTier);
   const model = profile.modelId ? modelDisplayLabel(profile.runtimeId, profile.modelId, catalog.models) : 'Default model';
@@ -304,22 +346,13 @@ function RouteEditor({ route, agentStatus, connectionId, onChange }: {
       )}</AnimatePresence>
     </Step>
     <Step icon={<ShieldIcon size="sm" />} label="Access" labelId={ids.access}>
-      <Segmented label="Access" labelledBy={ids.access} describedBy={ids.accessHelp} value={route.access} onChange={(access) => { choice.mark(); onChange({ ...route, access }); }}
-        opts={DELEGATION_ACCESS.map((access) => ({ value: access, label: ACCESS_LABEL[access], icon: React.createElement(ACCESS_ICON[access], { 'aria-hidden': true }) }))} />
-      <p id={ids.accessHelp} className="delegation-step__help">{ACCESS_HELP[route.access]}</p>
-      <ChoiceRows pointer={choice.pointer}>{route.access === 'scoped_write' && <FoldersField folders={route.writable} onChange={(writable) => onChange({ ...route, writable })} />}</ChoiceRows>
+      <AccessLadder route={route} labelledBy={ids.access} workspaceIsGit={workspaceIsGit} onChange={onChange} />
     </Step>
   </div>;
 }
 
 /** A problem of the route's name, which its field shows as invalid. */
 const hasNameProblem = (problems: readonly string[]) => problems.some((line) => line.startsWith('Name') || line.startsWith('Give each route'));
-
-const ACCESS_HELP: Record<RouteEntry['access'], string> = {
-  read: 'Reads the workspace and answers. Changes no files.',
-  scoped_write: 'Writes only in these folders: in a worktree with Git, in place without.',
-  write: 'Edits in a Git worktree of its own; you apply its changes. Without Git, edits in place.',
-};
 
 function LimitsEditor({ draft, onChange }: { draft: Draft; onChange: (key: LimitKey, value: number | undefined) => void }) {
   const baseId = useId();
@@ -415,7 +448,10 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   /** A write here landed: what the page shows, and the view to show next time. */
   const settle = (next: DelegationPolicyV1) => {
     if (!ready) return;
-    const view: DelegationViewV1 = { saved: next, usage: ready.usage, inherited: ready.inherited };
+    const view: DelegationViewV1 = {
+      saved: next, usage: ready.usage, inherited: ready.inherited,
+      ...(ready.workspaceIsGit === undefined ? {} : { workspaceIsGit: ready.workspaceIsGit }),
+    };
     forgetDelegationViews(connectionId, cacheKey);
     rememberDelegationView(cacheKey, connectionId, view);
     setLoad({ status: 'ready', ...view });
@@ -433,6 +469,8 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
     </SettingsSection></div>;
   }
 
+  // Your defaults reach every workspace: whether one has Git is said only for a workspace or a chat.
+  const workspaceIsGit = scope === 'user' ? undefined : ready.workspaceIsGit;
   const dirty = !!draft && (!saved || !sameBody(toBody(draft), toBody(toDraft(saved))));
   const update = (next: Draft) => { setDraft(next); setProblems([]); };
   // One request at a time: the other actions wait (aria-disabled) while a save or delete is in flight.
@@ -497,7 +535,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
   /** Deletes this scope's policy, once confirmed unless the caller asked already. */
   const removePolicy = async (confirmed = false) => {
     if (!saved) return;
-    if (!confirmed && !await confirmDialog({ title: 'Delete this policy?', message: `${AFTER_DELETE[scope]} You can't undo this.`, confirmLabel: 'Delete policy' })) return;
+    if (!confirmed && !await confirmDialog({ title: 'Delete this policy?', message: `${AFTER_DELETE[scope]} This can’t be undone.`, confirmLabel: 'Delete policy' })) return;
     setBusy('delete');
     setError(null);
     try {
@@ -559,7 +597,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
           <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={idle(cancel)}>Cancel</Button>
           {problemList}{errorNote}
         </SaveFooter>}>
-        <RouteEditor route={route} agentStatus={agentStatus} connectionId={connectionId} onChange={setRoute} />
+        <RouteEditor route={route} agentStatus={agentStatus} connectionId={connectionId} workspaceIsGit={workspaceIsGit} onChange={setRoute} />
         <div className="settings-section__block delegation-route-delete">
           <button type="button" className="settings-row__link delegation-delete" aria-disabled={!!busy || undefined} onClick={idle(() => { void removeRoute(); })}>
             <BusyLabel busy={busy === 'delete'} label="Deleting…">Delete route…</BusyLabel>
@@ -581,7 +619,7 @@ function PolicyEditor({ connectionId, scopeRef, appliesTo, askAgent }: {
         <Button variant="ghost" aria-disabled={!!busy || undefined} onClick={idle(() => { setProblems([]); toList(); })}>Cancel</Button>
         {problemList}{errorNote}
       </SettingsFormFooter>}>
-      <RouteEditor route={level.route} agentStatus={agentStatus} connectionId={connectionId} onChange={setNew} />
+      <RouteEditor route={level.route} agentStatus={agentStatus} connectionId={connectionId} workspaceIsGit={workspaceIsGit} onChange={setNew} />
     </Level>);
   }
   if (level?.kind === 'limits' && draft) {

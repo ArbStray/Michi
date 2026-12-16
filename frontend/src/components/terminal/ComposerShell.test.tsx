@@ -526,10 +526,42 @@ describe('ComposerShell on an iPhone keyboard', () => {
     viewport.offsetTop = 0;
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(IPHONE);
+    document.documentElement.dataset.reduceMotion = 'on';
   });
   afterEach(() => {
     delete (window as { visualViewport?: unknown }).visualViewport;
+    delete document.documentElement.dataset.reduceMotion;
     vi.restoreAllMocks();
+  });
+
+  it('holds a tapped field out of the page during focus and restores it before paint', () => {
+    setWidth(390);
+    render(<Shell position="absolute" />);
+    const field = screen.getByRole('textbox');
+    const atFocus: string[] = [];
+    field.addEventListener('focus', () => atFocus.push(field.style.transform));
+    fireEvent.mouseDown(field);
+    act(() => field.focus());
+    act(() => field.blur());
+    fireEvent.click(caretRow());
+    expect(atFocus).toHaveLength(2);
+    for (const transform of atFocus) expect(transform).toMatch(/^translate\(-9999px, -?\d+px\)$/);
+    expect(field.style.transform).toBe('');
+  });
+
+  it('restores an existing field transform when a press does not focus it', () => {
+    vi.useFakeTimers();
+    try {
+      setWidth(390);
+      render(<Shell position="absolute" />);
+      const field = screen.getByRole('textbox');
+      field.style.transform = 'translateY(2px)';
+      fireEvent.mouseDown(field);
+      act(() => vi.advanceTimersByTime(0));
+      expect(field.style.transform).toBe('translateY(2px)');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rides above the keyboard and its form bar while its field has focus', () => {

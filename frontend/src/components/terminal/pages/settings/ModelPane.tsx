@@ -37,8 +37,8 @@ import { useKeyEditor } from '../../../../hooks/useKeyEditor';
 import { filterVisibleRuntimes } from '../../../../lib/runtimeVisibility';
 import { CustomEndpointRows } from './CustomEndpointRows';
 import { BedrockConfigPanel } from './BedrockConfigPanel';
-import { approveForMeRuntimeIds, displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo } from '../../../../lib/chatPermissionModes';
-import { chatPermissionChoiceParts, type ChatPermissionChoice, DICTATION_AUTO_LANGUAGES, DICTATION_LANGUAGES, isDictationLanguage } from 'michi-shared';
+import { approveForMeRuntimeIds, declaredFullAccess, displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo, TRUST_WITHOUT_SANDBOX_DESCRIPTION, type DeclaredFullAccess } from '../../../../lib/chatPermissionModes';
+import { chatPermissionChoiceParts, type ChatPermissionChoice, DICTATION_AUTO_LANGUAGES, DICTATION_LANGUAGES, isDictationLanguage, runtimeShortLabel } from 'michi-shared';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { UserInstructionsRow } from './UserInstructionsSection';
 import { ClaudeSubagentSection } from './ClaudeSubagentSection';
@@ -142,7 +142,7 @@ export function ModelPane({
         <DictationLanguageRow />
         <PermissionRows apiBase={activeProjectId ? workspaceBackendApiBase(activeProjectId) : undefined}
           runtimeIds={[...(agentStatus ? [agentStatus.runtime] : []), ...visibleRuntimes.map((runtime) => runtime.id)]}
-          approveRuntimeIds={approveForMeRuntimeIds(agentStatus)} />
+          approveRuntimeIds={approveForMeRuntimeIds(agentStatus)} fullAccess={declaredFullAccess(agentStatus)} />
       </SettingsSection>
 
       {showClaudeSubagentSettings && <ClaudeSubagentSection />}
@@ -263,7 +263,7 @@ function WorkflowsToggle({ status, runtimeId, onChanged }: { status: AgentStatus
 
   return (
     <SettingsRow label={`Workflows (${label})`}
-      description="Applies to new chats." tip="Progress appears under the message that launched the workflow."
+      description="Applies to new chats."
       control={<Switch on={enabled} busy={saving} onChange={(value) => void save(value)} aria-label={`Workflows for ${label}`} />}>
       <SettingsNote failed>{error && <p role="alert" className="settings-row__note">{error}</p>}</SettingsNote>
     </SettingsRow>
@@ -540,9 +540,7 @@ function DictationLanguageRow() {
   const { prefs, setPref } = usePrefs();
   return (
     <SettingsRow label="Dictation language"
-      description={prefs.dictationLanguage === 'auto'
-        ? `Detects ${DICTATION_AUTO_LANGUAGES.map(dictationLanguageLabel).join(', ')}. One language is faster.`
-        : 'One language is fastest. Automatic detects which one you’re speaking.'}
+      description={prefs.dictationLanguage === 'auto' && `Detects ${DICTATION_AUTO_LANGUAGES.map(dictationLanguageLabel).join(', ')}. One language is faster.`}
       control={<select className="ui-select settings-row__select" aria-label="Dictation language"
         value={prefs.dictationLanguage}
         onChange={(event) => { if (isDictationLanguage(event.target.value)) setPref('dictationLanguage', event.target.value); }}>
@@ -579,19 +577,22 @@ function ClaudePromptCacheRow() {
  * window does not follow, so the restart note is static rather than tied to
  * workflows seen running here.
  */
-const CLAUDE_YOLO_RESTART_NOTE = 'Moving a Claude chat into or out of YOLO restarts it on its next message, which stops any workflow it is running.';
+const CLAUDE_YOLO_RESTART_NOTE = 'Turning YOLO on or off restarts Claude chats; their running workflows stop.';
+
+/** "Kiro", "Kiro and Pi", "Kiro, Crew and Pi". */
+const listText = (items: readonly string[]) => items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
 /**
- * The permission rows of Settings › Runtime & model › Chats. Each note sits
- * under the control it is about: the YOLO restart under the switch that can
- * cross it, how the modes run under the mode, which shows only while
- * permissions are global.
+ * The permission rows of Settings › Runtime & model › Chats. The YOLO restart
+ * note sits under the mode while YOLO is the mode, so it is on screen both
+ * after choosing YOLO and before leaving it, whether by the mode or by the
+ * switch above it.
  */
-function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: string; runtimeIds: readonly string[]; approveRuntimeIds: readonly string[] }) {
+function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds, fullAccess }: { apiBase?: string; runtimeIds: readonly string[]; approveRuntimeIds: readonly string[]; fullAccess: DeclaredFullAccess }) {
   const claudeAvailable = runtimeIds.includes('claude');
   const choice = useChoiceEntrance();
   const permissions = usePermissionPreferences(apiBase);
-  const supportsYolo = runtimeIds.some(supportsChatYolo);
+  const supportsYolo = runtimeIds.some((id) => supportsChatYolo(id, fullAccess));
   const [saving, setSaving] = useState(false);
   const save = async (global: boolean, choice = permissions.choice) => {
     setSaving(true);
@@ -600,20 +601,18 @@ function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: 
     catch (error) { toast.error(error instanceof Error ? error.message : 'Failed to save permission settings'); }
     finally { setSaving(false); }
   };
-  const modesNote = `${supportsYolo
-    ? 'Changes apply to the next turn. Trust keeps native sandbox limits; YOLO uses full access where supported. Kiro, Crew and Pi use Trust for YOLO. Agent Runs use their own permissions.'
-    : 'Changes apply to the next turn. Ask requests approval; Trust approves tools automatically. Agent Runs use their own permissions.'}${approveRuntimeIds.length > 0 ? ' Approve for me runs edits inside the workspace without asking (Kiro V3 and Pi; Kiro V3 also read-only shell and its classifier\'s picks); other runtimes use Ask.' : ''}`;
+  // Runs inherit the spawning chat's mode within their own access (backend/src/docs/permissions.md).
+  const trustOnly = supportsYolo ? [...new Set(runtimeIds.filter((id) => !supportsChatYolo(id, fullAccess)).map((id) => runtimeShortLabel(id) ?? id))] : [];
+  const modesNote = `Changes apply to the next turn. Agent Runs follow the chat’s mode within their own access.${trustOnly.length > 0 ? ` ${listText(trustOnly)} run YOLO as Trust.` : ''}`;
   return <>
     <SettingsRow label="Use global permissions"
-      description={<ChoiceRows pointer={choice.pointer}>{!permissions.global && 'Choose permissions in each chat’s composer.'}</ChoiceRows>}
       control={<Switch on={permissions.global} busy={saving || permissions.loading}
         onChange={(global) => { if (!saving && !permissions.loading) { choice.mark(); void save(global); } }} aria-label="Use global permissions" />}>
-      {/* Turning global permissions on or off can also cross YOLO. */}
-      {claudeAvailable && permissions.global && permissions.choice === 'yolo' && <p className="settings-row__note">{CLAUDE_YOLO_RESTART_NOTE}</p>}
       {permissions.error && <SettingsErrorRow message={permissions.error} onRetry={() => void permissions.retry()} />}
     </SettingsRow>
     <GlobalPermissionModeRow inactive={!permissions.global} choice={permissions.choice} disabled={saving || permissions.loading}
-      runtimeIds={runtimeIds} approveRuntimeIds={approveRuntimeIds} note={modesNote}
+      runtimeIds={runtimeIds} approveRuntimeIds={approveRuntimeIds} fullAccess={fullAccess} note={modesNote}
+      restartNote={claudeAvailable ? CLAUDE_YOLO_RESTART_NOTE : undefined}
       onChange={(choice) => { void save(true, choice); }} />
   </>;
 }
@@ -624,24 +623,28 @@ function PermissionRows({ apiBase, runtimeIds, approveRuntimeIds }: { apiBase?: 
  * Approve for me where one of them has it, and shows a saved choice the way
  * the runtimes run it (YOLO as Trust, Approve for me as Ask).
  */
-function GlobalPermissionModeRow({ inactive, choice, disabled, runtimeIds, approveRuntimeIds, note, onChange }: {
+function GlobalPermissionModeRow({ inactive, choice, disabled, runtimeIds, approveRuntimeIds, fullAccess, note, restartNote, onChange }: {
   inactive: boolean;
   choice: ChatPermissionChoice;
   disabled: boolean;
   runtimeIds: readonly string[];
   approveRuntimeIds: readonly string[];
-  /** How the modes run on these runtimes, under the row. */
+  /** What runtimes that say report about YOLO (declaredFullAccess). */
+  fullAccess: DeclaredFullAccess;
+  /** How the modes run on these runtimes, behind the row's "?". */
   note: string;
+  /** Under the row while YOLO is the mode: what turning it on or off restarts. */
+  restartNote?: string;
   onChange: (choice: ChatPermissionChoice) => void;
 }) {
   const selectId = useId();
-  const supportsYolo = runtimeIds.some(supportsChatYolo);
+  const supportsYolo = runtimeIds.some((id) => supportsChatYolo(id, fullAccess));
   const supportsApprove = runtimeIds.some((id) => approveRuntimeIds.includes(id));
   const shown = displayedPermissionChoice(choice, supportsYolo, supportsApprove);
   const choices = ORDERED_PERMISSION_CHOICES.filter((option) =>
     (supportsYolo || option.mode !== 'yolo') && (supportsApprove || option.mode !== 'approve'));
   const current = choices.find((option) => option.mode === shown) ?? choices[0];
-  const description = current.mode === 'trust' && !supportsYolo ? 'Approve tool requests automatically.'
+  const description = current.mode === 'trust' && !supportsYolo ? TRUST_WITHOUT_SANDBOX_DESCRIPTION
     : current.mode === 'approve' && runtimeIds.some((id) => !approveRuntimeIds.includes(id)) ? `${current.description} Other runtimes use Ask.`
       : current.description;
   // A select, as the approved mock has it: YOLO is one deliberate choice away, not one click on a segment.
@@ -657,6 +660,8 @@ function GlobalPermissionModeRow({ inactive, choice, disabled, runtimeIds, appro
         onChange={(event) => onChange(event.target.value as ChatPermissionChoice)}
       >
         {choices.map((option) => <option key={option.mode} value={option.mode}>{option.label}</option>)}
-      </select>} />
+      </select>}>
+      {restartNote && !inactive && current.mode === 'yolo' && <p className="settings-row__note">{restartNote}</p>}
+    </SettingsRow>
   );
 }

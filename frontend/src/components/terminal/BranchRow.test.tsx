@@ -182,9 +182,9 @@ describe('BranchRow unread rail', () => {
       expect(rail('parent').dataset.rail).toBe('unread');
       const star = row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star.style.position).toBe('absolute');
-      // 12px left of the title, which the row's 24px padding puts at 24px.
-      expect(row('parent').style.paddingLeft).toBe('24px');
-      expect(star.style.left).toBe('calc(12px)');
+      // The 10px row inset puts the star at 12px and title at 24px.
+      expect(row('parent').style.paddingLeft).toBe('14px');
+      expect(star.style.left).toBe('calc(2px)');
     } finally {
       store.unread = new Set();
       store.pinned = new Set();

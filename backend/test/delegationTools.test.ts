@@ -16,7 +16,7 @@ const POLICY: DelegationPolicyBodyV1 = {
   profiles: { 'codex-quick': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'xhigh', serviceTier: 'ultrafast' } },
   rules: [
     { taskClass: 'simple_research', profile: 'codex-quick', access: 'read' },
-    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'write' },
+    { taskClass: 'simple_exec', profile: 'codex-quick', access: 'folder' },
   ],
 };
 
@@ -125,7 +125,7 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
   });
 
   function confirmScoped() {
-    confirmed({ ...POLICY, rules: [...POLICY.rules, { taskClass: 'edit_docs', profile: 'codex-quick', access: 'scoped_write', writable: ['docs', 'mocks'], worktreeBase: 'head' }] });
+    confirmed({ ...POLICY, rules: [...POLICY.rules, { taskClass: 'edit_docs', profile: 'codex-quick', access: 'folder', writable: ['docs', 'mocks'], worktreeBase: 'head' }] });
   }
 
   test('a scoped rule supplies folders and base, and records only the access requested', async () => {
@@ -140,7 +140,7 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
     assert.match(full.ephemeralDefinition.instructions, /git worktree.*Write only in these folders: docs, mocks\. Everything else is read-only\./);
     assert.deepEqual(narrowed.environment, { version: 1, kind: 'git_worktree', base: 'head', baseRef: 'feat/docs', writable: ['docs/guides'] });
     assert.deepEqual(narrowed.delegation.writable, ['docs/guides']);
-    assert.equal(narrowed.delegation.access, 'scoped_write');
+    assert.equal(narrowed.delegation.access, 'worktree');
     assert.equal(narrowed.ephemeralDefinition.permissionPolicy.preset, 'build');
     assert.deepEqual(read.environment, { version: 1, kind: 'shared_workspace', access: 'read_only' });
     assert.equal(read.delegation.access, 'read');
@@ -155,19 +155,19 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
     const args = { taskClass: 'simple_exec', task: 'Review a change' };
     await tools.invoke('spawn_agent', { ...args, access: 'read' });
     assert.deepEqual(tools.spawned[0].environment, { version: 1, kind: 'shared_workspace', access: 'read_only' });
-    for (const target of [{ taskClass: 'simple_exec' }, { taskClass: 'edit_docs' }, { profile: 'codex-quick' }]) {
+    for (const target of [{ taskClass: 'simple_exec' }, { taskClass: 'edit_docs' }]) {
       await tools.invoke('spawn_agent', { task: 'Edit', ...target, access: 'scoped_write', writable: ['docs/'] });
       const input = tools.spawned.at(-1);
       assert.deepEqual(input.environment, { version: 1, kind: 'shared_workspace', access: 'read_write', writable: ['docs'] });
-      assert.match(input.ephemeralDefinition.instructions, /You work in the workspace:.*Write only in these folders: docs\./);
+      assert.match(input.ephemeralDefinition.instructions, /You work in the workspace folder itself:.*Write only in these folders: docs\./);
       assert.deepEqual(input.ephemeralDefinition.capabilitySnapshot, SNAPSHOT('codex', true));
     }
     await tools.invoke('spawn_agent', args);
     const whole = tools.spawned.at(-1);
     assert.deepEqual(whole.environment, { version: 1, kind: 'shared_workspace', access: 'read_write' });
-    assert.equal(whole.delegation.access, 'write');
+    assert.equal(whole.delegation.access, 'folder');
     assert.equal(whole.ephemeralDefinition.permissionPolicy.preset, 'build');
-    assert.match(whole.ephemeralDefinition.instructions, /^You work in the workspace: your current directory\. Change only what the task asks for\.$/);
+    assert.match(whole.ephemeralDefinition.instructions, /^You work in the workspace folder itself: your current directory\. Your changes land at once\. Change only what the task asks for\.$/);
     await assert.rejects(() => tools.invoke('spawn_agent', { ...args, taskClass: 'edit_docs', baseRef: 'main' }), /baseRef requires a Git workspace.*Fix: Leave baseRef out/);
   });
 
@@ -175,14 +175,11 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
     confirmScoped();
     const tools = bridge();
     const refused: Array<[Record<string, unknown>, RegExp]> = [
-      [{ taskClass: 'simple_research', access: 'write' }, /allows at most read.*Fix: Pass access at most read/],
-      [{ taskClass: 'simple_research', access: 'scoped_write', writable: ['docs'] }, /allows at most read.*Fix:/],
-      [{ taskClass: 'edit_docs', access: 'write' }, /allows at most scoped_write in docs, mocks.*Fix:/],
-      [{ taskClass: 'edit_docs', writable: ['docs2'] }, /allows at most scoped_write in docs, mocks.*Fix:/],
-      [{ taskClass: 'simple_exec', access: 'scoped_write' }, /Fix: Pass writable: the folders it may write/],
-      [{ profile: 'codex-quick', access: 'scoped_write' }, /Fix: Pass writable/],
-      [{ taskClass: 'edit_docs', access: 'read', writable: ['docs'] }, /writable requires scoped_write.*Fix:/],
-      [{ taskClass: 'simple_exec', writable: ['docs'] }, /writable requires scoped_write.*Fix:/],
+      [{ taskClass: 'simple_research', access: 'folder' }, /allows at most read.*Fix: Pass access at most read/],
+      [{ taskClass: 'edit_docs', access: 'full' }, /allows at most folder in docs, mocks.*Fix:/],
+      [{ taskClass: 'edit_docs', writable: ['docs2'] }, /allows at most folder in docs, mocks.*Fix:/],
+      [{ profile: 'codex-quick', access: 'full' }, /allows at most folder.*Fix:/],
+      [{ taskClass: 'edit_docs', access: 'read', writable: ['docs'] }, /writable narrows worktree or folder.*Fix:/],
       [{ taskClass: 'simple_exec', access: 'bad' }, /unknown delegation access.*Fix:/],
       [{ taskClass: 'edit_docs', writable: ['..'] }, /leaves the workspace.*Fix:/],
     ];
@@ -193,7 +190,7 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
   });
 
   test('a worktree rule accepts a named base and a read-only rule refuses it', async () => {
-    confirmed({ ...POLICY, rules: POLICY.rules.map(rule => rule.access === 'write' ? { ...rule, worktreeBase: 'checkout' } : rule) });
+    confirmed({ ...POLICY, rules: POLICY.rules.map(rule => rule.access === 'folder' ? { ...rule, worktreeBase: 'checkout' } : rule) });
     const tools = bridge();
     const args = { task: 'Review the branch', baseRef: 'feat/review' };
     await tools.invoke('spawn_agent', { ...args, taskClass: 'simple_exec' });
@@ -203,12 +200,26 @@ describe('spawn_agent under the chat\'s delegation policy', () => {
     await assert.rejects(() => tools.invoke('spawn_agent', { ...args, taskClass: 'simple_research' }), /baseRef requires git_worktree access.*Fix:/);
   });
 
-  test('a profile reads only unless the call asks for a worktree', async () => {
+  test('a profile reads unless it asks; it may ask for what a rule gives that profile, and a legacy write ask keeps the default placement', async () => {
     confirmed();
     const tools = bridge();
     await tools.invoke('spawn_agent', { profile: 'codex-quick', task: 'Summarize the README' });
     await tools.invoke('spawn_agent', { profile: 'codex-quick', access: 'write', task: 'Fix the typo' });
-    assert.deepEqual(tools.spawned.map((input) => [input.environment.kind, input.delegation.taskClass]), [['shared_workspace', null], ['git_worktree', null]]);
+    await tools.invoke('spawn_agent', { profile: 'codex-quick', access: 'folder', task: 'Fix the typo' });
+    const [read, legacy, folder] = tools.spawned.map((input) => [input.environment, input.delegation.access]);
+    assert.deepEqual(read, [{ version: 1, kind: 'shared_workspace', access: 'read_only' }, 'read']);
+    assert.ok(legacy[1] === 'worktree' ? (legacy[0] as { kind: string }).kind === 'git_worktree' : legacy[1] === 'folder', JSON.stringify(legacy));
+    assert.deepEqual(folder, [{ version: 1, kind: 'shared_workspace', access: 'read_write' }, 'folder']);
+    await assert.rejects(() => tools.invoke('spawn_agent', { profile: 'codex-quick', access: 'full', task: 'Fix the typo' }), /allows at most folder/);
+  });
+
+  test('the spawn response explains a worktree ceiling that reads only without Git', async () => {
+    confirmed({ ...POLICY, rules: [{ taskClass: 'edit', profile: 'codex-quick', access: 'worktree' }] });
+    getDb().prepare('UPDATE workspaces SET cwd = ? WHERE id = ?').run(path.parse(__dirname).root, 'ws-a');
+    const tools = bridge();
+    const result = await tools.invoke('spawn_agent', { taskClass: 'edit', task: 'Edit' });
+    assert.deepEqual(tools.spawned[0].environment, { version: 1, kind: 'shared_workspace', access: 'read_only' });
+    assert.match(String(result.note), /reads only.*worktree.*not a Git repository/);
   });
 
   test('calls the policy cannot resolve fail with what to do instead', async () => {

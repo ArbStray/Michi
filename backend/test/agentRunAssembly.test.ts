@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentRunEventType, AgentRunStatus, type AgentRunDtoV1 } from 'michi-shared';
+import { AgentRunCompletionMode, AgentRunEventType, AgentRunInvocationMode, AgentRunStatus, type AgentRunDtoV1 } from 'michi-shared';
 import { createAgentRunAssembly, type AgentRunRecoverySource } from '../src/agents/agentRunAssembly';
 import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
 import { closeDb, getDb, initDb } from '../src/services/db';
+import { agentRunWakeHarness, recordingWakeHub } from './helpers/agentRunWakes';
 
 class FakeClock {
   nowValue = 1_000;
@@ -285,6 +286,120 @@ describe('AgentRunAssembly', () => {
     assert(Date.now() - startedAt < 100, 'readiness must not wait for long Run completion');
     assert.deepEqual(summary, { launched: 3, reclaimed: 2, waiting: 1, watchesEvaluated: 1, deliveriesRetried: 1, failures: [] });
     assert.deepEqual(starts, ['queued', 'expired-running', 'orphaned']);
+  });
+
+  describe('wait Runs left behind a committed Parent turn', () => {
+    beforeEach(() => {
+      getDb().exec(`INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at)
+        VALUES ('workspace-1', 'Workspace', 'owner-1', 1, 1);
+        INSERT INTO nodes (id, workspace_id, kind, status, created_at)
+          VALUES ('parent-node', 'workspace-1', 'chat', 'idle', 1);
+        INSERT INTO messages (id, node_id, role, content, seq, created_at)
+          VALUES ('parent-answer', 'parent-node', 'assistant', 'Delegated', 0, 1);
+        INSERT INTO turns (turn_id, node_id, assistant_message_id, status, started_at, updated_at)
+          VALUES ('parent-turn', 'parent-node', 'parent-answer', 'active', 1, 1);`);
+    });
+
+    function setup() {
+      const hub = recordingWakeHub();
+      const wakes = agentRunWakeHarness({ hub, ensureSession: async () => ({}) as any, setTimer: () => () => {} });
+      const assembly = createAgentRunAssembly({ enabled: true, dataDir: tmpDir, clock: new FakeClock(),
+        coordinator: fakeCoordinator(), recoverySource: { list: () => [], reclaimExpired: () => false },
+        heartbeatIntervalMs: 0, maintenanceIntervalMs: 0, wakes: wakes.port });
+      const spawn = (id: string, status = AgentRunStatus.Running) => {
+        const member = assembly.repository.createRun({
+          ...run(id, AgentRunStatus.Queued), operationId: id, invocationMode: AgentRunInvocationMode.Delegated,
+          completionMode: AgentRunCompletionMode.Wait, parentNodeId: 'parent-node',
+          parentTurnId: 'parent-turn', parentMessageId: 'parent-answer', parentToolCallId: id,
+          initialEvent: { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: null, to: 'queued' } },
+        });
+        getDb().prepare('UPDATE agent_runs SET status = ?, started_at = created_at, completed_at = ? WHERE id = ?')
+          .run(status, status === AgentRunStatus.Completed ? member.createdAt + 1 : null, member.id);
+        return assembly.repository.getRun('owner-1', member.id)!;
+      };
+      return { assembly, hub, wakes, spawn };
+    }
+
+    for (const outcome of ['completed', 'error'] as const) {
+      test(`startup recovers wait Runs after a ${outcome} commit without its callback, and wakes the Parent once`, async (t) => {
+        const { assembly, hub, wakes, spawn } = setup();
+        t.after(async () => { wakes.dispatcher.stop(); await assembly.shutdown(); });
+        const first = spawn('first');
+        const second = spawn('second');
+        const ended = spawn('already-ended', AgentRunStatus.Completed);
+        // The Parent's terminal receipt committed, but its process died before onTurnFinalized.
+        getDb().prepare(`UPDATE turns SET status = ?, completed_at = 2, updated_at = 2
+          WHERE turn_id = 'parent-turn'`).run(outcome);
+        assert.deepEqual(assembly.repository.listActiveWatchesForRun(first.id), []);
+
+        await assembly.start();
+        assert.equal(assembly.repository.getRun('owner-1', first.id)?.completionMode, 'wake');
+        assert.equal(assembly.repository.getRun('owner-1', second.id)?.completionMode, 'wake');
+        assert.equal(assembly.repository.getRun('owner-1', ended.id)?.completionMode, 'wait');
+        const [watch] = assembly.repository.listActiveWatchesForRun(first.id);
+        assert.ok(watch);
+        assert.deepEqual(assembly.repository.listActiveWatchesForRun(second.id), [watch]);
+        assert.deepEqual(assembly.repository.listActiveWatchesForRun(ended.id), []);
+        wakes.connect(assembly);
+
+        const finish = (id: string) => {
+          const current = assembly.repository.getRun('owner-1', id)!;
+          const event = assembly.repository.appendEventAndProject('owner-1', id, current.latestEventSeq,
+            { type: AgentRunEventType.RunStatusChanged, payload: { version: 1, from: 'running', to: 'completed' } },
+            { status: AgentRunStatus.Completed, completedAt: 3 });
+          assembly.coordinator.events.publishCommitted(event);
+        };
+        finish(first.id);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(hub.started.length, 0, 'one sibling still runs');
+        finish(second.id);
+        for (let i = 0; i < 20; i += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.deepEqual(hub.started.map((turn) => turn.turnId), [`agent-watch-${watch.id}`]);
+
+        await assembly.recoverStartup();
+        await assembly.recoverStartup();
+        assert.equal(hub.started.length, 1, 'a finished Run and a delivered Watch are not woken again');
+        assert.equal(assembly.repository.listActiveWatchesForRecovery().length, 0);
+      });
+    }
+
+    for (const [status, stopReason] of [
+      ['cancelled', 'cancelled'], ['active', null], ['active', 'cancelled'], ['error', 'cancelled'],
+    ] as const) {
+      test(`startup leaves wait Runs alone when the Parent is ${status} / ${stopReason}`, async (t) => {
+        const { assembly, hub, wakes, spawn } = setup();
+        t.after(async () => { wakes.dispatcher.stop(); await assembly.shutdown(); });
+        const member = spawn('member');
+        getDb().prepare(`UPDATE turns SET status = ?, stop_reason = ?, completed_at = ?
+          WHERE turn_id = 'parent-turn'`).run(status, stopReason, status === 'active' ? null : 2);
+        await assembly.start();
+        wakes.connect(assembly);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        assert.equal(assembly.repository.getRun('owner-1', member.id)?.completionMode, 'wait');
+        assert.deepEqual(assembly.repository.listActiveWatchesForRun(member.id), []);
+        assert.deepEqual(hub.started, []);
+      });
+    }
+
+    test('a failed Watch write leaves the promotion recoverable', async (t) => {
+      const { assembly, wakes, spawn } = setup();
+      t.after(async () => { wakes.dispatcher.stop(); await assembly.shutdown(); });
+      const member = spawn('member');
+      getDb().exec("UPDATE turns SET status = 'completed', completed_at = 2 WHERE turn_id = 'parent-turn'");
+      const original = assembly.watches.watchSpawnedRun.bind(assembly.watches);
+      const write = t.mock.method(assembly.watches, 'watchSpawnedRun', (value: AgentRunDtoV1) => {
+        original(value);
+        throw new Error('Watch write failed');
+      });
+      const failed = await assembly.start();
+      assert.deepEqual(failed.failures.map((failure) => failure.id), [member.id]);
+      assert.equal(assembly.repository.getRun('owner-1', member.id)?.completionMode, 'wait');
+      assert.deepEqual(assembly.repository.listActiveWatchesForRun(member.id), []);
+      write.mock.restore();
+      await assembly.runMaintenance();
+      assert.equal(assembly.repository.getRun('owner-1', member.id)?.completionMode, 'wake');
+      assert.equal(assembly.repository.listActiveWatchesForRun(member.id).length, 1);
+    });
   });
 
   test('shutdown bounds the wait for background Runs that ignore cancellation', async () => {

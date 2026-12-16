@@ -1,0 +1,23 @@
+[
+  {
+    "event": "chunk",
+    "data": {
+      "text": "Working."
+    }
+  },
+  {
+    "event": "usage_summary",
+    "data": {
+      "contextUsagePercentage": 0,
+      "totalCredits": 0,
+      "turnDurationMs": "<time>",
+      "source": "native"
+    }
+  },
+  {
+    "event": "done",
+    "data": {
+      "stopReason": "cancelled"
+    }
+  }
+]

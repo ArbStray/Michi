@@ -369,6 +369,40 @@ describe('ChatHub replay ring', () => {
     assert.equal(afterResolve.some((event) => event.event === 'permission_request'), false);
     release();
   });
+
+  it('sends a pending permission newer than the reconnect cursor once, from the tail with its seq', async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    async function* pendingPermission(): AsyncIterableIterator<NormalizedEvent> {
+      yield { kind: 'chunk', text: 'checking' };
+      yield { kind: 'permission_request', requestId: 43, title: 'Run command', options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }] };
+      await blocked;
+      yield { kind: 'turn_end', stopReason: 'end_turn' };
+    }
+    const chatHub = hub();
+    const first: ChatStreamEvent[] = [];
+    chatHub.subscribeBackground({ send: (_chatId, event) => first.push(event), close: () => {} });
+    chatHub.startSelfTurn({ chatId: 'chat-pending-tail', nodeId: 'node-pending-tail', events: pendingPermission() });
+    for (let waited = 0; !first.some((event) => event.event === 'permission_request') && waited < 2_000; waited += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    const chunk = first.find((event) => event.event === 'chunk')!;
+    const permission = first.find((event) => event.event === 'permission_request')!;
+    assert.ok(chunk.data.seq! < permission.data.seq!);
+
+    // The window applied the chunk, then lost the stream before the request.
+    const reconnected: ChatStreamEvent[] = [];
+    chatHub.subscribeBackground(
+      { send: (_chatId, event) => reconnected.push(event), close: () => {} },
+      { cursors: { 'chat-pending-tail': { turnId: chunk.data.turnId!, seq: chunk.data.seq! } } },
+    );
+    const requests = reconnected.filter((event) => event.event === 'permission_request');
+    assert.equal(requests.length, 1, 'the tail carries the request: no recovery copy besides it');
+    assert.equal(requests[0].data.seq, permission.data.seq);
+    assert.equal(reconnected.some((event) => event.event === 'chunk'), false, 'nothing at or before the cursor again');
+    chatHub.resolvePermission('chat-pending-tail', 43);
+    release();
+  });
 });
 
 it('an explicitly identified old resolution cannot clear a reused runtime request handle', async () => {

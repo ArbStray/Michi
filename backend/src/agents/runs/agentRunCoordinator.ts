@@ -113,6 +113,7 @@ export class AgentRunCoordinator {
       });
       const run = this.ports.repository.createRun({
         operationId: input.operationId, ownerUserId: input.ownerUserId,
+        fixedRunId: input.fixedRunId, outsideSourced: input.outsideSourced,
         workspaceId: input.workspaceId, definitionId: resolved.definitionId,
         definitionRevision: resolved.definitionRevision, effectiveDefinition: resolved.effective,
         invocationMode: input.invocationMode, completionMode: input.completionMode,

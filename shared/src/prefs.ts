@@ -1,3 +1,4 @@
+import { isReasoningLevel } from './reasoning';
 /**
  * The preferences the backend keeps in config.json (GET/PUT /prefs), so
  * every browser and device (a new port, the phone, another machine) uses
@@ -12,7 +13,6 @@ export const SERVER_PREF_KEYS = [
   'terminalPalette',
   'terminalAccentOverrides',
   'uiFont',
-  'messageFont',
   'messageFontSize',
   'composerFontSize',
   // Phone-only text size preset; shared so a Safari tab and a home-screen
@@ -65,9 +65,6 @@ export const SERVER_PREF_KEYS = [
 
 export type ServerPrefKey = (typeof SERVER_PREF_KEYS)[number];
 
-/** Server prefs only the UI may change (backend/src/routes/middleware/uiToken.ts); a write that changes one without it gets 403 ui_token_required. */
-export const UI_ONLY_SERVER_PREFS: readonly ServerPrefKey[] = ['enableScriptWorkflows', 'claudeCodeMode'];
-
 /**
  * Which server prefs machines that sync settings share (docs/features/settings-sync.md);
  * `local` ones stay this machine's: they depend on its screen, its runtimes or
@@ -79,7 +76,6 @@ export const SERVER_PREF_SYNC = {
   terminalPalette: 'shared',
   terminalAccentOverrides: 'shared',
   uiFont: 'shared',
-  messageFont: 'shared',
   messageFontSize: 'shared',
   composerFontSize: 'shared',
   phoneTextSize: 'shared',
@@ -109,6 +105,74 @@ export const SERVER_PREF_SYNC = {
   // The languages you speak go with you, not with a machine.
   dictationLanguage: 'shared',
 } as const satisfies Record<ServerPrefKey, 'shared' | 'local'>;
+
+/** Every persisted preference declares its agent write policy. Cards are single-use. */
+export const SERVER_PREF_AGENT = {
+  homeRecommendations: 'free',
+  linkOpenTarget: 'free',
+  terminalPalette: 'free',
+  terminalAccentOverrides: 'free',
+  uiFont: 'free',
+  messageFontSize: 'free',
+  composerFontSize: 'free',
+  phoneTextSize: 'free',
+  sidebarDensity: 'free',
+  showSidebarTimestamps: 'free',
+  focusDim: 'free',
+  defaultPaneWidth: 'free',
+  paneWidthMode: 'free',
+  singlePaneContentWidth: 'free',
+  paneRules: 'free',
+  notifications: 'free',
+  notificationSounds: 'free',
+  trashTTLDays: 'card',
+  digestEnabled: 'free',
+  enableKiroSidecarTitles: 'free',
+  enableFollowUps: 'free',
+  followUpCount: 'free',
+  expandFollowUpsOnPhone: 'free',
+  enableAgentRuns: 'card',
+  enableScriptWorkflows: 'ui',
+  reviewAutoRead: 'card',
+  userInstructions: 'tool',
+  claudePromptCacheTtl: 'card',
+  claudeSubagentModel: 'card',
+  claudeSubagentEffort: 'card',
+  claudeCodeMode: 'ui',
+  dictationLanguage: 'free',
+} as const satisfies Record<ServerPrefKey, AgentSettingTier>;
+
+/**
+ * How an agent changes a setting: `free` with update_settings in a turn the user sent; `card` the same after a
+ * single-use card; `tool` with its own tool, which asks on a card (Your instructions: update_user_instructions);
+ * `ui` only in Settings.
+ */
+export type AgentSettingTier = 'free' | 'card' | 'tool' | 'ui';
+/** Runtime/account/conversation settings have their own storage, outside config.json's prefs. */
+export type NonPrefSettingKey = 'runtime' | 'model' | 'provider' | 'reasoning' | 'memory.mode' | 'memory.extraction' | 'chat.memory'
+  | 'chat.model' | 'chat.reasoning';
+export const NON_PREF_AGENT = {
+  runtime: 'free',
+  model: 'free',
+  provider: 'free',
+  reasoning: 'free',
+  'memory.mode': 'free',
+  'memory.extraction': 'free',
+  'chat.memory': 'free',
+  // This conversation's model and effort, from its next turn (services/chatModelChange.ts).
+  'chat.model': 'free',
+  'chat.reasoning': 'free',
+} as const satisfies Record<NonPrefSettingKey, AgentSettingTier>;
+
+export const AGENT_SETTING_TIERS = { ...SERVER_PREF_AGENT, ...NON_PREF_AGENT } as const;
+export type AgentSettingKey = keyof typeof AGENT_SETTING_TIERS;
+export type AgentWritableSetting = { [K in AgentSettingKey]: typeof AGENT_SETTING_TIERS[K] extends 'ui' | 'tool' ? never : K }[AgentSettingKey];
+export const AGENT_WRITABLE_SETTINGS = (Object.keys(AGENT_SETTING_TIERS) as AgentSettingKey[])
+  .filter((key): key is AgentWritableSetting => AGENT_SETTING_TIERS[key] === 'free' || AGENT_SETTING_TIERS[key] === 'card');
+/** Server prefs only the UI may change (backend/src/routes/middleware/uiToken.ts); a write that changes one without it gets 403 ui_token_required. */
+export const UI_ONLY_SERVER_PREFS: readonly ServerPrefKey[] = SERVER_PREF_KEYS.filter((key) => SERVER_PREF_AGENT[key] === 'ui');
+
+export const UPDATE_SETTINGS_DESCRIPTION = `Change Michi settings the user requested in this turn on this conversation’s backend. Read read_settings first. Pass expected and new values as text (JSON for objects). Free settings: ${AGENT_WRITABLE_SETTINGS.filter(key => AGENT_SETTING_TIERS[key] === 'free').join(', ')}. Single-use approval card: ${AGENT_WRITABLE_SETTINGS.filter(key => AGENT_SETTING_TIERS[key] === 'card').join(', ')}. A turn that read outside content also needs a card for free settings. UI-only settings must be changed on their Settings page; Your instructions with update_user_instructions. Default runtime/model/provider/reasoning affect new chats. chat.model and chat.reasoning change only this conversation, from its next turn, within its current runtime; the user’s model picker choice wins; list_ready_models gives model IDs and effort levels. Conflicts never overwrite a changed value.`;
 
 export const SHARED_SERVER_PREFS: readonly ServerPrefKey[] = SERVER_PREF_KEYS.filter((key) => SERVER_PREF_SYNC[key] === 'shared');
 
@@ -206,7 +270,6 @@ export const SERVER_PREF_DEFAULTS = {
   terminalPalette: 'slate',
   terminalAccentOverrides: {},
   uiFont: 'Geist',
-  messageFont: 'Geist',
   messageFontSize: 16,
   composerFontSize: 14.5,
   phoneTextSize: 's',
@@ -243,10 +306,26 @@ export function isMessageTextSize(value: unknown): value is number {
 
 /** Invalidation carried on the existing owner-scoped background feed. */
 export const CHAT_SETTINGS_CHANGED_EVENT = 'chat_settings_changed';
-export const AGENT_WRITABLE_SETTINGS = ['messageFontSize', 'notifications', 'runtime'] as const;
-export type AgentWritableSetting = typeof AGENT_WRITABLE_SETTINGS[number];
 /**
  * A CHAT_SETTINGS_CHANGED_EVENT frame's `key`: the setting an agent changed, or `prefs` when server
  * prefs changed outside PUT /prefs (settings sync) and windows read them all again.
  */
 export type ChatSettingsChangedKey = AgentWritableSetting | 'prefs';
+
+/** A server-owned selection for the next prompt, separate from the live resume binding. */
+export interface PendingChatModelChange {
+  runtimeId: string;
+  modelId: string | null;
+  reasoning: import('./reasoning').RuntimeReasoning | null;
+  source: 'agent' | 'user';
+}
+
+export function parsePendingChatModelChange(raw: unknown): PendingChatModelChange | null {
+  try {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return value && typeof value.runtimeId === 'string'
+      && (typeof value.modelId === 'string' || value.modelId === null)
+      && (isReasoningLevel(value.reasoning) || value.reasoning === null)
+      && (value.source === 'agent' || value.source === 'user') ? value : null;
+  } catch { return null; }
+}

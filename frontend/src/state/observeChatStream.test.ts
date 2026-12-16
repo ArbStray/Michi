@@ -23,7 +23,7 @@ vi.mock('../config/backendConnections', async (importOriginal) => ({
 }));
 vi.mock('../../../shared/src/remoteCredentials', () => ({ REMOTE_CREDENTIALS: {
   name: 'Example SSO', localAction: 'Refresh Example SSO on this computer', localCommand: ['example-login'],
-  remoteCommand: ['example-login', '--remote'], remoteCookie: null,
+  remoteCommand: ['example-login', '--remote'], remoteCheckCommand: null,
   remoteCredentialError: /example-login|example sso.*expired/i, localCredentialError: null,
 } }));
 
@@ -475,4 +475,24 @@ it('does not attach an older assistant usage, warning or question to the latest 
   expect(state.n.messages[1].usageSummary).toBeUndefined();
   expect(state.n.pendingUserInput).toBeUndefined();
   expect(state.n.usageSummary).toBeUndefined();
+});
+
+it('a failed turn asks its backend whether Michi will continue it, and the line gets the answer for that turn', async () => {
+  const plan = { reason: 'throttled', at: 120_000, n: 2, of: 5 };
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ turnId: 'self-turn-1', plan }), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  }));
+  try {
+    const dispatch = vi.fn<(action: ChatAction) => void>();
+    const handlers = createBackgroundTurnBinding({
+      chatId: 'chat-1', nodeId: 'node-1', dispatch, lastTurnRef: { current: '' }, lastSeqRef: { current: -1 },
+    }).createHandlers();
+    dispatchChatStreamEvent({ event: CHAT_STREAM_EVENTS.turnStart, data: { ...envelope(0), userText: '', selfInitiated: true } }, handlers);
+    dispatchChatStreamEvent({ event: CHAT_STREAM_EVENTS.error, data: { ...envelope(1), message: 'API Error: 429', code: 'provider_overloaded' } }, handlers);
+    await vi.waitFor(() => expect(dispatch.mock.calls.map(([action]) => action).find((action) => action.type === 'error-plan'))
+      .toEqual({ type: 'error-plan', nodeId: 'node-1', turnId: 'self-turn-1', plan }));
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/nodes\/node-1\/auto-continue$/);
+  } finally {
+    fetchMock.mockRestore();
+  }
 });

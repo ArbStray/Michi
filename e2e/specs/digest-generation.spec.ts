@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
-import { COMPOSER_EDITOR } from '../fixtures/shell';
+import { COMPOSER_EDITOR, openThreadView } from '../fixtures/shell';
 
 declare global {
   interface Window {
@@ -33,7 +33,7 @@ test('digest streams temporary thoughts, clears them on completion, and uses edi
   await page.locator(COMPOSER_EDITOR).first().fill('Summarize our decisions');
   await page.getByRole('button', { name: /Send \(Enter\)/ }).click();
   await expect(page.getByText('Hello from mock kiro.')).toBeVisible();
-  await page.getByRole('button', { name: 'Digest', exact: true }).click();
+  await openThreadView(page, 'digest');
   await page.getByRole('textbox', { name: 'Digest guidance (optional)' }).fill('Focus on decisions');
   await page.getByRole('button', { name: 'Create digest', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Digest generation', exact: true })).toBeVisible();

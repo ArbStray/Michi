@@ -29,9 +29,9 @@
   flex-shrink: 0;
   padding: 0 6px;
   border: 1px solid var(--term-line-s);
-  border-radius: var(--ui-radius-pill);
+  border-radius: var(--ui-radius);
   font-size: var(--fs-xs);
-  line-height: 16px;
+  line-height: 18px;
   color: var(--term-muted);
 }
 
@@ -112,6 +112,9 @@
   color: var(--term-muted);
   overflow-wrap: anywhere;
 }
+/* Under a Full access route: what still asks, in the same quiet ink (not a warning). */
+.mm-card .dp-note { display: flex; gap: 6px; }
+.mm-card .dp-note > svg { flex: none; margin-top: 2px; color: var(--term-mid); }
 .mm-card .dp-guidance {
   margin: 12px 0 0;
   padding: 0 0 0 10px;
@@ -139,9 +142,10 @@
   color: var(--term-fg);
   overflow-wrap: anywhere;
 }
-/* Every change starts at the same place, whichever of the three words its badge holds. */
+/* Every change starts at the same place, whichever of the three words its badge holds:
+   the widest, "Removed", is about 4.4em, and the badge adds 14px of padding and border. */
 .mm-card .dp-changes .gbadge {
-  min-width: 64px;
+  min-width: calc(4.6em + 14px);
   text-align: center;
 }
 .mm-card .dp-was { color: var(--term-muted); }

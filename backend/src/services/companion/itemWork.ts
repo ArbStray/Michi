@@ -36,7 +36,7 @@ import { getDb } from '../db';
 import { log } from '../logger';
 import { companionEvents, type CompanionEventBus } from './delivery';
 import { CompanionError, invalidRequest, notFound } from './errors';
-import { itemWorkFor, itemWorkKeyTaken, preworkCounts, recordItemWork } from './itemWorkStore';
+import { itemWorkFor, itemWorkKeyTaken, itemsWorkedOn, preworkCounts, recordItemWork, recordItemWorkStartFailed } from './itemWorkStore';
 import { getItem, listOpenItems } from './repository';
 import { getCompanionSettings } from './settings';
 
@@ -49,7 +49,7 @@ const PREWORK_DAILY = 12;
 const PREWORK_WATCHED_DAILY = 6;
 /** Of those, the reviews of CRs only a watched Slack channel linked (owner, 2026-12-01: up to the whole day's). */
 const PREWORK_CHANNEL_DAILY = 12;
-/** An item Michi first saw longer ago than this is not news enough to start on. */
+/** An item Michi first saw longer ago than this is not news enough for a first look; one already worked on is news with each revision or failure. */
 const PREWORK_MAX_AGE_MS = 3 * 24 * 3_600_000;
 /** The workspace every new conversation without a home goes to (frontend CHATS_WORKSPACE_ID). */
 const CHATS_WORKSPACE_ID = 'chats-default';
@@ -58,13 +58,16 @@ interface CompanionStartedWork {
   workspaceId: string;
   nodeId: string;
   title: string;
+  /** Settles once its session opened and its first turn began; rejects with a user-safe reason when it did not (the conversation is removed then). */
+  begun: Promise<void>;
 }
 
 interface CompanionItemWorkDeps {
   /**
    * Starts an ordinary conversation in one of the user's workspaces on the
    * user's own runtime settings, with `text` as its first message, that Michi
-   * does not follow. Rejects with a user-safe message.
+   * does not follow. Resolves once the conversation exists, before its
+   * session opens (`begun`). Rejects with a user-safe message.
    */
   startConversation?(input: { workspaceId: string; title: string; text: string; startedFrom: StartedFromSource }): Promise<CompanionStartedWork>;
   events?: Pick<CompanionEventBus, 'emitChanged'>;
@@ -76,6 +79,8 @@ let workDeps: CompanionItemWorkDeps = {};
 export function setCompanionItemWorkDeps(deps: CompanionItemWorkDeps): void {
   workDeps = { ...deps };
 }
+
+const reasonOf = (error: unknown): string => (error instanceof Error && error.message ? error.message : 'The conversation could not start');
 
 /** Items whose conversation is starting in this process: a second click, or a poll meanwhile, starts nothing. */
 const starting = new Set<string>();
@@ -140,7 +145,10 @@ interface StartItemWorkInput {
  * Starts the conversation an item's intent asks for and records it as the
  * item's work. Refuses an item that is not open, an intent it does not
  * offer, an empty or oversized message, and a workspace Michi cannot start
- * in; rejects with the start's own reason when it could not start.
+ * in; rejects with the start's own reason when it could not start. The
+ * user's ✦ resolves once the conversation exists and its session opens
+ * after (a session that does not open marks the work failed); Michi's own
+ * step resolves once its conversation began.
  */
 export async function startItemWork(input: StartItemWorkInput): Promise<CompanionItemWorkDto> {
   const item = getItem(input.itemId);
@@ -164,8 +172,10 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
       // Its first message names Today: Michi's own step, or the user's ✦.
       startedFrom: { kind: 'today', itemId: item.id, auto: input.origin === 'prework' },
     });
+    // Michi's own step waits for its conversation to begin, so one that did not leaves its key for the next poll.
+    if (input.origin === 'prework') await started.begun;
   } catch (error) {
-    throw new CompanionError(409, 'start_failed', error instanceof Error && error.message ? error.message : 'The conversation could not start');
+    throw new CompanionError(409, 'start_failed', reasonOf(error));
   } finally {
     starting.delete(item.id);
   }
@@ -173,7 +183,21 @@ export async function startItemWork(input: StartItemWorkInput): Promise<Companio
     itemId: item.id, itemVersion: item.version, intent: intent.id, label: intent.label, origin: input.origin, workKey: input.workKey ?? null,
     workspaceId: started.workspaceId, nodeId: started.nodeId, now: input.now,
   });
-  (workDeps.events ?? companionEvents).emitChanged('items');
+  const events = workDeps.events ?? companionEvents;
+  events.emitChanged('items');
+  // The user's ✦ answers once the conversation exists (owner, 2026-12-11): one that then did not begin says why on the row.
+  if (input.origin === 'user') {
+    started.begun.catch((error: unknown) => {
+      const reason = reasonOf(error);
+      log.warn('chat', 'Today item work did not begin', { itemId: item.id, intent: intent.id, nodeId: started.nodeId, err: reason });
+      try {
+        recordItemWorkStartFailed(id, reason);
+        events.emitChanged('items');
+      } catch (recordError) {
+        log.warn('chat', 'Today item work failure not recorded', { itemId: item.id, err: recordError instanceof Error ? recordError.message : String(recordError) });
+      }
+    });
+  }
   return itemWorkFor([item]).get(item.id) ?? {
     id, intent: intent.id, label: intent.label, origin: input.origin, workspaceId: started.workspaceId, nodeId: started.nodeId,
     startedAt: input.now, state: 'running', summary: null, endedAt: null, stale: false,
@@ -201,8 +225,9 @@ const preworkRank = (item: CompanionItemDto): number => (item.subtype === 'pipel
  * was asked of the user counts only itself against PREWORK_DAILY, so watched
  * and channel CRs never take its place; those start only while the day's
  * PREWORK_DAILY of all steps is not used up, at most PREWORK_WATCHED_DAILY
- * and PREWORK_CHANNEL_DAILY of their own. Only while Michi is on, and never
- * for an item the user already handed over or Michi first saw days ago.
+ * and PREWORK_CHANNEL_DAILY of their own. Only while Michi is on, never for
+ * an item the user already handed over, and a first look never for an item
+ * Michi first saw days ago.
  * Returns how many it started; a start that fails is logged and its key
  * stays free for the next poll.
  */
@@ -219,9 +244,12 @@ export async function runCompanionPrework(now: number): Promise<number> {
   // A failing pipeline blocks more than a review waits, so it goes first; a review asked of the user before a CR it only watches;
   // then the newest change, then the id, so the order never depends on ties.
   const { cr, pipeline } = settings.sources;
-  const items = listOpenItems(now).filter((item) => ((cr.prework && (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale' || item.subtype === 'cr_watched'))
+  const open = listOpenItems(now).filter((item) => ((cr.prework && (item.subtype === 'cr_review_requested' || item.subtype === 'cr_review_stale' || item.subtype === 'cr_watched'))
     || (pipeline.prework && item.subtype === 'pipeline_blocked'))
-    && item.status !== 'snoozed' && now - item.firstSeenAt <= PREWORK_MAX_AGE_MS)
+    && item.status !== 'snoozed');
+  // The age limits only the first look (owner, 2026-12-11): a new revision or failure of an item already worked on is news however old the item is.
+  const workedOn = itemsWorkedOn(open.map((item) => item.id));
+  const items = open.filter((item) => now - item.firstSeenAt <= PREWORK_MAX_AGE_MS || workedOn.has(item.id))
     .sort((a, b) => preworkRank(a) - preworkRank(b) || b.changedAt - a.changedAt || a.id.localeCompare(b.id));
   const handed = itemWorkFor(items);
   let started = 0;

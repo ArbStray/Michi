@@ -76,7 +76,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.long-text-screen__save { min-width: 64px; min-height: 40px; border-radius: var(--ui-radius-pill); font-size: var(--fs-xl); }
+.long-text-screen__save { min-width: 64px; min-height: 40px; border-radius: var(--ui-radius); font-size: var(--fs-xl); }
 .long-text-screen__note { flex: none; margin: 10px 16px 0; }
 .long-text-screen__field {
   flex: 1;

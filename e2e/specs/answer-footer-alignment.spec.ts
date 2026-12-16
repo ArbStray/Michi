@@ -9,13 +9,15 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 // the fix the icon centres were 7/8/13px, the text 24/28px and the right edges
 // 11/2/21/9px in from the row (dev a6db017b2).
 
+// Failed: a roster that is all Done has no line of its own (owner 2026-12-15).
 const subagent: SubagentInfo = {
   sessionId: 'agent-1', parentToolCallId: 'agent-1', sessionName: 'Review the diff', agentName: 'Explore',
-  initialQuery: 'Review the diff', description: 'Review the diff', status: 'terminated', outcome: 'completed', background: true,
+  initialQuery: 'Review the diff', description: 'Review the diff', status: 'terminated', outcome: 'failed', error: 'Tool crashed', background: true,
   group: '', dependsOn: [], prompt: 'Review the diff.', source: 'claude', startedAt: Date.now() - 10 * 60_000,
 };
+const done: SubagentInfo = { ...subagent, outcome: 'completed', error: undefined, result: 'Two findings.' };
 
-async function boot(page: Page, density: 'compact' | 'airy') {
+async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo = subagent) {
   const prefs = { onboardingCompletedAt: 1, enableFollowUps: true, sidebarCollapsed: true, defaultPaneWidth: 1100,
     paneWidthMode: 'fixed', messageFontSize: 16, sidebarDensity: density };
   const workspace = {
@@ -32,7 +34,7 @@ async function boot(page: Page, density: 'compact' | 'airy') {
       { id: 'ask', node_id: 'root', role: 'user', seq: 0, content: 'Review it.', created_at: 2 },
       {
         id: 'answer', node_id: 'root', role: 'assistant', seq: 1, content: 'Started the review.', created_at: 3,
-        metadata: JSON.stringify({ subagents: [subagent] }),
+        metadata: JSON.stringify({ subagents: [agent] }),
       },
     ],
   };
@@ -58,7 +60,7 @@ async function boot(page: Page, density: 'compact' | 'airy') {
   await openThreadFromSidebar(page, 'Footer');
   const pane = page.locator('.terminal-pane[data-node-id="root"]');
   await expect(pane.locator('.t-followup-row')).toHaveCount(2);
-  await expect(pane.locator('.agent-line-run--roster')).toBeVisible();
+  if (agent === subagent) await expect(pane.locator('.agent-line-run--roster')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   return pane;
 }
@@ -115,3 +117,21 @@ for (const density of ['compact', 'airy'] as const) {
     expect(spread(m.right), JSON.stringify(m.right)).toBeLessThanOrEqual(2);
   });
 }
+
+// Owner 2026-12-15 (mocks/subagents-done-recede, B): all Done, the meta line counts them.
+test('a roster that is all Done is a part of the meta line, its diamond on the text', async ({ page }) => {
+  const pane = await boot(page, 'airy', done);
+  await expect(pane.locator('.agent-line-run--roster')).toHaveCount(0);
+  const count = pane.locator('.t-answer-meta [data-testid="message-subagents-meta"]');
+  await expect(count).toHaveText('1 agent');
+  const m = await count.evaluate((button) => {
+    const svg = button.querySelector('svg')!.getBoundingClientRect();
+    const text = button.querySelector('span')!.getBoundingClientRect();
+    const time = button.closest('.t-answer-meta__text')!.querySelector('.t-answer-meta__part')!.getBoundingClientRect();
+    return { diamond: svg.top + svg.height / 2, text: text.top + text.height / 2, time: time.top + time.height / 2 };
+  });
+  expect(Math.abs(m.diamond - m.text), JSON.stringify(m)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(m.text - m.time), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  await count.click();
+  await expect(page.getByRole('dialog', { name: 'Background work' })).toBeVisible();
+});

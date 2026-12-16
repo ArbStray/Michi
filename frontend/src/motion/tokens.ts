@@ -6,7 +6,7 @@ import type { Transition } from 'motion/react';
  * DrawerShell, paneMotion and branchMotion. Durations are in seconds.
  * tokens.css.test.js keeps them in step with index.css.
  *
- * Loops (shimmer, spinners, breathing dots, carets) stay in CSS; these are for
+ * Loops (spinners, skeletons, carets) stay in CSS; these are for
  * enter/exit, layout and disclosure transitions.
  */
 export const DUR = {
@@ -18,8 +18,8 @@ export const DUR = {
   /** Menus and popovers fading out, a little faster than `brief`. */
   dismiss: 0.08,
   enter: 0.18,
-  /** Exits run a little faster than their entrances. */
-  exit: 0.11,
+  /** Exits hold, then go (EASE.sticky), still inside their entrance's time. */
+  exit: 0.165,
   /** Layout moves and settles, the pane strip's scroll to a new pane. */
   move: 0.22,
   /** Disclosures, drawers, sheets and panels closing. */
@@ -31,19 +31,27 @@ export const DUR = {
   // motion only (no CSS counterpart).
   /** Disclosure bodies: "collapse fast, expand soft". */
   expand: 0.26,
+  /** A status mark landing: the done check, a failure's shake. */
+  mark: 0.165,
+  /** Things travelling across the screen: the branch flight, a board card changing place. */
+  travel: 0.25,
 } as const;
 
 type Bezier = [number, number, number, number];
 
-export const EASE: Record<'out' | 'drawer' | 'inOut' | 'term', Bezier> = {
+export const EASE: Record<'out' | 'drawer' | 'term' | 'responsive' | 'sticky' | 'expressive', Bezier> = {
   /** DrawerShell's slide; the default for entrances. */
   out: [0.23, 1, 0.32, 1],
   /** = PANE_EASE: panels, disclosures, layout settles. */
   drawer: [0.32, 0.72, 0, 1],
-  /** = branchMotion's flight: things travelling across the screen. */
-  inOut: [0.77, 0, 0.175, 1],
   /** = --t-ease. */
   term: [0.2, 0, 0.6, 1],
+  /** = --t-ease-responsive: moves at once and settles, with no overshoot (a board card changing place). */
+  responsive: [0, 0, 0, 1],
+  /** = --t-ease-sticky: holds, then goes. Exits (--t-exit). */
+  sticky: [1, 0, 0.83, 1],
+  /** = --t-ease-expressive: slow out of rest and slow into place (the branch flight, the done check). */
+  expressive: [0.84, 0, 0.16, 1],
 };
 
 /**
@@ -60,10 +68,6 @@ export const cssBezier = ([a, b, c, d]: readonly number[]): string => `cubic-bez
 export const SPRING = {
   /** Small things settling with no overshoot: icons, bubbles, chips. */
   snappy: { type: 'spring', visualDuration: 0.22, bounce: 0 },
-  /** Shared-element flights (layoutId) and layout moves. */
-  soft: { type: 'spring', visualDuration: 0.3, bounce: 0.12 },
-  /** Rare, high-emotion moments only (task done, first run). */
-  pop: { type: 'spring', visualDuration: 0.4, bounce: 0.3 },
 } as const satisfies Record<string, Transition>;
 
 /**
@@ -77,8 +81,8 @@ export const KEYBOARD_MOVE: { duration: number; ease: Bezier } = { duration: 0.3
 
 /**
  * The 'line' agent-block chrome (agentBlockMotion: LineSwap, LineGlyphSwap,
- * useLineDrawer, LineFlash). Seconds; `shift` is px. Under reduced motion the
- * same durations run opacity only, and the drawer only fades open.
+ * useLineDrawer, LineFlash). Seconds; `shift` and `shake` are px. Under
+ * reduced motion nothing here animates.
  */
 export const LINE_MOTION = {
   /** Lead label swap: the old label rises out (its opacity linear) as the new one rises in at once. */
@@ -97,7 +101,9 @@ export const LINE_MOTION = {
   drawerOpen: DUR.expand,
   drawerClose: 0.18,
   drawerFadeIn: 0.14,
-  /** One danger tint, 12% → 0, when a failure arrives. */
+  /** A failure arriving shakes the status glyph this far left, then right, then back (DUR.mark, linear). */
+  shake: 5,
+  /** One danger tint, 12% → 0, when a Settings note turns to a failure (SettingsNote). */
   flash: 0.7,
   flashFrom: 0.12,
 } as const;
@@ -105,7 +111,11 @@ export const LINE_MOTION = {
 /** Ready-made transitions for the common cases. */
 export const TRANSITION = {
   enter: { duration: DUR.enter, ease: EASE.out },
-  exit: { duration: DUR.exit, ease: EASE.out },
+  exit: { duration: DUR.exit, ease: EASE.sticky },
+  /** The done check landing: no overshoot. */
+  mark: { duration: DUR.mark, ease: EASE.expressive },
+  /** A board card travelling to its new place: no overshoot. */
+  travel: { duration: DUR.travel, ease: EASE.responsive },
   expand: {
     height: { duration: DUR.expand, ease: EASE.drawer },
     opacity: { duration: 0.16, delay: 0.04, ease: 'linear' },

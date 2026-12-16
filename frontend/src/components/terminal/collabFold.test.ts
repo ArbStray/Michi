@@ -36,6 +36,12 @@ describe('planCollabFolds', () => {
     expect(collabFoldWords(folds[0])).toEqual({ lead: 'Talked with Schedule, Settings', rest: '2 messages' });
   });
 
+  it('names a thread on another machine with the machine it is on', () => {
+    const remote = u('t1', undefined, { threadMessage: { fromNodeId: 'remote:conn-dev:n-1', fromTitle: 'Soak test r4', kind: 'reply', fromMachine: 'devbox' } });
+    const [fold] = [...planCollabFolds([u('q'), a('r'), remote, a('r1')], false).values()];
+    expect(collabFoldWords(fold)).toEqual({ lead: 'Talked with Soak test r4 on devbox', rest: '1 message' });
+  });
+
   it('marks the tail fold live while it streams', () => {
     const live = [...planCollabFolds([u('q'), a('r'), u('t1', 'Settings')], true).values()];
     expect(live[0]).toMatchObject({ start: 2, end: 3, live: true });
@@ -48,6 +54,14 @@ describe('planCollabFolds', () => {
     expect(planCollabFolds([job('job'), a('r'), job('job2'), a('r2')], true).size).toBe(0);
     const folds = [...planCollabFolds([u('t1', 'Settings'), a('r1'), job('job'), a('r2')], false).values()];
     expect(folds.map((f) => [f.start, f.end])).toEqual([[0, 2]]);
+  });
+
+  it('keeps in view the turn that holds an Agent Run another machine asked for, and folds that machine\'s replies', () => {
+    const holder = u('asked', undefined, { threadMessage: { fromNodeId: 'peer:mac:n-1', fromTitle: 'Release prep', fromMachine: 'Mac', about: 'agent_run' } });
+    const reply = u('t1', undefined, { threadMessage: { fromNodeId: 'remote:conn-dev:n-2', fromTitle: 'Soak', kind: 'reply', fromMachine: 'devbox', about: 'agent_run' } });
+    expect(planCollabFolds([holder, a('r0')], false).size).toBe(0);
+    const folds = [...planCollabFolds([u('t0', 'Settings'), a('r1'), holder, a('r2'), reply, a('r3')], false).values()];
+    expect(folds.map((f) => [f.start, f.end])).toEqual([[0, 2], [4, 6]]);
   });
 
   it('keeps a turn with a card in view', () => {

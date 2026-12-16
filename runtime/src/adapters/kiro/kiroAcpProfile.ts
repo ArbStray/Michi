@@ -1,7 +1,6 @@
-import type {
-    AcpHandlerContext, AcpIncomingRequest, AcpPermissionRequest, AcpProfile, AcpSessionInfo, AcpUpdate,
-} from '../acp/types';
-import { formElicitationContent, formElicitationFields } from '../../core/formElicitation';
+import type { AcpPermissionRequest, AcpProfile, AcpSessionInfo, AcpUpdate } from '../acp/types';
+import { AcpSpecProfile } from '../acp/specProfile';
+export { ELICITATION_REQUEST_ID_BASE } from '../acp/content';
 import { kiroArgs, kiroEnv, kiroSessionMeta, normalizeSessionInfo, type AcpSessionOptions, type KiroEngine } from './kiroProtocol';
 
 /**
@@ -53,21 +52,37 @@ export interface KiroAcpProfileOptions {
     telemetryOff?: boolean;
 }
 
-/** Elicitation questions take user-input ids from here up, apart from the runtime's own ask_user ids. */
-export const ELICITATION_REQUEST_ID_BASE = 1_000_000_000;
+/**
+ * The profile of one ACP client: a standardAcp launch (agy, ACP) speaks the
+ * plain spec (AcpSpecProfile), always over one multiplexed v2 process;
+ * kiro-cli and a Kiro-protocol launch (Crew) speak Kiro's. Both keep Kiro's
+ * log label, and a standardAcp launch's name defaults to Kiro's.
+ */
+export function acpProfileFor(options: KiroAcpProfileOptions): AcpProfile {
+    if (!options.launch?.standardAcp) return new KiroAcpProfile(options);
+    return new AcpSpecProfile({
+        runtimeId: options.runtimeId ?? 'kiro',
+        logLabel: 'kiro',
+        displayName: options.displayName || 'Kiro',
+        binaryPath: options.binaryPath,
+        cwd: options.cwd,
+        model: options.model,
+        launch: options.launch,
+    });
+}
 
 /**
  * Kiro's ACP personality: kiro-cli (or a launch override such as Kiro Crew's
  * adapter) spoken to with protocol version 1, Michi's client info, no client
  * capabilities (but a telemetry opt-out where asked) and no authenticate
  * step. Crew keeps Kiro's log label and
- * name, so its logs and errors read like Kiro's. A standardAcp launch
- * advertises form elicitation and answers it with Michi's user-input card.
+ * name, so its logs and errors read like Kiro's. A standardAcp launch takes
+ * AcpSpecProfile instead (acpProfileFor).
  */
 export class KiroAcpProfile implements AcpProfile {
     readonly runtimeId: string;
     readonly logLabel = 'kiro';
-    readonly displayName: string;
+    readonly displayName = 'Kiro';
     readonly binaryPath: string;
     readonly cwd: string;
     readonly model?: string;
@@ -80,11 +95,8 @@ export class KiroAcpProfile implements AcpProfile {
     /** Kiro takes Michi's MCP slot whatever initialize advertises. */
     readonly mcpAttach = 'always' as const;
     readonly cancelTimeoutMs: number;
-    /**
-     * Only for a standardAcp launch: without the hook the client refuses an
-     * agent's request at once, as it always has for kiro-cli.
-     */
-    readonly handleIncomingRequest?: (msg: AcpIncomingRequest, ctx: AcpHandlerContext) => Promise<boolean>;
+    /** None: the client refuses an agent's request at once, as it always has for kiro-cli. */
+    readonly handleIncomingRequest?: undefined;
     private readonly launch?: AcpLaunch;
     private readonly extraArgs: string[];
     private readonly childEnv?: NodeJS.ProcessEnv;
@@ -101,18 +113,8 @@ export class KiroAcpProfile implements AcpProfile {
         this.childEnv = options.childEnv;
         this.preloadTools = options.preloadTools;
         this.cancelTimeoutMs = options.launch?.cancelTimeoutMs ?? 5_000;
-        const standardAcp = options.launch?.standardAcp === true;
-        this.displayName = standardAcp && options.displayName ? options.displayName : 'Kiro';
         // kiro-cli reads `_meta.kiro.telemetryEnabled` once, at initialize (probe P1b).
-        this.clientCapabilities = standardAcp ? { elicitation: { form: {} } }
-            : options.telemetryOff ? { _meta: { kiro: { telemetryEnabled: false } } } : {};
-        if (standardAcp) {
-            this.handleIncomingRequest = async (msg, ctx) => {
-                if (msg.method !== 'elicitation/create') return false;
-                await answerElicitation(msg, ctx);
-                return true;
-            };
-        }
+        this.clientCapabilities = options.telemetryOff ? { _meta: { kiro: { telemetryEnabled: false } } } : {};
     }
 
     /** A launch override resolves its argv at every start. */
@@ -146,11 +148,9 @@ export class KiroAcpProfile implements AcpProfile {
 
     /**
      * v3 reports its own usage summary (source kiro-v3); v2's metering usage
-     * takes the core's default. A standardAcp agent's prompt result carries
-     * token counts (source acp), whatever its stop reason.
+     * takes the Kiro client's default (AcpClient.promptUsageSummary).
      */
-    usageSummary(buffered: Record<string, any> | undefined, promptResult?: Record<string, any>): AcpUpdate | undefined {
-        if (this.launch?.standardAcp) return promptTokenUsage(promptResult?.usage);
+    usageSummary(buffered: Record<string, any> | undefined, _promptResult?: Record<string, any>): AcpUpdate | undefined {
         return this.engine === 'v3' && buffered?.source === 'kiro-v3' ? { ...buffered, sessionUpdate: 'usage_summary' } : undefined;
     }
 
@@ -165,44 +165,4 @@ export class KiroAcpProfile implements AcpProfile {
             resource: consent.triggeringResource ?? consent.resource, workspaceRoot: consent.workspaceRoot,
         } } } };
     }
-}
-
-/** ACP's prompt-result usage names, by the usage_summary field each fills. */
-const PROMPT_USAGE_FIELDS = {
-    inputTokens: 'inputTokens',
-    outputTokens: 'outputTokens',
-    cachedInputTokens: 'cachedReadTokens',
-    reasoningOutputTokens: 'thoughtTokens',
-    totalTokens: 'totalTokens',
-} as const;
-
-function promptTokenUsage(usage: unknown): AcpUpdate | undefined {
-    if (!usage || typeof usage !== 'object') return undefined;
-    const tokens: Record<string, number> = {};
-    for (const [field, name] of Object.entries(PROMPT_USAGE_FIELDS)) {
-        const value = (usage as Record<string, unknown>)[name];
-        if (typeof value === 'number' && Number.isFinite(value)) tokens[field] = value;
-    }
-    return Object.keys(tokens).length ? { sessionUpdate: 'usage_summary', source: 'acp', ...tokens } : undefined;
-}
-
-/**
- * ACP `elicitation/create` in form mode (agy's ask_question): shown as
- * Michi's user-input card, answered `accept` with the chosen values (typed
- * text in `<key>_other` when the form has one), or `cancel` when the user
- * skips it, the turn ends, or nothing can show it.
- */
-async function answerElicitation(msg: AcpIncomingRequest, ctx: AcpHandlerContext): Promise<void> {
-    const params = msg.params ?? {};
-    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
-    const fields = params.mode === undefined || params.mode === 'form' ? formElicitationFields(params) : [];
-    if (!sessionId || !ctx.hasSession(sessionId) || fields.length === 0) {
-        ctx.reply(msg.id, { action: 'cancel' });
-        return;
-    }
-    const requestId = ELICITATION_REQUEST_ID_BASE + ctx.nextUserInputRequestId();
-    ctx.pushUpdate(sessionId, { sessionUpdate: 'user_input_request', requestId, questions: fields.map((field) => field.question) });
-    const answers = await ctx.waitForUserInput(requestId, sessionId);
-    ctx.pushUpdate(sessionId, { sessionUpdate: 'user_input_resolved', requestId, answers: answers ?? [] });
-    ctx.reply(msg.id, answers ? { action: 'accept', content: formElicitationContent(fields, answers) } : { action: 'cancel' });
 }

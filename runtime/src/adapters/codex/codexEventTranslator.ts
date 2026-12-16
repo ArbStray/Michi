@@ -1,10 +1,12 @@
 import type { NormalizedEvent } from '../../contract/events';
-import { omitInlineImages, truncateToolOutput, truncateToolPayload } from '../../contract/toolPayload';
+import { omitInlineImages, truncateToolOutput } from '../../contract/toolPayload';
 import { contextFillPercentage } from '../../contract/usage';
 import { CodexAgentMessages } from './codexAgentMessages';
 import { parseJsonAnswer } from '../../core/structuredAnswer';
-import { providerBoundaryErrorCode } from '../../core/providerTurnError';
-import { TURN_ERROR_CODES } from 'michi-shared';
+import { providerBoundaryErrorCode, providerResetAt } from '../../core/providerTurnError';
+import { reportUnknownNativeEvent, type NativeEventObservability } from '../../core/unknownNativeEvents';
+import { TURN_ERROR_CODES, type ToolKind } from 'michi-shared';
+import { ToolCallEvents } from '../../core/toolCallEvents';
 import {
   CODEX_COLLAB_ITEM,
   CODEX_SUBAGENT_ACTIVITY_ITEM,
@@ -16,7 +18,7 @@ import {
   codexCollabRoster,
   codexCollabTitle,
 } from './codexCollab';
-import { CODEX_HOST_MCP_SERVER } from './codexProtocol';
+import { CODEX_HOST_MCP_SERVER, type ServerNotification } from './codexProtocol';
 
 // Wire names are checked against the pinned official schema by codexContract.test.
 const N = {
@@ -42,7 +44,30 @@ const N = {
   compacted: 'thread/compacted',
   error: 'error',
   mcpStartupStatus: 'mcpServer/startupStatus/updated',
+  rateLimitsUpdated: 'account/rateLimits/updated',
 } as const;
+
+/** A usage window as `account/rateLimits/updated` reports it (RateLimitWindow). */
+interface CodexRateWindow {
+  usedPercent: number;
+  resetsAt?: number;
+}
+
+function codexRateWindow(value: unknown): CodexRateWindow | undefined {
+  if (!isRecord(value) || typeof value['usedPercent'] !== 'number') return undefined;
+  return { usedPercent: value['usedPercent'], ...(typeof value['resetsAt'] === 'number' ? { resetsAt: value['resetsAt'] } : {}) };
+}
+
+/**
+ * How a failed turn's TurnError.codexErrorInfo names a provider limit: a
+ * usage window that ran out (usageLimitExceeded), or requests turned away
+ * for now (rateLimitExceeded, serverOverloaded).
+ */
+function codexLimitCode(error: unknown): typeof TURN_ERROR_CODES.providerLimited | typeof TURN_ERROR_CODES.providerOverloaded | undefined {
+  const info = isRecord(error) ? error['codexErrorInfo'] : undefined;
+  if (info === 'usageLimitExceeded') return TURN_ERROR_CODES.providerLimited;
+  return info === 'rateLimitExceeded' || info === 'serverOverloaded' ? TURN_ERROR_CODES.providerOverloaded : undefined;
+}
 
 /**
  * Codex's own image tools. `imageView` is the model looking at a file;
@@ -68,6 +93,43 @@ const PLAN_ITEM_TYPE = 'plan';
  * only so a daemon that echoes either spelling is still understood.
  */
 const COMPACTION_ITEM_TYPES = new Set(['contextCompaction', 'compaction', 'context_compaction']);
+
+// Deliberate omissions from the native notification contract (see the Codex
+// contract dispositions). Deferred/unsupported mappings are reported instead.
+const IGNORED_METHODS = new Set([
+  // Recovered from deltas or the completed plan.
+  'item/reasoning/summaryPartAdded', 'item/plan/delta',
+  // Handled by the session/client, outside this translator.
+  'thread/started', 'thread/status/changed', 'thread/closed', 'serverRequest/resolved', 'skills/changed',
+  // Michi owns titles/settings; native projects, goals and queue APIs are unused.
+  'thread/name/updated', 'thread/settings/updated', 'thread/deleted',
+  'thread/archived', 'thread/unarchived', 'thread/reverted', 'thread/attachment/updated',
+  'thread/goal/updated', 'thread/goal/cleared', 'thread/queue/changed', 'project/changed',
+  'thread/project/updated', 'thread/environment/connected', 'thread/environment/disconnected',
+  // Guardian review and raw-response subscriptions are disabled.
+  'item/autoApprovalReview/started', 'item/autoApprovalReview/completed', 'autoApprovalReview/strictReviewRequired',
+  'rawResponseItem/completed', 'rawResponse/completed',
+  // Standalone process, account, catalog, search and realtime APIs are unused.
+  'command/exec/outputDelta', 'process/outputDelta', 'process/exited', 'fs/changed',
+  'mcpServer/oauthLogin/completed', 'mcpServer/event/stream/notification', 'account/updated',
+  'account/login/completed', 'app/list/updated',
+  'remoteControl/status/changed', 'externalAgentConfig/import/progress', 'externalAgentConfig/import/completed',
+  'turn/moderationMetadata', 'fuzzyFileSearch/sessionUpdated', 'fuzzyFileSearch/sessionCompleted',
+  'thread/realtime/started', 'thread/realtime/itemAdded', 'thread/realtime/item/started',
+  'thread/realtime/item/transcript/delta', 'thread/realtime/item/completed', 'thread/realtime/transcript/delta',
+  'thread/realtime/transcript/done', 'thread/realtime/outputAudio/delta', 'thread/realtime/sdp',
+  'thread/realtime/error', 'thread/realtime/closed',
+  // Answers to native sample/search/prediction/readState/section/gateway-OAuth requests Michi never sends.
+  'thread/sample/textDelta', 'thread/search/partial', 'thread/prediction/updated',
+  'thread/readState/changed', 'thread/section/changed', 'account/gatewayOAuth/changed',
+]);
+
+// Text/reasoning arrive as deltas; user/hook echoes and native review output
+// must not be duplicated. A plan's start is silent until its completed text.
+const IGNORED_ITEM_TYPES = new Set([
+  'agentMessage', 'reasoning', 'userMessage', 'hookPrompt', 'functionCallOutput',
+  'enteredReviewMode', 'exitedReviewMode',
+]);
 
 // Codex reserves an initial portion of the model context window for its
 // baseline prompt. Mirror the Codex TUI normalization so the indicator tracks
@@ -184,26 +246,26 @@ function readablePathTarget(path: string | undefined, fallback: string | undefin
 
 interface ToolPresentation {
   title: string;
-  kindType: string;
+  toolKind: ToolKind;
   detail: string;
 }
 
-function commandActionPresentation(action: Record<string, unknown>): Pick<ToolPresentation, 'title' | 'kindType'> | null {
+function commandActionPresentation(action: Record<string, unknown>): Pick<ToolPresentation, 'title' | 'toolKind'> | null {
   const actionType = stringField(action, 'type');
   if (actionType === 'read') {
     const target = readablePathTarget(stringField(action, 'path'), stringField(action, 'name'));
-    return { title: target ? `Read ${target}` : 'Read file', kindType: 'read' };
+    return { title: target ? `Read ${target}` : 'Read file', toolKind: 'read' };
   }
   if (actionType === 'listFiles') {
     const target = pathBasename(stringField(action, 'path'));
-    return { title: target ? `List ${target}` : 'List files', kindType: 'glob' };
+    return { title: target ? `List ${target}` : 'List files', toolKind: 'search' };
   }
   if (actionType === 'search') {
     const query = stringField(action, 'query');
-    return { title: query ? `Search ${query}` : 'Search files', kindType: 'grep' };
+    return { title: query ? `Search ${query}` : 'Search files', toolKind: 'search' };
   }
   if (actionType === 'unknown') {
-    return { title: 'Shell', kindType: 'bash' };
+    return { title: 'Shell', toolKind: 'execute' };
   }
   return null;
 }
@@ -245,14 +307,14 @@ function toolPresentation(item: Record<string, unknown>): ToolPresentation {
     const presentation = action ? commandActionPresentation(action) : null;
     return {
       title: presentation?.title ?? 'Shell',
-      kindType: presentation?.kindType ?? 'bash',
+      toolKind: presentation?.toolKind ?? 'execute',
       detail: item['command'] !== undefined ? cap(item['command']) : '',
     };
   }
   if (itemType === 'fileChange') {
     return {
       title: fileChangeTitle(item),
-      kindType: 'edit',
+      toolKind: 'edit',
       detail: item['changes'] !== undefined ? cap(safeJson(item['changes'])) : '',
     };
   }
@@ -263,7 +325,7 @@ function toolPresentation(item: Record<string, unknown>): ToolPresentation {
       // Another server's tool keeps its server in the title, as Claude's do, so a
       // reader can tell it from Michi's tool of the same name.
       title: server && server !== CODEX_HOST_MCP_SERVER ? `mcp__${server}__${tool}` : tool,
-      kindType: 'tool',
+      toolKind: 'other',
       detail: item['arguments'] !== undefined
         ? cap(safeJson(item['arguments']))
         : item['args'] !== undefined
@@ -276,33 +338,48 @@ function toolPresentation(item: Record<string, unknown>): ToolPresentation {
     const namespace = stringField(item, 'namespace');
     return {
       title: namespace ? `${namespace}.${tool}` : tool,
-      kindType: 'tool',
+      toolKind: 'other',
       detail: item['arguments'] !== undefined ? cap(safeJson(item['arguments'])) : '',
     };
   }
   if (itemType === 'webSearch') {
     return {
       title: webSearchTitle(item),
-      kindType: 'tool',
+      toolKind: 'fetch',
       detail: item['query'] !== undefined ? cap(item['query']) : '',
     };
   }
-  return { title: itemType, kindType: 'tool', detail: '' };
+  return { title: itemType, toolKind: 'other', detail: '' };
+}
+
+/**
+ * A tool item's input, without the item around it (its type, id, status and
+ * timings): the command and where it ran, the changes, the MCP or dynamic
+ * tool's arguments, the search.
+ */
+function codexToolInput(item: Record<string, unknown>): unknown {
+  const itemType = stringField(item, 'type');
+  const pick = (keys: string[]) => Object.fromEntries(keys.filter((key) => item[key] !== undefined && item[key] !== null).map((key) => [key, item[key]]));
+  if (itemType === 'commandExecution') return pick(['command', 'cwd']);
+  if (itemType === 'fileChange') return pick(['changes']);
+  if (itemType === 'mcpToolCall' || itemType === 'dynamicToolCall') return item['arguments'] ?? item['args'];
+  if (itemType === 'webSearch') return pick(['query', 'action']);
+  return undefined;
 }
 
 /** The chip of an image item, built only from fields that are safe to show (never `result`, the image bytes). */
 function imageItemChip(item: Record<string, unknown>, completed: boolean): {
-  title: string; kindType: string; detail?: string; status: 'in_progress' | 'completed' | 'failed'; inputJson?: string; output?: string;
+  title: string; kind: ToolKind; detail?: string; status: 'in_progress' | 'completed' | 'failed'; input: Record<string, unknown>; output?: string;
 } {
   if (item['type'] === IMAGE_VIEW_ITEM) {
     const path = stringField(item, 'path');
     const base = pathBasename(path);
     return {
       title: base ? `View image ${base}` : 'View image',
-      kindType: 'read',
+      kind: 'read',
       ...(path ? { detail: cap(path) } : {}),
       status: completed ? 'completed' : 'in_progress',
-      inputJson: truncateToolPayload({ path: path ?? null }),
+      input: { path: path ?? null },
     };
   }
   const revisedPrompt = stringField(item, 'revisedPrompt');
@@ -311,10 +388,10 @@ function imageItemChip(item: Record<string, unknown>, completed: boolean): {
   const summary = { revisedPrompt: revisedPrompt ?? null, savedPath, status: stringField(item, 'status') ?? null };
   return {
     title: 'Generate image',
-    kindType: 'tool',
+    kind: 'other',
     ...(revisedPrompt ? { detail: cap(revisedPrompt) } : {}),
     status: !completed ? 'in_progress' : failed ? 'failed' : 'completed',
-    inputJson: truncateToolPayload(summary),
+    input: summary,
     ...(completed ? { output: truncateToolOutput(summary) } : {}),
   };
 }
@@ -368,6 +445,7 @@ export interface CodexTranslatorHandle {
 }
 
 export interface CodexTranslatorOptions {
+  observability?: NativeEventObservability;
   /**
    * The session's turns carry an outputSchema (an Agent Run's): turn_end
    * reports the final agentMessage as structuredOutput, the JSON object it
@@ -380,8 +458,7 @@ export interface CodexTranslatorOptions {
  * Creates a stateful translator that converts codex app-server wire
  * notifications into Michi NormalizedEvents.
  *
- * Pure in terms of side-effects: the only observable output is through `emit`.
- * No I/O; state is limited to a turn-start timestamp.
+ * Unhandled native kinds go to observability, never to the event stream.
  */
 export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, options: CodexTranslatorOptions = {}): CodexTranslatorHandle {
   let turnStartMs: number = Date.now();
@@ -409,6 +486,25 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
   let threadTokens: CodexTokenUsageSnapshot | undefined;
   const outputBuffers = new Map<string, string>();
   const toolPresentations = new Map<string, ToolPresentation>();
+  const toolCalls = new ToolCallEvents();
+  // The account's usage windows by limit, merged from account/rateLimits/updated
+  // (sparse: a window it leaves out keeps its last reading). The account's, so
+  // kept across turns.
+  const rateWindows = new Map<string, { primary?: CodexRateWindow; secondary?: CodexRateWindow }>();
+
+  /** When the windows that ran out reset (the latest of them, all must have), or undefined. */
+  function exhaustedWindowsReset(): number | undefined {
+    let latest: number | undefined;
+    for (const windows of rateWindows.values()) {
+      for (const window of [windows.primary, windows.secondary]) {
+        if (!window || window.usedPercent < 100) continue;
+        const at = providerResetAt(window.resetsAt);
+        if (at === undefined) return undefined;
+        latest = Math.max(latest ?? at, at);
+      }
+    }
+    return latest;
+  }
 
   function startTurn(): void {
     turnStartMs = Date.now();
@@ -433,7 +529,10 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
 
   function feed(method: string, params: Record<string, unknown>): void {
     // Guard: always treat params as a plain object, never throw on missing keys.
-    const p = params ?? {};
+    const raw = params ?? {};
+    // Each case sees its method's generated params. The wire is not validated,
+    // so a case still checks every field it reads.
+    const notification = { method, params: raw } as ServerNotification;
 
     if (retrying && (method === N.agentMessageDelta || method === N.reasoningTextDelta || method === N.reasoningSummaryTextDelta
       || method === N.itemStarted || method === N.itemCompleted || method === N.planDelta || method === N.turnCompleted)) {
@@ -441,10 +540,11 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       emit({ kind: 'retry_end' });
     }
 
-    switch (method) {
+    switch (notification.method) {
       // ── Text streaming ──────────────────────────────────────────────────────
 
       case N.agentMessageDelta: {
+        const p = notification.params;
         const text = typeof p['delta'] === 'string' ? p['delta'] : '';
         if (!text) break;
         const itemId = typeof p['itemId'] === 'string' && p['itemId'] ? p['itemId'] : undefined;
@@ -458,6 +558,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       }
 
       case N.reasoningSummaryTextDelta: {
+        const p = notification.params;
         const text = typeof p['delta'] === 'string' ? p['delta'] : '';
         if (!text) break;
 
@@ -476,6 +577,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       }
 
       case N.reasoningTextDelta: {
+        const p = notification.params;
         const text = typeof p['delta'] === 'string' ? p['delta'] : '';
         if (text) emit({ kind: 'thought', text });
         break;
@@ -484,7 +586,9 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       // ── Item lifecycle ──────────────────────────────────────────────────────
 
       case N.itemStarted: {
-        const item = (p['item'] ?? p) as Record<string, unknown>;
+        // schema: ItemStartedNotification always nests `item`; a flat item is still read. The item
+        // helpers take a record: they also accept legacy spellings ('compaction', `args`, `output`).
+        const item = (notification.params.item ?? notification.params) as Record<string, unknown>;
         const itemType = typeof item['type'] === 'string' ? item['type'] : '';
         if (COMPACTION_ITEM_TYPES.has(itemType)) {
           emit({ kind: 'compaction_start', detail: itemType });
@@ -493,62 +597,61 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         if (itemType === CODEX_SUBAGENT_ACTIVITY_ITEM) {
           // Only the spawn is a chip; the other kinds are notices (codexCollab).
           if (isCodexSubagentSpawn(item)) {
-            emit({
-              kind: 'tool_call',
+            emit(toolCalls.call({
               toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
               title: 'Spawn agent',
               status: 'in_progress',
-              kindType: 'subagent',
-              inputJson: truncateToolPayload(codexSubagentSpawnInput(item)),
+              kind: 'subagent',
+              input: codexSubagentSpawnInput(item),
               ...toolIdentity(item),
-            });
+            }));
           }
           break;
         }
         if (itemType === CODEX_COLLAB_ITEM) {
-          emit({
-            kind: 'tool_call',
+          emit(toolCalls.call({
             toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
             title: codexCollabTitle(item),
             status: 'in_progress',
-            kindType: codexCollabKind(item),
-            inputJson: truncateToolPayload(codexCollabInput(item)),
+            kind: codexCollabKind(item),
+            input: codexCollabInput(item),
             ...toolIdentity(item),
-          });
+          }));
           break;
         }
         if (itemType === IMAGE_VIEW_ITEM || itemType === IMAGE_GENERATION_ITEM) {
           const chip = imageItemChip(item, false);
-          emit({
-            kind: 'tool_call',
+          emit(toolCalls.call({
             toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
             ...chip,
             ...toolIdentity(item),
-          });
+          }));
           break;
         }
         if (!TOOL_ITEM_TYPES.has(itemType)) {
-          // Streamed items (agentMessage, reasoning) — deltas arrive separately
+          if (!IGNORED_ITEM_TYPES.has(itemType) && itemType !== PLAN_ITEM_TYPE) {
+            reportUnknownNativeEvent('codex', `item/started:${itemType || '<missing>'}`, item, options.observability);
+          }
           break;
         }
         const id = typeof item['id'] === 'string' ? item['id'] : '';
         const presentation = toolPresentation(item);
         if (id) toolPresentations.set(id, presentation);
-        emit({
-          kind: 'tool_call',
+        emit(toolCalls.call({
           toolCallId: id,
           title: presentation.title,
           status: 'in_progress',
-          kindType: presentation.kindType,
+          kind: presentation.toolKind,
           detail: extractCodexPurpose(item) ?? presentation.detail,
-          inputJson: truncateToolPayload(item),
+          input: codexToolInput(item),
           ...toolIdentity(item),
-        });
+        }));
         break;
       }
 
       case N.itemCompleted: {
-        const item = (p['item'] ?? p) as Record<string, unknown>;
+        // schema: as item/started — `item` is always nested; the helpers take a record.
+        const item = (notification.params.item ?? notification.params) as Record<string, unknown>;
         const itemType = typeof item['type'] === 'string' ? item['type'] : '';
         if (itemType === 'agentMessage' && messages) {
           const remaining = messages.complete(item);
@@ -565,15 +668,14 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         }
         if (itemType === CODEX_SUBAGENT_ACTIVITY_ITEM) {
           if (isCodexSubagentSpawn(item)) {
-            emit({
-              kind: 'tool_call_update',
+            emit(toolCalls.update({
               toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
               title: 'Spawn agent',
               status: 'completed',
-              kindType: 'subagent',
-              inputJson: truncateToolPayload(codexSubagentSpawnInput(item)),
+              kind: 'subagent',
+              input: codexSubagentSpawnInput(item),
               ...toolIdentity(item),
-            });
+            }));
             emit({ kind: 'subagent_list_update', subagents: codexSubagentSpawnRoster(item) });
           }
           break;
@@ -582,16 +684,15 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
           const roster = codexCollabRoster(item);
           const failed = item['status'] === 'failed';
           const errors = roster.map((entry) => entry.error).filter(Boolean).join('\n');
-          emit({
-            kind: 'tool_call_update',
+          emit(toolCalls.update({
             toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
             title: codexCollabTitle(item),
             status: failed ? 'failed' : 'completed',
-            kindType: codexCollabKind(item),
-            inputJson: truncateToolPayload(codexCollabInput(item)),
+            kind: codexCollabKind(item),
+            input: codexCollabInput(item),
             ...(failed && errors ? { output: truncateToolOutput(errors) } : {}),
             ...toolIdentity(item),
-          });
+          }));
           if (roster.length > 0) emit({ kind: 'subagent_list_update', subagents: roster });
           break;
         }
@@ -606,38 +707,45 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         }
         if (itemType === IMAGE_VIEW_ITEM || itemType === IMAGE_GENERATION_ITEM) {
           const chip = imageItemChip(item, true);
-          emit({
-            kind: 'tool_call_update',
+          emit(toolCalls.update({
             toolCallId: typeof item['id'] === 'string' ? item['id'] : '',
             ...chip,
             ...toolIdentity(item),
-          });
+          }));
           break;
         }
-        if (!TOOL_ITEM_TYPES.has(itemType)) break;
+        if (!TOOL_ITEM_TYPES.has(itemType)) {
+          if (!IGNORED_ITEM_TYPES.has(itemType)) {
+            reportUnknownNativeEvent('codex', `item/completed:${itemType || '<missing>'}`, item, options.observability);
+          }
+          break;
+        }
         const id = typeof item['id'] === 'string' ? item['id'] : '';
         const status = item['status'] === 'declined' ? 'declined' : item['status'] === 'failed' ? 'failed' : 'completed';
-        const presentation = toolPresentation(item);
+        // A command codex no longer parses into actions is the same call: it keeps what it was shown as.
+        const parsed = toolPresentation(item);
+        const started = id ? toolPresentations.get(id) : undefined;
+        const presentation = started && parsed.title === 'Shell' ? { ...parsed, title: started.title, toolKind: started.toolKind } : parsed;
         if (id) toolPresentations.set(id, presentation);
         const rawOutput = item['aggregatedOutput'] ?? item['output'] ?? item['result'] ?? item['error'];
         const detail = rawOutput !== undefined ? cap(rawOutput) : '';
-        emit({
-          kind: 'tool_call_update',
+        emit(toolCalls.update({
           toolCallId: id,
           title: presentation.title,
           status,
-          kindType: presentation.kindType,
+          kind: presentation.toolKind,
           detail,
           // Display copy of a completed item: Codex already gave the model its result.
           output: truncateToolOutput(omitInlineImages(rawOutput)),
           ...toolIdentity(item),
-        });
+        }));
         break;
       }
 
       // ── Checklist plan ──────────────────────────────────────────────────────
 
       case N.turnPlanUpdated: {
+        const p = notification.params;
         // The whole checklist each time; an empty list means it was cleared.
         const steps = Array.isArray(p['plan']) ? p['plan'].filter(isRecord) : [];
         emit({
@@ -654,6 +762,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       }
 
       case N.turnDiffUpdated: {
+        const p = notification.params;
         const diff = p['diff'];
         if (typeof diff === 'string') emit({ kind: 'turn_diff', diff });
         break;
@@ -662,51 +771,43 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
       // ── Output deltas ───────────────────────────────────────────────────────
 
       case N.mcpToolCallProgress: {
+        const p = notification.params;
         const itemId = typeof p['itemId'] === 'string' ? p['itemId'] : '';
         const message = typeof p['message'] === 'string' ? p['message'] : '';
         if (!message) break;
         const detail = appendOutput(itemId, message);
-        emit({
-          kind: 'tool_call_update',
-          toolCallId: itemId,
-          title: '',
-          status: 'in_progress',
-          kindType: toolPresentations.get(itemId)?.kindType,
-          detail,
-        });
+        emit(toolCalls.update({ toolCallId: itemId, status: 'in_progress', detail }));
         break;
       }
 
       case N.commandOutputDelta:
       case N.fileChangeOutputDelta: {
+        const p = notification.params;
         const itemId = typeof p['itemId'] === 'string' ? p['itemId'] : '';
         const delta = typeof p['delta'] === 'string' ? p['delta'] : '';
         if (!delta) break;
         const detail = appendOutput(itemId, delta);
-        emit({
-          kind: 'tool_call_update',
-          toolCallId: itemId,
-          title: '',
-          status: 'in_progress',
-          kindType: toolPresentations.get(itemId)?.kindType,
-          detail,
-        });
+        emit(toolCalls.update({ toolCallId: itemId, status: 'in_progress', detail }));
         break;
       }
 
       // ── Token / context usage ───────────────────────────────────────────────
 
       case N.tokenUsageUpdated: {
-        const tokenUsage = isRecord(p['tokenUsage']) ? p['tokenUsage'] : p;
+        const p = notification.params;
+        // schema: ThreadTokenUsageUpdatedNotification nests total, last and modelContextWindow in
+        // tokenUsage; the same fields flat on the params are read for older payloads.
+        const flat: Record<string, unknown> = p;
+        const tokenUsage: Record<string, unknown> = isRecord(p.tokenUsage) ? p.tokenUsage : flat;
         const total = isRecord(tokenUsage['total'])
           ? tokenUsage['total']
-          : isRecord(p['total'])
-            ? p['total']
+          : isRecord(flat['total'])
+            ? flat['total']
             : tokenUsage;
         const last = isRecord(tokenUsage['last'])
           ? tokenUsage['last']
-          : isRecord(p['last'])
-            ? p['last']
+          : isRecord(flat['last'])
+            ? flat['last']
             : undefined;
         // `total` is cumulative across the thread and keeps increasing after
         // compaction. `last` is the latest active context size and is the value
@@ -719,7 +820,7 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
           turnBaseTokens ??= tokensSince(cumulative, lastTurnTokenUsage);
           threadTokens = cumulative;
         }
-        const window = tokenUsage['modelContextWindow'] ?? p['modelContextWindow'];
+        const window = tokenUsage['modelContextWindow'] ?? flat['modelContextWindow'];
         const modelContextWindow = typeof window === 'number' ? window : 0;
         if (modelContextWindow > 0) {
           const activeTokens = numberField(active, 'totalTokens') ?? 0;
@@ -741,7 +842,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
 
       case N.turnCompleted: {
         const turnDurationMs = Date.now() - turnStartMs;
-        const turn = (p['turn'] ?? p) as Record<string, unknown>;
+        // schema: TurnCompletedNotification always nests `turn`; a flat turn is still read.
+        const turn = (notification.params.turn ?? notification.params) as Record<string, unknown>;
         const stopReason = typeof turn['status'] === 'string' ? turn['status'] : undefined;
         emit({
           kind: 'usage_summary',
@@ -755,19 +857,21 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         if (stopReason === 'failed') {
           const error = turn['error'] ?? lastRuntimeError;
           const message = errorMessage(error) ?? 'Codex turn failed';
-          const code = isRecord(error) && error['codexErrorInfo'] === 'serverOverloaded'
-            ? TURN_ERROR_CODES.providerOverloaded
-            : providerBoundaryErrorCode(error) ?? providerBoundaryErrorCode(message);
+          const code = codexLimitCode(error) ?? providerBoundaryErrorCode(error) ?? providerBoundaryErrorCode(message);
+          // TurnError carries no reset: the account's windows that ran out say when.
+          const resetsAt = code === TURN_ERROR_CODES.providerLimited ? exhaustedWindowsReset() : undefined;
           emit({
             kind: 'runtime_error',
             error: message,
             ...(code ? { code } : {}),
+            ...(resetsAt !== undefined ? { resetsAt } : {}),
           });
           emit({ kind: 'turn_end', stopReason: 'error' });
           lastRuntimeError = undefined;
           break;
         }
-        emit({ kind: 'turn_end', stopReason: stopReason === 'interrupted' ? 'cancelled' : stopReason,
+        // Michi's stop reasons, as Claude and ACP agents report them: a normal end is end_turn, an interrupt cancelled.
+        emit({ kind: 'turn_end', stopReason: stopReason === 'interrupted' ? 'cancelled' : stopReason === 'completed' ? 'end_turn' : stopReason,
           ...(messages && stopReason !== 'interrupted' ? { structuredOutput: parseJsonAnswer(messages.answer()) } : {}) });
         lastRuntimeError = undefined;
         break;
@@ -789,7 +893,9 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         // Keep the latest detail and let turn/completed decide whether the turn
         // actually failed; retryable notifications must not create a false MCP
         // banner or terminate a turn that later succeeds.
-        lastRuntimeError = p['error'] ?? (errorMessage(p) ? p : 'Codex runtime error');
+        const p = notification.params;
+        // schema: ErrorNotification.error is a TurnError; a flat `{ message }` payload is still read.
+        lastRuntimeError = p.error ?? (errorMessage(p) ? p : 'Codex runtime error');
         if (p.willRetry === true) {
           retrying = true;
           emit({ kind: 'retry_start', detail: errorMessage(lastRuntimeError) });
@@ -797,7 +903,21 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         break;
       }
 
+      case N.rateLimitsUpdated: {
+        // AccountRateLimitsUpdatedNotification: one limit's snapshot, kept for a turn that fails on it.
+        const p = notification.params;
+        const snapshot = p['rateLimits'];
+        if (!isRecord(snapshot)) break;
+        const limitId = typeof snapshot['limitId'] === 'string' ? snapshot['limitId'] : '';
+        const windows = rateWindows.get(limitId) ?? {};
+        const primary = codexRateWindow(snapshot['primary']);
+        const secondary = codexRateWindow(snapshot['secondary']);
+        rateWindows.set(limitId, { ...windows, ...(primary ? { primary } : {}), ...(secondary ? { secondary } : {}) });
+        break;
+      }
+
       case N.mcpStartupStatus: {
+        const p = notification.params;
         // Only surface failures; successful startups are informational.
         if (p['status'] === 'failed') {
           const serverName = typeof p['name'] === 'string' ? p['name'] : 'unknown';
@@ -807,8 +927,8 @@ export function createCodexTranslator(emit: (ev: NormalizedEvent) => void, optio
         break;
       }
 
-      // ── Forward-compat: ignore unrecognised methods ─────────────────────────
       default:
+        if (!IGNORED_METHODS.has(method)) reportUnknownNativeEvent('codex', method, raw, options.observability);
         break;
     }
   }

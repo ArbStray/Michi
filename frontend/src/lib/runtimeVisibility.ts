@@ -11,14 +11,16 @@ export function filterAvailableRuntimes(runtimes: readonly AgentRuntimeOption[])
 
 /**
  * Restricted builds keep every backend runtime registered, but only
- * expose the approved runtime choices in the UI. Only available runtimes are
- * offered as choices; callers retain the full catalog for existing bindings.
+ * expose the approved runtime choices in the UI: the built-in ones above and
+ * any the user installed on the backend (`userInstalled`, an ACP Registry
+ * agent). Only available runtimes are offered as choices; callers retain the
+ * full catalog for existing bindings.
  */
 export function filterVisibleRuntimes(
   runtimes: readonly AgentRuntimeOption[],
   restrictedBuild = RESTRICTED_RUNTIME_BUILD,
 ): AgentRuntimeOption[] {
   return filterAvailableRuntimes(runtimes).filter((runtime) =>
-    !restrictedBuild || RESTRICTED_RUNTIME_IDS.has(runtime.id.trim().toLowerCase()),
+    !restrictedBuild || runtime.userInstalled === true || RESTRICTED_RUNTIME_IDS.has(runtime.id.trim().toLowerCase()),
   );
 }

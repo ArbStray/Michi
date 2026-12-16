@@ -7,8 +7,8 @@
  * - a followed work conversation stays Michi's: the turn guard still reads it
  *   as Michi-driven, and the Companion does not see the user take it over;
  * - typed-text and memory extraction read none of it as the person's words;
- * - the turn takes no completion_seq (conversation feed) and, as while it
- *   stored no message, sends no page manifest.
+ * - Pages upkeep can read its completion position, while ordinary feed
+ *   readers skip it; it still sends no page manifest.
  */
 import './isolatedConfigDir';
 import assert from 'node:assert/strict';
@@ -24,8 +24,10 @@ import { michiWorkerState } from '../src/services/companion/sources/michi';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { recoverInterruptedTurns } from '../src/services/dbRepository';
 import { readExtractionTurn } from '../src/services/memory/extractionRun';
+import { readableTurnsFrom, readConversationUpdates } from '../src/services/conversationUpdates';
 import { relayedInput } from '../src/services/memory/typedText';
 import { isMichiWorkConversation, turnGuard, type TurnGuard } from '../src/services/turnGuard';
+import { workflowTurnOrigin } from '../src/services/workflows/turnOrigin';
 import { chatOwner } from './helpers/owners';
 
 const PROMPT = 'Background Agent work reached its Watch condition.\n\nRun IDs: run-1';
@@ -83,7 +85,7 @@ afterEach(() => {
 });
 
 describe('an Agent Run wake turn\'s message', () => {
-  test('is stored as Michi\'s: the work conversation stays Michi\'s, memory reads none of it, no feed seq, no page manifest', async () => {
+  test('a sequenced wake stays Michi\'s: memory and Companion skip it, Pages can read it, no page manifest', async () => {
     seedChat('w1');
     makeWorkConversation('w1');
     const first = await hub.startTurn({ chatId: 'w1', nodeId: 'w1', turnId: 'user-1', text: 'Do the task', session: session('w1'), humanOrigin: true });
@@ -101,7 +103,13 @@ describe('an Agent Run wake turn\'s message', () => {
     const turn = turnRow('agent-watch-1');
     assert.equal(turn.user_message_id, row.id);
     assert.equal(turn.status, 'completed');
-    assert.equal(turn.completion_seq, null, 'not conversation input');
+    assert.equal(turn.completion_seq, 2, 'a completion position for Pages upkeep');
+    const caller = { workspaceId: 'ws', ownerUserId: 'local-user', backendConnectionId: 'local' };
+    assert.deepEqual(readConversationUpdates(caller, { after: 1 }).turns, []);
+    assert.deepEqual(readConversationUpdates(caller, { after: 1 }, { includeAgentRunWakes: true }).turns.map(t => t.turnId), ['agent-watch-1']);
+    const memoryFeed = readableTurnsFrom('ws', 'local-user');
+    assert.deepEqual(getDb().prepare(`SELECT t.turn_id ${memoryFeed.sql} AND t.completion_seq > 1`).all(...memoryFeed.params), [],
+      'memory discovery does not queue a sequenced wake');
     assert.deepEqual(manifests, [], 'a wake turn sends no page manifest');
 
     assert.equal(guards.get(PROMPT)?.michiDriven, true, 'the wake turn keeps the work conversation\'s rules');
@@ -151,5 +159,39 @@ describe('an Agent Run wake turn\'s message', () => {
 
     release();
     await wake.done.catch(() => {});
+  });
+});
+
+describe('a CR follow wake turn\'s message (services/crFollow/)', () => {
+  test('is Michi\'s as an Agent Run wake\'s is, but its answer is news: it takes a feed seq and the page manifest', async () => {
+    const prompt = 'CR-100001 changed\nhttps://reviews.example.com/CR-100001\n\n- Approved on revision 2';
+    seedChat('cr1');
+    makeWorkConversation('cr1');
+    const first = await hub.startTurn({ chatId: 'cr1', nodeId: 'cr1', turnId: 'user-cr-1', text: 'Raise the CR', session: session('cr1'), humanOrigin: true });
+    await first.done;
+    manifests.length = 0;
+
+    const wake = await hub.startRequestedSelfTurn({
+      chatId: 'cr1', nodeId: 'cr1', turnId: 'crw-1', text: prompt, displayText: prompt,
+      userMetadata: { crWake: { cr: 'CR-100001', events: ['approved'] } }, session: session('cr1'),
+    });
+    await wake.done;
+
+    const row = userRow('cr1', prompt);
+    assert.ok(row, 'the prompt is the turn\'s user message');
+    assert.deepEqual(JSON.parse(row.metadata ?? '{}').crWake, { cr: 'CR-100001', events: ['approved'] });
+    const turn = turnRow('crw-1');
+    assert.equal(turn.status, 'completed');
+    assert.equal(typeof turn.completion_seq, 'number', 'the summary is for the user to read');
+    assert.deepEqual(manifests, ['crw-1']);
+
+    assert.equal(guards.get(prompt)?.michiDriven, true, 'the wake turn keeps the work conversation\'s rules');
+    assert.equal(isMichiWorkConversation('cr1'), true);
+    assert.equal(michiWorkerState('cr1')?.userTookOver, false, 'the Companion does not see the user take it over');
+    assert.equal(relayedInput(row.metadata), true);
+    assert.equal(readExtractionTurn({
+      turnId: 'crw-1', nodeId: 'cr1', userMessageId: row.id, assistantMessageId: String(turn.assistant_message_id), completedAt: Number(turn.completed_at),
+    }, 'local'), null, 'memory reads no words of the person in it');
+    assert.equal(workflowTurnOrigin('cr1', 'crw-1').kind, 'background', 'no trusted recipe starts from it without its plan card');
   });
 });

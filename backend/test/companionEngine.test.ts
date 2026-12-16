@@ -317,6 +317,25 @@ describe('Companion engine: polls, notices and the lease', () => {
     assert.equal(listItemEvents(a.id)[0]!.kind, 'reopened');
   });
 
+  test('a stored poll tells sourceObserved what it observed and whether it was complete; a failed one tells nothing', async () => {
+    const heard: Array<{ source: string; keys: string[]; complete: boolean; stored: boolean }> = [];
+    const watched = engine({
+      sourceObserved: (source, poll) => {
+        // After the poll is stored: its snapshots are already there.
+        const stored = getDb().prepare("SELECT 1 FROM companion_snapshots WHERE source = ? AND object_key = 'cr:A:mine'").get(source) !== undefined;
+        heard.push({ source, keys: poll.observations.map((observation) => observation.objectKey).sort(), complete: poll.complete, stored });
+      },
+    });
+    cr.objects.set('cr:A:mine', { version: 'v1' });
+    cr.complete = false;
+    await at(T0, watched);
+    assert.deepEqual(heard.filter((entry) => entry.source === 'cr'), [{ source: 'cr', keys: ['cr:*list', 'cr:A:mine'], complete: false, stored: true }]);
+    cr.fail = 'parse_error';
+    watched.service.checkNow(['cr']);
+    await at(T0 + MINUTE, watched);
+    assert.equal(heard.filter((entry) => entry.source === 'cr').length, 1, 'a failed poll is not heard');
+  });
+
   test('Check now polls at once, even while paused; nothing else runs while paused', async () => {
     await at(T0);
     coordinator.service.checkNow(['cr']);

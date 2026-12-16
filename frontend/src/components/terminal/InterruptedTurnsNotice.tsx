@@ -268,16 +268,16 @@ export default function InterruptedTurnsNotice() {
                 </ul>
                 <div className="shell-notice-foot">
                   {visible.length > 1 && (
-                    <Button variant="primary" size="sm" title={RESUME_HINT} aria-describedby={hintId} onClick={() => footAction(() => resumeAll(visible))}>
+                    <Button variant="primary" size="decision" title={RESUME_HINT} aria-describedby={hintId} onClick={() => footAction(() => resumeAll(visible))}>
                       Resume all
                     </Button>
                   )}
                   {(hidden > 0 || showAll) && (
-                    <Button variant="ghost" size="sm" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
+                    <Button variant="ghost" size="decision" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
                       {showAll ? 'Fewer' : `All ${visible.length}`}
                     </Button>
                   )}
-                  <Button variant="ghost" size="sm" className="shell-notice-end" onClick={() => footAction(() => dismiss(visible))}>
+                  <Button variant="ghost" size="decision" className="shell-notice-end" onClick={() => footAction(() => dismiss(visible))}>
                     {visible.length === 1 ? 'Dismiss' : 'Dismiss all'}
                   </Button>
                 </div>

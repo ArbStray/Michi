@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,7 +139,22 @@ test('A014: every test entry point with a preload or config runs the guard', () 
   for (const name of ['test:raw', 'test:file', 'test:codex-contract']) {
     assert.match(backend[name], /--require \.\/test\/helpers\/isolateUserDirs\.cjs --test/, `backend ${name}`);
   }
-  assert.match(JSON.parse(read('runtime/package.json')).scripts.test, /--require \.\/test\/helpers\/goldenWriteGuard\.cjs --test/);
+  const runtime = JSON.parse(read('runtime/package.json')).scripts;
+  for (const name of ['test', 'test:file']) {
+    assert.match(runtime[name], /--require \.\/test\/helpers\/goldenWriteGuard\.cjs --test/, `runtime ${name}`);
+  }
+});
+
+// frontend's typescript7 (TypeScript 7) declares a `tsc` bin too, and npm links whichever package it installs
+// last into node_modules/.bin, so a script that runs `tsc` by name gets either version.
+test('package scripts run TypeScript by its path, never the tsc in node_modules/.bin', () => {
+  const byName = /(?:^|[\s&;|(])(?:npx\s+)?tsc(?=\s|$)/;
+  const packages = ['.', ...JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).workspaces];
+  const found = packages.flatMap((dir) => {
+    const scripts = JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8')).scripts ?? {};
+    return Object.entries(scripts).filter(([, command]) => byName.test(command)).map(([name]) => `${dir}/package.json ${name}`);
+  });
+  assert.deepEqual(found, []);
 });
 
 test('A067: a missing shared build stops backend tests with the build command', (t) => {
@@ -191,9 +207,35 @@ test('A094: a linked worktree needs E2E_PORT; a main checkout and a chosen port 
   assert.equal(guards.e2ePortProblem({ E2E_PORT: '3101' }, root), null);
   assert.equal(guards.e2ePortProblem({ MICHI_E2E_PORT: '3101' }, root), null);
   assert.equal(guards.e2ePortProblem({}, root), [
-    `E2E_PORT is not set in this linked worktree (${root}): Playwright would reuse whatever dev server answers on port 3001, which can be another checkout's.`,
+    `E2E_PORT is not set in this linked worktree (${root}): port 3001 belongs to the main checkout's dev server.`,
     'Fix: set an unused port, e.g. E2E_PORT=3101 npm run test:e2e -- e2e/specs/<name>.spec.ts',
   ].join('\n'));
+});
+
+// A server answering CHECKOUT_PATH with a status and body, in a child process: devServerOwner waits
+// synchronously, so a server in this process could not answer it.
+const SERVE = "const [status, body] = [Number(process.argv[1]), process.argv[2]];"
+  + "require('node:http').createServer((req, res) => { res.statusCode = status; res.end(body); })"
+  + ".listen(0, '127.0.0.1', function () { process.stdout.write(String(this.address().port)); });";
+
+async function serve(t, status, body) {
+  const child = spawn(process.execPath, ['-e', SERVE, String(status), body], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  const [port] = await once(child.stdout, 'data');
+  return { child, url: `http://127.0.0.1:${port}` };
+}
+
+test('A094: Playwright reuses a dev server only when it answers with this checkout', async (t) => {
+  const root = checkout(t);
+  const owner = async (status, body) => guards.devServerOwner((await serve(t, status, body)).url, root);
+  assert.equal(await owner(200, guards.checkoutId(root)), 'own');
+  assert.equal(await owner(200, guards.checkoutId(ROOT)), 'other', 'another checkout');
+  assert.equal(await owner(200, '<!doctype html>'), 'other', 'a dev server without the answer, as Vite falls back to index.html');
+  assert.equal(await owner(404, guards.checkoutId(root)), 'other', 'any other server');
+  const stopped = await serve(t, 200, guards.checkoutId(root));
+  stopped.child.kill();
+  await once(stopped.child, 'exit');
+  assert.equal(guards.devServerOwner(stopped.url, root), 'none');
 });
 
 // The scripts act on the checkout they live in, so each runs as a copy inside a scratch checkout.

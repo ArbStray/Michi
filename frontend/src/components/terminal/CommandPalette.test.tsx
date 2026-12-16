@@ -5,6 +5,7 @@ import { __resetHomeDraftForTests, receiveHomeDraft } from '../../state/homeDraf
 import { paletteRow } from '../../test/paletteRow';
 import { resetTemporaryChatDraft, useTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import type { NodeGroupedResult } from '../../services/api';
+import { markStructureComplete, markStructurePartial } from '../../state/structureCompleteness';
 
 const selectProject = vi.hoisted(() => vi.fn());
 const revealNode = vi.hoisted(() => vi.fn());
@@ -142,6 +143,21 @@ describe('CommandPalette message search', () => {
     messageSearch.status = 'ready';
     view.rerender(palette());
     expect(screen.getByText('No matches for “zzz-unmatched”')).toBeTruthy();
+  });
+
+  it('says Searching, not No matches, while the window still loads its older threads', async () => {
+    markStructurePartial('local');
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.change(screen.getByPlaceholderText('Search chats, commands, messages…'), { target: { value: 'zzz-unmatched' } });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 250)); });
+      expect(screen.getByText('Searching…')).toBeTruthy();
+      expect(screen.queryByText('No matches for “zzz-unmatched”')).toBeNull();
+      act(() => markStructureComplete('local'));
+      expect(screen.getByText('No matches for “zzz-unmatched”')).toBeTruthy();
+    } finally {
+      markStructureComplete('local');
+    }
   });
 
   it('makes each matching message a row ↓ reaches, which opens its thread at that message', () => {

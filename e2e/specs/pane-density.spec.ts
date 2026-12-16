@@ -4,12 +4,13 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 
 // One density scale (index.css .terminal-pane[data-density]) drives the
 // transcript, its messages and the floating composer; these are its values.
-// Settings › Density (sidebarDensity) picks the step (state/density.ts).
+// Settings › Density (sidebarDensity) picks the step (state/density.ts). No
+// step sets text under 12px, so dense tightens the leading and the spacing only.
 const STEP = { dense: 'compact', compact: 'comfortable', comfortable: 'airy' } as const;
 const SCALE = {
-  dense: { top: 8, gutter: 22, font: '11px', leading: '15.95px', label: '9px', labelGap: '2px', pad: '4px', gap: '6px', inset: 18 },
-  compact: { top: 12, gutter: 24, font: '12px', leading: '19.2px', label: '10px', labelGap: '3px', pad: '5px', gap: '10px', inset: 20 },
-  comfortable: { top: 16, gutter: 32, font: '13px', leading: '22.75px', label: '11px', labelGap: '4px', pad: '6px', gap: '16px', inset: 26 },
+  dense: { top: 8, gutter: 22, font: '12px', leading: '17.4px', label: '12px', labelGap: '2px', pad: '4px', gap: '6px', inset: 18 },
+  compact: { top: 12, gutter: 24, font: '12px', leading: '19.2px', label: '12px', labelGap: '3px', pad: '5px', gap: '10px', inset: 20 },
+  comfortable: { top: 16, gutter: 32, font: '13px', leading: '22.75px', label: '12px', labelGap: '4px', pad: '6px', gap: '16px', inset: 26 },
 } as const;
 
 async function boot(page: Page, density: keyof typeof SCALE) {

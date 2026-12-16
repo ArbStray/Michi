@@ -20,11 +20,14 @@ import { hydrateBackendWorkspaces } from './chatHydration';
 import { ORIGIN_WINDOW_ID } from '../config/windowIdentity';
 import { useStructureSync, type StructureSyncDeps } from './useStructureSync';
 import { requestWorkspaceStructureRead } from './workspaceSyncNotices';
+import { isStructureComplete, markStructurePartial, resetStructureCompletenessForTests } from './structureCompleteness';
 
-function raw(id: string, trees: Array<[treeId: string, rootId: string]>, extra: { name?: string } = {}) {
+function raw(id: string, trees: Array<[treeId: string, rootId: string]>, extra: { name?: string; treeNames?: Record<string, string> } = {}) {
   return {
     workspace: { id, name: extra.name ?? id, created_at: 1, updated_at: 1, settings: null, active_tree_id: trees[0]?.[0] ?? null, deleted_at: null, archived_at: null },
-    trees: trees.map(([treeId, rootId], index) => ({ id: treeId, workspace_id: id, root_node_id: rootId, last_active_at: 10 - index, created_at: 1 })),
+    trees: trees.map(([treeId, rootId], index) => ({
+      id: treeId, workspace_id: id, root_node_id: rootId, last_active_at: 10 - index, created_at: 1, name: extra.treeNames?.[treeId] ?? null,
+    })),
     nodes: trees.map(([treeId, rootId], index) => ({
       id: rootId, workspace_id: id, tree_id: treeId, kind: 'chat', status: 'idle', minimized: 0, spawned_by_agent: 0, created_at: index + 1, message_count: 0,
     })),
@@ -69,9 +72,9 @@ function harness(...workspaces: ReturnType<typeof raw>[]) {
     debounceMs: 50,
     retryDelayMs: 1_000,
   };
-  const { result } = renderHook(() => useStructureSync(deps));
+  const { result, rerender } = renderHook(() => useStructureSync(deps));
   const send = (event: WorkspaceStructureChangedEvent) => act(() => result.current('local', event));
-  return { deps, send };
+  return { deps, send, rerender };
 }
 
 const frame = (seq: number, changes: WorkspaceStructureChange[] = []): WorkspaceStructureChangedEvent => ({ epoch: 'e1', seq, changes });
@@ -264,5 +267,85 @@ describe('useStructureSync', () => {
     await settle(200);
     expect(mocks.fetchWorkspaceStructure).not.toHaveBeenCalled();
     expect(mocks.fetchAllWorkspacesMeta).not.toHaveBeenCalled();
+  });
+
+  describe('after a first screen', () => {
+    afterEach(() => resetStructureCompletenessForTests());
+
+    it('reads the connection whole once loaded, adding the older threads without closing a pane', async () => {
+      markStructurePartial('local');
+      mocks.fetchAllWorkspacesMeta.mockResolvedValue([raw('ws-1', [['t1', 'n1'], ['t-old', 'n-old']]), raw('ws-2', [['t9', 'n9']])]);
+      const { deps } = harness(raw('ws-1', [['t1', 'n1']]), raw('ws-2', [['t9', 'n9']]));
+      expect(isStructureComplete('local')).toBe(false);
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(1);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledWith('local');
+      expect(deps.projectsRef.current[0].trees.map((tree) => tree.id)).toEqual(['t1', 't-old']);
+      expect(deps.nodesRef.current['n-old']).toMatchObject({ projectId: 'ws-1' });
+      // Already durable: adopted, not written back.
+      expect(deps.persistence.adoptBackendStructure).toHaveBeenCalledWith(expect.objectContaining({
+        projectId: 'ws-1', chatIds: ['n-old'], trees: [expect.objectContaining({ isNew: true })],
+      }));
+      expect(deps.prunePaneIds).not.toHaveBeenCalled();
+      expect(deps.projectsRef.current[0].activeTreeId).toBe('t1');
+      expect(isStructureComplete('local')).toBe(true);
+      // Once, not again.
+      await settle(2_000);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a write made after the first paint: an unconfirmed rename, a new thread, an overlapping write', async () => {
+      markStructurePartial('local');
+      const { deps } = harness(raw('ws-1', [['t1', 'n1'], ['t-new', 'n-new']], { treeNames: { t1: 'Renamed here' } }));
+      deps.persistence.structureGuards = {
+        ...quietGuards,
+        treeFieldEdited: (_project, tree, field) => tree.id === 't1' && field === 'name',
+        heldByBackendBefore: (_entity, id) => id !== 't-new' && id !== 'n-new',
+      };
+      // The rename was still being written when the first read ended.
+      vi.mocked(deps.persistence.workspacesBusy).mockReturnValueOnce(true);
+      mocks.fetchAllWorkspacesMeta.mockResolvedValue([raw('ws-1', [['t1', 'n1'], ['t-old', 'n-old']], { treeNames: { t1: 'Backend name' } })]);
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(2);
+      const project = deps.projectsRef.current[0];
+      expect(project.trees.map((tree) => [tree.id, tree.name ?? null])).toEqual([
+        ['t1', 'Renamed here'], ['t-new', null], ['t-old', null],
+      ]);
+      expect(deps.nodesRef.current['n-new']).toBeDefined();
+      expect(isStructureComplete('local')).toBe(true);
+    });
+
+    it('retries a full read that failed, and stays partial until one succeeds', async () => {
+      markStructurePartial('local');
+      mocks.fetchAllWorkspacesMeta
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValue([raw('ws-1', [['t1', 'n1'], ['t-old', 'n-old']])]);
+      const { deps } = harness(raw('ws-1', [['t1', 'n1']]));
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(1);
+      expect(deps.setProjects).not.toHaveBeenCalled();
+      expect(isStructureComplete('local')).toBe(false);
+      await settle(1_000);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(2);
+      expect(deps.projectsRef.current[0].trees.map((tree) => tree.id)).toEqual(['t1', 't-old']);
+      expect(isStructureComplete('local')).toBe(true);
+    });
+
+    it('reads nothing for a whole connection, and waits for the store to load', async () => {
+      const { deps, rerender } = harness(raw('ws-1', [['t1', 'n1']]));
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).not.toHaveBeenCalled();
+      deps.hydrated = false;
+      rerender();
+      mocks.fetchAllWorkspacesMeta.mockResolvedValue([raw('ws-1', [['t1', 'n1'], ['t-old', 'n-old']])]);
+      act(() => markStructurePartial('local'));
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).not.toHaveBeenCalled();
+      deps.hydrated = true;
+      rerender();
+      await settle(200);
+      expect(mocks.fetchAllWorkspacesMeta).toHaveBeenCalledTimes(1);
+      expect(isStructureComplete('local')).toBe(true);
+    });
   });
 });

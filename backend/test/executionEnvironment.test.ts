@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, realpath, rm, stat, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -80,4 +81,46 @@ test('without Git a Run that writes holds the whole folder in place, and an expl
   await docs.cleanup('docs');
   assert.equal((await prepare('whole', whole)).snapshot.snapshotHash, first.snapshot.snapshotHash);
   await assert.rejects(prepare('worktree', { version: 1, kind: 'git_worktree' }), { code: 'git_required' });
+});
+
+test('machine reach is retained and locks the whole workspace against folder Runs in either direction', async () => {
+  const full = { version: 1, kind: 'shared_workspace', access: 'read_write', reach: 'machine' } as const;
+  const folder = { version: 1, kind: 'shared_workspace', access: 'read_write' } as const;
+  const first = await prepare('full', full);
+  assert.equal(first.snapshot.reach, 'machine');
+  assert.equal(first.snapshot.cwd, await realpath(cwd));
+  const nested = () => provider.prepare({
+    runId: 'nested', workspaceId: 'nested-workspace', workspaceCwd: path.join(cwd, 'docs'),
+    request: folder, permissionPolicy: {
+      version: 1, preset: 'build', categories: {}, maxAttempts: 1, maxConcurrentRuns: 1, maxWallTimeMs: 1000, maxDelegationDepth: 0,
+    },
+  });
+  await mkdir(path.join(cwd, 'docs'));
+  await assert.rejects(prepare('folder', folder), { code: 'folder_busy' });
+  await assert.rejects(prepare('scoped', scoped('docs')), { code: 'folder_busy' });
+  await assert.rejects(nested(), { code: 'folder_busy' });
+  await first.cleanup('full');
+  const child = await nested();
+  await assert.rejects(prepare('full', full), { code: 'folder_busy' });
+  await child.cleanup('nested');
+  const second = await prepare('folder', folder);
+  assert.notEqual(second.snapshot.snapshotHash, first.snapshot.snapshotHash);
+  await assert.rejects(prepare('full', full), { code: 'folder_busy' });
+  await second.cleanup('folder');
+  await assert.rejects(prepare('invalid-read', { ...full, access: 'read_only' }), { code: 'permission_denied' });
+  await assert.rejects(prepare('invalid-folders', { ...full, writable: ['docs'] }), { code: 'permission_denied' });
+});
+
+test('an explicit in-place folder Run in a Git workspace holds the folder lock and does not collect a worktree', async () => {
+  execFileSync('git', ['init', '-q', cwd]);
+  const folder = { version: 1, kind: 'shared_workspace', access: 'read_write' } as const;
+  const first = await prepare('folder', folder);
+  assert.equal(first.snapshot.kind, 'shared_workspace');
+  assert.equal(first.snapshot.cwd, await realpath(cwd));
+  assert.equal(await first.buildChangeSet(), null);
+  await assert.rejects(prepare('second', folder), { code: 'folder_busy' });
+  await assert.rejects(prepare('scoped', scoped('docs')), { code: 'folder_busy' });
+  await first.cleanup('folder');
+  const next = await prepare('second', folder);
+  assert.equal(next.snapshot.cwd, first.snapshot.cwd);
 });

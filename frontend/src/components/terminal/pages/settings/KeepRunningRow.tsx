@@ -34,12 +34,12 @@ export function KeepRunningRow({ service, name }: { service: BackgroundServiceCo
     const confirmed = await confirmDialog(next
       ? {
           title: 'Keep Michi running after you quit?',
-          message: `Michi’s backend will keep running after you quit the app and start when you log in, so scheduled jobs run on time and ${name} can still notify you. Open chats reconnect in a moment.`,
+          message: `Michi’s backend will keep running after you quit the app and start when you log in, so scheduled jobs run on time and ${name} can still notify you. Open chats reconnect on their own.`,
           confirmLabel: 'Keep running',
         }
       : {
           title: 'Stop the background service?',
-          message: `Michi’s backend will stop when you quit the app. Scheduled jobs run, and ${name} notifies you, only while Michi is open. Open chats reconnect in a moment.`,
+          message: `Michi’s backend will stop when you quit the app. Scheduled jobs run, and ${name} notifies you, only while Michi is open. Open chats reconnect on their own.`,
           confirmLabel: 'Stop service',
         });
     if (confirmed) await service.setEnabled(next);

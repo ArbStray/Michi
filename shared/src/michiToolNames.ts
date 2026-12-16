@@ -57,3 +57,30 @@ export function isTurnMetadataToolTitle(title: string): boolean {
   const name = michiBareToolName(title)?.toLowerCase();
   return name !== undefined && (TURN_METADATA_TOOL_NAMES.has(name) || LEGACY_METADATA_TOOL_NAMES.has(name));
 }
+
+/**
+ * How a call to one of Michi's tools reads in a finished reply: work the
+ * reply did, or a call that only shows the user something (a card, an image,
+ * a question, a message, the turn's end) or records something (memory, turn
+ * metadata). The Work fold ends at the last call that did work
+ * (frontend workFold.ts), so an answer written before a shows or records call
+ * stays outside it. The tool register (backend/src/assistant/toolEffects.ts)
+ * gives every tool its role; its ratchet keeps this list equal to it.
+ */
+export type MichiReplyRole = 'work' | 'shows' | 'records';
+
+/** Michi's tools whose calls do no work in a reply, with their role. */
+export const MICHI_NOT_WORK_TOOL_ROLES: Readonly<Record<string, Exclude<MichiReplyRole, 'work'>>> = Object.freeze({
+  show_image: 'shows', show_blocks: 'shows', ask_user: 'shows', show_to_user: 'shows',
+  propose_multi_model_plan: 'shows', propose_workflow: 'shows', run_workflow: 'shows', propose_delegation_policy: 'shows',
+  companion_propose: 'shows', companion_headline: 'shows', nothing_to_do: 'shows', submit_agent_result: 'shows', submit_result: 'shows',
+  memory_save: 'records', memory_update: 'records', memory_delete: 'records',
+  set_follow_ups: 'records', set_branch_overview: 'records', set_title: 'records', validate_follow_ups: 'records',
+  validate_turn_metadata: 'records', report_conversation_no_change: 'records',
+});
+
+/** Whether the title names one of Michi's tools whose call does no work in a reply. */
+export function isMichiNotWorkToolTitle(title: string): boolean {
+  const name = michiBareToolName(title)?.toLowerCase();
+  return name !== undefined && Object.prototype.hasOwnProperty.call(MICHI_NOT_WORK_TOOL_ROLES, name);
+}

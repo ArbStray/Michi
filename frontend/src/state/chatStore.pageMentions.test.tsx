@@ -138,6 +138,21 @@ describe('sending a message that mentions a page', () => {
     expect(options.userMetadata.mentions).toEqual([{ kind: 'page', refId: 'pg-ctx-c1', label: 'Launch review' }]);
   });
 
+  it('resends a word that only starts with the page title as prose', async () => {
+    const { result, nodeId } = await thread();
+    const wire = `see ${encodePageMentionToken('pg-ctx-c1')}`;
+    await act(async () => {
+      result.current.store.sendMessage(nodeId, wire, { displayText: wire, mentions: [{ kind: 'page', refId: 'pg-ctx-c1', label: 'Launch review' }] });
+    });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(1));
+    act(() => { mockStreamMessage.mock.calls[0][2].onDone?.(); });
+    await act(async () => { await result.current.store.editAndResend(nodeId, 0, 'the @Launch reviewed list, then @Launch review'); });
+    await waitFor(() => expect(mockStreamMessage).toHaveBeenCalledTimes(2));
+    const [, text, , options] = mockStreamMessage.mock.calls[1];
+    expect(text.slice(text.lastIndexOf('---'))).toBe('---\n\nthe @Launch reviewed list, then @Launch review');
+    expect(options.userMetadata.mentions).toEqual([{ kind: 'page', refId: 'pg-ctx-c1', label: 'Launch review' }]);
+  });
+
   it('sends a typed @name of an Artifact with a page as that page, the way its chip goes', async () => {
     const { result, nodeId } = await thread();
     await act(async () => { result.current.store.sendMessage(nodeId, 'make the report'); });

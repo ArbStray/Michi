@@ -386,6 +386,18 @@ describe('Codex speed tiers', () => {
     assert.equal('serviceTiers' in listed.find((model) => model.id === 'plain-model')!, false);
   });
 
+  it('says which models read no images, from their own inputModalities; an older app-server says nothing', async (t) => {
+    const { runtime } = codexRuntime(t, { models: [
+      { ...models[0], inputModalities: ['text'] },
+      { ...models[1], inputModalities: ['text', 'image'] },
+      { ...models[1], id: 'old-model' },
+    ] });
+    const listed = await runtime.listModels();
+    assert.equal(listed.find((model) => model.id === 'fast-model')?.imageInput, false);
+    assert.equal('imageInput' in listed.find((model) => model.id === 'plain-model')!, false);
+    assert.equal('imageInput' in listed.find((model) => model.id === 'old-model')!, false);
+  });
+
   it('sends the chosen tier when available and explicitly falls back to standard when unavailable', async (t) => {
     let chosen: string | null | undefined = 'ultrafast';
     const host = createDefaultHost({ logLevel: 'silent', serviceTier: () => chosen });

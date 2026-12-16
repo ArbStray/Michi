@@ -44,12 +44,6 @@ export const UI_FONT_OPTS: readonly UiFont[] = [
   'Inter',
 ] as const;
 
-/** Message body Latin-font presets. Each resolves to a `--message-latin-font`
- *  stack plus a paired `--message-code-font` (for message code blocks) in the
- *  effect below. CJK glyphs are unaffected — they always render in the
- *  `--message-cjk-font` (PingFang) tail appended by the .terminal-message CSS. */
-export type MessageFont = 'Source Serif 4' | 'Geist';
-
 /** Phone text size preset (小 / 中 / 大). Read only by the phone layout,
  *  where it replaces messageFontSize, composerFontSize and the sidebar's
  *  text sizes; mobile.css maps it to sizes through html[data-phone-text]. */
@@ -76,9 +70,6 @@ export interface Prefs {
    *  --ui-font and --message-latin-font from it), --font-mono and
    *  --message-code-font. */
   uiFont: UiFont;
-  /** Message body Latin font, no longer read: message text follows uiFont
-   *  (owner, 2026-11-24). Kept so saved prefs still parse. */
-  messageFont: MessageFont;
   /** Body text size for chat messages (user + assistant). Drives --message-body-size. */
   messageFontSize: number;
   /** Font size for the composer input area. Drives --composer-body-size. */
@@ -258,7 +249,6 @@ export const PREF_STORAGE = {
   terminalPalette: 'server',
   terminalAccentOverrides: 'server',
   uiFont: 'server',
-  messageFont: 'server',
   messageFontSize: 'server',
   composerFontSize: 'server',
   phoneTextSize: 'server',
@@ -341,7 +331,6 @@ const VALID_PALETTES: ReadonlySet<TerminalPalette> = new Set([
   'black',
 ]);
 
-const MESSAGE_FONT_OPTS: readonly MessageFont[] = ['Source Serif 4', 'Geist'];
 const NOTIFICATION_LEVELS: readonly Prefs['notifications'][] = ['all', 'approval-only', 'off'];
 
 type PermissionPrefs = Pick<Prefs, 'globalPermissions' | 'permissionMode' | 'permissionApproveForMe'>;
@@ -424,6 +413,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   delete (merged as { sidebarVibrancy?: unknown }).sidebarVibrancy;
   // Drop the retired message font family and top fade height (no Settings row since 2026-04 / 2026-09).
   delete (merged as { fontFamily?: unknown }).fontFamily;
+  delete (merged as { messageFont?: unknown }).messageFont;
   delete (merged as { paneTopFadeHeight?: unknown }).paneTopFadeHeight;
   // Drop the retired Unified pages switch: a backend that has them keeps them on (since 2026-11-30).
   delete (merged as { enableUnifiedPages?: unknown }).enableUnifiedPages;
@@ -435,7 +425,6 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   delete (merged as { cornerRadius?: unknown }).cornerRadius;
   delete (merged as { sidebarRowStyle?: unknown }).sidebarRowStyle;
   if (!UI_FONT_OPTS.includes(merged.uiFont as UiFont)) merged.uiFont = DEFAULT_PREFS.uiFont;
-  if (!MESSAGE_FONT_OPTS.includes(merged.messageFont)) merged.messageFont = DEFAULT_PREFS.messageFont;
   if (!NOTIFICATION_LEVELS.includes(merged.notifications)) merged.notifications = DEFAULT_PREFS.notifications;
   if (!isMessageTextSize(merged.messageFontSize)) {
     merged.messageFontSize = DEFAULT_PREFS.messageFontSize;
@@ -964,8 +953,7 @@ export function PrefsProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined') return;
     // Message text follows the interface font (owner, 2026-11-24, Q14): the
     // body takes --ui-face (index.css builds --message-latin-font from it)
-    // and code its paired mono, as the interface does. messageFont is no
-    // longer read.
+    // and code its paired mono, as the interface does.
     const code = prefs.uiFont === 'IBM Plex Sans' || prefs.uiFont === 'Inter'
       ? `'IBM Plex Mono', 'Fira Mono', ui-monospace, SFMono-Regular, Menlo, monospace`
       : `'Geist Mono', var(--cjk-alias), 'IBM Plex Mono', Menlo, ui-monospace, monospace`;

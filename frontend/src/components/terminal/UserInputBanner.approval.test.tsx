@@ -7,6 +7,7 @@ import type { UserInputRequest } from '../../state/chatTypes';
 vi.mock('../../state/prefs', () => ({
   usePrefs: () => ({ prefs: { reduceMotion: false } }),
   usePagePalette: () => 'bone',
+  useDiffViewPrefs: () => ({ layout: 'split', wrap: false, ignoreWhitespace: true }),
 }));
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -33,6 +34,55 @@ const request = (approval: UserInputApproval, extra: Partial<UserInputRequest> =
 });
 
 describe('UserInputBanner approvals', () => {
+  it('shows a long instructions change immediately, with expandable unchanged context and one Save action', () => {
+    const before = Array.from({ length: 40 }, (_, i) => `Keep rule ${i + 1}.`);
+    const after = [...before];
+    before[20] = '- Read the regional copy.';
+    after[20] = '- Write the regional copy.';
+    const question = `Change instructions for “Dashboard”?\nInstructions: “${before.join('\n')}” → “${after.join('\n')}”`;
+    const input = request({ approve: 'Save', decline: 'Cancel', verb: 'Change instructions', subject: 'Dashboard' });
+    input.questions[0].question = question;
+    const onSubmit = vi.fn();
+    const { container } = render(<UserInputBanner userInput={input} onSubmit={onSubmit} onSkip={vi.fn()} />);
+
+    const diff = container.querySelector('.diff-view');
+    expect(diff?.getAttribute('data-layout')).toBe('unified');
+    expect(diff?.getAttribute('data-wrap')).toBe('on');
+    expect(diff?.querySelector('[data-kind="del"] .diff-view__code')?.textContent).toBe(before[20]);
+    expect(diff?.querySelector('[data-kind="add"] .diff-view__code')?.textContent).toBe(after[20]);
+    expect(screen.getByLabelText('1 line added, 1 line removed')).toBeTruthy();
+    expect(screen.queryByText('Keep rule 1.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 17 lines' }));
+    expect(screen.getByText('Keep rule 1.')).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith([{ id: 'q1', question, answer: 'Save' }]);
+  });
+
+  it('keeps whitespace changes visible and treats markup as text', () => {
+    const input = request({ approve: 'Save', decline: 'Cancel' });
+    input.questions[0].question = 'Change instructions?\nInstructions: “  Keep <script>alert(1)</script>” → “    Keep <script>alert(1)</script>”';
+    const { container } = render(<UserInputBanner userInput={input} onSubmit={vi.fn()} onSkip={vi.fn()} />);
+    expect(container.querySelector('[data-kind="del"] .diff-view__code')?.textContent).toBe('  Keep <script>alert(1)</script>');
+    expect(container.querySelector('[data-kind="add"] .diff-view__code')?.textContent).toBe('    Keep <script>alert(1)</script>');
+    expect(container.querySelector('.diff-view script')).toBeNull();
+  });
+
+  it('shows a large rewrite immediately while retaining the viewer’s row windowing', () => {
+    const before = Array.from({ length: 510 }, (_, i) => `Old rule ${i + 1}.`).join('\n');
+    const after = Array.from({ length: 510 }, (_, i) => `Replacement ${i + 1}.`).join('\n');
+    const input = request({ approve: 'Save', decline: 'Cancel' });
+    input.questions[0].question = `Change instructions?\nInstructions: “${before}” → “${after}”`;
+    const { container } = render(<UserInputBanner userInput={input} onSubmit={vi.fn()} onSkip={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Load diff' })).toBeNull();
+    expect(screen.getByLabelText('510 lines added, 510 lines removed')).toBeTruthy();
+    expect(container.querySelector('.diff-view__code')?.textContent).toBe('Old rule 1.');
+    const chunks = container.querySelectorAll('[data-diff-chunk]');
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(container.querySelectorAll('[data-diff-chunk][data-rendered]')).toHaveLength(2);
+  });
+
   it('answers with one press of the choice: no options to pick, no Send, Skip or Other', () => {
     const onSubmit = vi.fn();
     render(<UserInputBanner userInput={request(create)} onSubmit={onSubmit} onSkip={vi.fn()} />);
