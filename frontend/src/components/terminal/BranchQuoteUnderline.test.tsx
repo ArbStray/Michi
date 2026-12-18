@@ -121,6 +121,39 @@ describe('BranchQuoteUnderline card place', () => {
     expect(card.style.top).toBe('256px');
   });
 
+  it('in a list, opens below the passage\'s own item, not the whole list', async () => {
+    boxes.set('item', [20, 100, 700, 40]);
+    render(
+      <div className="prose">
+        <ul data-box="list">
+          <li data-box="item">Needs: <BranchQuoteUnderline anchors={oneAnchor}>in place</BranchQuoteUnderline><ul><li>nested</li></ul></li>
+          <li>two</li>
+        </ul>
+      </div>,
+    );
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'in place' }));
+    const card = await screen.findByRole('group');
+    // The item, nested list included, ends at 140; the list at 250.
+    expect(card.style.top).toBe('146px');
+    boxes.delete('item');
+  });
+
+  it('in a table, opens below the passage\'s own row', async () => {
+    boxes.set('row', [20, 100, 700, 30]);
+    render(
+      <div className="prose">
+        <table data-box="list"><tbody>
+          <tr data-box="row"><td><BranchQuoteUnderline anchors={oneAnchor}>in place</BranchQuoteUnderline></td></tr>
+          <tr><td>two</td></tr>
+        </tbody></table>
+      </div>,
+    );
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'in place' }));
+    const card = await screen.findByRole('group');
+    expect(card.style.top).toBe('136px');
+    boxes.delete('row');
+  });
+
   it('stays open while the pointer crosses the block to the card, and closes off it', async () => {
     renderInProse();
     const passage = screen.getByRole('button', { name: 'in place' });

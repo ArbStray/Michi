@@ -66,9 +66,15 @@ export function planCollabFolds(messages: readonly ChatMessage[], streaming: boo
   while (i < messages.length) {
     const m = messages[i];
     if (m.role !== 'user' || !isCollaborationInput(m)) { close(); i += 1; continue; }
-    // A turn runs past Michi's continuations and the messages steered into it; an Agent Run wake starts its own.
+    // A turn runs past Michi's continuations and the messages steered into it; an Agent Run wake starts its own,
+    // and so does a turn the runtime began itself (a subagent's wake): it has no user message, only an answer
+    // right after the last one (backend turnViewOf shows it as it is).
     let end = i + 1;
-    while (end < messages.length && (messages[end].role !== 'user' || messages[end].autoContinue || messages[end].steered)) end += 1;
+    while (end < messages.length) {
+      const next = messages[end];
+      if (next.role === 'user' ? !next.autoContinue && !next.steered : messages[end - 1].role === 'assistant') break;
+      end += 1;
+    }
     // A person who steered into it reads its answer; a card waits on them.
     const turn = messages.slice(i + 1, end);
     if (holdsPeerRun(m) || turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }

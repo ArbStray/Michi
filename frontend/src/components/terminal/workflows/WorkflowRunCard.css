@@ -178,16 +178,14 @@
   line-height: 1.5;
 }
 
-/* The footer is the card's action row, over a rule as the Compare card's
-   (.mm-foot): what ran at the left, › at the right. */
+/* The footer is the card's action row, set off by space alone as the Compare
+   card's (.mm-foot): what ran at the left, › at the right. */
 .workflow-run-card__foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--term-line);
+  margin-top: 14px;
   min-width: 0;
   color: var(--term-muted);
   font-size: var(--fs-sm);
@@ -199,7 +197,7 @@
 .workflow-run-card__mono {
   font-variant-numeric: tabular-nums;
 }
-/* The › is a 32px box, 40 on touch; the whole card opens the run as well. */
+/* The › is a borderless 32px target, 40 on touch; the whole card opens the run as well. */
 .workflow-run-card__open {
   display: grid;
   place-items: center;
@@ -208,7 +206,7 @@
   height: 32px;
   margin: -2px 0 -2px auto;
   padding: 0;
-  border: 1px solid var(--term-line);
+  border: 0;
   border-radius: var(--ui-radius);
   background: transparent;
   color: var(--term-mid);

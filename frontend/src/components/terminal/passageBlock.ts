@@ -1,15 +1,25 @@
 /**
  * The block a passage sits in, for the card that opens from it: the top-level
- * Markdown block of its message (a paragraph, a whole list, a table), and a
- * paragraph together with the list it leads into. The card goes beside the
- * block, so it covers none of it. Null when the passage is not in Markdown.
+ * Markdown block of its message (a paragraph, a table row), a paragraph
+ * together with the list it leads into, and in a list the top-level item, so
+ * a long list keeps the card by its passage. The card goes beside the block,
+ * so it covers none of it. Null when the passage is not in Markdown.
  */
 export function passageBlock(passage: HTMLElement): HTMLElement[] | null {
   const root = passage.closest('.prose');
   if (!root) return null;
   let top: HTMLElement = passage;
-  while (top.parentElement && top.parentElement !== root) top = top.parentElement;
+  let item: HTMLElement | null = null;
+  while (top.parentElement && top.parentElement !== root) {
+    item = top;
+    top = top.parentElement;
+  }
   if (top.parentElement !== root || top === passage) return null;
+  if (top.tagName === 'UL' || top.tagName === 'OL') return item?.tagName === 'LI' ? [item] : [top];
+  if (top.tagName === 'TABLE') {
+    const row = passage.closest('tr');
+    return row instanceof HTMLElement && top.contains(row) ? [row] : [top];
+  }
   if (top.tagName !== 'P') return [top];
   // A streamed message renders each block in its own `.prose.contents` root.
   const next = top.nextElementSibling

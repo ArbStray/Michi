@@ -28,6 +28,11 @@ describe('planCollabFolds', () => {
     expect(streaming.map((f) => [f.start, f.end, f.live])).toEqual([[0, 2, false]]);
   });
 
+  it('ends a fold at a turn the runtime began itself: an answer with no user message before it', () => {
+    const messages = [u('q'), a('r'), u('t1', 'Settings'), a('r1'), a('own1'), a('own2')];
+    expect([...planCollabFolds(messages, true).values()].map((f) => [f.start, f.end, f.live])).toEqual([[2, 4, false]]);
+  });
+
   it('folds consecutive thread turns, ends a fold at a told line and at the person\'s message', () => {
     const messages = [u('q'), a('r'), u('t1', 'Schedule'), a('r1'), u('t2', 'Settings'), a('r2', 'Try it on a phone.'), u('t3', 'Schedule'), a('r3'), u('q2'), a('r4'), u('t4', 'Settings'), a('r5')];
     const folds = [...planCollabFolds(messages, false).values()];

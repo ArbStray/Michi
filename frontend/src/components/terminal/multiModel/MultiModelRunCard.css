@@ -128,16 +128,14 @@
   font-size: var(--fs-sm);
 }
 
-/* footer: meta at the left, actions at the right */
+/* footer: meta at the left, actions at the right, set off by space alone (no rule) */
 .mm-card .mm-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--term-line);
+  margin-top: 14px;
 }
 .mm-card .mm-foot__meta {
   display: inline-flex;
