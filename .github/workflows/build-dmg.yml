@@ -20,11 +20,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      # setup-node's npm cache is keyed on the exact lockfile, which changes in
+      # almost every release, so it missed every time. A prefix restore reuses
+      # the last release's tarballs; npm fetches only what changed.
+      - name: Restore npm download cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-node22-
 
       - name: Install dependencies
         timeout-minutes: 12
         run: bash scripts/ci/npm-ci.sh
+        env:
+          npm_config_prefer_offline: 'true'
+          npm_config_audit: 'false'
+          npm_config_fund: 'false'
 
       - name: Upload failed dependency installation logs
         if: failure()
@@ -90,10 +103,18 @@ jobs:
           # Node's default ~2 GB heap on the macOS runner (OOM since v0.3.10).
           # It peaks between 2 and 3 GB; 4 GB leaves headroom on the 7 GB runner.
           NODE_OPTIONS: --max-old-space-size=4096
+        # shared builds once; the frontend bundle, the backend type check and
+        # bundle, and the Electron main compile then run side by side.
         run: |
-          VITE_API_URL=/api npm run frontend:build
-          npm run backend:build
-          npm run electron:build-main
+          npm run shared:build
+          (cd frontend && VITE_API_URL=/api npm run build:raw) & frontend=$!
+          (cd backend && npm run build:raw) & backend=$!
+          npm run electron:build-main & electron=$!
+          status=0
+          wait "$frontend" || { echo '::error::frontend build failed'; status=1; }
+          wait "$backend" || { echo '::error::backend build failed'; status=1; }
+          wait "$electron" || { echo '::error::electron main build failed'; status=1; }
+          [ "$status" -eq 0 ]
           if [ -f electron/releaseInfo.json ]; then
             mkdir -p electron/dist
             cp electron/releaseInfo.json electron/dist/releaseInfo.json
