@@ -59,10 +59,13 @@ For local frontend overrides, copy [the example](frontend/.env.example) to `fron
 
 ## Connect an agent
 
-Open **Settings → Runtime & model** and choose Claude Code, Codex, Kiro,
-Kiro Crew, Pi, Antigravity, Cursor or Grok. For CLI runtimes, install the CLI
-and sign in on the machine running the backend. For Pi, add your provider
-credentials. You supply your own model access. [Runtime setup](backend/src/docs/runtimes.md)
+Michi integrates with Claude Code, Codex, Kiro, Kiro Crew, Pi, Antigravity,
+Cursor and Grok. Follow the [setup guide](backend/src/docs/runtimes.md) for
+your agent or connect Pi with your provider credentials.
+
+You can also install third-party agents through Michi’s
+[ACP Registry API](backend/src/docs/runtimes.md#acp-registry-agents) on a
+personal backend. Once installed, choose the agent in **Settings → Runtime & model**.
 
 New chats default to **Ask**. Some read-only tools can run automatically.
 Even when you store chats locally, your model provider receives the context
