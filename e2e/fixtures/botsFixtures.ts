@@ -58,7 +58,7 @@ function initialTasks(): BotTaskDto[] {
     botTaskFixture('approval', 'waiting_user', {
       title: 'Publish review', request: {
         id: '42', kind: 'approval', short: 'Publish needs approval', since: now - 60_000,
-        approval: { command: 'cr comment --publish draft-7', cwd: '/work/review',
+        approval: { command: 'review-demo publish draft-7', cwd: '/work/review',
           recommendation: 'recommend_allow', reason: 'I checked the draft; publishing is an outbound action.' },
       },
       steps: [{ id: 'publish-step', seq: 1, text: 'Publish', result: null, status: 'waiting',
@@ -230,7 +230,7 @@ export function createBotsMock(options: BotsMockOptions = {}) {
     if (options.approval && path === '/chats/session-approval/stream') {
       await route.fulfill({ contentType: 'text/event-stream', body: sseBody([{
         event: 'permission_request', data: {
-          requestId: 42, title: 'Publish review', detail: 'cr comment --publish draft-7\nin /work/review',
+          requestId: 42, title: 'Publish review', detail: 'review-demo publish draft-7\nin /work/review',
           options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' }],
           turnId: 'approval-turn', seq: 1, assistantId: 'session-approval-answer',
         },

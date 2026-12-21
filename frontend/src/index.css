@@ -335,12 +335,13 @@
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose h3 {
   --message-heading-space: 2;
-  font-size: 1.125em;
+  font-size: 1.25em;
   line-height: 1.3;
 }
+/* h4 sits one step above the body, so a section label never reads as a bold sentence. */
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h4, h5, h6) {
   --message-heading-space: 1.667;
-  font-size: 1em;
+  font-size: 1.125em;
   line-height: 1.3;
 }
 :is(.terminal-message-assistant, .terminal-message-user) .prose :where(h5, h6) {
@@ -485,20 +486,6 @@
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
 }
-/* The fills give way to the top bar's own surface over CAPTION_FILL_FADE
-   before the cluster and are gone beneath it, so no pane's colour, focus
-   recede or rule lies under the icons, wherever the boundary between two
-   panes stops (owner 2026-12-08). The same kind of mask as the titles', on a
-   layer of its own that does not scroll (captionFade.ts). */
-@property --caption-fill-fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
-@property --caption-fill-fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
-[data-caption-fills-layer][data-caption-fill-fade] {
-  -webkit-mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
-  mask-image: linear-gradient(to right, #000 var(--caption-fill-fade-start), transparent var(--caption-fill-fade-end));
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
 /* Keep mounted messages laid out: content-visibility can leave a blank frame
    during fast scrolling. Progressive mounting bounds the initial work.
    Agent lines hang their icon 28px left of the prose and their hover 4px right
@@ -1601,7 +1588,9 @@ body {
   --term-shell-gap: 0px;
   --term-content-gap: 0px;
   --term-dashboard-padding: 0px;
-  --term-dashboard-gap: 0px;
+  /* Panes, the browser dock and the docked Michi panel stand apart by this
+     much of the frame (owner 2026-12-21). */
+  --term-dashboard-gap: 4px;
   /* Sidebar solidity is driven by prefs.sidebarTranslucency via
      --term-sidebar-solid-alpha (0..1; 1 = opaque). Fallback 0.72 keeps the
      historical default if the pref effect hasn't run yet (SSR / first paint). */
@@ -1619,7 +1608,6 @@ body {
   --term-lift-bg: color-mix(in srgb, var(--term-fg) 4%, transparent);
   --term-user-bubble-bg: var(--term-lift-bg);
   --term-pane-border: none;
-  --term-pane-divider: 1px solid var(--term-line);
   --term-pane-radius: 0px;
   --term-pane-shadow: none;
   --term-hover-bg: var(--term-alt);
@@ -1717,42 +1705,22 @@ body {
    behind it. The docked frame and the overlay drawer below set how it paints;
    under macOS vibrancy the native material does the frosting.
    ------------------------------------------------------------------------- */
-/* One horizontal rule spans the rail, sidebar and reading area. The two
-   vertical segments meet it without stacking translucent borders. */
+/* The docked frame (the rail, the sidebar, the top bar and the gaps between
+   panes) is one surface, painted once by .terminal-body and by the top bar.
+   Regions meet it, and each other, by tone alone: no rule is drawn between
+   them (owner 2026-12-21). */
 .terminal-shell[data-sidebar-layout='docked'] {
-  --frame-rule: color-mix(in srgb, var(--term-line) 50%, transparent);
   --term-chrome-bg: var(--term-sidebar-bg, var(--term-surface));
   --term-topbar-zone-bg: transparent;
   --term-sidebar-body-bg: transparent;
   --term-sidebar-edge: none;
   --term-sidebar-shadow: none;
 }
-/* The top bar's vertical segment, over the reading area's edge. Pages that
-   paint their own top-bar surface need it, or the frame reads as a tone step
-   above the rule. An overlay, so caption fills cannot cover it. */
-.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
-  position: relative;
-}
-.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  z-index: 1;
-  width: 1px;
-  background: var(--frame-rule);
-  pointer-events: none;
-}
-.terminal-shell[data-sidebar-layout='docked'] :is(.terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
+/* Home's surface runs up through the top bar. The Dashboard's top bar shows
+   the frame, as its gaps do, behind the caption fills, which take the colour
+   of their panes (Topbar.tsx). */
+.terminal-shell[data-sidebar-layout='docked'] .terminal-topbar[data-page='home'] .terminal-topbar-main {
   --term-topbar-zone-bg: var(--term-surface);
-}
-.terminal-shell[data-sidebar-layout='docked'] > .terminal-body::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: 1px;
-  z-index: 2;
-  background: var(--frame-rule);
-  pointer-events: none;
 }
 .terminal-shell[data-sidebar-layout='docked'] > .terminal-body {
   background: var(--term-chrome-bg);
@@ -1766,16 +1734,6 @@ body {
 .terminal-shell[data-sidebar-layout='docked'] .terminal-content-col {
   position: relative;
   overflow: clip;
-}
-/* An overlay hairline keeps pane widths and caption alignment unchanged. */
-.terminal-shell[data-sidebar-layout='docked'] .terminal-content-col::after {
-  content: '';
-  position: absolute;
-  inset: 1px auto 0 0;
-  z-index: 1;
-  width: 1px;
-  background: var(--frame-rule);
-  pointer-events: none;
 }
 /* Pull interactive rows out to the sidebar edge so their borderLeft (selection
    indicator) and absolute-positioned streaming bars stay flush against the
@@ -2024,6 +1982,11 @@ html[data-vibrancy="on"],
    only the chrome frame is see-through; the reading area is solid and quiet. */
 [data-vibrancy="on"] .terminal-content-col {
   background: var(--term-bg);
+}
+/* Its pane gaps therefore show --term-bg, so the Dashboard's top bar paints the
+   same behind its caption fills: a gap keeps one colour up to the window top. */
+[data-vibrancy="on"] .terminal-topbar[data-page='dashboard'] .terminal-topbar-main {
+  --term-topbar-zone-bg: var(--term-bg);
 }
 
 /* Overlay scrollbar thumb for TerminalDashboard's horizontal scroll.
@@ -5283,8 +5246,11 @@ ol.t-ctx-list,
   pointer-events: auto;
   max-width: 100%;
 }
+/* The card docked to a right edge: these notices, and the pane strip's list
+   of new branches (paneArrivals.css), which sits on the same edge. */
 .shell-notice,
-.shell-notice-tab {
+.shell-notice-tab,
+.pane-arrivals__list {
   font-family: var(--ui-font);
   color: var(--term-fg);
   background: var(--term-surface);

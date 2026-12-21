@@ -58,8 +58,6 @@ export interface BotModeLayout {
   widthMode: PaneWidthMode;
   defaultPaneWidth: number;
   reduceMotion: boolean;
-  /** Settings › Appearance › Pane dividers: a caption continues the divider its conversation draws. */
-  paneRules: boolean;
 }
 
 interface BotModeProps {
@@ -110,7 +108,7 @@ function useEntrances(root: RefObject<HTMLElement | null>, ids: readonly string[
   }, [key, reduceMotion, root]);
 }
 
-function BotModeDesktop({ route, dispatch, slots, layout: { widthMode, defaultPaneWidth, reduceMotion, paneRules } }: BotModeProps) {
+function BotModeDesktop({ route, dispatch, slots, layout: { widthMode, defaultPaneWidth, reduceMotion } }: BotModeProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const { hostBotId, panel, panes, focus } = route;
@@ -162,7 +160,7 @@ function BotModeDesktop({ route, dispatch, slots, layout: { widthMode, defaultPa
   const panelFocus = panel?.kind === 'task' ? () => dispatch({ type: 'focus', target: panel.task })
     : panel?.kind === 'branch' ? () => dispatch({ type: 'focus', target: { nodeId: panel.nodeId } }) : undefined;
   return (
-    <div ref={rootRef} className="bot-mode chat-bubbles" data-layout="desktop" data-pane-rules={paneRules || undefined}>
+    <div ref={rootRef} className="bot-mode bot-mode--panes chat-bubbles" data-layout="desktop">
       <div
         ref={stripRef}
         className="bot-mode__strip hide-sb"

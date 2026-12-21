@@ -25,7 +25,6 @@ export const SERVER_PREF_KEYS = [
   'defaultPaneWidth',
   'paneWidthMode',
   'singlePaneContentWidth',
-  'paneRules',
   'notifications',
   'notificationSounds',
   'trashTTLDays',
@@ -90,7 +89,6 @@ export const SERVER_PREF_SYNC = {
   defaultPaneWidth: 'local',
   paneWidthMode: 'local',
   singlePaneContentWidth: 'local',
-  paneRules: 'shared',
   notifications: 'shared',
   notificationSounds: 'local',
   trashTTLDays: 'local',
@@ -131,7 +129,6 @@ export const SERVER_PREF_AGENT = {
   defaultPaneWidth: 'free',
   paneWidthMode: 'free',
   singlePaneContentWidth: 'free',
-  paneRules: 'free',
   notifications: 'free',
   notificationSounds: 'free',
   trashTTLDays: 'card',
@@ -284,7 +281,6 @@ export const SERVER_PREF_DEFAULTS = {
   messageFontSize: 16,
   composerFontSize: 14.5,
   phoneTextSize: 's',
-  paneRules: true,
   sidebarDensity: 'comfortable',
   showSidebarTimestamps: false,
   trashTTLDays: 30,
@@ -331,6 +327,13 @@ export interface PendingChatModelChange {
   modelId: string | null;
   reasoning: import('./reasoning').RuntimeReasoning | null;
   source: 'agent' | 'user';
+}
+
+/** The running binding and the deferred picker choice are deliberately separate. */
+export interface ChatModelSelectionResponse {
+  currentModelId: string | null;
+  reasoning: import('./reasoning').RuntimeReasoning | null;
+  pendingModelChange: PendingChatModelChange | null;
 }
 
 export function parsePendingChatModelChange(raw: unknown): PendingChatModelChange | null {

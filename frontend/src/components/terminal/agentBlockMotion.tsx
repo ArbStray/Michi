@@ -331,13 +331,13 @@ export function GlyphSlot({ size, gap, children }: { size: number; gap: number; 
   );
 }
 
-// The new label starts as the old one leaves, which takes 80ms, its opacity
-// linear: waiting 30ms for an eased 120ms exit left the slot at a sixth of
-// its ink for the frames between.
+// A replacement label may paint a frame later than the old label starts
+// leaving. Keep its outgoing opacity for 120ms so the slot stays readable
+// while the new label begins; its positional exit still takes 80ms.
 const LABEL_FROM = { opacity: 0, y: 4 } as const;
 const LABEL_FADE_OUT: TargetAndTransition = { opacity: 0, transition: { duration: DUR.dismiss, ease: 'linear' } };
 const LABEL_IN: TargetAndTransition = { opacity: 1, y: 0, transition: { duration: DUR.enter, ease: EASE.out } };
-const LABEL_OUT: TargetAndTransition = { opacity: 0, y: -4, transition: { default: { duration: DUR.dismiss, ease: EASE.out }, opacity: LABEL_FADE_OUT.transition } };
+const LABEL_OUT: TargetAndTransition = { opacity: 0, y: -4, transition: { default: { duration: DUR.dismiss, ease: EASE.out }, opacity: { duration: DUR.brief, ease: 'linear' } } };
 
 const STATUS_IN: TargetAndTransition = { opacity: 1, transition: { duration: DUR.brief, ease: EASE.out } };
 

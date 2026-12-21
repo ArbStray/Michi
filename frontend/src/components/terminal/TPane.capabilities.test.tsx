@@ -66,7 +66,7 @@ vi.mock('../../state/chatStore', async () => {
 vi.mock('../../state/prefs', async () => ({
   ...await vi.importActual<any>('../../state/prefs'),
   usePrefs: () => ({ prefs: { fontFamily: 'sans', showThoughts: false, terminalPalette: 'michi', terminalDensity: 'compact',
-    paneRules: true, focusDim: 0, quoteMaxLines: 2, permissionMode: 'ask', globalPermissions: false } }),
+    focusDim: 0, quoteMaxLines: 2, permissionMode: 'ask', globalPermissions: false } }),
 }));
 
 // What the pane hands its parts, read by the tests.

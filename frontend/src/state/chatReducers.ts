@@ -381,6 +381,15 @@ export function reduceNodes(
         },
       };
     }
+    case 'model-selection-saved': {
+      const n = nodes[action.nodeId];
+      if (!n || n.runtimeId !== action.runtimeId) return nodes;
+      return { ...nodes, [action.nodeId]: { ...n,
+        nextModelSelection: action.selection.pendingModelChange ?? {
+          runtimeId: action.runtimeId, modelId: action.selection.currentModelId, reasoning: action.selection.reasoning,
+        },
+      } };
+    }
     case 'bind-chat': {
       const n = nodes[action.nodeId];
       if (!n) return nodes;
@@ -394,6 +403,11 @@ export function reduceNodes(
           providerId: action.providerId !== undefined ? action.providerId : n.providerId,
           modelId: action.modelId !== undefined ? action.modelId : n.modelId,
           reasoning: action.reasoning !== undefined ? action.reasoning : n.reasoning,
+          ...(action.pendingModelChange !== undefined ? { nextModelSelection: action.pendingModelChange ?? {
+            runtimeId: action.runtimeId ?? n.runtimeId!,
+            modelId: action.modelId !== undefined ? action.modelId : n.modelId ?? null,
+            reasoning: action.reasoning !== undefined ? action.reasoning : n.reasoning ?? null,
+          } } : {}),
           // Preserve the persisted agent across re-bind: a resumed kiro session
           // reports no mode (currentModeId null), so `?? n.currentModeId` keeps
           // the restored value instead of wiping it back to the generic chip.

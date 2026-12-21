@@ -94,9 +94,10 @@ test('phone uses the title menu and keeps pane drafts and scroll through switchi
   await page.screenshot({ path: info.outputPath('phone-320.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(trigger).toHaveCount(0);
+  // Two halves and the 4px gap between them fill the strip.
   await expect.poll(async () => {
     const width = (await root.boundingBox())!.width;
-    return Math.abs(width * 2 - (await page.locator('.terminal-dashboard').boundingBox())!.width);
+    return Math.abs(width * 2 + 4 - (await page.locator('.terminal-dashboard').boundingBox())!.width);
   }).toBeLessThan(2);
   await expect(root.getByRole('textbox', { name: 'Message' })).toHaveText('Keep my root draft');
   await page.setViewportSize({ width: 390, height: 844 });

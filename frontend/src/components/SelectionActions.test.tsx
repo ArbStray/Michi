@@ -3,6 +3,18 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
 import SelectionActions, { dockClearance, measureRange, placeDock, placeTouchPopup, selectionBridge, stickyPlacement, findMessageIdForRange, type SelectionActionsProps } from './SelectionActions';
+import type { AgentStatus } from '../services/api';
+
+vi.mock('../hooks/useRuntimeCatalog', () => ({
+  useRuntimeCatalog: () => ({
+    models: [
+      { id: 'astra', label: 'GPT-6.2 Astra', supportedReasoningLevels: ['low', 'high'], defaultReasoning: 'low' },
+      { id: 'deep', label: 'GPT-6.2 Deep', supportedReasoningLevels: ['low', 'high'], defaultReasoning: 'high' },
+    ],
+    providers: [], capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] },
+    loading: false, waiting: false, error: null, retry: vi.fn(),
+  }),
+}));
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -74,6 +86,87 @@ describe('SelectionActions', () => {
       vi.advanceTimersByTime(80);
     });
   }
+
+  const branchModel: NonNullable<SelectionActionsProps['branchModel']> = {
+    binding: { runtime: 'codex', model: 'astra', provider: undefined, reasoning: 'low', source: 'node' },
+    agentStatus: { runtime: 'codex', model: 'astra', reasoning: 'low', availableRuntimes: [],
+      capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] } } as unknown as AgentStatus,
+  };
+
+  it('shows a branch-local icon button, preserves the draft through the picker, and sends its selection', async () => {
+    const onBranch = vi.fn();
+    render(<ContextHarness onBranch={onBranch} onComment={vi.fn()} branchModel={branchModel} />);
+    selectContextSource();
+    fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Keep this draft' } });
+    const trigger = screen.getByRole('button', { name: 'Model for this branch · GPT-6.2 Astra · Low' });
+    expect(trigger.textContent).toBe('');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog', { name: 'Model settings' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /GPT-6.2 Deep/ }));
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect((input as HTMLTextAreaElement).value).toBe('Keep this draft');
+    expect(trigger.textContent).toBe('6.2 Deep');
+    expect(trigger.classList.contains('is-changed')).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(screen.queryByRole('dialog', { name: 'Model settings' })).toBeNull();
+    expect(screen.getByRole('textbox')).toBe(input);
+    fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+    expect(onBranch).toHaveBeenCalledWith('immutable source text', 'Keep this draft', undefined, expect.any(Range), undefined,
+      { runtimeId: 'codex', providerId: undefined, modelId: 'deep', reasoning: 'low' });
+  });
+
+  it('Esc closes the picker before the selection popover and leaves an unchanged branch without an override', async () => {
+    const onBranch = vi.fn();
+    render(<ContextHarness onBranch={onBranch} onComment={vi.fn()} branchModel={branchModel} />);
+    selectContextSource();
+    fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'default branch' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Model for this branch/ }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+    expect(onBranch).toHaveBeenCalledWith('immutable source text', 'default branch', undefined, expect.any(Range));
+  });
+
+  it('does not put a branch model button in Comment', () => {
+    render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} branchModel={branchModel} />);
+    selectContextSource();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    expect(screen.queryByRole('button', { name: /^Model for this branch/ })).toBeNull();
+  });
+
+  it('keeps the phone keyboard field and draft when opening the picker', async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} branchModel={branchModel} />);
+      selectContextSource();
+      pointerDown('touch');
+      fireEvent.click(screen.getByRole('button', { name: 'Branch' }));
+      const input = screen.getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'Phone draft' } });
+      const trigger = screen.getByRole('button', { name: /^Model for this branch/ });
+      expect(getComputedStyle(trigger).width).toBe('40px');
+      expect(getComputedStyle(trigger).height).toBe('40px');
+      fireEvent.mouseDown(trigger);
+      fireEvent.click(trigger);
+      expect(document.activeElement).toBe(input);
+      expect((input as HTMLTextAreaElement).value).toBe('Phone draft');
+      expect(screen.getByRole('dialog', { name: 'Model settings' })).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await act(async () => { vi.advanceTimersByTime(500); });
+      expect(screen.getByRole('textbox')).toBe(input);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await act(async () => { vi.advanceTimersByTime(500); });
+      expect(screen.queryByRole('textbox')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
+  });
 
   it('measures only the selected text nodes in a long conversation', () => {
     const container = document.createElement('div');

@@ -1,3 +1,4 @@
+import { setupModelPickerRoutes } from './modelPicker';
 import { applyAgentOptions } from '../services/agentOptions';
 import { Router, Request, Response, NextFunction } from "express";
 import { crewRoutes } from "./crew";
@@ -30,7 +31,7 @@ import {
 import { isOwnerScopedAccess, requestOwnerUserId } from "../services/accessPolicy";
 import { isAdminRequest, requireAdmin } from "./middleware/admin";
 import { requireRequestAccess } from './middleware/sessionAccess';
-import { OPENAI_COMPATIBLE_PROVIDER_ID } from 'michi-shared';
+import { OPENAI_COMPATIBLE_PROVIDER_ID, type AgentProviderInfo } from 'michi-shared';
 import { readCustomPiEndpoint } from '../services/customPiEndpoint';
 import { isWebSearchFeatureEnabled, isWebSearchProviderId } from "../services/searchProviders";
 import {
@@ -95,6 +96,21 @@ async function listRuntimeModels(runtime: AgentRuntime, provider: string | undef
   return runtime.listModels ? runtime.listModels({ provider, ...(ownerUserId && { ownerUserId }) }) : [];
 }
 
+/** Readiness belongs to the requesting owner, never the shared catalog cache. */
+function providerReadinessForRequest(list: AgentProviderInfo[], req: Request) {
+  const userId = requestOwnerUserId(req);
+  const presence: Record<string, boolean> = userId
+    ? Object.fromEntries(listUserProviderKeys(userId).map(row => [row.provider, true]))
+    : listProviderKeyPresence(list.map(provider => provider.id));
+  const endpoint = list.some(provider => provider.customEndpoint) ? readCustomPiEndpoint(userId) : null;
+  if (endpoint) presence[OPENAI_COMPATIBLE_PROVIDER_ID] = !!endpoint.apiKey;
+  const providers = list.map(provider => provider.customEndpoint ? { ...provider, defaultModel: endpoint?.modelId ?? '',
+    customEndpoint: { baseUrl: endpoint?.baseUrl ?? '', urlEditable: !endpoint?.urlFromEnv && (!isOwnerScopedAccess() || isAdminRequest(req)),
+      keyFromEnv: !!endpoint?.keyFromEnv } } : provider);
+  return evaluateProviderReadiness(providers, { keyPresence: presence,
+    resolveOperatorKey: provider => getProviderApiKey(provider, userId), hasAwsCredentials: hasBedrockCredentials() });
+}
+
 /** Bedrock credentials are shared by every account: in cloud mode only an admin manages them. */
 function requireOperatorInCloud(req: Request, res: Response, next: NextFunction): void {
   if (!isOwnerScopedAccess()) { next(); return; }
@@ -105,6 +121,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
   const catalogCache = opts?.catalogCache ?? null;
   const isCustomAgentsEnabled = () => opts?.customAgents?.isEnabled() ?? opts?.customAgentsEnabled ?? false;
   const router = Router();
+  router.use(setupModelPickerRoutes());
   router.use(crewRoutes());
 
   // Custom Agents has no toggle route on purpose: the feature is switched on
@@ -210,28 +227,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const effectiveProvider = resolveProvider(cfg.runtime, userId);
 
     if (hasProviders(active)) {
-      const list = await active.listProviders();
-      const userId = (_req as any).user?.id as string | undefined;
-      // BYOK: in cloud mode, "do I have a key for X?" is per-user, not
-      // global. The desktop disk store still wins when no user is bound.
-      const presence: Record<string, boolean> = userId
-        ? Object.fromEntries(
-            listUserProviderKeys(userId).map((r) => [r.provider, true]),
-          )
-        : listProviderKeyPresence(list.map((p) => p.id));
-      if (list.some(p => p.customEndpoint)) {
-        const endpoint = readCustomPiEndpoint(userId);
-        presence[OPENAI_COMPATIBLE_PROVIDER_ID] = !!endpoint?.apiKey;
-        providers = list.map(p => p.customEndpoint ? { ...p, defaultModel: endpoint?.modelId ?? '', customEndpoint: {
-          baseUrl: endpoint?.baseUrl ?? '', urlEditable: !endpoint?.urlFromEnv && (!isOwnerScopedAccess() || isAdminRequest(_req)),
-          keyFromEnv: !!endpoint?.keyFromEnv,
-        } } : p);
-      }
-      const readiness = evaluateProviderReadiness(providers ?? list, {
-        keyPresence: presence,
-        resolveOperatorKey: (providerId) => getProviderApiKey(providerId, userId),
-        hasAwsCredentials: hasBedrockCredentials(),
-      });
+      const readiness = providerReadinessForRequest(await active.listProviders(), _req);
       providers = readiness.providers;
       // hasRequiredKey gates the welcome modal. Provider selection can be
       // stale or point at an operator-managed provider that is temporarily
@@ -298,7 +294,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const cached = refresh ? null : cache?.loadCatalog(runtimeId, provider);
     if (cached) {
       res.json({
-        providers: cached.providers,
+        providers: providerReadinessForRequest(cached.providers, req).providers,
         models: cached.models,
         capabilities: runtime.capabilities,
       });
@@ -317,7 +313,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const providers = hasProviders(runtime) ? await runtime.listProviders() : [];
     const models = await listRuntimeModels(runtime, provider, refresh, req.user?.id);
     cache?.saveCatalog(runtimeId, { models, providers }, provider);
-    res.json({ providers, models, capabilities: runtime.capabilities });
+    res.json({ providers: providerReadinessForRequest(providers, req).providers, models, capabilities: runtime.capabilities });
   });
 
   router.get("/agent/models", requireRequestAccess, async (req: Request, res: Response) => {

@@ -1,6 +1,6 @@
 /**
  * How the top bar keeps caption titles out from under its right cluster.
- * Each caption is a fill (its colour, focus recede and rule) and, in a layer
+ * Each caption is a fill (its pane's colour and focus recede) and, in a layer
  * above, a title; only the titles' layer is masked (captionFade.ts). Nothing
  * in the bar is filtered or reads the page behind it, in any browser.
  */
@@ -77,10 +77,8 @@ describe('Topbar caption titles and fills', () => {
     expect(fills).not.toBeNull();
     expect(layer!.contains(titles)).toBe(true);
     // Both lie in one box, so the two strips are laid out at the same width.
-    const fillsLayer = fills!.parentElement!;
-    expect(fillsLayer.hasAttribute('data-caption-fills-layer')).toBe(true);
-    expect(fillsLayer.parentElement).toBe(layer!.parentElement);
-    expect(layer!.parentElement!.style.position).toBe('relative');
+    expect(fills!.parentElement).toBe(layer!.parentElement);
+    expect(fills!.parentElement!.style.position).toBe('relative');
     expect([fills!.style.position, fills!.style.inset]).toEqual(['absolute', '0']);
     // The fills come first, so the titles' layer paints over them, and they
     // isolate, so a cell raised by a zoom or an exit stays beneath it.
@@ -98,7 +96,10 @@ describe('Topbar caption titles and fills', () => {
     expect(fill('b').textContent).toBe('');
     expect(title('b').textContent).toContain('Review the fix');
     expect(title('b').style.background).toBe('');
-    expect(fill('b').style.background).not.toBe('');
+    // The fill is its pane's surface, with no rule: the strip's gap parts the captions.
+    expect(fill('b').style.background).toBe('var(--term-pane-bg, var(--term-surface))');
+    expect([fill('a').style.borderRight, title('a').style.borderRight]).toEqual(['', '']);
+    expect(fills!.style.gap).toBe('var(--term-dashboard-gap, 0px)');
     // The unfocused pane's fill sinks; nothing on its title does.
     expect(fill('a').style.getPropertyValue('--caption-recede')).toBe('0');
     expect(Number(fill('b').style.getPropertyValue('--caption-recede'))).toBeGreaterThan(0);

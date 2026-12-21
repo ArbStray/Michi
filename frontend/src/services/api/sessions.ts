@@ -8,7 +8,7 @@ import {
   nodeBackendApiBase,
   workspaceBackendApiBase,
 } from '../../config/backendConnections';
-import { parseSessionState, type AgentSessionState, parseAgentDefinitionDtoV1, type AgentDefinitionDtoV1, randomUuid, runtimeShortLabel } from 'michi-shared';
+import { parseSessionState, parsePendingChatModelChange, type ChatModelSelectionResponse, type PendingChatModelChange, type AgentSessionState, parseAgentDefinitionDtoV1, type AgentDefinitionDtoV1, randomUuid, runtimeShortLabel, isReasoningLevel } from 'michi-shared';
 import { startupMark } from '../startupTrace';
 import { abortableDelay } from '../../utils/sleep';
 import type { RuntimeId, AgentReasoning } from './agentRuntime';
@@ -129,6 +129,7 @@ export async function checkRuntimeHealth(
 export type ResumeStrategy = 'fresh' | 'live' | 'exact' | 'compatible';
 
 export interface EnsureSessionOptions {
+  branchSelection?: import('michi-shared').BranchModelSelection;
   manualModelSelection?: boolean;
   nodeId: string;
   signal?: AbortSignal;
@@ -212,6 +213,7 @@ export async function listPrimaryAgentDefinitions(
 }
 
 export interface EnsureSessionResult {
+  pendingModelChange?: PendingChatModelChange | null;
   sessionState?: AgentSessionState;
   chatId: string;
   currentModeId: string | null;
@@ -267,6 +269,7 @@ export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureS
   const startedAt = Date.now();
   startupMark('ensure_session_start', { nodeId: opts.nodeId, chatId: opts.chatId, cwd: opts.cwd, workspaceId: opts.workspaceId });
   const body: Record<string, unknown> = {};
+  if (opts.branchSelection) body.branchSelection = opts.branchSelection;
   if (opts.manualModelSelection) body.manualModelSelection = true;
   if (opts.chatId) body.chatId = opts.chatId;
   if (opts.cwd) body.cwd = opts.cwd;
@@ -375,6 +378,7 @@ export async function ensureSession(opts: EnsureSessionOptions): Promise<EnsureS
     providerId: json.providerId ?? null,
     modelId: json.modelId ?? null,
     reasoning: json.reasoning ?? null,
+    ...(Object.hasOwn(json, 'pendingModelChange') ? { pendingModelChange: parsePendingChatModelChange(json.pendingModelChange) } : {}),
     lastUsedUpdated: json.lastUsedUpdated === true,
     resumeStrategy: (json.resumeStrategy ?? 'compatible') as ResumeStrategy,
     resumeReason: typeof json.resumeReason === 'string' ? json.resumeReason : undefined,
@@ -419,8 +423,12 @@ export async function executeChatCommand(
 }
 
 /** Save a user's next-turn pick even while the current response is running. */
-export async function saveChatModelSelection(nodeId: string, selection: { modelId?: string; reasoning?: AgentReasoning | null }): Promise<void> {
-  await jsonResponse(await backendFetch(`${nodeBackendApiBase(nodeId)}/chats/${encodeURIComponent(serverEntityId(nodeId))}/set-model`, {
+export async function saveChatModelSelection(nodeId: string, selection: { modelId?: string; reasoning?: AgentReasoning | null }): Promise<ChatModelSelectionResponse> {
+  const response = await jsonResponse(await backendFetch(`${nodeBackendApiBase(nodeId)}/chats/${encodeURIComponent(serverEntityId(nodeId))}/set-model`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...selection, defer: true }),
   }), 'saveChatModelSelection');
+  const body = response as Partial<ChatModelSelectionResponse> | null;
+  return { currentModelId: typeof body?.currentModelId === 'string' ? body.currentModelId : null,
+    reasoning: isReasoningLevel(body?.reasoning) ? body.reasoning : null,
+    pendingModelChange: parsePendingChatModelChange(body?.pendingModelChange) };
 }

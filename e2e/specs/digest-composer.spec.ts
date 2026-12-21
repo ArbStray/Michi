@@ -96,12 +96,9 @@ test('Digest uses the Home editor, uploads files, selects an Agent/model and sen
   await expect(page.getByTitle('Switch agent — Build', { exact: true })).toBeVisible();
   const modelSettings = page.getByRole('button', { name: /^Model settings:/ });
   await modelSettings.click();
-  await page.getByRole('button', { name: /Select model:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Deep', exact: true }).click();
   await expect(modelSettings).toContainText('Deep');
-  const effort = page.getByRole('slider', { name: 'Thinking effort' });
-  await effort.focus();
-  await effort.press('ArrowRight');
+  await page.getByRole('menuitemradio', { name: 'High', exact: true }).click();
   await expect(modelSettings).toHaveAttribute('aria-label', /High effort/);
   await page.keyboard.press('Escape');
 

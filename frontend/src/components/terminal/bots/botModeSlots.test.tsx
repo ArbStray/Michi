@@ -24,7 +24,8 @@ const env = vi.hoisted(() => ({
 vi.mock('../../../services/api/bots', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('../../../hooks/usePhoneLayout', () => ({ usePhoneLayout: () => env.phone }));
 vi.mock('../../../state/prefs', () => ({
-  usePrefs: () => ({ prefs: { paneWidthMode: 'half', defaultPaneWidth: 600, reduceMotion: 'on', paneRules: false } }),
+  usePrefsContext: () => null,
+  usePrefs: () => ({ prefs: { paneWidthMode: 'half', defaultPaneWidth: 600, reduceMotion: 'on' } }),
 }));
 vi.mock('../../../state/chatStore', async () => {
   const { BOT_AGENT_STATUS: status } = await import('./botTestFixtures');

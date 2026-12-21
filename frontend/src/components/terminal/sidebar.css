@@ -38,7 +38,9 @@
   font: inherit;
   cursor: pointer;
 }
-.sb-branch-more button:hover { color: var(--term-fg); }
+@media (hover: hover) {
+  .sb-branch-more button:hover { color: var(--term-fg); }
+}
 .sb-branch-more button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .sb-inner-state {
   position: absolute;
@@ -135,7 +137,12 @@
     inset: -7px;
   }
 }
-/* Each tab is a .t-underline-tab (index.css), which draws its states. */
+/* Each tab is a .t-underline-tab (index.css), which draws its states; the
+   sidebar's pair shows the selected one by its colour alone, with no underline
+   (owner 2026-12-21). The border stays transparent so nothing shifts. */
+.sidebar-view-tabs .sidebar-view-tabs__tab[aria-selected='true'] {
+  border-bottom-color: transparent;
+}
 .sidebar-view-tabs[data-fade] .sidebar-view-tabs__tab {
   transition: color var(--t-quick) var(--t-ease), border-bottom-color var(--t-quick) var(--t-ease);
 }

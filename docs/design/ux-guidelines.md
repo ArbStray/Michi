@@ -733,10 +733,16 @@ Voice chart（写作时逐行自查）[SWUX]：
 
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
-| 顶栏 Agents 横跨 focused 和 unfocused pane | 归 pane：每个 caption 的徽章说自己 pane 的后台工作（和抽屉同一份统计）；Dashboard 上右簇不压 caption（最右 caption 的标题和徽章在右簇前结束）；caption 的底色在右簇前 96px 淡出，右簇底下是顶栏自己的底色，不另成一格、不画分隔线（同日两次修订：成格的一块显得唐突；底色一直铺到右簇下面时，pane 的分界和竖线会停在图标中间。owner 在 `mocks/topbar-cluster-seamless/` 的 7 个方案里选了 1a · 96px），Agents 按钮只留在没有 caption 的地方（手机、Tabs、Map、Digest） | UX-AT-03、UX-AT-04 | 已定、已实现 · `d57ce3e87`、`61056bd15`、`e7871bd6f`、`927cb4eae` |
+| 顶栏 Agents 横跨 focused 和 unfocused pane | 归 pane：每个 caption 的徽章说自己 pane 的后台工作（和抽屉同一份统计）；Dashboard 上右簇不压 caption（最右 caption 的标题和徽章在右簇前结束）；右簇不另成一格、不画分隔线；**owner 2026-12-21 改为**：顶栏在 caption 底色后面露出边框色（和 pane 之间的 4px 间隙同色，间隙一直通到窗口顶），最右 caption 的底色不再淡出、一直铺到右簇下面，右簇落在最右 pane 的颜色上（那个 pane 变暗时也跟着变暗）；横向滚动停在某处时，两个 pane 之间的间隙可能落在图标下面，owner 接受（取代 2026-12-08 的“底色在右簇前 96px 淡出，右簇底下是顶栏自己的底色”，那次在 `mocks/topbar-cluster-seamless/` 的 7 个方案里选了 1a · 96px）。Agents 按钮只留在没有 caption 的地方（手机、Tabs、Map、Digest） | UX-AT-03、UX-AT-04 | 已定（owner 2026-12-21）、已实现 · `d57ce3e87`、`61056bd15`、`e7871bd6f`、`927cb4eae` |
 | 不在焦点的 pane 等你时，顶栏不再有全局的等待计数 | 算满足 UX-AT-03（阻塞事件立即进侧栏点和后台计数）：那个 pane 的 caption 徽章、侧栏点和 Michi 铃铛都显示 | UX-AT-03 | 已定 · 2026-12-08 |
 | 只显示一个对话时（手机、Tabs、放大的 pane）顶栏后台按钮说谁 | 只说屏幕上这个对话；别的 pane 的后台工作不再借用它，免得它们的短命令让按钮一出一没。Map 和 Digest 上没有对话，仍说打开的 pane；手机 ≡ 菜单里的 Background work 行不变 | UX-AT-03、UX-AT-04 | 已定 · 2026-12-19 |
 | caption 上 Restricted 的写法 | `🔒 1`，Restricted 一词放 HoverTip | UX-CT-01、UX-PD-03 | 已定、已实现 · `d57ce3e87` |
+
+2026-12-21 owner 看完 mock 后定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 桌面停靠布局里区域之间、pane 之间的分隔线 | 六个配色都不画：侧栏、顶栏、阅读区之间只靠色调区分；pane 之间（含浏览器停靠栏、停靠的 Michi 面板）留 4px 间隙，露出边框色；底色和图层颜色不变。Settings › Appearance 的 Pane dividers 开关删除，存着的 `paneRules` 值读到即丢 | UX-VS-02 | 已定（owner 2026-12-21）、已实现 |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
 
@@ -865,6 +871,12 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 全部 Done 时的 Subagents 行 | B：不画这一行；回复 meta 行的时间后面加一段 `◇ N agents`（手机只写 `◇ N`，放不下字），同色同字号，点开 Background work。跟 meta 行一起出现：最新回复常显，更早的回复悬停或点一下才显示。回复接着同一轮时放在这一轮最后一段的 meta 行。有 Running（含 In background）、Failed 或 Stopped 时照旧整行；Stopped 不收，因为分不清你停的和被打断的 | UX-AG-03、UX-PD-01 | 已定、已实现 · `03ae971f5` |
+
+2026-12-21 owner 看完 New branch 列表的 B/A（`mocks/branch-arrivals-unify/`，A 现状、B 照右上角通知卡、C 是 B 加宽到 372）后定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| pane 条右边缘的 New branch 列表 | B：和右上角通知卡同一张边缘卡（`.shell-notice` 的底色、细线、右侧不画边、左侧两个角圆、同样的阴影），卡头是分支图标、句首大写的 New branch(es) 和数量；去掉 2px 强调竖条和全大写标题；宽度仍是 264，位置、动效和消失方式不变。它是通知，不是 Popover：没有锚点，点别处不关 | UX-VS-07 | 已定、已实现 · `166432caa` |
 
 ## 5. 设计评审清单
 

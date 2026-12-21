@@ -141,7 +141,7 @@ export async function openThreadFromSidebar(page: Page, name: string): Promise<v
   const row = page.locator('.terminal-sidebar').getByText(name, { exact: true }).first();
   const open = page.getByRole('button', { name: 'Open sidebar', exact: true });
   await row.or(open).first().waitFor();
-  if (await row.isVisible()) {
+  if (!(await open.isVisible()) && await row.isVisible()) {
     await row.click();
     return;
   }

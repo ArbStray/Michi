@@ -2369,6 +2369,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           artifactCount,
           priorMessages: priorMessagesForResume,
           manualModelSelection: binding?.manualModelSelection,
+          branchSelection: meta?.branchSelection,
           runtimeId: binding?.runtimeId ?? n.runtimeId,
           providerId: binding?.providerId ?? n.providerId,
           modelId: binding?.modelId ?? n.modelId,
@@ -2424,7 +2425,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           const ensured = await ensureRuntimeSession();
           dispatch({ type: 'bind-chat', nodeId, currentModeId: ensured.currentModeId,
             runtimeId: ensured.runtimeId, providerId: ensured.providerId,
-            modelId: ensured.modelId, reasoning: ensured.reasoning });
+            modelId: ensured.modelId, reasoning: ensured.reasoning, pendingModelChange: ensured.pendingModelChange });
           if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
           boundSessionsRef.current.add(nodeId);
           boundSessionAtRef.current.set(nodeId, Date.now());
@@ -2515,6 +2516,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
           providerId: ensured.providerId,
           modelId: ensured.modelId,
           reasoning: ensured.reasoning,
+          pendingModelChange: ensured.pendingModelChange,
         });
         if (ensured.sessionState) dispatch({ type: 'session-state', nodeId, state: ensured.sessionState });
         boundSessionsRef.current.add(nodeId);
@@ -2710,7 +2712,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       const branch = branchFrom(parentNodeId);
       const nodeId = newNodeId(branch.projectId);
       registerBranches(branch, [nodeId], opts);
-      void startStream(nodeId, firstMessage, undefined, meta);
+      const selection = meta?.branchSelection;
+      void startStream(nodeId, firstMessage, undefined, selection ? { ...meta, ...selection, manualModelSelection: true } : meta);
       return nodeId;
     },
     [branchFrom, newNodeId, registerBranches, startStream],

@@ -42,6 +42,13 @@ describe("a browser without its own prefs (a new port, the phone's tunnel)", () 
     for (const key of ['codeBlockStyle', 'codeWrap', 'cornerRadius', 'sidebarRowStyle']) expect(current).not.toHaveProperty(key);
   });
 
+  it('drops the retired Pane dividers value, and the terminalRules it came from, that a backend still holds', async () => {
+    api.fetchPrefs.mockResolvedValue({ paneRules: false, terminalRules: { panes: false }, trashTTLDays: 0 });
+    await act(async () => { mount(); });
+    expect(current).toMatchObject({ trashTTLDays: 0 });
+    for (const key of ['paneRules', 'terminalRules']) expect(current).not.toHaveProperty(key);
+  });
+
   it("starts from the backend's Settings, trash retention included", async () => {
     api.fetchPrefs.mockResolvedValue({ trashTTLDays: 0, paneWidthMode: 'fixed', focusDim: 8, homeRecommendations: false });
     await act(async () => { mount(); });

@@ -78,10 +78,6 @@ export interface Prefs {
   composerFontSize: number;
   /** Phone-only text size preset; independent of the desktop sizes above. */
   phoneTextSize: PhoneTextSize;
-  /** When true, draw a 1px hairline between panes (and between caption-row
-   *  cells in the topbar). Off = panes butt up against each other with no
-   *  visible seam. */
-  paneRules: boolean;
   /** Width of the terminal shell's left sidebar, in CSS pixels. Resizable via drag handle. */
   terminalSidebarWidth: number;
   /** Dragged widths of drawers and side columns, in CSS pixels, by the key
@@ -257,7 +253,6 @@ export const PREF_STORAGE = {
   messageFontSize: 'server',
   composerFontSize: 'server',
   phoneTextSize: 'server',
-  paneRules: 'server',
   terminalSidebarWidth: 'local',
   panelWidths: 'local',
   sidebarDensity: 'server',
@@ -393,14 +388,10 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   // Drop legacy mono/prose font fields (replaced by uiFont).
   delete (merged as { terminalMonoFont?: string }).terminalMonoFont;
   delete (merged as { terminalProseFont?: string }).terminalProseFont;
-  // Migrate legacy terminalRules object into the flat paneRules boolean.
-  // Old shape: { panes, treeRows, ascii } — only `panes` survives.
-  if (parsed.terminalRules && typeof parsed.terminalRules === 'object') {
-    if (typeof parsed.terminalRules.panes === 'boolean') {
-      merged.paneRules = parsed.terminalRules.panes;
-    }
-  }
+  // Drop the legacy terminalRules object and the Pane dividers switch it became
+  // (2026-12-21): panes always stand apart by the strip's 4px gap, with no rule.
   delete (merged as { terminalRules?: unknown }).terminalRules;
+  delete (merged as { paneRules?: unknown }).paneRules;
   // Drop legacy userBubbleStyle picker (the variant explorations are gone;
   // D is now the only user-bubble treatment, hardcoded in CSS).
   delete (merged as { userBubbleStyle?: unknown }).userBubbleStyle;

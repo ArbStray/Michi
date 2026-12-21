@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveNodeBinding } from './nodeBindingResolution';
+import { firstBranchProfile, resolveNodeBinding } from './nodeBindingResolution';
 import type { ChatNodeState } from './chatTypes';
 import type { AgentProviderInfo, AgentStatus } from '../services/api';
 
@@ -22,6 +22,13 @@ function node(partial: Partial<ChatNodeState>): ChatNodeState {
 }
 
 describe('resolveNodeBinding', () => {
+  it('a fresh branch inherits the parent pending model without consuming it', () => {
+    const nextModelSelection = { runtimeId: 'codex', modelId: 'next-model', reasoning: 'high' as const, source: 'user' as const };
+    const parent = node({ nodeId: 'parent', runtimeId: 'codex', modelId: 'old-model', reasoning: 'low', nextModelSelection });
+    const child = node({ nodeId: 'child', parentNodeId: 'parent', chatId: null });
+    expect(firstBranchProfile(child, parent)).toMatchObject({ runtimeId: 'codex', modelId: 'next-model', reasoning: 'high' });
+    expect(parent.nextModelSelection).toEqual(nextModelSelection);
+  });
   const freeProvider: AgentProviderInfo = {
     id: 'openrouter-free', label: 'OpenRouter Free Trial', keyLabel: '', envVars: [],
     defaultModel: 'free-model', supportsReasoning: false, modelLocked: true,

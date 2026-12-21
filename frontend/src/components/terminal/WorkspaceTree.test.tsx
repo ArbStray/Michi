@@ -28,6 +28,7 @@ if (typeof CSS === 'undefined') (globalThis as { CSS?: unknown }).CSS = {};
 if (!CSS.escape) CSS.escape = (value: string) => value;
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   cleanup();
   localStorage.clear();
 });
@@ -640,7 +641,6 @@ describe('WorkspaceTree collapsed workspace rail', () => {
 describe('WorkspaceTree in the phone drawer (ST-36)', () => {
   beforeEach(() => {
     sessionStorage.clear();
-    Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   });
 
   const row = (nodeId: string) => document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`);

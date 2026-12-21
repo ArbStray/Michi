@@ -706,37 +706,33 @@ export default function TerminalTopbar({
             // takes all of it, so the two layouts measure the same width
             // whatever else comes to share the row.
             <div data-caption-cells style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0, position: 'relative' }}>
-              {/* This layer does not scroll; its mask (useCaptionFade) fades
-                  the fills out before the right cluster, so the top bar's
-                  own surface lies beneath the icons. */}
-              <div data-caption-fills-layer style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                <div
-                  ref={fillsStripRef}
-                  data-pane-caption-fills
-                  aria-hidden
-                  // Isolated: a zoom raises cells (usePaneLayout), and a raised
-                  // fill must stay beneath the titles' layer.
-                  style={{ ...stripStyle, position: 'absolute', inset: 0, pointerEvents: 'none', isolation: 'isolate' }}
-                >
-                  {cells.map(({ id, i, isCellFocused }) => (
-                    <div
-                      key={id}
-                      data-pane-caption-fill={id}
-                      style={{
-                        minWidth: 0,
-                        overflow: 'hidden',
-                        borderRight: !prefs.paneRules ? 'none' : '1px solid var(--term-line)',
-                        // Docked captions leave the frame visible; narrow layouts
-                        // retain the pane's surface behind the title.
-                        background: 'var(--term-topbar-zone-bg, var(--term-pane-bg, var(--term-surface)))',
-                        // The fill's recede layer (index.css) sinks it with the
-                        // pane below, by the pane's own amount.
-                        ['--caption-recede' as string]: focusedPane == null || isCellFocused ? 0 : paneRecedeOpacity(prefs.focusDim),
-                        ...paneLayout.paneStyles[i],
-                      } as React.CSSProperties}
-                    />
-                  ))}
-                </div>
+              {/* The fills paint each pane's colour over the top bar's frame,
+                  with the strip's gap between them, and run on beneath the
+                  right cluster (owner 2026-12-21). */}
+              <div
+                ref={fillsStripRef}
+                data-pane-caption-fills
+                aria-hidden
+                // Isolated: a zoom raises cells (usePaneLayout), and a raised
+                // fill must stay beneath the titles' layer.
+                style={{ ...stripStyle, position: 'absolute', inset: 0, pointerEvents: 'none', isolation: 'isolate' }}
+              >
+                {cells.map(({ id, i, isCellFocused }) => (
+                  <div
+                    key={id}
+                    data-pane-caption-fill={id}
+                    style={{
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      // Docked, the bar behind shows the frame; the fill is its pane's surface.
+                      background: 'var(--term-pane-bg, var(--term-surface))',
+                      // The fill's recede layer (index.css) sinks it with the
+                      // pane below, by the pane's own amount.
+                      ['--caption-recede' as string]: focusedPane == null || isCellFocused ? 0 : paneRecedeOpacity(prefs.focusDim),
+                      ...paneLayout.paneStyles[i],
+                    } as React.CSSProperties}
+                  />
+                ))}
               </div>
               {/* This layer does not scroll; its mask (useCaptionFade) fades
                   the titles out before the right cluster. */}
@@ -780,8 +776,6 @@ export default function TerminalTopbar({
                               ? 'padding-left var(--t-enter) cubic-bezier(.4,0,1,1)'
                               : 'padding-left var(--t-enter) cubic-bezier(0,0,.2,1)'
                             : undefined,
-                          // The rule is the fill's; this keeps the title's box the same width.
-                          borderRight: !prefs.paneRules ? 'none' : '1px solid transparent',
                           ...paneLayout.paneStyles[i],
                         }}
                       >
@@ -896,25 +890,30 @@ export default function TerminalTopbar({
 
       {page === 'dashboard' && <div data-browser-caption-host style={{
         position: 'absolute', right: 'var(--companion-dock-width, 0px)', top: 0, bottom: 0,
-        width: 'var(--browser-dock-width, 0px)', overflow: 'hidden',
+        width: 'var(--browser-dock-width, 0px)', overflow: 'hidden', boxSizing: 'border-box',
         display: 'flex', alignItems: 'stretch', background: 'var(--term-pane-bg)',
+        // The dock's gap from the panes, as the dock below leaves it (BrowserDock); none without a dock.
+        // After `background`, whose shorthand would reset the clip.
+        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--browser-dock-width, 0px)) solid transparent', backgroundClip: 'padding-box',
       }} />}
       {/* Over the docked Michi panel's column, where its header's name and status stand (CompanionPanel).
-          Its clip reaches 1px left, for the panel's edge on the pixel it shares with the page. */}
+          The column includes the panel's gap from the page, which the caption leaves clear as the panel does. */}
       <div data-companion-caption-host style={{
         position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
-        width: 'var(--companion-dock-width, 0px)', clipPath: 'inset(0px 0px 0px -1px)',
+        width: 'var(--companion-dock-width, 0px)', overflow: 'hidden', boxSizing: 'border-box',
+        paddingLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px))',
         display: 'flex', alignItems: 'stretch',
       }} />
 
       {/* Right cluster: Update banner (when available), pane launchers and
           Artifacts drawer trigger. Absolutely
           positioned so it doesn't shrink zone-2 — that would make the caption
-          grid narrower than the Dashboard grid below and dividers would no
-          longer line up. It stays transparent: on Dashboard the caption
-          fills fade out before it and the rightmost caption's content ends
-          before it, so it states nothing of any one pane (captionFade.ts);
-          elsewhere it lies over Zone 2's topbarBg. */}
+          grid narrower than the Dashboard grid below and the captions would
+          no longer line up with their panes. It stays transparent: on
+          Dashboard it lies over the caption fill beneath it (the rightmost
+          pane's, as the strip rests), and the rightmost caption's content
+          ends before it, so it states nothing of any one pane
+          (captionFade.ts); elsewhere it lies over Zone 2's topbarBg. */}
       <div
         className="terminal-topbar-right"
         style={{

@@ -24,8 +24,7 @@ test('reopening an expired model catalog discovers a new Codex model without rel
   const trigger = page.getByRole('button', { name: /^Model settings:/ });
   await trigger.click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });
-  await picker.getByRole('button', { name: /Select model:/ }).click();
-  await expect(picker.getByRole('menuitemradio', { name: 'Existing model', exact: true })).toBeVisible();
+  await expect(picker.getByRole('group', { name: 'Codex' }).getByRole('menuitemradio', { name: 'Existing model', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   newModelAvailable = true;
@@ -33,10 +32,9 @@ test('reopening an expired model catalog discovers a new Codex model without rel
   await page.clock.fastForward(60_001);
   expect(requests).toHaveLength(initialRequests);
   await trigger.click();
-  await picker.getByRole('button', { name: /Select model:/ }).click();
-  await expect(picker.getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true })).toBeVisible();
-  expect(requests.at(-1)?.searchParams.get('refresh')).toBe('1');
-  await picker.getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true }).click();
+  await expect(picker.getByRole('group', { name: 'Codex' }).getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true })).toBeVisible();
+  expect(requests.some(request => request.searchParams.get('refresh') === '1')).toBe(true);
+  await picker.getByRole('group', { name: 'Codex' }).getByRole('menuitemradio', { name: 'GPT-6.2 Sol', exact: true }).click();
   await expect.poll(() => patches).toContainEqual({ model: 'openai.gpt-6.2-sol', expectedRuntime: 'codex' });
 });
 
@@ -46,7 +44,10 @@ test('agent discovery recovers through the picker without refreshing the page', 
   let available = false;
   const workspace = { workspace: { id: 'recovery-ws', name: 'Agent recovery', created_at: 1 },
     trees: [], nodes: [], messages: [], edges: [], artifacts: [] };
-  await installMockApi(page, { workspaces: [workspace], custom: async (route) => {
+  await installMockApi(page, { workspaces: [workspace],
+    // A live feed stays connected; ending it asks the app to rediscover agents.
+    backgroundFeed: () => new Promise<string>(() => {}),
+    custom: async (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     if (path === '/agent/status') {
       await route.fulfill({ json: {
@@ -92,7 +93,10 @@ test('a missing Workspace folder stops background retries and shows a repairable
   const error = 'Workspace folder does not exist or is not accessible: /deleted/dashboard. Select an existing folder for this Workspace.';
   const workspace = { workspace: { id: 'missing-folder-ws', name: 'Missing folder', cwd: '/deleted/dashboard', created_at: 1 },
     trees: [], nodes: [], messages: [], edges: [], artifacts: [] };
-  await installMockApi(page, { workspaces: [workspace], custom: async (route) => {
+  await installMockApi(page, { workspaces: [workspace],
+    // A live feed stays connected; ending it asks the app to rediscover agents.
+    backgroundFeed: () => new Promise<string>(() => {}),
+    custom: async (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     if (path === '/agent/status') {
       await route.fulfill({ json: {

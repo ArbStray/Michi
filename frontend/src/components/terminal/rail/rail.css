@@ -23,7 +23,7 @@
   border: 0;
   border-radius: var(--ui-radius);
   background: transparent;
-  color: var(--term-mid);
+  color: var(--term-faint);
   cursor: pointer;
   transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
 }
@@ -37,16 +37,6 @@
 .area-rail__btn[aria-expanded='true'] {
   background: var(--term-accent-f);
   color: var(--term-accent);
-}
-.area-rail__btn[aria-current='page']::before {
-  content: '';
-  position: absolute;
-  left: -7px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 0 var(--ui-radius-sm) var(--ui-radius-sm) 0;
-  background: var(--term-accent);
 }
 .area-rail__dot {
   position: absolute;

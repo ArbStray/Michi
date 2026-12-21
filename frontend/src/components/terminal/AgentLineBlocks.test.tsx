@@ -792,7 +792,7 @@ describe('one tool kind', () => {
     });
     const tools = [search('1', 'a'), search('2', 'b'), search('3', 'c')];
     const { container } = render(<ToolCallGroup tools={tools} />);
-    expect(container.textContent).toMatch(/Searched the web 3 times/);
+    expect(container.textContent?.replace(/\s/g, ' ')).toContain('Used 3 tools');
     expect(container.textContent).not.toMatch(/ran 3 commands|Bash/i);
   });
 });

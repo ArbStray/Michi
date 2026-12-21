@@ -43,7 +43,6 @@ const PREFS = {
   defaultPaneWidth: appearance('Default pane width'),
   paneWidthMode: appearance('Pane width mode', ['fixed', 'half', 'adaptive']),
   singlePaneContentWidth: appearance('Single pane content width'),
-  paneRules: appearance('Pane dividers'),
   notifications: { page: 'Notifications', name: 'Notify me', keywords: 'notification level alerts 通知 提醒', options: CHAT_NOTIFICATION_LEVELS, applies: 'Open windows and background desktop notifications immediately.' },
   notificationSounds: { page: 'Notifications', name: 'Notification sounds', keywords: '通知声音' },
   trashTTLDays: { page: 'Trash', name: 'Trash retention in days' },

@@ -26,9 +26,8 @@ test('New Bot has no permission or memory setting and creates the Bot with Trust
   await dialog.getByRole('textbox', { name: 'Role', exact: true }).fill('Plan releases');
   await dialog.getByRole('button', { name: /^Model / }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });
-  await picker.getByRole('button', { name: /^Select model:/ }).click();
   await picker.getByRole('menuitemradio', { name: 'Alternate model' }).click();
-  await expect(picker.getByRole('button', { name: 'Select model: Alternate model' })).toBeVisible();
+  await expect(picker.getByRole('menuitemradio', { name: 'Alternate model' })).toBeVisible();
   await page.keyboard.press('Escape');
   await dialog.getByRole('button', { name: 'Create', exact: true }).click();
   await expect.poll(() => mock.requests.filter((req) => req.method === 'POST' && req.path === '/bots')).toEqual([

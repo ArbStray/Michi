@@ -43,6 +43,12 @@ const baseProps = {
 };
 
 describe('PaneAgentMenus model catalog states', () => {
+  it('keeps model settings open while agent changes are disabled for a running reply', () => {
+    render(<PaneAgentMenus {...baseProps} agentDisabled />);
+    expect(screen.getByRole('dialog', { name: 'Model settings' })).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search models' })).toBeTruthy();
+    expect(baseProps.onCloseModelMenu).not.toHaveBeenCalled();
+  });
   it('shows the error and exposes a manual retry action', async () => {
     const onRetryModels = vi.fn();
     render(
@@ -53,9 +59,8 @@ describe('PaneAgentMenus model catalog states', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Select model/ }));
-    expect(screen.getByText('catalog unavailable')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(screen.getAllByText("Couldn't load models").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /^Retry (?!favorites)/ }));
     await waitFor(() => expect(onRetryModels).toHaveBeenCalledTimes(1));
   });
 });

@@ -700,6 +700,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
 
   // Per-node binding: resolve runtime/model/effort from node → global fallback.
   const [pendingBindingOverride, setPendingBindingOverride] = useState<PendingNodeBindingOverride | null>(null);
+  const modelSaveVersion = useRef(0);
   // A node continued from Michi asks for the attached session's runtime on its first send.
   // While a Michi continue is attaching this node's session, sending would race it.
   // The backend pins the assistant's runtime: what the user picked in the
@@ -721,8 +722,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       const source = assistantSourceRef.current;
       if (source) { if (source.current()?.nodeId === info.nodeId) source.adopt(info); }
       else if (getCompanionAssistant().info?.nodeId === info.nodeId) adoptCompanionAssistant(info);
-    } catch (cause) { toast.error(cause instanceof Error ? cause.message : 'Could not update the assistant model'); }
-    finally { assistantModelSave.current = false; setSavingAssistantModel(false); }
+    } finally { assistantModelSave.current = false; setSavingAssistantModel(false); }
   };
   // Without a pick of its own the conversation follows the global settings,
   // which change under it (Settings, the model another chat last used): read
@@ -794,6 +794,32 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   });
   const resolvedBinding = assistantBinding ?? resolveNodeBinding(bindingSource, agentStatus, pendingBindingOverride,
     catalogProviders.length > 0 ? catalogProviders : undefined);
+  const providerMatchesNode = !(catalogCapabilities ?? (resolvedBinding.runtime === agentStatus?.runtime ? agentStatus.capabilities : null))?.providerModels
+    || resolvedBinding.provider === (n?.providerId ?? undefined);
+  const runningBinding = n?.chatId ? resolveNodeBinding({ ...n, nextModelSelection: null }, agentStatus) : undefined;
+  const saveComposerSelection = async (patch: Parameters<typeof saveChatModelSelection>[1]) => {
+    const version = ++modelSaveVersion.current;
+    if (currentAssistant) return saveAssistantModel(patch);
+    // Branch and Send can consume the choice before the save response arrives.
+    setPendingBindingOverride(prev => ({ ...prev,
+      ...(patch.modelId !== undefined ? { model: patch.modelId } : {}),
+      ...(patch.reasoning != null ? { reasoning: patch.reasoning } : {}),
+    }));
+    if (!n?.chatId || resolvedBinding.runtime !== n.runtimeId || !providerMatchesNode) {
+      return;
+    }
+    try {
+      const selection = await saveChatModelSelection(nodeId, patch);
+      if (version !== modelSaveVersion.current) return;
+      dispatch({ type: 'model-selection-saved', nodeId, runtimeId: resolvedBinding.runtime, selection });
+      setPendingBindingOverride(null);
+    } catch (error) {
+      if (version === modelSaveVersion.current) {
+        setPendingBindingOverride(null);
+        toast.error((error as Error).message);
+      }
+    }
+  };
   // The runtime this chat runs on: the live session's, else the node's, else the default's.
   // Not resolvedBinding's, which is the next send's once a chip override is pending.
   const paneRuntime = assistantBinding?.runtime ?? n?.sessionState?.runtimeId ?? bindingSource?.runtimeId ?? agentStatus?.runtime;
@@ -837,6 +863,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // Snapshot the composer's runtime/model/effort for a send or retry, and
   // clear the pending chip override that this call consumes.
   const consumeBindingMeta = (): SendBindingMeta => {
+    modelSaveVersion.current++;
     if (pendingBindingOverride) setPendingBindingOverride(null);
     // The backend pins the assistant's runtime, model and reasoning; a send
     // asks for none (the node's own binding, as the backend wrote it, goes).
@@ -2082,12 +2109,12 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     ...(blocksCanAnswer ? { send: sendBlockAnswer } : {}),
     followUps: blockFollowUps,
   }), [blockFollowUps, blocksCanAnswer, nodeId, nodeProjectId, sendBlockAnswer]);
-  // A branch that isn't the composer's (a follow-up's, a selection's) runs
-  // on the composer's runtime binding, as its Branch button's does, and
-  // leaves the user on this pane.
+  // A selection can choose its own binding; other branches take the
+  // composer's selection. Both leave the user on this pane.
   const branchBesideComposer = (firstMessage: string, meta: UserSendMeta | undefined, opts: CreateChildChatOptions): void => {
     prepareBranchScroll();
-    void createChildChat(nodeId, firstMessage, { ...meta, ...consumeBindingMeta() }, { ...opts, focus: false }).catch(() => {});
+    const binding = meta?.branchSelection ? {} : consumeBindingMeta();
+    void createChildChat(nodeId, firstMessage, { ...binding, ...meta }, { ...opts, focus: false }).catch(() => {});
   };
   const branchBesideComposerRef = useRef(branchBesideComposer);
   branchBesideComposerRef.current = branchBesideComposer;
@@ -2422,7 +2449,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       try {
         openPagePane({ pageId: mentionNodeId, workspaceId: mentionPageScope.workspaceId, backendConnectionId: mentionPageScope.backendConnectionId, title: name });
       } catch (error) {
-        toast.error(`Could not open ${name}: ${(error as Error).message}`);
+        toast.error(`Couldn’t open ${name}: ${(error as Error).message}`);
       }
     } else {
       // Context/artifact mention — find the artifact by name and open it as the drawer would.
@@ -2441,7 +2468,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           openArtifactPane,
           onLightbox: () => showArtifactInDrawer(artifact.id),
           onPreview: () => showArtifactInDrawer(artifact.id),
-          onError: (message) => toast.error(`Could not open ${artifact.name}: ${message}`),
+          onError: (message) => toast.error(`Couldn’t open ${artifact.name}: ${message}`),
         });
       })();
     }
@@ -2963,9 +2990,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         {!readOnly && <SelectionActions
           containerRef={scrollRef}
           branchAs={branchesOff ? 'new-chat' : 'branch'}
-          onBranch={(q, p, anchorMessageId) => {
+          branchModel={branchesOff ? undefined : { binding: resolvedBinding, agentStatus,
+            connectionId: backendConnectionIdForWorkspace(n.projectId) }}
+          onBranch={(q, p, anchorMessageId, _range, _context, branchSelection) => {
             if (branchesOff) return askInNewChat(q, p);
-            branchBesideComposer(formatQuotedMessage(q, p), { quotedText: q, displayText: p }, { anchorMessageId });
+            branchBesideComposer(formatQuotedMessage(q, p), { quotedText: q, displayText: p, branchSelection }, { anchorMessageId });
           }}
           onComment={(q, body, range) => {
             notePostSelection(range);
@@ -3339,12 +3368,13 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             markOnly={toolbarTier > 0}
             agentStatus={agentStatus}
             resolvedBinding={resolvedBinding}
+            runningBinding={runningBinding}
             catalogCapabilities={catalogCapabilities}
             providerModels={providerModels}
             providers={catalogProviders}
-            isStreaming={streaming}
+            isStreaming={false}
             locked={isAssistantConversation && !currentAssistant}
-            modelMenuOpen={!!modelMenu && !streaming}
+            modelMenuOpen={!!modelMenu}
             onOpenModelMenu={openModelMenu}
             switchHint={claudeWorkflowRunning ? 'Switching the model also stops the running workflow.' : undefined}
             ultracode={ultracode}
@@ -3395,7 +3425,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       <PaneAgentMenus
         agentMenu={agentMenu}
         modelMenu={modelMenu}
-        disabled={streaming || savingAssistantModel}
+        disabled={savingAssistantModel}
+        agentDisabled={streaming || savingAssistantModel}
+        connectionId={backendConnectionIdForWorkspace(n.projectId)}
+        savedBinding={runningBinding}
+        runningModel={streaming && n.runtimeId && n.modelId ? { runtime: n.runtimeId, provider: n.providerId ?? undefined, model: n.modelId } : undefined}
         availableModes={availableModes}
         agentModesLoading={modesLoading}
         agentModesError={modesError}
@@ -3413,27 +3447,19 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         defaultModeId={defaultModeId}
         runtimeId={agentStatus?.runtime}
         onSwitchAgent={(modeId) => void switchAgent(nodeId, modeId)}
-        onSwitchRuntime={(runtimeId) => currentAssistant ? saveAssistantModel({ runtimeId, providerId: null, modelId: null, reasoning: null }) : setPendingBindingOverride({ runtime: runtimeId })}
+        onSwitchRuntime={(runtimeId) => {
+          modelSaveVersion.current++;
+          return currentAssistant ? saveAssistantModel({ runtimeId, providerId: null, modelId: null, reasoning: null }) : setPendingBindingOverride({ runtime: runtimeId });
+        }}
         onSaveProvider={(provider) => {
+          modelSaveVersion.current++;
           if (currentAssistant) return saveAssistantModel({ providerId: provider, modelId: null });
           // Provider change invalidates the pending model (models are
           // provider-scoped); resolution re-derives a valid one.
           setPendingBindingOverride((prev) => ({ ...prev, provider, model: undefined }));
         }}
-        onSaveModel={(model) => {
-          if (currentAssistant) return saveAssistantModel({ modelId: model });
-          setPendingBindingOverride((prev) => ({ ...prev, model }));
-          if (n?.chatId && resolvedBinding.runtime === n.runtimeId) {
-            void saveChatModelSelection(nodeId, { modelId: model }).catch((error) => toast.error(error.message));
-          }
-        }}
-        onSaveReasoning={(reasoning) => {
-          if (currentAssistant) return saveAssistantModel({ reasoning });
-          setPendingBindingOverride((prev) => ({ ...prev, reasoning }));
-          if (n?.chatId && resolvedBinding.runtime === n.runtimeId) {
-            void saveChatModelSelection(nodeId, { reasoning }).catch((error) => toast.error(error.message));
-          }
-        }}
+        onSaveModel={(modelId) => saveComposerSelection({ modelId })}
+        onSaveReasoning={(reasoning) => saveComposerSelection({ reasoning })}
         ultracode={ultracode}
         onSaveUltracode={ultracode ? (enabled) => setChatUltracode(nodeId, enabled) : undefined}
         serviceTier={serviceTier}

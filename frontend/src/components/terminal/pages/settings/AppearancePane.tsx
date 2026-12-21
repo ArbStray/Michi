@@ -21,7 +21,7 @@ import { getElectron } from '../../../../lib/electronBridge';
  */
 const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
   'Interface font', 'Composer size', 'Sidebar timestamps', 'Window glass',
-  'Sidebar glass', 'Single-pane reading width', 'Pane dividers',
+  'Sidebar glass', 'Single-pane reading width',
 ]);
 
 /**
@@ -30,7 +30,7 @@ const ADVANCED_SETTINGS: ReadonlySet<string> = new Set([
  * size covers it) and pane layout.
  */
 const ADVANCED_UNNAMED = ['Sidebar timestamps'];
-const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width', 'Pane dividers'];
+const ADVANCED_UNNAMED_DESKTOP = ['Composer size', 'Single-pane reading width'];
 
 const PALETTE_CHOICES: ReadonlyArray<{ value: TerminalPalette; label: string }> = [
   { value: 'bone', label: 'Bone' },
@@ -291,20 +291,16 @@ export function AppearancePane() {
           <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`}
             control={<Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"
                 onChange={(value) => setPref('sidebarTranslucency', value)} action={<Button size="sm" disabled={glassIsDefault} aria-label="Reset Sidebar glass" onClick={resetGlass}>Reset</Button>} />} />
-          {!phone && <>
-            <SettingsRow label="Single-pane reading width" labelFor={`${id}-reading`}
-              control={<div className="settings-range settings-range--row">
-                <input id={`${id}-reading`} type="range" min={480} max={1280} step={1}
-                  value={prefs.singlePaneContentWidth ?? DEFAULT_PREFS.singlePaneContentWidth!}
-                  disabled={prefs.singlePaneContentWidth === null}
-                  onChange={(event) => setPref('singlePaneContentWidth', Number(event.target.value))} />
-                <span className="settings-range__value">{prefs.singlePaneContentWidth === null ? 'full' : `${prefs.singlePaneContentWidth}px`}</span>
-                <label className="appearance-full-width"><Switch aria-label="Full width" on={prefs.singlePaneContentWidth === null}
-                  onChange={full => setPref('singlePaneContentWidth', full ? null : DEFAULT_PREFS.singlePaneContentWidth)} />Full</label>
-              </div>} />
-            <SettingsRow label="Pane dividers"
-              control={<Switch on={prefs.paneRules} aria-label="Pane dividers" onChange={(value) => setPref('paneRules', value)} />} />
-          </>}
+          {!phone && <SettingsRow label="Single-pane reading width" labelFor={`${id}-reading`}
+            control={<div className="settings-range settings-range--row">
+              <input id={`${id}-reading`} type="range" min={480} max={1280} step={1}
+                value={prefs.singlePaneContentWidth ?? DEFAULT_PREFS.singlePaneContentWidth!}
+                disabled={prefs.singlePaneContentWidth === null}
+                onChange={(event) => setPref('singlePaneContentWidth', Number(event.target.value))} />
+              <span className="settings-range__value">{prefs.singlePaneContentWidth === null ? 'full' : `${prefs.singlePaneContentWidth}px`}</span>
+              <label className="appearance-full-width"><Switch aria-label="Full width" on={prefs.singlePaneContentWidth === null}
+                onChange={full => setPref('singlePaneContentWidth', full ? null : DEFAULT_PREFS.singlePaneContentWidth)} />Full</label>
+            </div>} />}
           </div>}
         </div>
       </section>

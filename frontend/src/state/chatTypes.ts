@@ -184,6 +184,7 @@ export interface UserSendMeta {
   modelId?: string;
   reasoning?: AgentReasoning | null;
   manualModelSelection?: boolean;
+  branchSelection?: import('michi-shared').BranchModelSelection;
   /**
    * The send isn't the composer's (a prompt the ⌘J assistant was asked to
    * send, a reply to a selection): leave the node's composer draft as it is.
@@ -928,6 +929,7 @@ export type ChatAction =
   | { type: 'set-permission-mode'; nodeId: string; mode: import('michi-shared').ChatPermissionMode; approveForMe?: boolean }
   | { type: 'set-ultracode'; nodeId: string; enabled: boolean }
   | { type: 'set-service-tier'; nodeId: string; serviceTier: string | null }
+  | { type: 'model-selection-saved'; nodeId: string; runtimeId: RuntimeId; selection: import('michi-shared').ChatModelSelectionResponse }
   | {
       type: 'bind-chat';
       nodeId: string;
@@ -938,6 +940,7 @@ export type ChatAction =
       providerId?: string | null;
       modelId?: string | null;
       reasoning?: AgentReasoning | null;
+      pendingModelChange?: import('michi-shared').PendingChatModelChange | null;
     }
   | {
       type: 'user-send';

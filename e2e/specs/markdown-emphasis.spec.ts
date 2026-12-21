@@ -6,8 +6,8 @@ declare global {
   interface Window { cjkEmphasisStream?: ReadableStreamDefaultController<Uint8Array> }
 }
 
-const paragraph = '**免费试用不算付费。**12/10 有人遇到强制四周试用。';
-const savedAnswer = `${paragraph}\n\n- **金卡 Uber One offer，不能套用白金的结论。**10/27 已有明确报告。`;
+const paragraph = '**示例文字可以加粗。**12/10 有人更新了示例文档。';
+const savedAnswer = `${paragraph}\n\n- **示例分组 Alpha，不能套用 Beta 的结论。**10/27 已有示例报告。`;
 
 for (const width of [1440, 390]) {
   test.describe(`CJK emphasis at ${width}px`, () => {
@@ -50,20 +50,20 @@ for (const width of [1440, 390]) {
       }, savedAnswer);
       await page.goto('/');
       await openThreadFromSidebar(page, 'Emphasis');
-      await expect(page.locator('.terminal-message-assistant li strong')).toHaveText('金卡 Uber One offer，不能套用白金的结论。');
+      await expect(page.locator('.terminal-message-assistant li strong')).toHaveText('示例分组 Alpha，不能套用 Beta 的结论。');
       await page.locator('[contenteditable="true"]').first().fill('- **用户消息。**后文。');
       await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
       await expect(page.locator('.terminal-message-user strong')).toHaveText('用户消息。');
       await expect.poll(() => page.evaluate(() => !!window.cjkEmphasisStream)).toBe(true);
 
       await page.evaluate((body) => window.cjkEmphasisStream!.enqueue(new TextEncoder().encode(body)),
-        sseBody([{ event: 'chunk', data: { text: `${paragraph}\n\n- **金卡 Uber One offer，不能套用白金的结论。` } }]));
+        sseBody([{ event: 'chunk', data: { text: `${paragraph}\n\n- **示例分组 Alpha，不能套用 Beta 的结论。` } }]));
       const message = page.locator('.terminal-message-assistant').last();
-      await expect(message.locator('p strong').first()).toHaveText('免费试用不算付费。');
+      await expect(message.locator('p strong').first()).toHaveText('示例文字可以加粗。');
       await page.evaluate((body) => window.cjkEmphasisStream!.enqueue(new TextEncoder().encode(body)),
-        sseBody([{ event: 'chunk', data: { text: '**10/27 已有明确报告。' } }]));
-      await expect(message.locator('li strong')).toHaveText('金卡 Uber One offer，不能套用白金的结论。');
-      await expect(message.locator('.prose')).not.toContainText('**');
+        sseBody([{ event: 'chunk', data: { text: '**10/27 已有示例报告。' } }]));
+      await expect(message.locator('li strong')).toHaveText('示例分组 Alpha，不能套用 Beta 的结论。');
+      await expect.poll(async () => (await message.locator('.prose').allTextContents()).join('')).not.toContain('**');
 
       await page.evaluate((body) => {
         window.cjkEmphasisStream!.enqueue(new TextEncoder().encode(body));
@@ -71,18 +71,17 @@ for (const width of [1440, 390]) {
       }, sseBody([{ event: 'done', data: { stopReason: 'end_turn', persisted: true } }]));
       await expect(page.getByRole('button', { name: 'Send (Enter)', exact: true })).toBeVisible();
       await expect(message.locator('[data-markdown-reinterpret-hz]')).toHaveCount(0);
-      await expect(message.locator('p strong')).toHaveText('免费试用不算付费。');
-      await expect(message.locator('li strong')).toHaveText('金卡 Uber One offer，不能套用白金的结论。');
-      await expect(message.locator('.prose')).not.toContainText('**');
-      const strongWeight = await message.locator('li strong').evaluate((el) => getComputedStyle(el).fontWeight);
-      expect(Number(strongWeight)).toBeGreaterThan(400);
+      await expect(message.locator('p strong')).toHaveText('示例文字可以加粗。');
+      await expect(message.locator('li strong')).toHaveText('示例分组 Alpha，不能套用 Beta 的结论。');
+      await expect.poll(async () => (await message.locator('.prose').allTextContents()).join('')).not.toContain('**');
       await page.evaluate(() => document.fonts.ready);
+      await expect.poll(async () => Number(await message.locator('li strong').evaluate((el) => getComputedStyle(el).fontWeight))).toBeGreaterThan(400);
       await message.screenshot({ path: info.outputPath('cjk-emphasis.png') });
 
       // Reopen the saved text through hydration, independent of the live stream.
       await page.reload();
       await openThreadFromSidebar(page, 'Emphasis');
-      await expect(page.locator('.terminal-message-assistant').last().locator('li strong')).toHaveText('金卡 Uber One offer，不能套用白金的结论。');
+      await expect(page.locator('.terminal-message-assistant').last().locator('li strong')).toHaveText('示例分组 Alpha，不能套用 Beta 的结论。');
     });
   });
 }

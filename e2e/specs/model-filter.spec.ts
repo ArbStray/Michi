@@ -79,8 +79,8 @@ test('New chats opens the composer model picker under its chip, inside the windo
   await expect(chip).toContainText('Ox Alpha');
   await chip.click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });
-  await expect(picker.getByRole('button', { name: 'Select model: Ox Alpha' })).toBeVisible();
-  await expect(picker.getByRole('slider', { name: 'Thinking effort' })).toBeVisible();
+  await expect(picker.getByRole('menuitemradio', { name: 'Ox Alpha' })).toBeVisible();
+  await expect(picker.getByRole('menu', { name: 'Effort levels' })).toBeVisible();
 
   const chipBox = (await chip.boundingBox())!;
   const pickerBox = (await picker.boundingBox())!;

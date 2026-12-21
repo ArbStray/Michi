@@ -14,16 +14,12 @@
   font-family: var(--ui-font);
   /* The frame clips what it holds, as a pane's wrapper does: only vertically, so the resize edge over its left side still shows. */
   overflow-y: clip;
-}
-/* Share the preceding pane's edge instead of adding a second pixel beside it. */
-.companion-panel::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -1px;
-  border-left: 1px solid var(--term-line);
-  pointer-events: none;
+  /* Docked, it stands apart from the page by the panes' gap: a transparent
+     border its surface leaves clear, so the frame shows there and the
+     panel's measured width (--companion-dock-width, dockedPanelRoom)
+     includes it. */
+  border-left: var(--term-dashboard-gap, 0px) solid transparent;
+  background-clip: padding-box;
 }
 /* What the frame holds: it fades in as a docked panel opens (paneEntrance) while the frame, opaque, is there at once. */
 .companion-panel__surface {
@@ -40,15 +36,14 @@
   width: auto;
   max-width: none;
   z-index: calc(var(--z-sidebar-scrim) - 1);
-}
-.companion-panel[data-layout='overlay']::before {
-  display: none;
+  border-left: 0;
 }
 .companion-panel__resize {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -3px;
+  /* Centred on the gap, which lies left of the padding box it is placed in. */
+  left: calc(-3px - var(--term-dashboard-gap, 0px) / 2);
   width: 6px;
   z-index: var(--z-sticky);
   cursor: col-resize;
@@ -143,16 +138,6 @@
   font-family: var(--ui-font);
 }
 .companion-caption .companion-link-btn { -webkit-app-region: no-drag; }
-/* The panel's edge (.companion-panel::before) carried up through the topbar on the same pixel. */
-.companion-caption-edge {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -1px;
-  width: 1px;
-  background: var(--term-line);
-  pointer-events: none;
-}
 /* A phone's one row (CompanionHeader compact): the tabs' underline sits on the header's line. */
 .companion-head[data-compact] { padding-top: 2px; }
 .companion-head[data-compact] .companion-head__name { max-width: 30%; }

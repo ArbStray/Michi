@@ -101,7 +101,6 @@ vi.mock('../../state/prefs', async () => {
         showThoughts: false,
         terminalPalette: 'michi',
         terminalDensity: 'compact',
-        paneRules: true,
         focusDim: 0,
         quoteMaxLines: 2,
       },

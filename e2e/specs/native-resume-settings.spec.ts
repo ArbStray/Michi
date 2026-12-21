@@ -24,6 +24,9 @@ test('Model settings retain Native Resume and Native Fork independently for each
         nativeForkByRuntime: forkPreferences, hasRequiredKey: true } });
       return true;
     }
+    if (path === '/agent/runtime-catalog') {
+      await route.fulfill({ json: { models: [], providers: [], capabilities: { models: false, providerModels: false, reasoning: false } } }); return true;
+    }
     if (path === '/agent/options') {
       const body = route.request().postDataJSON();
       if (body.runtime) runtime = body.runtime;
@@ -50,10 +53,9 @@ test('Model settings retain Native Resume and Native Fork independently for each
   const pickRuntime = async (name: string) => {
     await chip.click();
     const defaults = page.getByRole('dialog', { name: 'Model settings' });
-    await defaults.getByRole('button', { name: /^Select runtime:/ }).click();
     await defaults.getByRole('menuitemradio', { name, exact: true }).click();
-    // The pick returns to the summary; Esc there closes the picker.
-    await expect(defaults.getByRole('button', { name: `Select runtime: ${name}` })).toBeVisible();
+    // The chosen runtime stays in this list until Esc closes it.
+    await expect(defaults.getByRole('menuitemradio', { name, exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(defaults).toHaveCount(0);
   };

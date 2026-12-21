@@ -39,6 +39,9 @@ async function fixture(page: Page, initial: ChatPermissionSettings = { global: f
         } });
         return true;
       }
+      if (path.endsWith('/agent/runtime-catalog')) {
+        await route.fulfill({ json: { models: [], providers: [], capabilities: { models: false, providerModels: false, reasoning: false } } }); return true;
+      }
       if (request.method() === 'POST' && path.endsWith('/agent/options')) {
         state.runtimeId = request.postDataJSON().runtime ?? state.runtimeId;
         await route.fulfill({ json: { ok: true } });
@@ -257,7 +260,6 @@ test('a YOLO draft becomes Trust when switched to Pi and sends the displayed mod
   await selectMode(page, 'YOLO');
   const settings = await openSettings(page);
   await settings.getByRole('button', { name: /^New chats/ }).click();
-  await page.getByRole('button', { name: /^Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await expect.poll(() => state.runtimeId).toBe('pi');
   await leaveSettings(page);
@@ -277,7 +279,6 @@ test('an existing Codex chat keeps YOLO after the default runtime switches to Pi
   await finishTurn(page);
   const settings = await openSettings(page);
   await settings.getByRole('button', { name: /^New chats/ }).click();
-  await page.getByRole('button', { name: /^Select runtime:/ }).click();
   await page.getByRole('menuitemradio', { name: 'pi', exact: true }).click();
   await leaveSettings(page);
   await expect(page.getByRole('button', { name: 'Permissions: YOLO', exact: true })).toBeVisible();

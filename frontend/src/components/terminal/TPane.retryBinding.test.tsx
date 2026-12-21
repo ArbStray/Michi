@@ -114,7 +114,7 @@ vi.mock('../../state/prefs', async () => {
     usePrefs: () => ({
       prefs: {
         fontFamily: 'sans', showThoughts: false, terminalPalette: 'michi',
-        terminalDensity: 'compact', paneRules: true, focusDim: 0, quoteMaxLines: 2, enableFollowUps: true,
+        terminalDensity: 'compact', focusDim: 0, quoteMaxLines: 2, enableFollowUps: true,
       },
     }),
   };

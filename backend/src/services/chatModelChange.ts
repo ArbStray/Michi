@@ -1,4 +1,4 @@
-import { isReasoningLevel, parsePendingChatModelChange, type PendingChatModelChange, type RuntimeWarning } from 'michi-shared';
+import { isReasoningLevel, parsePendingChatModelChange, type ChatModelSelectionResponse, type PendingChatModelChange, type RuntimeWarning } from 'michi-shared';
 import type { AgentSession } from '../agents/types';
 import { getRuntime } from '../agents/registry';
 import { getModelReasoningOptions } from '../agents/modelReasoning';
@@ -60,6 +60,12 @@ export function chatModelSelection(node: NodeRow, userId?: string) {
     reasoning: pending ? pending.reasoning : profile.reasoning };
 }
 
+export function chatModelSelectionResponse(node: NodeRow): ChatModelSelectionResponse {
+  return { currentModelId: node.model_id ?? null,
+    reasoning: isReasoningLevel(node.reasoning) ? node.reasoning : null,
+    pendingModelChange: pendingChatModel(node) };
+}
+
 function changed(node: NodeRow): void {
   recordStructureChange({ entity: 'node', op: 'updated', workspaceId: node.workspace_id,
     treeId: node.tree_id ?? undefined, nodeId: node.id });
@@ -94,6 +100,12 @@ export async function queueChatModelChange(node: NodeRow, patch: { modelId?: str
   if (source === 'agent' && !userSentRunningTurn(node.id)) throw new Error('The user’s turn has ended.');
   const selection: PendingChatModelChange = { runtimeId: runtime.id, modelId,
     reasoning: options.value ?? null, source };
+  const running = chatModelSelection({ ...node, pending_model_change: null }, userId);
+  // A model without reasoning levels resolves to null; it still matches the running selection.
+  if (selection.modelId === running.modelId && (selection.reasoning === null || selection.reasoning === running.reasoning)) {
+    clearPendingChatModel(node);
+    return selection;
+  }
   getDb().prepare('UPDATE nodes SET pending_model_change = ? WHERE id = ?').run(JSON.stringify(selection), node.id);
   changed(node);
   return selection;

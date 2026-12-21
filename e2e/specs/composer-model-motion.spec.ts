@@ -87,10 +87,9 @@ async function record(page: Page) {
 
 test('the dial\'s needle sweeps to the new level without passing it, and lands at once under reduced motion', async ({ page }) => {
   const { trigger, picker } = await boot(page);
-  const effort = picker.getByRole('slider', { name: 'Thinking effort' });
-  await effort.focus();
+  const effort = picker.getByRole('menuitemradio', { name: 'High', exact: true });
   const read = await record(page);
-  await effort.press('End');
+  await effort.click();
   await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '1');
   // The needle runs on motion's frame loop, which getAnimations() does not list.
   await expect.poll(() => needleAngle(trigger)).toBeCloseTo(390, 0);
@@ -105,7 +104,8 @@ test('the dial\'s needle sweeps to the new level without passing it, and lands a
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const readReduced = await record(page);
-  await effort.press('Home');
+  await trigger.click();
+  await picker.getByRole('menuitemradio', { name: 'Low', exact: true }).click();
   await expect(trigger.locator('.composer-model-trigger-gauge')).toHaveAttribute('data-effort', '0');
   await page.waitForTimeout(150);
   const reduced = [...new Set((await readReduced()).map((f) => Math.round(f.angle!)))];
@@ -116,9 +116,8 @@ test('the dial\'s needle sweeps to the new level without passing it, and lands a
 test('another model swaps its mark and name in place without the button going dark, and its width settles with no ellipsis', async ({ page }) => {
   const { trigger, picker } = await boot(page);
   const pick = async (name: string) => {
-    await picker.getByRole('button', { name: /Select model:/ }).click();
     const read = await record(page);
-    await picker.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).click();
+    await picker.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }).first().click();
     await expect(trigger).toContainText(name);
     await settled(trigger);
     await page.waitForTimeout(300);

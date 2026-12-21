@@ -2279,6 +2279,8 @@ describe('auto-branch behavior (real provider)', () => {
     const named = await ensuredFor({ runtimeId: 'claude' });
     expect(named).toMatchObject({ runtimeId: 'claude' });
     expect(named.modelId).toBeUndefined();
+    const branchSelection = { runtimeId: 'claude', modelId: 'sonnet', reasoning: 'high' as const };
+    expect(await ensuredFor({ branchSelection })).toMatchObject({ branchSelection, runtimeId: 'claude', modelId: 'sonnet', reasoning: 'high' });
     const agent = await ensuredFor(undefined, { primaryAgent: { backendConnectionId: 'local', definitionId: 'implementer' } });
     expect(agent.runtimeId).toBeUndefined();
   });

@@ -18,6 +18,8 @@ import { usePaneViewState } from './PaneViewState';
 import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
+import type { BranchModelSelection } from 'michi-shared';
+import { resolveNodeBinding } from '../../state/nodeBindingResolution';
 import { findTreeIdForNode } from '../../state/tree';
 import './FilePane.css';
 
@@ -117,7 +119,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const { projects } = useChatProjects();
   const { focusPane, updatePaneItem, createChildChat, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
-  useChatStore();
+  const { agentStatus, agentStatusConnectionId } = useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
   const project = projects.find((candidate) => candidate.id === item.projectId);
   const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id);
@@ -203,13 +205,13 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   }, [projects, getTargetNodes]);
 
   const handleBranch = useCallback(
-    (quoted: string, prompt: string, _anchorMessageId?: string, _range?: Range, context?: unknown) => {
+    (quoted: string, prompt: string, _anchorMessageId?: string, _range?: Range, context?: unknown, branchSelection?: BranchModelSelection) => {
       const selection = validatedSelection(context);
       if (!selection?.target) return false;
       void createChildChat(
         selection.target.nodeId,
         formatQuotedMessage(quoted, prompt, selection.source),
-        { quotedText: quoted, displayText: prompt, quoteSource: selection.source },
+        { quotedText: quoted, displayText: prompt, quoteSource: selection.source, ...(branchSelection ? { branchSelection } : {}) },
       ).catch(() => {});
       return true;
     },
@@ -442,6 +444,13 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           selectionDraftKey={feedbackDraftKey}
           containerRef={contentScrollRef}
           onBranch={handleBranch}
+          branchModel={(context) => {
+            const target = (context as CapturedFileSelection | null)?.target;
+            const node = target && nodeStore.getNode(target.nodeId);
+            if (!node || !target) return undefined;
+            const status = target.backendConnectionId === agentStatusConnectionId ? agentStatus : null;
+            return { binding: resolveNodeBinding(node, status), agentStatus: status, connectionId: target.backendConnectionId };
+          }}
           onComment={handleComment}
           captureSelectionContext={captureSelectionContext}
           renderSelectionContext={renderSelectionContext}

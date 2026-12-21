@@ -311,15 +311,15 @@ test('workspace, agent and model pickers share selection mark, pressed trigger, 
     expect(await settledBackground(), `${name} menu leaves the composer's focused background`).toBe(focusedBackground);
     await page.mouse.move(2, 890);
     await expect(trigger).toHaveCSS('background-color', hover);
-    if (name === 'model') await surface.getByRole('button', { name: /Select runtime:/ }).click();
-    await page.mouse.move(2, 890);
+      await page.mouse.move(2, 890);
     const selected = name === 'workspace'
       ? surface.getByRole('menuitem', { name: /Menu implementation/ })
       : name === 'agent'
         ? surface.getByRole('menuitem', { name: /Default Agent/ })
-        : surface.getByRole('menuitemradio', { checked: true });
+        // A model row is the radio plus its pin, shortcut and check; the list opens highlighted on it.
+        : surface.locator('.composer-picker-model').filter({ has: page.getByRole('menuitemradio', { checked: true }) }).first();
     expect(await selectedMark(selected), `${name} marks the selection with a trailing check`).toBe(true);
-    await expect(selected).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    if (name !== 'model') await expect(selected).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await surface.screenshot({ path: info.outputPath(`${name}-picker.png`) });
     await trigger.click();
     await expect(surface).toHaveCount(0);

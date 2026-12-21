@@ -56,7 +56,6 @@ export default function BotModeContent({ onSearch }: { onSearch?: () => void }) 
           widthMode: prefs.paneWidthMode,
           defaultPaneWidth: prefs.defaultPaneWidth,
           reduceMotion: prefersReducedMotion(prefs.reduceMotion),
-          paneRules: prefs.paneRules,
         }}
       />
       <BotModeDialogs />

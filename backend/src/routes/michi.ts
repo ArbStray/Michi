@@ -1,6 +1,6 @@
 import { setSessionHandoffReceipt } from '../services/handoffReceipt';
-import type { HandoffReceipt } from 'michi-shared';
-import { clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
+import { isReasoningLevel, type HandoffReceipt } from 'michi-shared';
+import { chatModelSelectionResponse, clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
 import { refuseBotSelection, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
 import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
 import { beginSse } from "../services/httpSse";
@@ -1030,6 +1030,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 currentModeId: session.currentModeId ?? null,
                 sessionState: session.getSessionState?.(),
                 runtimeId: session.runtimeId,
+                pendingModelChange: pendingChatModel(getNode(resolvedNodeId)!),
             });
         } catch (err) {
             console.warn(`session/load failed for ${chatId}:`, err);
@@ -1045,7 +1046,20 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         if (refuseCheckinNode(res, nodeId, req.body?.chatId, req.body?.parentChatId)) return;
         const routeStart = Date.now();
         startupMark("ensure_session_route_start", { nodeId });
-        const body = (req.body ?? {}) as Record<string, unknown>;
+        const body = { ...(req.body ?? {}) } as Record<string, unknown>;
+        if (body.branchSelection !== undefined) {
+            const selection = body.branchSelection;
+            if (!selection || typeof selection !== 'object' || Array.isArray(selection)
+                || !('runtimeId' in selection) || typeof selection.runtimeId !== 'string' || !selection.runtimeId.trim()
+                || !('modelId' in selection) || typeof selection.modelId !== 'string' || !selection.modelId.trim()
+                || ('providerId' in selection && typeof selection.providerId !== 'string')
+                || ('reasoning' in selection && selection.reasoning != null && !isReasoningLevel(selection.reasoning))) {
+                return res.status(400).json({ error: 'Invalid branch model selection' });
+            }
+            Object.assign(body, { runtimeId: selection.runtimeId, modelId: selection.modelId,
+                providerId: 'providerId' in selection ? selection.providerId : undefined,
+                reasoning: 'reasoning' in selection ? selection.reasoning : undefined, manualModelSelection: true });
+        }
         if (body.crewMemoryMode !== undefined && !isCrewMemoryMode(body.crewMemoryMode)) {
             return res.status(400).json({ error: "Invalid Crew memory mode" });
         }
@@ -1123,6 +1137,38 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             let branchBoundary: BranchBoundary | undefined;
             let branchContext: ReturnType<typeof toBranchContext> | undefined;
             const row = getNode(nodeId);
+            const freshBranch = !!row?.parent_node_id && !row.acp_session_id && !row.external_session_id;
+            // Only a selection the user made for this branch is checked against the catalog;
+            // one inherited from the parent was validated when the parent bound it.
+            const explicitBranchSelection = body.branchSelection !== undefined || body.manualModelSelection === true;
+            if (body.branchSelection !== undefined && !freshBranch) {
+                // A lost ensure-session response can resend the creation request.
+                const sameSelection = row?.parent_node_id && body.runtimeId === row.runtime_id && body.modelId === row.model_id
+                    && (body.providerId === undefined || normalizeSignaturePart(body.providerId) === row.provider_id)
+                    && (body.reasoning === undefined || normalizeReasoning(body.reasoning) === normalizeReasoning(row.reasoning));
+                if (!sameSelection) return res.status(400).json({ error: 'A branch selection requires a new branch' });
+                body.manualModelSelection = false;
+            }
+            if (freshBranch && row) {
+                // Resolve the durable, owner-scoped cut before reading the parent's selection.
+                branchBoundary = resolveBranchBoundary({ childNodeId: nodeId, parentNodeId: parentChatId, userId: michiUserId });
+                const parent = branchBoundary && getNode(branchBoundary.parentNodeId);
+                if (parent && (parent.workspace_id !== row.workspace_id || parent.tree_id !== row.tree_id)) {
+                    return res.status(409).json({ code: 'BRANCH_PARENT_UNAVAILABLE', error: 'The branch parent is outside this thread.' });
+                }
+                const next = parent && pendingChatModel(parent);
+                if (parent && body.manualModelSelection !== true
+                    && (!body.runtimeId || body.runtimeId === parent.runtime_id)
+                    && (!body.providerId || body.providerId === parent.provider_id)) {
+                    body.runtimeId ??= parent.runtime_id;
+                    body.providerId ??= parent.provider_id;
+                    if (next) Object.assign(body, { modelId: next.modelId, reasoning: next.reasoning });
+                    else {
+                        body.modelId ??= parent.model_id;
+                        body.reasoning ??= parent.reasoning;
+                    }
+                }
+            }
             const pending = row && pendingChatModel(row);
             const explicitSelection = body.manualModelSelection === true
                 || (body.runtimeId && body.runtimeId !== row?.runtime_id)
@@ -1171,7 +1217,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 ?? boundSignature?.runtimeId ?? cfg.runtime;
             const runtime = getRuntime(runtimeId);
             if (!runtime) {
-                return res.status(500).json({ error: `Unknown agent runtime: ${runtimeId}` });
+                return res.status(freshBranch ? 400 : 500).json({ error: `Unknown agent runtime: ${runtimeId}` });
             }
             const persistedBinding = nativeResumeIdFor(runtime, row);
             const liveSession = sessionRegistry.getSessionForOwner(nodeId, chatOwner(nodeId), req.user?.id ?? null)
@@ -1220,7 +1266,19 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     && (liveSession.currentModelId ?? null) === targetSignature.modelId
                     && signaturesEqual(boundSignature, targetSignature);
                 if (!settingsAlreadyValidated) {
+                    const validateBranchSelection = freshBranch && explicitBranchSelection;
+                    if (validateBranchSelection && targetSignature.modelId) {
+                        const models = runtime.listModels ? await runtime.listModels({ provider: targetSignature.providerId ?? undefined }) : [];
+                        if ((body.branchSelection !== undefined || body.manualModelSelection === true || runtime.capabilities.models || runtime.capabilities.providerModels)
+                            && !models.some(model => model.id === targetSignature.modelId)) {
+                            return res.status(400).json({ error: 'Choose a model listed for this conversation’s runtime and provider.' });
+                        }
+                    }
                     const effort = await getModelReasoningOptions(runtime, targetSignature.modelId, targetSignature.providerId, requestedReasoning);
+                    if (validateBranchSelection && (effort.modelId !== targetSignature.modelId
+                        || (body.reasoning != null && (!isReasoningLevel(body.reasoning) || !effort.levels.includes(body.reasoning))))) {
+                        return res.status(400).json({ error: 'This model does not support the requested selection.' });
+                    }
                     targetSignature.modelId = effort.modelId ?? targetSignature.modelId;
                     targetSignature.reasoning = effort.value ?? null;
                 }
@@ -1291,7 +1349,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             // branch cut rather than inheriting the parent's current tail.
             if (!session && transcript.length === 0) {
                 try {
-                    branchBoundary = resolveBranchBoundary({
+                    branchBoundary ??= resolveBranchBoundary({
                         childNodeId: nodeId,
                         parentNodeId: parentChatId,
                         userId: michiUserId,
@@ -1462,6 +1520,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 modelId: targetSignature.modelId,
                 reasoning: targetSignature.reasoning,
                 lastUsedUpdated,
+                pendingModelChange: pendingChatModel(getNode(nodeId)!),
                 resumeFingerprint: null,
                 resumeStrategy,
                 resumeReason,
@@ -2202,11 +2261,11 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const session = getSessionByIdentifier(req.params.chatId, req.user?.id ?? null);
             const row = getNode(nodeId);
             if (req.body?.defer === true && row) {
-                const pending = await queueChatModelChange(row, {
+                await queueChatModelChange(row, {
                     ...(typeof modelId === 'string' ? { modelId } : {}),
                     ...(req.body.reasoning !== undefined ? { reasoning: req.body.reasoning } : {}),
                 }, 'user', req.user?.id);
-                return res.json({ ok: true, currentModelId: pending.modelId, reasoning: pending.reasoning });
+                return res.json({ ok: true, ...chatModelSelectionResponse(getNode(nodeId)!) });
             }
             if (!session?.setModel || !row) {
                 return res.status(400).json({ error: "Active session does not support runtime model switching" });
@@ -2216,7 +2275,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             }
             await setChatSessionModel(row, session, modelId);
             clearPendingChatModel(row);
-            res.json({ ok: true, currentModelId: modelId });
+            res.json({ ok: true, ...chatModelSelectionResponse(getNode(nodeId)!) });
         } catch (err) {
             res.status(500).json({ error: (err as Error).message });
         } finally {

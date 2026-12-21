@@ -8,7 +8,7 @@ import { UNKNOWN_RUNTIME_DESCRIPTOR } from 'michi-runtime/internal/core/descript
 import type { ChatStreamEvent } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { getNode, saveNode, saveTree, saveWorkspace } from '../src/services/dbRepository';
-import { applyChatModelChange, applyPendingChatModel, hasPendingChatModel, pendingChatModel, queueChatModelChange } from '../src/services/chatModelChange';
+import { applyChatModelChange, applyPendingChatModel, chatModelSelectionResponse, hasPendingChatModel, pendingChatModel, queueChatModelChange } from '../src/services/chatModelChange';
 import { chatSettingsTool } from '../src/services/chatSettings';
 import { ChatManager } from '../src/services/chatManager';
 import { clearAllSessions, registerSession } from '../src/agents/sessionRegistry';
@@ -190,6 +190,53 @@ test('disconnect and database reopen keep the selection until a prompt consumes 
   assert.equal(pendingChatModel(getNode(id)!)?.modelId, 'large');
   await send('reconnected');
   assert.equal(sent[0].model, 'large');
+});
+
+test('a picker response keeps the running binding separate and choosing it again clears pending', async () => {
+  await queueChatModelChange(getNode(id)!, { modelId: 'large', reasoning: 'high' }, 'user');
+  assert.deepEqual(chatModelSelectionResponse(getNode(id)!), {
+    currentModelId: 'small', reasoning: 'low',
+    pendingModelChange: { runtimeId, modelId: 'large', reasoning: 'high', source: 'user' },
+  });
+  await queueChatModelChange(getNode(id)!, { modelId: 'small' }, 'user');
+  assert.equal(pendingChatModel(getNode(id)!)?.reasoning, 'high');
+  await queueChatModelChange(getNode(id)!, { reasoning: 'low' }, 'user');
+  assert.deepEqual(chatModelSelectionResponse(getNode(id)!), {
+    currentModelId: 'small', reasoning: 'low', pendingModelChange: null,
+  });
+  await send('same-selection');
+  assert.deepEqual(switched, []);
+});
+
+for (const accepted of [true, false]) test(`a ${accepted ? 'successful' : 'rejected'} steer retains a deferred selection without a runtime switch`, async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const streaming = new Promise<void>(resolve => { entered = resolve; });
+  const delivered: string[] = [];
+  current.steer = async text => {
+    delivered.push(text);
+    return accepted ? { accepted: true, pending: true } : { accepted: false, reason: 'invisible' };
+  };
+  current.send = async function* () {
+    yield { kind: 'chunk', text: 'Working' };
+    entered();
+    await gate;
+    yield { kind: 'turn_end', stopReason: 'end_turn' };
+  };
+  const started = await hub.startTurn({ chatId: id, nodeId: id, turnId: 'steer-current', text: 'Go', session: current });
+  await streaming;
+  try {
+    await queueChatModelChange(getNode(id)!, { modelId: 'large' }, 'user');
+    assert.equal((await hub.steer(id, 'Keep going')).accepted, accepted);
+    assert.deepEqual(delivered, ['Keep going']);
+    assert.deepEqual(switched, []);
+    assert.equal(pendingChatModel(getNode(id)!)?.modelId, 'large');
+    assert.equal(hub.activeOwnerTurnId(id), 'steer-current');
+  } finally {
+    release();
+    await started.done;
+  }
 });
 
 test('invalid runtime models/efforts and non-user turns cannot write a pending selection', async () => {

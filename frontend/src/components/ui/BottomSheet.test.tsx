@@ -63,3 +63,12 @@ describe('BottomSheet over the on-screen keyboard', () => {
     expect(placement(new FakeViewport(800, 0, 1))).toEqual({ bottom: '', maxHeight: '' });
   });
 });
+
+it('keeps an already-focused composer field when preserveFocus is requested', () => {
+  const field = document.createElement('textarea'); document.body.append(field); field.focus();
+  try {
+    const view = render(<BottomSheet open preserveFocus onClose={() => {}} aria-label="Models"><button type="button">Deep</button></BottomSheet>);
+    expect(document.activeElement).toBe(field);
+    view.unmount(); expect(document.activeElement).toBe(field);
+  } finally { field.remove(); }
+});

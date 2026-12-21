@@ -36,16 +36,19 @@ test('a reloaded remote picker restores its local file before the SSH catalog an
   const openModels = async () => {
     await page.getByTestId('workspace-row-remote:ssh-models:ws').getByText('Remote models', { exact: true }).click();
     await page.getByRole('button', { name: /^Model settings:/ }).first().click();
-    await page.getByRole('button', { name: /Select model:/ }).click();
   };
   await page.goto('/');
   await openModels();
   await expect(page.getByRole('menuitemradio', { name: 'Cached remote model' })).toBeVisible();
   await expect.poll(() => page.evaluate(async () => {
-    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('runtime-catalog-v1');
-    for await (const handle of dir.values()) {
-      if (handle.kind === 'file' && (await (await handle.getFile()).text()).includes('Cached remote model')) return true;
-    }
+    // The file is written after the catalog answers; until then the folder may not exist.
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('runtime-catalog-v1').catch(() => null);
+    if (!dir) return false;
+    try {
+      for await (const handle of dir.values()) {
+        if (handle.kind === 'file' && (await (await handle.getFile()).text()).includes('Cached remote model')) return true;
+      }
+    } catch { /* A write in progress can swap the file while it is listed; poll again. */ }
     return false;
   })).toBe(true);
   holdRefresh = true;

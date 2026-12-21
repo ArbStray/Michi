@@ -17,6 +17,13 @@
   font-family: var(--ui-font);
 }
 
+/* With a Bot open, its panes and the right panel stand apart by the strip's
+   gap, and the frame shows between them, as on the Dashboard. */
+.bot-mode--panes {
+  gap: var(--term-dashboard-gap, 0px);
+  background: transparent;
+}
+
 .bot-mode__empty {
   flex: 1;
   min-width: 0;
@@ -60,10 +67,6 @@
   box-sizing: border-box;
   color: var(--term-muted);
   font-size: var(--fs-lg);
-}
-/* The caption carries on the divider its conversation draws below it. */
-.bot-mode[data-pane-rules] .bot-mode__strip .bot-mode__caption {
-  border-right: var(--term-pane-divider, 1px solid var(--term-line));
 }
 .bot-mode__pane[data-focused] .bot-mode__caption { color: var(--term-fg); }
 .bot-mode__caption-title {

@@ -39,6 +39,9 @@ for (const runtimes of [['codex', 'claude'], []]) {
           capabilities: { apiKeys: false, modes: false, permissions: false, models: false, providerModels: false, reasoning: false, warmSessions: false },
           availableRuntimes: runtimes.map(id => ({ id, label: id === 'codex' ? 'Codex' : 'Claude Code', available: true })) } }); return true;
       }
+      if (url.pathname === '/api/backend-connections/remote-c/proxy/agent/runtime-catalog') {
+        await route.fulfill({ json: { models: [], providers: [], capabilities: { models: false, providerModels: false, reasoning: false } } }); return true;
+      }
       if (url.pathname === '/api/backend-connections/remote-c/proxy/agent/options') {
         selectedRuntime = request.postDataJSON().runtime; runtimeChanges.push(selectedRuntime);
         await route.fulfill({ json: { ok: true } }); return true;
@@ -78,10 +81,9 @@ for (const runtimes of [['codex', 'claude'], []]) {
       await editor.fill('Draft for the remote workspace');
       await page.getByRole('button', { name: /^Model settings:/ }).click();
       const picker = page.getByRole('dialog', { name: 'Model settings' });
-      await expect(picker.getByRole('button', { name: /Select runtime: Codex/ })).toBeVisible();
-      await picker.getByRole('button', { name: /Select runtime:/ }).click();
+      await expect(picker.getByRole('menuitemradio', { name: 'Codex', exact: true })).toBeVisible();
       await page.getByRole('menuitemradio', { name: 'Claude Code', exact: true }).click();
-      await expect(picker.getByRole('button', { name: /Select runtime: Claude Code/ })).toBeVisible();
+      await expect(picker.getByRole('menuitemradio', { name: 'Claude Code', exact: true })).toBeVisible();
       expect(runtimeChanges).toEqual(['claude']);
       await expect(editor).toHaveText('Draft for the remote workspace');
     }

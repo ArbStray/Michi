@@ -106,6 +106,7 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     case 'dequeue-message':
     case 'mark-queue-errored':
     case 'resume-queue':
+    case 'model-selection-saved':
       return [action.nodeId];
     default: {
       const unknown: never = action;

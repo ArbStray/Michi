@@ -123,7 +123,6 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Window glass', description: 'Turn off if drawers or the command palette flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
       { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
       { label: 'Single-pane reading width', keywords: ['reading', 'width', 'layout.singlePaneWidth'] },
-      { label: 'Pane dividers', keywords: ['lines', 'hairline', 'borders', 'chrome rules', 'theme.rules'] },
     ]),
     ...entries('notifications', undefined, [
       { label: 'Notify me', description: 'One level for every notification: all, only when something needs you, or off.', keywords: ['notifications', 'notify', 'alerts', 'approval', 'questions', 'needs you', ...AGENT_WORDS] },

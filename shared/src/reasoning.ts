@@ -1,6 +1,14 @@
 export const REASONING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type RuntimeReasoning = typeof REASONING_LEVELS[number];
 
+/** A selection owned by a new branch, independent of its parent conversation. */
+export interface BranchModelSelection {
+  runtimeId: string;
+  providerId?: string;
+  modelId: string;
+  reasoning?: RuntimeReasoning | null;
+}
+
 export interface ModelReasoningCapabilities {
   supportsReasoning?: boolean;
   /** Omitted means unknown; an empty list explicitly means not configurable. */

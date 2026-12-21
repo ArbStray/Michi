@@ -116,3 +116,4 @@ export type * from './search';
 export * from './uiCommands';
 export * from './bots';
 export * from './handoffReceipt';
+export * from './modelPicker';

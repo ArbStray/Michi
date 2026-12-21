@@ -28,7 +28,6 @@ const PENDING = {
   'no Oops': {},
   'write Couldn’t': {
     'components/NewWorkspaceDialog.tsx': 1,
-    'components/terminal/ComposerModelPicker.tsx': 1,
     'components/terminal/ComposerPermissionControl.tsx': 2,
     'components/terminal/CrewMemoryControl.tsx': 2,
     'components/terminal/DiffModal.tsx': 1,
@@ -37,7 +36,6 @@ const PENDING = {
     'components/terminal/InterruptedTurnsNotice.tsx': 2,
     'components/terminal/Lightbox.tsx': 1,
     'components/terminal/MessageBlock.tsx': 2,
-    'components/terminal/TPane.tsx': 3,
     'components/terminal/TerminalShell.tsx': 1,
     'components/terminal/WarmFailedBanner.tsx': 1,
     'components/terminal/agentRuns/AgentRunControls.tsx': 4,
@@ -206,6 +204,7 @@ function isTechnicalTerm(node, text, fileName) {
   const name = fileName.split(sep).join('/');
   if ([MODEL_COPY, INTERNAL_COPY, CODE_COPY].some((allowlist) => Object.entries(allowlist)
     .some(([path, texts]) => name.endsWith(path) && texts.includes(text)))) return true;
+  if (ts.isTemplateHead(node) && /^[?&][a-z][\w.-]*=$/i.test(text)) return true;
   let parent = node.parent;
   if (ts.isTemplateSpan(parent)) parent = parent.parent;
   if (ts.isTemplateExpression(parent)) parent = parent.parent;
@@ -375,6 +374,7 @@ describe('the frontend’s button names and failure words', () => {
       "type Kind = 'node'; console.warn('unknown node'); // Archived nodes",
       "const labels = ['nodes']; const label = 'nodes' as const;",
       '<Widget caption="nodes" /><span>node-details</span>;',
+      'const query = `&nodes=${ids}`;',
     ].join('\n');
     expect(copyFindings(probe, 'probe.tsx')).toEqual({
       'call it a chat': ['1: Merge selected nodes', '2: node ·', '3: node', '3: Archived nodes', '9: nodes', '9: nodes', '10: nodes', '10: node-details'],
