@@ -31,6 +31,7 @@ import {
 } from 'michi-shared';
 import { isAssistantWorkspace } from '../../assistant/identity';
 import { getDb, runInTransaction } from '../db';
+import { requestAgentOwner } from '../agentOwner';
 import { getAiGlobalContext, getNode } from '../dbRepository';
 import { log } from '../logger';
 import { oweWake } from '../wakes/wakeStore';
@@ -531,6 +532,7 @@ export function renderPeerReply(wake: WakeRecord): RenderedWake | WakeVerdict {
   const event = eventOf(row);
   if (!event) return { state: 'undeliverable', detail: 'reply_unreadable' };
   if (!isAssistantWorkspace(row.workspace_id) && !getAiGlobalContext(row.workspace_id, row.owner_user_id ?? undefined)) return { state: 'undeliverable', detail: 'navigation_disabled' };
+  const sessionOwnerUserId = requestAgentOwner(row.owner_user_id ?? undefined);
   const machine = connectionName(row.connection_id);
   const request = JSON.parse(row.request) as Pick<PeerWriteRequestV1, 'args'>;
   const workspaceRef = request.args.workspaceId ? `remote:${encodeURIComponent(row.connection_id)}:${encodeURIComponent(request.args.workspaceId)}` : '';
@@ -552,7 +554,7 @@ export function renderPeerReply(wake: WakeRecord): RenderedWake | WakeVerdict {
       FOLDED_TURN_NOTE,
     ].join('\n') + THREAD_MESSAGE_BODY_MARKER + (declined ? `Declined on ${machine}. Nothing was ${about === 'agent_run' ? 'started' : 'created'}.` : event.text);
     // A Run's result names the thread that holds it there, which the window opens with the Run in view.
-    return { text, displayText: text, userMetadata: { threadMessage: {
+    return { text, displayText: text, sessionOwnerUserId, userMetadata: { threadMessage: {
       fromNodeId: event.thread?.nodeId ?? workspaceRef, fromTitle: sanitizeThreadTitle(fromTitle), kind: 'reply', fromMachine: machine, hop: row.reply_hop, about,
       ...(declined ? { declined: true as const } : { outcome: event.outcome as Exclude<typeof event.outcome, 'declined'> }),
       ...(event.run ? { fromRunId: event.run.runId } : {}),
@@ -585,6 +587,7 @@ export function renderPeerReply(wake: WakeRecord): RenderedWake | WakeVerdict {
   return {
     text,
     displayText: text,
+    sessionOwnerUserId,
     userMetadata,
     beganDetail: event.outcome,
     // Another machine's agent wrote it, after whatever it read there.

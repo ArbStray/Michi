@@ -22,6 +22,7 @@ import {
 } from '../src/services/wakes/wakeDispatcher';
 import { WakeSourceRegistry, type RenderedWake, type WakeSource, type WakeVerdict } from '../src/services/wakes/wakeSources';
 import { getWake, oweWake, recordWakeFailure, type NewWake, type WakeRecord, type WakeSourceKind } from '../src/services/wakes/wakeStore';
+import { createPeerReplyWakeSource, peerReplyWakeId, recordPeerReply } from '../src/services/crossMachine/crossMachineWrites';
 
 const WS = 'ws-1';
 const NODE = 'chat-1';
@@ -204,6 +205,37 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('WakeDispatcher delivery', () => {
+  for (const op of ['send_message', 'start_thread', 'start_run', 'create_scheduled_job']) {
+    test(`a ${op} reply opens the desktop caller's session when its stored owner is null`, async () => {
+      getDb().prepare('UPDATE workspaces SET owner_user_id = NULL WHERE id = ?').run(WS);
+      getDb().prepare(`INSERT INTO peer_outbound_requests
+        (request_id, connection_id, machine_id, op, request, owner_user_id, workspace_id,
+         caller_node_id, caller_turn_id, reply_hop, wake, state, created_at, updated_at)
+        VALUES ('request-1', 'connection-1', 'machine-1', ?, ?, NULL, ?, ?, 'caller-turn', 2, 1, 'started', 1, 1)`)
+        .run(op, JSON.stringify({ args: { workspaceId: 'remote-workspace', text: 'Check progress', title: 'Progress' } }), WS, NODE);
+      const id = recordPeerReply('machine-1', {
+        requestId: 'request-1', seq: 1, outcome: 'completed', text: 'Received', truncated: false, at: T0,
+        thread: { nodeId: 'remote:connection-1:remote-node', title: 'Progress', workspaceName: 'Remote', turnId: 'remote-turn' },
+      }, T0);
+      assert.equal(id, peerReplyWakeId('request-1'));
+      const h = harness({ sources: [createPeerReplyWakeSource()] });
+      try {
+        h.dispatcher.schedule(id!);
+        await settle();
+        assert.deepEqual(h.opens, [{ ownerUserId: 'local-user', workspaceId: WS, nodeId: NODE }]);
+        assert.equal(h.hub.starts.length, 1);
+        assert.equal(h.hub.starts[0]!.turnId, 'peer-reply-request-1');
+        assert.match(h.hub.starts[0]!.text, /Received/);
+        assert.equal(getWake(id!), null);
+        h.dispatcher.schedule(id!);
+        await settle();
+        assert.equal(h.hub.starts.length, 1, 'the reply starts only once');
+      } finally {
+        h.dispatcher.stop();
+      }
+    });
+  }
+
   test('a wake is delivered once its turn begins, while the turn never ends', async () => {
     owe('w1');
     const h = harness();
