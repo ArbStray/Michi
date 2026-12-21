@@ -23,7 +23,7 @@ import { SettingsToc } from './SettingsToc';
 import { DUR } from '../../../motion/tokens';
 import { Button } from '../../ui/controls';
 import { PhoneSettingsMenu } from './PhoneSettingsMenu';
-import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsGroupTitle, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
+import { SETTINGS_GROUPS, SETTINGS_PAGES, isSettingsPage, settingsGroupTitle, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
 import { subscribeSettingsRequests, takeSettingsReveal } from './settingsRequests';
 import { searchSettings, type SettingsSearchResult } from './settingsSearch';
 import { isImeComposing } from '../../../lib/ime';
@@ -236,7 +236,7 @@ function SearchResults({ query, results, onPick, onClear }: { query: string; res
  * (Pages upkeep's alert) can open a page directly. A request that names a
  * setting (settingsRequests.ts) points at it once its page shows.
  */
-export default function SettingsMain({ page, onPageChange, workspaceReady = true, onNav, view: hostView, onViewChange, stacked = false, backRef, onHeaderAction, onClose }: {
+export default function SettingsMain({ page: requestedPage, onPageChange, workspaceReady = true, onNav, view: hostView, onViewChange, stacked = false, backRef, onHeaderAction, onClose }: {
   page: SettingsPage;
   onPageChange: (page: SettingsPage) => void;
   onClose?: () => void;
@@ -253,6 +253,7 @@ export default function SettingsMain({ page, onPageChange, workspaceReady = true
   /** On a phone: the page's primary action, for the host's header (null when it has none). */
   onHeaderAction?: (action: SettingsHeaderAction | null) => void;
 }) {
+  const page = isSettingsPage(requestedPage) ? requestedPage : 'runtime';
   const { activeProject, agentStatus } = useChatProjects();
   const customAgents = agentStatus?.customAgentsEnabled === true;
   const scriptWorkflows = useWorkflowsSettingsShown();

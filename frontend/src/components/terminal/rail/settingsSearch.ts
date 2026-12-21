@@ -1,7 +1,7 @@
 import { DEFAULT_COMPANION_NAME } from 'michi-shared';
 import { shortcutGroups } from '../pages/settings/ShortcutsPane';
 import { HIDE_DOCK_LABEL, KEEP_RUNNING_LABEL, OPEN_AT_LOGIN_LABEL, TRAY_LABEL, TRAY_SECTION_TITLE } from '../pages/settings/residencyCopy';
-import { PAGES_UPKEEP_TITLE, settingsPageLabel, type SettingsPage } from './settingsPages';
+import { PAGES_UPKEEP_TITLE, isSettingsPage, settingsPageLabel, type SettingsPage } from './settingsPages';
 
 /**
  * One setting the Settings window can find. `label` is the setting's name as
@@ -211,7 +211,7 @@ export function searchSettings(query: string, pages: readonly SettingsPage[], gr
   const allowed = new Set(pages);
   const scored: Array<{ result: SettingsSearchResult; score: number; order: number }> = [];
   settingsSearchIndex(name).forEach((entry, order) => {
-    if (!allowed.has(entry.page) || (entry.vibrancy && !vibrancy)) return;
+    if (!isSettingsPage(entry.page) || !allowed.has(entry.page) || (entry.vibrancy && !vibrancy)) return;
     if (entry.runtime && entry.runtime !== runtime) return;
     const page = settingsPageLabel(entry.page, name);
     const label = normalize(entry.label);

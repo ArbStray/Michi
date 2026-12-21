@@ -39,6 +39,12 @@ const settingRows = () => [...(screen.queryByRole('list', { name: 'Settings' })?
 const rowText = (row: Element) => [row.querySelector('.michi-menu-label')!.textContent, row.querySelector('.michi-menu-where')?.textContent];
 
 describe('CommandPalette — settings', () => {
+  it('does not offer internal usage reporting in a public build', () => {
+    render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.change(input(), { target: { value: 'telemetry' } });
+    expect(settingRows()).toEqual([]);
+  });
+
   it('finds a setting by a word its search knows, with where it is, and opens Settings at it', () => {
     const onClose = vi.fn();
     render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={onClose} />);

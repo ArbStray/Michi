@@ -92,6 +92,7 @@ export function shownSettingsPages({ app, customAgents, scriptWorkflows }: {
   app: boolean; customAgents: boolean; scriptWorkflows: boolean;
 }): SettingsPage[] {
   return SETTINGS_GROUPS.flatMap((group) => group.pages).filter((id) => {
+    if (!isSettingsPage(id)) return false;
     const info = SETTINGS_PAGES[id];
     if (info.only === 'web' && app) return false;
     if (info.only === 'app' && !app) return false;
@@ -99,6 +100,7 @@ export function shownSettingsPages({ app, customAgents, scriptWorkflows }: {
   });
 }
 
+/** A page available in this build, including requests from outside Settings. */
 export function isSettingsPage(value: unknown): value is SettingsPage {
   return typeof value === 'string' && Object.hasOwn(SETTINGS_PAGES, value);
 }

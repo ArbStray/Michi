@@ -8,8 +8,9 @@ import { companionSnapshot } from '../../../test/companionFixtures';
 import { OPEN_SETTINGS_SECTION_EVENT, requestMetaAgentSettings } from '../scheduled/metaAgent/metaAgentNav';
 import { useOpenSettingsPage, useSettingsTarget } from '../pages/settings/settingsPhone';
 import SettingsMain, { type SettingsLevel } from './SettingsMain';
-import { settingsPageForRequest, type SettingsPage } from './settingsPages';
+import { settingsPageForRequest, shownSettingsPages, type SettingsPage } from './settingsPages';
 import { requestSettings, resetSettingsRequestsForTests } from './settingsRequests';
+import { searchSettings } from './settingsSearch';
 
 const store = vi.hoisted(() => ({
   metaAgentAlert: false,
@@ -147,6 +148,23 @@ function nameAgent(displayName: string) {
 }
 
 describe('Settings window', () => {
+  it.each([false, true])('hides internal reporting in the public build (stacked=%s)', async stacked => {
+    render(<Host stacked={stacked} />);
+    expect(within(sections()).queryByRole('button', { name: 'Usage reporting' })).toBeNull();
+    if (!stacked) {
+      expect(searchSettings('telemetry', shownSettingsPages({ app: false, customAgents: false, scriptWorkflows: false }), () => 'Data')).toEqual([]);
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'telemetry' } });
+      expect(await screen.findByText('No settings match “telemetry”.')).toBeTruthy();
+    }
+  });
+
+  it('does not render a stale internal page request in the public build', async () => {
+    render(<Host initial={'usage' as SettingsPage} initialView="section" />);
+    expect(await screen.findByText('Model pane')).toBeTruthy();
+    expect(screen.queryByText('Topic page: usage')).toBeNull();
+    expect(settingsPageForRequest('usage')).toBeNull();
+  });
+
   it('lists every page in its group, with Trash and Archived counts and keyboard shortcuts', () => {
     render(<Host />);
     expect(root().classList.contains('terminal-settings--window')).toBe(true);

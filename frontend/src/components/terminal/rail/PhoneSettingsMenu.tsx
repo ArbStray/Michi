@@ -11,7 +11,7 @@ import { ACCENT_HUES, resolveAccent } from '../tokens';
 import { HistoryCount } from '../pages/settings/HistoryCount';
 import { NOTIFICATION_OPTIONS } from '../pages/settings/NotificationsPane';
 import { useLibrarySkillCount } from '../pages/settings/skillsModel';
-import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, type SettingsPage } from './settingsPages';
+import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsPageLabel, shownSettingsPages, type SettingsPage } from './settingsPages';
 
 type Tone = 'ok' | 'error';
 
@@ -105,6 +105,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
   const machines = useMachinesSummary();
   const appearance = useAppearanceSummary();
   const skills = useLibrarySkillCount();
+  const shown = shownSettingsPages({ app: false, customAgents, scriptWorkflows });
   const values: Partial<Record<SettingsPage, Partial<PhoneRowProps>>> = {
     runtime: { value: runtime },
     companion: metaAgentAlert ? { value: 'Needs attention', tone: 'error', status: 'needs attention' } : {},
@@ -126,8 +127,7 @@ export function PhoneSettingsMenu({ name, onOpen, history, metaAgentAlert, rowRe
         </PhoneRow>
       </div>}
       {SETTINGS_GROUPS.map((group) => {
-        const pages = group.pages.filter((item) => item !== 'account' && SETTINGS_PAGES[item].only !== 'window' && SETTINGS_PAGES[item].only !== 'app'
-          && (!SETTINGS_PAGES[item].customAgents || customAgents) && (!SETTINGS_PAGES[item].scriptWorkflows || scriptWorkflows));
+        const pages = group.pages.filter((item) => item !== 'account' && SETTINGS_PAGES[item].only !== 'window' && shown.includes(item));
         return <PhoneGroup key={group.title} title={group.title}>
           {pages.map((item) => <PhoneRow key={item} id={item} label={settingsPageLabel(item, name)} icon={SETTINGS_PAGES[item].icon}
             onClick={event => onOpen(item, event.detail > 0 && !event.currentTarget.closest('[data-instant-input]'))} rowRef={rowRef} {...values[item]} />)}
