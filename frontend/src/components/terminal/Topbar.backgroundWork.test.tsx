@@ -16,6 +16,7 @@ import { AgentDomainProvider, type AgentDomainApi } from '../../state/agentDomai
 import BackgroundWorkDrawer from './backgroundWork/BackgroundWorkDrawer';
 
 const panes = vi.hoisted(() => ({
+  phone: false,
   focusedPane: 'n1',
   tabPanes: undefined as string[] | undefined,
   openPanes: ['n1', 'web', 'd1', 'n2', 'n3', 'launcher'],
@@ -47,6 +48,12 @@ vi.mock('../../services/api', async (importOriginal) => {
 });
 
 vi.mock('../../lib/electronBridge', () => ({ getElectron: () => null }));
+
+vi.mock('../../hooks/usePhoneLayout', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../hooks/usePhoneLayout')>(),
+  usePhoneLayout: () => panes.phone,
+  isPhoneLayout: () => panes.phone,
+}));
 
 const navigation = { canBack: false, canForward: false, onBack: () => {}, onForward: () => {} };
 function subagent(patch: Partial<SubagentInfo> & { sessionId: string }): SubagentInfo {
@@ -258,12 +265,15 @@ describe('Topbar background work button', () => {
       panes.tabPanes = ['n1', 'n2'];
       panes.focusedPane = 'n2';
       view.rerender(ui(false));
+      // Tabs show n2 alone: the button states n2's work, and n1's Run is not on screen.
+      expect(button()).toBeNull();
+      // Map shows no conversation: the button speaks for the open panes.
+      view.rerender(ui(false, 'map'));
       expect(button()?.getAttribute('aria-label')).toContain('Needs you 1 · Restricted 1 · title-n1');
       const opened = vi.fn();
       window.addEventListener('michi:open-background-work', opened, { once: true });
       act(() => button()!.click());
       expect((opened.mock.calls[0][0] as CustomEvent).detail.nodeId).toBe('n1');
-      view.rerender(ui(false, 'map'));
       // The foreign Run's own workspace is held live too; this one keeps its one feed.
       expect(vi.mocked(api.subscribe).mock.calls.map(([workspaceId]) => workspaceId)).toEqual(['ws', 'elsewhere']);
       await send(7, AgentRunEventType.InteractionResolved, { interactionId: 'i', status: 'resolved' });
@@ -290,7 +300,7 @@ describe('Topbar background work button', () => {
     }
   });
 
-  function mount(nodes: Record<string, ChatNodeState>) {
+  function mount(nodes: Record<string, ChatNodeState>, page: 'dashboard' | 'map' = 'map') {
     const store = nodeStore(nodes);
     const handlers: Array<Parameters<WorkflowDomainApi['subscribe']>[1]> = [];
     const api: WorkflowDomainApi = {
@@ -302,7 +312,7 @@ describe('Topbar background work button', () => {
         <ChatNodeStoreContext.Provider value={store.value}>
           <WorkflowDomainProvider api={api}>
             <Subscribe />
-            <TerminalTopbar page="map" onNav={() => {}} sidebarCollapsed={false} onToggleSidebar={() => {}} navigation={navigation} />
+            <TerminalTopbar page={page} onNav={() => {}} sidebarCollapsed={false} onToggleSidebar={() => {}} navigation={navigation} />
           </WorkflowDomainProvider>
         </ChatNodeStoreContext.Provider>
       </PrefsProvider>,
@@ -366,5 +376,23 @@ describe('Topbar background work button', () => {
     expect(button()).toBeNull();
     act(() => store.set({ ...store.value.getNodes(), d1: node('d1', { kind: 'digest', status: 'streaming' }, [subagent({ sessionId: 'x' })]) }));
     expect(button()).toBeNull();
+  });
+
+  it('on a phone, speaks for the conversation on screen only, so another pane\'s commands do not make it come and go', () => {
+    panes.phone = true;
+    try {
+      const { handlers, button } = mount({ n1: node('n1'), n2: node('n2'), n3: node('n3') }, 'dashboard');
+      const command = { taskId: 't', kind: 'shell' as const, description: 'Run t', status: 'running' as const, startedAt: 1, live: true };
+      // The screen shows n1; n2 runs a command, then another.
+      act(() => handlers[0].onBackgroundTasks?.({ snapshot: true, nodes: { n2: [command] } }));
+      expect(button()).toBeNull();
+      act(() => handlers[0].onBackgroundTasks?.({ snapshot: true, nodes: { n2: [{ ...command, status: 'completed', endedAt: 2 }] } }));
+      expect(button()).toBeNull();
+      // n1's own command lights it.
+      act(() => handlers[0].onBackgroundTasks?.({ snapshot: true, nodes: { n1: [command] } }));
+      expect(button()?.dataset.state).toBe('running');
+    } finally {
+      panes.phone = false;
+    }
   });
 });

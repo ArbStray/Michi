@@ -20,7 +20,7 @@
  */
 import { getDb, runInTransaction } from '../db';
 
-export const WAKE_SOURCE_KINDS = ['run_end', 'run_question', 'workflow_end', 'thread_reply', 'cr_change', 'peer_reply'] as const;
+export const WAKE_SOURCE_KINDS = ['run_end', 'run_question', 'workflow_end', 'thread_reply', 'cr_change', 'peer_reply', 'bot'] as const;
 export type WakeSourceKind = (typeof WAKE_SOURCE_KINDS)[number];
 export type WakeState = 'pending' | 'withdrawn' | 'undeliverable';
 
@@ -48,6 +48,18 @@ export type NewWake = Pick<WakeRecord, 'id' | 'ownerUserId' | 'workspaceId' | 't
 type WakeOutcome =
   | { kind: 'began'; detail: string | null }
   | { kind: 'withdrawn' | 'undeliverable'; detail: string };
+
+const owedListeners = new Set<(wake: WakeRecord) => void>();
+const settledListeners = new Set<(wake: WakeRecord, outcome: WakeOutcome) => void>();
+/** Synchronous hooks share the source/outbox transaction, including rollback. */
+export function onWakeOwed(listener: (wake: WakeRecord) => void): () => void {
+  owedListeners.add(listener);
+  return () => { owedListeners.delete(listener); };
+}
+export function onWakeSettled(listener: (wake: WakeRecord, outcome: WakeOutcome) => void): () => void {
+  settledListeners.add(listener);
+  return () => { settledListeners.delete(listener); };
+}
 
 interface WakeRow {
   id: string;
@@ -102,6 +114,7 @@ function toRecord(row: WakeRow): WakeRecord {
  * overrides an earlier undeliverable settle, because the turn did begin.
  */
 function dualWrite(wake: WakeRecord, outcome: WakeOutcome, now: number): void {
+  for (const listener of settledListeners) listener(wake, outcome);
   const db = getDb();
   switch (wake.sourceKind) {
     case 'run_end': {
@@ -127,6 +140,7 @@ function dualWrite(wake: WakeRecord, outcome: WakeOutcome, now: number): void {
     case 'workflow_end':
     case 'cr_change':
     case 'peer_reply':
+    case 'bot':
       // No registration column: the wakes row is the only record (a CR follow's events name the wake, crFollow/store.ts;
       // a cross-machine reply's record names it, crossMachine/crossMachineWrites.ts).
       return;
@@ -157,6 +171,8 @@ export function oweWake(wake: NewWake, now = Date.now()): boolean {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`)
       .run(wake.id, wake.ownerUserId, wake.workspaceId, wake.targetNodeId, wake.sourceKind, wake.sourceRef,
         wake.callerTurnId, state, detail, now, now).changes === 1;
+    const owed = getWake(wake.id);
+    if (owed) for (const listener of owedListeners) listener(owed);
     if (inserted && state === 'undeliverable') {
       const record = getWake(wake.id);
       if (record) dualWrite(record, { kind: 'undeliverable', detail: detail ?? 'undeliverable' }, now);

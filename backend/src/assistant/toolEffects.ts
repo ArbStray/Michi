@@ -61,6 +61,7 @@ const ENTRIES: readonly Entry[] = [
   ...of('michi_write', 'work', [
     'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'edit_page', 'create_page', 'create_database', 'configure_database', 'edit_database', 'edit_home',
     'save_page_component', 'configure_database_view', 'open_task_database', 'layout_rules',
+    'judge_approval',
   ]),
   // Scheduled jobs: each runs a prompt later on the user's runtime.
   ...of('read', 'work', ['list_scheduled_jobs']),

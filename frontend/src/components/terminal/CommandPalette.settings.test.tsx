@@ -19,7 +19,8 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
+vi.mock('../../state/prefs', () => ({
+  usePrefsContext: () => null, usePrefs: () => ({ prefs: {}, setPref: vi.fn() }) }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));
 

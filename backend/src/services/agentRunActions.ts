@@ -5,9 +5,11 @@ import {
   isAgentRunTerminal,
   WORKFLOW_LIMITS,
   type AgentDefinitionDtoV1,
+  type AgentRunAttemptDtoV1,
   type AgentRunDtoV1,
   type AgentRunEventV1,
   type CreateAgentDefinitionRequestV1,
+  type RuntimeProfileV1,
   type WorkflowChangedFileDto,
   type WorkflowChangesDto,
 } from 'michi-shared';
@@ -28,6 +30,12 @@ import type { WorkflowApplyHook, WorkflowWritingRun } from './workflows/executor
 import type { AgentRunWorkspaceResolver } from '../agents/runs/ports';
 import type { RunGitHandoff } from '../agents/runs/runGitHandoff';
 import { log } from './logger';
+import { getRuntime } from '../agents/registry';
+import { withDeadline } from '../agents/runtimeLifecycle';
+import { writeNodeServiceTier } from './chatServiceTier';
+
+/** How long Continue as branch waits for the Run's model list before keeping the Parent's model. */
+const CONTINUE_MODEL_LIST_TIMEOUT_MS = 5_000;
 
 export type AgentRunContinueFallback = 'error' | 'new_thread';
 
@@ -103,6 +111,7 @@ export class AgentRunActionError extends Error {
 
 interface RunSource {
   getRun(ownerUserId: string, runId: string): AgentRunDtoV1 | null;
+  listAttempts(ownerUserId: string, runId: string): AgentRunAttemptDtoV1[];
   listEvents(ownerUserId: string, runId: string, afterSeq?: number, limit?: number): AgentRunEventV1[];
 }
 
@@ -133,12 +142,13 @@ export class AgentRunActionsService {
     this.nextId = deps.nextId ?? ((kind) => `${kind[0]}-${randomUUID()}`);
   }
 
-  continueAsBranch(ownerUserId: string, runId: string, request: ContinueAgentRunRequestV1,
-    operationId: string): ContinueAgentRunResultV1 {
+  async continueAsBranch(ownerUserId: string, runId: string, request: ContinueAgentRunRequestV1,
+    operationId: string): Promise<ContinueAgentRunResultV1> {
     const run = this.requireRun(ownerUserId, runId, request.workspaceId);
     if (!request.includeTask && !request.includeResult && !request.includeTranscript) {
       throw new AgentRunActionError('invalid_action', 'Select at least one Run context item to import.');
     }
+    const profile = await this.continuationProfile(ownerUserId, run);
     const parent = this.resolveParent(ownerUserId, run);
     if (!parent && request.fallback === 'error') {
       throw new AgentRunActionError('parent_unavailable',
@@ -164,7 +174,12 @@ export class AgentRunActionsService {
           title: `${parent ? 'Continue' : 'Run'} · ${run.effectiveDefinition.name}`,
           status: 'idle', minimized: 0, spawned_by_agent: 0,
           composer_draft: JSON.stringify({ value: prompt, mentions: [] }), created_at: now,
+          ...(profile ? {
+            runtime_id: profile.runtimeId, provider_id: profile.providerId ?? null,
+            model_id: profile.modelId ?? null, reasoning: profile.reasoning ?? null,
+          } : {}),
         });
+        if (profile) writeNodeServiceTier(nodeId, profile.serviceTier ?? null, ownerUserId);
         if (parent && edgeId) {
           saveEdge({ id: edgeId, workspace_id: workspace.id, source_node_id: parent.nodeId, target_node_id: nodeId,
             kind: 'branch', anchor_message_id: run.parentMessageId, created_at: now });
@@ -306,6 +321,28 @@ export class AgentRunActionsService {
       throw new AgentRunActionError('not_found', 'Agent Run not found.');
     }
     return run;
+  }
+
+  private async continuationProfile(ownerUserId: string, run: AgentRunDtoV1): Promise<RuntimeProfileV1 | undefined> {
+    // listAttempts is ordered by attempt_index, including retries and fallbacks.
+    // activeAttemptId can be cleared when the Run ends.
+    const attempts = this.runs.listAttempts(ownerUserId, run.id);
+    const profile = attempts.at(-1)?.runtimeProfile ?? run.effectiveDefinition.runtimeProfile;
+    try {
+      const runtime = getRuntime(profile.runtimeId);
+      if (!runtime || runtime.checkAvailability?.().available === false) return undefined;
+      if (profile.modelId && runtime.listModels) {
+        const models = await withDeadline(runtime.listModels({
+          provider: profile.providerId ?? undefined,
+          ...(process.env.MICHI_CLOUD === '1' ? { ownerUserId } : {}),
+        }), CONTINUE_MODEL_LIST_TIMEOUT_MS, `${profile.runtimeId} model list timed out`);
+        if (!models.some((model) => model.id === profile.modelId)) return undefined;
+      }
+      return profile;
+    } catch {
+      // A removed runtime or an unreadable or slow catalog must not prevent importing the Run.
+      return undefined;
+    }
   }
 
   private resolveParent(ownerUserId: string, initial: AgentRunDtoV1): { nodeId: string; treeId: string } | null {

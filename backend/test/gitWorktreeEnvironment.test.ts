@@ -77,6 +77,31 @@ afterEach(() => {
 });
 
 describe('GitWorktreeEnvironment', () => {
+  test("a repository's scripts/worktree-setup.mjs runs in the new worktree after its starting files are recorded; a failing one does not stop the Run", async () => {
+    write('.gitignore', 'ignored.txt\n.env\n*.pem\nnode_modules/\n');
+    write('scripts/worktree-setup.mjs', [
+      "import { mkdirSync, writeFileSync } from 'node:fs';",
+      "import { join } from 'node:path';",
+      "const target = process.argv[2];",
+      "mkdirSync(join(target, 'node_modules'), { recursive: true });",
+      "writeFileSync(join(target, 'node_modules', 'setup-ran.json'), JSON.stringify({ target, cwd: process.cwd() }));",
+      "if (target.includes('failing')) process.exit(1);",
+      '',
+    ].join('\n'));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'setup script');
+    const { provider, worktrees } = environment(['lease-ok', 'lease-failing']);
+    const lease = await provider.prepare(input('with-setup'));
+    const cwd = lease.snapshot.cwd;
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd, 'node_modules', 'setup-ran.json'), 'utf8')), { target: cwd, cwd });
+    assert.deepEqual(await worktrees.listChanges({ worktreePath: cwd, baseCommit: lease.snapshot.baseCommit!, targetCwd: repo }), []);
+    assert.deepEqual((await lease.buildChangeSet())?.changedFiles, []);
+
+    const failing = await provider.prepare(input('with-failing-setup'));
+    assert.ok(fs.existsSync(path.join(failing.snapshot.cwd, 'node_modules', 'setup-ran.json')));
+    assert.ok(fs.existsSync(path.join(failing.snapshot.cwd, 'staged.txt')));
+  });
+
   test('nested workspace scopes govern both live and persisted worktree changes', async () => {
     write('pkg/README', 'base');
     const { provider, worktrees } = environment();

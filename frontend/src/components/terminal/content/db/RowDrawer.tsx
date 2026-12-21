@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MichiDatabase, MichiDbColumn, MichiDbEditOp, MichiDbRow } from 'michi-shared';
-import { isTaskDb, TASK_COLUMN } from 'michi-shared';
+import { BOT_TASK_COLUMN_ID, isTaskDb, TASK_COLUMN } from 'michi-shared';
 import MarkdownContent from '../../../MarkdownContent';
 import { TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../../../markdownProse';
 import { DrawerShell } from '../../../ui/DrawerShell';
@@ -11,9 +11,9 @@ import { dialogOf, isEditableTarget } from '../threads/threadItem';
 import { escapeIsForPage, isInAssistantPanel } from '../../escapeLayers';
 import { CellEditor } from './CellEditor';
 import { CellView } from './CellView';
-import { cellEditable, cellOf, isBlank, titleColumn, type CellValue } from './dbModel';
+import { cellOf, isBlank, isBotTaskRow, rowCellEditable, titleColumn, type CellValue } from './dbModel';
 import { handlesOwnKeys } from './embeddedKeys';
-import { columnName, databaseTitle } from './dbLabels';
+import { columnName, databaseTitle, optionName } from './dbLabels';
 import { bodyEditOps, cellEditLabel, cellEditOps, deleteRowsOps, rowContextItem } from './dbOps';
 import { useLiveThreads } from './liveThreads';
 import { TaskConversations } from './TaskConversations';
@@ -170,8 +170,13 @@ export function saveRowNotes(row: MichiDbRow, text: string, edit: DbEdit): void 
   if (ops.length) void edit(ops, 'Changed the notes');
 }
 
-/** Who a task's status is from: a person (an agent only suggests changes to it then), or an agent reading the conversations. */
-function statusOwner(row: MichiDbRow): string {
+/** Who a task's status is from: its Bot, for a Bot's task; a person (an agent only suggests changes to it then); or an agent reading the conversations. */
+function statusOwner(db: MichiDatabase, row: MichiDbRow): string {
+  if (isBotTaskRow(db, row)) {
+    const bots = db.columns.find((c) => c.id === BOT_TASK_COLUMN_ID);
+    const bot = cellOf(row, BOT_TASK_COLUMN_ID);
+    return bots && typeof bot === 'string' ? `Set by ${optionName(db, bots, bot)}` : 'Set by its Bot';
+  }
   if (row.edited?.[TASK_COLUMN.status] !== undefined) return 'Set by you · the agent only suggests changes';
   return isBlank(cellOf(row, TASK_COLUMN.status)) ? '' : 'Set by an agent from the conversations';
 }
@@ -182,7 +187,7 @@ function RowBody({ db, row, edit, notice }: { db: MichiDatabase; row: MichiDbRow
   // A task's conversations are a section of their own, under its properties.
   const links = tasks ? db.columns.find((c) => c.id === TASK_COLUMN.threads) : undefined;
   const columns = db.columns.filter((c) => c.id !== title?.id && c !== links);
-  const owner = tasks ? statusOwner(row) : '';
+  const owner = tasks ? statusOwner(db, row) : '';
   const live = useLiveThreads();
   const workspace = tasks ? live?.workspaceName : undefined;
   const activity = useTaskActivity();
@@ -242,7 +247,7 @@ export function RowProp({
   onSave: (value: CellValue, extra?: MichiDbEditOp[]) => void;
 }) {
   const value = cellOf(row, c.id);
-  const can = cellEditable(c);
+  const can = rowCellEditable(db, row, c);
   const [editing, setEditing] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   if (editing) {

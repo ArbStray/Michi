@@ -4,7 +4,7 @@ import type {
   AppUpdateState, DesktopLifetimeStatus, BackdropRect, BackgroundServiceStatus, BrowserShellChord, BrowserSurfaceState, ChooseFolderResult, ChooseFoldersResult,
   CompanionTarget,
   DesktopBootstrapParam, DesktopBridge, DesktopCommandContract, DesktopEventContract, DesktopInvokeContract, DesktopInvokeArgs,
-  DesktopResidency, DesktopResidencyPatch,
+  DesktopResidency, DesktopResidencyPatch, DesktopShellKeys,
   DesktopInvokeResult, DesktopNotificationTarget, FilePreviewResult, FileTreeEntry, GitChangeEntry,
   RemoteAuthenticationTarget, SaveMarkdownResult, ScheduledRunTarget,
   TerminalSurfaceSnapshot,
@@ -302,6 +302,9 @@ const electronBridge = {
   },
   onShellShortcut(handler: (chord: BrowserShellChord) => void): () => void {
     return on('shell:shortcut', handler);
+  },
+  setForwardedKeys(keys: DesktopShellKeys): void {
+    send('shell:set-forwarded-keys', keys);
   },
 } satisfies DesktopBridge & { requestMicrophoneAccess(): Promise<boolean>; openMicrophoneSettings(): Promise<void>; getPathForFile(file: File): string | null };
 

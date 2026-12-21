@@ -249,6 +249,24 @@ describe('a work conversation\'s own worktree', () => {
     assert.equal(captured.at(-1)?.cwd, repo);
   });
 
+  test("a repository's scripts/worktree-setup.mjs runs in the worktree when it is made and when it is made again", async () => {
+    const repo = makeRepo(path.join(tmpDir, 'repo'));
+    fs.mkdirSync(path.join(repo, 'scripts'));
+    fs.writeFileSync(path.join(repo, 'scripts', 'worktree-setup.mjs'),
+      "import { appendFileSync } from 'node:fs';\nimport { join } from 'node:path';\nappendFileSync(join(process.argv[2], 'setup-ran.log'), 'ran\\n');\n");
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'setup script');
+    seedWorkspace('ws-setup', repo);
+    seedChat('n-setup', 'ws-setup');
+    const worktree = (await workConversationWorktrees.prepare({ nodeId: 'n-setup', workspaceCwd: repo, title: 'Setup' }))!;
+    assert.equal(fs.readFileSync(path.join(worktree.worktreePath, 'setup-ran.log'), 'utf8'), 'ran\n');
+
+    git(repo, 'worktree', 'remove', '--force', worktree.worktreePath);
+    getDb().prepare('UPDATE work_conversation_worktrees SET removed_at = 1 WHERE node_id = ?').run('n-setup'); // as cleanup records it
+    assert.equal(await workConversationWorktrees.ensureCwd('n-setup'), worktree.sessionCwd);
+    assert.equal(fs.readFileSync(path.join(worktree.worktreePath, 'setup-ran.log'), 'utf8'), 'ran\n');
+  });
+
   test('a workspace folder inside the repository maps into the worktree', async () => {
     const repo = makeRepo(path.join(tmpDir, 'repo'));
     seedWorkspace('ws-sub', path.join(repo, 'app'));

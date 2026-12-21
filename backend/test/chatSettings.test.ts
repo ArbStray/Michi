@@ -149,7 +149,7 @@ test('declined or unavailable cards write nothing, and UI-only prefs name Settin
     assert.match(result.content[0]!.text, reason === 'unavailable' ? /APPROVAL_UNAVAILABLE/ : /declined/);
     assert.equal(readPrefs()?.trashTTLDays, 30);
   }
-  for (const key of ['enableScriptWorkflows', 'claudeCodeMode']) {
+  for (const key of ['enableScriptWorkflows', 'claudeCodeMode', 'enableBotMode']) {
     const result = await update([change(key, 'false', 'true')]);
     assert.equal(result.isError, true);
     assert.match(result.content[0]!.text, /Settings/);

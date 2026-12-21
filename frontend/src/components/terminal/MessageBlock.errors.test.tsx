@@ -144,7 +144,7 @@ describe('failed turn explanation', () => {
       expect(screen.getByTestId('error-tail-retry').textContent).toBe('Retry');
     });
 
-    it('a throttle counts down to its retry, with Retry now, and draws its five backoff steps by shape', () => {
+    it('a throttle counts down to its retry, with Retry now, and draws its five tries by shape on the line', () => {
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
       const now = Date.now();
       const onRetry = vi.fn();
@@ -155,22 +155,36 @@ describe('failed turn explanation', () => {
       expect(screen.getByTestId('error-tail-words').textContent).toBe('Throttled · retrying in 3:40');
       fireEvent.click(screen.getByTestId('error-tail-retry'));
       expect(onRetry).toHaveBeenCalledOnce();
+      // On the line itself: two tries made, the third a ring filling as its 4m wait runs out, two to come.
+      const dots = [...container.querySelectorAll('.error-tail__line .error-tail__rail > li')];
+      expect(dots.map((dot) => dot.getAttribute('data-step'))).toEqual(['past', 'past', 'now', 'next', 'next']);
+      expect(container.querySelector('.error-tail__rail')?.getAttribute('aria-label')).toBe('Try 3 of 5');
+      expect(dots[2].getAttribute('aria-current')).toBe('step');
+      expect(dots[2].getAttribute('aria-label')).toBe('4m, next try');
+      expect(Number((dots[2] as HTMLElement).style.getPropertyValue('--p'))).toBeCloseTo(1 - 220 / 240, 2);
+      // Details: each wait as a bar, with when the next try goes out.
       fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-      const steps = [...container.querySelectorAll('.error-tail__backoff > li')];
-      expect(steps.map((step) => [step.textContent, step.getAttribute('data-step')])).toEqual([
-        ['1m', 'past'], ['2m', 'past'], ['4m', 'now'], ['8m', 'next'], ['16m', 'next'],
+      const waits = [...container.querySelectorAll('.error-tail__waits > li')];
+      expect(waits.map((row) => [row.getAttribute('data-step'), row.textContent])).toEqual([
+        ['past', '1m—'], ['past', '2m—'], ['now', `4m${clock(now + 222_000)}`], ['next', '8m'], ['next', '16m'],
       ]);
-      expect(container.querySelector('.error-tail__backoff')?.getAttribute('aria-label')).toBe('Try 3 of 5');
-      expect(steps[2].getAttribute('aria-current')).toBe('step');
       fireEvent.click(screen.getByRole('button', { name: 'More recovery actions' }));
       expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Switch model…', 'Don’t retry']);
     });
 
-    it('five throttled retries that all failed are the plain red line', () => {
-      render(<MessageBlock {...base} errorKind="provider_overloaded" onRetry={() => {}} errorPlan={null}
-        errorSource={{ n: 5, of: 5, reason: 'throttled', fromTurnId: 't4' }} />);
-      expect(screen.getByTestId('error-tail-words').textContent).toBe('Still throttled after 5 tries · this turn');
+    it('five throttled retries that all failed are the plain red line, with how long Michi tried and its five tries', () => {
+      const sent = [1, 3, 7, 15, 31].map((minutes) => new Date(2026, 11, 19, 13, 51 + minutes).getTime());
+      const { container } = render(<MessageBlock {...base} errorKind="provider_overloaded" onRetry={() => {}} errorPlan={null}
+        errorMessage="API Error: 429" errorSource={{ n: 5, of: 5, reason: 'throttled', fromTurnId: 't4' }} errorTrail={sent} />);
+      expect(screen.getByTestId('error-tail-words').textContent).toBe('Still throttled · 31 min');
+      expect(screen.getByTestId('error-tail-words').getAttribute('role')).toBe('alert');
       expect(screen.getByTestId('error-tail-retry').textContent).toBe('Retry');
+      const dots = [...container.querySelectorAll('.error-tail__line .error-tail__rail > li')];
+      expect(dots.map((dot) => dot.getAttribute('data-step'))).toEqual(['past', 'past', 'past', 'past', 'past']);
+      expect(container.querySelector('.error-tail__rail')?.getAttribute('aria-label')).toBe('5 of 5 tries made');
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+      expect([...container.querySelectorAll('.error-tail__waits > li')].map((row) => row.textContent))
+        .toEqual(['1m', '2m', '4m', '8m', '16m'].map((wait, k) => `${wait}${clock(sent[k])}`));
     });
 
     it('a lapsed Auth names its machine and waits for the sign-in, with Resume now and Don’t resume behind the ▾', () => {

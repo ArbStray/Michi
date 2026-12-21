@@ -69,6 +69,12 @@ describe('a read-only Run\'s reach', () => {
     assert.ok(!inside.deniedPaths.includes(path.join(michi, 'skills')), 'skills stay readable');
     assert.equal(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'data.db') }).reach, 'denied');
     assert.equal(readOnlyCallReach(inside, 'read', { file_path: 'notes.md' }).reach, 'inside');
+    // esbuild reads the package.json of every folder above the file it bundles (Vitest's config,
+    // Vite's, every vite build), so the one in Michi's data folder stays readable; a sibling
+    // Run's worktree does not.
+    assert.ok(!inside.deniedPaths.includes(path.join(michi, 'package.json')));
+    assert.notEqual(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'package.json') }).reach, 'denied');
+    assert.equal(readOnlyCallReach(inside, 'read', { file_path: path.join(fx.home, '.michi', 'agent-runs', 'worktrees', 'other-run', 'package.json') }).reach, 'denied');
   });
 
   it('reads its cwd; refuses credentials however a file tool names them; asks outside; frees the places the user named', () => {

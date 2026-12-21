@@ -58,6 +58,13 @@ describe('collectCrossTreeGroups', () => {
     expect(groups.map((g) => [g.treeTitle, g.nodes.map((n) => n.nodeId)])).toEqual([['A root', ['a1']]]);
   });
 
+  it('skips a Bot’s conversations: @ offers none of them (owner 2026-12-18)', () => {
+    const { nodes, project } = fixture();
+    const bots = { ...nodes, b1: { ...nodes.b1, botId: 'bot-1' } };
+    expect(collectCrossTreeGroups(bots, project, null).map((g) => g.treeTitle)).toEqual(['A root']);
+    expect(collectCrossTreeGroups(nodes, project, null).map((g) => g.treeTitle)).toEqual(['A root', 'B root']);
+  });
+
   it('lists a thread not opened yet this session, whose bodies are not loaded', () => {
     const { nodes, project } = fixture();
     const placeholder = { ...nodes, b1: { ...nodes.b1, messages: [], messagesLoaded: false, messageCount: 3 } };

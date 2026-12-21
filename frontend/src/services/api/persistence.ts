@@ -12,6 +12,7 @@ import {
 import { configureStreamTransport } from './streamTransport';
 import { STREAM_TRANSPORT_PROTOCOL } from 'michi-shared';
 import { RemoteServiceRecoveryError } from './remoteRecovery';
+import type { AuthConfig } from '../authConfig';
 
 // ── Persistence API ──
 
@@ -118,6 +119,51 @@ const FIRST_SCREEN_TREES = 15;
 /** Most thread ids a first-screen read names; the backend takes up to 200. */
 const FIRST_SCREEN_NODE_IDS = 100;
 
+interface WorkspaceMetaOptions {
+  firstScreen?: { nodeIds: readonly string[] };
+}
+
+function workspaceMetaUrl(connectionId: string | undefined, options: WorkspaceMetaOptions): string {
+  const lean = !isLocalConnectionId(connectionId) ? '&lean=1' : '';
+  let query = '';
+  if (options.firstScreen) {
+    const named = options.firstScreen.nodeIds.slice(0, FIRST_SCREEN_NODE_IDS).map(encodeURIComponent).join(',');
+    query = `&firstTrees=${FIRST_SCREEN_TREES}${named ? `&nodes=${named}` : ''}`;
+  }
+  return `${backendApiBase(connectionId)}/workspaces/all?meta=1${lean}${query}`;
+}
+
+let bootMeta: { url: string; startedAt: number; response: Promise<Response | undefined> } | undefined;
+
+/** Start only the local request; response handling belongs to its hydration consumer. */
+export function prefetchLocalWorkspacesMeta(authConfig: Promise<AuthConfig>, nodeIds: readonly string[]): void {
+  const url = workspaceMetaUrl(LOCAL_BACKEND_CONNECTION_ID, { firstScreen: { nodeIds } });
+  // Observe rejection immediately, even if auth later discards this read.
+  const response = backendFetch(url, { signal: undefined }).catch(() => undefined);
+  const early: NonNullable<typeof bootMeta> = {
+    url,
+    startedAt: Date.now(),
+    response: authConfig.then((config) => {
+      if (!config.requireAuth) return response;
+      if (bootMeta === early) bootMeta = undefined;
+      return undefined;
+    }),
+  };
+  bootMeta = early;
+}
+
+async function workspaceMetaResponse(url: string, signal?: AbortSignal): Promise<Response> {
+  const early = bootMeta;
+  if (!signal && early?.url === url) {
+    bootMeta = undefined;
+    if (Date.now() - early.startedAt < 5000) {
+      const response = await early.response;
+      if (response) return response;
+    }
+  }
+  return backendFetch(url, { signal });
+}
+
 /**
  * Lazy-load hydration payload: every workspace's structure + per-node
  * message_count, with NO message bodies. Bodies are fetched per-tree on demand
@@ -134,19 +180,13 @@ const FIRST_SCREEN_NODE_IDS = 100;
 export async function fetchAllWorkspacesMeta(
   connectionId?: string,
   signal?: AbortSignal,
-  options: { firstScreen?: { nodeIds: readonly string[] } } = {},
+  options: WorkspaceMetaOptions = {},
 ): Promise<unknown[]> {
-  let query = '';
-  if (options.firstScreen) {
-    const named = options.firstScreen.nodeIds.slice(0, FIRST_SCREEN_NODE_IDS).map(encodeURIComponent).join(',');
-    query = `&firstTrees=${FIRST_SCREEN_TREES}${named ? `&nodes=${named}` : ''}`;
-  }
-  return workspacesFromMetaBody(await readAllWorkspacesMeta(connectionId, query, signal));
+  return workspacesFromMetaBody(await readAllWorkspacesMeta(connectionId, workspaceMetaUrl(connectionId, options), signal));
 }
 
-async function readAllWorkspacesMeta(connectionId: string | undefined, query: string, signal?: AbortSignal): Promise<unknown> {
-  const lean = !isLocalConnectionId(connectionId) ? '&lean=1' : '';
-  const res = await backendFetch(`${backendApiBase(connectionId)}/workspaces/all?meta=1${lean}${query}`, { signal });
+async function readAllWorkspacesMeta(connectionId: string | undefined, url: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await workspaceMetaResponse(url, signal);
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const detail = typeof body?.error === 'string' ? ': ' + redactRemoteLog(body.error).slice(0, 2000) : '';

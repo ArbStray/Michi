@@ -10,6 +10,7 @@ import { michiDocsTool } from './michiDocs';
 import { michiSkillsTool } from './skills/michiSkillsTool';
 import { listWorkflowsTool } from './workflows/listWorkflowsTool';
 import { scriptWorkflowsFeature } from './workflows/featureGate';
+import { botModeFeature } from './bots/featureGate';
 import { isScriptRunBranch } from './workflows/store';
 import { SUBMIT_RESULT_DESCRIPTION, SUBMIT_RESULT_TOOL, runResultSlots, submitResultText, workflowStepFor } from './workflows/structuredResult';
 import { spawnBranchesOffered } from './spawnLimits';
@@ -88,7 +89,7 @@ import {
 import { MEMORY_TOOL_NAMES, isMemoryToolName, memoryTool, type MemoryToolName } from "../agents/memoryTools";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "../agents/artifactToolNames";
 import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest } from "../agents/artifactTools";
-import { askUserApprover } from "../agents/hostApproval";
+import { askUserApprover, withHostApprovalCall } from "../agents/hostApproval";
 import { WORKSPACE_INSTRUCTIONS_TOOL, workspaceInstructionsTool } from "../agents/workspaceInstructionsTool";
 import { CHAT_EDIT_TOOLS } from "../agents/chatEditTools";
 import { manageThreadsTool } from "../agents/manageThreadsTool";
@@ -122,6 +123,8 @@ import { selfLoopbackBase } from "./remoteAccess";
 import { SET_BRANCH_OVERVIEW_DESCRIPTION, SET_FOLLOW_UPS_DESCRIPTION } from "../agents/turnMetadataText";
 import { PROPOSE_WORKFLOW_TOOL, proposeWorkflowTool, RUN_WORKFLOW_TOOL, runWorkflowTool } from "../agents/workflowScriptTool";
 import { LOCAL_AGENT_OWNER_ID } from "./agentOwner";
+import { botServices, type BotServices } from './bots';
+import { BOT_TOOLS, BOT_TOOLS_READY, assertBotToolAllowed, botCallerForSession, botToolAllowed, botToolFailure, runBotTool } from '../agents/botTools';
 
 function paramToZod(spec: ParamSpec): z.ZodTypeAny {
     if (spec === "string") return z.string();
@@ -623,21 +626,29 @@ interface ToolConfig {
  * included (workflowLaneRefusal), and so is a read-only Agent Run
  * (readOnlyRunRefusal).
  */
-function taintGated(slot: McpSlot, name: string, handler: ToolHandler): ToolHandler {
-    const tainted = name !== SEND_TO_THREAD_TOOL && taintGatedMichiTool(name);
-    if (!tainted && !laneRefusedMichiTool(name)) return handler;
+function taintGated(slot: McpSlot, name: string, handler: ToolHandler, services: BotServices, botNode: boolean): ToolHandler {
+    if (!botNode && (name === SEND_TO_THREAD_TOOL || !taintGatedMichiTool(name)) && !laneRefusedMichiTool(name)) return handler;
     return async (args, extra) => {
         const nodeId = resolveSlotBinding(slot).nodeId;
         const refusal = workflowLaneRefusal(nodeId, name) ?? readOnlyRunRefusal(slot.owner, name);
         if (refusal) return { content: [{ type: "text" as const, text: `REFUSED: ${refusal}` }], isError: true };
-        if (!tainted) return handler(args, extra);
-        const gate = taintedMichiToolGate(nodeId, name, args);
+        const caller = botCallerForSession({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
+            turnId: slot.getActivePageTurnAttribution?.()?.turnId }, services);
+        const gate = taintedMichiToolGate(nodeId, name, args, !!caller);
         if (gate.kind === "refuse") return { content: [{ type: "text" as const, text: `REFUSED: ${gate.reason}` }], isError: true };
         if (gate.kind === "ask") {
-            const refused = await askBeforeTaintedTool(slot.onAskUser, name, args, gate.reason);
+            const refused = await askBeforeTaintedTool(slot.onAskUser, name, args, gate.reason, slot.cwd);
             if (refused) return refused;
+            if (caller) {
+                const current = botCallerForSession({ ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
+                    turnId: slot.getActivePageTurnAttribution?.()?.turnId }, services);
+                if (!caller.turnId || current?.nodeId !== caller.nodeId || current.ownerUserId !== caller.ownerUserId
+                    || current.botId !== caller.botId || current.turnId !== caller.turnId) {
+                    return { content: [{ type: 'text' as const, text: 'The requesting Bot turn ended; the tool did not run.' }], isError: true };
+                }
+            }
         }
-        return handler(args, extra);
+        return caller ? withHostApprovalCall({ toolName: name, input: args, cwd: slot.cwd }, () => handler(args, extra)) : handler(args, extra);
     };
 }
 
@@ -655,12 +666,25 @@ type AddTool = (name: string, config: ToolConfig, handler: ToolHandler) => void;
  * context file writes. Evaluated on every tools/list and tools/call (the
  * host's tool source), so catalog gates read the slot as it is then.
  */
-function michiToolCatalog(slot: McpSlot): MichiTool[] {
+function michiToolCatalog(slot: McpSlot, services: BotServices = botServices): MichiTool[] {
     const tools: MichiTool[] = [];
+    const caller = () => botCallerForSession({
+        ...resolveSlotBinding(slot), ownerUserId: slot.ownerUserId,
+        turnId: slot.getActivePageTurnAttribution?.()?.turnId,
+    }, services);
+    const boundBot = slot.sessionGroupCatalog ? null : caller();
     // A slot that is not serving (McpSlot.isServing) refuses every call.
     const registerTool: AddTool = (name, config, rawHandler) => {
+        if (!botToolAllowed(name, boundBot) && !(slot.sessionGroupCatalog && botModeFeature.isEnabled() && BOT_TOOLS_READY.has(name))) return;
         const isServing = slot.isServing;
-        const handler = taintGated(slot, name, rawHandler);
+        const gated = taintGated(slot, name, rawHandler, services, !!boundBot);
+        // Synchronous like the handler it wraps: an extra await here reorders
+        // the call against work its handler starts (a thread wake's delivery).
+        const handler: ToolHandler = (args, extra) => {
+            try { assertBotToolAllowed(name, caller()); }
+            catch (error) { return botToolFailure(error); }
+            return gated(args, extra);
+        };
         tools.push({
             name,
             config,
@@ -678,7 +702,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
     // The Michi assistant gets its own catalog instead of the ordinary chat
     // tools; only the user channel (ask_user) and the runtime's
     // turn-metadata tools below are shared with every chat.
-    const catalog = slotCatalog(slot);
+    const catalog = boundBot ? "chat" : slotCatalog(slot);
     // A check-in's node gets its own catalog alone, whatever its session's
     // allow-list (DESIGN-v2 §2.5): its hidden turn has no user to ask and no
     // turn metadata, so neither shared channel is offered.
@@ -691,6 +715,13 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
     if (catalog === "assistant") registerAssistantTools(registerTool, slot);
     const ordinary = catalog === "chat";
     const exposes = (name: string) => ordinary && isToolExposed(slot, name);
+
+    for (const tool of BOT_TOOLS) {
+        if (!BOT_TOOLS_READY.has(tool.name) || !exposes(tool.name)) continue;
+        registerTool(tool.name, {
+            description: tool.description, inputSchema: paramObjectToZodShape(tool.parameters),
+        }, (args, extra) => runBotTool(tool.name, caller(), args ?? {}, { toolCallId: extra?.toolCallId }, services));
+    }
 
     const builtinRegistration = (name: string) => {
         const tool = listEnabledBuiltinTools().find(candidate => candidate.name === name);
@@ -717,7 +748,7 @@ function michiToolCatalog(slot: McpSlot): MichiTool[] {
                 ownerKind: slot.owner ? hostOwner(slot.owner).kind : null,
                 getActivePageTurnAttribution: slot.getActivePageTurnAttribution,
                 cwd: slot.cwd,
-            }, args);
+            }, args, services);
         });
     }
 
@@ -1456,10 +1487,10 @@ function hostToolDef(tool: MichiTool): HostToolDef<McpSlot> {
  * (keepArgumentErrorText).
  * @testonly
  */
-export function buildMcpServerForSlot(slot: McpSlot, sessionAnchor?: string): McpServer {
+export function buildMcpServerForSlot(slot: McpSlot, sessionAnchor?: string, services: BotServices = botServices): McpServer {
     const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });
     keepArgumentErrorText(server);
-    for (const tool of michiToolCatalog(slot)) {
+    for (const tool of michiToolCatalog(slot, services)) {
         const { config, handler } = sessionAnchor === undefined ? tool : anchoredTool(tool, sessionAnchor);
         // Up-front loading is the host's tools/list's to say (with the slot's client key); the SDK server takes no such field.
         const { loadUpFront: _loadUpFront, ...sdkConfig } = config;

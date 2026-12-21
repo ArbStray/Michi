@@ -23,6 +23,8 @@ import { MAINTENANCE_CHECKPOINT_PACING, TURN_CHECKPOINT_PACING, TurnCheckpointSc
 import type { ChatObservationSnapshot, HubSubscriber } from './chatHubTypes';
 import type { ChatHubCore } from './chatHubCore';
 import { writeCheckpoint } from './chatTurnPersistence';
+import { bindBotUserInput } from './botUserInput';
+import { bindBotApproval } from './botApprovalEvents';
 
 export interface LoggedEvent {
   seq: number;
@@ -188,7 +190,9 @@ export function createTurnLog(hub: Pick<ChatHubCore, 'workspaceIdForNode' | 'per
 
 export function stamp(log: TurnLog, ev: ChatStreamEvent): { seq: number; ev: ChatStreamEvent } {
   const seq = log.nextSeq++;
-  if (ev.event === CHAT_STREAM_EVENTS.userInputRequest) {
+  if (ev.event === CHAT_STREAM_EVENTS.permissionRequest) {
+    ev = { ...ev, data: { ...ev.data, interactionId: ev.data.interactionId ?? `permission:${log.turnId}:${ev.data.requestId}:${seq}` } };
+  } else if (ev.event === CHAT_STREAM_EVENTS.userInputRequest) {
     const interactionId = ev.data.interactionId ?? `${userInputInteractionId(log.turnId, ev.data.requestId)}:${seq}`;
     ev = { ...ev, data: { ...ev.data, interactionId, questions: normalizeUserInputQuestions(interactionId, ev.data.questions) } };
   } else if (ev.event === CHAT_STREAM_EVENTS.userInputResolved) {
@@ -228,6 +232,8 @@ export function append(
 ): void {
   if (log.terminalStamped) return;
   const stamped = stamp(log, ev);
+  bindBotApproval(log, stamped.ev);
+  bindBotUserInput(log, stamped.ev);
   log.snapshot = applyTurnEvent(log.snapshot, stamped.ev);
   log.events.push(stamped);
   trackPendingInteraction(log, stamped.ev);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ChatNodeState, Project } from './chatTypes';
-import { isListedThread } from './conversationVisibility';
+import { isSidebarListedThread } from './conversationVisibility';
 import { subtreeOpenState, treeHasUnread } from './sidebarSelectors';
 import { findTreeIdForNode } from './tree';
 
@@ -39,7 +39,7 @@ export function useUnreadHold(
   if (heldTreeId !== null) {
     const owner = projects.find((candidate) => candidate.trees.some((tree) => tree.id === heldTreeId));
     const held = owner?.trees.find((tree) => tree.id === heldTreeId);
-    if (!owner || !held || owner.deletedAt || owner.archivedAt || !isListedThread(held, nodes[held.rootNodeId])
+    if (!owner || !held || owner.deletedAt || owner.archivedAt || !isSidebarListedThread(held, nodes[held.rootNodeId])
       || subtreeOpenState(
         held.rootNodeId,
         owner.edges,

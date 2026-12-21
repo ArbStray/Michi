@@ -390,3 +390,55 @@ test('a forked child resumes with the no-ancestor prompt; a mismatched history r
   assert(fs.readdirSync(child).some(name => name.startsWith('retired-')));
   assert(!fs.existsSync(path.join(child, 'fork-origin.json')), 'a rebuilt transcript is no longer a fork');
 });
+
+test('a provider stream that drops after output is retried by the SDK and the turn finishes', async () => {
+  const ai: any = await loadPiAi();
+  const core: any = await loadPiAgentCore();
+  const model = ai.getModel('openai', 'gpt-4.1-mini');
+  let mode: 'drop' | 'answer' | 'terminal' = 'drop';
+  const requests: any[] = [];
+  const reply = (text: string, stopReason: 'stop' | 'error', errorMessage?: string) => ({
+    role: 'assistant', api: model.api, provider: model.provider, model: model.id,
+    content: text ? [{ type: 'text', text }] : [],
+    usage: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason, ...(errorMessage ? { errorMessage } : {}), timestamp: Date.now(),
+  });
+  const streamFn = (_model: any, context: any) => {
+    requests.push(context);
+    const stream = ai.createAssistantMessageEventStream();
+    const failed = mode === 'drop' ? reply('', 'error', 'terminated')
+      : mode === 'terminal' ? reply('', 'error', 'invalid_request_error: model does not exist')
+      : reply('RECOVERED-8821', 'stop');
+    if (mode === 'drop') mode = 'answer';
+    queueMicrotask(() => {
+      if (failed.stopReason === 'error') stream.push({ type: 'error', reason: 'error', error: failed });
+      else stream.push({ type: 'done', reason: 'stop', message: failed });
+    });
+    return stream;
+  };
+  const options = { initialState: { systemPrompt: deps.preamble, model, tools: [], thinkingLevel: 'off', messages: [] }, streamFn };
+  const harness = await createPiSdkHarness('sdk-retry', deps, core, options);
+  await harness.configureAuth(model.provider, 'synthetic-test-key');
+  const events: any[] = [];
+  harness.subscribe((event: any) => events.push(event));
+  try {
+    await harness.prompt('Go on');
+    assert.equal(requests.length, 2, 'the dropped call is made again');
+    const retry = events.find((event) => event.type === 'auto_retry_start');
+    assert.deepEqual(
+      { attempt: retry?.attempt, maxAttempts: retry?.maxAttempts, errorMessage: retry?.errorMessage },
+      { attempt: 1, maxAttempts: 3, errorMessage: 'terminated' },
+    );
+    assert(events.some((event) => event.type === 'auto_retry_end' && event.success === true));
+    assert(JSON.stringify(events.at(-1)).includes('RECOVERED-8821'));
+    assert(
+      !requests[1].messages.some((message: any) => message.role === 'assistant' && message.stopReason === 'error'),
+      'the failed attempt is left out of the model history',
+    );
+    // A provider error the retry list does not name fails at once rather than repeating the call.
+    mode = 'terminal';
+    requests.length = 0;
+    await harness.prompt('One more');
+    assert.equal(requests.length, 1);
+  } finally { await harness.dispose(); }
+});

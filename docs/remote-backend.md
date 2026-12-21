@@ -89,6 +89,15 @@ run at once.
 `MICHI_REMOTE_SOURCE_URL` and `MICHI_REMOTE_SOURCE_REF` select another source,
 and `--data-dir` another installation.
 
+The new checkout is fetched through the running one and cloned from it locally,
+so only the new commits cross the network. Its build (`scripts/remote-setup.mjs`)
+then reuses the running checkout: the same `package-lock.json` means its
+`node_modules` are hard-linked instead of installed, and a part whose sources
+did not change (shared, the frontend build, the backend typecheck) keeps its
+previous result. The backend bundle is always rebuilt, since it names its
+revision. On the machine that served the 2026-12-18 update this took an update
+from about 110 s to about 30 s.
+
 In a desktop or phone browser, open **Settings**, then **Update** in the
 **App** group. **Check for updates** lists new commits. **Update now** runs
 `michi update` on the machine serving the page after you confirm.
@@ -351,7 +360,7 @@ Michi opens a small native terminal running the provider's local sign-in command
 then checks SSH again. SSH key/configuration errors can require additional
 correction; refreshing sign-in does not prove the SSH identity is valid. When the
 provider defines a remote sign-in command, an expired remote session at connection
-time (its check command; `mcscli is-valid session` for Auth), or a matching
+time (its configured check command), or a matching
 credential error from a remote runtime, makes the terminal run that command on the
 remote machine over interactive SSH instead.
 The dialog states which machine is being authenticated. Host keys are checked

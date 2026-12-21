@@ -3,7 +3,8 @@
  * import shared/src/remoteCredentials.ts at runtime, so these mirror its
  * localCommand and remoteCommand; scripts/remote-auth.test.mjs keeps them equal.
  */
-export const SIGN_IN_COMMANDS: { local: readonly string[]; remote: readonly string[] | null } = {
+export const SIGN_IN_COMMANDS: { local: readonly string[]; remote: readonly string[] | null; mint: null } = {
   local: ['ssh-add'],
   remote: null,
+  mint: null,
 };

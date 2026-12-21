@@ -20,10 +20,8 @@
  */
 export type UnreadMark = 'none' | 'self' | 'within';
 
-/** Title weight for a row that is itself unread: Medium against the Regular
- *  (400) of read rows, one face up in both Geist and PingFang. Colour does
- *  most of the work (mid → fg) and the dot carries the signal on its own. */
-export const UNREAD_TITLE_WEIGHT = 500;
+/** Unread rows use Semibold as well as their state rail. */
+export const UNREAD_TITLE_WEIGHT = 600;
 
 export function UnreadDot({ mark, left, inline = false }: {
   mark: UnreadMark;

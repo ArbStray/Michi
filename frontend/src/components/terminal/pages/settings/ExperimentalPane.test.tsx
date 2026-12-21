@@ -92,3 +92,37 @@ it('saves Claude Code Mode as a setting only the Michi app may change', async ()
   expect(state.saveServerPref).not.toHaveBeenCalled();
   await waitFor(() => expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1));
 });
+
+it('turns Bots on as a setting only the Michi app may change, showing the switch busy until it is saved', async () => {
+  let saved: (write: 'saved') => void = () => {};
+  state.saveUiOnlyServerPref.mockReturnValue(new Promise((resolve) => { saved = resolve; }));
+  render(<ExperimentalPane />);
+  const bots = screen.getByRole('switch', { name: 'Bots' });
+  expect(bots.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(bots);
+  expect(state.saveUiOnlyServerPref).toHaveBeenCalledWith('enableBotMode', true);
+  expect(state.saveServerPref).not.toHaveBeenCalled();
+  await waitFor(() => expect(bots.getAttribute('aria-disabled')).toBe('true'));
+  // A second press while the save is on its way starts no second save.
+  fireEvent.click(bots);
+  expect(state.saveUiOnlyServerPref).toHaveBeenCalledTimes(1);
+  saved('saved');
+  await waitFor(() => expect(bots.hasAttribute('aria-disabled')).toBe(false));
+  expect(state.refreshAgentStatus).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('says why Bots could not be saved, under its own row, and saves again on Retry', async () => {
+  state.prefs = { ...DEFAULT_PREFS, enableBotMode: true };
+  state.saveUiOnlyServerPref.mockResolvedValueOnce('failed').mockResolvedValueOnce('refused').mockResolvedValueOnce('saved');
+  render(<ExperimentalPane />);
+  const bots = screen.getByRole('switch', { name: 'Bots' });
+  expect(bots.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(bots);
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not save.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Only the Michi app can change this.'));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(state.saveUiOnlyServerPref.mock.calls).toEqual([['enableBotMode', false], ['enableBotMode', false], ['enableBotMode', false]]);
+});

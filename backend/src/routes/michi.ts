@@ -1,4 +1,6 @@
 import { clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
+import { refuseBotSelection, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
+import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
 import { beginSse } from "../services/httpSse";
 import { getAcpRegistryService } from '../agents/acpRegistryAgents';
 export { writeSseFrame, type SseWritableResponse } from "../services/httpSse";
@@ -21,6 +23,7 @@ import { ensureWorkConversationCwd } from "../services/workConversationWorktree"
 import { randomUUID } from "node:crypto";
 import { CheckinSessionError, ChatManager, ExtraContext, PrimaryAgentBindingError, primaryAgentSessionOptions } from "../services/chatManager";
 import { assistantPurposeOf, assistantTargetWorkspace, isAssistantNode } from "../assistant/identity";
+import { bindBotUserInput } from '../agents/botUserInput';
 import { companionStartTaint } from "../assistant/startTaint";
 import { sessionReplayTranscript } from "../agents/sessionReplayView";
 import { getCompanionSettings } from "../services/companion/settings";
@@ -345,6 +348,10 @@ function isConcurrencyError(err: unknown): boolean {
 }
 
 function sendAgentRouteError(res: express.Response, err: unknown): void {
+    if (err instanceof BotSettingsError) {
+        res.status(409).json({ error: err.message, code: err.code });
+        return;
+    }
     if (isMetaAgentGuardError(err)) {
         res.status(503).json({ code: META_AGENT_GUARD_ERROR_CODE, error: (err as Error).message });
         return;
@@ -870,6 +877,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const nodeRow = getNode(resolvedNodeId);
             const chatRow = getNode(chatId);
             const row = nodeRow ?? chatRow;
+            if (row && refuseBotSelection(res, row, req.body ?? {}, req.user?.id)) return;
             if (row?.maintenance_job_id) {
                 return res.status(409).json({ error: 'Scheduled maintenance nodes cannot be loaded through ordinary session recovery', code: 'MAINTENANCE_PROFILE_LOCKED' });
             }
@@ -897,7 +905,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             }) : null;
             // The assistant runs only on its own settings, as ensure-session
             // pins them: a reload cannot move it to another runtime or model.
-            const pinned = isAssistantNode(resolvedNodeId) ? primaryAgent?.effectiveDefinition.runtimeProfile : undefined;
+            const pinned = isAssistantNode(resolvedNodeId) ? primaryAgent?.effectiveDefinition.runtimeProfile
+                : row?.bot_id ? { runtimeId: row.runtime_id!, modelId: row.model_id, providerId: row.provider_id, reasoning: row.reasoning } : undefined;
             const runtimeId =
                 pinned?.runtimeId ??
                 (bodyRuntimeId as string | undefined) ??
@@ -1043,6 +1052,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
         const durableNode = getNode(nodeId);
         if (!durableNode) return res.status(409).json({ code: 'NODE_NOT_PERSISTED', error: 'durable node prerequisite required' });
+        if (refuseBotSelection(res, durableNode, body, req.user?.id)) return;
         if (durableNode.maintenance_job_id) {
             return res.status(409).json({ error: 'Scheduled maintenance nodes can only be opened by their managed job', code: 'MAINTENANCE_PROFILE_LOCKED' });
         }
@@ -1143,7 +1153,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                     : { contextManifest: workspaceId
                         ? workspaceArtifactManifest(workspaceId, michiUserId, contextManifest ?? [], CONTEXT_MANIFEST_MAX)
                         : contextManifest };
-            const primaryProfile = primaryAgent?.effectiveDefinition.runtimeProfile;
+            const primaryProfile = primaryAgent?.effectiveDefinition.runtimeProfile
+                ?? (row?.bot_id ? { runtimeId: row.runtime_id!, modelId: row.model_id, providerId: row.provider_id, reasoning: row.reasoning, modeId: null } : undefined);
             const requestedModeId = normalizeSignaturePart(primaryProfile?.modeId) ?? desiredModeId;
             const runtimeId = primaryProfile?.runtimeId ?? normalizeSignaturePart(body.runtimeId)
                 ?? boundSignature?.runtimeId ?? cfg.runtime;
@@ -1877,6 +1888,9 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             observer.addCleanup(subscribeChatSettings(backgroundUserId, (key) => {
                 observer.write(`event: ${CHAT_SETTINGS_CHANGED_EVENT}\ndata: ${JSON.stringify({ key })}\n\n`);
             }));
+            observer.addCleanup(botEvents.subscribe(backgroundUserId ?? LOCAL_AGENT_OWNER_ID, event => {
+                observer.write(encodeBotsChangedEvent(event));
+            }));
             observer.addCleanup(structureEvents.subscribe({
                 ownerUserId: backgroundUserId,
                 send: (event) => { observer.write(encodeWorkspaceStructureChangedEvent(event)); },
@@ -1980,15 +1994,18 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         // A check-in asks nobody (DESIGN-v2 §2.5): no client answers for it.
         if (refuseCheckinNode(res, req.params.chatId)) return;
         if (refuseCheckinNode(res, resolvePublicNodeId(req.params.chatId, req.user?.id ?? null))) return;
-        const { requestId, optionId, cancel } = req.body ?? {};
+        const { requestId, optionId, cancel, interactionId } = req.body ?? {};
         if (typeof requestId !== "number") {
             return res.status(400).json({ error: "requestId (number) is required" });
         }
         if (cancel !== true && typeof optionId !== "string") {
             return res.status(400).json({ error: "optionId (string) required when not cancelling" });
         }
+        if (interactionId !== undefined && typeof interactionId !== 'string') {
+            return res.status(400).json({ error: 'interactionId must be a string' });
+        }
         const r = answerChatPermission(req.params.chatId, req.user?.id ?? null,
-            cancel === true ? { requestId, cancel: true } : { requestId, optionId });
+            cancel === true ? { requestId, cancel: true, interactionId } : { requestId, optionId, interactionId });
         return r.ok ? res.json({ ok: true }) : res.status(r.status).json({ error: r.error });
     });
 
@@ -1999,7 +2016,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         if (!session) return res.status(404).json({ error: "unknown chat" });
         const nodeId = session.id;
         if (refuseCheckinNode(res, nodeId)) return;
-        const { requestId, interactionId, answers, skip } = req.body ?? {};
+        const { requestId, interactionId, answers, skip, inChatAnswer } = req.body ?? {};
         if (typeof requestId !== "number") {
             return res.status(400).json({ error: "requestId (number) is required" });
         }
@@ -2013,6 +2030,16 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             return res.status(409).json({ error: 'User input request is no longer pending' });
         }
         if (skip === true) {
+            if (inChatAnswer !== undefined && typeof inChatAnswer !== 'string') {
+                return res.status(400).json({ error: 'inChatAnswer must be a string when provided' });
+            }
+            if (session.skipUserInput && typeof inChatAnswer === 'string' && inChatAnswer.trim()) {
+                bindBotUserInput({ nodeId, ownerUserId: req.user?.id ?? null }, {
+                    event: 'user_input_resolved',
+                    data: { requestId, interactionId: pending.interactionId,
+                        answers: [{ question: pending.questions[0]?.question ?? '', answer: inChatAnswer }], outcome: 'answered' },
+                });
+            }
             const result = skipSessionUserInput(session, requestId, interactionId);
             return result.ok ? res.json({ ok: true }) : res.status(result.status).json({ error: result.error });
         }
@@ -2119,6 +2146,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
     router.post("/chats/:chatId/set-mode", requireChatOwner, async (req, res) => {
         if (refuseCheckinNode(res, req.params.chatId)) return;
+        if (refuseBotSettings(res, req.params.chatId, req.user?.id)) return;
         const modeId = req.body?.modeId;
         if (typeof modeId !== "string" || !modeId) {
             return res.status(400).json({ error: "modeId is required" });
@@ -2145,6 +2173,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
 
     router.post("/chats/:chatId/set-model", requireChatOwner, async (req, res) => {
         if (refuseCheckinNode(res, req.params.chatId)) return;
+        if (refuseBotSettings(res, req.params.chatId, req.user?.id)) return;
         const modelId = req.body?.modelId;
         if ((typeof modelId !== "string" || !modelId) && !(req.body?.defer === true && req.body?.reasoning !== undefined)) {
             return res.status(400).json({ error: "modelId is required" });
@@ -2193,6 +2222,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
         if (typeof command !== "string" || !command) {
             return res.status(400).json({ error: "command is required" });
         }
+        if (/^\/?(model|mode|agent|runtime|provider|reasoning|permissions?|trust|yolo)(?:\s|$)/i.test(command)
+            && refuseBotSettings(res, req.params.chatId, req.user?.id)) return;
         const session = getSessionByIdentifier(req.params.chatId, req.user?.id ?? null);
         if (session && refuseCheckinNode(res, session.id)) return;
         if (!session?.executeCommand) {

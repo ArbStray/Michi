@@ -129,6 +129,7 @@ test("DeepSeek's default is its floating alias and survives an offline catalog",
 
 test("a model released after pi-ai published its catalog is listed, selectable and resolvable", async () => {
   global.fetch = async (url: unknown) => {
+    if (String(url).startsWith("https://pi.dev/")) return new Response("not found", { status: 404 });
     assert.equal(String(url), "https://api.deepseek.com/models");
     return new Response(JSON.stringify({ data: [{ id: "deepseek-v4.1", created: 1_760_000_000 }] }));
   };
@@ -142,6 +143,42 @@ test("a model released after pi-ai published its catalog is listed, selectable a
   const resolved = await resolvePiModel("deepseek", "deepseek-v4.1");
   assert.equal(resolved.id, "deepseek-v4.1");
   assert.equal(resolved.baseUrl, "https://api.deepseek.com");
+});
+
+test("pi.dev's catalog lists and resolves a release newer than the installed pi-ai", async () => {
+  const seen: string[] = [];
+  global.fetch = async (url: unknown) => {
+    seen.push(String(url));
+    if (String(url) !== "https://pi.dev/api/models/providers/vercel-ai-gateway?types=chat") {
+      return new Response("not found", { status: 404 });
+    }
+    return new Response(JSON.stringify([
+      { id: "deepseek/deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", api: "anthropic-messages",
+        baseUrl: "https://ai-gateway.vercel.sh", provider: "vercel-ai-gateway", reasoning: true, input: ["text", "image"],
+        cost: { input: 0.25, output: 1, cacheRead: 0.005, cacheWrite: 0 }, contextWindow: 1_048_576, maxTokens: 262_144, type: "chat" },
+      { id: "deepseek/deepseek-v4.1-flash", name: "Renamed upstream", api: "anthropic-messages",
+        baseUrl: "https://ai-gateway.vercel.sh", reasoning: true, input: ["text"], contextWindow: 1, maxTokens: 1 },
+      { id: "vendor/image-model", api: "openai-images", baseUrl: "https://ai-gateway.vercel.sh", type: "image" },
+    ]));
+  };
+  const { listPiModels, resolvePiModel } = require("../src/agents/pi/piProviders") as typeof import("../src/agents/pi/piProviders");
+
+  const models = await listPiModels("vercel-ai-gateway");
+  const added = models.find((m) => m.model_id === "deepseek/deepseek-v4.1-flash-1214");
+  assert.ok(added, "the published release is listed");
+  assert.equal(added.supportsReasoning, true);
+  assert.ok(added.supportedReasoningLevels?.includes("high"));
+  assert.notEqual(added.imageInput, false, "image input comes from the published row");
+  assert.equal(models.find((m) => m.model_id === "deepseek/deepseek-v4.1-flash")?.model_name, "DeepSeek V4.1 Flash",
+    "the installed catalog keeps its own entry");
+  assert.ok(!models.some((m) => m.model_id === "vendor/image-model"), "only chat rows are listed");
+
+  const resolved = await resolvePiModel("vercel-ai-gateway", "deepseek/deepseek-v4.1-flash-1214");
+  assert.equal(resolved.api, "anthropic-messages");
+  assert.equal(resolved.baseUrl, "https://ai-gateway.vercel.sh");
+  assert.equal(resolved.provider, "vercel-ai-gateway");
+  assert.equal(resolved.maxTokens, 262_144);
+  assert.equal(seen.filter((url) => url.startsWith("https://pi.dev/")).length, 1, "list and resolve share one download");
 });
 
 test("discovery speaks each provider dialect, caches the answer and names the secret in a header", async () => {

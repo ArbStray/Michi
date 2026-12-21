@@ -150,19 +150,20 @@ describe('BranchRow unread rail', () => {
       renderBranch(false);
       expect(unreadRail('parent')!.dataset.rail).toBe('unread');
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
-      expect(row('parent').style.fontWeight).toBe('500');
+      expect(row('parent').style.fontWeight).toBe('600');
       expect(row('parent').style.color).toBe('var(--term-fg)');
     } finally {
       store.unread = new Set();
     }
   });
 
-  it('paints the rail of a collapsed branch hiding an unread sub-branch; expanded, the sub-branch carries it', () => {
+  it('marks hidden unread work beside the caret; expanded, the sub-branch carries its rail', () => {
     store.unread = new Set(['child']);
     try {
       const view = renderBranch(false);
-      expect(unreadRail('parent')!.dataset.rail).toBe('unread');
+      expect(unreadRail('parent')).toBeNull();
       expect(row('parent').style.fontWeight).toBe('400');
+      expect(row('parent').querySelector('[data-inner-state="unread"]')).not.toBeNull();
       view.unmount();
 
       renderBranch(true);
@@ -182,9 +183,9 @@ describe('BranchRow unread rail', () => {
       expect(rail('parent').dataset.rail).toBe('unread');
       const star = row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
       expect(star.style.position).toBe('absolute');
-      // The 10px row inset puts the star at 12px and title at 24px.
-      expect(row('parent').style.paddingLeft).toBe('14px');
-      expect(star.style.left).toBe('calc(2px)');
+      // The 20px branch indent leaves the pin in the title's gutter.
+      expect(row('parent').style.paddingLeft).toBe('22px');
+      expect(star.style.left).toBe('calc(10px)');
     } finally {
       store.unread = new Set();
       store.pinned = new Set();
@@ -251,8 +252,9 @@ describe('BranchRow state chips (R2)', () => {
       expect(chip('b1')!.textContent).toBe('Needs you');
       expect(row('b1').getAttribute('aria-label')).toBe('Branch b1, needs you');
       expect(rail('b1').dataset.rail).toBe('waiting');
-      expect(chip('parent')!.textContent).toBe('Needs you');
-      expect(rail('parent').dataset.rail).toBe('waiting');
+      expect(chip('parent')).toBeNull();
+      expect(row('parent').querySelector('[data-inner-state="waiting"]')).not.toBeNull();
+      expect(row('parent').querySelector('[data-rail]')).toBeNull();
     } finally {
       resetServerAttentionStore();
     }
@@ -280,7 +282,7 @@ describe('BranchRow state chips (R2)', () => {
     }
   });
 
-  it('carries a hidden sub-branch\'s state while collapsed, and hands it down when expanded', () => {
+  it('leaves failure labels on their own branch rather than marking an unrelated parent', () => {
     store.failed.add('deep');
     const tree = { nodeId: 'parent', depth: 1, children: [{ nodeId: 'kid', depth: 2, children: [{ nodeId: 'deep', depth: 3, children: [] }] }] };
     const { rerender } = render(
@@ -291,7 +293,7 @@ describe('BranchRow state chips (R2)', () => {
         openState="none" getOpenState={() => 'none'}
       />,
     );
-    expect(chip('parent')!.textContent).toBe('Failed');
+    expect(chip('parent')).toBeNull();
     rerender(
       <BranchRow
         node={tree} depth={1} expanded
@@ -300,8 +302,8 @@ describe('BranchRow state chips (R2)', () => {
         openState="none" getOpenState={() => 'none'}
       />,
     );
-    // One level down: the parent hands the mark to the collapsed row that still hides it.
+    // The failure stays on the failed branch; inner dots summarize actionable work and unread.
     expect(chip('parent')).toBeNull();
-    expect(chip('kid')!.textContent).toBe('Failed');
+    expect(chip('kid')).toBeNull();
   });
 });

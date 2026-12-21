@@ -340,6 +340,23 @@ describe('Workspace home', () => {
     expect(workspaceConversations(project, nodes, null).map((row) => row.title)).toEqual(['Notarize failure']);
   });
 
+  it('leaves out a Bot’s conversations: they are listed in Bot mode (owner 2026-12-18)', () => {
+    const project = {
+      id: 'ws-1', chatIds: ['u1', 'main', 'session'], edges: [],
+      trees: [
+        { id: 't-u', rootNodeId: 'u1', createdAt: 1, lastActiveAt: 3 },
+        { id: 't-main', rootNodeId: 'main', createdAt: 1, lastActiveAt: 9 },
+        { id: 't-session', rootNodeId: 'session', createdAt: 1, lastActiveAt: 8 },
+      ],
+    } as unknown as Parameters<typeof workspaceConversations>[0];
+    const nodes = {
+      u1: { kind: 'chat', title: 'Notarize failure', status: 'idle' },
+      main: { kind: 'chat', title: 'Builder', status: 'idle', botId: 'bot-builder' },
+      session: { kind: 'chat', title: 'Fix phone keyboard', status: 'streaming', botId: 'bot-builder' },
+    } as unknown as Parameters<typeof workspaceConversations>[1];
+    expect(workspaceConversations(project, nodes, null).map((row) => row.title)).toEqual(['Notarize failure']);
+  });
+
   it('says when a workspace has no conversations to list, and leaves out digests', () => {
     expect(workspaceConversations(undefined, {}, null)).toEqual([]);
     const project = { id: 'ws-1', chatIds: ['d'], trees: [{ id: 't', rootNodeId: 'd', createdAt: 1, lastActiveAt: 1 }], edges: [] } as unknown as Parameters<typeof workspaceConversations>[0];

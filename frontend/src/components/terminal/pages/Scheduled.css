@@ -94,7 +94,7 @@
 /* A run in flight: the dot's place holds the spinner (index.css .term-dot-i--run). */
 .sched-status-dot[data-tone='active'] { background: transparent; }
 /* Shapes, so a status reads without colour (UX-ST-07): a failure's ×, a skipped run's hollow ring. */
-.sched-status-dot[data-mark='failed'] { display: inline-flex; align-items: center; justify-content: center; width: 8px; height: 8px; background: none; color: var(--term-danger); }
+.sched-status-dot[data-mark='failed'] { display: inline-flex; align-items: center; justify-content: center; width: 8px; height: 8px; background: none; color: var(--term-danger-text); }
 .sched-status-dot[data-mark='skipped'] { background: none; box-shadow: inset 0 0 0 1.5px var(--term-faint); }
 .sched-status-dot[data-mark='stopped'] { display: inline-flex; align-items: center; justify-content: center; background: none; color: var(--term-faint); }
 /* A run that started late: a ring around its mark, in the waiting hue. */
@@ -267,3 +267,5 @@
 .sched-machine-state { color: var(--term-muted); font-size: var(--fs-sm); font-weight: 400; }
 .sched-machine[data-offline] .sched-machine-heading .workspace-location { color: var(--term-muted); }
 .sched-machine .trash-group h3 { margin: 0; }
+/* The job's own runtime and model: the chip New chats uses, at its own width. */
+.sched-field--target { align-items: flex-start; }

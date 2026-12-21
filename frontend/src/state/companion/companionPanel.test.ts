@@ -10,6 +10,7 @@ import {
   setCompanionHistoryOpen,
   setCompanionPanelTab,
   setCompanionTarget,
+  takeCompanionComposerFocus,
   takeCompanionFocusMessage,
   takeCompanionRequests,
   takeCompanionReturnFocus,
@@ -53,6 +54,31 @@ describe('⌘J and ⇧⌘J (DESIGN-v2 §1.2)', () => {
     composer.focus();
     toggleCompanionPanel('chat');
     expect(getCompanionPanelState().open).toBe(false);
+  });
+
+  it('a plain open leaves the composer alone; ⌘J, a draft, chips or a target focus it (owner 2026-12-20)', () => {
+    // The Michi button, a tab, a link, a notification, a send: the conversation shows, the keyboard stays down.
+    openCompanionPanel();
+    openCompanionPanel({ tab: 'chat' });
+    openCompanionPanel({ send: 'Summarize this' });
+    expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'chat', composerFocusSeq: 0 });
+    openCompanionPanel({ draft: 'Tell me more about this.' });
+    expect(getCompanionPanelState().composerFocusSeq).toBe(1);
+    openCompanionPanel({ attachments: [{ kind: 'companion_item', id: 'i1', title: 'Item' }] });
+    openCompanionPanel({ target: { pageId: 'p1', blockId: 'b1' } });
+    expect(getCompanionPanelState().composerFocusSeq).toBe(3);
+    closeCompanionPanel();
+    toggleCompanionPanel('chat');
+    expect(getCompanionPanelState().composerFocusSeq).toBe(4);
+  });
+
+  it('the Chat tab takes each composer focus request once', () => {
+    openCompanionPanel({ tab: 'chat', focusComposer: true });
+    const seq = getCompanionPanelState().composerFocusSeq;
+    expect(takeCompanionComposerFocus(seq)).toBe(true);
+    expect(takeCompanionComposerFocus(seq)).toBe(false);
+    openCompanionPanel({ tab: 'chat', focusComposer: true });
+    expect(takeCompanionComposerFocus(getCompanionPanelState().composerFocusSeq)).toBe(true);
   });
 
   it('⌘J on Today closes the panel, with focus on the page too, rather than switching to Chat', () => {

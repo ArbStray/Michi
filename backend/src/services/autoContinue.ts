@@ -21,7 +21,7 @@
  * after the failure tells) pauses until the user signs in again: it is due
  * once this machine's status sees the session renewed after the failure
  * (authStatus.ts renewedAt), checked on each tick through the one checker
- * (at most a run of mcscli a minute), and gives up AUTH_WAIT_MS after the
+ * (at most a credential check a minute), and gives up AUTH_WAIT_MS after the
  * failure. Like a restart, Michi cut it short, not the task, so "Auto-continue
  * your chats" does not gate it (UX-RV-05: what a lapsed sign-in held up goes on
  * once it is back). Once per pause: a Auth continuation that fails on
@@ -417,7 +417,7 @@ export class AutoContinue {
         this.withdraw(candidate);
       }
     }
-    // The checker answers from its cache for a minute, so this runs mcscli at most once a minute.
+    // The checker answers from its cache for a minute, so this runs the credential check at most once a minute.
     if (waitingForSignIn) this.checkSignIn();
     this.settleTimer();
   }

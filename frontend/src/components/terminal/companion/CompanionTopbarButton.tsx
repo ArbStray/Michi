@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { kbd } from '../../../lib/platform';
+import { useCommandKey } from '../../../state/keymapDisplay';
 import { HoverTip } from '../../ui/Popover';
 import { TOPBAR_TIP_DELAY_MS } from '../TopbarIconButton';
 import { companionTopbarCount, companionTopbarShown, loadCompanionAssistant, useCompanion, useCompanionAssistant } from '../../../state/companion/companionStore';
@@ -20,6 +20,7 @@ import './companion.css';
  * button is back at once.
  */
 export function CompanionTopbarButton() {
+  const commandKey = useCommandKey();
   const companion = useCompanion();
   const { snapshot } = companion;
   const assistant = useCompanionAssistant();
@@ -30,7 +31,7 @@ export function CompanionTopbarButton() {
   const count = companionTopbarCount(companion, assistant);
   const label = count > 0 ? `${name}, ${count} new` : name;
   return (
-    <HoverTip label={panel.open ? `Close ${name}` : name} kbd={kbd('mod', 'J')} delayMs={TOPBAR_TIP_DELAY_MS}>
+    <HoverTip label={panel.open ? `Close ${name}` : name} kbd={commandKey('companion.ask')} delayMs={TOPBAR_TIP_DELAY_MS}>
       <button
         type="button"
         data-companion-button=""

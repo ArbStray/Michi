@@ -435,6 +435,33 @@ describe('raised selection surfaces', () => {
   });
 });
 
+describe('Bot colors', () => {
+  const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const apart = (a: string, b: string) => Math.hypot(...channels(a).map((c, i) => c - channels(b)[i]));
+
+  it.each(Object.entries(PALETTES))('keeps the five %s Bot colors readable, apart, and off the status hues', (name, p) => {
+    const vars = cssVarsFor(name as keyof typeof PALETTES, p.accent);
+    const hues = [1, 2, 3, 4, 5].map((n) => vars[`--term-bot-${n}`]);
+    for (const [i, hue] of hues.entries()) {
+      expect(hue).toMatch(/^#[0-9a-f]{6}$/);
+      for (const ground of [p.bg, p.surface, p.alt]) expect(contrastRatio(hue, ground), `${hue} on ${ground}`).toBeGreaterThanOrEqual(3);
+      for (const other of hues.slice(i + 1)) expect(apart(hue, other), `${hue} vs ${other}`).toBeGreaterThan(39);
+      for (const status of [p.select, p.digest, p.danger]) expect(apart(hue, status), `${hue} vs ${status}`).toBeGreaterThan(39);
+    }
+  });
+});
+
+describe('Bot task states', () => {
+  // A Bot task's running words take --term-mid and its failed words --term-danger-text
+  // (bots/botTasks.css, checked by botTasks.css.test.js); the spinner alone is in --term-run.
+  // In the running hue they sat 17 from Bone's failed crimson and read as one.
+  it.each(Object.entries(PALETTES))('keeps a running task’s words apart from a failed one’s on %s', (name, p) => {
+    const vars = cssVarsFor(name as keyof typeof PALETTES, p.accent);
+    const failed = resolveMix(vars['--term-danger-text']);
+    expect(deltaE2000(linearAs(vars['--term-mid'], 'normal'), linearAs(failed, 'normal'))).toBeGreaterThanOrEqual(20);
+  });
+});
+
 describe('chart series', () => {
   const hex = (value: string): string => {
     if (value.startsWith('#')) return value;
@@ -503,5 +530,13 @@ describe('dialogs over their scrim', () => {
     for (const [key, color] of Object.entries(own)) {
       expect(contrastRatio(vars[`--term-dialog-${key}`], surface)).toBeGreaterThanOrEqual(contrastRatio(color, p.surface) - 0.01);
     }
+  });
+});
+
+describe('cssVarsFor — composer', () => {
+  it.each(Object.keys(PALETTES) as Array<keyof typeof PALETTES>)('%s: the composer at rest looks as it does focused', (palette) => {
+    const vars = cssVarsFor(palette, PALETTES[palette].accent);
+    expect(vars['--term-composer-bg']).toBe(vars['--term-composer-bg-focus']);
+    expect(vars['--term-composer-border']).toBe(vars['--term-composer-border-focus']);
   });
 });

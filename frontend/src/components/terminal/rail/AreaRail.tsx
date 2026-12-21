@@ -1,7 +1,7 @@
 import React from 'react';
 import { HoverTip } from '../../ui/Popover';
 import type { ShellArea } from '../../../state/shellArea';
-import { ChatIcon, ClockIcon, PagesIcon, SettingsIcon, type IconComponent } from '../icons';
+import { ChatIcon, ClockIcon, PagesIcon, SettingsIcon, UsersIcon, type IconComponent } from '../icons';
 import './rail.css';
 
 export const AREA_RAIL_WIDTH = 48;
@@ -21,13 +21,17 @@ export const NO_RAIL_BADGES: RailBadges = { spacesWaiting: 0, scheduledRunning: 
 
 const ITEMS: ReadonlyArray<{ area: ShellArea; label: string; short: string; Icon: IconComponent }> = [
   { area: 'conversations', label: 'Conversations', short: 'Chats', Icon: ChatIcon },
+  // Only while Settings › Experimental › Bots is on (itemsFor).
+  { area: 'bots', label: 'Bots', short: 'Bots', Icon: UsersIcon },
   { area: 'spaces', label: 'Pages', short: 'Pages', Icon: PagesIcon },
   { area: 'scheduled', label: 'Scheduled', short: 'Scheduled', Icon: ClockIcon },
   { area: 'settings', label: 'Settings', short: 'Settings', Icon: SettingsIcon },
 ];
 
+const itemsFor = (botMode: boolean) => (botMode ? ITEMS : ITEMS.filter((item) => item.area !== 'bots'));
+
 function describe(area: ShellArea, label: string, badges: RailBadges): { name: string; badge: React.ReactNode } {
-  if (area === 'spaces') return { name: label, badge: null };
+  if (area === 'spaces' || area === 'bots') return { name: label, badge: null };
   const [set, tone, status] = area === 'scheduled' ? [badges.scheduledRunning, 'run', 'running']
     : area === 'settings' ? [badges.settingsAlert, 'warn', 'needs attention']
     : [badges.conversationsDone, 'done', 'finished'];
@@ -38,15 +42,17 @@ function describe(area: ShellArea, label: string, badges: RailBadges): { name: s
 }
 
 /** The leftmost column: one button per area. Settings sits at the bottom. */
-export function AreaRail({ area, onSelect, badges = NO_RAIL_BADGES, settingsOpen = false }: {
+export function AreaRail({ area, onSelect, badges = NO_RAIL_BADGES, settingsOpen = false, botMode = false }: {
   area: ShellArea;
   onSelect: (area: ShellArea) => void;
   badges?: RailBadges;
   settingsOpen?: boolean;
+  /** Settings › Experimental › Bots: the Bots area is offered. */
+  botMode?: boolean;
 }) {
   return (
     <nav className="area-rail" aria-label="Areas" style={{ width: AREA_RAIL_WIDTH }}>
-      {ITEMS.map(({ area: id, label, Icon }) => {
+      {itemsFor(botMode).map(({ area: id, label, Icon }) => {
         const { name, badge } = describe(id, label, badges);
         return (
           <React.Fragment key={id}>
@@ -74,15 +80,16 @@ export function AreaRail({ area, onSelect, badges = NO_RAIL_BADGES, settingsOpen
 }
 
 /** The same areas as a labelled row, for the top of the phone drawer, which has no rail. */
-export function AreaTabs({ area, onSelect, badges = NO_RAIL_BADGES, settingsOpen = false }: {
+export function AreaTabs({ area, onSelect, badges = NO_RAIL_BADGES, settingsOpen = false, botMode = false }: {
   area: ShellArea;
   onSelect: (area: ShellArea) => void;
   badges?: RailBadges;
   settingsOpen?: boolean;
+  botMode?: boolean;
 }) {
   return (
     <nav className="area-tabs" aria-label="Areas">
-      {ITEMS.map(({ area: id, label, short, Icon }) => {
+      {itemsFor(botMode).map(({ area: id, label, short, Icon }) => {
         const { name, badge } = describe(id, label, badges);
         return (
           <button

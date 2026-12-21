@@ -293,12 +293,22 @@ test('workspace, agent and model pickers share selection mark, pressed trigger, 
     { name: 'agent', trigger: page.locator('[title^="Switch agent"]').first(), surface: page.getByRole('menu', { name: 'Agents', exact: true }) },
     { name: 'model', trigger: page.getByRole('button', { name: /^Model settings:/ }), surface: page.getByRole('dialog', { name: 'Model settings' }) },
   ];
+  // The menus render outside the composer and take focus; the field behind keeps its focused look.
+  const composer = page.locator('.terminal-composer').first();
+  await page.locator(COMPOSER_EDITOR).first().click();
+  const settledBackground = () => composer.evaluate(async (element) => {
+    await new Promise(requestAnimationFrame);
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    return getComputedStyle(element).backgroundColor;
+  });
+  const focusedBackground = await settledBackground();
   for (const { name, trigger, surface } of pickers) {
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await trigger.click();
     await expect(surface).toBeVisible();
     await expect(surface).toHaveAttribute('data-menu-animate', 'true');
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(await settledBackground(), `${name} menu leaves the composer's focused background`).toBe(focusedBackground);
     await page.mouse.move(2, 890);
     await expect(trigger).toHaveCSS('background-color', hover);
     if (name === 'model') await surface.getByRole('button', { name: /Select runtime:/ }).click();

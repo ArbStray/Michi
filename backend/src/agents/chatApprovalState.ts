@@ -5,7 +5,7 @@ import {
 import { getRuntimeDeps } from './runtimeDeps';
 import {
     grantChatPermission, resolveChatPolicy, permissionOwnerUserId, permissionNodeId, michiGrantKey, chatPermissionMode, chatApproveForMe,
-    noteChatToolApproval, forcedChatDecision, chatTurnGuard,
+    noteChatToolApproval, forcedChatDecision, chatTurnGuard, isBotSessionOwner,
 } from './permissionPolicy';
 
 // Michi's side of the package ApprovalCoordinator: its permission policy as
@@ -28,9 +28,10 @@ export const michiPermissionPolicy: PermissionPolicyPort = {
     },
     turnGuard: (owner) => {
         const guard = chatTurnGuard(owner);
-        if (!guard) return 'none';
         // A read-only workflow step: Codex runs it in a read-only sandbox, Kiro on its guarded copy.
-        if (guard.purposeUnreadable || guard.workflowStep?.access === 'read-only') return 'readonly';
+        if (guard?.purposeUnreadable || guard?.workflowStep?.access === 'read-only') return 'readonly';
+        if (isBotSessionOwner(owner)) return 'egress';
+        if (!guard) return 'none';
         return guard.michiDriven ? 'work' : 'egress';
     },
     grant: (request) => grantChatPermission(request.owner, request.toolName, request.ownerUserId),

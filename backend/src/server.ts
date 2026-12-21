@@ -68,6 +68,7 @@ import { setupPaneInspectionRoutes } from './routes/paneInspection';
 import { setupPeerRoutes } from './routes/peer';
 import { setupConversationUpdatesRoutes } from './routes/conversationUpdates';
 import { setupPagesRoutes } from './routes/pages';
+import { setupBotRoutes } from './routes/bots';
 import { setupSpacesHomeRoutes } from './routes/spacesHome';
 import { chatHubLiveWait, configureHomeLiveWait } from './services/pages/homeSections';
 import { setupHomeCardsRoutes } from './routes/homeCards';
@@ -186,6 +187,7 @@ import { refreshRuntimeModelsInBackground } from './agents/runtimeModelRefresh';
 import { createAgentRunAssembly, type AgentRunAssembly } from './agents/agentRunAssembly';
 import { configureCustomAgentEditTool } from './agents/customAgentEditTool';
 import { chatHub } from './agents/chatHub';
+import { failBotTaskTurn, installBotTaskStop } from './services/bots/taskLifecycle';
 import { configureThreadMessaging } from './agents/threadMessageTool';
 import { isRegisteredLiveSession } from './agents/requestedTurnStart';
 import { chatHubAwaitingUser } from './services/chatAwaitingUser';
@@ -225,6 +227,7 @@ import { configureScheduledJobTools } from './agents/scheduledJobTools';
 import { scheduledJobCreateNeedsApproval } from './services/scheduledJobs/settings';
 import { customAgentsFeature } from './services/customAgentsFeatureGate';
 import { scriptWorkflowsFeature } from './services/workflows/featureGate';
+import { botModeFeature } from './services/bots/featureGate';
 import { ScriptWorkflowError, ScriptWorkflowService } from './services/workflows/service';
 import { WorkflowWaitScheduler } from './services/workflows/waits/scheduler';
 import { createTimeWaitSource } from './services/workflows/waits/sources/time';
@@ -239,6 +242,7 @@ import { chatTargetUnavailable } from './services/chatTarget';
 import { reconcileWakesAtBoot } from './services/wakes/wakeBoot';
 import { WakeDispatcher } from './services/wakes/wakeDispatcher';
 import { WakeSourceRegistry } from './services/wakes/wakeSources';
+import { createBotWakeSource, installBotLedgerWakes } from './services/bots/wakes';
 import { createThreadReplyWakeSource } from './services/wakes/threadReplyWakeSource';
 import { recordUntrustedSource } from './services/turnTrust';
 import { oweWake } from './services/wakes/wakeStore';
@@ -272,6 +276,8 @@ dotenv.config({ path: path.join(__dirname, '..', '.env') });
 // The background service has read ~/.michi/.env already (./bootEnv).
 const SERVICE_MODE = process.env.MICHI_SERVICE_MODE === '1';
 if (applyOutboundProxyFromEnv()) log.info('boot', 'outbound requests use HTTP(S)_PROXY');
+/** How long after the backend starts listening the boot work no window waits for begins (afterFirstWindow). */
+const AFTER_FIRST_WINDOW_MS = 10_000;
 // Reject unsupported combinations before opening databases or starting runtimes.
 const accessPolicy = resolveAccessPolicy();
 const REQUIRE_AUTH = accessPolicy.requireAuth;
@@ -339,11 +345,6 @@ try {
   throw error;
 }
 clearBootFailure(getMichiDataDir());
-if (process.env.MICHI_DISABLE_RUNS_IMPORT !== '1') {
-  setImmediate(() => void importRunHeaders()
-    .then(counters => log.info('boot', 'unified run header import finished', counters))
-    .catch(error => log.warn('boot', 'unified run header import failed', { error: String(error) })));
-}
 openExistingAuditDb();
 if (process.env.MICHI_CLOUD !== '1') startMetaAgentMetrics();
 // Spin up the async database worker thread. It opens its own WAL connection
@@ -357,6 +358,8 @@ void initDbWorker(getDbPath()).catch((err) => {
 customAgentsFeature.apply(readPrefs());
 // Script workflows use both preferences for tool exposure and check each run's own requirements.
 scriptWorkflowsFeature.apply(readPrefs());
+// Bots: Bot wakes run, and a Kiro session group lists the Bot tools, only while Settings › Experimental › Bots is on.
+botModeFeature.apply(readPrefs());
 // The Michi app that forked this backend gets the UI token over the fork's IPC channel (services/uiToken.ts).
 offerUiTokenToParent();
 // Unified pages (services/pages/savedPages.ts): every Artifact is a page. Boot
@@ -426,13 +429,6 @@ try {
   if (ended.subagents > 0) log.info('boot', 'recorded background subagents ended by the restart', { ...ended });
 } catch (error) {
   log.warn('boot', 'background subagent sweep failed', { error: (error as Error).message });
-}
-// Reported, never repaired here: a fix has to know what each window meant.
-try {
-  const integrity = scanGraphIntegrity();
-  if (Object.values(integrity).some((count) => count > 0)) log.warn('boot', 'graph rows break placement invariants', integrity);
-} catch (error) {
-  log.warn('boot', 'graph integrity scan failed', { error: (error as Error).message });
 }
 // A session whose process ends with background subagents still running
 // records how they ended on the node's stored rosters.
@@ -608,6 +604,9 @@ const wakeDispatcher = new WakeDispatcher({
 });
 // A send_to_thread wake's reply, once its target turn ended.
 wakeSources.register(createThreadReplyWakeSource());
+wakeSources.register(createBotWakeSource(id => wakeDispatcher.schedule(id)));
+installBotLedgerWakes();
+chatHub.onTurnFinalized(failBotTaskTurn);
 // A reply from another machine's thread to a send_to_thread there (services/crossMachine/crossMachineWrites.ts).
 wakeSources.register(createPeerReplyWakeSource());
 configureThreadMessaging({
@@ -626,6 +625,7 @@ configureThreadMessaging({
 // send_to_thread wake chain the stopped turn is part of.
 chatHub.onCancel(({ turnId }) => wakeDispatcher.callerStopped(turnId));
 chatHub.onCancel(({ turnId }) => settleStoppedThreadWakes(turnId));
+installBotTaskStop(chatHub);
 // An archived or deleted chat (with its thread or workspace) takes no more
 // turns: its wakes settle and its live session goes (ChatManager.releaseRetiredSessions).
 structureEvents.subscribe({
@@ -1080,6 +1080,13 @@ configureScheduledJobTools(scheduledJobScheduler && scheduledJobExecutor
 // Resolved once the HTTP listener is bound (see app.listen below).
 let markListening!: () => void;
 const listeningPromise = new Promise<void>((resolve) => { markListening = resolve; });
+/**
+ * Boot work no window waits for, started once the first window has had time to
+ * load: run on the same thread at boot, it slowed that window's requests.
+ */
+function afterFirstWindow(work: () => void): void {
+  void listeningPromise.then(() => setTimeout(work, AFTER_FIRST_WINDOW_MS).unref());
+}
 
 // The Companion's engine (services/companion/boot.ts): the desktop app only,
 // never with MICHI_DISABLE_COMPANION=1. It starts with the scheduler below and
@@ -1115,6 +1122,22 @@ void Promise.all([agentRunRecoveryPromise.catch(() => undefined), listeningPromi
     if (scheduledJobScheduler) log.info('boot', 'scheduled jobs started', { serviceMode: SERVICE_MODE });
     startCompanionEngine();
   });
+// The run header import re-reads every run (about half a second of this thread on a
+// thousand-run database) to bring the runs table up to date with the stores it mirrors.
+if (process.env.MICHI_DISABLE_RUNS_IMPORT !== '1') {
+  afterFirstWindow(() => void importRunHeaders()
+    .then(counters => log.info('boot', 'unified run header import finished', counters))
+    .catch(error => log.warn('boot', 'unified run header import failed', { error: String(error) })));
+}
+// The graph integrity scan only reports, never repairs: a fix has to know what each window meant.
+afterFirstWindow(() => {
+  try {
+    const integrity = scanGraphIntegrity();
+    if (Object.values(integrity).some((count) => count > 0)) log.warn('boot', 'graph rows break placement invariants', integrity);
+  } catch (error) {
+    log.warn('boot', 'graph integrity scan failed', { error: (error as Error).message });
+  }
+});
 // Memories and conversations from before the recall index: indexed once per database, in the background.
 void listeningPromise
   .then(() => startRecallBackfill())
@@ -1178,13 +1201,14 @@ warmPromise.catch(() => {});
 
 // Dynamic catalogs use stale-while-revalidate: runtime constructors load the
 // previous disk snapshot synchronously, while this refresh asks each CLI for
-// the current catalog without delaying Express readiness.
-refreshRuntimeModelsInBackground(listRuntimes().filter(runtime => runtime.id === getAgentConfig().runtime), (runtimeId, err) => {
+// the current catalog. It starts each CLI (some with a blocking version check),
+// so it waits for the first window; a picker opened before then reads the snapshot.
+afterFirstWindow(() => refreshRuntimeModelsInBackground(listRuntimes().filter(runtime => runtime.id === getAgentConfig().runtime), (runtimeId, err) => {
   log.warn('boot', 'runtime model refresh failed; using cached catalog', {
     runtimeId,
     err: err.message,
   });
-});
+}));
 
 // Session auth supports isolated cloud hosting and explicitly selected local
 // single-account access. Desktop/dev keep their origin-protected local mode:
@@ -1530,6 +1554,8 @@ const onPrefsWritten = async () => {
     }
   }
   if (scriptWorkflowsFeature.apply(prefs)) scriptWorkflows.featureSwitched();
+  // Bot wakes parked while Bots was off are delivered now.
+  if (botModeFeature.apply(prefs) && botModeFeature.isEnabled()) wakeDispatcher.resumeKind('bot');
   reconcileRuntimeWithRegistered(listRuntimes().map((r) => r.id));
   // A process reads Settings › Claude subagent defaults and Code Mode when it starts: new chats must not take a warm one started before.
   const claudeSpawnChanged = claudeSubagentDefaults.changed(prefs);
@@ -1558,6 +1584,7 @@ app.use('/api', setupConversationUpdatesRoutes());
 // Another machine's Michi reads threads here through its saved connection (docs/features/cross-machine-collaboration.md).
 if (process.env.MICHI_CLOUD !== '1') app.use('/api', setupPeerRoutes());
 app.use('/api', setupPagesRoutes());
+app.use('/api', setupBotRoutes());
 app.use('/api', setupSpacesHomeRoutes({ liveWait: (nodeId) => chatHubLiveWait(chatHub, nodeId) }));
 app.use('/api', setupHomeCardsRoutes());
 app.use('/api', setupReviewReadRoutes({ service: () => reviewReads.service }));

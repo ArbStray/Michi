@@ -1,4 +1,5 @@
 import { hostSkillsPrefix } from '../../core/skills';
+import { botProfile } from '../../core/botProfile';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertToolCatalog, guardError } from '../../core/restrictedCatalog';
@@ -1133,6 +1134,7 @@ export class CodexRuntime implements AgentRuntime {
       ...buildCodexMcpConfig(this.mcpRegistry.endpoint(slotId)),
       features: {
         ...CODEX_THREAD_FEATURES_OFF,
+        ...(botProfile(session.toolProfile) ? { goals: false, sleep_tool: false } : {}),
         ...(session.shellOff ? CODEX_SHELL_FEATURES_OFF : {}),
         ...(session.agentRun ? CODEX_RUN_FEATURES_OFF : {}),
         ...(session.privateLoopback || session.internet ? CODEX_PRIVATE_LOOPBACK_FEATURES : {}),

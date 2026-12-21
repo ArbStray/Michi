@@ -6,6 +6,7 @@
  * tool profile's allow-list.
  */
 import { chatApprovalOptions, forcedApprovalOptions, permissionRequestEvent } from '../../core/approvals';
+import { botProfile, isSelfSchedulingTool } from '../../core/botProfile';
 import { nextInteractionRequestId } from '../../core/pendingInteractions';
 import { isRunExternalTool } from '../../contract/tools';
 import type { PermissionResult } from '@anthropic-ai/claude-agent-sdk';
@@ -358,6 +359,7 @@ export function sdkBuiltinTools(s: GateCore): string[] | undefined {
 }
 
 export function isToolAllowed(s: GateCore, toolName: string): boolean {
+  if (botProfile(s.toolProfile) && isSelfSchedulingTool(toolName)) return false;
   const allowed = s.toolProfile?.allowedToolNames;
   if (!allowed) return true;
   toolName = toolName.replace(/^mcp____michi_internal____/, '');

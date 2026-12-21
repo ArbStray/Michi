@@ -536,10 +536,12 @@ export interface PackMemory extends StoredMemory {
 
 /**
  * What a memory pack may pin (contextBuilder.ts): active memories the user
- * saved (origin explicit, any kind) and active standing preferences and
- * conventions (none tied to a dated event: event_at unset), not past their
- * end at `now`, in the user scope and, with a workspaceId, that workspace;
- * newest said first.
+ * saved (origin explicit, any kind), active standing preferences and
+ * conventions, and decisions the user said when they end (valid_until set:
+ * "这周先别动 Pages" is a decision to the extractor in Chinese and a
+ * convention in English, and holds for every turn until then), none tied to
+ * a dated event (event_at unset), not past their end at `now`, in the user
+ * scope and, with a workspaceId, that workspace; newest said first.
  */
 export function packMemoryRows(ownerUserId: string, workspaceId: string | null, limit: number, now: number): PackMemory[] {
   const inWorkspace = workspaceId === null ? '' : ` OR (m.scope = 'workspace' AND m.workspace_id = ?)`;
@@ -547,7 +549,8 @@ export function packMemoryRows(ownerUserId: string, workspaceId: string | null, 
   const rows = getDb().prepare(`SELECT ${STORED_COLUMNS}, ${IDLE_SINCE_SQL} AS idle_since
     ${STORED_JOIN}
     WHERE m.owner_user_id = ? AND m.status = 'active' AND ${NOT_EXPIRED_SQL}
-      AND (m.origin = 'explicit' OR (m.kind IN ('preference', 'convention') AND m.event_at IS NULL))
+      AND (m.origin = 'explicit' OR (m.event_at IS NULL
+        AND (m.kind IN ('preference', 'convention') OR (m.kind = 'decision' AND m.valid_until IS NOT NULL))))
       AND (m.scope = 'user'${inWorkspace})
     ORDER BY COALESCE(m.observed_at, m.created_at) DESC, m.row_id DESC
     LIMIT ?`).all(...params) as unknown as Array<StoredMemoryRow & { idle_since: number | null }>;

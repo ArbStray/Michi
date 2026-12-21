@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 let dashboardVisible = false;
 let dashboardUncovered = false;
+let pageUncovered = false;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -10,6 +11,7 @@ const subscribe = (listener: () => void) => {
 const notify = () => { for (const listener of listeners) listener(); };
 const getSnapshot = () => dashboardVisible;
 const getUncovered = () => dashboardUncovered;
+const getPageUncovered = () => pageUncovered;
 
 export function setPanePresenceDashboardVisible(visible: boolean): void {
   if (dashboardVisible === visible) return;
@@ -43,3 +45,22 @@ export function useDashboardUncovered(): boolean {
 
 /** The same flag read outside React. */
 export const isDashboardUncovered = getUncovered;
+
+/**
+ * No layer TerminalShell owns lies over the page that is up, whichever it
+ * is: the same layers as setDashboardUncovered. What Bot mode shows counts
+ * as seen only under it (isNodeSeenInWindow); Bot mode is mounted only while
+ * the Bots area is that page.
+ */
+export function setPageUncovered(uncovered: boolean): void {
+  if (pageUncovered === uncovered) return;
+  pageUncovered = uncovered;
+  notify();
+}
+
+export function usePageUncovered(): boolean {
+  return useSyncExternalStore(subscribe, getPageUncovered, getPageUncovered);
+}
+
+/** The same flag read outside React. */
+export const isPageUncovered = getPageUncovered;

@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from 'react';
+import { useId, type CSSProperties, type ReactNode } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
 import { Button } from '../ui/controls';
@@ -15,9 +15,11 @@ interface PermissionBannerProps {
   readOnly?: boolean;
   /** The pane's reading column (TPane's innerWrap): the bar's content lines up with the transcript above it. */
   contentStyle?: CSSProperties;
+  /** One line beside the command and folder, such as the reason a Bot gave for its recommendation (D16). */
+  note?: ReactNode;
 }
 
-export default function PermissionBanner({ permission, copy, onRespond, readOnly = false, contentStyle }: PermissionBannerProps) {
+export default function PermissionBanner({ permission, copy, onRespond, readOnly = false, contentStyle, note }: PermissionBannerProps) {
   const headline = copy?.headline ?? permission.title;
   const detail = copy ? copy.detail : permission.detail;
   const { reject: rejectOptions, allow: allowOptions } = permissionChoices(permission.options);
@@ -80,6 +82,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
           {detail}
         </pre>
       )}
+      {note && <div data-permission-note="" style={{ ...scopeStyle, color: 'var(--term-fg)' }}>{note}</div>}
       {hasAlwaysChoices && <div id={`${scopeId}-always`} style={scopeStyle}>
         Always allow covers this tool in this chat only.
       </div>}

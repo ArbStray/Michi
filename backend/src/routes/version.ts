@@ -30,6 +30,13 @@ async function pickUpstream(): Promise<{ remote: string; branch: string } | null
   return { remote: 'origin', branch: 'origin/main' };
 }
 
+/**
+ * Working directories where git found no repository. An installed app's
+ * backend runs from `/`, where every launch's first screen asked git again
+ * for the same answer.
+ */
+const notRepositories = new Set<string>();
+
 export function setupVersionRoutes(): Router {
   const router = Router();
 
@@ -37,6 +44,8 @@ export function setupVersionRoutes(): Router {
     // POST /version/update is admin-only; the client hides Update & Restart
     // when this caller's request would be refused.
     const updateAllowed = isAdminRequest(req);
+    const cwd = process.cwd();
+    if (notRepositories.has(cwd)) return void res.status(500).json({ error: 'Not a git repository' });
     try {
       const localHash = await git('rev-parse', '--short', 'HEAD');
       const localDate = await git('log', '-1', '--format=%ci');
@@ -81,6 +90,7 @@ export function setupVersionRoutes(): Router {
 
       res.json({ localHash, localDate, remoteHash, remoteName, updateAvailable, updateAllowed });
     } catch {
+      notRepositories.add(cwd);
       res.status(500).json({ error: 'Not a git repository' });
     }
   });

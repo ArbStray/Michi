@@ -3,10 +3,12 @@ import TerminalSettingsArea, { prefetchSettings } from './rail/SettingsMain';
 import { deferredComponent } from '../deferredComponent';
 import { useShellNavigation, type ShellLocation } from './useShellNavigation';
 import { navigateToNode } from '../../state/navigateToNode';
+import { pickReopenNodeId } from '../../state/conversationVisibility';
 import { useLinkOpening } from './useLinkOpening';
 import { useScheduledRunOpening } from './scheduled/useScheduledRunOpening';
 import React, { useEffect, useState } from 'react';
-import { useChatActions, useChatPanes, useChatProjects, useStructuralSelector } from '../../state/chatStore';
+import { toast } from 'sonner';
+import { useChatActions, useChatPanes, useChatProjects, useChatNodeReader, useStructuralSelector } from '../../state/chatStore';
 import { useDeletedNodeIds } from '../../state/nodeStatusHooks';
 import { useTerminalColors } from './useTerminalColors';
 import { AnimatePresence, animate, useMotionValue } from 'motion/react';
@@ -36,17 +38,20 @@ import { useDictationShortcut } from '../../hooks/useDictationShortcut';
 import { usePrefs, useDigestEnabled } from '../../state/prefs';
 import { DrawerShell } from '../ui/DrawerShell';
 import { ModalShell } from '../ui/ModalShell';
-import type { PageId } from '../../state/commands';
+import { buildCommands, type PageId } from '../../state/commands';
+import { KEYMAP_COMMANDS, useKeymap, type KeymapCommandId } from '../../state/keymap';
+import { loadKeyboardLayout } from '../../lib/chord';
+import { dispatchShellCommand, isShellTextField } from './shellKeymap';
+import { useCommandContext } from './useCommandContext';
 import { leaveOverlaysEvent, navPageEvent } from '../../state/appEvents';
 import type { MapView } from './pages/mapView';
 import { PROFILE_PAGE_ENABLED } from '../../state/featureFlags';
-import { IS_MAC } from '../../lib/platform';
 import { setManageWorkspaceId, useManageWorkspaceId } from '../../state/manageRoute';
 import { isLocalProject, projectConnectionId } from '../../config/backendConnections';
 import { useUnifiedPages } from '../../state/unifiedPages';
 import type { ChatNodeState } from '../../state/chatTypes';
 import { PaneViewStateProvider } from './PaneViewState';
-import { setDashboardUncovered, setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
+import { setDashboardUncovered, setPageUncovered, setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { onOpenBackgroundWork, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
 
 import { REMOTE_DIAGNOSTIC_AGENT_EVENT, type DiagnosticAgentRequest } from '../../services/remoteDiagnosticAgent';
@@ -83,11 +88,12 @@ import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
 import { useTimeSpentTracking } from '../../state/timeSpent/useTimeSpentTracking';
 import { OPEN_WORKSPACE_HOME_EVENT, isWorkspaceHomeTarget, type WorkspaceHomeTarget } from '../../state/pages/workspaceHomeNav';
 import { OPEN_ALL_TASKS_EVENT } from '../../state/pages/allTasksNav';
-import { isImeComposing } from '../../lib/ime';
 import { LoadingNote, useElapsed } from '../ui/Loading';
 import { SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
 import { ErrorDetails } from '../ui/ErrorDetails';
 import { Button } from '../ui/controls';
+import { botRouteCanBack, dispatchBotRoute, useBotRoute } from '../../state/bots/botRoute';
+import { readBotsAhead } from '../../state/bots/botStore';
 
 function readSavedSpaceRoute(): NativePageRoute {
   try {
@@ -110,7 +116,7 @@ const ROOT_CHOICE_MS = 1500;
 const TerminalMap = deferredComponent<{ onNav: (page: PageId) => void; initialView?: MapView }>(() => import('./pages/Map'), <PageLoading />);
 const TerminalDigest = React.lazy(() => import('./pages/Digest'));
 const ArtifactsDrawer = React.lazy(() => import('./ArtifactsDrawer'));
-// On a backend with unified pages, ⇧⌘A, ⌘; and the top bar open the page picker instead (docs/features/unified-pages.md).
+// On a backend with unified pages, the Artifacts command opens the page picker (docs/features/unified-pages.md).
 const PagePicker = React.lazy(() => import('./pageview/PagePicker'));
 const BackgroundWorkDrawer = React.lazy(() => import('./backgroundWork/BackgroundWorkDrawer'));
 const TerminalWorkspaces = deferredComponent<{ onNav: (page: PageId) => void }>(() => import('./pages/Workspaces'), <PageLoading />);
@@ -118,11 +124,19 @@ const TerminalWorkspaceManage = React.lazy(() => import('./pages/WorkspaceManage
 const TerminalProfile = React.lazy(() => import('./pages/Profile'));
 const TerminalScheduled = React.lazy(() => import('./pages/Scheduled'));
 const CommandPalette = React.lazy(() => import('./CommandPalette'));
+// Bot mode (Settings › Experimental › Bots): loaded only while that is on, after the workspace loads (below),
+// so its first visit renders at once.
+const BotModeContent = deferredComponent(() => import('./bots/BotModeArea'), <PageLoading />);
+const BotModeSidebar = deferredComponent(async () => ({ default: (await import('./bots/BotModeArea')).BotModeSidebar }), null);
+const stepBotRouteBack = () => dispatchBotRoute({ type: 'back' });
 
 /** A route's code on its way: nothing for a fast chunk, then one line where the page will be (ST-14). */
 function PageLoading() {
   return <LoadingNote label="Loading…" inset="pane" />;
 }
+
+/** After hydration: the visible thread and the boot's own reads go first (as Home's and the sidebar's read-ahead). */
+const BOTS_PRELOAD_DELAY_MS = 1500;
 
 function LazyPage({ children }: { children: React.ReactNode }) {
   return <React.Suspense fallback={<PageLoading />}>{children}</React.Suspense>;
@@ -145,6 +159,8 @@ export default function TerminalShell() {
   useEffect(() => {
     if (!digestEnabled && page === 'digest') setPage('dashboard');
   }, [digestEnabled, page]);
+  // Settings › Experimental › Bots. Off: the Bots area is unreachable and leaves for Conversations if open (below).
+  const botModeEnabled = usePrefs().prefs.enableBotMode;
   const [spacesHome, setSpacesHome] = useState<SpacesHomeTarget>(SPACES_HOME);
   const [spacesSettingsOpen, setSpacesSettingsOpen] = useState(false);
   const spacesSettingsReturnPage = React.useRef<PageId>('spaces');
@@ -187,6 +203,9 @@ export default function TerminalShell() {
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const lastConversationPageRef = React.useRef<PageId>(page);
   useEffect(() => { if (areaForPage(page) === 'conversations') lastConversationPageRef.current = page; }, [page]);
+  useEffect(() => {
+    if (!botModeEnabled && page === 'bots') setPage(entryPageForArea('conversations', lastConversationPageRef.current));
+  }, [botModeEnabled, page]);
   React.useLayoutEffect(() => {
     setPanePresenceDashboardVisible(page === 'dashboard');
     return () => setPanePresenceDashboardVisible(false);
@@ -231,6 +250,7 @@ export default function TerminalShell() {
     // Old navigation events may still refer to the removed All threads page.
     if (p === 'threads') p = 'home';
     if (p === 'digest' && !digestEnabled) return;
+    if (p === 'bots' && !botModeEnabled) return;
     // The Overview page was folded into Map › Doc; requests for it open Doc
     // (remounting an open Map so it switches view rather than toggling shut).
     if (p === 'branches') {
@@ -259,7 +279,7 @@ export default function TerminalShell() {
       try { sessionStorage.setItem('michi.native-page-route', JSON.stringify(route)); } catch { /* optional session restore */ }
     }
     setPage((current) => (TOGGLE_PAGES.includes(p) && current === p ? 'dashboard' : p));
-  }, [digestEnabled]);
+  }, [digestEnabled, botModeEnabled]);
   const openSpaceRoute = React.useCallback((route: NativePageRoute) => {
     setSpacesSettingsOpen(false);
     setSpaceRoute(route);
@@ -271,6 +291,7 @@ export default function TerminalShell() {
     setSettingsOpen(false);
     setSpacesSettingsOpen(false);
     if (next === 'spaces') { handleNav('spaces'); return; }
+    if (next === 'bots') { handleNav('bots'); return; }
     if (next === 'scheduled') openScheduledHome();
     setPage(entryPageForArea(next, lastConversationPageRef.current));
   }, [handleNav]);
@@ -309,9 +330,11 @@ export default function TerminalShell() {
   }, [openAllTasks]);
   const [newWsOpen, setNewWsOpen] = useState(false);
 
-  // The Dashboard is up and no dialog lies over it.
-  const nativeSurfacesVisible = page === 'dashboard' && !paletteOpen && !settingsOpen && !settingsPresent && !artifactsOpen && !artifactsPresent
+  // No dialog the shell owns lies over the page.
+  const noShellDialog = !paletteOpen && !settingsOpen && !settingsPresent && !artifactsOpen && !artifactsPresent
     && !backgroundWorkOpen && !backgroundWorkPresent && !newWsOpen && !remoteAuthenticationOpen && !remoteRecoveryOpen && !remoteRecoveryPresent;
+  // The Dashboard is up and no dialog lies over it.
+  const nativeSurfacesVisible = page === 'dashboard' && noShellDialog;
   useEffect(() => {
     document.documentElement.dataset.nativeSurfacesVisible = String(nativeSurfacesVisible);
     window.dispatchEvent(new CustomEvent('michi:native-surfaces-visible', { detail: { visible: nativeSurfacesVisible } }));
@@ -329,6 +352,16 @@ export default function TerminalShell() {
   useEffect(() => { if (hydrated) return prefetchSettings(); }, [hydrated]);
   // Home's greeting and cards are ready before its first visit (Home reads its own while open).
   useHomePreload(hydrated && page !== 'home');
+  // So are the Bots area's code, its Bot list and each Bot's Tasks (their conversations: useSidebarPreload).
+  useEffect(() => {
+    if (!hydrated || !botModeEnabled) return;
+    const timer = window.setTimeout(() => {
+      void BotModeContent.preload();
+      void BotModeSidebar.preload();
+      void readBotsAhead();
+    }, BOTS_PRELOAD_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, botModeEnabled]);
   const { openPanes, tabPanes, focusedPane, zoomedPane, paneItems } = useChatPanes();
   // A phone shows one pane at a time: nothing to zoom. It also lays the
   // <name> panel over the page (narrowMode below is the same predicate).
@@ -347,6 +380,8 @@ export default function TerminalShell() {
   // Single-page mode hides every tab but the page; cycling and reopening
   // still treat all of them as open.
   const slotPanes = tabPanes ?? openPanes;
+  const chatActions = useChatActions();
+  const readCommandNode = useChatNodeReader();
   const {
     createProject,
     enterChatsWorkspace,
@@ -356,6 +391,7 @@ export default function TerminalShell() {
     zoomPane,
     closePane,
     openPane,
+    openLauncherPane,
     createBlankChild,
     clearSelection,
     clearTreeSelection,
@@ -367,7 +403,7 @@ export default function TerminalShell() {
     revealBackendNode,
     dispatch: chatDispatch,
     openTerminalPane,
-  } = useChatActions();
+  } = chatActions;
   const location = React.useMemo<ShellLocation>(() => ({
     page, spaceRoute, spacesHome, scheduledRoute,
     chat: page === 'dashboard' && focusedPane && activeProject?.activeTreeId && activeProject.chatIds.includes(focusedPane)
@@ -511,14 +547,10 @@ export default function TerminalShell() {
     }, [focusedPane]),
   );
   const reopenCandidate = useStructuralSelector(
-    React.useCallback((nodesMap: Record<string, ChatNodeState>) => {
-      if (!activeProject) return null;
-      for (let i = activeProject.chatIds.length - 1; i >= 0; i -= 1) {
-        const id = activeProject.chatIds[i];
-        if (!slotPanes.includes(id) && !nodesMap[id]?.deletedAt) return id;
-      }
-      return null;
-    }, [activeProject, slotPanes]),
+    React.useCallback(
+      (nodesMap: Record<string, ChatNodeState>) => (activeProject ? pickReopenNodeId(activeProject.chatIds, slotPanes, nodesMap) : null),
+      [activeProject, slotPanes],
+    ),
   );
 
   // Pause all CSS animations when the tab is hidden (GPU idle).
@@ -549,190 +581,128 @@ export default function TerminalShell() {
   // ⌘Z undoes the user's newest action (state/undoStack.ts); a text field keeps it for its own newer typing.
   useUndoShortcut(hydrated && !settingsOpen && !remoteAuthenticationOpen && !remoteRecoveryOpen);
 
-  // ⌘, ⌘K and ⌘J work from any focus: listened for in the capture phase, so
-  // a field or widget that keeps its keys from the page (stopPropagation) can't
-  // swallow them. Keys pressed in an iframe never reach this document; the
-  // desktop app passes these chords on from there (electron/paneShortcuts.ts).
+  const keymap = useKeymap();
+  const closePalette = React.useCallback(() => setPaletteOpen(false), []);
+  const commandContext = useCommandContext(page, handleNav, closePalette, { ...chatActions, activeProject, selection, focusedPane }, readCommandNode);
+  useEffect(() => {
+    const load = () => { void loadKeyboardLayout(); };
+    load();
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, []);
+
+  // Capture commands survive widgets that stop bubbling, including the
+  // desktop bridge's replay of keys from browser panes and iframes.
   useEffect(() => {
     const onChord = (e: KeyboardEvent) => {
       if (remoteAuthenticationOpen || remoteRecoveryOpen) return;
-      // ⌘ or Ctrl, not both, as for the chords a Browser pane passes on
-      // (electron/paneShortcuts.ts); ⌃⌘ chords such as ⌃⌘F stay the system's.
-      if (e.metaKey === e.ctrlKey || e.altKey) return;
-      const key = e.key.toLowerCase();
-      // Settings is an overlay: toggling it never navigates the page below it.
-      if (!e.shiftKey && key === ',') {
-        e.preventDefault();
-        setSettingsOpen(open => !open);
-        return;
-      }
-      if (settingsOpen || !hydrated) return;
-      // A second ⌘K dismisses the open palette (whose own search input has focus).
-      if (!e.shiftKey && key === 'k') {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      // ⌘J opens or closes the <name> panel on Chat (Today while something
-      // waiting there is unseen), ⇧⌘J on Today (DESIGN-v2 §1.2), in every
-      // area. While the agent is off (Q29) it does nothing.
-      if (key === 'j') {
-        e.preventDefault();
-        if (!companionIsOff()) toggleCompanionPanel(e.shiftKey ? 'today' : 'chat');
-      }
+      dispatchShellCommand(e, keymap, document.activeElement, 'capture', {
+        'nav.settings': () => { e.preventDefault(); setSettingsOpen(open => !open); },
+        ...(!settingsOpen && hydrated ? {
+          'palette.toggle': () => { e.preventDefault(); setPaletteOpen(open => !open); },
+          'companion.ask': () => { e.preventDefault(); if (!companionIsOff()) toggleCompanionPanel('chat'); },
+          'companion.today': () => { e.preventDefault(); if (!companionIsOff()) toggleCompanionPanel('today'); },
+        } : {}),
+      });
     };
     window.addEventListener('keydown', onChord, true);
     return () => window.removeEventListener('keydown', onChord, true);
-  }, [hydrated, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen]);
+  }, [hydrated, keymap, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen]);
   useEffect(() => getElectron()?.onShellShortcut?.(replayShellChord), []);
 
-  // Keyboard shortcuts. Input-focus gated (except Ctrl+Tab for browser-style cycling).
+  // ⌘T's New pane lands in the active workspace; the assistant's is hidden.
+  const newPaneOpens = !!activeProject && !isSystemWorkspace(activeProject);
   useEffect(() => {
-    const isEditable = (el: EventTarget | null): boolean => {
-      if (!(el instanceof HTMLElement)) return false;
-      const t = el.tagName;
-      return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || el.isContentEditable;
-    };
     const onKey = (e: KeyboardEvent) => {
-      if (remoteAuthenticationOpen) return;
-      // The recovery drawer owns keyboard interaction, including Escape.
-      if (remoteRecoveryOpen) return;
-      const meta = e.metaKey !== e.ctrlKey;
-      if (settingsOpen) return;
+      if (remoteAuthenticationOpen || remoteRecoveryOpen || settingsOpen) return;
+      const focus = document.activeElement;
+      const typing = isShellTextField(focus);
+      const toggleSidebar = () => {
+        if (page === 'profile') return;
+        e.preventDefault();
+        setPref('sidebarCollapsed', !prefs.sidebarCollapsed);
+      };
       // Shell preferences are safe before hydration; workspace commands are not.
       if (!hydrated) {
-        if (meta && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
-          e.preventDefault();
-          setPref('sidebarCollapsed', !prefs.sidebarCollapsed);
-        }
+        dispatchShellCommand(e, keymap, focus, 'bubble', {
+          'sidebar.toggle': () => { e.preventDefault(); setPref('sidebarCollapsed', !prefs.sidebarCollapsed); },
+        });
         return;
       }
-      // Ctrl+Tab cycles panes even while typing.
-      if (e.ctrlKey && e.key === 'Tab' && slotPanes.length > 1) {
+      const cyclePane = (backwards: boolean) => {
+        if (slotPanes.length < 2) return;
         e.preventDefault();
         const cur = focusedPane ? slotPanes.indexOf(focusedPane) : 0;
-        const next = e.shiftKey
-          ? (cur - 1 + slotPanes.length) % slotPanes.length
-          : (cur + 1) % slotPanes.length;
-        focusPane(slotPanes[next]);
-        return;
-      }
-      // ⇧⌘F → unified command palette (same surface as ⌘K). Works inside inputs.
-      if (meta && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      // ⇧⌘A → Artifacts drawer (right side, same mechanism as Settings).
-      // Routes through michi:toggle-artifacts so the shortcut, the topbar
-      // button, and the sidebar row all share one toggle path.
-      if (meta && e.shiftKey && (e.key === 'a' || e.key === 'A')) {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent('michi:toggle-artifacts'));
-        return;
-      }
-      // ⌘F → dispatch per-pane find for the focused pane (works inside inputs).
-      if (meta && !e.shiftKey && (e.key === 'f' || e.key === 'F')) {
-        if (focusedPane) {
+        focusPane(slotPanes[(cur + (backwards ? -1 : 1) + slotPanes.length) % slotPanes.length]);
+      };
+      const handlers: Partial<Record<KeymapCommandId, () => void>> = {
+        'pane.next': () => cyclePane(false),
+        'pane.previous': () => cyclePane(true),
+        'artifacts.toggle': () => { e.preventDefault(); window.dispatchEvent(new CustomEvent('michi:toggle-artifacts')); },
+        'pane.find': () => {
+          if (!focusedPane) return;
           e.preventDefault();
           window.dispatchEvent(new CustomEvent('michi:open-pane-find', { detail: { nodeId: focusedPane } }));
-        }
-        return;
-      }
-      // ⌘; → toggle the Artifacts drawer (legacy Contexts shortcut; Contexts
-      // are now artifacts). Goes through the same michi:toggle-artifacts event
-      // as the topbar / sidebar buttons so there's a single toggle path. Works
-      // inside inputs (the modifier means the user isn't typing a `;`).
-      if (meta && !e.shiftKey && !e.altKey && e.key === ';') {
-        e.preventDefault();
-        window.dispatchEvent(new CustomEvent('michi:toggle-artifacts'));
-        return;
-      }
-      // ⌘W close focused pane. Must run before the isEditable gate: TPane
-      // auto-focuses its composer textarea when becoming focused, so without
-      // this the shortcut would be swallowed whenever the user click-switched
-      // into a pane.
-      if (meta && !e.shiftKey && (e.key === 'w' || e.key === 'W')) {
-        // Focus in the <name> panel: ⌘W closes the panel, not a pane.
-        if (isInAssistantPanel(document.activeElement)) {
+        },
+        'pane.close': () => {
+          if (isInAssistantPanel(focus)) { e.preventDefault(); closeCompanionPanel(); }
+          else if (focusedPane) { e.preventDefault(); closePane(focusedPane); }
+        },
+        'pane.zoom': () => {
+          if (page !== 'dashboard' || phoneLayout || tabPanes || isInAssistantPanel(focus)) return;
+          const strip = openPanes.filter((id) => paneItems[id]?.kind !== 'browser');
+          if (zoomedPane) { e.preventDefault(); zoomPane(null); }
+          else if (focusedPane && strip.length > 1 && strip.includes(focusedPane)) { e.preventDefault(); zoomPane(focusedPane); }
+        },
+        'nav.back': () => { e.preventDefault(); if (canNavBack) navBack(); },
+        'nav.forward': () => { e.preventDefault(); if (canNavForward) navForward(); },
+        'thread.new': () => { e.preventDefault(); setPage('home'); },
+        'pane.new': () => {
           e.preventDefault();
-          closeCompanionPanel();
-          return;
-        }
-        if (focusedPane) {
+          if (!newPaneOpens) { setPage('home'); return; }
+          if (typing) (focus as HTMLElement).blur();
+          try { openLauncherPane(); setPage('dashboard'); }
+          catch (error) { toast.error(error instanceof Error ? error.message : 'Unable to open pane'); }
+        },
+        'branch.blank': () => {
+          const assistantPane = !!focusedPane && projects.some((p) => isSystemWorkspace(p) && p.chatIds.includes(focusedPane));
+          if (!focusedPane || assistantPane) return;
           e.preventDefault();
-          closePane(focusedPane);
-        }
-        return;
-      }
-      // ⇧⌘↩ zooms the focused pane to fill the strip, or ends the zoom. Like
-      // ⌘W it runs before the isEditable gate, because the focused pane's
-      // composer usually has focus (MentionEditor leaves this chord alone).
-      if (meta && e.shiftKey && !e.altKey && e.key === 'Enter' && !isImeComposing(e)) {
-        if (page !== 'dashboard' || phoneLayout || tabPanes || isInAssistantPanel(document.activeElement)) return;
-        const strip = openPanes.filter((id) => paneItems[id]?.kind !== 'browser');
-        if (zoomedPane) {
-          e.preventDefault();
-          zoomPane(null);
-        } else if (focusedPane && strip.length > 1 && strip.includes(focusedPane)) {
-          e.preventDefault();
-          zoomPane(focusedPane);
-        }
-        return;
-      }
-      // ⌘[ / ⌘] step back / forward through visible page/chat history (browser-style;
-      // crosses trees + workspaces). Placed before the isEditable gate — like
-      // ⌘K/⌘W — so it works while a pane's composer is auto-focused. No-op when
-      // the respective stack is empty.
-      if (meta && !e.shiftKey && !e.altKey && e.key === '[') {
-        e.preventDefault();
-        if (canNavBack) {
-          navBack();
-        }
-        return;
-      }
-      if (meta && !e.shiftKey && !e.altKey && e.key === ']') {
-        e.preventDefault();
-        if (canNavForward) {
-          navForward();
-        }
-        return;
-      }
-      const typing = isEditable(document.activeElement);
-      // ⌘T / ⇧⌘T also run before the isEditable gate, like ⌘W: TPane
-      // refocuses its composer when a reply finishes, which is exactly when
-      // users reach for them. While typing on macOS only ⌘ counts, because
-      // Ctrl+T is the system "transpose characters" binding in text fields.
-      const tMod = typing && IS_MAC ? e.metaKey && !e.ctrlKey : meta;
-      // ⌘T new thread → open home (thread is created on first send)
-      if (tMod && !e.altKey && !e.shiftKey && (e.key === 't' || e.key === 'T')) {
-        e.preventDefault();
-        setPage('home');
-        return;
-      }
-      // ⇧⌘T new blank branch
-      if (tMod && e.shiftKey && !e.altKey && (e.key === 't' || e.key === 'T')) {
-        // Never a branch of the assistant: it would land in its hidden workspace.
-        const assistantPane = !!focusedPane && projects.some((p) => isSystemWorkspace(p) && p.chatIds.includes(focusedPane));
-        if (focusedPane && !assistantPane) {
-          e.preventDefault();
-          // The new pane mounts already focused, so TPane won't pull focus
-          // into it. Blur so typing doesn't land in the parent's composer.
-          if (typing) (document.activeElement as HTMLElement).blur();
+          if (typing) (focus as HTMLElement).blur();
           void createBlankChild(focusedPane, { anchorMessageId: focusedLastMessageId })
-            .then(() => setPage('dashboard'))
-            .catch(() => {});
-        }
-        return;
+            .then(() => setPage('dashboard')).catch(() => {});
+        },
+        'action.terminal': () => { e.preventDefault(); openTerminal(openTerminalPane); },
+        'sidebar.toggle': toggleSidebar,
+        'sidebar.lens': () => {
+          if (page === 'profile') return;
+          e.preventDefault();
+          setPref('sidebarView', prefs.sidebarView === 'activity' ? 'structure' : 'activity');
+          if (prefs.sidebarCollapsed) setPref('sidebarCollapsed', false);
+        },
+        'nav.profile': () => { if (PROFILE_PAGE_ENABLED) { e.preventDefault(); setPage('profile'); } },
+        'pane.reopen': () => {
+          if (!reopenCandidate) return;
+          e.preventDefault();
+          navigateToNode(navigationDeps, reopenCandidate, activeProject?.id);
+          setPage('dashboard');
+        },
+        'nav.home': () => { e.preventDefault(); setPage('home'); },
+        'nav.dashboard': () => { e.preventDefault(); setPage('dashboard'); },
+        'nav.map': () => { e.preventDefault(); handleNav('map'); },
+        'nav.digest': () => { if (digestEnabled) { e.preventDefault(); handleNav('digest'); } },
+        'nav.workspaces': () => { e.preventDefault(); handleNav('workspaces'); },
+      };
+      // Commands without a default, and Digest selection, run the palette's
+      // exact row only while offered. Build these rows lazily on the key press.
+      for (const command of KEYMAP_COMMANDS) {
+        if (command.default !== null && command.id !== 'action.digest') continue;
+        handlers[command.id] = () => {
+          const row = buildCommands(commandContext(), keymap).find(row => row.id === command.id);
+          if (row) { e.preventDefault(); row.run(); }
+        };
       }
-      // ⌃` the workspace's Terminal, from a text field too: Ctrl on every
-      // platform, the key VS Code and Zed use. In a terminal the key is the shell's.
-      if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'Backquote') {
-        if (document.activeElement?.closest('.xterm')) return;
-        e.preventDefault();
-        openTerminal(openTerminalPane);
-        return;
-      }
+      if (dispatchShellCommand(e, keymap, focus, 'bubble', handlers)) return;
       if (typing) return;
       // In a narrow window (the phone layout) the <name> panel lies over the
       // page: the page's Esc closes it first. Docked beside the page it stays
@@ -766,76 +736,16 @@ export default function TerminalShell() {
         setPage('dashboard');
         return;
       }
-      if (!meta) return;
-      // ⌘A: select all trees (when not editing)
-      if (!e.shiftKey && (e.key === 'a' || e.key === 'A') && treeSelection.size > 0) {
+      // ⌘A selects trees; typing and undo shortcuts do not belong to the keymap.
+      const meta = e.metaKey !== e.ctrlKey;
+      if (meta && !e.shiftKey && (e.key === 'a' || e.key === 'A') && treeSelection.size > 0) {
         e.preventDefault();
         selectAllTrees();
-        return;
-      }
-      // ⌘B toggle sidebar (Profile owns a fullscreen navigation rail).
-      if (page !== 'profile' && !e.shiftKey && !e.altKey && (e.key === 'b' || e.key === 'B')) {
-        e.preventDefault();
-        setPref('sidebarCollapsed', !prefs.sidebarCollapsed);
-        return;
-      }
-      // ⌥⌘U toggle sidebar Activity/Structure lens
-      if (page !== 'profile' && e.altKey && !e.shiftKey && (e.key === 'u' || e.key === 'U' || e.key === '¨')) {
-        e.preventDefault();
-        setPref('sidebarView', prefs.sidebarView === 'activity' ? 'structure' : 'activity');
-        // Ensure sidebar is visible when toggling the lens
-        if (prefs.sidebarCollapsed) setPref('sidebarCollapsed', false);
-        return;
-      }
-      // ⌘P → open profile page (gated by VITE_MICHI_PROFILE_PAGE).
-      if (PROFILE_PAGE_ENABLED && !e.shiftKey && !e.altKey && (e.key === 'p' || e.key === 'P')) {
-        e.preventDefault();
-        setPage('profile');
-        return;
-      }
-      // ⌘\ open the most-recent chat not already in a pane
-      if (!e.shiftKey && e.key === '\\') {
-        if (reopenCandidate) {
-          e.preventDefault();
-          // It may be another thread's chat: open it there, not in this slot.
-          navigateToNode(navigationDeps, reopenCandidate, activeProject?.id);
-          setPage('dashboard');
-        }
-        return;
-      }
-      // ⇧⌘H → open Home (leaves ⌘0 free for zoom reset and avoids ⌘0/⌘O visual collision).
-      if (e.shiftKey && !e.altKey && (e.key === 'h' || e.key === 'H')) {
-        e.preventDefault();
-        setPage('home');
-        return;
-      }
-      if (e.shiftKey) return;
-      switch (e.key) {
-        case '1':
-          e.preventDefault();
-          setPage('dashboard');
-          break;
-        case 'm':
-        case 'M':
-          e.preventDefault();
-          handleNav('map');
-          break;
-        case 'd':
-        case 'D':
-          if (!digestEnabled) break;
-          e.preventDefault();
-          handleNav('digest');
-          break;
-        case 'o':
-        case 'O':
-          e.preventDefault();
-          handleNav('workspaces');
-          break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hydrated, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, focusPane, closePane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, setPref, handleNav, digestEnabled, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects, openTerminalPane]);
+  }, [hydrated, keymap, commandContext, page, openPanes, slotPanes, focusedPane, zoomedPane, zoomPane, phoneLayout, tabPanes, paneItems, focusedLastMessageId, reopenCandidate, navigationDeps, activeProject?.id, newPaneOpens, focusPane, closePane, openLauncherPane, createBlankChild, selection, clearSelection, treeSelection, clearTreeSelection, selectAllTrees, prefs.sidebarCollapsed, prefs.sidebarView, setPref, handleNav, digestEnabled, navBack, navForward, canNavBack, canNavForward, remoteAuthenticationOpen, remoteRecoveryOpen, settingsOpen, projects, openTerminalPane]);
 
   useEffect(() => {
     const onEvt = () => { if (hydrated) setNewWsOpen(true); };
@@ -912,11 +822,16 @@ export default function TerminalShell() {
   const pageUnderPanel = narrowMode && companionShown;
   // Under the phone drawer, which is modal, the page takes no focus either.
   const pageUnderDrawer = narrowMode && narrowOverlayOpen;
-  // What the panes show is in front of the user (a failure there counts as seen, useFailureSeen).
+  // What the panes show is in front of the user (a failure there counts as seen, useFailureSeen),
+  // and so is what another page shows, Bot mode's conversations among it.
   React.useLayoutEffect(() => {
     setDashboardUncovered(nativeSurfacesVisible && !pageUnderPanel && !pageUnderDrawer);
-    return () => setDashboardUncovered(false);
-  }, [nativeSurfacesVisible, pageUnderPanel, pageUnderDrawer]);
+    setPageUncovered(noShellDialog && !pageUnderPanel && !pageUnderDrawer);
+    return () => {
+      setDashboardUncovered(false);
+      setPageUncovered(false);
+    };
+  }, [nativeSurfacesVisible, noShellDialog, pageUnderPanel, pageUnderDrawer]);
   React.useLayoutEffect(() => {
     if (!pageUnderPanel) takeCompanionReturnFocus()?.focus({ preventScroll: true });
   }, [pageUnderPanel]);
@@ -968,9 +883,15 @@ export default function TerminalShell() {
   // phoneNavigation, sliding away with the finger; the drawer closes. Open
   // layers above register their own.
   const contentColRef = React.useRef<HTMLDivElement>(null);
-  useBackLayer(narrowMode && phoneNavigation.canBack, {
+  // In Bot mode the page's Back first steps through the Bot route's pages (a task back to Tasks, the
+  // main chat back to the Bot list); from the Bot list it is the shell's again. One layer, so the
+  // swipe, the system Back and the topbar's button always agree.
+  const botRoute = useBotRoute();
+  const botPageBack = narrowMode && page === 'bots' && botRouteCanBack(botRoute) ? stepBotRouteBack : undefined;
+  const phonePageBack = botPageBack ?? (phoneNavigation.canBack ? phoneNavigation.onBack : undefined);
+  useBackLayer(narrowMode && !!phonePageBack, {
     level: 'page',
-    back: phoneNavigation.onBack,
+    back: () => phonePageBack?.(),
     swipe: { panel: () => contentColRef.current, exit: 'slide' },
   });
   // A swipe right closes nothing on the open drawer (only Back does).
@@ -1049,6 +970,13 @@ export default function TerminalShell() {
     setNarrowOverlayOpen(false);
     closeCompanionPanel();
   }, [narrowMode]);
+  // A choice in Bot mode (a Bot picked in the drawer's list, a task opened from ⌘K) takes the screen too.
+  const shownBotRoute = React.useRef(botRoute);
+  useEffect(() => {
+    if (shownBotRoute.current === botRoute) return;
+    shownBotRoute.current = botRoute;
+    if (page === 'bots') leaveForNarrowChoice();
+  }, [botRoute, page, leaveForNarrowChoice]);
   // Auto-close overlay after navigation in narrow mode.
   const handleNavWithClose = React.useCallback((p: PageId) => {
     handleNav(p);
@@ -1136,7 +1064,7 @@ export default function TerminalShell() {
         // Narrow windows have none: their drawer carries the areas instead.
         sidebarRail={!profileFullscreen && !narrowMode && sidebarCollapsedEffective}
         onToggleSidebar={handleToggleSidebarEffective}
-        phoneBack={narrowMode && phoneNavigation.canBack ? phoneNavigation.onBack : undefined}
+        phoneBack={narrowMode ? phonePageBack : undefined}
         onNewThread={newThread}
         onOpenPalette={() => { if (hydrated) setPaletteOpen(true); }}
         artifactsOpen={artifactsOpen}
@@ -1152,7 +1080,7 @@ export default function TerminalShell() {
       {hydrated && <WorkspaceSyncNotice />}
       {hydrated && <ShellNotices />}
       <div className="terminal-body" style={{ flex: 1, display: 'flex', minHeight: 0, gap: 'var(--term-content-gap, 0px)', position: 'relative' }}>
-        {!profileFullscreen && !narrowMode && <ShellRail area={area} onSelect={selectArea} settingsOpen={settingsOpen} />}
+        {!profileFullscreen && !narrowMode && <ShellRail area={area} onSelect={selectArea} settingsOpen={settingsOpen} botMode={botModeEnabled} />}
         {!profileFullscreen && (
           <TerminalSidebar
             areaContent={area === 'spaces' ? (
@@ -1168,6 +1096,9 @@ export default function TerminalShell() {
               />
             ) : area === 'scheduled' ? (
               <ScheduledSidebar selectedJobId={scheduledJobId} onSelectJob={requestScheduledJobDetail} onNavigate={closeNarrowOverlay} />
+            ) : area === 'bots' ? (
+              // The Bot list in place of the conversation lists (no Recent in Bot mode, D12); `sidebarView` is untouched.
+              <React.Suspense fallback={null}><BotModeSidebar onSearch={openPaletteFromDrawer} /></React.Suspense>
             ) : undefined}
             workspaceReady={hydrated}
             activePage={page}
@@ -1179,7 +1110,7 @@ export default function TerminalShell() {
             onCloseOverlay={() => setNarrowOverlayOpen(false)}
             overlayDrag={sidebarDrag}
             onOverlayChoice={noteOverlayChoice}
-            overlayHeader={<ShellAreaTabs area={area} settingsOpen={settingsOpen} onSelect={(next) => {
+            overlayHeader={<ShellAreaTabs area={area} settingsOpen={settingsOpen} botMode={botModeEnabled} onSelect={(next) => {
               selectArea(next);
               // Settings opens its own drawer; other areas swap this drawer's
               // list and the page under the panel, which would hide that page.
@@ -1223,6 +1154,7 @@ export default function TerminalShell() {
             </LazyPage>
           )}
           {page === 'scheduled' && <LazyPage><TerminalScheduled onNav={handleNav} /></LazyPage>}
+          {page === 'bots' && botModeEnabled && <LazyPage><BotModeContent onSearch={openPaletteFromDrawer} /></LazyPage>}
           {page === 'profile' && PROFILE_PAGE_ENABLED && <LazyPage><TerminalProfile onNav={handleNav} /></LazyPage>}
           </>}
         </div>
@@ -1314,15 +1246,15 @@ export default function TerminalShell() {
 }
 
 /** The area rail and its native workspace badges. */
-function ShellRail({ area, onSelect, settingsOpen }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean }) {
+function ShellRail({ area, onSelect, settingsOpen, botMode }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean; botMode: boolean }) {
   const badges = useRailBadges();
-  return <AreaRail area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} />;
+  return <AreaRail area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} botMode={botMode} />;
 }
 
 /** The areas as the phone drawer's first row, with the same badges. */
-function ShellAreaTabs({ area, onSelect, settingsOpen }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean }) {
+function ShellAreaTabs({ area, onSelect, settingsOpen, botMode }: { area: ShellArea; onSelect: (area: ShellArea) => void; settingsOpen: boolean; botMode: boolean }) {
   const badges = useRailBadges();
-  return <AreaTabs area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} />;
+  return <AreaTabs area={area} onSelect={onSelect} badges={badges} settingsOpen={settingsOpen} botMode={botMode} />;
 }
 
 function SpacesAreaSidebar(props: React.ComponentProps<typeof SpacesSidebar> & { current: SpacesSidebarCurrent }) {

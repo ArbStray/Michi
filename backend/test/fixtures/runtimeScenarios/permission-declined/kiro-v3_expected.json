@@ -68,6 +68,13 @@
           "kind": "allow_session"
         }
       ],
+      "call": {
+        "toolName": "bash",
+        "input": {
+          "command": "echo hello"
+        },
+        "kind": "execute"
+      },
       "source": "acp_permission"
     }
   },

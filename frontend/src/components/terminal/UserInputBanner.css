@@ -1,12 +1,5 @@
-/* ── Ask-user input card ──────────────────────────────────────────────────────
-   The shared card grammar (v2, owner-approved 2026-11-26): a square hairline
-   card that says each thing once. A top row holds the question's header as a
-   quiet kicker and the Needs you chip, the question reads under it at the
-   card's full width (its ask first, any context folded under it), the options
-   are tiles in the card's columns, and the footer holds the step count on the
-   left, Skip and the one solid accent button on the right. A bar on the
-   card's left says it waits on the person. Answered, it is a receipt
-   (.ask-resolved): one row a question. */
+/* Questions use a raised fill and numbered rows. Approvals keep their action
+   buttons; answered questions become the compact .ask-resolved receipt. */
 .ask-card {
   margin: 8px 0;
   padding: 12px 14px;
@@ -21,12 +14,17 @@
   line-height: 1.45;
   color: var(--term-fg);
   overflow: hidden;
-  /* The tiles take their columns from the card's own width (cardTiles.ts). */
   container: chat-card / inline-size;
 }
 
 /* Needs you: a bar on the left (TK-05, the waiting hue). */
 .ask-card:not(.ask-resolved) { box-shadow: inset 2px 0 0 var(--term-waiting); }
+.ask-card.ask-question-card {
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--term-surface);
+  box-shadow: none;
+}
 
 /* ── Horizontal sliding question track ──
    The viewport height follows the active question; the track slides on X.
@@ -94,6 +92,21 @@
   color: var(--term-muted);
 }
 .ask-card-meta > .run-chip { margin-left: auto; }
+.ask-card-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--term-waiting-text);
+  font-size: var(--fs-sm);
+}
+.ask-card-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-waiting);
+}
+.ask-question-card .ask-card-kicker { margin-left: auto; }
 /* The ask (or the whole question, when short) as the title. */
 .ask-card-qtitle {
   max-width: 72ch;
@@ -272,7 +285,7 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   color: var(--term-mid);
 }
 
-/* ── Options: tiles in the card's columns ──
+/* ── Options: numbered tiles in the card's columns (owner 2026-11-26) ──
    One tile a row below a 600px card; from 600, 840 and 1040px the counts
    cardTiles.ts gives where two, three and four fit (--cb-at2/3/4, Other
    counted), so rows come out even. Short options keep their own width in a
@@ -295,10 +308,12 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
-  padding: 8px 12px;
+  min-height: 38px;
+  box-sizing: border-box;
+  padding: 7px 10px 7px 8px;
   border: 1px solid var(--term-line);
   border-radius: var(--ui-radius);
-  background: var(--term-surface);
+  background: transparent;
   color: var(--term-fg);
   cursor: pointer;
   text-align: left;
@@ -335,7 +350,7 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 .ask-card-opt-other.selected { border-style: solid; }
 .ask-card-opt-other input {
   flex: 1;
-  min-width: 10em;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -345,53 +360,38 @@ span.ask-card-qtitle { white-space: pre-wrap; }
   /* The tile draws the ring (below). */
   outline: 2px solid transparent;
 }
-.ask-card-opt-other input::placeholder { color: var(--term-muted); }
 /* In a row of short options Other grows with what is typed, up to the row. */
 .ask-card-options[data-flow] .ask-card-opt-other { max-width: 100%; }
 .ask-card-options[data-flow] .ask-card-opt-other input {
   flex: 0 1 auto;
+  min-width: 10em;
   max-width: 100%;
   field-sizing: content;
 }
-.ask-card-indicator {
-  flex-shrink: 0;
-  position: relative;
-  width: 12px;
-  height: 12px;
-  /* Centred on the first line: half of the tile's 1.45 line height. */
-  margin-top: calc(0.725em - 6px);
-  box-sizing: border-box;
-  border-radius: var(--ui-radius-pill);
-  border: 1.5px solid var(--term-faint);
-  transition:
-    border-color var(--t-soft) var(--t-ease),
-    background var(--t-soft) var(--t-ease),
-    box-shadow var(--t-soft) var(--t-ease);
+.ask-card-opt-other input::placeholder { color: var(--term-faint); }
+.ask-card-key {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  color: var(--term-muted);
+  font-family: 'Geist Mono', var(--font-mono);
+  font-size: var(--fs-sm);
+  line-height: 1;
 }
-.ask-card-options[data-flow] .ask-card-indicator,
-.ask-card-opt-other .ask-card-indicator { margin-top: 0; }
-.ask-card-indicator.checkbox { border-radius: var(--ui-radius-sm); }
-.ask-card-opt.selected .ask-card-indicator {
-  border-color: var(--term-accent);
-  background: var(--term-accent);
-  box-shadow: inset 0 0 0 2px var(--term-surface);
-}
-/* A ticked box shows its tick, not the fill alone (ST-18). */
-.ask-card-opt.selected .ask-card-indicator.checkbox { box-shadow: none; }
-.ask-card-opt.selected .ask-card-indicator.checkbox::after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 0.5px;
-  width: 3px;
-  height: 6px;
-  border: solid var(--term-surface);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
+/* Centred on the first line: half of the tile's 1.45 line height. */
+.ask-card-options:not([data-flow]) .ask-card-opt:not(.ask-card-opt-other) .ask-card-key { margin-top: calc(0.725em - 11px); }
+.ask-card-opt.selected .ask-card-key {
+  background: var(--term-surface);
+  color: var(--term-fg);
 }
 .ask-card-opt-label {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -410,26 +410,45 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 }
 .ask-card-opt-desc p { margin: 0; }
 .ask-card-opt-desc p + p { margin-top: 2px; }
-/* The option the agent recommends: its mark as a small tag, not words in the label. */
+.ask-card-pick {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--term-fg);
+}
+/* Recommendations come only from the agent's label, and stay at the row end. */
 .ask-card-rec {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 6px;
-  border-radius: var(--ui-radius-sm);
-  vertical-align: 1px;
-  background: var(--term-accent-f);
-  color: var(--term-accent-text);
+  flex: none;
+  margin-left: auto;
+  color: var(--term-faint);
   font-size: var(--fs-xs);
-  font-weight: 500;
-  line-height: 16px;
+  font-weight: 400;
   white-space: nowrap;
 }
-/* Tiles are rows of a list: an inset ring, which the viewport's 1px clip
-   cannot cut. Other rings while its field takes keys. */
+/* Inset rings stay inside the sliding viewport. */
+.ask-card-options:focus-visible,
 .ask-card-opt:focus-visible,
 .ask-card-opt-other:has(input:focus-visible) {
   outline: var(--focus-ring);
   outline-offset: -2px;
+}
+.ask-card-opt:focus-visible { background: var(--term-alt); }
+.ask-card-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--term-faint);
+  font-size: var(--fs-sm);
+}
+.ask-card-shortcuts kbd {
+  padding: 2px 4px;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+  font-family: 'Geist Mono', var(--font-mono);
+  font-size: inherit;
 }
 
 /* ── Footer: the step count and arrows on the left; Skip and the accent
@@ -481,9 +500,10 @@ span.ask-card-qtitle { white-space: pre-wrap; }
 }
 .ask-card-btn-label > span:not([data-on]) { visibility: hidden; }
 
-/* ── Touch: tiles 44px, the arrows 40px (ST-21); the footer's buttons are .ui-btn--decision ── */
+/* ── Touch: tiles 44px, the arrows 40px (ST-21); numbers stay visible. ── */
 @media (hover: none) and (pointer: coarse) {
   .ask-card-opt { min-height: 44px; }
+  .ask-card-shortcuts { display: none; }
   .t-icon-btn.ask-nav-arrow {
     min-width: 40px;
     min-height: 40px;

@@ -253,7 +253,7 @@ describe('TerminalShell in a narrow window', () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await screen.findByText('Conversation home');
     expect(isDashboardUncovered(), 'Home is up').toBe(false);
-    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(isDashboardUncovered()).toBe(true);
     act(() => openCompanionPanel());
@@ -297,7 +297,7 @@ describe('TerminalShell in a narrow window', () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     await screen.findByText('Conversation home');
-    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     act(() => openCompanionPanel());
     expect(panel()).toBeTruthy();

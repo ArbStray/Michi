@@ -37,7 +37,7 @@ export function executeThreadCommand(
     if (project.chatIds.some(id => getNode(id)?.deletionGroupId === root.deletionGroupId && !members.has(id))) {
       return fail('The deletion group includes another thread.');
     }
-    return actions.restoreDeletion(root.deletionGroupId) ? { status: 'applied' } : fail('Could not restore the thread.');
+    return actions.restoreDeletion(root.deletionGroupId) ? { status: 'applied' } : fail('Couldn’t restore the thread.');
   }
   if (root.deletedAt) return fail('Thread is in Trash; restore it first.');
   switch (command.operation) {
@@ -45,16 +45,16 @@ export function executeThreadCommand(
     case 'pin': actions.pinTree(tree.id); break;
     case 'unpin': actions.unpinTree(tree.id); break;
     case 'unarchive':
-      if ((actions.unarchiveTree(tree.id) as unknown) === false) return fail('Could not unarchive the thread.');
+      if ((actions.unarchiveTree(tree.id) as unknown) === false) return fail('Couldn’t unarchive the thread.');
       break;
     case 'archive':
     case 'trash':
       if ([...members].some(id => getNode(id)?.status === 'streaming')) return fail('Thread is still streaming.');
       if (command.operation === 'archive') {
-        if ((actions.archiveTree(tree.id) as unknown) === false) return fail('Could not archive the thread.');
+        if ((actions.archiveTree(tree.id) as unknown) === false) return fail('Couldn’t archive the thread.');
       } else {
         if ((root.title ?? 'Untitled') !== command.expectedTitle) return fail('The approved thread title changed.');
-        if (!actions.deleteTree(tree.id)) return fail('Could not move the thread to Trash.');
+        if (!actions.deleteTree(tree.id)) return fail('Couldn’t move the thread to Trash.');
       }
       break;
   }

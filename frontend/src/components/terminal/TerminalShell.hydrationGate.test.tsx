@@ -17,7 +17,7 @@ const renderShell = () => render(
 );
 
 const gate = vi.hoisted(() => ({ hydrated: false, hydrationError: null as string | null, retryHydration: vi.fn() }));
-const mutations = vi.hoisted(() => ({ createProject: vi.fn(), createBlankChild: vi.fn(), restoreLastDeletion: vi.fn(), closePane: vi.fn() }));
+const mutations = vi.hoisted(() => ({ createProject: vi.fn(), createBlankChild: vi.fn(), restoreLastDeletion: vi.fn(), closePane: vi.fn(), openLauncherPane: vi.fn() }));
 
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('./pages/Home', () => ({ default: () => <div>Workspace content</div> }));
@@ -51,6 +51,7 @@ vi.mock('../../state/chatStore', async () => {
       enterChatsWorkspace: () => Promise.resolve('chats-default'),
       focusPane: () => {}, closePane: mutations.closePane, openPane: () => {},
       createBlankChild: mutations.createBlankChild, restoreLastDeletion: mutations.restoreLastDeletion,
+      openLauncherPane: mutations.openLauncherPane,
       clearSelection: () => {}, clearTreeSelection: () => {}, selectAllTrees: () => {},
     }),
     useStructuralSelector: (s: (n: Record<string, unknown>) => unknown) => s({}),
@@ -134,9 +135,10 @@ describe('TerminalShell hydration gate', () => {
 
   it('blocks workspace commands and dialogs while hydration is pending', () => {
     renderShell();
-    for (const key of ['z', 'w', 't']) {
-      fireEvent.keyDown(window, { key, metaKey: true, altKey: key === 't' });
+    for (const key of ['z', 'w', 't', 'n']) {
+      fireEvent.keyDown(window, { key, ctrlKey: true });
     }
+    fireEvent.keyDown(window, { key: 't', ctrlKey: true, altKey: true });
     fireEvent(window, new CustomEvent('michi:open-new-workspace'));
     fireEvent(window, new CustomEvent('michi:toggle-artifacts'));
     fireEvent(window, new CustomEvent('michi:open-background-work', { detail: { nodeId: 'n1' } }));

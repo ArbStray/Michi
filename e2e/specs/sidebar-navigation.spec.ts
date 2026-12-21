@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 
-async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure', unread = false) {
+async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure', unread = false, manyBranches = false) {
   await installMockApi(page, { custom: async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/agent-runs') {
@@ -21,12 +21,17 @@ async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure',
     }
     return false;
   } });
-  await page.addInitScript(({ view, unread }) => {
-    const ids = ['root', 'branch', 'other'];
+  await page.addInitScript(({ view, unread, manyBranches }) => {
+    const extras = manyBranches ? ['child-0', 'child-1', 'child-2', 'child-3', 'child-4', 'grand'] : [];
+    const ids = ['root', 'branch', 'other', ...extras];
     const nodes = Object.fromEntries(ids.map(nodeId => [nodeId, {
       nodeId, kind: 'chat', chatId: null, projectId: 'navigation-ws',
       title: `${nodeId} conversation`, status: 'idle', followUps: [],
       ...(unread && nodeId === 'other' ? { lastAssistantAt: Date.now() - 500 } : {}),
+      ...(nodeId === 'grand' ? {
+        lastAssistantAt: Date.now() - 500,
+        branchOverviewEntries: [{ at: 2, text: 'Sidebar result。Further detail' }],
+      } : {}),
       messages: [{ id: `${nodeId}-message`, role: 'user', text: `${nodeId} content`, toolCalls: [], createdAt: 1 }],
     }]));
     localStorage.setItem('michi:migrated', '1');
@@ -34,7 +39,10 @@ async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure',
       version: 6, activeProjectId: 'navigation-ws', nodes,
       projects: [{
         id: 'navigation-ws', name: 'Navigation workspace', chatIds: ids,
-        edges: [{ source: 'root', target: 'branch', kind: 'branch' }],
+        edges: [
+          { source: 'root', target: 'branch', kind: 'branch' },
+          ...extras.map(target => ({ source: target === 'grand' ? 'branch' : 'root', target, kind: 'branch' })),
+        ],
         trees: [
           { id: 'tree', rootNodeId: 'root', name: 'root conversation', createdAt: 1, lastActiveAt: 1 },
           { id: 'other-tree', rootNodeId: 'other', name: 'other conversation', createdAt: 1, lastActiveAt: 1 },
@@ -47,11 +55,11 @@ async function bootNavigation(page: Page, sidebarView: 'activity' | 'structure',
     }));
     localStorage.setItem('michi:v1:prefs', JSON.stringify({
       sidebarView: view, sidebarCollapsed: false, onboardingCompletedAt: 1,
-      sidebarExpanded: { workspaces: { 'navigation-ws': true }, threads: { tree: view === 'structure' }, branches: {} },
+      sidebarExpanded: { workspaces: { 'navigation-ws': true }, threads: { tree: manyBranches || view === 'structure' }, branches: {} },
     }));
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'navigation-ws::tree': ['root'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'navigation-ws::tree': null }));
-  }, { view: sidebarView, unread });
+  }, { view: sidebarView, unread, manyBranches });
   await page.goto('/');
 }
 
@@ -88,6 +96,36 @@ for (const phone of [false, true]) {
 }
 
 for (const view of ['activity', 'structure'] as const) {
+  test(`${view}: branch preview keeps results, folds nested work and opens the owning Map`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await bootNavigation(page, view, false, true);
+    const sidebar = page.locator('.terminal-sidebar');
+    const root = sidebar.locator('[data-sidebar-row="root"]');
+    // Recent names the workspace and the result under the title; By workspace's header already names it.
+    if (view === 'activity') {
+      await expect(root.locator('[data-row-workspace]')).toHaveText('Navigation workspace·Sidebar result。');
+      await expect(root).toHaveAttribute('aria-description', 'Sidebar result。');
+    } else {
+      await expect(root.locator('[data-row-workspace]')).toHaveCount(0);
+    }
+    await expect(sidebar.locator('.sb-branch-row')).toHaveCount(4);
+    const branch = sidebar.locator('[data-sidebar-row="branch"]');
+    await expect(branch).toHaveAttribute('aria-expanded', 'false');
+    await expect(branch.locator('[data-inner-state="unread"]')).toBeVisible();
+    await expect(sidebar.locator('[data-sidebar-row="grand"]')).toHaveCount(0);
+    await expect(branch).toHaveCSS('min-height', '27px');
+    await expect(sidebar.getByRole('button', { name: 'Show 2 more', exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath(`${view}-branch-preview.png`) });
+    await sidebar.getByRole('button', { name: 'Open in Map', exact: true }).click();
+    await expect(page.locator('.terminal-topbar')).toHaveAttribute('data-page', 'map');
+    await sidebar.getByRole('button', { name: 'Show 2 more', exact: true }).click();
+    await expect(sidebar.locator('.sb-branch-row')).toHaveCount(6);
+    await branch.locator('[data-card-caret]').click();
+    await expect(sidebar.locator('[data-sidebar-row="grand"]')).toBeVisible();
+    await expect(branch.locator('[data-inner-state]')).toHaveCount(0);
+  });
+
   test(`${view}: sidebar opens threads and branches from home and after management`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));

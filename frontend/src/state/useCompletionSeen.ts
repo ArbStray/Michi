@@ -40,8 +40,10 @@ export function useFocusedNodeSeen(
 
 /**
  * The same rule for conversations a surface other than a pane shows: the ⌘J
- * panel open on Chat (companionPanel's useCompanionPanelShownNodeIds).
- * Presence does not report those surfaces, so without this the server would
+ * panel open on Chat and what Bot mode has on screen (targetVisibility's
+ * useSurfaceShownNodeIds).
+ * Presence does not report the panel, and reports Bot mode's conversations
+ * only to a backend that takes presence, so without this the server would
  * keep their notifications, and their unread marks, until the conversation
  * was opened in a pane.
  */

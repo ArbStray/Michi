@@ -39,6 +39,8 @@ interface Entry {
   generation: number;
   /** A visit's start in flight: plain re-reads wait for its answer instead of racing it. */
   visiting: Promise<void> | null;
+  /** A plain re-read in flight: readers that mount meanwhile share its answer instead of asking again. */
+  reading: Promise<void> | null;
   listeners: Set<() => void>;
   watchers: number;
   timer: number | null;
@@ -52,7 +54,7 @@ let watching = 0;
 function entry(connectionId: string): Entry {
   let current = entries.get(connectionId);
   if (!current) {
-    current = { snapshot: INITIAL, generation: 0, visiting: null, listeners: new Set(), watchers: 0, timer: null, intervalMs: FIRST_RUN_POLL_MS };
+    current = { snapshot: INITIAL, generation: 0, visiting: null, reading: null, listeners: new Set(), watchers: 0, timer: null, intervalMs: FIRST_RUN_POLL_MS };
     entries.set(connectionId, current);
   }
   return current;
@@ -144,8 +146,14 @@ export function readSpacesFirstRun(connectionId: string): FirstRunSnapshot {
 
 /** Re-reads the first-run status without starting anything. */
 export function refreshSpacesFirstRun(connectionId: string): Promise<void> {
-  const visiting = entry(connectionId).visiting;
-  return visiting ?? read(connectionId, () => fetchSpacesFirstRun(connectionId));
+  const current = entry(connectionId);
+  if (current.visiting) return current.visiting;
+  if (current.reading) return current.reading;
+  const reading = read(connectionId, () => fetchSpacesFirstRun(connectionId)).finally(() => {
+    if (current.reading === reading) current.reading = null;
+  });
+  current.reading = reading;
+  return reading;
 }
 
 /** Opening Spaces: starts the first run once per connection and wakes pending reads on later visits. */

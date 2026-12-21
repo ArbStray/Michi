@@ -106,7 +106,19 @@ async function mount(info: MetaAgentInfo | Error = FOLLOW, only?: 'runtime' | 'p
 
 const choice = () => screen.getByRole('combobox', { name: 'Check-ins and Pages upkeep' }) as HTMLSelectElement;
 const chooseCustom = () => fireEvent.change(choice(), { target: { value: 'custom' } });
-const runtimeChoice = () => screen.getByRole('combobox', { name: 'Background work runtime' }) as HTMLSelectElement;
+const runsOn = () => screen.getByRole('button', { name: /^Runs on/ });
+/** Custom's chip opens the composer's model picker, as Settings › Runtime & model › New chats does. */
+const openPicker = () => {
+  // Reduced motion confirms menu picks without the blink delay.
+  vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  fireEvent.click(runsOn());
+  return screen.getByRole('dialog', { name: 'Model settings' });
+};
+const openRuntimes = () => {
+  const picker = openPicker();
+  fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
+  return within(picker).getAllByRole('menuitemradio');
+};
 const lastPatch = () => api.updateMetaAgentSettings.mock.calls.at(-1)?.[0];
 /** A row by its name, as Settings shows it. */
 const row = (label: string) => {
@@ -124,7 +136,7 @@ beforeEach(() => {
   catalog.value = { ...catalog.value, models: MODELS, capabilities: CAPS, loading: false, error: null, retry: vi.fn() };
   api.fetchAgentStatus.mockResolvedValue(AGENT_STATUS);
 });
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Settings › <name> › Model › Background work', () => {
   it('offers speed tiers for the resolved model, saves the choice, and switches back to standard', async () => {
@@ -161,11 +173,11 @@ describe('Settings › <name> › Model › Background work', () => {
     await mount(FOLLOW, 'runtime');
     expect(choice().value).toBe('same');
     expect(Array.from(choice().options).map((option) => option.textContent)).toEqual(['Same as conversations', 'Custom']);
-    expect(screen.queryByRole('combobox', { name: 'Background work runtime' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'Background work model' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Runs on/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Background work/ })).toBeNull();
   });
 
-  it('pins what it runs on now when Custom is chosen, then offers the supported available runtimes as rows', async () => {
+  it('pins what it runs on now when Custom is chosen, then picks among the supported available runtimes', async () => {
     await mount();
     api.updateMetaAgentSettings.mockResolvedValue({
       ...FOLLOW, settings: { runtimeId: 'claude', providerId: null, modelId: 'claude-opus-5.5', reasoning: 'high' },
@@ -174,9 +186,13 @@ describe('Settings › <name> › Model › Background work', () => {
     chooseCustom();
     await flush();
     expect(lastPatch()).toEqual({ runtimeId: 'claude', providerId: null, modelId: 'claude-opus-5.5', reasoning: 'high' });
-    expect(Array.from(runtimeChoice().options).map((option) => option.textContent)).toEqual(['Claude', 'Codex', 'Pi', 'Kiro']);
-    expect(runtimeChoice().value).toBe('claude');
-    for (const label of ['Runtime', 'Model']) expect(row(label)).toBeTruthy();
+    expect(runsOn().textContent).toContain('Claude');
+    // One row with the global chip, not a select each.
+    expect(screen.queryByRole('combobox', { name: /^Background work/ })).toBeNull();
+    const runtimes = openRuntimes();
+    // Crew is available but background work does not run on it.
+    expect(runtimes.map((option) => option.textContent)).toEqual(['claude', 'codex', 'kiro', 'pi']);
+    expect(runtimes[0].getAttribute('aria-checked')).toBe('true');
   });
 
   it('switches the custom runtime with the new runtime’s defaults', async () => {
@@ -185,27 +201,20 @@ describe('Settings › <name> › Model › Background work', () => {
       ...CUSTOM_CODEX, settings: { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null },
       resolved: { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null, followsGlobal: false },
     });
-    fireEvent.change(runtimeChoice(), { target: { value: 'kiro' } });
+    fireEvent.click(openRuntimes().find((option) => option.textContent === 'kiro')!);
     await flush();
     expect(lastPatch()).toEqual({ runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null });
-    expect(runtimeChoice().value).toBe('kiro');
+    expect(runsOn().textContent).toContain('Kiro');
   });
 
-  it('says what each “Default” stands for', async () => {
+  it('shows the model and reasoning a Default field runs on', async () => {
     await mount({
       ...CUSTOM_CODEX,
       settings: { runtimeId: 'codex', providerId: null, modelId: null, reasoning: null },
       resolved: { runtimeId: 'codex', providerId: null, modelId: 'gpt-5.5-codex', reasoning: 'high', followsGlobal: false },
     });
-    const first = (name: string) => (screen.getByRole('combobox', { name }) as HTMLSelectElement).options[0]!.textContent;
-    expect(first('Background work model')).toBe('Default (GPT 5.5 Codex)');
-    expect(first('Background work reasoning')).toBe('Default (High)');
-    cleanup();
-
-    // A value picked by hand needs no explanation.
-    await mount(CUSTOM_CODEX);
-    expect(first('Background work model')).toBe('Default');
-    expect(first('Background work reasoning')).toBe('Default');
+    expect(runsOn().getAttribute('aria-labelledby')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Runs on Codex GPT 5.5 Codex · High' })).toBeTruthy();
   });
 
   it('explains when the runtime it follows cannot run it, and switches to the first runtime that can', async () => {
@@ -231,16 +240,16 @@ describe('Settings › <name> › Model › Background work', () => {
         : runtime.id === 'kiro' ? { ...runtime, available: false, unavailableReason: 'kiro-cli not found' } : runtime),
     });
     await mount({ ...CUSTOM_CODEX, settings: { ...CUSTOM_CODEX.settings, runtimeId: 'claude' } });
-    // The saved choice stays listed so the select shows it; the others that can't run are left out.
-    expect(Array.from(runtimeChoice().options).map((option) => option.textContent)).toEqual(['Claude', 'Codex', 'Pi']);
-    expect(within(row('Runtime')).getByText('Claude isn’t installed on this computer.')).toBeTruthy();
+    expect(within(row('Runs on')).getByText('Claude isn’t installed on this computer.')).toBeTruthy();
     expect(screen.queryByText('Kiro isn’t installed on this computer.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'How to install' }));
     expect(screen.getByText('npm install -g @anthropic-ai/claude-code', { selector: 'code' })).toBeTruthy();
-    // With nothing unavailable to explain, no note under Runtime.
+    // The picker offers only the runtimes that can run.
+    expect(openRuntimes().map((option) => option.textContent)).toEqual(['codex', 'pi']);
+    // With nothing unavailable to explain, no note under Runs on.
     cleanup();
     await mount(CUSTOM_CODEX);
-    expect(row('Runtime').querySelector('.settings-row__note')).toBeNull();
+    expect(row('Runs on').querySelector('.settings-row__note')).toBeNull();
   });
 
   it('sends nulls for every field when going back to the conversations’ settings', async () => {
@@ -257,14 +266,13 @@ describe('Settings › <name> › Model › Background work', () => {
     await mount(CUSTOM_CODEX);
     expect(catalog.calls.at(-1)).toMatchObject({ runtime: 'codex', connectionId: 'local' });
     api.updateMetaAgentSettings.mockResolvedValue(CUSTOM_CODEX);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Background work model' }), { target: { value: '' } });
-    await flush();
-    expect(lastPatch()).toEqual({ modelId: null });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Background work reasoning' }), { target: { value: 'low' } });
+    const picker = openPicker();
+    fireEvent.change(within(picker).getByRole('slider', { name: 'Thinking effort' }), { target: { value: '0' } });
     await flush();
     expect(lastPatch()).toEqual({ reasoning: 'low' });
     // A model without reasoning drops the explicit level.
-    fireEvent.change(screen.getByRole('combobox', { name: 'Background work model' }), { target: { value: 'gpt-mini' } });
+    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: /^GPT mini/ }));
     await flush();
     expect(lastPatch()).toEqual({ modelId: 'gpt-mini', reasoning: null });
   });

@@ -34,6 +34,7 @@ import * as chatStore from '../../state/chatStore';
 import * as runWaits from './agentRuns/agentRunPermissionWaits';
 import * as peerApprovals from '../../state/peerApprovals';
 import { setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
+import { resetBotModeShownForTests, showInBotMode } from '../../state/bots/botModeShown';
 
 const actions = {
   revealNode: vi.fn(),
@@ -101,6 +102,7 @@ describe('AskUserNotice', () => {
     vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
     focusPane(null);
     setPanePresenceDashboardVisible(false);
+    resetBotModeShownForTests();
   });
 
   const peerWait = (since: number): peerApprovals.PeerApprovalWait => ({
@@ -194,6 +196,37 @@ describe('AskUserNotice', () => {
     } finally {
       view.unmount();
       strip.remove();
+    }
+  });
+
+  it('leaves out an approval whose task session Bot mode shows, and returns it when the session leaves the screen', async () => {
+    // The Bots area is the current page: no Dashboard pane shows anything.
+    withNodes({ session: approvingNode('session', 'Publish review', 42), other: approvingNode('other', 'Other task', 43) });
+    const panel = document.createElement('aside');
+    panel.dataset.botPanel = 'task';
+    const pane = document.createElement('div');
+    pane.className = 'terminal-pane';
+    pane.dataset.nodeId = 'session';
+    panel.append(pane);
+    document.body.append(panel);
+    let leave = () => {};
+    act(() => { leave = showInBotMode('session'); });
+    const view = render(<AskUserNotice />);
+    try {
+      // The task's own card asks: the notice holds only what is not on screen.
+      expect(card().textContent).toContain('Other task');
+      expect(card().textContent).not.toContain('Publish review');
+      expect(within(card()).getAllByRole('button', { name: 'Allow once' })).toHaveLength(1);
+      fireEvent.click(within(card()).getByRole('button', { name: 'Allow once' }));
+      expect(actions.resolvePermission).toHaveBeenCalledWith('other', 'once');
+
+      // Back to Tasks, or to another area: the session is no longer in front of the user.
+      act(() => leave());
+      await waitFor(() => expect(card().textContent).toContain('Publish review'));
+    } finally {
+      view.unmount();
+      panel.remove();
+      leave();
     }
   });
 

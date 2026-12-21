@@ -98,47 +98,71 @@
 .error-tail__body { color: var(--term-muted); }
 .error-tail__body > p { margin: 0; }
 .error-tail__body > p + pre { margin-top: 6px; }
-/* A throttle's backoff, 1·2·4·8·16 minutes: tried is a filled dot, the
-   next try a ring around a dot, later an empty ring (shape, not only hue). */
-.error-tail__backoff {
-  display: flex;
-  align-items: flex-start;
+/* A throttle's tries on its line, 1·2·4·8·16 minutes: a try made is a
+   filled dot, the next a ring that fills as its wait runs out (--p, from
+   BackoffRail), a later one an empty ring: shape, not only hue. Not red,
+   even after Michi gave up: red is the words' and their mark's (ST-16). */
+.error-tail__rail {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  margin: 0 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.error-tail__rail > li {
+  position: relative;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--term-faint);
+  border-radius: var(--ui-radius-pill);
+}
+/* The track between two dots, across the gap. */
+.error-tail__rail > li + li::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 1.5px);
+  width: 5px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  background: var(--term-line);
+}
+.error-tail__rail > li[data-step='past'] { background: var(--term-faint); }
+.error-tail__rail > li[data-step='now'] {
+  border-color: var(--term-fg);
+  background: conic-gradient(var(--term-fg) calc(var(--p, 0) * 1turn), transparent 0);
+}
+/* Details: each wait as a bar (they double), its minutes and when that try
+   went out; the one Michi waits for in the text colour. */
+.error-tail__waits {
+  display: grid;
+  gap: 4px;
   margin: 2px 0 6px;
   padding: 0;
   list-style: none;
   font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
 }
-.error-tail__backoff > li {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+.error-tail__waits > li {
+  display: grid;
+  grid-template-columns: 160px 28px auto;
   align-items: center;
-  gap: 3px;
-  width: 44px;
-  color: var(--term-muted);
+  gap: 10px;
 }
-/* The track between two steps, from this dot's centre to the previous one's. */
-.error-tail__backoff > li + li::before {
-  content: '';
-  position: absolute;
-  top: 4.25px;
-  right: calc(50% + 8px);
-  width: calc(100% - 16px);
-  height: 1.5px;
-  background: var(--term-line);
-}
-.error-tail__backoff i {
-  box-sizing: border-box;
-  width: 10px;
-  height: 10px;
-  border: 1.5px solid var(--term-faint);
+.error-tail__waits > li[data-step='now'] { color: var(--term-fg); }
+.error-tail__wait-bar > i {
+  display: block;
+  height: 4px;
   border-radius: var(--ui-radius-pill);
+  background: var(--term-faint);
 }
-.error-tail__backoff > li[data-step='past'] i { background: var(--term-faint); }
-.error-tail__backoff > li[data-step='now'] { color: var(--term-fg); }
-.error-tail__backoff > li[data-step='now'] i {
-  border-color: var(--term-fg);
-  background: radial-gradient(circle, var(--term-fg) 0 1.5px, transparent 2px);
+.error-tail__waits > li[data-step='now'] .error-tail__wait-bar > i { background: var(--term-fg); }
+.error-tail__waits > li[data-step='next'] .error-tail__wait-bar > i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--term-line);
 }
 .error-tail__body > pre {
   max-height: 160px;
@@ -170,3 +194,25 @@
   .error-tail__action > .ui-btn + .ui-btn { min-width: 40px; padding-inline: 10px; }
   .error-tail__details { min-height: 40px; margin-block: 0; padding-inline: 4px; }
 }
+
+/* Between two parts of one reply where Michi carried it on after it had
+   written something (failedTurnWait ContinuationJoint; its prompt is not
+   drawn): a hairline that says why. */
+.t-run-joint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+  color: var(--term-muted);
+  font-family: var(--ui-font);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+.t-run-joint::before,
+.t-run-joint::after {
+  content: '';
+  height: 1px;
+  background: var(--term-line);
+}
+.t-run-joint::before { flex: 0 0 12px; }
+.t-run-joint::after { flex: 1; }

@@ -8,31 +8,61 @@ export function isPersonTranscriptMessage(message: ChatMessage): boolean {
   return message.role === 'user' && !message.id.startsWith('u-self-') && isPersonChatMessage(message);
 }
 
-/**
- * An Agent Run wake's prompt: Michi's message to the agent, which the
- * transcript leaves out. The Run's line in the reply that started it already
- * shows its end or its question, and the woken reply reads as that reply's
- * next part (messageRunPositions).
- */
-export function isAgentRunWakeInput(message: ChatMessage): boolean {
-  return message.role === 'user' && !!message.agentRunWake;
+/** A finished reply with nothing to show: no answer, thought, plan, tool call or block. */
+export function isEmptyReply(m: ChatMessage): boolean {
+  return !m.text.trim() && !m.thought && !m.plan?.length && m.toolCalls.length === 0 && !m.blocks?.length;
 }
 
 /**
- * The transcript's list draws no row for an Agent Run wake's prompt, or for
- * a steered message its reply shows inside (steerLayout). A view put on a
- * message goes to a row the list draws.
+ * A message Michi sent the agent to carry a reply on, which the transcript
+ * leaves out: an Agent Run wake's prompt (the Run's line in the reply that
+ * started it already shows its end or its question), or a continuation after
+ * a throttle, a usage reset, a sign-in or a restart (backend
+ * services/autoContinue.ts; the failed line said it would come). The reply it
+ * started reads as the next part of the reply before it (messageRunPositions).
  */
-export function isLeftOutOfList(message: ChatMessage, steers: SteerLayout): boolean {
-  return steers.inline.has(message.id) || isAgentRunWakeInput(message);
+export function isCarryOnInput(message: ChatMessage): boolean {
+  return message.role === 'user' && (!!message.agentRunWake || !!message.autoContinue);
+}
+
+/**
+ * A reply part Michi carried on that wrote nothing, such as a throttled try:
+ * no row, as the next part or the failed line under it tells what happened.
+ * The run's last part, which holds the meta line or the failed line, and a
+ * part still streaming always keep theirs.
+ */
+export function isEmptyCarriedPart(message: ChatMessage, position: MessageRunPosition | undefined): boolean {
+  return message.role === 'assistant' && !!position?.runContinues && !message.streaming
+    && isEmptyReply(message) && !message.subagents?.length;
+}
+
+/**
+ * The transcript's list draws no row for Michi's carry-on prompts, for a
+ * reply part they carried on that wrote nothing, or for a steered message
+ * its reply shows inside (steerLayout). A view put on a message goes to a
+ * row the list draws.
+ */
+export function isLeftOutOfList(message: ChatMessage, steers: SteerLayout, position: MessageRunPosition | undefined): boolean {
+  return steers.inline.has(message.id) || isCarryOnInput(message) || isEmptyCarriedPart(message, position);
+}
+
+/**
+ * How many throttled tries Michi made in the run of replies that ends at
+ * `end` (its continuations after a 429, 529 or overload): the run's meta line
+ * counts them once an answer came through.
+ */
+export function throttledRetriesIn(messages: readonly ChatMessage[], start: number, end: number): number {
+  let count = 0;
+  for (let k = start; k <= end; k++) if (messages[k]?.autoContinue?.reason === 'throttled') count += 1;
+  return count;
 }
 
 /**
  * Where a message sits in a run of replies. Replies with no user message
  * between them (a turn woken by a finished subagent or a thread message)
  * read as one message: the agent label shows on the first part only, and the
- * actions and usage on the last. An Agent Run wake's prompt between them is
- * not shown, so it does not end the run either.
+ * actions and usage on the last. A carry-on prompt between them is not
+ * shown, so it does not end the run either.
  */
 export interface MessageRunPosition {
   /** A reply directly before this one belongs to the same run. */
@@ -51,7 +81,7 @@ export function messageRunPositions(messages: readonly ChatMessage[], breakBefor
   const joins = (i: number) => {
     if (messages[i].role !== 'assistant') return false;
     let previous = i - 1;
-    while (previous >= 0 && isAgentRunWakeInput(messages[previous])) previous -= 1;
+    while (previous >= 0 && isCarryOnInput(messages[previous])) previous -= 1;
     const crossesBreak = breakBefore !== undefined && breakBefore > previous && breakBefore <= i;
     return previous >= 0 && !crossesBreak && messages[previous].role === 'assistant';
   };
@@ -59,9 +89,9 @@ export function messageRunPositions(messages: readonly ChatMessage[], breakBefor
   let start = 0;
   for (let i = 0; i < messages.length; i++) {
     const continuesRun = joins(i);
-    if (!continuesRun && !isAgentRunWakeInput(messages[i])) start = i;
+    if (!continuesRun && !isCarryOnInput(messages[i])) start = i;
     let next = i + 1;
-    while (next < messages.length && isAgentRunWakeInput(messages[next])) next += 1;
+    while (next < messages.length && isCarryOnInput(messages[next])) next += 1;
     positions.push({ continuesRun, runContinues: next < messages.length && joins(next), start });
   }
   return positions;

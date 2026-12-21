@@ -1,3 +1,5 @@
+import { formatChord } from '../../../lib/chord';
+import { DEFAULT_KEYMAP } from '../../../state/keymap';
 import React, { useContext } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -403,7 +405,7 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     };
     let view = withHistory(true);
     const note = screen.getByRole('note');
-    expect(note.textContent).toContain('⌘J now opens Michi: the same conversation, now with check-ins on your work.');
+    expect(note.textContent).toContain(`${formatChord(DEFAULT_KEYMAP.chordOf('companion.ask')!)} now opens Michi: the same conversation, now with check-ins on your work.`);
     fireEvent.click(within(note).getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('note')).toBeNull();
     view.unmount();
@@ -442,6 +444,22 @@ describe('the Chat tab (DESIGN-v2 §1.3)', () => {
     show();
     expect(mocks.setComposerDraft).toHaveBeenCalledWith('companion-node', { value: 'Draft the launch note', mentions: [] });
     expect(takeCompanionPostReply('companion-node')).toBe('cmp-post-r9');
+  });
+
+  it('focuses the composer once for an open that asks; a plain open and Chat shown again leave it alone (owner 2026-12-20)', () => {
+    const focusToken = () => (mocks.tpane.mock.lastCall![0] as { composerFocusToken?: number }).composerFocusToken ?? 0;
+    act(() => openCompanionPanel());
+    let view = show();
+    expect(focusToken()).toBe(0);
+    view.unmount();
+    act(() => openCompanionPanel({ draft: 'Tell me more about this.' }));
+    view = show();
+    expect(focusToken()).toBeGreaterThan(0);
+    // Today and back, or the panel closed and opened with the Michi button: a new mount, no new request.
+    view.unmount();
+    act(() => openCompanionPanel());
+    show();
+    expect(focusToken()).toBe(0);
   });
 
   it('brings a message it was asked to show into view and highlights it, once (focusMessageId)', () => {

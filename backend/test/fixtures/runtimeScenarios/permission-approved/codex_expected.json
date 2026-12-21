@@ -39,6 +39,12 @@
           "kind": "allow_session"
         }
       ],
+      "call": {
+        "toolName": "bash",
+        "input": {
+          "command": "echo hello"
+        }
+      },
       "source": "codex_approval"
     }
   },

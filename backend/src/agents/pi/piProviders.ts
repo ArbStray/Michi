@@ -7,6 +7,7 @@ import {
     type LiveProviderModel,
     type ModelDiscoveryDialect,
 } from "./providerModelDiscovery";
+import { cachedPiCatalog, discoverPiCatalog, type PiCatalogModel } from "./piRemoteCatalog";
 import { getProviderApiKey } from "../../services/secrets";
 import type { PiModelInfo } from "./piModelTypes";
 import { OPENAI_COMPATIBLE_PROVIDER_ID, imageInputOf, isReasoningLevel, type ModelReasoningCapabilities } from 'michi-shared';
@@ -430,7 +431,6 @@ export async function listPiModels(provider: string, userId?: string): Promise<P
         ? [geminiArgonModel(), ...builtinModels.filter((model) => model.id !== GEMINI_ARGON_ID)]
         : builtinModels;
     const staticModels = rawModels.map((m) => toPiModelInfo(piMod, m, info.supportsReasoning));
-    if (!info.discovery && !info.floatingModel) return staticModels;
     return mergeCatalogWithDiscovery(info, piMod, rawModels, staticModels);
 }
 
@@ -523,6 +523,19 @@ async function discoverLiveModels(
     return models ?? [];
 }
 
+function publishedPiCatalog(upstreamProvider: string): Promise<PiCatalogModel[] | null> {
+    return withinDiscoveryBudget(discoverPiCatalog(upstreamProvider), () => cachedPiCatalog(upstreamProvider));
+}
+
+/**
+ * pi.dev's rows for a provider. The custom endpoint has no entry there, and
+ * OpenRouter's own live catalog (openrouterModels.ts) already covers it.
+ */
+async function publishedPiModels(info: PiProviderInfo): Promise<PiCatalogModel[]> {
+    if (info.id === OPENAI_COMPATIBLE_PROVIDER_ID || getUpstreamProviderId(info.id) === "openrouter") return [];
+    return (await publishedPiCatalog(getUpstreamProviderId(info.id))) ?? [];
+}
+
 /**
  * The floating alias as a catalog entry. It is described from the pinned
  * model's descriptor — same API family, limits and thinking map — because an
@@ -594,11 +607,11 @@ async function mergeCatalogWithDiscovery(
         merged.push(model);
     };
 
+    const [published, live] = await Promise.all([publishedPiModels(info), discoverLiveModels(info, piMod)]);
     if (info.floatingModel) push(floatingModelInfo(info, piMod, rawModels));
     for (const model of staticModels) push(model);
-    for (const live of await discoverLiveModels(info, piMod)) {
-        push(discoveredModelInfo(info, piMod, rawModels, live));
-    }
+    for (const model of published) push(toPiModelInfo(piMod, model, info.supportsReasoning));
+    for (const row of live) push(discoveredModelInfo(info, piMod, rawModels, row));
     return merged;
 }
 
@@ -787,6 +800,14 @@ export async function resolvePiModel(provider: string, modelId: string, endpoint
             cachedOpenRouterModels,
         ));
         return dynamicOpenRouterModel(modelId, dynamic);
+    }
+
+    // pi.dev publishes full descriptors for releases newer than the installed
+    // pi-ai, so they need no template. A floating alias is never listed there.
+    if (info.floatingModel !== modelId) {
+        const listed = (rows: PiCatalogModel[] | null) => rows?.find((model) => model.id === modelId);
+        const published = listed(cachedPiCatalog(upstreamProvider)) ?? listed(await publishedPiCatalog(upstreamProvider));
+        if (published) return published;
     }
 
     // A floating alias, or a release the provider added after pi-ai published

@@ -9,8 +9,9 @@ import type {
   MichiDbViewConfig,
   MichiDbViewType,
 } from 'michi-shared';
-import { dayAt, dayIndex, MICHI_DB_LIMITS } from 'michi-shared';
+import { BOT_TASK_COLUMN_ID, dayAt, dayIndex, MICHI_DB_LIMITS } from 'michi-shared';
 import {
+  BOT_STATUS_REFUSAL,
   byPosition,
   cellEditable,
   cellOf,
@@ -23,6 +24,7 @@ import {
   isThreadsDb,
   newDbId,
   OPS_FOR,
+  rowCellEditable,
   sameValue,
   shownColumns,
   titleColumn,
@@ -115,6 +117,7 @@ export type EditCheck = { ok: true; ops: MichiDbEditOp[] } | { ok: false; reason
  */
 export function cellEditOps(db: MichiDatabase, row: MichiDbRow, column: MichiDbColumn, value: CellValue, extra: MichiDbEditOp[] = []): EditCheck {
   if (!cellEditable(column)) return { ok: false, reason: `${columnName(db, column)} can't be changed` };
+  if (!rowCellEditable(db, row, column)) return { ok: false, reason: BOT_STATUS_REFUSAL };
   const allowed = writableOptions(db, column);
   if (allowed && (typeof value !== 'string' || !allowed.has(value))) return { ok: false, reason: AUTO_STATE };
   if (isThreadsDb(db) && column.builtin && column.id === 'title' && (value === null || (typeof value === 'string' && !value.trim()))) {
@@ -132,6 +135,7 @@ export function bodyEditOps(row: MichiDbRow, body: string): MichiDbEditOp[] {
 /** Every picked row given one value, in one edit (one receipt undoes it, up to the rows one request carries). */
 export function setColumnOps(db: MichiDatabase, rows: readonly MichiDbRow[], column: MichiDbColumn, value: CellValue): EditCheck {
   if (!cellEditable(column)) return { ok: false, reason: `${columnName(db, column)} can't be changed` };
+  if (rows.some((r) => !rowCellEditable(db, r, column))) return { ok: false, reason: BOT_STATUS_REFUSAL };
   const allowed = writableOptions(db, column);
   if (allowed && (typeof value !== 'string' || !allowed.has(value))) return { ok: false, reason: AUTO_STATE };
   const converted = convertValue(value, column.type, column.options);
@@ -141,18 +145,20 @@ export function setColumnOps(db: MichiDatabase, rows: readonly MichiDbRow[], col
 
 export const deleteRowsOps = (rows: readonly Pick<MichiDbRow, 'id'>[]): MichiDbEditOp[] => rows.map((r) => ({ op: 'row.delete', id: r.id }));
 
-/** A new row meeting the view's simple conditions, under an id made here. */
+/** A new row meeting the view's simple conditions, under an id made here. It names no Bot: only the server does (a view filtered by Bot starts it unset). */
 export function addRowOp(values: Record<string, CellValue>): { id: string; op: MichiDbEditOp } {
   const id = newDbId('r');
-  return { id, op: { op: 'row.add', id, values } };
+  const { [BOT_TASK_COLUMN_ID]: _bot, ...rest } = values;
+  return { id, op: { op: 'row.add', id, values: rest } };
 }
 
 // ── Board ────────────────────────────────────────────────────────────
 
-/** Why a board column will not take a card, or null when it will. On All threads only In progress and Done take one. */
-export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefined, to: string | null): string | null {
+/** Why a board column will not take a card (`row`, when one is moving), or null when it will. On All threads only In progress and Done take one; a Bot's task keeps its Status. */
+export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefined, to: string | null, row?: MichiDbRow): string | null {
   if (!by) return null;
   if (!cellEditable(by)) return `${columnName(db, by)} can't be changed`;
+  if (row && !rowCellEditable(db, row, by)) return BOT_STATUS_REFUSAL;
   if (isThreadState(db, by) && (to === null || !writableOptions(db, by)!.has(to))) return AUTO_STATE;
   return null;
 }
@@ -163,7 +169,7 @@ export function boardDropRefusal(db: MichiDatabase, by: MichiDbColumn | undefine
  */
 export function boardDropOps(db: MichiDatabase, by: MichiDbColumn | undefined, row: MichiDbRow, from: string | null, to: string | null): EditCheck {
   if (!by || from === to) return { ok: true, ops: [] };
-  const refused = boardDropRefusal(db, by, to);
+  const refused = boardDropRefusal(db, by, to, row);
   if (refused) return { ok: false, reason: refused };
   let value: CellValue;
   if (by.type === 'checkbox') value = to === 'true';

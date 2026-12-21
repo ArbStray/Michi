@@ -107,15 +107,17 @@ function saveMessageRow(
 
 /**
  * A user message just stored: when a person wrote it (isPersonChatMessage, so
- * a steer they typed counts) and it is not the node's first user message, it
- * claims a conversation a scheduled run or Michi started (nodes.origin): from
- * then on it is the person's too. Every runtime's turn and steer reach the
- * database here, on the main thread and in the worker alike.
+ * a steer they typed counts), in the root or in any branch, it claims a
+ * conversation a scheduled run or Michi started (its root's nodes.origin):
+ * from then on it is the person's too. A node's first user message claims
+ * only in a branch the person opened (NODE_SQL.claimByPersonMessage). Every
+ * runtime's turn and steer reach the database here, on the main thread and in
+ * the worker alike.
  */
 function claimByPersonMessage(db: DbPrimitives, nodeId: string, message: DurableMessage): void {
   if (!isPersonChatMessage(message.metadata)) return;
   // A steer without a time reads 0 (shared steeredUserMessage): it was written now.
-  db.run(NODE_SQL.claimByPersonMessage, message.createdAt > 0 ? message.createdAt : Date.now(), nodeId, message.id);
+  db.run(NODE_SQL.claimByPersonMessage, message.createdAt > 0 ? message.createdAt : Date.now(), nodeId, nodeId, message.id);
 }
 
 /**

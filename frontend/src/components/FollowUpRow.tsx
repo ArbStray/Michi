@@ -6,7 +6,8 @@ export interface FollowUpRowProps {
   index: number;
   question: string;
   onContinue: (question: string) => void;
-  onBranch: (question: string) => void;
+  /** Absent: the row offers no Branch (a conversation that branches only from selected text). */
+  onBranch?: (question: string) => void;
   disabled?: boolean;
   /** Already branched from here (phones): the button reads Branched, its
    *  glyph turns to a check and the row quiets; branching again still works. */
@@ -28,13 +29,15 @@ export function FollowUpRow({
   arriving = false,
   onArrived,
 }: FollowUpRowProps): React.JSX.Element {
-  const ariaContinue = `Continue follow-up in current pane: ${question}. Press B to branch into a new pane.`;
+  const ariaContinue = onBranch
+    ? `Continue follow-up in current pane: ${question}. Press B to branch into a new pane.`
+    : `Continue follow-up in current pane: ${question}`;
   const ariaBranch = `Branch follow-up into new pane: ${question}`;
 
   const pointerBranch = React.useRef(false);
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (disabled) return;
+      if (disabled || !onBranch) return;
       if (e.key === 'b' || e.key === 'B') {
         e.preventDefault();
         e.stopPropagation();
@@ -48,7 +51,7 @@ export function FollowUpRow({
   const handleBranchClick = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
-      if (disabled) return;
+      if (disabled || !onBranch) return;
       pointerBranch.current = e.detail > 0;
       onBranch(question);
     },
@@ -78,7 +81,7 @@ export function FollowUpRow({
       >
         {question}
       </button>
-      <button
+      {onBranch && <button
         type="button"
         className="t-followup-branch"
         aria-label={ariaBranch}
@@ -92,7 +95,7 @@ export function FollowUpRow({
           </GlyphSwap>
         </span>
         <span className="t-followup-branch-label">{branched ? 'Branched' : 'Branch'}</span>
-      </button>
+      </button>}
     </div>
   );
 }

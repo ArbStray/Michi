@@ -98,10 +98,12 @@ export function toChatStreamEvent(ev: NormalizedEvent): ChatStreamEvent | null {
                 event: CHAT_STREAM_EVENTS.permissionRequest,
                 data: {
                     requestId: ev.requestId,
+                    ...(ev.interactionId ? { interactionId: ev.interactionId } : {}),
                     toolCallId: ev.toolCallId,
                     title: ev.title,
                     detail: ev.detail,
                     options: ev.options,
+                    ...(ev.call ? { call: ev.call } : {}),
                     ...(ev.source ? { source: ev.source } : {}),
                 },
             };

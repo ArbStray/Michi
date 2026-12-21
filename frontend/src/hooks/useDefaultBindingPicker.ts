@@ -82,7 +82,10 @@ export function useDefaultBindingPicker({ agentStatus, refreshAgentStatus, conne
   } : {
     // No node exists yet: resolveNodeBinding(null, agentStatus) is the global default.
     binding: resolveNodeBinding(null, agentStatus), capabilities: null, models: catalog.models, providers: agentStatus?.providers,
-    loading: catalog.loading, error: catalog.error, retry: catalog.retry,
+    loading: catalog.loading, error: catalog.error,
+    // An empty catalog here may mean the status never arrived (the catalog read
+    // waits on its capabilities), so reload the status then, not the catalog.
+    retry: agentStatus ? catalog.retry : refreshAgentStatus,
   };
   useWarmRuntimeCatalogs({
     enabled: menuOpen,

@@ -176,6 +176,14 @@ export interface PermissionOption {
   disabled?: boolean;
 }
 
+/** The original action, before its display preview is clipped. */
+export interface ApprovalCall {
+  toolName: string;
+  input?: unknown;
+  cwd?: string;
+  kind?: string;
+}
+
 export interface UserInputOption {
   label: string;
   description?: string;
@@ -216,6 +224,7 @@ export interface UserInputApprovalFact {
 }
 
 export interface UserInputApproval {
+  call?: ApprovalCall;
   /** The option that approves. */
   approve: string;
   /** The option that only declines: the card's quiet button. Any other option sits between the two. */
@@ -353,11 +362,13 @@ export interface ChatStreamPayloads {
   permission_resolved: { requestId: number };
   permission_request: {
     requestId: number;
+    interactionId?: string;
     toolCallId?: string;
     title: string;
     detail?: string;
     options: PermissionOption[];
     source?: string;
+    call?: ApprovalCall;
   };
   user_input_request: UserInputRequestPayload;
   user_input_resolved: { requestId: number; interactionId?: string; answers: UserInputAnswer[]; outcome?: 'answered' | 'skipped' };
@@ -503,6 +514,15 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
+function parseApprovalCall(raw: unknown): ApprovalCall | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.toolName !== 'string' || !value.toolName) return undefined;
+  return { toolName: value.toolName, ...(value.input !== undefined ? { input: value.input } : {}),
+    ...(typeof value.cwd === 'string' ? { cwd: value.cwd } : {}),
+    ...(typeof value.kind === 'string' ? { kind: value.kind } : {}) };
+}
+
 /**
  * A question's approval, when it names two of the question's own options;
  * otherwise none, and the question reads as any other. Parts that do not
@@ -531,9 +551,11 @@ function parseUserInputApproval(raw: unknown, optionLabels: readonly string[]): 
   const body = objectOrEmpty(value.body);
   const bodyText = nonEmptyString(body.text);
   const note = nonEmptyString(value.note);
+  const call = parseApprovalCall(value.call);
   return {
     approve,
     decline,
+    ...(call ? { call } : {}),
     ...(value.danger === true ? { danger: true } : {}),
     ...(verb && subject ? { verb, subject } : {}),
     ...(days.length && time ? { week: { days, time, ...(zone ? { zone } : {}) } } : {}),
@@ -680,6 +702,7 @@ const parsers = {
   }),
   permission_resolved: (data) => ({ requestId: optionalFiniteNumber(data.requestId) ?? 0 }),
   permission_request: (data) => {
+    const call = parseApprovalCall(data.call);
     const options = Array.isArray(data.options)
       ? (data.options as Array<Record<string, unknown>>).map((option) => ({
           optionId: stringOrEmpty(option.optionId),
@@ -690,11 +713,13 @@ const parsers = {
       : [];
     return {
       requestId: optionalFiniteNumber(data.requestId) ?? 0,
+      ...(typeof data.interactionId === 'string' ? { interactionId: data.interactionId } : {}),
       toolCallId: optionalString(data.toolCallId),
       title: stringOrEmpty(data.title),
       detail: optionalString(data.detail),
       options,
       source: optionalString(data.source),
+      ...(call ? { call } : {}),
     };
   },
   user_input_request: (data) => {

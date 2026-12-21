@@ -48,11 +48,12 @@ export async function skipUserInput(
   chatId: string,
   requestId: number,
   interactionId?: string,
+  inChatAnswer?: string,
 ): Promise<void> {
   const res = await backendFetch(`${nodeBackendApiBase(chatId)}/chats/${chatId}/user-input-response`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ requestId, interactionId, skip: true }),
+    body: JSON.stringify({ requestId, interactionId, skip: true, inChatAnswer }),
   });
   if (!res.ok) throw new Error(`User input skip failed: ${res.status}`);
 }

@@ -83,6 +83,21 @@ export interface CacheMergeResult {
   rereadNodeIds: Set<string>;
 }
 
+/** A first screen omits old threads; only a complete read can remove them. */
+export function retainUnlistedThreads(fresh: Project, held: Project, listedNodeIds: ReadonlySet<string>): Project {
+  const treeIds = new Set(fresh.trees.map(tree => tree.id));
+  const chatIds = [...fresh.chatIds, ...held.chatIds.filter(id => !listedNodeIds.has(id))];
+  const nodeIds = new Set(chatIds);
+  const edgeIds = new Set(fresh.edges.map(serializedEdgeId));
+  return {
+    ...fresh,
+    trees: [...fresh.trees, ...held.trees.filter(tree => !treeIds.has(tree.id) && !listedNodeIds.has(tree.rootNodeId))],
+    chatIds,
+    edges: [...fresh.edges, ...held.edges.filter(edge => !edgeIds.has(serializedEdgeId(edge))
+      && nodeIds.has(edge.source) && nodeIds.has(edge.target))],
+  };
+}
+
 type Keyed = Record<string, unknown>;
 
 /**
@@ -198,6 +213,7 @@ export function mergeFreshOverCached(
   origin: CachedOrigin,
   held: { projects: readonly Project[]; nodes: Readonly<Record<string, ChatNodeState>> },
   fresh: { projects: readonly Project[]; nodes: Readonly<Record<string, ChatNodeState>> },
+  partial = false,
 ): CacheMergeResult {
   const result: CacheMergeResult = {
     projects: [], nodes: {}, fresh: { projects: [...fresh.projects], nodes: { ...fresh.nodes } },
@@ -205,13 +221,20 @@ export function mergeFreshOverCached(
   };
   const heldById = new Map(held.projects.map((project) => [project.id, project] as const));
   const freshIds = new Set(fresh.projects.map((project) => project.id));
+  const listedNodeIds = new Set(Object.keys(fresh.nodes));
   const placeNode = (nodeId: string) => {
     const freshNode = fresh.nodes[nodeId];
     const mine = held.nodes[nodeId];
     const base = origin.nodes.get(nodeId);
     if (!freshNode) {
-      // Made here meanwhile (the remote has not heard of it yet).
-      if (mine && !base) result.nodes[nodeId] = mine;
+      if (mine && (!base || partial)) {
+        result.nodes[nodeId] = mine;
+        // Unverified cached history is re-read on opening; live output stays.
+        if (base && !changedKeys(base as unknown as Keyed, mine as unknown as Keyed).some(key => MESSAGE_STATE_KEYS.has(key))) {
+          result.nodes[nodeId] = { ...mine, messagesLoaded: false, historyBefore: undefined, olderMessageCount: undefined };
+          result.rereadNodeIds.add(nodeId);
+        }
+      }
       return;
     }
     if (!mine || !base) {
@@ -227,19 +250,20 @@ export function mergeFreshOverCached(
   for (const freshProject of fresh.projects) {
     const mine = heldById.get(freshProject.id);
     const base = origin.projects.get(freshProject.id);
-    let project = freshProject;
+    const listed = partial && mine ? retainUnlistedThreads(freshProject, mine, listedNodeIds) : freshProject;
+    let project = listed;
     if (mine && base) {
-      const out = { ...freshProject } as unknown as Keyed;
+      const out = { ...listed } as unknown as Keyed;
       const own = mine as unknown as Keyed;
       for (const key of changedKeys(base as unknown as Keyed, own)) {
         if (!PROJECT_COLLECTIONS.has(key)) out[key] = own[key];
       }
       const merged = out as unknown as Project;
-      merged.trees = mergeById(base.trees, mine.trees, freshProject.trees, (tree) => tree.id, result.localTreeIds);
-      merged.edges = mergeById(base.edges, mine.edges, freshProject.edges, serializedEdgeId, result.localEdgeIds);
+      merged.trees = mergeById(base.trees, mine.trees, listed.trees, (tree) => tree.id, result.localTreeIds);
+      merged.edges = mergeById(base.edges, mine.edges, listed.edges, serializedEdgeId, result.localEdgeIds);
       merged.artifacts = mergeById(base.artifacts ?? [], mine.artifacts ?? [], freshProject.artifacts ?? [],
         (artifact) => artifact.id, result.localArtifactIds);
-      merged.chatIds = mergeIds(base.chatIds, mine.chatIds, freshProject.chatIds);
+      merged.chatIds = mergeIds(base.chatIds, mine.chatIds, listed.chatIds);
       // The thread on screen stays on screen while it still exists.
       merged.activeTreeId = merged.trees.some((tree) => tree.id === mine.activeTreeId)
         ? mine.activeTreeId : freshProject.activeTreeId;

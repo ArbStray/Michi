@@ -81,7 +81,7 @@ import { useHoldScrollOnKeyboard } from '../../hooks/useHoldScrollOnKeyboard';
 import { blurWithin, useDismissKeyboardOnDrag } from '../../hooks/useDismissKeyboardOnDrag';
 import { modelDisplayLabel } from '../../lib/modelLabel';
 import { PaneMessageList } from './PaneMessageList';
-import { isLeftOutOfList, isPersonTranscriptMessage } from './messageRuns';
+import { isLeftOutOfList, isPersonTranscriptMessage, messageRunPositions } from './messageRuns';
 import { steerLayout } from './steerPlacement';
 import { ToolPathRootsContext } from './AgentLineBlocks';
 import { ReplyQuoteEditContext, type ReplyQuoteEdit } from './ReplyQuoteEdit';
@@ -98,6 +98,7 @@ import { ATTACHMENT_BLOCK_SEND_TIP, attachmentModelBlock, isImageAttachment } fr
 import { ComposerModelTrigger } from './ComposerModelTrigger';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
 import { PaneAgentMenus } from './PaneAgentMenus';
+import type { PaneCapabilities } from './paneCapabilities';
 import { FileDropOverlay, PaneDropIndicator } from './PaneDragOverlays';
 import { nextFollowScrollTop } from './scrollPinning';
 import { readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
@@ -324,14 +325,16 @@ function unreadToShow(node: ChatNodeState): OpenUnread {
 
 /**
  * Where a pane opened on unread replies starts, on a message the list draws:
- * a boundary on one it leaves out (isLeftOutOfList: an Agent Run wake's
- * prompt, a steer shown inside its reply) moves to the next it draws.
+ * a boundary on one it leaves out (isLeftOutOfList: Michi's carry-on prompt
+ * or an empty part it carried on, a steer shown inside its reply) moves to
+ * the next it draws.
  */
 export function unreadBoundary(node: ChatNodeState, unread: OpenUnread): PaneRestoreTarget['unread'] {
   if (!unread) return undefined;
   const { messages, historyBefore } = node;
   const steers = steerLayout(messages);
-  const drawnFrom = (at: number) => (at < 0 ? undefined : messages.find((message, k) => k >= at && !isLeftOutOfList(message, steers)));
+  const positions = messageRunPositions(messages);
+  const drawnFrom = (at: number) => (at < 0 ? undefined : messages.find((message, k) => k >= at && !isLeftOutOfList(message, steers, positions[k])));
   // Without server counts a never-viewed thread starts with its first message.
   const since = unread.viewedAt ?? (unread.replies === 0 ? 0 : undefined);
   if (since !== undefined) {
@@ -446,7 +449,7 @@ function messageRenderStats(node: ChatNodeState | undefined) {
   };
 }
 
-function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null, composerPreBlocks, composerFocusToken = 0, composerDisabled = false, spacesAssistant = false, assistantSource, readOnly = false, permissionControl = true }: {
+function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null, composerPreBlocks, composerFocusToken = 0, composerDisabled = false, spacesAssistant = false, assistantSource, readOnly = false, permissionControl = true, capabilities, transcriptHeader, permissionNote }: {
   nodeId: string;
   contentMaxWidth?: number | null;
   /** Rendered outside the pane grid (the ⌘J assistant panel): clicks and
@@ -475,6 +478,16 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
    * every tool runs without an approval (the Companion's closed toolset).
    */
   permissionControl?: boolean;
+  /**
+   * What this pane leaves out because the conversation's settings are not the
+   * chat's to change (paneCapabilities.ts): a Bot's conversations in Bot mode.
+   * With it an `embedded` pane is an ordinary conversation, not the assistant's.
+   */
+  capabilities?: PaneCapabilities;
+  /** Shown above the first message and scrolled with the transcript (a Bot task's source, goal and Steps). */
+  transcriptHeader?: React.ReactNode;
+  /** Beside the command and folder of this conversation's own approval card (a Bot's reason, D16). */
+  permissionNote?: React.ReactNode;
 }) {
   const renderStartedAt = perf.enabled() ? perf.now() : 0;
   const {
@@ -549,10 +562,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // Branch asks in a new chat in the user's workspace (askInNewChat).
   const nodeProjectId = n?.projectId;
   const isAssistantConversation = useMemo(
-    () => embedded || isSystemWorkspace(projects?.find((p) => p.id === nodeProjectId)),
-    [embedded, nodeProjectId, projects],
+    () => (embedded && !capabilities) || isSystemWorkspace(projects?.find((p) => p.id === nodeProjectId)),
+    [embedded, capabilities, nodeProjectId, projects],
   );
   const branchesOff = isAssistantConversation;
+  // Capabilities (paneCapabilities.ts). Branch from selected text stays when the rest of Branch is left out.
+  const modelSwitcher = capabilities?.model !== false;
+  const agentSwitcher = capabilities?.agent !== false;
+  const composerBranchesOff = branchesOff || capabilities?.branch === 'selection';
   // The assistant's conversation has no attachments in a pane; the <name> panel's composer (spacesAssistant) has them.
   const attachmentRestricted = isAssistantConversation && !spacesAssistant;
   const globalAssistantInfo = useCompanionAssistantInfo();
@@ -743,7 +760,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // Load catalog for the *resolved* runtime (which may differ from the global active runtime).
   // Claude's labels, a chosen speed tier's mark and a pending image's check need the catalog before the picker opens.
   const canRetryOnModel = n?.status === 'error' && n.errorKind === 'provider_overloaded'
-    && !readOnly && !isAssistantConversation && !failedPlanStep(n);
+    && !readOnly && !isAssistantConversation && modelSwitcher && !failedPlanStep(n);
   const shouldLoadModels = !!requestedBinding.runtime
     && (!!modelMenu || !!n?.serviceTier || requestedBinding.runtime === 'claude' || pendingImage
       || (canRetryOnModel && !n?.sessionState?.availableModels?.length));
@@ -822,7 +839,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (pendingBindingOverride) setPendingBindingOverride(null);
     // The backend pins the assistant's runtime, model and reasoning; a send
     // asks for none (the node's own binding, as the backend wrote it, goes).
-    if (isAssistantConversation) return {};
+    // Without a model picker the conversation's own binding goes too (a Bot's, set in its settings).
+    if (isAssistantConversation || !modelSwitcher) return {};
     // A cached binding is a preview. The store resolves it once the remote answers.
     if (!pendingBindingOverride && n && bindingSource?.runtimeId && backendConnectionProvisional(backendConnectionIdForWorkspace(n.projectId))) return {};
     return {
@@ -2513,12 +2531,12 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       fillFromPostChip(question, followUpsPostId);
       return;
     }
-    if (branchesOff) {
+    if (composerBranchesOff) {
       sendBesideComposerRef.current(question, null);
       return;
     }
     branchBesideComposerRef.current(question, undefined, { anchorMessageId: n?.followUpsSourceMessageId });
-  }, [branchesOff, n?.followUpsSourceMessageId, followUpsPostId, fillFromPostChip]);
+  }, [composerBranchesOff, n?.followUpsSourceMessageId, followUpsPostId, fillFromPostChip]);
 
   // Not offered at all when branches are off (see onBranchFromMessage below).
   const handleBranchFromMessage = useCallback((messageId: string) => {
@@ -2643,7 +2661,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // An image the model can't read holds the send, Enter and Branch included (UX-RV-02).
     if (attachmentBlock) return;
     // The assistant's conversation sends a branch request to itself.
-    const forceBranch = branchRequested && !branchesOff;
+    const forceBranch = branchRequested && !composerBranchesOff;
     const submitDraft = latestDraftRef.current;
     // A pending Michi handoff rides on this send as (the start of) its quote.
     // So do the ⌘J assistant's attachments and page context, framed on the
@@ -2684,7 +2702,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     // Fanout commands (`/fan topic1, topic2`) bypass the normal pipeline. The
     // parser requires text so it short-circuits on comment-only sends
     // automatically; we still guard explicitly so the intent is readable.
-    if (raw && !branchesOff && !skillPicked) {
+    if (raw && !composerBranchesOff && !skillPicked) {
       const fanout = parseFanoutCommand(raw);
       if (fanout) {
         if (!fanout.topics.length) return;
@@ -2697,7 +2715,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     const { branched: slashRequested, text } = raw && !skillPicked
       ? stripBranchPrefix(raw)
       : { branched: false, text: raw };
-    const slashBranched = slashRequested && !branchesOff;
+    const slashBranched = slashRequested && !composerBranchesOff;
 
     // With comment-only enabled, `text` can legitimately be empty. Only bail
     // when there's nothing outgoing at all (no comments AND no text AND no
@@ -2749,7 +2767,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       const asking = nLatestRef.current?.pendingUserInput;
       if (asking && !asking.resolved) {
         markAskAnsweredInChat(nodeId, asking.requestId);
-        void skipUserInputRequest(nodeId).then((skipped) => {
+        void skipUserInputRequest(nodeId, text).then((skipped) => {
           const node = nLatestRef.current;
           if (!skipped || !steersRunningTurn(node)) return;
           window.setTimeout(() => {
@@ -3076,8 +3094,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         <ToolPathRootsContext.Provider value={toolPathRoots}>
         <FindQueryContext.Provider value={findFolds.query}>
         <CommandOutputQuoteContext.Provider value={quoteCommandOutput}>
+        {transcriptHeader != null && <div data-pane-transcript-header style={innerWrap}>{transcriptHeader}</div>}
         <PaneMessageList
           node={shownNode ?? n}
+          messageTimes={capabilities?.messageTimes}
           unreadFrom={unreadStart?.firstId}
           mountFrom={mount.from}
           loadingOlder={loadingOlder}
@@ -3092,14 +3112,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           onRunAgain={handleRunAgain}
           onContinueTurn={handleContinueTurn}
           onContinueFollowUp={handleContinueFollowUp}
-          onBranchFollowUp={handleBranchFollowUp}
+          onBranchFollowUp={capabilities?.branch === 'selection' ? undefined : handleBranchFollowUp}
           followUpsDisabled={false}
           anchorsByMessage={anchorsByMessage}
           onOpenBranch={handleOpenBranch}
           branchQuote={branchQuote}
           onOpenQuoteOrigin={handleOpenQuoteOrigin}
           onMentionClick={handleMentionClick}
-          onBranchFromMessage={branchesOff ? undefined : handleBranchFromMessage}
+          onBranchFromMessage={composerBranchesOff ? undefined : handleBranchFromMessage}
           contextNames={contextNamesSet}
           editingMessageId={editingMessageId}
           onEditStart={handleEditStart}
@@ -3135,6 +3155,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             copy={permissionCopy(n.pendingPermission, permissionTool(n.messages, n.pendingPermission.toolCallId), activeProject?.cwd)}
             onRespond={(optionId) => resolvePermission(nodeId, optionId)}
             contentStyle={innerWrap}
+            note={permissionNote}
           />
         </PermissionSlot>
       ) : runPermission ? (
@@ -3253,7 +3274,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               onDismissQuote={() => setQuotedText(null)}
               onRemovePendingAttachment={removePendingAttachment}
               attachmentBlock={attachmentBlock}
-              onSwitchModel={streaming ? undefined : switchModelFrom}
+              onSwitchModel={streaming || !modelSwitcher ? undefined : switchModelFrom}
             />
           </>
         }
@@ -3273,9 +3294,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
               slashEntries={slashEntries}
               onSlashOpen={loadSlashCatalog}
               onSlashPick={(entry) => { slashPickRef.current = entry ? { entry, runtimeId: slashRuntimeId } : null; }}
-              availableModes={availableModes}
+              availableModes={agentSwitcher ? availableModes : undefined}
               currentModeId={n.currentModeId}
-              onSwitchAgent={(modeId) => switchAgent(nodeId, modeId).catch(() => {})}
+              onSwitchAgent={(modeId) => { if (agentSwitcher) switchAgent(nodeId, modeId).catch(() => {}); }}
               onSubmit={({ branch, steer }) => {
                 if (dictation.active) { void dictation.finishAndSend(); return; }
                 if (steer && composerEmpty && steerTarget && !steerTarget.busy) void steerQueued(steerTarget.ids);
@@ -3290,7 +3311,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             canAttach={canAttach}
             // Spaces uses the shared context controls; the global assistant keeps its restricted toolbar.
             contextTools={!isAssistantConversation || spacesAssistant}
-            enableAgentChip={!isAssistantConversation}
+            enableAgentChip={!isAssistantConversation && agentSwitcher}
             toolbarTier={toolbarTier}
             currentMode={currentMode}
             currentModeId={n.currentModeId ?? undefined}
@@ -3305,14 +3326,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         }
         toolbarRight={
           <>
-          {permissionControl && !permissionPreferences.global && <ComposerPermissionControl apiBase={workspaceBackendApiBase(n.projectId)}
+          {permissionControl && capabilities?.permission !== false && !permissionPreferences.global && <ComposerPermissionControl apiBase={workspaceBackendApiBase(n.projectId)}
             mode={effectiveChatPermissionChoice(permissionPreferences, n)}
             runtimeIds={[resolvedBinding.runtime]} approveForMeRuntimeIds={approveForMeRuntimeIds(agentStatus)} fullAccess={declaredFullAccess(agentStatus)}
             compact={toolbarTier > 0} disabled={streaming || permissionPreferences.loading}
             disabledReason={streaming ? 'Available when the reply ends' : undefined}
             yoloRestartHint={claudeWorkflowRunning ? 'Claude restarts on your next message, which stops the running workflow.' : undefined}
             onChange={(mode) => setChatPermissionMode(nodeId, mode)} />}
-          <ComposerModelTrigger
+          {modelSwitcher && <ComposerModelTrigger
             toolbarTier={toolbarTier}
             markOnly={toolbarTier > 0}
             agentStatus={agentStatus}
@@ -3327,11 +3348,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             switchHint={claudeWorkflowRunning ? 'Switching the model also stops the running workflow.' : undefined}
             ultracode={ultracode}
             serviceTier={serviceTier}
-          />
+          />}
           <PaneComposerActions
             dictation={composerDisabled ? undefined : dictation.button}
             steer={phone ? undefined : steerAction}
-            allowBranch={!branchesOff}
+            allowBranch={!composerBranchesOff}
             draftHasText={draftHasText}
             sendMode={sendMode}
             streaming={streaming}

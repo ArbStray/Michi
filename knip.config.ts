@@ -95,6 +95,8 @@ const config: KnipConfig = {
       ignoreDependencies: [
         // scripts/electron-build.mjs runs it with `npm exec -- electron-builder`.
         'electron-builder',
+        // Electron's built-in fs without the asar shim (electron/main.ts currentServiceBuild).
+        'original-fs',
       ],
       ignoreUnresolved: [
         // test:electron first changes cwd to backend, which owns ts-node.

@@ -23,6 +23,9 @@ export interface RenderedWake {
   beganDetail?: string;
   /** Runs holding the restore lock, before startRequestedSelfTurn (trust marks). Must not throw. */
   beforeStart?: (session: AgentSession) => void;
+  /** Refresh and seal a coalesced batch at its queue position, immediately
+   * before the turn is persisted. Other sources keep their original render. */
+  prepareAtStart?: () => RenderedWake | WakeVerdict;
 }
 
 /** A wake that is no longer owed, and how it settles. */

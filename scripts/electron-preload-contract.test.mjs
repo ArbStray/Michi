@@ -63,6 +63,14 @@ test('preload forwards typed service and terminal responses without wrapping or 
   ]);
 });
 
+test('preload sends the keys main hands back on the shell channel', () => {
+  const { bridge, calls } = loadPreload();
+  const keys = { browser: [{ code: 'KeyN', meta: true, control: false, shift: false, alt: true }], frame: [], closePane: null };
+  bridge.setForwardedKeys(keys);
+  assert.deepEqual(calls, [['shell:set-forwarded-keys', keys]]);
+  assert.equal(calls[0][1], keys);
+});
+
 test('residency reads and changes cross only the desktop: channels and come back unchanged', async () => {
   const { bridge, calls, responses } = loadPreload();
   // DesktopResidency as main answers it on macOS: the icon on, the Dock kept, no login item.

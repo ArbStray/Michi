@@ -68,7 +68,7 @@ export function targetSummary(profile: RuntimeTarget, runtime: string, model: st
  * model picker (the caller renders it under `open`). A new target swaps its
  * parts in place and the chip's width settles.
  */
-export function RuntimeTargetButton({ target, model, effort, open, labelledBy, emptyLabel, align, onToggle }: {
+export function RuntimeTargetButton({ target, model, effort, open, labelledBy, emptyLabel, align, onToggle, ...aria }: {
   target: RuntimeTarget;
   /** The model's display name. */
   model: string;
@@ -81,7 +81,7 @@ export function RuntimeTargetButton({ target, model, effort, open, labelledBy, e
   /** 'end' when the chip sits at its row's end: the picker lines up with its right edge. */
   align?: 'end';
   onToggle: (anchor: PaneMenuAnchor) => void;
-}) {
+} & Pick<React.AriaAttributes, 'aria-invalid' | 'aria-describedby'>) {
   const button = useRef<HTMLButtonElement>(null);
   const summaryId = React.useId();
   const runtime = target.runtimeId ? runtimeName(target.runtimeId) : '';
@@ -93,7 +93,7 @@ export function RuntimeTargetButton({ target, model, effort, open, labelledBy, e
     if (chip?.hasAttribute('data-width-settling')) chip.getAnimations?.().forEach(animation => animation.cancel());
   }, [reset]);
   return (
-    <button ref={button} type="button" className="delegation-chip delegation-target" data-empty={target.runtimeId ? undefined : ''} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={button} type="button" className="delegation-chip delegation-target" data-empty={target.runtimeId ? undefined : ''} aria-haspopup="dialog" aria-expanded={open} {...aria}
       aria-labelledby={`${labelledBy} ${summaryId}`} onClick={(event) => {
         const trigger = event.currentTarget;
         const rect = trigger.getBoundingClientRect();

@@ -120,6 +120,19 @@ describe('eventMapper', () => {
     const absent = [...mapAgentEvent({ type: 'unknown_noise' }, context())];
     assert.equal(absent.length, 0);
   });
+
+  test('a SDK auto_retry_start becomes the same activity line Claude shows', () => {
+    const [retry] = [...mapAgentEvent({
+      type: 'auto_retry_start', attempt: 2, maxAttempts: 3, delayMs: 4000, errorMessage: 'terminated',
+    }, context())];
+    assert.deepEqual(retry, { kind: 'retry_start', detail: 'Connection lost · retrying 2/3' });
+    const [limited] = [...mapAgentEvent({
+      type: 'auto_retry_start', attempt: 1, maxAttempts: 3, errorMessage: '429 rate_limit exceeded',
+    }, context())];
+    assert.equal(limited?.kind === 'retry_start' && limited.detail, 'Rate limited · retrying 1/3');
+    const [own] = [...mapAgentEvent({ type: 'retry_start', detail: 'Switching to Second' }, context())];
+    assert.equal(own?.kind === 'retry_start' && own.detail, 'Switching to Second');
+  });
 });
 
 

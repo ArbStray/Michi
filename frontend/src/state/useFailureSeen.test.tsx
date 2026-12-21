@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useShownFailuresSeen } from './useFailureSeen';
-import { setDashboardUncovered } from './panePresenceVisibility';
+import { setDashboardUncovered, setPageUncovered } from './panePresenceVisibility';
+import { resetBotModeShownForTests, showInBotMode } from './bots/botModeShown';
 import { reduceNodes } from './chatReducers';
 import { nodeAttention } from './sidebarSelectors';
 import type { ChatAction, ChatNodeState } from './chatTypes';
@@ -43,7 +44,11 @@ function paintStrip(panes: Array<{ id: string; left: number; width?: number }>):
 describe('useShownFailuresSeen', () => {
   afterEach(() => {
     vi.useRealTimers();
-    act(() => { setDashboardUncovered(false); });
+    act(() => {
+      setDashboardUncovered(false);
+      setPageUncovered(false);
+      resetBotModeShownForTests();
+    });
     document.body.innerHTML = '';
   });
 
@@ -160,6 +165,40 @@ describe('useShownFailuresSeen', () => {
     act(() => { setDashboardUncovered(false); });
     act(() => { window.dispatchEvent(new Event('focus')); });
     expect(dispatch, 'covered again').not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  it('counts a conversation Bot mode lays out on screen, and only while nothing covers the Bots area', () => {
+    // Bot mode: the main chat and a task beside it in the strip (the second scrolled away), a task session in the panel.
+    const strip = document.createElement('div');
+    strip.getBoundingClientRect = () => box(0, 1000);
+    const frame = (attribute: 'botPane' | 'botPanel', value: string, nodeId: string, left: number) => {
+      const element = document.createElement('section');
+      element.dataset[attribute] = value;
+      element.getBoundingClientRect = () => box(left, 500);
+      const pane = document.createElement('div');
+      pane.className = 'terminal-pane';
+      pane.dataset.nodeId = nodeId;
+      element.appendChild(pane);
+      return element;
+    };
+    strip.append(frame('botPane', 'main', 'main', 0), frame('botPane', 'w/db/away', 'away', 1200));
+    document.body.append(strip, frame('botPanel', 'task', 'session', 1000));
+    const ids = ['main', 'away', 'session'];
+    const nodes = Object.fromEntries([...ids, 'elsewhere'].map((id) => [id, failed(id)]));
+    const dispatch = vi.fn();
+    // No Dashboard pane is open: the Bots area is the current page.
+    const hook = renderHook(() => useShownFailuresSeen([], nodes, dispatch, () => true));
+    act(() => { setPageUncovered(true); });
+    expect(dispatch, 'Bot mode has none of them up').not.toHaveBeenCalled();
+
+    act(() => { setPageUncovered(false); });
+    act(() => { ids.forEach(showInBotMode); });
+    expect(dispatch, 'a dialog, or the phone panel or drawer lies over the Bots area').not.toHaveBeenCalled();
+
+    act(() => { setPageUncovered(true); });
+    expect(dispatch.mock.calls.map(([action]) => action.nodeId), 'the cover lifts').toEqual(['main', 'session']);
+    expect(dispatch.mock.calls[0][0], 'completions stay unseen').not.toHaveProperty('seen');
     hook.unmount();
   });
 

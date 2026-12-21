@@ -7,7 +7,7 @@ import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { Dot } from './primitives';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { kbd } from '../../lib/platform';
+import { useCommandKey } from '../../state/keymapDisplay';
 import { runningWorkTotal, type BackgroundWorkIndicator } from '../../state/backgroundWork';
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { HoverTip } from '../ui/Popover';
@@ -19,7 +19,6 @@ import { TemporaryChatGlyph } from './TemporaryChat';
 import { CloseIcon, LockIcon, MaximizeIcon, WarningIcon } from './icons';
 
 const PANE_DRAG_MIME = 'application/x-michi-pane-id';
-const PANE_ZOOM_KEYS = kbd('shift', 'mod', 'enter');
 // The caption's controls share one height (the icon buttons are square), so
 // boxes shown side by side line up.
 const CONTROL_SIZE = 22;
@@ -80,6 +79,7 @@ export default function PaneCaption({
   onZoom,
   extra,
 }: Props) {
+  const commandKey = useCommandKey();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const caption = useRef<HTMLDivElement>(null);
   useWidthSettle(caption, titlePhase);
@@ -217,7 +217,7 @@ export default function PaneCaption({
           </GlyphSlot>
         )}</AnimatePresence>
         {zoomable && (
-          <HoverTip label="Zoom pane" kbd={PANE_ZOOM_KEYS}>
+          <HoverTip label="Zoom pane" kbd={commandKey('pane.zoom')}>
             <button
               type="button"
               data-testid="pane-zoom"
@@ -282,11 +282,11 @@ export default function PaneCaption({
                 ...(onZoom ? [{
                   id: 'zoom',
                   label: 'Zoom pane',
-                  keys: PANE_ZOOM_KEYS,
+                  keys: commandKey('pane.zoom'),
                   disabled: !zoomable,
                   run: zoom,
                 }] : []),
-                { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => onClose(nodeId) },
+                { id: 'close', label: 'Close', keys: commandKey('pane.close'), run: () => onClose(nodeId) },
                 {
                   id: 'close-others',
                   label: 'Close others',

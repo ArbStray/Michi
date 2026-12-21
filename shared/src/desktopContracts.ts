@@ -44,11 +44,29 @@ export type DesktopBootstrapParam =
 
 /** A shell chord pressed in a focused Browser pane or iframe, as Electron saw it, for the renderer to replay. */
 export interface BrowserShellChord {
+  /** Physical key, retained so replay can use the renderer's keyboard layout. */
+  code?: string;
   key: string;
   meta: boolean;
   control: boolean;
   shift: boolean;
   alt: boolean;
+}
+
+/** A key main matches exactly: the physical key (KeyboardEvent.code) and every modifier, held or not. */
+export interface ShellKeyMatcher {
+  code: string;
+  meta: boolean;
+  control: boolean;
+  shift: boolean;
+  alt: boolean;
+}
+
+/** The keys this window's keymap gives the commands main hands back from a Browser pane or an iframe. */
+export interface DesktopShellKeys {
+  browser: ShellKeyMatcher[];
+  frame: ShellKeyMatcher[];
+  closePane: ShellKeyMatcher | null;
 }
 
 export interface BrowserSurfaceState {
@@ -262,6 +280,8 @@ export interface DesktopBridge {
   onBrowserShortcut(handler: (surfaceId: string, chord: BrowserShellChord) => void): () => void;
   /** A shell chord pressed in an iframe of the window (a preview, a component), whose keys never reach the shell. Absent in older builds. */
   onShellShortcut(handler: (chord: BrowserShellChord) => void): () => void;
+  /** The keys main hands back to this window (its keymap's). Absent in older builds. */
+  setForwardedKeys?(keys: DesktopShellKeys): void;
 }
 
 /** Existing desktop builds guarantee only these original methods. */
@@ -318,6 +338,7 @@ export type DesktopInvokeResult<K extends keyof DesktopInvokeContract> = Desktop
 export const UI_TOKEN_IPC_MESSAGE = 'michi:ui-token';
 
 export interface DesktopCommandContract {
+  'shell:set-forwarded-keys': [keys: DesktopShellKeys];
   'app:openExternal': [url: string];
   'app:showNotification': [title: string, body: string, target?: DesktopNotificationTarget];
   'app:setDarkMaterial': [dark: boolean, backgroundColor?: string];

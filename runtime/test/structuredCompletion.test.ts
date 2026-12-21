@@ -78,6 +78,7 @@ describe('Claude: one isolated Agent SDK query', () => {
     assert.deepEqual(options.outputFormat, { type: 'json_schema', schema: SCHEMA });
     assert.equal(options.model, 'claude-haiku-4-5');
     assert.equal(options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+    assert.equal(options.env.CC_NO_RECOMMENDATIONS, '1', 'the Toolbox wrapper leaves settings.json alone');
     assert.match(options.cwd, /structured-cwd$/);
     assert.equal((await options.canUseTool('Bash', {}, {})).behavior, 'deny');
     assert.ok(seen.closed, 'the query is closed once answered');

@@ -27,6 +27,24 @@ function isOurEntry(state: unknown): boolean {
   return typeof state === 'object' && state !== null && (state as Record<string, unknown>)[ENTRY_KEY] === true;
 }
 
+/** What the window's history holds of ours, as one mounted useSystemBack knows it. */
+interface SystemBackState {
+  /** Our entry is on top. */
+  armed: boolean;
+  /** Pops we started ourselves (dropping our entry) that have not landed: they are not the user's Back. */
+  ownPops: number;
+}
+
+/**
+ * What the last unmounted useSystemBack left, until the end of its task. The
+ * history is the window's, not the effect's: a remount in the same task (React
+ * StrictMode replays every effect in development) takes it over instead of
+ * reading `history.state`, which a pop still on its way has not changed yet.
+ * Read again, a reload with ours on top dropped it twice, back to the site
+ * before Michi, and a layer open at mount was stepped back by its own effect.
+ */
+let left: { state: SystemBackState; timer: number } | null = null;
+
 /**
  * The system Back (Android's gesture and button; a browser's back) steps the
  * back stack too. While there is somewhere to go back to, one history entry
@@ -37,12 +55,14 @@ function isOurEntry(state: unknown): boolean {
 export function useSystemBack(enabled: boolean): void {
   useEffect(() => {
     if (!enabled) return;
+    const carried = left;
+    left = null;
+    if (carried) window.clearTimeout(carried.timer);
     // A reload while ours was on top keeps it on top.
-    let armed = isOurEntry(window.history.state);
-    // Pops we started ourselves (dropping our entry) are not the user's Back.
-    let ownPops = 0;
+    let { armed, ownPops }: SystemBackState = carried?.state ?? { armed: isOurEntry(window.history.state), ownPops: 0 };
+    let live = true;
     const sync = () => {
-      if (ownPops > 0) return; // our pop is on its way; sync again when it lands
+      if (!live || ownPops > 0) return; // our pop is on its way; sync again when it lands
       const want = hasBackLayer();
       if (want && !armed) {
         const state = window.history.state;
@@ -75,11 +95,21 @@ export function useSystemBack(enabled: boolean): void {
     };
     window.addEventListener('popstate', onPop);
     const unsubscribe = subscribeBackLayers(sync);
-    sync();
+    // A remount's layers mount again in this task too: until they have, the stack only looks empty.
+    if (carried) window.setTimeout(sync, 0);
+    else sync();
     return () => {
+      live = false;
       unsubscribe();
       window.removeEventListener('popstate', onPop);
-      if (armed) window.history.back();
+      // Our entry goes once nothing mounts again in this task (see `left`).
+      const leaving = { state: { armed, ownPops }, timer: 0 };
+      leaving.timer = window.setTimeout(() => {
+        if (left !== leaving) return;
+        left = null;
+        if (leaving.state.armed) window.history.back();
+      }, 0);
+      left = leaving;
     };
   }, [enabled]);
 }

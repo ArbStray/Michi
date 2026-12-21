@@ -103,11 +103,11 @@ export function createMichiRuntimeHost(): RuntimeHost {
       // first messages carry the user's instructions, so every adapter's sessions get them.
       firstTurnPrefix: ({ toolProfile, ...input }) => preamble.buildFirstTurnPrefix({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...withUserInstructions(toolProfile) }),
       // The artifact tools beyond save/update are named only where the profile has them (not Agent Runs).
-      preamble: ({ toolProfile, ...input }) => preamble.buildPreamble({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...withUserInstructions(toolProfile), ...((metaAgentGuard.isMetaAgentProfile(toolProfile) || assistantPolicy.isAssistantProfile(toolProfile)) ? { toolCapabilities: restrictedHead(toolProfile) } : {}) }),
+      preamble: ({ toolProfile, ...input }) => preamble.botSystemPrompt(toolProfile) ?? preamble.buildPreamble({ ...withForkParentTitle(input), artifactTools: artifactToolsForProfile(toolProfile), ...withUserInstructions(toolProfile), ...((metaAgentGuard.isMetaAgentProfile(toolProfile) || assistantPolicy.isAssistantProfile(toolProfile)) ? { toolCapabilities: restrictedHead(toolProfile) } : {}) }),
       // The assistant gets its own short tool note instead of the ordinary chat tools.
       // Adapters pass back what followUpsMetadataOutputMode returned, never the
       // runtime's deprecated 'structured-tool'.
-      stableSystemPrompt: (metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile, titleLine) => preamble.buildStableSystemPrompt(
+      stableSystemPrompt: (metadataOutputMode: preamble.MetadataOutputMode | undefined, enableFollowUps, nativeAskUser, restricted, profile, titleLine) => preamble.botSystemPrompt(profile) ?? preamble.buildStableSystemPrompt(
         metadataOutputMode, enableFollowUps, nativeAskUser, (restricted || maintenancePolicy.isMaintenanceProfile(profile) || assistantPolicy.isAssistantProfile(profile)) ? restrictedHead(profile) : undefined,
         artifactToolsForProfile(profile), titleLine,
       ),

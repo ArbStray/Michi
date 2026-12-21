@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { botProfile } from 'michi-runtime/internal/core/botProfile';
 import path from 'node:path';
 import type { RuntimeHost } from 'michi-runtime';
 import {
@@ -45,7 +46,9 @@ export function michiClaudeAdapterOptions(host: RuntimeHost, modelCatalog?: Clau
     stderrWarning: claudeStderrWarning,
     configDir: (userId) => agentConfig.resolveClaudeConfigDir(userId ?? undefined),
     // A check-in's own Michi tools: only its session profile's allow-list (assistant/policy.ts, DESIGN-v2 §2.5).
-    restrictedToolApproval: (hostToolName, profile) => assistantPolicy.claudeAssistantApproval(hostToolName, profile),
+    restrictedToolApproval: (hostToolName, profile) => botProfile(profile)?.layer === 'main'
+      ? hostToolName && profile?.allowedToolNames?.includes(hostToolName) ? 'allow' : 'deny'
+      : assistantPolicy.claudeAssistantApproval(hostToolName, profile),
     // In a guarded turn, what leaves the machine asks Michi, whatever the user's Claude settings allow (D19, D4).
     requireHostApproval: (request) => claudeCallNeedsMichiApproval(request),
     chatPromptCacheTtl: () => claudeChatPromptCacheTtl(),

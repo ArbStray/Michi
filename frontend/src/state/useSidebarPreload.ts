@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from '
 import type { TreeMessagePage } from '../services/api';
 import { isLocalConnectionId, projectConnectionId } from '../config/backendConnections';
 import type { ChatAction, ChatNodeState, Project, Tree } from './chatTypes';
-import { isListedThread } from './conversationVisibility';
+import { isListedThread, isSidebarListedThread } from './conversationVisibility';
 import { EARLIER_GROUP_KEY, isEarlierWorkspace } from './earlierWorkspaces';
 import type { Prefs } from './prefs';
 import { whenRemoteFirstPaint } from './remoteFirstPaint';
@@ -12,6 +12,8 @@ import type { TreeMessageRequests } from './treeMessageRequests';
 
 /** Threads read ahead per pass, at most: what the sidebar and Home can show without a scroll. */
 export const SIDEBAR_PRELOAD_LIMIT = 12;
+/** Bot threads read ahead per pass, at most, besides those: the Bots' main chats and their tasks' sessions. */
+export const BOT_PRELOAD_LIMIT = 8;
 /** Home lists this many recent conversations across workspaces (selectHomeRecent's default). */
 const HOME_RECENT_COUNT = 3;
 /** After hydration: the visible thread and the boot's own reads go first. */
@@ -20,7 +22,7 @@ export const SIDEBAR_PRELOAD_START_MS = 1500;
 const MAX_ATTEMPTS = 3;
 const RETRY_MS = 5000;
 
-type PreloadPrefs = Pick<Prefs, 'sidebarExpanded' | 'workspaceOrder' | 'sidebarThreadLimit'>;
+type PreloadPrefs = Pick<Prefs, 'sidebarExpanded' | 'workspaceOrder' | 'sidebarThreadLimit'> & Partial<Pick<Prefs, 'enableBotMode'>>;
 
 interface PreloadTarget {
   projectId: string;
@@ -41,8 +43,10 @@ function waiting(tree: Tree, nodes: Readonly<Record<string, ChatNodeState | unde
  * open workspaces, then what a click on a closed workspace opens (its active
  * thread). Workspaces folded into Earlier count only while that group is open
  * (a workspace kept out of it by a pane or running work is not seen here).
- * Only threads still unread into this window, never the one on screen (its
- * own read loads it), at most SIDEBAR_PRELOAD_LIMIT.
+ * Then, with Bot mode on, the Bot threads those lists leave out, newest first:
+ * each Bot's main chat (the Bot list) and its tasks' sessions (Tasks), at most
+ * BOT_PRELOAD_LIMIT more. Only threads still unread into this window, never
+ * the one on screen (its own read loads it), at most SIDEBAR_PRELOAD_LIMIT.
  */
 export function sidebarPreloadTargets(
   projects: readonly Project[],
@@ -58,8 +62,8 @@ export function sidebarPreloadTargets(
   const rowLimit = Math.max(0, prefs.sidebarThreadLimit ?? 5);
   const out: PreloadTarget[] = [];
   const seen = new Set<string>();
-  const add = (project: Project, tree: Tree | undefined) => {
-    if (!tree || out.length >= SIDEBAR_PRELOAD_LIMIT) return;
+  const add = (project: Project, tree: Tree | undefined, limit = SIDEBAR_PRELOAD_LIMIT) => {
+    if (!tree || out.length >= limit) return;
     if (project.id === activeProjectId && tree.id === project.activeTreeId) return;
     const target = { projectId: project.id, treeId: tree.id };
     const key = targetKey(target);
@@ -67,23 +71,33 @@ export function sidebarPreloadTargets(
     seen.add(key);
     if (waiting(tree, nodes)) out.push(target);
   };
+  const newestFirst = (a: { tree: Tree }, b: { tree: Tree }) =>
+    (b.tree.lastActiveAt ?? b.tree.createdAt ?? 0) - (a.tree.lastActiveAt ?? a.tree.createdAt ?? 0);
   const rows = (project: Project) => sortTrees(project.trees.filter((tree) => tree.kind !== 'merge'
-    && isListedThread(tree, nodes[tree.rootNodeId])), project.activeTreeId).slice(0, rowLimit);
+    && isSidebarListedThread(tree, nodes[tree.rootNodeId])), project.activeTreeId).slice(0, rowLimit);
   const open = shown.filter((project) => isWorkspaceExpanded(prefs.sidebarExpanded, project.id, activeProjectId));
   const active = open.find((project) => project.id === activeProjectId);
   if (active) for (const tree of rows(active)) add(active, tree);
   // Home lists them whatever the sidebar folds.
   const recent = all.flatMap((project) => project.trees
-    .filter((tree) => tree.kind !== 'merge' && isListedThread(tree, nodes[tree.rootNodeId]) && !nodes[tree.rootNodeId]?.temporary)
+    .filter((tree) => tree.kind !== 'merge' && isSidebarListedThread(tree, nodes[tree.rootNodeId]) && !nodes[tree.rootNodeId]?.temporary)
     .map((tree) => ({ project, tree })))
-    .sort((a, b) => (b.tree.lastActiveAt ?? b.tree.createdAt ?? 0) - (a.tree.lastActiveAt ?? a.tree.createdAt ?? 0))
+    .sort(newestFirst)
     .slice(0, HOME_RECENT_COUNT);
   for (const { project, tree } of recent) add(project, tree);
   for (const project of open) if (project !== active) for (const tree of rows(project)) add(project, tree);
   for (const project of shown) {
     if (open.includes(project)) continue;
     const tree = project.trees.find((candidate) => candidate.id === project.activeTreeId);
-    if (tree && isListedThread(tree, nodes[tree.rootNodeId])) add(project, tree);
+    if (tree && isSidebarListedThread(tree, nodes[tree.rootNodeId])) add(project, tree);
+  }
+  if (prefs.enableBotMode) {
+    const bots = all.flatMap((project) => project.trees
+      .filter((tree) => tree.kind !== 'merge' && !!nodes[tree.rootNodeId]?.botId && isListedThread(tree, nodes[tree.rootNodeId]))
+      .map((tree) => ({ project, tree })))
+      .sort(newestFirst);
+    const limit = out.length + BOT_PRELOAD_LIMIT;
+    for (const { project, tree } of bots) add(project, tree, limit);
   }
   return out;
 }
@@ -95,7 +109,7 @@ function saveData(): boolean {
 
 /**
  * Read the newest few messages of each branch (TREE_PRELOAD_PAGE) of the
- * threads the sidebar and Home show, once the workspace is loaded, and install
+ * threads the sidebar, Home and Bot mode show, once the workspace is loaded, and install
  * them, so opening one shows its latest messages at once. Older history pages
  * in on scroll, as after any first page.
  *
@@ -129,12 +143,12 @@ export function useSidebarPreload({
   latest.current = { projects, activeProjectId, noteRemotePage };
   const attemptsRef = useRef(new Map<string, number>());
   const remotePagesRef = useRef(new Map<string, { treeId: string; page: TreeMessagePage }>());
-  const { sidebarExpanded, workspaceOrder, sidebarThreadLimit } = prefs;
+  const { sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode } = prefs;
   // Projects change on structure and activity, not on streamed text; the
   // nodes are read as they are then (each read checks them again).
   const targets = useMemo(
-    () => (hydrated ? sidebarPreloadTargets(projects, nodesRef.current, { sidebarExpanded, workspaceOrder, sidebarThreadLimit }, activeProjectId) : []),
-    [hydrated, projects, sidebarExpanded, workspaceOrder, sidebarThreadLimit, activeProjectId, nodesRef],
+    () => (hydrated ? sidebarPreloadTargets(projects, nodesRef.current, { sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode }, activeProjectId) : []),
+    [hydrated, projects, sidebarExpanded, workspaceOrder, sidebarThreadLimit, enableBotMode, activeProjectId, nodesRef],
   );
   const signature = targets.map(targetKey).join('\n');
   const targetsRef = useRef(targets);

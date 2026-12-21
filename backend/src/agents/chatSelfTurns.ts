@@ -22,6 +22,7 @@ import {
   assertPostIdentity, assertRequestedTurnAllowed, assertRequestedTurnIdentity, preparePost, TurnGuardError, type PreparedPost,
 } from './chatTurnGuards';
 import { prepareModelTurn, runSelfTurn } from './chatTurnRun';
+import { prepareBotTurnContext } from './botTurnContext';
 
 type SelfTurnCore = ChatHubCore;
 
@@ -315,12 +316,13 @@ async function runRequestedSelfTurn(
     // Pages maintenance gets no Michi Memory; a turn whose caller brings its
     // own (a check-in's) sends that; every other requested turn runs in an
     // ordinary chat.
+    const bot = prepareBotTurnContext(log, hub.botServices);
     const memory = args.maintenanceContext || args.memoryContext !== undefined ? null : prepareMemory(hub.memoryInjector, args.session, log);
     const memoryContext = args.maintenanceContext ? null : args.memoryContext ?? memory?.text ?? null;
     const instructions = args.maintenanceContext ? null : prepareInstructions(hub.instructionsInjector, args.session, log);
     const delegation = args.maintenanceContext ? null : prepareDelegation(hub.delegationInjector, args.session, log);
-    const instructionsText = instructionsContext(instructions, delegation);
-    injected.push(...injectedContexts(memory, instructions, delegation));
+    const instructionsText = instructionsContext(instructions, delegation, bot);
+    injected.push(...injectedContexts(memory, instructions, delegation, bot));
     yield* args.session.send(args.text, {
       assistantMessageId: assistantId,
       ...(log.snapshot.userMessage?.id ? { userMessageId: log.snapshot.userMessage.id } : {}),

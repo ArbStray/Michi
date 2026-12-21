@@ -1,7 +1,7 @@
 import {
   AGENT_WRITABLE_SETTINGS, AGENT_SETTING_TIERS, SERVER_PREF_AGENT, CHAT_NOTIFICATION_LEVELS, CLAUDE_SUBAGENT_EFFORTS, DICTATION_LANGUAGES, MESSAGE_TEXT_SIZES,
   SERVER_PREF_DEFAULTS, SERVER_PREF_KEYS, isChatNotificationLevel, isMessageTextSize, isReasoningLevel,
-  isCheckinNodeId, isMemoryMode, isConversationMemoryMode, MEMORY_MODES, CONVERSATION_MEMORY_MODES,
+  isCheckinNodeId, isKeybindingOverrides, isMemoryMode, isConversationMemoryMode, MEMORY_MODES, CONVERSATION_MEMORY_MODES,
   type AgentSettingKey, type ServerPrefKey } from 'michi-shared';
 import { getRuntime, listRuntimes } from '../agents/registry';
 import { getAgentConfig, resolveRuntimeProfile } from './agentConfig';
@@ -60,8 +60,10 @@ const PREFS = {
   claudeSubagentModel: runtime('Claude subagent default model', 'New Claude processes'),
   claudeSubagentEffort: { ...runtime('Claude subagent default effort', 'New Claude processes'), options: ['', ...CLAUDE_SUBAGENT_EFFORTS] },
   claudeCodeMode: { page: 'Experimental', name: 'Claude Code Mode', keywords: 'code mode REPL script javascript 代码模式 脚本', applies: 'New Claude chats on this computer; a chat keeps the mode it started in' },
+  enableBotMode: { page: 'Experimental', name: 'Bots', keywords: 'bot mode bots 机器人', applies: 'The Bots area of Michi windows on this backend' },
   dictationLanguage: { ...runtime('Dictation language', 'The next dictation in any composer'),
     keywords: 'dictation voice speech language mic 听写 语音 语言', options: ['auto', ...DICTATION_LANGUAGES.map((language) => language.code)] },
+  keybindings: { page: 'Keyboard shortcuts', name: 'Changed shortcuts', keywords: 'keyboard shortcut keybinding hotkey 快捷键' },
 } satisfies Record<ServerPrefKey, SettingInfo>;
 
 /** The tool that changes a `tool`-tier setting, asking on its own card (agents/userInstructionsTool.ts). */
@@ -131,7 +133,7 @@ function readSettings(query: string, userId: string | undefined, mayWrite: boole
       ['chat.reasoning', 'Conversation reasoning effort', selection.reasoning, node.reasoning],
     ] as const) settings.push({ page: 'Conversation', name: label, key, value,
       source: key !== 'chat.runtime' && pending ? 'pending for next turn' : stored ? 'saved on this chat' : 'runtime default',
-      scope: 'this chat', writable: mayWrite && key !== 'chat.runtime' && pending?.source !== 'user',
+      scope: 'this chat', writable: mayWrite && !node.bot_id && key !== 'chat.runtime' && pending?.source !== 'user',
       ...(key !== 'chat.runtime' ? { applies: 'Next turn in this conversation' } : {}) });
   }
   for (const [key, name] of [['reduceMotion', 'Reduce motion'], ['windowGlass', 'Window glass'], ['showThoughts', 'Show thoughts'], ['singlePageMode', 'Single-page mode']]) {
@@ -148,6 +150,7 @@ function validPrefValue(key: ServerPrefKey, value: unknown): boolean {
   if (key === 'singlePaneContentWidth') return value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 480 && value <= 1280);
   if (key === 'terminalAccentOverrides') return !!value && typeof value === 'object' && !Array.isArray(value)
     && Object.entries(value).every(([palette, color]) => (PREFS.terminalPalette.options ?? []).includes(palette) && typeof color === 'string' && /^#[\da-f]{6}$/i.test(color));
+  if (key === 'keybindings') return isKeybindingOverrides(value);
   if (key === 'focusDim') return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
   if (key === 'defaultPaneWidth') return typeof value === 'number' && Number.isFinite(value) && value >= 360 && value <= 1200;
   if (key === 'trashTTLDays') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;

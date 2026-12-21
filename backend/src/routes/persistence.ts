@@ -10,10 +10,11 @@ import { readSettingsPrefs } from '../services/prefsConfig';
 import { saveServerPrefs, saveServerPrefsChecked } from '../services/prefsApply';
 import { isUiRequest, sendUiTokenRequired } from './middleware/uiToken';
 import { readChatPermissionSettings, writeChatPermissionSettings, writeNodePermissionMode, resolveChatPermissionMode, resolveChatApproveForMe } from '../services/chatPermissions';
+import { refuseBotSettings } from '../services/bots/registry/settings';
 import { writeNodeServiceTier } from '../services/chatServiceTier';
 import { writeDefaultChatServiceTier } from '../services/chatServiceTierPreferences';
 import { writeNodeUltracode } from '../services/chatUltracode';
-import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
+import { ATTENTION_PROTOCOL, LEAN_NODE_FIELDS, SERVER_PREF_DEFAULTS, UI_ONLY_SERVER_PREFS, isChatPermissionMode, samePrefValue, isPrefsWrite, type PrefsWrite, type PrefsWriteResult, isChatPermissionSettings, isCheckinNodeId, isServiceTierId } from 'michi-shared';
 import { getNode } from '../services/dbRepository';
 import {
   listWorkspaces, getWorkspace, saveWorkspace, deleteWorkspace,
@@ -233,6 +234,7 @@ export function setupPersistenceRoutes(options: {
     const missing = await ensureRequestedGraphNode(req, nodeId, req.body?.graphPrerequisite);
     if (missing) return res.status(missing.status).json(missing.body);
     try {
+      if (refuseBotSettings(res, nodeId, req.user?.id)) return;
       writeNodePermissionMode(nodeId, req.body.mode, req.user?.id, false, approveForMe === true);
       res.json({ mode: req.body.mode, approveForMe: req.body.mode === 'ask' && approveForMe === true,
         effectiveMode: resolveChatPermissionMode(nodeId, req.user?.id), effectiveApproveForMe: resolveChatApproveForMe(nodeId, req.user?.id) });
@@ -976,7 +978,7 @@ export function setupPersistenceRoutes(options: {
       const write: PrefsWrite | null = isPrefsWrite(req.body) ? req.body : null;
       const changes: Record<string, unknown> = write ? { ...write.seeds, ...write.auto, ...write.edits } : body;
       const saved = readSettingsPrefs();
-      const changesUiOnly = UI_ONLY_SERVER_PREFS.some((key) => changes[key] !== undefined && changes[key] !== (saved[key] ?? SERVER_PREF_DEFAULTS[key]));
+      const changesUiOnly = UI_ONLY_SERVER_PREFS.some((key) => changes[key] !== undefined && !samePrefValue(changes[key], saved[key] ?? SERVER_PREF_DEFAULTS[key]));
       if (changesUiOnly && !isUiRequest(req, res)) {
         sendUiTokenRequired(res);
         return;

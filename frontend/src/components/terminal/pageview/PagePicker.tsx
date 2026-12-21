@@ -1,5 +1,5 @@
 /**
- * The page picker (docs/features/unified-pages.md): ⇧⌘A, ⌘; and the top
+ * The page picker (docs/features/unified-pages.md): the Artifacts shortcut and the top
  * bar's Pages button open it in place of the Artifacts drawer on a backend
  * with unified pages. Every page of the workspace is here, saved files and
  * native pages alike, found by title, file name or an old @name; this

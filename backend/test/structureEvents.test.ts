@@ -371,12 +371,12 @@ describe('structure changes recorded by writes', () => {
     const run = {
       id: 'run-1', workspaceId: 'ws-1', parentNodeId: null, parentRunId: null, parentMessageId: null,
       task: 'Check the lease', resultBundle: null, status: 'succeeded', definitionId: null,
-      effectiveDefinition: { name: 'Researcher' },
+      effectiveDefinition: { name: 'Researcher', runtimeProfile: { version: 1, runtimeId: 'pi' } },
     } as unknown as AgentRunDtoV1;
     const router = express.Router();
     mountAgentRunActionRoutes(router, {
       actions: new AgentRunActionsService({
-        runs: { getRun: () => run, listEvents: () => [] },
+        runs: { getRun: () => run, listAttempts: () => [], listEvents: () => [] },
         definitions: { create: async () => { throw new Error('not used'); } },
       }),
       operationId: () => 'continue-1',

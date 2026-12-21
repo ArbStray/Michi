@@ -10,7 +10,7 @@ import ManageComposer, { type ManageComposerHandle } from '../manage/ManageCompo
 import { HomeWorkspaceChip } from '../HomeWorkspaceChip';
 import { useMinuteClock } from '../content/home/useMinuteClock';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
-import { isListedThread } from '../../../state/conversationVisibility';
+import { isSidebarListedThread } from '../../../state/conversationVisibility';
 import { useReturnFromSystemWorkspace } from '../../../state/assistant/userWorkspace';
 import { entryPageForArea } from '../../../state/shellArea';
 import { useHomeCards } from '../../../state/homeCards/useHomeCards';
@@ -33,6 +33,7 @@ import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { useTemporaryChatDraft } from '../../../state/temporaryChatDraft';
 import { loadChatHomeDocument, loadedChatHomeDocument } from '../home/useHomePreload';
 import { LoadingNote } from '../../ui/Loading';
+import { useWaitingOnYouNodeIds } from '../../../state/attention/waitingNodes';
 
 const ChatHomeDocument = lazy(loadChatHomeDocument);
 
@@ -70,6 +71,7 @@ const sameRecent = (a: readonly HomeRecentThread[], b: readonly HomeRecentThread
     const other = b[index]!;
     return thread.treeId === other.treeId && thread.projectId === other.projectId && thread.title === other.title && thread.workspaceName === other.workspaceName
       && thread.overview === other.overview && thread.running === other.running && thread.unread === other.unread
+      && thread.waiting === other.waiting && thread.backendConnectionId === other.backendConnectionId
       && thread.startedByMichi === other.startedByMichi && thread.at === other.at;
   });
 
@@ -96,7 +98,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
   const chipProjects = useStructuralSelector(chipProjectsSelector, shallowArrayEqual);
 
   const hasConversationSelector = useCallback(
-    (nodesMap: Record<string, ChatNodeState>) => liveProjects.some((p) => p.trees.some((t) => isListedThread(t, nodesMap[t.rootNodeId]))),
+    (nodesMap: Record<string, ChatNodeState>) => liveProjects.some((p) => p.trees.some((t) => isSidebarListedThread(t, nodesMap[t.rootNodeId]))),
     [liveProjects],
   );
   const hasConversation = useStructuralSelector(hasConversationSelector);
@@ -110,9 +112,10 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
   const michiOn = local && companion.availability === 'available' && !!companion.snapshot && !companionIsOff(companion);
   const delegations = companion.snapshot?.delegations;
   const michiStarted = useMemo(() => new Set((delegations ?? []).map((delegation) => delegation.nodeId)), [delegations]);
+  const waitingNodes = useWaitingOnYouNodeIds();
   const recentSelector = useCallback(
-    (nodesMap: Record<string, ChatNodeState>) => selectHomeRecent(liveProjects, nodesMap, { michiStarted }),
-    [liveProjects, michiStarted],
+    (nodesMap: Record<string, ChatNodeState>) => selectHomeRecent(liveProjects, nodesMap, { michiStarted, waitingNodes }),
+    [liveProjects, michiStarted, waitingNodes],
   );
   const recent = useStructuralSelector(recentSelector, sameRecent);
   const openThread = useCallback((thread: HomeRecentThread) => {
@@ -274,7 +277,6 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
           <LabelSwap k={temporary ? 'temporary' : 'regular'} as="div">
             {temporary ? <TemporaryChatGreeting /> : defaultLayout ? (
               <h1 className="home-default-headline">
-                <span className="michi-home-headline__mark">_ </span>
                 Another road diverged in a yellow wood.
               </h1>
             ) : <HomeGreeting greeting={greeting} now={clock} pending={pending} />}

@@ -2,7 +2,7 @@ import { hydrateBackendWorkspaces } from './chatHydration';
 import { projectConnectionId } from '../config/backendConnections';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from './chatTypes';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
-import { isListedThread, pickLandingTreeId } from './conversationVisibility';
+import { isSidebarListedThread, pickLandingTreeId } from './conversationVisibility';
 import { descendants, isBranchEdge } from './tree';
 import { serializedEdgeId } from './edgeIds';
 import {
@@ -47,7 +47,7 @@ import type { PendingBackendDeletes } from './workspacePersistence';
  * back (serializeNodeRow leaves them out): a re-read takes the backend's
  * value, a cleared one included, whatever this window holds.
  */
-export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'originJobId', 'claimedAt', 'nextModelSelection'] as const satisfies ReadonlyArray<keyof ChatNodeState>;
+export const SERVER_OWNED_NODE_FIELDS = ['scheduledOnlyJobId', 'origin', 'originJobId', 'botId', 'claimedAt', 'nextModelSelection'] as const satisfies ReadonlyArray<keyof ChatNodeState>;
 
 /** Questions only the persistence layer can answer (see useWorkspacePersistence). */
 export interface StructureEditGuards {
@@ -448,9 +448,9 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
     if (changedLists) patchProject({ trees, chatIds, edges });
 
     // The active tree stays; one that is gone falls back to the backend's
-    // choice (already durable) or the most recent listed tree.
+    // choice (already durable) or the most recent listed tree, never to a Bot's.
     if (next.activeTreeId && !next.trees.some((tree) => tree.id === next.activeTreeId)) {
-      const listed = (id: string | null) => !!id && next.trees.some((tree) => tree.id === id && isListedThread(tree, nodes[tree.rootNodeId]));
+      const listed = (id: string | null) => !!id && next.trees.some((tree) => tree.id === id && isSidebarListedThread(tree, nodes[tree.rootNodeId]));
       if (listed(server.activeTreeId)) {
         patchProject({ activeTreeId: server.activeTreeId });
         builder.for(local.id).workspace = { ...builder.for(local.id).workspace, activeTreeId: server.activeTreeId };

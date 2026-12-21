@@ -68,6 +68,8 @@ const B_RIGHT_GAP = 20;
 /** Folder glyph in the workspace header (see WorkspaceRow) and the gap after it. */
 export const WORKSPACE_ICON_SIZE = 15;
 export const WORKSPACE_ICON_GAP = 4;
+/** Desktop child titles step past their parent; the phone keeps its flat list geometry. */
+export const DESKTOP_BRANCH_INDENT = 20;
 
 function bMode(style: SidebarRowStyle, inset: number, radius: number): RowGeom {
   return {

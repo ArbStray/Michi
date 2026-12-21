@@ -42,6 +42,7 @@ vi.mock('../../services/attention/policy', async (importOriginal) => ({
 
 import type { AttentionIntent } from '../../services/attention/policy';
 import { setPanePresenceDashboardVisible } from '../panePresenceVisibility';
+import { showInBotMode } from '../bots/botModeShown';
 import { useSpaceConversationRunner } from './runner';
 import { resetSpaceConversationBadgesForTests, useSpaceConversationBadges, useSpaceConversationWatcher } from './watcher';
 import {
@@ -158,6 +159,11 @@ describe('the shell watcher', () => {
       key: 'node:n1', kind: 'finished', title: 'New chat “Intel 手测” finished',
       target: { type: 'node', nodeId: 'n1', backendConnectionId: 'local' },
     });
+    expect(finishedIntent().isTargetVisible!()).toBe(false);
+    // Bot mode showing the conversation counts as this window showing it.
+    const leave = showInBotMode('n1');
+    expect(finishedIntent().isTargetVisible!()).toBe(true);
+    leave();
     expect(finishedIntent().isTargetVisible!()).toBe(false);
     expect(mocks.refresh).toHaveBeenCalled();
     expect(result.current).toEqual({ scheduledRunning: false, conversationsDone: true });

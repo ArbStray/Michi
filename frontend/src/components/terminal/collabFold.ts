@@ -19,6 +19,8 @@ import type { ChatMessage } from '../../state/chatTypes';
  * (an approval, a question, a form) is never folded: it waits on the user.
  * Nor is the turn Michi wrote to hold an Agent Run another machine asked for
  * (cross-machine P2): the user here allowed the Run, and it shows under it.
+ * Nor is a turn started by a message the pane's header shows (a Bot task's
+ * goal, transcriptHeaderMessage.ts): it is the conversation's own work.
  */
 
 export interface CollabFold {
@@ -57,8 +59,13 @@ const hasCard = (m: ChatMessage) => m.role === 'assistant' && !!m.blocks?.some((
 /** The user message of a turn that holds another machine's Agent Run (shared ThreadMessageSource.about). */
 const holdsPeerRun = (m: ChatMessage) => !!m.threadMessage?.about && m.threadMessage.kind !== 'reply';
 
-/** Folds keyed by their first index. `streaming`: the thread's tail turn is running. */
-export function planCollabFolds(messages: readonly ChatMessage[], streaming: boolean): Map<number, CollabFold> {
+/**
+ * Folds keyed by their first index. `streaming`: the thread's tail turn is
+ * running. `inHeader`: the messages the pane's header shows.
+ */
+export function planCollabFolds(
+  messages: readonly ChatMessage[], streaming: boolean, inHeader?: ((message: ChatMessage) => boolean) | null,
+): Map<number, CollabFold> {
   const folds = new Map<number, CollabFold>();
   let open: CollabFold | null = null;
   const close = () => { if (open) folds.set(open.start, open); open = null; };
@@ -77,7 +84,7 @@ export function planCollabFolds(messages: readonly ChatMessage[], streaming: boo
     }
     // A person who steered into it reads its answer; a card waits on them.
     const turn = messages.slice(i + 1, end);
-    if (holdsPeerRun(m) || turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }
+    if (holdsPeerRun(m) || inHeader?.(m) || turn.some((t) => hasCard(t) || personSteer(t))) { close(); i = end; continue; }
     const fold: CollabFold = open ?? { start: i, end, sources: [], live: false, told: [] };
     fold.end = end;
     // A thread on another machine says where it is: "Soak test r4 on devbox".

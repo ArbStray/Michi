@@ -1,5 +1,6 @@
 import { PROFILE_PAGE_ENABLED } from './featureFlags';
-import { kbd } from '../lib/platform';
+import { DEFAULT_KEYMAP, isKeymapCommandId, type ResolvedKeymap } from './keymap';
+import { commandKey } from './keymapDisplay';
 import { AssistantApiError, resetAssistant } from '../services/api/assistant';
 import { adoptCompanionAssistant, scheduleCompanionRefresh } from './companion/companionStore';
 import { openCompanionPanel, setCompanionTarget } from './companion/companionPanel';
@@ -114,7 +115,9 @@ export type PageId =
   | 'threads'
   | 'spaces'
   | 'space'
-  | 'scheduled';
+  | 'scheduled'
+  /** Bot mode (Settings › Experimental › Bots). */
+  | 'bots';
 
 export interface CommandContext {
   activePage: PageId;
@@ -160,6 +163,13 @@ export interface CommandContext {
   activeTreeId: string | null;
   liveTrees: Array<{ id: string; name: string }>;
   archivedTrees: Array<{ id: string; name: string }>;
+  /** Settings › Experimental › Bots. Off (or absent) drops the Bots nav command. */
+  botModeEnabled?: boolean;
+  /**
+   * In Bot mode, a conversation of a Bot opens there instead of in a pane (D13): its task or a branch
+   * in the current Bot's panel, a Bot's main chat as that Bot. True when it took the conversation.
+   */
+  openBotConversation?: (nodeId: string) => boolean;
   /** Opens All tasks in Pages; absent where nothing answers it. */
   openAllTasks?: () => void;
   /** The agent (DESIGN-v2 §1.2); absent when this backend has none. */
@@ -190,8 +200,8 @@ function companionCommands(companion: CompanionCommands): Command[] {
   const { name, checkIns } = companion;
   if (checkIns?.paused) return [{ id: 'companion.pause', group: 'action', icon: 'play', label: `Turn ${name} on`, run: checkIns.togglePause }];
   return [
-    { id: 'companion.ask', group: 'action', icon: 'chat', label: `Ask ${name}`, keys: kbd('mod', 'J'), run: companion.ask },
-    { id: 'companion.today', group: 'action', icon: 'chat', label: `${name}: Today`, keys: kbd('shift', 'mod', 'J'), run: companion.today },
+    { id: 'companion.ask', group: 'action', icon: 'chat', label: `Ask ${name}`, run: companion.ask },
+    { id: 'companion.today', group: 'action', icon: 'chat', label: `${name}: Today`, run: companion.today },
     ...(checkIns ? [
       { id: 'companion.check', group: 'action', icon: 'clock', label: `${name}: Check now`, run: checkIns.checkNow },
       { id: 'companion.pause', group: 'action', icon: 'pause', label: `Turn ${name} off`, run: checkIns.togglePause },
@@ -201,7 +211,7 @@ function companionCommands(companion: CompanionCommands): Command[] {
   ];
 }
 
-export function buildCommands(ctx: CommandContext): Command[] {
+export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFAULT_KEYMAP): Command[] {
   const out: Command[] = [];
   const { focusedChat, cancelStream } = ctx;
   if (focusedChat?.status === 'streaming' && cancelStream) {
@@ -222,37 +232,38 @@ export function buildCommands(ctx: CommandContext): Command[] {
         label: t.name,
         where: t.projectName,
         prefetchNodeId: t.rootNodeId,
-        run: () => openThread(t.projectId, t.treeId),
+        run: () => { if (!ctx.openBotConversation?.(t.rootNodeId)) openThread(t.projectId, t.treeId); },
       });
     }
   }
   if (ctx.companion) out.push(...companionCommands(ctx.companion));
   if (ctx.hasActiveProject) {
-    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Home', keys: kbd('shift', 'mod', 'H'), run: () => ctx.setPage('home') });
+    out.push({ id: 'nav.home', group: 'nav', icon: 'home', label: 'Home', run: () => ctx.setPage('home') });
     out.push(
       // 'branches' is the retired Overview page; the shell opens Map › Doc for it.
       { id: 'nav.branches',   group: 'nav', icon: 'branches', label: 'Map as doc',  run: () => ctx.setPage('branches') },
-      { id: 'nav.map',        group: 'nav', icon: 'map', label: 'Map',              keys: kbd('mod', 'M'), run: () => ctx.setPage('map') },
-      ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', icon: 'digest', label: 'Thread digest', keys: kbd('mod', 'D'), run: () => ctx.setPage('digest') } satisfies Command] : []),
-      { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Workspaces',     keys: kbd('mod', 'O'), run: () => ctx.setPage('workspaces') },
+      { id: 'nav.map',        group: 'nav', icon: 'map', label: 'Map',              run: () => ctx.setPage('map') },
+      ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', icon: 'digest', label: 'Thread digest', run: () => ctx.setPage('digest') } satisfies Command] : []),
+      { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Workspaces',     run: () => ctx.setPage('workspaces') },
+      ...(ctx.botModeEnabled ? [{ id: 'nav.bots', group: 'nav', icon: 'agent', label: 'Bots', run: () => ctx.setPage('bots') } satisfies Command] : []),
       { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Pages', run: () => ctx.setPage('spaces') },
       ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'threads', label: 'All tasks', run: ctx.openAllTasks } satisfies Command] : []),
       { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Scheduled jobs',   run: () => ctx.setPage('scheduled') },
       { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Trash',            run: () => ctx.setPage('trash') },
       { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Archived',          run: () => ctx.setPage('archived') },
-      { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Settings',         keys: kbd('mod', ','), run: () => ctx.setPage('settings') },
+      { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Settings',         run: () => ctx.setPage('settings') },
     );
     if (PROFILE_PAGE_ENABLED) {
       out.push(
-        { id: 'nav.profile', group: 'nav', icon: 'profile', label: 'Profile', keys: kbd('mod', 'P'), run: () => ctx.setPage('profile') },
+        { id: 'nav.profile', group: 'nav', icon: 'profile', label: 'Profile', run: () => ctx.setPage('profile') },
       );
     }
-    out.push({ id: 'thread.new', group: 'action', icon: 'plus', label: 'New thread', keys: kbd('mod', 'T'), run: ctx.createThread });
+    out.push({ id: 'thread.new', group: 'action', icon: 'plus', label: 'New thread', run: ctx.createThread });
     if (ctx.createTemporaryChat) {
       out.push({ id: 'thread.new-temporary', group: 'action', icon: 'ghost', label: 'New temporary chat', run: ctx.createTemporaryChat });
     }
     if (ctx.openTerminal) {
-      out.push({ id: 'action.terminal', group: 'action', icon: 'terminal', label: 'Open terminal', keys: kbd('ctrl', '`'), run: ctx.openTerminal });
+      out.push({ id: 'action.terminal', group: 'action', icon: 'terminal', label: 'Open terminal', run: ctx.openTerminal });
     }
     out.push({
       id: 'action.permissions',
@@ -276,7 +287,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
   if (ctx.selection.size >= 2) {
     out.push(
       ...(ctx.canMergeSelection === false ? [] : [{ id: 'action.weave', group: 'action', icon: 'weave', label: `Merge ${ctx.selection.size} chats`, run: ctx.fanoutFromSelection } satisfies Command]),
-      ...(ctx.digestEnabled ? [{ id: 'action.digest', group: 'action', icon: 'digest', label: `Digest from ${ctx.selection.size} chats`, keys: kbd('shift', 'mod', 'D'), run: ctx.digestFromSelection } satisfies Command] : []),
+      ...(ctx.digestEnabled ? [{ id: 'action.digest', group: 'action', icon: 'digest', label: `Digest from ${ctx.selection.size} chats`, run: ctx.digestFromSelection } satisfies Command] : []),
       { id: 'action.export', group: 'action', icon: 'export', label: `Export ${ctx.selection.size} selected`,                 run: ctx.exportSelection },
       { id: 'action.clear',  group: 'action', icon: 'close', label: 'Clear selection',                          keys: 'esc',  run: ctx.clearSelection },
     );
@@ -301,12 +312,13 @@ export function buildCommands(ctx: CommandContext): Command[] {
       label: c.title,
       where: c.projectName,
       run: () => {
+        if (ctx.openBotConversation?.(c.id)) return;
         ctx.switchProject(c.projectId);
         ctx.openChat(c.id);
       },
     });
   }
-  return out;
+  return out.map((row) => isKeymapCommandId(row.id) ? { ...row, keys: commandKey(keymap, row.id) } : row);
 }
 
 export type MatchRange = [start: number, end: number];

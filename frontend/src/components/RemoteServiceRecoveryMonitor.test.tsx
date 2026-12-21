@@ -9,7 +9,7 @@ import { RemoteServiceRecoveryError } from '../services/api/remoteRecovery';
 
 const mocks = vi.hoisted(() => ({ statuses: vi.fn(), metadata: vi.fn() }));
 vi.mock('../services/api/remoteRecovery', async importOriginal => ({ ...await importOriginal<typeof import('../services/api/remoteRecovery')>(), fetchRemoteServiceRecoveries: mocks.statuses }));
-vi.mock('../services/api/persistence', () => ({ fetchAllWorkspacesMeta: mocks.metadata }));
+vi.mock('../services/api/remoteWorkspaces', () => ({ fetchRemoteWorkspaces: mocks.metadata }));
 const connection = { id: 'monitor-host', name: 'Remote', transport: 'ssh' as const, sshHost: 'box', hasToken: true, createdAt: 1, updatedAt: 1 };
 beforeEach(() => {
   vi.useFakeTimers(); mocks.statuses.mockReset(); mocks.metadata.mockReset();

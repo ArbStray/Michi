@@ -34,7 +34,8 @@ vi.mock('../../state/chatStore', async () => {
     }),
   };
 });
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
+vi.mock('../../state/prefs', () => ({
+  usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/useNodeSearch', () => ({
   useNodeSearch: (query: string) => ({
     nodes: query ? [

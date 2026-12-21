@@ -61,6 +61,7 @@ export * from './mobileAccess';
 export * from './terminals';
 export * from './commandRuns';
 export * from './dictation';
+export * from './keymap';
 export * from './artifactType';
 
 export * from './mobileAccess';
@@ -113,3 +114,4 @@ export type * from './backendConnections';
 export type * from './profileActivity';
 export type * from './search';
 export * from './uiCommands';
+export * from './bots';

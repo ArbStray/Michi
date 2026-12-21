@@ -88,13 +88,24 @@ export function useLazyTreeMessages({
   const requestsRef = useRef<TreeMessageRequests | null>(sharedRequests ?? null);
   if (!requestsRef.current) requestsRef.current = new TreeMessageRequests();
   const requests = requestsRef.current;
-  const latest = useRef({ hydrated, projects });
-  latest.current = { hydrated, projects };
+  const latest = useRef({ hydrated, projects, activeProjectId });
+  latest.current = { hydrated, projects, activeProjectId };
+  // Node id → the project::tree key whose read did not include it.
+  const missingRef = useRef<Map<string, string>>(new Map());
   const selfHealRef = useRef<NodeMessagesSelfHeal | null>(null);
   if (!selfHealRef.current) {
     selfHealRef.current = new NodeMessagesSelfHeal({
       nodesRef, dispatch, reconnectStreamingRef, requests,
       projects: () => latest.current.projects,
+      // Before hydration the boot read brings the first tree in: leave it the same head start.
+      treeLoaderReads: (nodeId) => {
+        const { hydrated: ready, projects: all, activeProjectId: active } = latest.current;
+        if (!ready) return true;
+        const node = nodesRef.current[nodeId];
+        const project = node?.projectId === active ? all.find((candidate) => candidate.id === active) : undefined;
+        if (!project?.activeTreeId || missingRef.current.get(nodeId) === `${project.id}::${project.activeTreeId}`) return false;
+        return findTreeIdForNode(nodeId, project) === project.activeTreeId;
+      },
     });
   }
   const selfHeal = selfHealRef.current;
@@ -110,8 +121,6 @@ export function useLazyTreeMessages({
   }, [nodesRef, requests]);
   // Keys (project::tree) already loaded or in-flight this mount.
   const loadedKeysRef = useRef<Set<string>>(new Set());
-  // Node id → the project::tree key whose read did not include it.
-  const missingRef = useRef<Map<string, string>>(new Map());
 
   const activeProject = activeProjectId
     ? projects.find((p) => p.id === activeProjectId) ?? null

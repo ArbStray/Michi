@@ -104,7 +104,7 @@ export function useLinkOpening() {
               let result: UiCommandAck = { status: 'failed', reason: 'The window changed workspace, became hidden or the command expired.' };
               if (visible) {
                 try { result = executeThreadCommand(request, visibleProject, current.current.getNode, current.current.actions); }
-                catch (error) { result = { status: 'failed', reason: (error as Error).message.slice(0, 1000) || 'The window could not apply the command.' }; }
+                catch (error) { result = { status: 'failed', reason: (error as Error).message.slice(0, 1000) || 'Couldn’t apply the command in this window.' }; }
               }
               // A claimed command is never replayed, even if its acknowledgement is lost.
               await backendFetch(`${base}/${encodeURIComponent(request.id)}/ack`, {

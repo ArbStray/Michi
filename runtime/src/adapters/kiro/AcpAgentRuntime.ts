@@ -189,12 +189,12 @@ export interface KiroAdapterOptions extends AcpProcessOptions {
     /** Host-owned restricted agent config and tool catalog policy. Absent: restricted sessions are refused. */
     restrictedAgent?: {
         /** `revision`: identifies the written config; a different one starts a new worker. */
-        ensure(dataDir: string, toolset: string, names: readonly string[]): { dir: string; agentName: string; revision?: string };
+        ensure(dataDir: string, toolset: string, names: readonly string[], profile?: RuntimeToolProfile): { dir: string; agentName: string; revision?: string };
         /** `kiroHome`: the worker of ephemeral sessions runs with this KIRO_HOME (ephemeral below). */
         clientOptions(engine: KiroEngine, agentName: string, opts?: { kiroHome?: string }): AcpClientOptions;
         catalog(tags: readonly unknown[]): string[];
         /** Catalog entries outside the profile's tools that the host still accepts for the toolset, in `catalog` terms. */
-        extraAllowed?(toolset: string, names?: readonly string[]): readonly string[];
+        extraAllowed?(toolset: string, names?: readonly string[], profile?: RuntimeToolProfile): readonly string[];
         /**
          * After a session of the toolset failed to open: whether the host
          * changed the agent config to exclude what the error names (tools of
@@ -2715,7 +2715,7 @@ export class AcpAgentRuntime implements AgentRuntime {
         const names = opts.toolProfile?.allowedToolNames ?? [];
         const agent = this.runtimeOptions.restrictedAgent!;
         for (let attempt = 1; ; attempt += 1) {
-            const { dir, agentName, revision } = agent.ensure(this.host.config.dataDir(), toolset, names);
+            const { dir, agentName, revision } = agent.ensure(this.host.config.dataDir(), toolset, names, opts.toolProfile);
             const kiroHome = ephemeral ? agent.ephemeral!.prepareHome(this.host.config.dataDir()) : undefined;
             // Ephemeral sessions get workers of their own (another KIRO_HOME): a
             // family apart, so neither kind retires the other's worker.
@@ -2829,7 +2829,7 @@ export class AcpAgentRuntime implements AgentRuntime {
         if (!tags) return catalogUnavailable(this.host, this.id, toolset, 'Kiro has no tool catalog for this session');
         try {
             const agent = this.runtimeOptions.restrictedAgent!;
-            assertToolCatalog(this.host, { runtimeId: this.id, profile, observed: agent.catalog(tags), extraAllowed: agent.extraAllowed?.(toolset, profile.allowedToolNames) });
+            assertToolCatalog(this.host, { runtimeId: this.id, profile, observed: agent.catalog(tags), extraAllowed: agent.extraAllowed?.(toolset, profile.allowedToolNames, profile) });
             return null;
         } catch (error) {
             return error as Error;

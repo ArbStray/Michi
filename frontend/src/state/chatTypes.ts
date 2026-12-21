@@ -417,6 +417,8 @@ export interface ChatNodeState {
   origin?: 'scheduled' | 'michi' | null;
   /** Server-owned: the job whose run made it, as its own backend names it, when `origin` is 'scheduled'. */
   originJobId?: string | null;
+  /** Server-owned Bot identity, inherited by branches. */
+  botId?: string | null;
   /** Server-owned: when the person first wrote in it after its first message
    * (or moved a Scheduled-only run to its workspace). Set: it is theirs too. */
   claimedAt?: number | null;
@@ -1455,7 +1457,7 @@ export interface ChatContextValue {
   /** Submit answers to a pending AskUserQuestion request. Resolves whether the response landed. */
   resolveUserInputRequest: (nodeId: string, answers: Array<{ question: string; answer: string }>) => Promise<boolean>;
   /** Skip/dismiss a pending AskUserQuestion request. Resolves whether the response landed. */
-  skipUserInputRequest: (nodeId: string) => Promise<boolean>;
+  skipUserInputRequest: (nodeId: string, inChatAnswer?: string) => Promise<boolean>;
   /** Whether initial data has been loaded from backend/localStorage. */
   hydrated: boolean;
   /** Latest failed startup workspace read; hydration remains blocked. */

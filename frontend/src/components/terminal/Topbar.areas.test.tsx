@@ -1,5 +1,5 @@
 import React from 'react';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TerminalTopbar from './Topbar';
 import { ChatProvider } from '../../state/chatStore';
@@ -33,5 +33,15 @@ describe('Settings and Scheduled topbar', () => {
     view.unmount();
     renderTopbar({ page: 'scheduled' });
     expect(crumb()).toBe('SCHEDULED');
+  });
+
+  it('reads Bots alone in Bot mode: no thread title, and none of the workspace’s pane controls', () => {
+    const view = renderTopbar({ page: 'dashboard' });
+    expect(screen.getByRole('button', { name: /^(Artifacts|Pages)$/ }), 'the Dashboard has them').toBeTruthy();
+    view.unmount();
+    renderTopbar({ page: 'bots' });
+    expect(crumb()).toBe('BOTS');
+    // The Dashboard's pane, Browser and Artifacts controls act on its panes, which Bot mode does not show.
+    expect(screen.queryByRole('button', { name: /^(Artifacts|Pages)$/ })).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ const closePane = vi.fn();
 const focusPane = vi.fn();
 const setPaneWidth = vi.fn();
 vi.mock('../../state/chatStore', () => ({ useChatActions: () => ({ closePane, focusPane, reorderPane: vi.fn(), setPaneWidth }) }));
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { focusDim: 20, paneRules: true } }) }));
+vi.mock('../../state/prefs', () => ({ usePrefsContext: () => null, usePrefs: () => ({ prefs: { focusDim: 20, paneRules: true } }) }));
 vi.mock('./BrowserPane', () => ({ default: ({ item, active }: { item: BrowserPaneItem; active: boolean }) => <div data-testid={item.id} data-active={String(active)} /> }));
 const items: BrowserPaneItem[] = ['one', 'two'].map(id => ({ id, kind: 'browser', projectId: 'p', treeId: 't', createdAt: 1, surfaceId: id, url: 'https://example.com', title: id }));
 const wrapper = ({ children }: { children: React.ReactNode }) => <div className="terminal-shell"><div className="terminal-topbar"><div data-browser-caption-host /></div>{children}</div>;

@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { ChatAction, ChatNodeState } from './chatTypes';
 import { isWindowAttentive } from './completionFacts';
-import { isPaneSeenInWindow, watchPaneStrip } from './attention/targetVisibility';
-import { useDashboardUncovered } from './panePresenceVisibility';
+import { isNodeSeenInWindow, watchPaneStrip } from './attention/targetVisibility';
+import { useBotModeNodeIds } from './bots/botModeShown';
+import { useDashboardUncovered, usePageUncovered } from './panePresenceVisibility';
 
 /** A failure the user has not viewed the node since: what the sidebar marks Failed. */
 function failedAtUnseen(node: ChatNodeState | undefined): number | undefined {
@@ -12,14 +13,16 @@ function failedAtUnseen(node: ChatNodeState | undefined): number | undefined {
 
 /**
  * Records a failed conversation as viewed while a pane of `openPanes` (the
- * active tree's layout, usePaneState) shows it and this window is in front,
- * so the sidebar's Failed mark (nodeAttention, sidebarSelectors.ts) clears as
- * it does on focus, and stays cleared: the view rides to the backend as
- * viewed_at (workspacePersistence.ts). Shown is isPaneSeenInWindow: nothing
- * lies over the Dashboard (a dialog or other modal; on a phone, the Michi
- * panel or the drawer) and the strip has laid out at least 60% of the pane. A pane beside
- * the focused one counts; one scrolled out of the strip, not laid out yet,
- * covered, on a background tab, or a conversation the ⌘J panel shows does not.
+ * active tree's layout, usePaneState) or Bot mode shows it and this window is
+ * in front, so the sidebar's Failed mark (nodeAttention, sidebarSelectors.ts)
+ * clears as it does on focus, and stays cleared: the view rides to the
+ * backend as viewed_at (workspacePersistence.ts). Shown is
+ * isNodeSeenInWindow: nothing lies over the page (a dialog or other modal;
+ * on a phone, the Michi panel or the drawer) and the strip has laid out at
+ * least 60% of the pane, or Bot mode has laid the conversation out on screen.
+ * A pane beside the focused one counts; one scrolled out of the strip, not
+ * laid out yet, covered, on a background tab, or a conversation the ⌘J panel
+ * shows does not.
  *
  * It looks when a failure lands or the layout changes, again once the strip
  * has settled (watchPaneStrip), after the strip scrolls or resizes, when the
@@ -34,9 +37,12 @@ export function useShownFailuresSeen(
   nodes: Readonly<Record<string, ChatNodeState>>,
   dispatch: (action: ChatAction) => void,
   attentive: () => boolean = isWindowAttentive,
-  shown: (paneId: string, openPanes: readonly string[]) => boolean = isPaneSeenInWindow,
+  shown: (nodeId: string, openPanes: readonly string[]) => boolean = isNodeSeenInWindow,
 ): void {
-  const failures = openPanes.flatMap((nodeId) => {
+  // What could be on screen: the layout's panes and the conversations Bot mode has up.
+  const inBotMode = useBotModeNodeIds();
+  const candidates = inBotMode.length ? [...new Set([...openPanes, ...inBotMode])] : openPanes;
+  const failures = candidates.flatMap((nodeId) => {
     const failedAt = failedAtUnseen(nodes[nodeId]);
     return failedAt === undefined ? [] : [{ nodeId, failedAt }];
   });
@@ -49,10 +55,11 @@ export function useShownFailuresSeen(
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const uncovered = useDashboardUncovered();
+  const pageUncovered = usePageUncovered();
   // Runs again when a failure lands or is viewed, or the layout changes while one is unviewed.
   const key = failures.length === 0 ? '' : [
     failures.map(({ nodeId, failedAt }) => `${nodeId}\u0000${failedAt}`).join('\u0001'),
-    openPanes.join('\u0001'),
+    candidates.join('\u0001'),
   ].join('\u0002');
   useEffect(() => {
     if (!key) return undefined;
@@ -79,5 +86,5 @@ export function useShownFailuresSeen(
       window.removeEventListener('focus', mark);
       document.removeEventListener('visibilitychange', mark);
     };
-  }, [key, uncovered, dispatch]);
+  }, [key, uncovered, pageUncovered, dispatch]);
 }

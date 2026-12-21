@@ -281,16 +281,32 @@ touch "$log"; chmod 600 "$log"
 export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10'
 repo="$root/releases/${revision}-${attemptId}"
 echo MICHI_PROGRESS:source
-if ! (git clone --no-checkout --single-branch --branch ${shellQuote(ref)} -- ${shellQuote(sourceUrl)} "$repo" &&
-  git -C "$repo" cat-file -e '${revision}^{commit}' && git -C "$repo" checkout --detach ${shellQuote(revision)}) >>"$log" 2>&1; then
+# Fetch through the running checkout: it already holds the history, so only the
+# new commits cross the network, and the new checkout is cloned from it locally,
+# which links the objects instead of transferring them again.
+fetched_ref="refs/michi/update/${attemptId}"
+if ! (git -C "$old_repo" fetch --quiet --no-tags -- ${shellQuote(sourceUrl)} "+refs/heads/${ref}:$fetched_ref" &&
+  git -C "$old_repo" cat-file -e '${revision}^{commit}') >>"$log" 2>&1; then
   tail -c 32000 "$log"; echo MICHI_ERROR:update_source; exit 1
 fi
+if ! (git clone --local --no-checkout -- "$old_repo" "$repo" &&
+  git -C "$repo" remote set-url origin ${shellQuote(sourceUrl)} &&
+  git -C "$repo" checkout --detach ${shellQuote(revision)}) >>"$log" 2>&1; then
+  # Another filesystem or a checkout that is not a clone: clone the source itself.
+  rm -rf "$repo"
+  if ! (git clone --no-checkout --single-branch --branch ${shellQuote(ref)} -- ${shellQuote(sourceUrl)} "$repo" &&
+    git -C "$repo" cat-file -e '${revision}^{commit}' && git -C "$repo" checkout --detach ${shellQuote(revision)}) >>"$log" 2>&1; then
+    git -C "$old_repo" update-ref -d "$fetched_ref" 2>/dev/null || true
+    tail -c 32000 "$log"; echo MICHI_ERROR:update_source; exit 1
+  fi
+fi
+git -C "$old_repo" update-ref -d "$fetched_ref" 2>/dev/null || true
 ${remoteNodeSelection('"$root/node/bin/node" "$(command -v node || true)"')}
 [ -n "$node_bin" ] || { echo MICHI_ERROR:node_compatibility; exit 1; }
 export PATH="$(dirname "$node_bin"):$PATH"
 export MICHI_DATA_DIR="$data" MICHI_CONFIG_DIR="$data" MICHI_LOG_DIR="$data/logs"
 echo MICHI_PROGRESS:build
-if ! (cd "$repo" && npm run remote:setup) >>"$log" 2>&1; then tail -c 32000 "$log"; echo MICHI_ERROR:build; exit 1; fi
+if ! (cd "$repo" && MICHI_REUSE_FROM="$old_repo" npm run remote:setup) >>"$log" 2>&1; then tail -c 32000 "$log"; echo MICHI_ERROR:build; exit 1; fi
 unset PORT MICHI_REMOTE_TOKEN MICHI_BIND_HOST
 echo MICHI_PROGRESS:start
 if ! (cd "$old_repo" && "$node_bin" scripts/remote-control.mjs stop --data-dir "$data") >>"$log" 2>&1; then tail -c 32000 "$log"; echo MICHI_ERROR:start; exit 1; fi

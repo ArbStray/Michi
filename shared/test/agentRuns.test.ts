@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, isAgentRunTerminal, parseAgentRunBackupFragmentV2, isValidAgentRunTransition, parseAgentRunDtoV1, parseSpawnAgentRunRequestV1, isDelegatedSubagentRun, type ParentInvocationAnchorV1 } from '../src/index';
+import { AgentRunCompletionMode, AgentRunInvocationMode, AgentRunStatus, agentRunCollaboratorId, agentRunConclusion, isAgentRunTerminal, parsePlannedCallsV1, parseAgentRunBackupFragmentV2, isValidAgentRunTransition, parseAgentRunDtoV1, parseSpawnAgentRunRequestV1, isDelegatedSubagentRun, type ParentInvocationAnchorV1 } from '../src/index';
 
 test('an Agent Run is terminal exactly when the state machine leaves it nowhere to go', () => {
   const statuses = Object.values(AgentRunStatus);
@@ -152,4 +152,55 @@ test('a stored Run whose Parent was deleted reads with no Parent; a spawn reques
     permissionRestriction: null, runTtlMs: null, environment: { version: 1, kind: 'git_worktree' } };
   assert.throws(() => parseSpawnAgentRunRequestV1({ ...request, parentToolCallId: 'tool' }), /requires parentMessageId/);
   assert.throws(() => parseSpawnAgentRunRequestV1(request), /delegated invocation requires a Parent anchor/);
+});
+
+test('a Run\'s conclusion reads its result, not only how its lifecycle ended', () => {
+  const handoff = { conclusion: 'c', artifactsOrChanges: '', unresolvedIssues: '' };
+  const bundle = (status: string, source = 'submitted') => ({ version: 1, status, source, handoff, artifacts: [], resourceMutations: [], externalActions: [] });
+  const finished = (resultBundle: unknown) => parseAgentRunDtoV1({ ...run, status: AgentRunStatus.Completed, completedAt: 200, resultBundle });
+  for (const status of [AgentRunStatus.Queued, AgentRunStatus.Preparing, AgentRunStatus.Running, AgentRunStatus.Recovering]) assert.equal(agentRunConclusion({ status, resultBundle: null }), 'pending', status);
+  assert.equal(agentRunConclusion({ status: AgentRunStatus.Waiting, resultBundle: null }), 'pending');
+  assert.equal(agentRunConclusion({ status: AgentRunStatus.Failed, resultBundle: null }), 'failed');
+  assert.equal(agentRunConclusion({ status: AgentRunStatus.Cancelled, resultBundle: null }), 'stopped');
+  assert.equal(agentRunConclusion(finished(bundle('completed'))), 'done');
+  assert.equal(agentRunConclusion(finished(bundle('completed', 'inferred'))), 'unverified');
+  assert.equal(agentRunConclusion(finished(null)), 'unverified');
+  assert.equal(agentRunConclusion(finished(bundle('partial'))), 'partial');
+  assert.equal(agentRunConclusion(finished(bundle('blocked'))), 'blocked');
+  assert.equal(agentRunConclusion(finished(bundle('failed'))), 'failed');
+  assert.equal(agentRunConclusion(finished(bundle('cancelled'))), 'stopped');
+});
+
+test('a successor Run names its predecessor and the chain\'s first Run; a first Run is its own collaborator', () => {
+  const successor = parseAgentRunDtoV1({ ...run, id: 'ar_3', predecessorRunId: 'ar_2', collaboratorId: 'ar_1', role: '  Code \n reviewer ' });
+  assert.deepEqual([successor.predecessorRunId, successor.collaboratorId, successor.role, agentRunCollaboratorId(successor)], ['ar_2', 'ar_1', 'Code reviewer', 'ar_1']);
+  const first = parseAgentRunDtoV1(run);
+  assert.equal(agentRunCollaboratorId(first), 'ar_1');
+  assert.equal(['predecessorRunId', 'collaboratorId', 'role'].some((key) => key in first), false);
+  assert.equal('collaboratorId' in parseAgentRunDtoV1({ ...run, collaboratorId: 'ar_1', predecessorRunId: null, role: ' ' }), false);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, collaboratorId: 'ar_0' }), /collaboratorId: must be the Run itself/);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, predecessorRunId: 'ar_0' }), /collaboratorId: must name the chain's first Run/);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, predecessorRunId: 'ar_0', collaboratorId: 'ar_1' }), /collaboratorId: must name/);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, predecessorRunId: 'ar_1', collaboratorId: 'ar_0' }), /predecessorRunId: must not be the Run itself/);
+  assert.throws(() => parseAgentRunDtoV1({ ...run, role: 'r'.repeat(41) }), /role: must be at most 40/);
+
+  const request = { ...run, agentId: 'agent', ephemeralDefinition: null, permissionRestriction: null, runTtlMs: null, environment: { version: 1, kind: 'auto' } };
+  const spawn = parseSpawnAgentRunRequestV1({ ...request, predecessorRunId: 'ar_2', role: 'Reviewer' });
+  assert.deepEqual([spawn.predecessorRunId, spawn.role], ['ar_2', 'Reviewer']);
+  const plain = parseSpawnAgentRunRequestV1({ ...request, predecessorRunId: null, role: null, plannedCalls: null });
+  assert.equal(['predecessorRunId', 'role', 'plannedCalls'].some((key) => key in plain), false);
+});
+
+test('planned calls keep only their structure, bounded', () => {
+  const planned = { version: 1, commands: [{ command: 'npm test', cwd: 'frontend' }, { command: 'git commit -m x' }], reads: ['.env.local', 'node_modules/.cache'], network: true, commit: true };
+  assert.deepEqual(parsePlannedCallsV1(planned), planned);
+  assert.deepEqual(parsePlannedCallsV1({ version: 1, notes: 'will run tests' }), { version: 1 });
+  const request = { ...run, agentId: 'agent', ephemeralDefinition: null, permissionRestriction: null, runTtlMs: null, environment: { version: 1, kind: 'auto' } };
+  assert.deepEqual(parseSpawnAgentRunRequestV1({ ...request, plannedCalls: planned }).plannedCalls, planned);
+  assert.throws(() => parsePlannedCallsV1({ version: 2 }), /plannedCalls.version/);
+  assert.throws(() => parsePlannedCallsV1({ version: 1, network: 'yes' }), /plannedCalls.network: must be a boolean/);
+  assert.throws(() => parsePlannedCallsV1({ version: 1, commands: [{ command: ' ' }] }), /commands\[0\].command: must not be empty/);
+  assert.throws(() => parsePlannedCallsV1({ version: 1, reads: ['a', 'a'] }), /reads: must not contain duplicates/);
+  assert.throws(() => parsePlannedCallsV1({ version: 1, reads: Array.from({ length: 65 }, (_, i) => `f${i}`) }), /at most 64 items/);
+  assert.throws(() => parseSpawnAgentRunRequestV1({ ...request, plannedCalls: { version: 1, commit: 1 } }), /spawn.plannedCalls.commit/);
 });

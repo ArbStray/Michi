@@ -1,6 +1,8 @@
 import { vi } from 'vitest';
 import { buildCommands, CommandContext, commandScore, matchRanges, rankCommands, selectRecentThreads, type Command } from './commands';
 import type { Project, Tree } from './chatTypes';
+import { resolveKeymap } from './keymap';
+import { formatChord } from '../lib/chord';
 
 function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
   return {
@@ -29,6 +31,15 @@ function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
 }
 
 describe('buildCommands', () => {
+  it('displays overrides on offered rows and hides key caps for unbound commands', () => {
+    const keymap = resolveKeymap({ 'nav.map': 'Mod+G', 'thread.new': null, 'chat.stop': 'Mod+Q' });
+    const rows = buildCommands(makeCtx({ hasActiveProject: true, cancelStream: vi.fn(), focusedChat: { nodeId: 'n', title: 'Chat', status: 'streaming' } }), keymap);
+    expect(rows.find(row => row.id === 'nav.map')?.keys).toBe(formatChord('Mod+G'));
+    expect(rows.find(row => row.id === 'thread.new')?.keys).toBeUndefined();
+    expect(rows.find(row => row.id === 'chat.stop')?.keys).toBe(formatChord('Mod+Q'));
+    expect(buildCommands(makeCtx({ hasActiveProject: true }), keymap).some(row => row.id === 'chat.stop')).toBe(false);
+  });
+
   it('offers Stop reply only for the focused streaming chat and cancels that node only', () => {
     const cancelStream = vi.fn();
     const focusedChat = { nodeId: 'right', title: 'Review the change', status: 'streaming' as const };
@@ -116,6 +127,47 @@ describe('buildCommands', () => {
     expect(ids).not.toContain('action.digest');
     expect(ids).toEqual(expect.arrayContaining(['nav.map', 'action.weave', 'action.export']));
     expect(buildCommands(makeCtx({ hasActiveProject: true, digestEnabled: true })).map((c) => c.id)).toContain('nav.digest');
+  });
+});
+
+describe('Bot mode commands', () => {
+  it('offers Bots, before Pages, only while Settings › Experimental › Bots is on', () => {
+    const setPage = vi.fn();
+    expect(buildCommands(makeCtx({ hasActiveProject: true, setPage })).map((c) => c.id)).not.toContain('nav.bots');
+    const commands = buildCommands(makeCtx({ hasActiveProject: true, setPage, botModeEnabled: true }));
+    const navIds = commands.filter((c) => c.group === 'nav').map((c) => c.id);
+    expect(navIds[navIds.indexOf('nav.spaces') - 1]).toBe('nav.bots');
+    const bots = commands.find((c) => c.id === 'nav.bots')!;
+    expect(bots.label).toBe('Bots');
+    bots.run();
+    expect(setPage).toHaveBeenCalledWith('bots');
+  });
+
+  const chats = [{ id: 'bot-task', title: 'Fix phone keyboard', projectId: 'w2', projectName: 'Michi' }];
+  const recentThreads = [{ treeId: 't1', projectId: 'w2', rootNodeId: 'bot-task', name: 'Fix phone keyboard', projectName: 'Michi' }];
+
+  it('hands a Bot’s conversation to Bot mode instead of switching workspace and opening a pane (D13)', () => {
+    const ctx = makeCtx({ allChats: chats, recentThreads, openThread: vi.fn(), openBotConversation: vi.fn(() => true) });
+    const commands = buildCommands(ctx);
+    commands.find((c) => c.id === 'chat.bot-task')!.run();
+    commands.find((c) => c.group === 'recent')!.run();
+    expect(ctx.openBotConversation).toHaveBeenCalledTimes(2);
+    expect(ctx.openBotConversation).toHaveBeenCalledWith('bot-task');
+    expect(ctx.switchProject).not.toHaveBeenCalled();
+    expect(ctx.openChat).not.toHaveBeenCalled();
+    expect(ctx.openThread).not.toHaveBeenCalled();
+  });
+
+  it('opens any other conversation as before, with or without Bot mode', () => {
+    for (const openBotConversation of [undefined, vi.fn(() => false)]) {
+      const ctx = makeCtx({ allChats: chats, recentThreads, openThread: vi.fn(), openBotConversation });
+      const commands = buildCommands(ctx);
+      commands.find((c) => c.id === 'chat.bot-task')!.run();
+      commands.find((c) => c.group === 'recent')!.run();
+      expect(ctx.switchProject).toHaveBeenCalledWith('w2');
+      expect(ctx.openChat).toHaveBeenCalledWith('bot-task');
+      expect(ctx.openThread).toHaveBeenCalledWith('w2', 't1');
+    }
   });
 });
 

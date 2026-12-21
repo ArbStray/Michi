@@ -37,6 +37,6 @@ describe('focusPendingRequest', () => {
       </div>,
     );
     focusPendingRequest('n2', 'question')();
-    expect(document.activeElement).toBe(getByPlaceholderText('Other — type your own…'));
+    expect(document.activeElement).toBe(getByPlaceholderText('Type your answer…'));
   });
 });

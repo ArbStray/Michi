@@ -19,7 +19,7 @@ import type { BackendConnectionSummary } from '../../../config/backendConnection
 import type { PageId } from '../../../state/commands';
 import type { ChatNodeState, Project } from '../../../state/chatTypes';
 import { useNodesSelector, useStructuralSelector } from '../../../state/chatStore';
-import { isVisibleConversationNode } from '../../../state/conversationVisibility';
+import { isSidebarConversationNode } from '../../../state/conversationVisibility';
 import { useWaitingWorkflowNodeIds } from '../../../state/workflowDomain';
 import { useServerQuestionNodeIds } from '../../../state/attention/serverQuestions';
 import { useAgentRunParentNodeIds } from '../../../state/agentRunParents';
@@ -69,8 +69,8 @@ function newerTurn(nodes: Record<string, ChatNodeState>, current: string | null,
 }
 
 /** Per workspace, its newest conversation waiting on the user and its newest
- *  one running, from the conversations a person sees (no page helpers or
- *  maintenance runs). `runApprovals`: conversations with a workflow run
+ *  one running, from the conversations a person sees here (no page helpers,
+ *  maintenance runs or Bots' conversations). `runApprovals`: conversations with a workflow run
  *  waiting on a tool approval (useWaitingWorkflowNodeIds) or an Agent Run
  *  waiting on the person, and `questions`: ones a backend holds a question
  *  open for (useServerQuestionNodeIds), such as a reply whose card waits on
@@ -85,7 +85,7 @@ export function selectWorkspaceLive(
 ): Map<string, WorkspaceLive> {
   const live = new Map<string, WorkspaceLive>();
   for (const node of Object.values(nodes)) {
-    if (node.deletedAt || !isVisibleConversationNode(node)) continue;
+    if (node.deletedAt || !isSidebarConversationNode(node)) continue;
     const waiting = nodeAwaiting(node) !== null || !!runApprovals?.has(node.nodeId) || !!questions?.has(node.nodeId);
     const running = !waiting && (turnRunning(node) || !!background?.has(node.nodeId));
     if (!waiting && !running) continue;

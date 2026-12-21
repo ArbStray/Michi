@@ -6,6 +6,7 @@ import { SIDEBAR_ROW_GEOM } from './sidebarRowStyle';
 import { ChatProvider, useChatActions, useChatProjects } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
+import * as api from '../../services/api';
 
 // Stub the API surface so workspacePersistence falls back to localStorage seed
 // instead of populating from a real backend (which the dev machine would hit).
@@ -27,6 +28,7 @@ if (typeof CSS === 'undefined') (globalThis as { CSS?: unknown }).CSS = {};
 if (!CSS.escape) CSS.escape = (value: string) => value;
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   cleanup();
   localStorage.clear();
 });
@@ -144,9 +146,9 @@ describe('WorkspaceTree', () => {
 
     const row = (nodeId: string) =>
       document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`)!;
-    expect(titleX(row('childA'))).toBe(43);
-    expect(titleX(row('second'))).toBe(43);
-    expect(titleX(row('grand'))).toBe(55);
+    expect(titleX(row('childA'))).toBe(51);
+    expect(titleX(row('second'))).toBe(51);
+    expect(titleX(row('grand'))).toBe(71);
     // No connector lines: nothing bordered sits in front of a branch title.
     for (const id of ['childA', 'second', 'grand']) {
       const lines = [...row(id).querySelectorAll<HTMLElement>('[aria-hidden]')].filter(
@@ -177,7 +179,7 @@ describe('WorkspaceTree', () => {
     expect(await screen.findByText('P2 thread')).toBeTruthy();
     expect(screen.getByTestId('active').textContent).toBe('p1');
     // The active workspace folds and unfolds the same way, and p2 keeps its state.
-    fireEvent.click(screen.getByText('Active workspace'));
+    fireEvent.click(screen.getByRole('button', { name: 'Active workspace' }));
     expect(screen.queryByText('Active thread')).toBeNull();
     expect(screen.getByText('P2 thread')).toBeTruthy();
     fireEvent.keyDown(other, { key: 'Enter' });
@@ -212,7 +214,7 @@ describe('WorkspaceTree', () => {
 
     // Unfold the other workspace; p1 stays active, and p2's active thread
     // shows expanded by default.
-    fireEvent.click(screen.getByText('Other workspace'));
+    fireEvent.click(screen.getByRole('button', { name: 'Other workspace' }));
     expect(await screen.findByText('Child of P2')).toBeTruthy();
 
     // Cross workspace: switching to that thread must not collapse it.
@@ -268,6 +270,41 @@ describe('WorkspaceTree', () => {
     expect(await screen.findByText('Thread 6')).toBeTruthy();
   });
 
+
+  it('lists no Bot conversation, and a Bot thread takes no place among the five shown', async () => {
+    // As the backend lists them: Bot rows carry bot_id (a Bot's main chat, a task session and its branch), newer than every thread.
+    const now = Date.now();
+    const root = (id: string, title: string, lastActiveAt: number, cols: Record<string, unknown> = {}) => ({ id, title, lastActiveAt, cols });
+    const roots = [
+      ...Array.from({ length: 5 }, (_, i) => root(`root${i + 1}`, `Thread ${i + 1}`, now - 1_000 - i)),
+      root('botMain', 'Builder main chat', now, { bot_id: 'bot-builder' }),
+      root('botTask', 'Fix phone keyboard', now - 1, { bot_id: 'bot-builder' }),
+    ];
+    const nodeRow = (id: string, title: string, treeId: string, cols: Record<string, unknown>, parent: string | null = null) => ({
+      id, workspace_id: 'p1', tree_id: treeId, parent_node_id: parent, kind: 'chat', status: 'idle', title,
+      minimized: 0, spawned_by_agent: 0, created_at: 1, message_count: 0, ...cols,
+    });
+    vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([{
+      workspace: { id: 'p1', name: 'Active workspace', created_at: 1, updated_at: 1, settings: null, active_tree_id: 't-root1', deleted_at: null, archived_at: null, pinned_at: null },
+      trees: roots.map((r) => ({ id: `t-${r.id}`, workspace_id: 'p1', root_node_id: r.id, name: null, last_active_at: r.lastActiveAt, created_at: 1, archived_at: null, pinned_at: null })),
+      nodes: [
+        ...roots.map((r) => nodeRow(r.id, r.title, `t-${r.id}`, r.cols)),
+        nodeRow('botBranch', 'Keyboard branch', 't-botTask', { bot_id: 'bot-builder' }, 'botTask'),
+      ],
+      edges: [{ id: 'branch-botTask-botBranch', workspace_id: 'p1', source_node_id: 'botTask', target_node_id: 'botBranch', kind: 'branch' }],
+      messages: [],
+      contexts: [],
+    }] as never);
+    try {
+      render(<PrefsProvider><ChatProvider><WorkspaceTree /></ChatProvider></PrefsProvider>);
+      expect(await screen.findByText('Thread 1')).toBeTruthy();
+      expect(screen.getByText('Thread 5')).toBeTruthy();
+      expect(screen.queryByText(/^Show \d+ more$/)).toBeNull();
+      for (const title of ['Builder main chat', 'Fix phone keyboard', 'Keyboard branch']) expect(screen.queryByText(title)).toBeNull();
+    } finally {
+      vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValue([]);
+    }
+  });
 
   it('shows the one thread over the limit instead of a row that says "Show 1 more"', async () => {
     const nodes: Record<string, ChatNodeState> = {};
@@ -451,12 +488,12 @@ describe('WorkspaceTree', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Earlier, 1 workspace' }));
     const group = screen.getByRole('group', { name: 'Earlier workspaces' });
     // Its header only unfolds it in place; opening its thread makes it active.
-    fireEvent.click(within(group).getByText('Other workspace'));
+    fireEvent.click(within(group).getByRole('button', { name: 'Other workspace' }));
     fireEvent.click(await within(group).findByText('P2 thread'));
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Earlier workspaces' })).toBeNull());
     expect(screen.queryByRole('button', { name: /^Earlier/ })).toBeNull();
     // Now p1 is the one not active, but it was used today.
-    expect(screen.getByText('Active workspace')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Active workspace' })).toBeTruthy();
   });
 
   it('reaches workspace and thread rows with Tab and opens them with Enter or Space', async () => {
@@ -595,7 +632,7 @@ describe('WorkspaceTree collapsed workspace rail', () => {
       actionsRef.current!.openPane('rootA');
       actionsRef.current!.focusPane('rootA');
     });
-    fireEvent.click(screen.getByText('Active workspace'));
+    fireEvent.click(screen.getByRole('button', { name: 'Active workspace' }));
     await waitFor(() => expect(screen.queryByText('Child of A')).toBeNull());
     expect(rail('p1').style.background).toBe('var(--term-line-s)');
   });
@@ -604,7 +641,6 @@ describe('WorkspaceTree collapsed workspace rail', () => {
 describe('WorkspaceTree in the phone drawer (ST-36)', () => {
   beforeEach(() => {
     sessionStorage.clear();
-    Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView;
   });
 
   const row = (nodeId: string) => document.querySelector<HTMLElement>(`[data-sidebar-row="${nodeId}"]`);

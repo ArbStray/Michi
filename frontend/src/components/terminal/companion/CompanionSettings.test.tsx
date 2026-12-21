@@ -165,6 +165,7 @@ describe('Settings › <name>', () => {
     await waitFor(() => expect(within(section('Robin')).getByRole('switch', { name: 'Robin' }).getAttribute('aria-checked')).toBe('true'));
     expect(row('Robin').textContent).not.toContain('Off ·');
     expect(getCompanionState().snapshot?.settings.paused).toBe(false);
+    await waitFor(() => expect(within(section('Robin')).getByRole('switch', { name: 'Robin' })).toHaveProperty('disabled', false));
     mocks.patch.mockResolvedValueOnce(named({ settings: { ...base.settings, paused: true } }));
     fireEvent.click(within(section('Robin')).getByRole('switch', { name: 'Robin' }));
     expect(mocks.patch).toHaveBeenLastCalledWith({ paused: true });
@@ -236,10 +237,8 @@ describe('Settings › <name>', () => {
     const work = within(section('Model')).getByRole('combobox', { name: 'Check-ins and Pages upkeep' }) as HTMLSelectElement;
     expect(work.value).toBe('same');
     expect(Array.from(work.options).map((option) => option.textContent)).toEqual(['Same as conversations', 'Custom']);
-    // Runtime, Model and Reasoning rows only under Custom.
-    for (const gone of ['Background work runtime', 'Background work model', 'Background work reasoning']) {
-      expect(within(section('Model')).queryByRole('combobox', { name: gone }), gone).toBeNull();
-    }
+    // Its own runtime, model and reasoning only under Custom.
+    expect(within(section('Model')).queryByRole('button', { name: /^Runs on/ })).toBeNull();
   });
 
   it('previews the rules, the notes\' room and goals, and Edit opens the rules in place until Save', async () => {

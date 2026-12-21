@@ -1,5 +1,6 @@
 import { hostOwner } from '../ownerMapping';
 import { openUrlTool } from '../openUrlTool';
+import { askBeforeTaintedTool, readOnlyRunRefusal, taintedMichiToolGate, workflowLaneRefusal } from '../taintedToolGate';
 import { readConversationUpdatesTool } from '../conversationUpdatesTool';
 import { chatNodeOf, isRunOwner, runIdOfOwner } from '../ownerMapping';
 import { reportConversationNoChange } from '../../services/scheduledJobs/conversationBatch';
@@ -51,7 +52,7 @@ import { MEMORY_TOOL_LABELS } from "../memoryToolNames";
 import { TEMPORARY_CHAT_MESSAGE, paneArgumentNodeIds, temporaryChatRefuses } from "../../services/globalContext";
 import { type ArtifactToolName } from "../artifactToolNames";
 import { writeArtifactTool, artifactTool, type ArtifactApprovalRequest, type DeletedArtifact } from "../artifactTools";
-import { askUserApprover } from "../hostApproval";
+import { askUserApprover, withHostApprovalCall } from "../hostApproval";
 import { workspaceInstructionsTool } from "../workspaceInstructionsTool";
 import { CHAT_EDIT_TOOLS } from "../chatEditTools";
 import { manageThreadsTool } from "../manageThreadsTool";
@@ -92,6 +93,8 @@ import { SUBMIT_RESULT_DESCRIPTION, SUBMIT_RESULT_TOOL, submitResultText, workfl
 import { buildPiTodoTool, type PiTodoList } from './piTodoTool';
 import { buildPiAskUserTool, piAskUserChannel, type PiUserInputRequester } from './piAskUser';
 import { PI_EXIT_PLAN_TOOL } from './piModes';
+import { botServices, type BotServices } from '../../services/bots';
+import { BOT_TOOLS, BOT_TOOLS_READY, assertBotToolAllowed, botCallerForSession, botToolAllowed, botToolFailure, runBotTool } from '../botTools';
 
 /**
  * Build the AgentTool[] array fed to pi-agent-core.
@@ -107,6 +110,7 @@ import { PI_EXIT_PLAN_TOOL } from './piModes';
  */
 
 export interface BuildPiToolsOpts {
+    botServices?: BotServices;
     bridge: AgentToolBridge;
     cwd: string;
     parentChatId: string;
@@ -303,13 +307,19 @@ function readSandbox<A extends { path?: string }>(args: A, cwd: string, skillRoo
 }
 
 export function buildPiTools(opts: BuildPiToolsOpts): any[] {
+    const services = opts.botServices ?? botServices;
+    const caller = () => botCallerForSession({
+        nodeId: chatNodeOf(opts.owner), ownerUserId: opts.ownerUserId,
+        turnId: opts.getActivePageTurnAttribution?.()?.turnId,
+    }, services);
+    const boundBot = caller();
     const purpose = assistantPurposeOf(chatNodeOf(opts.owner));
     // The assistant's catalog needs the profile and a chat in the assistant's
     // workspace; a profile session anywhere else gets no tools at all. A
     // closed profile is a check-in's and keeps only its allow-list: no native
     // tool, and no ask_user. On a node that is not a check-in it gets nothing
     // (§2.5: main with a closed profile has no tools).
-    if (opts.toolProfile?.restricted) {
+    if (opts.toolProfile?.restricted && !boundBot) {
         const home = chatNodeOf(opts.owner) !== undefined && isAssistantWorkspace(opts.workspaceId);
         if (!home || purpose !== "checkin") return [];
         const allowed = opts.toolProfile.allowedToolNames ?? [];
@@ -318,7 +328,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     // A check-in runs only with its closed profile (assistant/policy.ts
     // assistantToolProfile): bound any other way, with the open profile or
     // none, it gets no tools at all.
-    if (purpose === "checkin") return [];
+    if (purpose === "checkin" && !boundBot) return [];
     const { bridge, cwd, parentChatId, workspaceId, enableFollowUps, imageQuota, seenPaths, Type, ownerUserId, emitImage } = opts;
     // A temporary chat reads no other conversation, and no other reads it (globalContext.temporaryChatRefuses).
     const callerNodeId = chatNodeOf(opts.owner) ?? null;
@@ -434,7 +444,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
                             ownerKind: opts.owner ? hostOwner(opts.owner).kind : null,
                             getActivePageTurnAttribution: opts.getActivePageTurnAttribution,
                             cwd,
-                        }, input);
+                        }, input, services);
                         return { ...result, details: result.details };
                     },
                 };
@@ -1070,7 +1080,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
     const tools = opts.agentRunTools
         ? [...builtinTools, ...buildPiAgentRunTools(opts.agentRunTools, Type, isRunOwner(opts.owner), piSpawnBranches(opts))]
         : builtinTools;
-    if (opts.toolProfile?.assistant) {
+    if (opts.toolProfile?.assistant && !boundBot) {
         if (chatNodeOf(opts.owner) === undefined || !isAssistantWorkspace(opts.workspaceId)) return [];
         const assistantTools = buildPiAssistantTools(opts);
         const names = new Set(assistantTools.map((tool) => tool.name));
@@ -1094,7 +1104,40 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
         },
     })) : [];
     const workerTools = worker ? [...withTodo, ...external, buildSubmitAgentResultTool(opts.owner!, worker, Type)] : withTodo;
-    return withAskUser(offersSubmitResult(opts) ? [...workerTools, buildPiSubmitResultTool(opts.owner!, Type)] : workerTools, opts);
+    const botTools = BOT_TOOLS.filter(tool => BOT_TOOLS_READY.has(tool.name) && botToolAllowed(tool.name, boundBot)).map(tool => ({
+        name: tool.name, label: tool.name, description: tool.description,
+        parameters: withPurposeField(tool.parameters, Type), executionMode: 'sequential' as const,
+        execute: (id: string, args: Record<string, unknown>) => runBotTool(tool.name, caller(), args, { toolCallId: id }, services),
+    }));
+    return withAskUser(offersSubmitResult(opts) ? [...workerTools, buildPiSubmitResultTool(opts.owner!, Type)] : workerTools, opts)
+        .concat(botTools)
+        .filter(tool => botToolAllowed(tool.name, boundBot)
+            && (!boundBot || !opts.toolProfile?.allowedToolNames || opts.toolProfile.allowedToolNames.includes(tool.name)))
+        .map(tool => ({ ...tool, execute: async (...args: unknown[]) => {
+            const currentCaller = caller();
+            try { assertBotToolAllowed(tool.name, currentCaller); }
+            catch (error) { return botToolFailure(error); }
+            if (currentCaller) {
+                const nodeId = currentCaller.nodeId;
+                const refusal = workflowLaneRefusal(nodeId, tool.name) ?? readOnlyRunRefusal(opts.owner, tool.name);
+                if (refusal) return { content: [{ type: 'text', text: `REFUSED: ${refusal}` }], isError: true };
+                const gate = taintedMichiToolGate(nodeId, tool.name, args[1], true);
+                if (gate.kind === 'refuse') return { content: [{ type: 'text', text: `REFUSED: ${gate.reason}` }], isError: true };
+                if (gate.kind === 'ask') {
+                    const refused = await askBeforeTaintedTool(piAskUserChannel(opts.requestUserInput, args[2] as AbortSignal | undefined),
+                        tool.name, args[1], gate.reason, opts.cwd);
+                    if (refused) return refused;
+                    const current = caller();
+                    if (!currentCaller.turnId || current?.nodeId !== currentCaller.nodeId || current.ownerUserId !== currentCaller.ownerUserId
+                        || current.botId !== currentCaller.botId || current.turnId !== currentCaller.turnId) {
+                        return { content: [{ type: 'text', text: 'The requesting Bot turn ended; the tool did not run.' }], isError: true };
+                    }
+                }
+            }
+            return currentCaller
+                ? withHostApprovalCall({ toolName: tool.name, input: args[1], cwd: opts.cwd }, () => tool.execute(...args))
+                : tool.execute(...args);
+        } }));
 }
 
 /**

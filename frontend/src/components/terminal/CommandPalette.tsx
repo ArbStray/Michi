@@ -1,17 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useChatStore, useChatNodesSnapshot, selectAllChats } from '../../state/chatStore';
-import { selectionActionState } from '../../lib/treeContextMenu';
 import { isVisibleConversationNode } from '../../state/conversationVisibility';
 import { threadDisplayTitle } from '../../state/displayTitle';
-import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThreads, startNewCompanionConversation, Command, CommandGroup, PageId, type CompanionCommands, type MatchRange } from '../../state/commands';
+import { buildCommands, commandScore, matchRanges, rankCommands, selectRecentThreads, Command, CommandGroup, PageId, type MatchRange } from '../../state/commands';
 import { addToHomeDraft } from '../../state/homeDraft';
 import { workspacesByRecentUse } from '../../state/home/homeWorkspaceOrder';
 import { useNodeSearch } from '../../state/useNodeSearch';
 import { useStructureComplete } from '../../state/structureCompleteness';
 import { type NodeGroupedResult, type NodeGroupedSnippet } from '../../services/api';
 import { relativeTime } from '../../lib/relativeTime';
-import { requestDigest } from '../../lib/digestPrompt';
-import { usePrefs } from '../../state/prefs';
+import { openBotConversation } from '../../state/bots/botDestination';
 import { ModalShell } from '../ui/ModalShell';
 import { MenuItem } from '../ui/Popover';
 import { KeyHints, type KeyHint } from '../ui/KeyHints';
@@ -20,24 +18,20 @@ import { TreePrefetchContext, TREE_PREFETCH_INTENT_MS } from '../../state/treePr
 import { CommandIconGlyph } from './commandIcons';
 import { RetryIcon } from './icons';
 import { isSystemWorkspace, systemWorkspaceIds, withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
-import { adoptCompanionSnapshot, useCompanion, useCompanionAssistant } from '../../state/companion/companionStore';
-import { openCompanionPanel } from '../../state/companion/companionPanel';
+import { useCompanion, useCompanionAssistant } from '../../state/companion/companionStore';
 import { useCompanionName } from '../../state/companion/companionName';
-import { CompanionApiError, checkCompanionNow, patchCompanionSettings } from '../../services/api/companion';
-import { OPEN_SETTINGS_SECTION_EVENT } from './scheduled/metaAgent/metaAgentNav';
-import { toast } from 'sonner';
-import { requestAllTasks } from '../../state/pages/allTasksNav';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { backendConnectionIdForWorkspace } from '../../config/backendConnections';
 import { workspaceRemoteNote } from '../WorkspaceLocation';
-import { exportPanelEvent, revealWorkspaceEvent } from '../../state/appEvents';
-import { setTemporaryChatDraft } from '../../state/temporaryChatDraft';
+import { revealWorkspaceEvent } from '../../state/appEvents';
 import { isImeComposing } from '../../lib/ime';
-import { openTerminal } from './openTerminal';
 import { searchSettings } from './rail/settingsSearch';
 import { requestSettings } from './rail/settingsRequests';
 import { settingsGroupTitle, shownSettingsPages } from './rail/settingsPages';
 import { getElectron } from '../../lib/electronBridge';
+import { useCommandContext } from './useCommandContext';
+import { openCompanionPanel } from '../../state/companion/companionPanel';
+import { useKeymap } from '../../state/keymap';
 import { useWorkflowsSettingsShown } from '../../state/workflowScriptsAvailability';
 
 /** A match is words on the accent: the accent button's fill and ink (TK-04), which read with any picked accent. */
@@ -215,27 +209,29 @@ export default function CommandPalette({
   setPage: (p: PageId) => void;
   activePage: PageId;
 }) {
-  const {
-    activeProject,
-    projects,
-    selection,
-    clearSelection,
-    openPane,
-    createDigest,
-    createMergedChat,
-    createThread,
-    activateTree,
-    archiveTree,
-    unarchiveTree,
-    selectProject,
-    revealNode,
-    focusedPane,
-    cancelStream,
-    openTerminalPane,
-    agentStatus,
-  } = useChatStore();
+  const store = useChatStore();
+  const { activeProject, projects, revealNode, selectProject, activateTree, agentStatus } = store;
   const nodesSnapshot = useChatNodesSnapshot();
-  const digestEnabled = usePrefs().prefs.digestEnabled === true;
+  const getContext = useCommandContext(activePage, setPage, onClose, store, (id) => nodesSnapshot[id]);
+  const context = getContext();
+  const { companion } = context;
+  const keymap = useKeymap();
+  const botModeEnabled = context.botModeEnabled;
+  // In Bot mode a Bot's conversation opens there (D13): its task or a branch in the current Bot's right
+  // panel, a main chat as that Bot. From any other area, and for one Bot mode has not read, it opens the way
+  // a notification or a link opens it (revealNode: the Bots area, owner 2026-12-18), with no
+  // workspace switch here. Every row that opens a conversation asks here first; any other
+  // conversation opens as it always has.
+  const inBotMode = botModeEnabled && activePage === 'bots';
+  const openInBotMode = useCallback((nodeId: string, messageId?: string): boolean => {
+    if (!botModeEnabled) return false;
+    if (!(inBotMode && openBotConversation(nodeId, { messageId }))) {
+      if (!nodesSnapshot[nodeId]?.botId) return false;
+      revealNode(nodeId, { messageId });
+    }
+    onClose();
+    return true;
+  }, [botModeEnabled, inBotMode, nodesSnapshot, revealNode, onClose]);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -293,9 +289,10 @@ export default function CommandPalette({
 
   /** Navigate to a node-grouped search result: its node, or one message in it. */
   const navigateToNodeResult = useCallback((r: NodeGroupedResult, messageId?: string) => {
+    if (openInBotMode(r.nodeId, messageId)) return;
     revealNode(r.nodeId, { workspaceId: r.workspaceId, messageId });
     onClose();
-  }, [revealNode, onClose]);
+  }, [revealNode, onClose, openInBotMode]);
 
   const allChats = useMemo(() => selectAllChats({ projects: userProjects, nodes: nodesSnapshot }), [userProjects, nodesSnapshot]);
 
@@ -313,47 +310,7 @@ export default function CommandPalette({
         .map((p) => ({ id: p.id, name: p.name, remoteNote: workspaceRemoteNote(p.backendConnectionId, connections) })),
     [userProjects, activeProject, connections, workspaceRank],
   );
-  // The agent's rows (DESIGN-v2 §1.2). Chat needs only the conversation, not
-  // the Companion's state: a backend without an assistant has none. Check-ins
-  // act on that state, so they show once it has loaded.
   const name = useCompanionName();
-  const snapshotLoaded = companionState.availability === 'available' && !!companionState.snapshot;
-  const companionPaused = companionState.snapshot?.settings.paused ?? false;
-  const conversationNodeId = assistant.info?.nodeId ?? companionState.snapshot?.conversation?.nodeId;
-  const companion = useMemo<CompanionCommands | undefined>(() => (assistant.status === 'unsupported' ? undefined : {
-    name,
-    ask: () => { onClose(); openCompanionPanel({ tab: 'chat', focusComposer: true }); },
-    today: () => { onClose(); openCompanionPanel({ tab: 'today' }); },
-    newConversation: () => {
-      onClose();
-      startNewCompanionConversation(conversationNodeId).catch((error: unknown) => {
-        toast.error(`Couldn’t start a new conversation: ${error instanceof Error ? error.message : 'unknown error'}`);
-      });
-    },
-    settings: () => {
-      onClose();
-      window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_SECTION_EVENT, { detail: { section: 'companion' } }));
-    },
-    ...(snapshotLoaded ? { checkIns: {
-      checkNow: () => {
-        onClose();
-        checkCompanionNow().then(() => { toast(`${name}: checking now`); }, (error: unknown) => {
-          toast.error(error instanceof CompanionApiError && error.code === 'not_owner'
-            ? 'Another Michi window is doing the checking'
-            : `Couldn’t check now: ${error instanceof Error ? error.message : 'unknown error'}`);
-        });
-      },
-      paused: companionPaused,
-      togglePause: () => {
-        onClose();
-        patchCompanionSettings({ paused: !companionPaused }).then((snapshot) => {
-          adoptCompanionSnapshot(snapshot);
-          toast(snapshot.settings.paused ? `${name} is off` : `${name} is on`);
-        }, (error: unknown) => { toast.error(`Couldn’t turn ${name} ${companionPaused ? 'on' : 'off'}: ${error instanceof Error ? error.message : 'unknown error'}`); });
-      },
-    } } : {}),
-  }), [assistant.status, snapshotLoaded, companionPaused, conversationNodeId, name, onClose]);
-
   const switchWorkspace = useCallback(
     (projectId: string) => {
       openWorkspaceFromPalette(projectId, { selectProject, setPage, onClose });
@@ -393,61 +350,10 @@ export default function CommandPalette({
     onClose();
   }, [activeProjectId, selectProject, activateTree, setPage, onClose]);
 
-  const cmds = useMemo<Command[]>(
-    () =>
-      buildCommands({
-        activePage,
-        focusedChat: activePage === 'dashboard' && focusedPane ? nodesSnapshot[focusedPane] : undefined,
-        cancelStream,
-        selection,
-        allChats,
-        switchProject: selectProject,
-        workspaces,
-        switchWorkspace,
-        hasActiveProject: !!activeProject,
-        setPage: (p) => { setPage(p); onClose(); },
-        canMergeSelection: !!activeProject && selectionActionState({ ids: Array.from(selection), project: activeProject, nodes: nodesSnapshot }).canWeave,
-        fanoutFromSelection: () => {
-          if (selection.size < 2) return;
-          void createMergedChat(Array.from(selection)).then((nodeId) => {
-            openPane(nodeId);
-            clearSelection();
-            setPage('dashboard');
-            onClose();
-          }).catch(() => {});
-        },
-        digestFromSelection: () => {
-          if (!activeProject) return;
-          const ids = Array.from(selection);
-          requestDigest(activeProject.id, ids);
-          onClose();
-        },
-        digestEnabled,
-        exportSelection: () => {
-          exportPanelEvent.dispatch({});
-          onClose();
-        },
-        clearSelection: () => { clearSelection(); onClose(); },
-        openChat: (id) => {
-          revealNode(id);
-          onClose();
-        },
-        createThread: () => { setPage('home'); onClose(); },
-        createTemporaryChat: () => { setTemporaryChatDraft(true); setPage('home'); onClose(); },
-        openTerminal: threadProject ? () => { onClose(); openTerminal(openTerminalPane); } : undefined,
-        recentThreads,
-        openThread,
-        activateTree: (treeId) => { activateTree(treeId); onClose(); },
-        archiveTree: (treeId) => { archiveTree(treeId); onClose(); },
-        unarchiveTree: (treeId) => { unarchiveTree(treeId); onClose(); },
-        activeTreeId: threadProject?.activeTreeId ?? null,
-        liveTrees,
-        archivedTrees,
-        openAllTasks: () => { requestAllTasks(); onClose(); },
-        companion,
-      }),
-    [activePage, focusedPane, cancelStream, selection, nodesSnapshot, allChats, revealNode, selectProject, activeProject, setPage, onClose, clearSelection, createDigest, digestEnabled, openPane, createMergedChat, createThread, recentThreads, openThread, activateTree, archiveTree, unarchiveTree, liveTrees, archivedTrees, workspaces, switchWorkspace, companion, threadProject, openTerminalPane],
-  );
+  const cmds = useMemo<Command[]>(() => buildCommands({
+    ...context, allChats, workspaces, switchWorkspace, openBotConversation: openInBotMode,
+    recentThreads, openThread, liveTrees, archivedTrees,
+  }, keymap), [context, allChats, workspaces, switchWorkspace, openInBotMode, recentThreads, openThread, liveTrees, archivedTrees, keymap]);
   // Settings by name or by the words Settings' own search knows (its index,
   // settingsSearch.ts), over the pages this window lists. Picking one opens
   // Settings there and points at the setting, as a pick in Settings does.

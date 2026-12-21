@@ -56,7 +56,9 @@ async function installation() {
   copyFileSync(path.join(REPO, 'bin/lib/node-select.sh'), path.join(work, 'bin/lib/node-select.sh'));
   chmodSync(path.join(work, 'bin/michi'), 0o755);
   const { engines } = JSON.parse(readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'fake-michi', version: '1.0.0', private: true, engines, scripts: { 'remote:setup': 'node -e ""' } }));
+  // The build records which checkout it was told to reuse, as an update does.
+  writeFileSync(path.join(work, 'record-reuse.cjs'), "require('node:fs').writeFileSync(require('node:path').join(process.env.HOME, 'reuse-from.txt'), process.env.MICHI_REUSE_FROM ?? '');\n");
+  writeFileSync(path.join(work, 'package.json'), JSON.stringify({ name: 'fake-michi', version: '1.0.0', private: true, engines, scripts: { 'remote:setup': 'node record-reuse.cjs' } }));
   const first = commit(work, SERVER, 'first');
   const old = path.join(home, '.local/share/michi/devdesktop/source');
   git(root, 'clone', '-q', '--branch', 'dev', source, old);
@@ -95,6 +97,11 @@ test('michi update builds the new revision beside the running backend and switch
     const record = JSON.parse(readFileSync(path.join(fixture.home, '.michi/remote-installation.json'), 'utf8'));
     assert.equal(record.serverPath, path.join(path.dirname(path.dirname(link)), 'backend/dist/server.js'));
     assert.equal(readlinkSync(currentLink(fixture.home)), path.dirname(path.dirname(link)), 'current follows the running build');
+    // The new checkout is cloned from the running one, which is told it may reuse it.
+    const release = path.dirname(path.dirname(link));
+    assert.equal(git(release, 'remote', 'get-url', 'origin'), fixture.env.MICHI_REMOTE_SOURCE_URL);
+    assert.equal(readFileSync(path.join(fixture.home, 'reuse-from.txt'), 'utf8'), fixture.old);
+    assert.doesNotMatch(git(fixture.old, 'show-ref'), /refs\/michi\/update\//, 'the fetch leaves no ref behind');
     assert.match(fixture.michi('update').stdout, /already at dev/);
     assert.deepEqual(releaseRevisions(fixture.home), [second], 'the stale attempt is removed');
     assert.ok(existsSync(fixture.old), 'the replaced build stays for rollback');

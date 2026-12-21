@@ -199,6 +199,7 @@ export class ChatHub {
   }
 
   constructor(opts: {
+    botServices?: import('../services/bots').BotServices;
     retentionMs?: number;
     persistence?: TurnPersistence;
     workspaceIdForNode?: (nodeId: string) => string | null;
@@ -301,6 +302,7 @@ export class ChatHub {
       memoryInjector: this.memoryInjector,
       instructionsInjector: this.instructionsInjector,
       delegationInjector: this.delegationInjector,
+      botServices: opts.botServices,
       isAssistantNode: this.isAssistantNode,
       assistantPurposeOf: this.assistantPurposeOf,
       recordUntrusted: this.recordUntrusted,

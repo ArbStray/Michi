@@ -38,8 +38,15 @@ export const SUBMIT_RESULT_DESCRIPTION = 'Hand in this workflow step\'s result: 
 
 const AJV_OPTIONS = { allErrors: true, strict: false, validateFormats: false } as const;
 // Checks step schemas against the secure meta-schema and words errors; it compiles nothing else.
-const metaAjv = new Ajv(AJV_OPTIONS);
-const secure = metaAjv.compile(secureMetaSchema);
+// Built at the first step schema: compiling the meta-schema at import cost the server's boot ~30 ms.
+let meta: { ajv: Ajv; secure: ValidateFunction } | null = null;
+function metaAjv(): { ajv: Ajv; secure: ValidateFunction } {
+  if (!meta) {
+    const ajv = new Ajv(AJV_OPTIONS);
+    meta = { ajv, secure: ajv.compile(secureMetaSchema) };
+  }
+  return meta;
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -64,7 +71,8 @@ export function checkStepSchema(raw: unknown): SchemaCheck {
   let text: string;
   try { text = JSON.stringify(schema); } catch { return { ok: false, message: 'schema must be plain JSON' }; }
   if (text.length > SCHEMA_TEXT) return { ok: false, message: `schema is longer than ${SCHEMA_TEXT} characters` };
-  if (!secure(schema)) return { ok: false, message: `schema is not safe to check: ${clip(metaAjv.errorsText(secure.errors, { dataVar: 'schema' }), ERRORS_TEXT)}` };
+  const { ajv, secure } = metaAjv();
+  if (!secure(schema)) return { ok: false, message: `schema is not safe to check: ${clip(ajv.errorsText(secure.errors, { dataVar: 'schema' }), ERRORS_TEXT)}` };
   try {
     // Each step schema on an instance of its own: Ajv keeps every schema it compiles and registers its $id,
     // so a shared one would grow with each step and refuse a second copy of a schema that has $id.
@@ -134,7 +142,7 @@ export class StructuredStepResult {
   private check(value: unknown): string | null {
     if (!record(value)) return 'The result must be a JSON object';
     if (this.validate(value)) return null;
-    return `It does not match the schema: ${clip(metaAjv.errorsText(this.validate.errors, { dataVar: 'value' }), ERRORS_TEXT)}`;
+    return `It does not match the schema: ${clip(metaAjv().ajv.errorsText(this.validate.errors, { dataVar: 'value' }), ERRORS_TEXT)}`;
   }
 
   private take(value: unknown): void {

@@ -1,6 +1,9 @@
 import type { ChatPermissionMode } from 'michi-shared';
 import type { RuntimeOwnerMode, RuntimeToolProfile } from '../../contract/types';
 import type { ClaudeAdapterOptions } from './claudeAdapterOptions';
+import { botProfile } from '../../core/botProfile';
+
+export const CLAUDE_BOT_SCHEDULING_TOOLS = ['CronCreate', 'CronDelete', 'CronList', 'CronUpdate', 'CronGet', 'ScheduleWakeup'] as const;
 
 /**
  * How a Claude session enforces the host's restricted profile
@@ -64,7 +67,9 @@ export function claudeSpawnPolicy(
       isolateSettings: true,
       restrictedMode: true,
     }
-    : { permissionMode: mode === 'interactive' && (!toolProfile || (toolProfile.assistant === true && !toolProfile.allowedToolNames)) && permissionMode === 'yolo' ? 'bypassPermissions' : 'default' };
+    : botProfile(toolProfile)
+      ? { permissionMode: 'default', disallowedTools: CLAUDE_BOT_SCHEDULING_TOOLS }
+      : { permissionMode: mode === 'interactive' && (!toolProfile || (toolProfile.assistant === true && !toolProfile.allowedToolNames)) && permissionMode === 'yolo' ? 'bypassPermissions' : 'default' };
 }
 
 /**

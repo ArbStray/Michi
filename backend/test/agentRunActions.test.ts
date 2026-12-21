@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +13,10 @@ import {
   AgentRunInvocationMode,
   edgeRowId,
   type EffectiveAgentDefinitionV1,
+  type RuntimeProfileV1,
 } from 'michi-shared';
+import * as runtimeRegistry from '../src/agents/registry';
+import type { AgentRuntime } from '../src/agents/types';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { applyWorkspaceCommands } from '../src/services/domainCommands';
 import { AgentRunActionError, AgentRunActionsService } from '../src/services/agentRunActions';
@@ -79,6 +82,11 @@ describe('AgentRunActionsService', () => {
     initDb();
     idCounts = {};
     server = null;
+    mock.method(runtimeRegistry, 'getRuntime', (id: string) => ({
+      id,
+      checkAvailability: () => ({ available: true }),
+      listModels: async () => [{ id: 'run-model' }],
+    } as AgentRuntime));
     getDb().prepare('INSERT INTO workspaces (id, name, owner_user_id, active_tree_id, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)')
       .run('ws-a', 'A', 'owner-a', 'tree-parent');
     getDb().prepare('INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
@@ -100,6 +108,7 @@ describe('AgentRunActionsService', () => {
     delete process.env.MICHI_CLOUD;
     closeDb();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    mock.restoreAll();
   });
 
   function runs(): AgentRunsRepository {
@@ -114,7 +123,7 @@ describe('AgentRunActionsService', () => {
     });
   }
 
-  test('creates one ordinary child Branch with only the explicitly selected Run context and leaves the Run separate', () => {
+  test('creates one ordinary child Branch with only the explicitly selected Run context and leaves the Run separate', async () => {
     const repository = runs();
     const run = repository.createRun(runInput('spawn-parented', 'parent-node'));
     const resultBundle = {
@@ -126,8 +135,8 @@ describe('AgentRunActionsService', () => {
       .run(JSON.stringify(resultBundle), run.id);
     const service = actions(repository);
 
-    const first = service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
-    const replay = service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
+    const first = await service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
+    const replay = await service.continueAsBranch('owner-a', run.id, continueRequest(), 'continue-1');
 
     assert.deepEqual(replay, first);
     assert.equal(first.mode, 'branch');
@@ -146,10 +155,81 @@ describe('AgentRunActionsService', () => {
     assert.equal((getDb().prepare('SELECT COUNT(*) AS count FROM agent_runs').get() as any).count, 1);
   });
 
-  test('names the child Branch edge as every edge writer does, so a window can delete it', () => {
+  function nodeProfile(nodeId: string) {
+    return { ...(getDb().prepare('SELECT runtime_id, provider_id, model_id, reasoning, service_tier FROM nodes WHERE id = ?')
+      .get(nodeId) as Record<string, unknown>) };
+  }
+
+  function attempt(repository: AgentRunsRepository, runId: string, profile: RuntimeProfileV1, profileIndex: number) {
+    return repository.createAttempt({
+      operationId: `attempt-${runId}-${profileIndex}`, ownerUserId: 'owner-a', runId, profileIndex,
+      runtimeProfile: profile, recoveryEnvelope: null,
+    });
+  }
+
+  test('continues with the last actual fallback attempt profile even after the active attempt is cleared', async () => {
+    getDb().prepare("UPDATE nodes SET runtime_id = 'codex', model_id = 'parent-model', reasoning = 'low' WHERE id = 'parent-node'").run();
+    const repository = runs();
+    const run = repository.createRun(runInput('spawn-fallback-profile', 'parent-node'));
+    attempt(repository, run.id, { version: 1, runtimeId: 'codex', modelId: 'parent-model' }, 0);
+    const latest = attempt(repository, run.id, {
+      version: 1, runtimeId: 'claude', providerId: 'run-provider', modelId: 'run-model', reasoning: 'high', serviceTier: 'fast',
+    }, 1);
+    getDb().prepare("UPDATE agent_run_attempts SET status = 'failed', completed_at = started_at WHERE id = ?").run(latest.id);
+    getDb().prepare("UPDATE agent_runs SET status = 'failed', active_attempt_id = NULL, completed_at = created_at WHERE id = ?").run(run.id);
+
+    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-profile');
+
+    assert.deepEqual(nodeProfile(branch.nodeId), {
+      runtime_id: 'claude', provider_id: 'run-provider', model_id: 'run-model', reasoning: 'high', service_tier: 'fast',
+    });
+    assert.equal(branch.parentNodeId, 'parent-node');
+  });
+
+  for (const parentNodeId of ['parent-node', null]) {
+    test(`uses the effective definition without attempts for a ${parentNodeId ? 'branch' : 'new thread'}`, async () => {
+      const repository = runs();
+      const input = runInput(`spawn-definition-${parentNodeId}`, parentNodeId);
+      input.effectiveDefinition = { ...definition, runtimeProfile: {
+        version: 1, runtimeId: 'pi', providerId: 'run-provider', modelId: 'run-model', reasoning: 'medium', serviceTier: 'fast',
+      } };
+      const run = repository.createRun(input);
+      const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-definition');
+      assert.deepEqual(nodeProfile(branch.nodeId), {
+        runtime_id: 'pi', provider_id: 'run-provider', model_id: 'run-model', reasoning: 'medium', service_tier: 'fast',
+      });
+    });
+  }
+
+  for (const unavailable of ['unregistered', 'uninstalled', 'missing-model', 'empty-catalog', 'catalog-error', 'catalog-hangs']) {
+    test(`keeps parent inheritance when the last attempt is ${unavailable}`, async () => {
+      mock.method(runtimeRegistry, 'getRuntime', () => unavailable === 'unregistered' ? undefined : ({
+        id: 'claude',
+        checkAvailability: () => ({ available: unavailable !== 'uninstalled' }),
+        listModels: async () => {
+          if (unavailable === 'catalog-error') throw new Error('catalog unavailable');
+          if (unavailable === 'catalog-hangs') return new Promise<never>(() => {});
+          return unavailable === 'empty-catalog' ? [] : [{ id: 'other-model' }];
+        },
+      } as AgentRuntime));
+      const repository = runs();
+      const run = repository.createRun(runInput(`spawn-${unavailable}`, 'parent-node'));
+      attempt(repository, run.id, { version: 1, runtimeId: 'claude', modelId: 'run-model', serviceTier: 'fast' }, 1);
+      if (unavailable === 'catalog-hangs') mock.timers.enable({ apis: ['setTimeout'] });
+      const pending = actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-unavailable');
+      if (unavailable === 'catalog-hangs') { mock.timers.tick(5_000); mock.timers.reset(); }
+      const branch = await pending;
+      assert.deepEqual(nodeProfile(branch.nodeId), {
+        runtime_id: null, provider_id: null, model_id: null, reasoning: null, service_tier: null,
+      });
+      assert.equal(branch.parentNodeId, 'parent-node');
+    });
+  }
+
+  test('names the child Branch edge as every edge writer does, so a window can delete it', async () => {
     const repository = runs();
     const run = repository.createRun(runInput('spawn-edge', 'parent-node'));
-    const branch = actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-edge');
+    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-edge');
     const id = edgeRowId('branch', 'parent-node', branch.nodeId);
     const edgeIds = () => getDb().prepare('SELECT id FROM edges WHERE target_node_id = ?').all(branch.nodeId).map((row: any) => row.id);
     assert.deepEqual(edgeIds(), [id]);
@@ -157,11 +237,11 @@ describe('AgentRunActionsService', () => {
     assert.deepEqual(edgeIds(), []);
   });
 
-  test('a Branch of a Scheduled-only or maintenance parent keeps its restriction, as every branch does', () => {
+  test('a Branch of a Scheduled-only or maintenance parent keeps its restriction, as every branch does', async () => {
     getDb().prepare("UPDATE nodes SET scheduled_only_job_id = 'job-s', maintenance_job_id = 'job-m' WHERE id = 'parent-node'").run();
     const repository = runs();
     const run = repository.createRun(runInput('spawn-restricted', 'parent-node'));
-    const branch = actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-restricted');
+    const branch = await actions(repository).continueAsBranch('owner-a', run.id, continueRequest(), 'continue-restricted');
     assert.deepEqual(
       { ...(getDb().prepare('SELECT scheduled_only_job_id, maintenance_job_id FROM nodes WHERE id = ?').get(branch.nodeId) as Record<string, unknown>) },
       { scheduled_only_job_id: 'job-s', maintenance_job_id: 'job-m' },
@@ -170,20 +250,20 @@ describe('AgentRunActionsService', () => {
       'message-parent');
   });
 
-  test('offers an actionable missing-Parent error and idempotently creates a new-thread fallback', () => {
+  test('offers an actionable missing-Parent error and idempotently creates a new-thread fallback', async () => {
     const repository = runs();
     const run = repository.createRun(runInput('spawn-missing-parent', 'parent-node'));
     getDb().prepare('UPDATE nodes SET deleted_at = 10 WHERE id = ?').run('parent-node');
     const service = actions(repository);
 
-    assert.throws(
-      () => service.continueAsBranch('owner-a', run.id, continueRequest('error'), 'continue-error'),
+    await assert.rejects(
+      async () => service.continueAsBranch('owner-a', run.id, continueRequest('error'), 'continue-error'),
       (error) => error instanceof AgentRunActionError
         && error.code === 'parent_unavailable'
         && /new thread/.test(error.message),
     );
-    const first = service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
-    const replay = service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
+    const first = await service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
+    const replay = await service.continueAsBranch('owner-a', run.id, continueRequest('new_thread'), 'continue-fallback');
     assert.deepEqual(replay, first);
     assert.equal(first.mode, 'new_thread');
     assert.equal(first.parentNodeId, null);
@@ -210,8 +290,8 @@ describe('AgentRunActionsService', () => {
       () => service.saveAsAgent('owner-b', run.id, { version: 1, workspaceId: 'ws-a' }, 'wrong-owner'),
       (error) => error instanceof AgentRunActionError && error.code === 'not_found',
     );
-    assert.throws(
-      () => service.continueAsBranch('owner-a', run.id, { ...continueRequest(), workspaceId: 'ws-b' }, 'wrong-workspace'),
+    await assert.rejects(
+      async () => service.continueAsBranch('owner-a', run.id, { ...continueRequest(), workspaceId: 'ws-b' }, 'wrong-workspace'),
       (error) => error instanceof AgentRunActionError && error.code === 'not_found',
     );
   });

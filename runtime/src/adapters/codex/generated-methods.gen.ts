@@ -26,6 +26,8 @@ import type { InitializeParams } from './generated/InitializeParams';
 import type { InitializeResponse } from './generated/InitializeResponse';
 import type { AccountLoginCompletedNotification } from './generated/v2/AccountLoginCompletedNotification';
 import type { AccountRateLimitsUpdatedNotification } from './generated/v2/AccountRateLimitsUpdatedNotification';
+import type { AccountSessionsAddParams } from './generated/v2/AccountSessionsAddParams';
+import type { AccountSessionsAddResponse } from './generated/v2/AccountSessionsAddResponse';
 import type { AccountSessionsListParams } from './generated/v2/AccountSessionsListParams';
 import type { AccountSessionsSwitchParams } from './generated/v2/AccountSessionsSwitchParams';
 import type { AccountSessionsSwitchResponse } from './generated/v2/AccountSessionsSwitchResponse';
@@ -325,6 +327,8 @@ import type { ThreadGoalSetResponse } from './generated/v2/ThreadGoalSetResponse
 import type { ThreadGoalUpdatedNotification } from './generated/v2/ThreadGoalUpdatedNotification';
 import type { ThreadGuardianReviewParams } from './generated/v2/ThreadGuardianReviewParams';
 import type { ThreadGuardianReviewResponse } from './generated/v2/ThreadGuardianReviewResponse';
+import type { ThreadImageReadParams } from './generated/v2/ThreadImageReadParams';
+import type { ThreadImageReadResponse } from './generated/v2/ThreadImageReadResponse';
 import type { ThreadIncrementElicitationParams } from './generated/v2/ThreadIncrementElicitationParams';
 import type { ThreadIncrementElicitationResponse } from './generated/v2/ThreadIncrementElicitationResponse';
 import type { ThreadInjectItemsParams } from './generated/v2/ThreadInjectItemsParams';
@@ -550,6 +554,7 @@ export interface CodexClientRequestMap {
   'thread/metadata/list': { params: ThreadMetadataListParams; result: ThreadMetadataListResponse };
   'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse };
   'thread/items/read': { params: ThreadItemsReadParams; result: ThreadItemsReadResponse };
+  'thread/images/read': { params: ThreadImageReadParams; result: ThreadImageReadResponse };
   'thread/guardianReview': { params: ThreadGuardianReviewParams; result: ThreadGuardianReviewResponse };
   'thread/inject_items': { params: ThreadInjectItemsParams; result: ThreadInjectItemsResponse };
   'thread/prepareApprovedPlan': { params: ThreadPrepareApprovedPlanParams; result: ThreadPrepareApprovedPlanResponse };
@@ -637,6 +642,7 @@ export interface CodexClientRequestMap {
   'account/gcp/setup': { params: GcpSetupParams; result: GcpSetupResponse };
   'account/bedrock/checkGovCloudRequirements': { params: BedrockCheckGovCloudRequirementsParams; result: BedrockCheckGovCloudRequirementsResponse };
   'account/login/cancel': { params: CancelLoginAccountParams; result: CancelLoginAccountResponse };
+  'accountSession/add': { params: AccountSessionsAddParams; result: AccountSessionsAddResponse };
   'accountSession/list': { params: AccountSessionsListParams; result: unknown };
   'accountSession/switch': { params: AccountSessionsSwitchParams; result: AccountSessionsSwitchResponse };
   'account/logout': { params: undefined; result: unknown };

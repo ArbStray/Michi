@@ -93,7 +93,9 @@ describe('chat permission keys', () => {
     michiPermissionPolicy.grant({ owner, ownerUserId: 'alice', toolName: 'Edit' });
     assert.equal(michiPermissionPolicy.resetToken!(owner, 'alice'), 'token-n-1');
     // The keys of every store call, however often or in whatever order the policy reads.
+    // getNode tells a Bot conversation, whose mode is its node's (permissionPolicy botNodeRow).
     assert.deepEqual(new Set(calls.map((call) => call.join(' '))), new Set([
+      'getNode n-1',
       'getMode n-1 alice',
       'hasGrant n-1 bash alice',
       'grant n-1 edit alice',

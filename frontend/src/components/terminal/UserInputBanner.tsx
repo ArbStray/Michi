@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
+import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent } from 'react';
 import { animate, motion, type AnimationPlaybackControls } from 'motion/react';
 import { formFieldValueText, type UserInputApproval } from 'michi-shared';
 import type { UserInputRequest } from '../../state/chatTypes';
@@ -12,6 +12,7 @@ import MarkdownContent from '../MarkdownContent';
 import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../markdownProse';
 import { ChatIcon, CheckIcon } from './icons';
 import { NeedsYouChip } from './chatBlocks/NeedsYouChip';
+import { WORKFLOW_NEEDS_YOU_CHIP } from './workflows/workflowPresentation';
 import { ApprovalBody, drawsApproval } from './chatBlocks/ApprovalBody';
 import { ApprovalTextDiff } from './chatBlocks/ApprovalTextDiff';
 import { Button } from '../ui/controls';
@@ -24,6 +25,8 @@ import './UserInputBanner.css';
 
 /** A question's form field (a number, a slider, a time...): Mantine, loaded the first time a card has one. */
 const AskFieldControl = lazy(() => import('./AskFieldControl'));
+/** Arrows move between option tiles in reading order. */
+const MOVE_KEYS: Readonly<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
 /**
  * What sending an answer returns. A promise that rejects or resolves `false`
@@ -369,8 +372,7 @@ function QuestionBody({ text, shape, focusable, onResize }: {
 }
 
 /**
- * The question says itself once: a top row with its header as a quiet kicker
- * and the Needs you chip, then its body at the card's full width.
+ * The waiting state first, then the question at the card's full width.
  */
 function QuestionHeader({ text, header, shape, multiSelect, focusable, onResize }: {
   text: string;
@@ -383,8 +385,11 @@ function QuestionHeader({ text, header, shape, multiSelect, focusable, onResize 
   return (
     <div className="ask-card-qheader">
       <div className="ask-card-meta">
-        <span className="ask-card-kicker">{header || 'Question'}</span>
-        <NeedsYouChip />
+        <span className="ask-card-status">
+          <span className="ask-card-status-dot" aria-hidden="true" />
+          {WORKFLOW_NEEDS_YOU_CHIP.label}
+        </span>
+        {header && <span className="ask-card-kicker">{header}</span>}
       </div>
       <QuestionBody text={text} shape={shape} focusable={focusable} onResize={onResize} />
       {multiSelect && <span className="ask-card-hint">Select all that apply</span>}
@@ -857,6 +862,7 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
   const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
   const measuredRef = useRef(false);
   const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusAfterStep = useRef(false);
   const [qWidth, setQWidth] = useState<number | undefined>(undefined);
   const [viewH, setViewH] = useState<number | undefined>(undefined);
   /** Bumped when a question's own content changes height (a long fact opened or closed). */
@@ -906,6 +912,10 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
   useLayoutEffect(() => {
     const item = questionRefs.current[safeIdx];
     if (!item) return;
+    if (focusAfterStep.current) {
+      focusAfterStep.current = false;
+      (item.querySelector<HTMLElement>('.ask-card-options') ?? item).focus();
+    }
     setViewH(item.offsetHeight + 2);
     if (!measuredRef.current) {
       measuredRef.current = true;
@@ -1086,10 +1096,49 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
     SENDING_LABEL,
   ];
 
+  const handleOptionKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly || answeringRef.current || event.defaultPrevented || event.repeat
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isImeComposing(event)
+      || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+
+    const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-ask-choice]'));
+    if (/^[1-9]$/.test(event.key)) {
+      const index = Number(event.key) - 1;
+      if (!rows[index]) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (q.options[index]) {
+        toggleOption(q.options[index].label);
+        // Keyboard picks wait for Next, so focus cannot slide into an inert question.
+        if (advanceTimer.current) clearTimeout(advanceTimer.current);
+      } else if (!q.multiSelect && (otherTexts.get(safeIdx) ?? '').trim()) {
+        chooseOther(safeIdx);
+      }
+      rows[index].focus();
+    } else if (MOVE_KEYS[event.key]) {
+      // Tiles wrap into columns, so every arrow walks them in reading order.
+      event.preventDefault();
+      event.stopPropagation();
+      const step = MOVE_KEYS[event.key];
+      const at = rows.indexOf(document.activeElement as HTMLElement);
+      const next = at < 0 ? (step > 0 ? 0 : rows.length - 1)
+        : (at + step + rows.length) % rows.length;
+      rows[next]?.focus();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      const primary = event.currentTarget.closest('.ask-card')?.querySelector<HTMLButtonElement>('.ask-card-submit');
+      if (primary && !primary.disabled) {
+        focusAfterStep.current = !isLastQuestion;
+        primary.click();
+      }
+    }
+  };
+
   return (
     <motion.div
       ref={cardRef}
-      className="ask-card"
+      className="ask-card ask-question-card"
       data-answering={answering ? 'true' : undefined}
       initial={enter ? { opacity: 0, y: 6 } : false}
       animate={{ opacity: 1, y: 0 }}
@@ -1122,6 +1171,7 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                 data-active={active ? 'true' : undefined}
                 aria-hidden={active ? undefined : true}
                 inert={active ? undefined : true}
+                tabIndex={-1}
               >
                 <QuestionHeader
                   text={question.question}
@@ -1150,14 +1200,14 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                 ) : (
                 <div
                   className="ask-card-options"
-                  // Short options keep their own width in a row; longer ones
-                  // take the card's columns, Other counted (cardTiles.ts).
-                  data-flow={areShortOptions(question.options.map((opt) => ({ ...opt, label: recommendedOf(opt.label).label }))) ? '' : undefined}
-                  style={tileStyle(question.options.length + 1)}
                   role={question.multiSelect ? 'group' : 'radiogroup'}
                   aria-label={questionName(question.question, shapes[qi])}
+                  data-flow={areShortOptions(question.options.map((opt) => ({ ...opt, label: recommendedOf(opt.label).label }))) ? '' : undefined}
+                  style={tileStyle(question.options.length + 1)}
+                  tabIndex={active && !readOnly ? 0 : -1}
+                  onKeyDown={(event) => { if (active) handleOptionKey(event); }}
                 >
-                  {question.options.map((opt) => {
+                  {question.options.map((opt, index) => {
                     const chosen = qSelections.has(opt.label);
                     const fading = answering && !chosen;
                     // Shown without its Recommended mark; the answer sent is the label as written.
@@ -1170,6 +1220,7 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                         aria-checked={chosen}
                         tabIndex={active ? 0 : -1}
                         className={`ask-card-opt${chosen ? ' selected' : ''}`}
+                        data-ask-choice=""
                         onClick={() => { if (active) toggleOption(opt.label); }}
                         disabled={readOnly}
                         aria-disabled={busy}
@@ -1180,14 +1231,15 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                         transition={{ duration: DUR.soft, ease: 'linear' }}
                       >
                         {answering && chosen && <AnswerFill />}
-                        <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} aria-hidden="true" />
+                        <span className="ask-card-key" aria-hidden="true">{index + 1}</span>
                         <span className="ask-card-opt-label">
                           <span className="ask-card-opt-name">
                             <InlineMarkdownParagraphs text={shown.label} />
-                            {shown.recommended && <span className="ask-card-rec">Recommended</span>}
                           </span>
                           {opt.description && <span className="ask-card-opt-desc"><InlineMarkdownParagraphs text={opt.description} /></span>}
                         </span>
+                        {question.multiSelect && <span className="ask-card-pick" aria-hidden="true">{chosen && <CheckIcon size="sm" />}</span>}
+                        {shown.recommended && <span className="ask-card-rec">Recommended</span>}
                       </motion.button>
                     );
                   })}
@@ -1205,10 +1257,13 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                     transition={{ duration: DUR.soft, ease: 'linear' }}
                   >
                     {answering && otherOn && <AnswerFill />}
-                    <span className={`ask-card-indicator${question.multiSelect ? ' checkbox' : ''}`} aria-hidden="true" />
+                    <span className="ask-card-key" aria-hidden="true">{question.options.length + 1}</span>
                     <input
                       type="text"
-                      placeholder="Other — type your own…"
+                      // With no options this is the whole answer, not an alternative.
+                      placeholder={question.options.length ? 'Other…' : 'Type your answer…'}
+                      aria-label={question.options.length ? 'Other' : 'Answer'}
+                      data-ask-choice=""
                       value={qOther}
                       tabIndex={active ? 0 : -1}
                       onChange={(e) => { if (active) setOtherText(e.target.value); }}
@@ -1216,14 +1271,27 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
                         if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
                           e.preventDefault();
                           if (isLastQuestion) handleSubmit();
-                          else goToStep(safeIdx + 1);
+                          else {
+                            focusAfterStep.current = true;
+                            goToStep(safeIdx + 1);
+                          }
                         }
                       }}
                       disabled={readOnly}
                       aria-disabled={busy}
                     />
+                    {question.multiSelect && <span className="ask-card-pick" aria-hidden="true">{otherOn && <CheckIcon size="sm" />}</span>}
                   </motion.div>
                 </div>
+                )}
+                {!question.field && !readOnly && (
+                  <div className="ask-card-shortcuts">
+                    <span><kbd>↑↓</kbd> Move</span>
+                    <span aria-hidden="true">·</span>
+                    <span><kbd>{question.options.length === 0 ? '1' : `1–${Math.min(9, question.options.length + 1)}`}</kbd> Pick</span>
+                    <span aria-hidden="true">·</span>
+                    <span><kbd>↵</kbd> {qi < questions.length - 1 ? 'Next' : 'Send'}</span>
+                  </div>
                 )}
               </div>
             );

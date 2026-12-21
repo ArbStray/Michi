@@ -55,6 +55,7 @@ vi.mock('../../state/chatStore', async () => {
 });
 
 vi.mock('../../state/prefs', () => ({
+  usePrefsContext: () => null,
   usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }),
 }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));

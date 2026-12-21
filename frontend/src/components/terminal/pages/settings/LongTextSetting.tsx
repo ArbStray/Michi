@@ -149,7 +149,7 @@ interface VisibleBox { top: number; height: number; keyboard: boolean }
  * The part of the screen the user sees: iOS lays the keyboard over the page
  * and pans to the field rather than resizing it, so a screen sized to the
  * visual viewport keeps its header and the end of its text above the keyboard
- * and the iPhone's form bar.
+ * and its bar.
  */
 function useVisibleBox(): VisibleBox | null {
   const [box, setBox] = useState<VisibleBox | null>(null);

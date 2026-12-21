@@ -429,7 +429,8 @@ describe('useLazyTreeMessages placeholder self-heal', () => {
     expect(nodesRef.current.n2.messages.map((message) => message.text)).toEqual(['other tree']);
   });
 
-  it('joins the loader read already covering the node instead of reading it again', async () => {
+  it('gives the active tree\'s loader its head start and never reads its node again', async () => {
+    vi.useFakeTimers();
     const pending = deferred<ReturnType<typeof completePage>>();
     apiMocks.fetchTreeMessagePage.mockReset().mockReturnValue(pending.promise);
     apiMocks.fetchTreeMessageSnapshot.mockReset();
@@ -439,9 +440,12 @@ describe('useLazyTreeMessages placeholder self-heal', () => {
     const { result } = renderHook(() => useLazyTreeMessages({ hydrated: true, activeProjectId: 'ws-1', projects, nodesRef, dispatch }));
     let healed: Promise<string> | undefined;
     act(() => { healed = result.current.ensureNodeMessages('n1'); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2900); });
+    expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve(completePage([
       { id: 'm', node_id: 'n1', role: 'user', content: 'once', seq: 0, created_at: 1 },
     ])));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     await act(async () => { expect(await healed).toBe('loaded'); });
     expect(apiMocks.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
     expect(apiMocks.fetchTreeMessageSnapshot).not.toHaveBeenCalled();

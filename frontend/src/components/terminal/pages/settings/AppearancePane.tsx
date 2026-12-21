@@ -286,7 +286,7 @@ export function AppearancePane() {
               onChange={(value) => setPref('composerFontSize', value)} />} />}
           <SettingsRow label="Sidebar timestamps"
             control={<Switch on={prefs.showSidebarTimestamps} aria-label="Sidebar timestamps" onChange={(value) => setPref('showSidebarTimestamps', value)} />} />
-          {glass && <SettingsRow label="Window glass" description="Turn off if drawers or ⌘K flicker."
+          {glass && <SettingsRow label="Window glass" description="Turn off if drawers or the command palette flicker."
             control={<Switch on={prefs.windowGlass} aria-label="Window glass" onChange={(value) => setPref('windowGlass', value)} />} />}
           <SettingsRow label="Sidebar glass" labelFor={`${id}-translucency`}
             control={<Range id={`${id}-translucency`} value={prefs.sidebarTranslucency} min={0} max={100} step={2} unit="%"

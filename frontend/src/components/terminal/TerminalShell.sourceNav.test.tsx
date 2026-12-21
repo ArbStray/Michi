@@ -123,7 +123,7 @@ describe('TerminalShell: from a page source to its conversation and back', () =>
     expect(getSourceNavState().back).not.toBeNull();
     fireEvent.click(rail('spaces'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Pages' })).toBeTruthy();
-    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     expect(getSourceNavState().back).toBeNull();
   });

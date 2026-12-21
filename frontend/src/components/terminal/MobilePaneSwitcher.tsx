@@ -8,7 +8,7 @@ import type { PaneLauncherChoice } from '../../state/paneItems';
 import { terminalTargetForWorkspace } from '../../state/terminalTarget';
 import { buildTree, type TreeNode } from '../../state/tree';
 import { paneTitle } from '../../state/paneLabels';
-import { isBlankBranch, isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isBlankBranch, isSidebarConversationNode } from '../../state/conversationVisibility';
 import { useCloseOtherPanes } from '../../state/closeOtherPanes';
 import { boundChatOfPane } from '../../state/boundReviewPanes';
 import { toast } from 'sonner';
@@ -66,10 +66,10 @@ export function MobilePaneSwitcher({ title, titlePaneId, temporary, drawerOpen, 
   const indicator = useBackgroundWorkIndicator(panes, paneItems, focusedPane ?? titlePaneId, activeProject?.id ?? '');
   // The workspace's live nodes, from the node status index: one set until one is added, trashed or restored.
   const alive = useLiveNodeIds(activeProject?.id);
-  // Blank branches remain reachable here after the phone evicts their UI.
+  // Blank branches remain reachable here after the phone evicts their UI. A Bot's conversation is listed only while it is open.
   const selectUnlisted = useCallback((nodes: Record<string, ChatNodeState>) => {
     const unlisted: string[] = [];
-    for (const key of alive) if (!isVisibleConversationNode(nodes[key]) && !isBlankBranch(nodes[key])) unlisted.push(key);
+    for (const key of alive) if (!isSidebarConversationNode(nodes[key]) && !isBlankBranch(nodes[key])) unlisted.push(key);
     return unlisted.sort();
   }, [alive]);
   const unlisted = useStructuralSelector(selectUnlisted, shallowArrayEqual);

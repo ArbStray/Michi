@@ -31,5 +31,13 @@ it('rounds the phone composer family at twice the surface radius, whatever --ui-
   expect(family?.conditions).toEqual([PHONE]);
   expect(family.selectors).toEqual(expect.arrayContaining(['.terminal-composer', '.shell-notice', '.shell-notice-tab', '.t-branch-anchors-list', '.interrupted-notice-list']));
   expect(family.declarations.find(({ prop }) => prop === '--term-composer-radius').value).toBe('calc(var(--ui-radius) * 2)');
-  expect(values(index, ':root', '--term-composer-radius')).toEqual(['0px']);
+  expect(values(index, ':root', '--term-composer-radius')).toEqual(['var(--ui-radius)']);
+});
+
+it('keeps the phone composer free of an accent focus border or ring (owner 2026-12-19)', () => {
+  const mobile = sheet('components/terminal/mobile.css');
+  const at = (prop) => values(mobile, '.terminal-composer', prop, [PHONE]);
+  expect(at('--term-composer-border')).toHaveLength(1);
+  expect(at('--term-composer-border-focus')).toEqual(['var(--term-composer-border)']);
+  expect(at('--term-composer-shadow').join(' ')).not.toContain('--term-accent');
 });

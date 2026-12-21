@@ -101,6 +101,16 @@ test('on the backend the app forked, only its UI token turns Workflows on or off
   assert.equal((await put({ enableScriptWorkflows: true, uiFont: 'Inter' })).status, 200);
 });
 
+test('a UI-only pref that is an object counts as unchanged when its value is, whatever object carries it', async () => {
+  const put = (body: Record<string, unknown>, headers: Record<string, string> = {}) => fetch(`${base}/prefs`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+  assert.equal((await put({ keybindings: {}, uiFont: 'Geist' })).status, 200, 'the default, sent by any window');
+  assert.equal((await put({ keybindings: { 'nav.map': 'Mod+G' } })).status, 403);
+  assert.equal((await put({ keybindings: { 'nav.map': 'Mod+G' } }, { 'x-michi-ui-token': uiToken() })).status, 200);
+  assert.equal((await put({ keybindings: { 'nav.map': 'Mod+G' }, uiFont: 'Inter' })).status, 200, 'the value it has already');
+});
+
 test('prefs HTTP refuses corrupt read and write without replacing the file', async () => {
   const corrupt = '{"unrelated":'; fs.writeFileSync(configPath, corrupt);
   for (const method of ['GET', 'PUT']) {

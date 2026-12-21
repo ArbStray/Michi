@@ -9,6 +9,7 @@ import { acquireSessionRestoreLock } from './nativeResume';
 import { persistResumeBinding } from './persistResumeBinding';
 import { recordStructureChange } from './structureEvents';
 import { userSentRunningTurn } from './turnGuard';
+import { assertChatSettingsEditable, type BotPendingProfile } from './bots/registry/settings';
 
 /** Kept separate from the settings dispatch table: these two keys share one pending selection. */
 export async function applyChatModelChange(change: { key: 'chat.model' | 'chat.reasoning'; expected: string; value: string },
@@ -17,6 +18,7 @@ export async function applyChatModelChange(change: { key: 'chat.model' | 'chat.r
   try {
     const node = getNode(nodeId);
     if (!node || !userSentRunningTurn(nodeId)) return { key: change.key, status: 'unavailable' };
+    if (node.bot_id) return { key: change.key, status: 'refused', code: 'bot_settings', error: 'Change it in Bot settings' };
     const selection = chatModelSelection(node, userId);
     const previous = change.key === 'chat.model' ? selection.modelId : selection.reasoning;
     if (change.expected !== String(previous) || pendingChatModel(node)?.source === 'user') {
@@ -39,14 +41,17 @@ export function hasPendingChatModel(nodeId: string): boolean {
   return !!node && pendingChatModel(node) !== null;
 }
 
-export function pendingChatModel(node: NodeRow): PendingChatModelChange | null {
+export function pendingChatModel(node: NodeRow): BotPendingProfile | null {
   const pending = parsePendingChatModelChange(node.pending_model_change);
-  return pending?.runtimeId === node.runtime_id ? pending : null;
+  if (!pending || (!node.bot_id && pending.runtimeId !== node.runtime_id)) return null;
+  if (!node.bot_id) return pending;
+  const raw = JSON.parse(node.pending_model_change!);
+  return { ...pending, ...(Object.hasOwn(raw, 'providerId') ? { providerId: raw.providerId } : {}) };
 }
 
 export function chatModelSelection(node: NodeRow, userId?: string) {
   const pending = pendingChatModel(node);
-  const runtimeId = node.runtime_id ?? getAgentConfig(userId).runtime;
+  const runtimeId = pending?.runtimeId ?? node.runtime_id ?? getAgentConfig(userId).runtime;
   const profile = resolveRuntimeProfile(runtimeId, getRuntime(runtimeId)?.capabilities.providerModels === true, {
     providerId: node.provider_id, modelId: node.model_id,
     reasoning: isReasoningLevel(node.reasoning) ? node.reasoning : null,
@@ -69,6 +74,7 @@ export function clearPendingChatModel(node: NodeRow): void {
 /** Caller holds the restore lock. The provider and runtime always remain the chat's. */
 export async function queueChatModelChange(node: NodeRow, patch: { modelId?: string; reasoning?: string | null },
   source: 'agent' | 'user', userId?: string): Promise<PendingChatModelChange> {
+  assertChatSettingsEditable(node);
   const runtime = node.runtime_id && getRuntime(node.runtime_id);
   if (!runtime) throw new Error('This conversation has no available runtime.');
   const current = chatModelSelection(node, userId);
@@ -97,6 +103,11 @@ export type RestoreChatModel = (nodeId: string, selection: PendingChatModelChang
 
 /** The same model/binding write is used by the picker and next-turn application. Caller holds the restore lock. */
 export async function setChatSessionModel(node: NodeRow, session: AgentSession, modelId: string): Promise<void> {
+  assertChatSettingsEditable(node);
+  return setSessionModel(node, session, modelId);
+}
+
+async function setSessionModel(node: NodeRow, session: AgentSession, modelId: string): Promise<void> {
   if (!session.setModel) throw new Error('Active session does not support runtime model switching');
   await session.setModel(modelId);
   await persistResumeBinding(node.id, session, { runtimeId: session.runtimeId, modelId,
@@ -115,17 +126,19 @@ export async function applyPendingChatModel(nodeId: string, session: AgentSessio
     // Consume before any asynchronous runtime work: a failed application is never retried by another turn.
     clearPendingChatModel(node);
     try {
-      if (session.runtimeId !== pending.runtimeId) throw new Error('The conversation runtime changed.');
-      if (session.setModel && (node.reasoning ?? null) === pending.reasoning && pending.modelId) {
-        await setChatSessionModel(node, session, pending.modelId);
+      if (session.runtimeId !== pending.runtimeId && !node.bot_id) throw new Error('The conversation runtime changed.');
+      if (session.runtimeId === pending.runtimeId && (!node.bot_id || (pending.providerId ?? null) === (node.provider_id ?? null))
+        && session.setModel && (node.reasoning ?? null) === pending.reasoning && pending.modelId) {
+        await setSessionModel(node, session, pending.modelId);
       } else {
         session = await restore(nodeId, pending, ownerUserId);
       }
       return { session };
     } catch {
       // Restoring the old selection also undoes a setModel that succeeded before its binding write failed.
-      const previous: PendingChatModelChange = { runtimeId: session.runtimeId, modelId: node.model_id ?? null,
-        reasoning: isReasoningLevel(node.reasoning) ? node.reasoning : null, source: 'user' };
+      const previous: BotPendingProfile = { runtimeId: session.runtimeId, modelId: node.model_id ?? null,
+        reasoning: isReasoningLevel(node.reasoning) ? node.reasoning : null, source: 'user',
+        ...(node.bot_id ? { providerId: node.provider_id ?? null } : {}) };
       session = await restore(nodeId, previous, ownerUserId);
       return { session, warning: { source: 'michi', category: 'configuration', code: 'model_change_failed',
         message: 'Could not apply the requested model or reasoning effort. This turn uses the previous selection.' } };

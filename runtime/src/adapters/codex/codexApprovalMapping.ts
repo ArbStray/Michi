@@ -38,6 +38,15 @@ export interface CodexPermissionContext {
   subagent?: string;
 }
 
+/** Codex's envelope around an approval's call. The call is the tool's input only,
+ * as a tool_call's inputJson is (core/toolCallEvents.ts), so one command reads the
+ * same on every runtime. */
+const CODEX_APPROVAL_ENVELOPE = new Set(['threadId', 'turnId', 'itemId', 'startedAtMs']);
+
+function codexCallInput(params: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(params).filter(([key]) => !CODEX_APPROVAL_ENVELOPE.has(key)));
+}
+
 /**
  * The permission request a Codex approval shows the user. `toolName` is
  * canonical (canonicalToolNameFromMethod, or a Michi host tool's name).
@@ -58,7 +67,7 @@ export function codexPermissionRequest(
     requestId,
     ...(itemId ? { toolCallId: itemId } : {}),
     toolName,
-    input: params,
+    input: codexCallInput(params),
     options,
     source: 'codex_approval',
     ...(reason ? { reason } : {}),

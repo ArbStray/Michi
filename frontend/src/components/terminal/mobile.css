@@ -64,6 +64,10 @@
 .mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
 
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .terminal-composer, .workflow-run-card, .mm-card, .background-workflow-card, .background-subagent-card,
+  .shell-notice, .shell-notice-tab, .t-branch-anchors-list, .interrupted-notice-list {
+    --term-composer-radius: calc(var(--ui-radius) * 2);
+  }
   /* In flow, like the right cluster. Laid over Zone 2's painted background,
      iOS Safari stopped drawing it after the page beneath changed (a send
      from Home, closing Background work) while the in-flow right cluster
@@ -113,16 +117,16 @@
   --composer-att-row-padding: 14px 16px 0;
   --composer-toolbar-padding: 4px 12px 10px;
   --term-composer-border: 1px solid color-mix(in srgb, var(--term-line) 65%, transparent);
-  --term-composer-border-focus: 1px solid color-mix(in srgb, var(--term-accent) 48%, var(--term-line));
+  /* Focus does not repaint it (owner 2026-12-19): the keyboard already says so. */
+  --term-composer-border-focus: var(--term-composer-border);
   --term-composer-shadow-muted:
     0 2px 3px color-mix(in srgb, var(--workspace-shadow-ink) 2%, transparent),
     0 10px 30px -12px color-mix(in srgb, var(--workspace-shadow-ink) 9%, transparent);
   --term-composer-shadow:
-    0 0 0 3px color-mix(in srgb, var(--term-accent) 7%, transparent),
     0 12px 30px -12px color-mix(in srgb, var(--workspace-shadow-ink) 12%, transparent);
 }
 .terminal-composer__prompt { opacity: .65; }
-.terminal-composer:focus-within .terminal-composer__prompt { opacity: 1; }
+.terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .terminal-composer__prompt { opacity: 1; }
 .terminal-composer .t-action-btn {
   transition: background var(--t-soft) var(--t-ease), opacity var(--t-soft) var(--t-ease);
 }

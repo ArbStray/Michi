@@ -1,4 +1,5 @@
 import { isReasoningLevel } from './reasoning';
+import type { KeybindingOverrides } from './keymap';
 /**
  * The preferences the backend keeps in config.json (GET/PUT /prefs), so
  * every browser and device (a new port, the phone, another machine) uses
@@ -59,8 +60,12 @@ export const SERVER_PREF_KEYS = [
   // Settings › Experimental › Claude Code Mode: whether a new Claude chat's process starts in
   // Claude Code's Code Mode (runtime/src/adapters/claude/claudeCodeMode.ts). Only the UI changes it.
   'claudeCodeMode',
+  // Settings › Experimental › Bots: whether this window's shell offers Bot mode (the Bots area). Only the UI changes it.
+  'enableBotMode',
   // Composer dictation: 'auto' or one DICTATION_LANGUAGES code (dictation.ts).
   'dictationLanguage',
+  // Settings › Keyboard shortcuts: the user's changes to the default keys (keymap.ts).
+  'keybindings',
 ] as const;
 
 export type ServerPrefKey = (typeof SERVER_PREF_KEYS)[number];
@@ -102,8 +107,12 @@ export const SERVER_PREF_SYNC = {
   claudeSubagentModel: 'local',
   claudeSubagentEffort: 'local',
   claudeCodeMode: 'local',
+  // An experiment tried on one machine at a time.
+  enableBotMode: 'local',
   // The languages you speak go with you, not with a machine.
   dictationLanguage: 'shared',
+  // Chords say Mod, not ⌘ or Ctrl, so one set fits every machine.
+  keybindings: 'shared',
 } as const satisfies Record<ServerPrefKey, 'shared' | 'local'>;
 
 /** Every persisted preference declares its agent write policy. Cards are single-use. */
@@ -139,7 +148,9 @@ export const SERVER_PREF_AGENT = {
   claudeSubagentModel: 'card',
   claudeSubagentEffort: 'card',
   claudeCodeMode: 'ui',
+  enableBotMode: 'ui',
   dictationLanguage: 'free',
+  keybindings: 'ui',
 } as const satisfies Record<ServerPrefKey, AgentSettingTier>;
 
 /**
@@ -296,7 +307,9 @@ export const SERVER_PREF_DEFAULTS = {
   claudeSubagentModel: '',
   claudeSubagentEffort: '',
   claudeCodeMode: false,
+  enableBotMode: false,
   dictationLanguage: 'auto',
+  keybindings: {} as KeybindingOverrides,
 } as const satisfies Record<ServerPrefKey, unknown>;
 
 export const MESSAGE_TEXT_SIZES = [14, 15, 16, 18] as const;

@@ -172,10 +172,10 @@ export function CodeBlockRun({ target, command, blockRef, children }: {
           setActionError('');
           try {
             void Promise.resolve(target.openInTerminal(command)).catch((failure: unknown) => {
-              setActionError(failure instanceof Error ? failure.message : 'The terminal could not open.');
+              setActionError(failure instanceof Error ? failure.message : 'Couldn’t open the terminal.');
             });
           }
-          catch (failure) { setActionError(failure instanceof Error ? failure.message : 'The terminal could not open.'); }
+          catch (failure) { setActionError(failure instanceof Error ? failure.message : 'Couldn’t open the terminal.'); }
         })}
         {action('Clear', <CloseIcon size="md" />, () => { if (!busy) { setActionError(''); void store.clear(id); } })}
       </div>}

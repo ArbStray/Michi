@@ -58,6 +58,8 @@ import { DEFAULT_PLATFORM_POLICY } from "../agents/runs/effectivePermissionPolic
 import { persistResumeBinding } from './persistResumeBinding';
 import type { PendingChatModelChange } from 'michi-shared';
 import { chatTargetUnavailable, type ChatTargetUnavailable } from "./chatTarget";
+import { assertChatSettingsEditable, writeBotPermission, type BotPendingProfile } from './bots/registry/settings';
+import { botSessionBinding } from '../agents/botSessionOptions';
 
 export type { ChatMessage, ExtraContext };
 
@@ -74,7 +76,7 @@ export interface PrimaryAgentBinding {
  * Session options a primary binding contributes. Every call site spreads them
  * after its own fields, so a `cwd` here (the assistant's) replaces the client's.
  */
-export type PrimaryAgentSessionOptions = Pick<NewAgentSessionOptions, "bootstrapInstructions" | "toolProfile" | "profileHash"> & { cwd?: string };
+export type PrimaryAgentSessionOptions = Pick<NewAgentSessionOptions, "bootstrapInstructions" | "toolProfile" | "profileHash" | "enableFollowUps"> & { cwd?: string };
 
 type PrimaryAgentNodeRow = ReturnType<typeof getNode> & {
     agent_definition_id?: string | null;
@@ -219,6 +221,7 @@ export class ChatManager {
         nodeId: string;
         definitionId?: string | null;
     }): Promise<PrimaryAgentBinding | null> {
+        if (input.definitionId) assertChatSettingsEditable(getNode(input.nodeId));
         // A check-in node binds only through openEphemeralSession, before any
         // other rule here can answer for it (an open fallback included).
         refuseCheckinNode(input.nodeId);
@@ -232,6 +235,15 @@ export class ChatManager {
             throw error;
         }
         if (assistant) return { definitionId: null, definitionRevision: 1, ...assistant };
+        const bot = botSessionBinding(input.nodeId, input.ownerUserId);
+        if (bot) {
+            const node = getNode(input.nodeId);
+            if (node?.permission_mode !== bot.permission.mode || !!node?.permission_approve_for_me !== bot.permission.approveForMe) {
+                // Bot settings own this node's mode; the chat writer refuses Bot nodes.
+                writeBotPermission(input.nodeId, bot.permissionTier);
+            }
+            return bot;
+        }
         const readStored = (): PrimaryAgentBinding | null => {
             const row = getNode(input.nodeId) as PrimaryAgentNodeRow;
             if (!row?.agent_definition_revision || !row.agent_effective_definition) return null;
@@ -369,7 +381,7 @@ export class ChatManager {
     /** Called at the admitted prompt boundary while its restore lock is held. */
     async restoreModelSelection(nodeId: string, selection: PendingChatModelChange, ownerUserId: string | null): Promise<AgentSession> {
         const node = getNode(nodeId);
-        if (!node || node.runtime_id !== selection.runtimeId) throw new Error('Conversation runtime changed');
+        if (!node || (!node.bot_id && node.runtime_id !== selection.runtimeId)) throw new Error('Conversation runtime changed');
         const session = await this.restoreParentSession({ nodeId, workspaceId: node.workspace_id,
             ownerUserId: ownerUserId ?? LOCAL_AGENT_OWNER_ID }, selection);
         if (!session) throw new Error('Could not restore the conversation');
@@ -785,7 +797,8 @@ export class ChatManager {
             nodeId: input.nodeId,
         });
         const primaryProfile = primaryAgent?.effectiveDefinition.runtimeProfile;
-        const runtimeId = input.maintenance ? node.runtime_id ?? configured.runtime : primaryProfile?.runtimeId ?? node.runtime_id ?? configured.runtime;
+        const runtimeId = node.bot_id && selection ? selection.runtimeId
+            : input.maintenance ? node.runtime_id ?? configured.runtime : primaryProfile?.runtimeId ?? node.runtime_id ?? configured.runtime;
         if (input.maintenance && !maintenanceRuntimeAvailability(runtimeId).available) {
             throw new MaintenanceRuntimeUnsupportedError(runtimeId);
         }
@@ -794,7 +807,9 @@ export class ChatManager {
         // An explicit profile's nulls are its defaults, as in ensure-session;
         // they must not inherit the previous session's model or reasoning.
         const model = selection ? selection.modelId : primaryProfile ? primaryProfile.modelId ?? null : node.model_id ?? null;
-        const provider = primaryProfile ? primaryProfile.providerId ?? null : node.provider_id ?? null;
+        const provider = node.bot_id && selection && Object.hasOwn(selection, 'providerId')
+            ? (selection as BotPendingProfile).providerId ?? null
+            : primaryProfile ? primaryProfile.providerId ?? null : node.provider_id ?? null;
         const reasoning = (selection ? selection.reasoning : primaryProfile ? primaryProfile.reasoning ?? null : node.reasoning ?? null) as AgentReasoning | null;
         // An automatic memory run reads conversation turns, rebuilds the user's profile (memory/userProfile.ts) or tidies
         // Michi's own notes (memory/consolidation.ts): same tools, its own instructions, chosen by the plan's id.
@@ -836,7 +851,8 @@ export class ChatManager {
                 && (live.nativeSessionId ?? live.id) === nativeId
                 && matchesSessionMcpPolicy(live, input.hostMcpOnly)
                 && (live.runtimeProfileHash ?? null) === (maintenanceHash ?? primaryAgent?.profileHash ?? null)
-                && (!existingSignature || (existingSignature.reasoning === reasoning && existingSignature.modelId === model)),
+                && (!existingSignature || (existingSignature.reasoning === reasoning && existingSignature.modelId === model
+                    && (!node.bot_id || existingSignature.providerId === provider))),
         });
         if (input.nativeOnly && (decision.strategy !== 'exact'
             || !existingSignature || !signaturesEqual(existingSignature, targetSignature))) return null;

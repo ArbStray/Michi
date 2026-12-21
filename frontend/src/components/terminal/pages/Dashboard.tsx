@@ -51,6 +51,8 @@ import { useElementWidth } from '../review/useElementWidth';
 
 const PANE_ZOOM_FADE_MS = DUR.enter * 1000;
 const SCROLL_THUMB_LINGER_MS = 600;
+/** How far a press travels before it counts as a drag and isolates its pane. */
+const DRAG_SLOP = 4;
 /** The narrowest either side of a chat and its Review goes when their seam moves. */
 const PAIR_PANE_MIN = 280;
 const NO_SHEETS: ReadonlySet<string> = new Set();
@@ -211,13 +213,20 @@ export default function TerminalDashboard() {
   // the last event.
   const thumbRef = useRef<HTMLDivElement>(null);
   const scrollIdleTimerRef = useRef<number | null>(null);
-  // Pane-scoped selection isolation. On mousedown inside a pane we mark the
-  // strip `.selecting` and that pane's wrapper `.sel-source`; CSS then makes
-  // every OTHER pane `user-select: none` so a drag can't sweep the native
+  // Pane-scoped selection isolation. Once a press inside a pane turns into a
+  // drag we mark every OTHER direct child of the strip `data-sel-blocked`;
+  // CSS makes it `user-select: none` so a drag can't sweep the native
   // selection across DOM order into a neighbor pane / follow-up row (the
-  // flash the user reported). Toggled through classList — never React state —
-  // so it stays off the streaming render path. See index.css `.selecting`.
-  const selectionSourceRef = useRef<HTMLElement | null>(null);
+  // flash the user reported). The marks go through the DOM, never React state,
+  // so they stay off the streaming render path.
+  // A press that never moves marks NOTHING: `user-select` inherits, and the
+  // typography plugin keys its .prose rules on `[class~=not-prose]`, so a mark
+  // or class on the strip, or on the pane holding the selection, recosts every
+  // message below it (600 messages: 14s of style recalc for one double click
+  // at 4x CPU throttle, 2ms with nothing marked). See index.css
+  // `[data-sel-blocked]`.
+  const selectionBlockedRef = useRef<HTMLElement[]>([]);
+  const endSelectionDragRef = useRef<(() => void) | null>(null);
 
   // Workflow runs are independent of custom agents: any Claude or Kiro chat
   // can launch one.
@@ -264,12 +273,8 @@ export default function TerminalDashboard() {
   }, [activeProject?.id, agentDomain.state.runs, openAgentRun]);
 
   const clearPaneSelectionIsolation = useCallback(() => {
-    stripRef.current?.classList.remove('selecting');
-    const src = selectionSourceRef.current;
-    if (src) {
-      src.classList.remove('sel-source');
-      selectionSourceRef.current = null;
-    }
+    for (const el of selectionBlockedRef.current) el.removeAttribute('data-sel-blocked');
+    selectionBlockedRef.current = [];
   }, []);
 
   const handlePaneSelectionMouseDown = useCallback(
@@ -287,19 +292,43 @@ export default function TerminalDashboard() {
       while (n && n.parentElement !== strip) n = n.parentElement;
       const paneEl = n && n.parentElement === strip ? n : null;
       if (!paneEl || !paneEl.hasAttribute('data-node-id')) return;
-      clearPaneSelectionIsolation(); // drop any stale source before re-marking
-      strip.classList.add('selecting');
-      paneEl.classList.add('sel-source');
-      selectionSourceRef.current = paneEl;
-      // Release on the next mouseup anywhere (pointer may leave the pane).
-      window.addEventListener('mouseup', clearPaneSelectionIsolation, { once: true });
+      endSelectionDragRef.current?.(); // drop an unfinished press before this one
+      const press = { x: e.clientX, y: e.clientY };
+      // Only movement makes a drag: a click, double or triple click marks
+      // nothing (the cost of marking is per message; see above).
+      const onMove = (ev: PointerEvent) => {
+        if (Math.abs(ev.clientX - press.x) < DRAG_SLOP && Math.abs(ev.clientY - press.y) < DRAG_SLOP) return;
+        window.removeEventListener('pointermove', onMove);
+        // A drag now: nothing outside the source pane may be a selection
+        // endpoint. Only the strip's direct children can be endpoints in DOM
+        // order, and the source pane stays selectable itself.
+        for (const child of Array.from(strip.children)) {
+          if (child === paneEl || !(child instanceof HTMLElement)) continue;
+          child.setAttribute('data-sel-blocked', '');
+          selectionBlockedRef.current.push(child);
+        }
+      };
+      const release = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', release, true);
+        window.removeEventListener('pointercancel', release, true);
+        window.removeEventListener('mouseup', release, true);
+        endSelectionDragRef.current = null;
+        clearPaneSelectionIsolation();
+      };
+      endSelectionDragRef.current = release;
+      window.addEventListener('pointermove', onMove, { passive: true });
+      // Release on the next release anywhere (pointer may leave the pane).
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+      window.addEventListener('mouseup', release, true);
     },
     [clearPaneSelectionIsolation],
   );
 
   useEffect(
     () => () => {
-      window.removeEventListener('mouseup', clearPaneSelectionIsolation);
+      endSelectionDragRef.current?.();
       clearPaneSelectionIsolation();
     },
     [clearPaneSelectionIsolation],
@@ -556,8 +585,20 @@ export default function TerminalDashboard() {
     const previous = previousZoom.current;
     previousZoom.current = { scope: paneScope, id: zoomedId };
     if (previous.scope !== paneScope || previous.id === zoomedId) return;
+    if (previous.id && zoomedId) {
+      // The zoom moving to another pane is a tab switch: the pane shows in its
+      // first frame as it will stay, as a tab in single-page mode does. The
+      // focus that moved with it would otherwise lift its recede, surface and
+      // composer over --t-soft; those transitions end before paint.
+      for (const id of [previous.id, zoomedId]) {
+        for (const animation of paneRefs.current[id]?.getAnimations?.({ subtree: true }) ?? []) {
+          if ('transitionProperty' in animation) animation.finish();
+        }
+      }
+      return;
+    }
     if (phone || prefersReducedMotion(prefs.reduceMotion)) return;
-    // Zoom moving between panes, or a zoom ending: every pane on screen is new.
+    // A zoom starting or ending: every pane on screen is new.
     const shown = zoomedId ? [zoomedId] : openPanes;
     for (const id of shown) {
       const surface = paneRefs.current[id]?.querySelector<HTMLElement>('.pane-entry-surface');

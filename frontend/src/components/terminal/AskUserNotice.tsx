@@ -7,8 +7,6 @@ import { isAssistantConversation, useChatActions, useChatPanes, useChatProjects,
 import type { ChatNodeState } from '../../state/chatTypes';
 import { usePendingWaits } from '../../state/nodeStatusHooks';
 import { useCompanionName } from '../../state/companion/companionName';
-import { useCompanionPanelShownNodeIds } from '../../state/companion/companionPanel';
-import { usePanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { byWaitStart, type PendingWait } from '../../state/askUserSelectors';
 import { useNow } from '../../hooks/useNow';
 import { formatWaitAge, spokenWaitAge } from '../../lib/duration';
@@ -24,7 +22,7 @@ import { permissionChoices, permissionCopy, permissionOptionLabel, permissionToo
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
 import { HelpIcon, LaptopIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
-import { isPaneShownInWindow, watchPaneStrip } from '../../state/attention/targetVisibility';
+import { useNodeShownInWindow } from '../../state/attention/targetVisibility';
 import { answerPeerApproval, onShowPeerApproval, usePeerApprovals, type PeerApprovalWait } from '../../state/peerApprovals';
 import { LOCAL_BACKEND_CONNECTION_ID, remoteConnectionIdsOf } from '../../config/backendConnections';
 
@@ -50,9 +48,9 @@ import { LOCAL_BACKEND_CONNECTION_ID, remoteConnectionIdsOf } from '../../config
  * indicator that disappears only when the wait is answered. Because the
  * notice shows them, the questions and approvals it holds raise no toast of
  * their own (chatStore's attention paths; Dashboard's for a Run). It leaves
- * out the conversations the user can see (visible panes, or the one the
- * agent's panel shows), whose own card already asks, and returns it if they
- * leave unanswered.
+ * out the conversations the window shows (targetVisibility's one rule: a
+ * visible pane, the one the agent's panel shows, what Bot mode has on screen),
+ * whose own card already asks, and returns it if they leave unanswered.
  * It can shrink to a tab; something new that is not in front of the user
  * opens it again. New items are read out politely (ShellNotices' live
  * region), never as an alert that interrupts typing, and never one the
@@ -208,16 +206,10 @@ export default function AskUserNotice() {
   // Every item counts as seen, so going in and out of a conversation never reads as new.
   const keys = useMemo(() => queue.map((item) => item.key), [queue]);
   const { openPanes } = useChatPanes();
-  const dashboardVisible = usePanePresenceDashboardVisible();
-  const [visibilityRevision, setVisibilityRevision] = useState(0);
-  useEffect(() => {
-    if (!dashboardVisible) return;
-    return watchPaneStrip(() => setVisibilityRevision((value) => value + 1));
-  }, [dashboardVisible, openPanes]);
-  const panelShown = useCompanionPanelShownNodeIds();
+  // What the window shows, on any of its surfaces: a Dashboard pane, the agent's panel, Bot mode.
+  const shownInWindow = useNodeShownInWindow(openPanes);
   // A peer approval has no conversation to show it: only this card asks.
-  const pending = useMemo(() => queue.filter((item) => !!item.peer || (!panelShown.includes(item.nodeId)
-    && !isPaneShownInWindow(item.nodeId, openPanes))), [queue, dashboardVisible, openPanes, panelShown, visibilityRevision]);
+  const pending = useMemo(() => queue.filter((item) => !!item.peer || !shownInWindow(item.nodeId)), [queue, shownInWindow]);
   const pendingKeys = useMemo(() => new Set(pending.map((item) => item.key)), [pending]);
   // What arrives in the conversation the user is in shows there already: it neither reopens nor speaks.
   const inView = (key: string) => !pendingKeys.has(key);

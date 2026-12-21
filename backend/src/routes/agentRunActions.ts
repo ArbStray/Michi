@@ -56,7 +56,7 @@ function sendError(req: express.Request, res: express.Response, error: unknown):
 export function mountAgentRunActionRoutes(router: express.Router, deps: AgentRunActionRouteDeps): void {
   router.post('/agent-runs/:runId/continue-as-branch', async (req, res) => {
     try {
-      const result = deps.actions.continueAsBranch(owner(req), routeId(req, 'runId'), continueRequest(req.body), deps.operationId(req));
+      const result = await deps.actions.continueAsBranch(owner(req), routeId(req, 'runId'), continueRequest(req.body), deps.operationId(req));
       res.status(201).json(result);
     } catch (error) { sendError(req, res, error); }
   });

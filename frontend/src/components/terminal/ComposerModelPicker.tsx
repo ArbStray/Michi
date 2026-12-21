@@ -391,11 +391,15 @@ export function ComposerModelPicker({
     items[index].scrollIntoView?.({ block: 'nearest' });
   };
 
+  // The runtime status has not arrived: nothing is known of this runtime's
+  // models yet, so an empty list is not "none of them".
+  const statusPending = !agentStatus;
+  const reloadLabel = modelsError ? 'Retry' : statusPending ? 'Reload runtime' : 'Reload models';
   const catalogStatus = providerModels.length === 0 && (
     <div className="composer-picker-status" role="status">
-      <span>{modelsError || (modelsLoading ? modelsWaiting ? 'Still loading models…' : 'Loading models…' : 'No models available')}</span>
+      <span>{modelsError || (modelsLoading ? modelsWaiting ? 'Still loading models…' : 'Loading models…' : statusPending ? 'Loading runtime…' : 'No models available')}</span>
       {(modelsError || modelsWaiting || !modelsLoading) && (
-        <button type="button" className="composer-picker-icon" title={modelsError ? 'Retry' : 'Reload models'} aria-label={modelsError ? 'Retry' : 'Reload models'} onClick={() => {
+        <button type="button" className="composer-picker-icon" title={reloadLabel} aria-label={reloadLabel} onClick={() => {
           if (!typingField) bodyRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus({ preventScroll: true });
           onRetryModels();
         }}>

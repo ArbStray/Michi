@@ -1,64 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ViewMode } from './chatTypes';
-import { isPaneItem, type PaneItem } from './paneItems';
-import { arrangeBoundPaneMap, boundChatOfPane, boundReviewPaneId, reorderBoundPanes } from './boundReviewPanes';
+import type { PaneItem } from './paneItems';
+import { PANE_OPEN_KEY, PANE_FOCUS_KEY, PANE_ITEMS_KEY, PANE_ZOOM_KEY, readPaneMap, writePaneMap, readPaneItems } from './paneStorage';
+import { arrangeBoundPaneMap, boundReviewPaneId, reorderBoundPanes } from './boundReviewPanes';
+export { rememberedPaneNodeIds, rememberedPaneTreeIds } from './paneStorage';
 export type { ViewMode } from './chatTypes';
 
 type PaneUpdater<T> = T | ((prev: T) => T);
 
-const PANE_OPEN_KEY = 'michi:panes:open';
-const PANE_FOCUS_KEY = 'michi:panes:focus';
-const PANE_ITEMS_KEY = 'michi:panes:items:v1';
-const PANE_ZOOM_KEY = 'michi:panes:zoom';
-
 export function paneSlotKey(projectId: string, treeId: string | null): string {
   return `${projectId}::${treeId ?? 'workspace'}`;
-}
-
-function readPaneMap<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.sessionStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as T;
-  } catch { /* corrupt or missing */ }
-  return fallback;
-}
-
-function writePaneMap(key: string, value: unknown): void {
-  try {
-    window.sessionStorage.setItem(key, JSON.stringify(value));
-  } catch { /* quota or private browsing */ }
-}
-
-/**
- * The threads this window had panes in for `projectId`, from the pane maps a
- * reload keeps (sessionStorage). Boot uses it to guess the visible thread of
- * a remote workspace before its metadata answers.
- */
-export function rememberedPaneTreeIds(projectId: string): string[] {
-  if (typeof window === 'undefined') return [];
-  const prefix = `${projectId}::`;
-  const keys = [
-    ...Object.keys(readPaneMap<Record<string, unknown>>(PANE_FOCUS_KEY, {})),
-    ...Object.keys(readPaneMap<Record<string, unknown>>(PANE_OPEN_KEY, {})),
-  ];
-  return [...new Set(keys.filter((key) => key.startsWith(prefix) && key !== `${prefix}workspace`)
-    .map((key) => key.slice(prefix.length)))];
-}
-
-/**
- * The threads this window had panes open on or focused, of every slot, from
- * the pane maps a reload keeps: boot names them in its first-screen read so a
- * restored pane never points at a thread the store has not loaded. Pane items
- * (browser, Review) are left out.
- */
-export function rememberedPaneNodeIds(): string[] {
-  if (typeof window === 'undefined') return [];
-  const items = readPaneItems();
-  const open = Object.values(readPaneMap<Record<string, unknown>>(PANE_OPEN_KEY, {}))
-    .flatMap((panes) => (Array.isArray(panes) ? panes : []));
-  const focused = Object.values(readPaneMap<Record<string, unknown>>(PANE_FOCUS_KEY, {}));
-  return [...new Set([...focused, ...open].filter((id): id is string => typeof id === 'string'
-    && !!id && !(id in items) && boundChatOfPane(id) === null))];
 }
 
 /** The pane that takes the focus when the focused `closedId` closes: the one before it, else the first left. */
@@ -73,15 +24,6 @@ function paneAfterPairClose(panes: readonly string[], closedId: string): string 
   const at = panes.indexOf(closedId);
   for (let i = at - 1; i >= 0; i -= 1) if (!closing(panes[i])) return panes[i];
   return panes.find((id) => !closing(id)) ?? null;
-}
-
-function readPaneItems(): Record<string, PaneItem> {
-  const parsed = readPaneMap<Record<string, unknown>>(PANE_ITEMS_KEY, {});
-  const items: Record<string, PaneItem> = {};
-  for (const [id, value] of Object.entries(parsed)) {
-    if (isPaneItem(value) && value.id === id) items[id] = value;
-  }
-  return items;
 }
 
 /**

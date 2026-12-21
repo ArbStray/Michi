@@ -5,12 +5,12 @@ import { toast } from 'sonner';
 import type { TerminalSummary } from 'michi-shared';
 import { usePaneShellStyle } from '../../hooks/usePaneShellStyle';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
-import { kbd } from '../../lib/platform';
+import { useCommandKey } from '../../state/keymapDisplay';
 import type { LauncherPaneItem, PaneLauncherChoice } from '../../state/paneItems';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import { useChatActions, useChatPanes, useOptionalChatProjects, useStructuralSelector } from '../../state/chatStore';
 import { nodeDisplayTitle, threadDisplayTitle } from '../../state/displayTitle';
-import { isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isSidebarConversationNode } from '../../state/conversationVisibility';
 import { terminalTargetForWorkspace } from '../../state/terminalTarget';
 import { buildTree, type TreeNode } from '../../state/tree';
 import { BranchIcon, ChatIcon, DiffIcon, FolderOpenIcon, TerminalIcon } from './icons';
@@ -27,7 +27,7 @@ const CHOICES: Array<{
   { id: 'terminal', icon: <TerminalIcon size="lg" />, label: 'Terminal' },
   { id: 'files', icon: <FolderOpenIcon size="lg" />, label: 'Files' },
   // The name the shortcut list gives it (Settings › Keyboard shortcuts), and its keys.
-  { id: 'side-chat', icon: <BranchIcon size="lg" />, label: 'Blank branch', description: `Branch off this thread, empty · ${kbd('shift', 'mod', 'T')}` },
+  { id: 'side-chat', icon: <BranchIcon size="lg" />, label: 'Blank branch', description: 'Branch off this thread, empty' },
 ];
 
 /** How long after closing the pane that takes over may still focus its composer on its own. */
@@ -74,7 +74,7 @@ function unopenedInThread(nodes: Record<string, ChatNodeState>, project: Project
   const alive = (id: string) => !!nodes[id] && !nodes[id].deletedAt;
   if (!alive(tree.rootNodeId)) return NO_UNOPENED;
   const ids = treeOrder(buildTree(tree.rootNodeId, project.edges, alive))
-    .filter((id) => nodes[id].kind === 'chat' && !open.has(id) && isVisibleConversationNode(nodes[id]));
+    .filter((id) => nodes[id].kind === 'chat' && !open.has(id) && isSidebarConversationNode(nodes[id]));
   return {
     shown: ids.slice(0, MAX_UNOPENED).map((id) => ({
       id,
@@ -125,6 +125,7 @@ function sharedNote(terminal: TerminalSummary, phone: boolean): string {
 }
 
 export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
+  const commandKey = useCommandKey();
   const { activateLauncherPane, adoptTerminalPane, adoptBackendTerminal, openNodeInLauncherPane, focusPane, closePane } = useChatActions();
   const { openPanes, focusedPane } = useChatPanes();
   const workspace = useOptionalChatProjects()?.projects.find((project) => project.id === item.projectId);
@@ -295,7 +296,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
                 </span>
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: 'var(--fs-lg)', fontWeight: 500, lineHeight: 1.3 }}>{choice.label}</span>
-                  {description && <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{description}</span>}
+                  {description && <span style={{ display: 'block', marginTop: 2, color: 'var(--chooser-note)', fontSize: 'var(--fs-sm)', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{description}{choice.id === 'side-chat' && commandKey('branch.blank') ? ` · ${commandKey('branch.blank')}` : ''}</span>}
                 </span>
                 {off ? (
                   <span style={{ color: 'var(--term-muted)', border: '1px solid var(--term-line)', borderRadius: 'var(--ui-radius)', padding: '1px 7px', fontSize: 'var(--fs-xs)', whiteSpace: 'nowrap' }}>Off</span>

@@ -95,6 +95,18 @@ const base = () => raw('ws-1', {
 });
 
 describe('reconcileWorkspaceStructure', () => {
+  it('hydrates and merges Bot identity from the server while preserving a live turn', () => {
+    const initial = base();
+    Object.assign(initial.nodes[0], { bot_id: 'bot-a' });
+    const local = store(initial);
+    expect(local.nodes.n1.botId).toBe('bot-a');
+    local.nodes.n1 = { ...local.nodes.n1, status: 'streaming' };
+    const changed = base();
+    Object.assign(changed.nodes[0], { bot_id: 'bot-b' });
+    const result = merge(local, [['ws-1', changed]])!;
+    expect(result.nodes.n1.botId).toBe('bot-b');
+    expect(result.nodes.n1.status).toBe('streaming');
+  });
   it('takes renames, trash and archive marks without touching live node state or the active tree', () => {
     const local = store(base());
     local.nodes.n2 = {

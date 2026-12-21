@@ -14,6 +14,7 @@ import {
   type PrepareExecutionEnvironmentInput,
 } from './executionEnvironment';
 import { isWithinRoot } from '../tools/pathSandbox';
+import { setUpWorktreeDependencies } from '../../services/worktreeDependencies';
 import type { RunGitHandoff } from './runGitHandoff';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -390,6 +391,8 @@ export class GitWorktreeEnvironment implements GitWorktreeEnvironmentPort {
         .update('\0').update(JSON.stringify(untracked.files.map(({ relativePath, sha256, size, mode }) => ({ relativePath, sha256, size, mode }))))
         .update(writable ? `\0${JSON.stringify([...writable].sort())}` : '').digest('hex');
       await writeFile(path.join(metadataPath, 'lease.json'), JSON.stringify(marker), { flag: 'wx', mode: 0o600 });
+      // After the starting files are recorded: the links it makes are ignored files, never part of the Run's changes.
+      await setUpWorktreeDependencies(canonicalWorktree);
       const provenance: ExecutionEnvironmentProvenanceV1 = {
         version: 1,
         sourceRepositoryRoot: repositoryRoot,

@@ -354,10 +354,14 @@ export function reduceNodes(
       // (which derives it from the parent) says so.
       const temporary = action.temporary === true
         || (!!action.parentNodeId && nodes[action.parentNodeId]?.temporary === true);
+      // A branch of a Bot's conversation is that Bot's too (the backend derives
+      // it the same way), so no ordinary list shows it for a moment.
+      const botId = action.parentNodeId ? nodes[action.parentNodeId]?.botId : null;
       return {
         ...nodes,
         [action.nodeId]: {
           ...(temporary ? { temporary: true } : {}),
+          ...(botId ? { botId } : {}),
           nodeId: action.nodeId,
           kind: 'chat',
           chatId: null,

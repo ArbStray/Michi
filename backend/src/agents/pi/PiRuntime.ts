@@ -38,7 +38,7 @@ import {
     type PiEphemeralSessionDeps, type PiSdkSweepResult,
 } from "./piSdkHarness";
 import * as sessionRegistry from "../sessionRegistry";
-import { buildPreamble, buildFormatReminder } from "../preamble";
+import { buildPreamble, buildFormatReminder, botSystemPrompt } from "../preamble";
 import { userInstructionsFor } from "../userInstructions";
 import { artifactToolsForProfile } from "../artifactToolNames";
 import { isAssistantProfile, isCompanionProfile } from "../../assistant/policy";
@@ -238,7 +238,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
         const branchContextText = opts.branchContext
             ? renderBranchContext(opts.branchContext)
             : null;
-        const preambleWith = (ancestors: AgentSession[], mergeContexts: string[], forkParent?: string) => buildPreamble({
+        const preambleWith = (ancestors: AgentSession[], mergeContexts: string[], forkParent?: string) => botSystemPrompt(opts.toolProfile) ?? buildPreamble({
             enableFollowUps,
             // The assistant gets its own short tool note, not the ordinary chat tools; the Companion its own.
             ...(isAssistantProfile(opts.toolProfile) ? { toolCapabilities: assistantHead(opts.toolProfile) } : {}),
@@ -258,7 +258,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
             ...(branchContextText ? [branchContextText] : []),
             ...(opts.mergeContexts ?? []),
         ], internal.nativeFork ? opts.parentChatId : undefined);
-        const effectivePreamble = [preamble, opts.bootstrapInstructions].filter(Boolean).join("\n\n");
+        const effectivePreamble = [preamble, botSystemPrompt(opts.toolProfile) ? undefined : opts.bootstrapInstructions].filter(Boolean).join("\n\n");
         // A rebuilt child that began as a native fork: its transcript, when it
         // resumes, has the parent's turns, so neither the ancestors' text nor
         // what the rebuild inherited as merge context belongs in its prompt.
@@ -267,7 +267,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
         const mergeContexts = opts.mergeContexts ?? [];
         const ownContexts = mergeContexts.slice(Math.min(opts.inheritedMergeContexts ?? mergeContexts.length, mergeContexts.length));
         const nativeForkPreamble = opts.replayHistory !== undefined && !opts.ephemeral && !isRunOwner(owner) && opts.parentChatId
-            ? [preambleWith([], ownContexts, opts.parentChatId), opts.bootstrapInstructions].filter(Boolean).join("\n\n")
+            ? [preambleWith([], ownContexts, opts.parentChatId), botSystemPrompt(opts.toolProfile) ? undefined : opts.bootstrapInstructions].filter(Boolean).join("\n\n")
             : undefined;
         const initialMessages = opts.replayHistory
             ? rowsToAgentMessages(opts.replayHistory.map((message) => ({
@@ -403,7 +403,7 @@ export class PiRuntime implements AgentRuntimeWithProviders {
         const enableFollowUps = opts.enableFollowUps !== false
             && !isAssistantProfile(opts.toolProfile)
             && !isMaintenanceProfile(opts.toolProfile);
-        const preambleWith = (ancestors: AgentSession[], forkParent?: string) => [buildPreamble({
+        const preambleWith = (ancestors: AgentSession[], forkParent?: string) => botSystemPrompt(opts.toolProfile) ?? [buildPreamble({
             enableFollowUps,
             ...(isAssistantProfile(opts.toolProfile) ? { toolCapabilities: assistantHead(opts.toolProfile) } : {}),
             ...(isMaintenanceProfile(opts.toolProfile) ? { toolCapabilities: "maintenance" as const } : {}),

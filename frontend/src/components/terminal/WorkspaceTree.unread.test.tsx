@@ -150,7 +150,7 @@ describe('WorkspaceRow unread ring', () => {
     );
   }
 
-  const header = () => screen.getByText('Ring Workspace').closest('.t-row-hover')!;
+  const header = () => screen.getByTestId('workspace-row-p1').querySelector('.ws-head')!;
   const headerDot = () => header().querySelector('.sb-unread-dot') as HTMLElement | null;
   // Card rows (the default) mark unread on the header's own rail, not a dot.
   const headerRail = () => header().querySelector(':scope > [data-rail]') as HTMLElement | null;

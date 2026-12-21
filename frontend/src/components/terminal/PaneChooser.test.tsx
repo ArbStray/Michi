@@ -153,6 +153,25 @@ describe('PaneChooser', () => {
     expect(state.actions.activateLauncherPane).toHaveBeenCalledWith('pane:launcher:1', 'review');
   });
 
+  it('offers none of a Bot’s conversations: they open in Bot mode (owner 2026-12-18)', async () => {
+    state.project = {
+      id: 'p1', cwd: '/home/me/Michi',
+      trees: [{ id: 't1', rootNodeId: 'root', name: 'Body rhythm' }],
+      edges: [{ source: 'root', target: 'bot-branch' }, { source: 'root', target: 'b' }],
+    };
+    state.nodes = {
+      root: chat('root', 'root title'),
+      'bot-branch': chat('bot-branch', 'Only the phone', { parentNodeId: 'root', botId: 'bot-1', messageCount: 2 }),
+      b: chat('b', 'Table toolbar', { parentNodeId: 'root', messageCount: 2 }),
+    };
+    state.openPanes = ['root', 'pane:launcher:1'];
+    state.focusedPane = 'pane:launcher:1';
+    render(<PaneChooser item={{ ...launcher, treeId: 't1' }} />);
+    await act(async () => {});
+    expect(screen.getByRole('button', { name: 'Table toolbar' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Only the phone' })).toBeNull();
+  });
+
   it('offers no blank branch: it is not a conversation yet', async () => {
     state.project = {
       id: 'p1', cwd: '/home/me/Michi',

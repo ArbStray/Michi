@@ -77,12 +77,35 @@ describe('Jump back in (Q46)', () => {
   });
 
   it('says what a conversation is doing, or when it was last active', () => {
-    const today = { running: false, unread: false, startedByMichi: false, at: NOW - 2 * 3_600_000 };
+    const today = { running: false, waiting: false, unread: false, startedByMichi: false, at: NOW - 2 * 3_600_000 };
     expect(homeRecentStatus({ ...today, running: true, startedByMichi: true }, NOW, 'Robin')).toBe('Started by Robin · running');
     expect(homeRecentStatus({ ...today, running: true }, NOW, 'Robin')).toBe('Running');
     expect(homeRecentStatus({ ...today, unread: true }, NOW, 'Robin')).toBe('Done · 2h ago');
     expect(homeRecentStatus({ ...today, startedByMichi: true }, NOW, 'Robin')).toBe('Started by Robin · 2h ago');
     expect(homeRecentStatus({ ...today, unread: true, at: NOW - 20_000 }, NOW, 'Robin')).toBe('Done · just now');
+    expect(homeRecentStatus({ ...today, waiting: true, running: true, unread: true }, NOW, 'Robin')).toBe('Needs you');
+  });
+
+  it('keeps a branch request ahead of running or done until it is resolved', () => {
+    const pending = { requestId: 1, questions: [], answers: [], resolved: false };
+    const read = (resolved: boolean, waitingNodes = new Set<string>()) => selectHomeRecent(projects, {
+      ...nodes,
+      a2: { ...nodes.a2, pendingUserInput: { ...pending, resolved } },
+    }, { waitingNodes });
+    expect(read(false)[0].waiting).toBe(true);
+    expect(read(true)[0].waiting).toBe(false);
+    expect(read(true, new Set(['a2']))[0].waiting).toBe(true);
+    const permission = selectHomeRecent(projects, {
+      ...nodes,
+      a2: { ...nodes.a2, pendingPermission: { requestId: 1, title: 'Run tests', options: [] } },
+    });
+    expect(permission[0].waiting).toBe(true);
+  });
+
+  it('carries the workspace connection into the card and clears it when the workspace becomes local', () => {
+    const remote = projects.map(project => project.id === 'p1' ? { ...project, backendConnectionId: 'remote-dev' } : project);
+    expect(selectHomeRecent(remote, nodes)[0].backendConnectionId).toBe('remote-dev');
+    expect(selectHomeRecent(projects, nodes)[0].backendConnectionId).toBeUndefined();
   });
 
   it('dates a card the way the sidebar reads: today\'s age, Yesterday, the weekday, then the date', () => {

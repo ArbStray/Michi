@@ -1131,6 +1131,58 @@ test('on a phone the panel lies over the page: the page takes no focus, and Esc 
   }
 });
 
+test('on a phone Michi’s Chat reads in bubbles, as a Bot’s conversation does (owner 2026-12-20)', async ({ browser, baseURL }, info) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    const companion = createCompanionMock({ conversation });
+    await boot(page, companion, seeded, { openedBefore: true });
+    await page.locator('[data-companion-button]').tap();
+    const chat = page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('tabpanel', { name: 'Chat' });
+    await expect(chat.getByText('Got it, Sam.')).toBeVisible();
+    const look = (target: Locator) => target.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, radius: s.borderTopLeftRadius, rule: s.borderRightWidth };
+    });
+    const reply = await look(chat.locator('.terminal-message-assistant > .prose').last());
+    expect(reply.bg).not.toBe('rgba(0, 0, 0, 0)');
+    expect(reply.radius).toBe('8px');
+    const mine = await look(chat.locator('.terminal-message-user').first());
+    expect(mine).toMatchObject({ radius: '8px', rule: '0px' });
+    expect(mine.bg).not.toBe(reply.bg);
+    // What Michi did and the message's actions stay on the pane.
+    expect((await look(chat.locator('.terminal-message-assistant').last())).bg).toBe('rgba(0, 0, 0, 0)');
+    await page.screenshot({ path: info.outputPath('companion-phone-chat.png') });
+  } finally {
+    await context.close();
+  }
+});
+
+test('on a phone the Michi button opens Chat with the keyboard down, and Chat shown again leaves it down (owner 2026-12-20)', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    const companion = createCompanionMock({ conversation });
+    await boot(page, companion, seeded, { openedBefore: true });
+    const inComposer = () => page.evaluate(() => !!document.activeElement?.closest('.terminal-composer'));
+    await page.locator('[data-companion-button]').tap();
+    const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
+    const chat = panel.getByRole('tabpanel', { name: 'Chat' });
+    await expect(chat.getByText('Got it, Sam.')).toBeVisible();
+    // After the panel has settled and the lazy composer is in, too.
+    await expect(chat.locator('.terminal-composer [contenteditable="true"]')).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await inComposer()).toBe(false);
+    await panel.getByRole('tab', { name: /Today/ }).tap();
+    await panel.getByRole('tab', { name: /Chat/ }).tap();
+    await expect(chat.getByText('Got it, Sam.')).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await inComposer()).toBe(false);
+  } finally {
+    await context.close();
+  }
+});
+
 test('reviewed email fills an editable Ask without sending it', async ({ page }) => {
   const ask = 'Draft a reply asking Kim what time she needs the date.';
   const reason = 'Kim needs the launch date today.';

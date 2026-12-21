@@ -26,12 +26,23 @@ export function isLocalCredentialError(message: string, provider: RemoteCredenti
   return !!provider.localCredentialError?.test(message);
 }
 
+/** The remote shell line: the mint first when there is one, and remoteCommand when it fails. */
+function remoteSignInScript(provider: RemoteCredentialProvider): string | null {
+  if (!provider.remoteCommand) return null;
+  const fallback = provider.remoteCommand.join(' ');
+  return provider.remoteMint ? `${provider.remoteMint.command.join(' ')} || ${fallback}` : fallback;
+}
+
+const shellWord = (word: string) => /^[\w./=:@%+-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+
 /** Command a user can run in their own terminal; null when the target has no sign-in command. */
 export function remoteSignInCommand(target: RemoteAuthenticationTarget, provider: RemoteCredentialProvider = REMOTE_CREDENTIALS): string | null {
   if (target.scope === 'local') return provider.localCommand.join(' ');
-  if (!provider.remoteCommand) return null;
+  const script = remoteSignInScript(provider);
+  if (!script) return null;
   const destination = (target.user ? target.user + '@' : '') + target.host;
-  return `ssh -tt ${target.port ? `-p ${target.port} ` : ''}${destination} '${provider.remoteCommand.join(' ')}'`;
+  const forward = provider.remoteMint ? provider.remoteMint.sshOptions.map(shellWord).join(' ') + ' ' : '';
+  return `ssh -tt ${forward}${target.port ? `-p ${target.port} ` : ''}${destination} '${script}'`;
 }
 
 /**

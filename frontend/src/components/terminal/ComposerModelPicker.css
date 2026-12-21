@@ -106,7 +106,7 @@
   position: absolute; top: -1.5px; right: -2.5px; width: 5px; height: 5px; border-radius: 50%;
   background: var(--term-accent); box-shadow: 0 0 0 2px var(--term-composer-bg, var(--term-bg));
 }
-.terminal-composer:focus-within .composer-model-badge { box-shadow: 0 0 0 2px var(--term-composer-bg-focus, var(--term-surface)); }
+.terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .composer-model-badge { box-shadow: 0 0 0 2px var(--term-composer-bg-focus, var(--term-surface)); }
 .composer-model-badge[data-unavailable='true'] { background: var(--term-muted); }
 .composer-model-trigger:is(:disabled, [aria-disabled='true']) .composer-model-badge { background: var(--term-faint); }
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {

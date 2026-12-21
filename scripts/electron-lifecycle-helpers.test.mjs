@@ -494,6 +494,10 @@ test('the build stamp follows the app bundle mtime', (t) => {
   const dir = tempDir(t);
   fs.utimesSync(dir, 1_700_000_000, 1_700_000_000);
   assert.equal(service.serviceBuildStamp(dir, '2.0.0'), '2.0.0-1700000000000');
+  // Electron main stats app.asar through original-fs, never the asar shim's fresh mtime.
+  const seen = [];
+  assert.equal(service.serviceBuildStamp('/app.asar', '2.0.0', (file) => (seen.push(file), { mtimeMs: 1_700_000_000_400.6 })), '2.0.0-1700000000401');
+  assert.deepEqual(seen, ['/app.asar']);
   assert.equal(service.appBundlePath('/Applications/michi.app/Contents/Frameworks/michi Helper.app/Contents/MacOS/michi Helper'), '/Applications/michi.app');
 });
 

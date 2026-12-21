@@ -33,14 +33,13 @@ describe('conversation loading skeleton', () => {
     vi.useRealTimers();
   });
 
-  it('asks for its own node after a few seconds without content', () => {
+  it('asks for its own node as it mounts, and the loader decides when to read it', () => {
     const ensure = vi.fn<EnsureNodeMessages>(() => new Promise(() => {}));
     renderList(placeholder, ensure);
     expect(screen.getByTestId('messages-loading').getAttribute('aria-busy')).toBe('true');
-    act(() => { vi.advanceTimersByTime(2900); });
-    expect(ensure).not.toHaveBeenCalled();
-    act(() => { vi.advanceTimersByTime(100); });
     expect(ensure).toHaveBeenCalledExactlyOnceWith('remote:box:n1', { signal: expect.any(AbortSignal) });
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(ensure).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status').textContent).toBe('');
   });
 
@@ -67,7 +66,6 @@ describe('conversation loading skeleton', () => {
   it('cancels its request when the history arrives', () => {
     const ensure = vi.fn<EnsureNodeMessages>(() => new Promise(() => {}));
     const view = renderList(placeholder, ensure);
-    act(() => { vi.advanceTimersByTime(3000); });
     const { signal } = ensure.mock.calls[0][1]!;
     view.rerender(
       <NodeMessagesContext.Provider value={ensure}>

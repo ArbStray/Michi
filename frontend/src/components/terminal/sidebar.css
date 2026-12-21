@@ -2,6 +2,57 @@
   margin-block: 1px;
 }
 
+.sb-workspace-name {
+  font-weight: 400;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-row-result {
+  font-weight: 400;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-branch-group { margin-bottom: 8px; }
+.terminal-sidebar .sb-branch-row {
+  min-height: 27px;
+  box-sizing: border-box;
+}
+.sb-branch-more {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+}
+.sb-branch-more button {
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: transparent;
+  color: inherit;
+  padding: 2px 0;
+  font: inherit;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .sb-branch-more button:hover { color: var(--term-fg); }
+}
+.sb-branch-more button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+.sb-inner-state {
+  position: absolute;
+  margin-right: 18px;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-digest-mark);
+}
+.sb-inner-state[data-inner-state='waiting'] { background: var(--term-waiting); }
+.sb-inner-state[data-inner-state='running'] { background: var(--term-run); }
+
 /* Chat's section labels are shared by every area; geometry comes from Sidebar.
    Sentence case ("Pinned", "Projects"), like the rest of the sidebar's text. */
 .sidebar-section-label,

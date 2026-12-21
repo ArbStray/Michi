@@ -78,7 +78,8 @@ export interface PanePresenceBackendSlots {
   /** Every open-pane slot this backend's project(s) currently have, keyed by
    *  `${projectId}::${treeId ?? 'workspace'}` exactly as `paneState.ts`'s `paneSlotKey` produces
    *  it — this hook does not recompute that key, it is handed the already-keyed maps so it stays
-   *  a thin reporter rather than a second copy of pane-state logic. */
+   *  a thin reporter rather than a second copy of pane-state logic. A key without `::` is a slot
+   *  outside the trees (Bot mode's conversations): its views carry `treeId: null`. */
   openPanesMap: Record<string, string[]>;
   /** The slot key that is currently VISIBLE for this backend (the active project's active tree
    *  slot), or null if this backend has no active slot right now (e.g. a different backend's

@@ -9,7 +9,7 @@ import { jobRowsShownBy } from '../../../state/conversationOrigin';
 import { useScheduledJobsSnapshot } from '../scheduled/useScheduledJobs';
 import { useUnreadSelector } from '../../../state/nodeStatusHooks';
 import { useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../../../state/remoteRecovery';
-import { kbd } from '../../../lib/platform';
+import { useCommandKey } from '../../../state/keymapDisplay';
 import { HoverTip } from '../../ui/Popover';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
 import { NewThreadIcon, SearchIcon } from '../icons';
@@ -44,6 +44,7 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
   onNewThread?: () => void;
   workspaceReady?: boolean;
 }) {
+  const commandKey = useCommandKey();
   const { prefs, setPref } = usePrefs();
   const { projects, focusedNodeId } = useChatProjects();
   const { machines } = useScheduledJobsSnapshot();
@@ -104,7 +105,7 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
         })}
       </div>}
       {onOpenPalette && (
-        <HoverTip label="Search" kbd={kbd('mod', 'K')} disabled={!workspaceReady}>
+        <HoverTip label="Search" kbd={commandKey('palette.toggle')} disabled={!workspaceReady}>
           <button
             type="button"
             className="t-icon-btn sidebar-view-search"

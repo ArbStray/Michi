@@ -35,7 +35,7 @@ function endedStatus(error: unknown): { status: Status; message: string } {
     if (error.code === TERMINAL_ERROR_CODES.notFound) return { status: 'closed', message: '' };
     return { status: 'unavailable', message: error.message };
   }
-  return { status: 'unavailable', message: error instanceof Error ? error.message : 'The terminal could not start.' };
+  return { status: 'unavailable', message: error instanceof Error ? error.message : 'Couldn’t start the terminal.' };
 }
 
 function peersLabel(peers: TerminalPeers, phone: boolean): string | null {
@@ -169,7 +169,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
       .then(() => { if (!disposed) link.start(); })
       .catch((error: unknown) => {
         if (disposed) return;
-        failTerminalPaste(item.id, error instanceof Error ? error : new Error('The terminal could not start.'));
+        failTerminalPaste(item.id, error instanceof Error ? error : new Error('Couldn’t start the terminal.'));
         const ended = endedStatus(error);
         setStatus(ended.status === 'closed' ? 'unavailable' : ended.status); setMessage(ended.message);
       });
@@ -255,7 +255,7 @@ export default function BackendTerminalPane({ item, connectionId }: { item: Term
             ) : (
               <>
                 <div className="backend-terminal__title">Terminal unavailable</div>
-                <p>{message || 'The terminal could not start.'}</p>
+                <p>{message || 'Couldn’t start the terminal.'}</p>
                 <Button onClick={() => setGeneration((value) => value + 1)}>Try again</Button>
               </>
             )}

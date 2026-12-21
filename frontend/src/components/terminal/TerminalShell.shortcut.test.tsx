@@ -9,6 +9,8 @@ import { closeRemoteAuthentication, completeRemoteAuthentication, requestRemoteA
 import { remoteSignInLabel } from 'michi-shared';
 import { openBackgroundWork } from './backgroundWork/backgroundWorkEvents';
 import { leaveOverlaysEvent } from '../../state/appEvents';
+import { requestDigest } from '../../lib/digestPrompt';
+vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 function renderShell() {
   return render(<PrefsProvider><AgentDomainProvider><TerminalShell /></AgentDomainProvider></PrefsProvider>);
@@ -56,11 +58,19 @@ vi.mock('./pages/Map', () => ({ default: () => <div data-testid="map-page" /> })
 
 const closePaneSpy = vi.hoisted(() => vi.fn());
 const createBlankChildSpy = vi.hoisted(() => vi.fn());
+const openLauncherPaneSpy = vi.hoisted(() => vi.fn(() => 'pane:launcher:l1'));
 const openTerminalPaneSpy = vi.hoisted(() => vi.fn(() => 'pane:terminal:t1'));
+const cancelStreamSpy = vi.hoisted(() => vi.fn());
 const clearSelectionSpy = vi.hoisted(() => vi.fn());
 const clearTreeSelectionSpy = vi.hoisted(() => vi.fn());
-const platformState = vi.hoisted(() => ({ isMac: false }));
+const platformState = vi.hoisted(() => ({ isMac: true }));
+const shortcutPrefs = vi.hoisted(() => ({ overrides: {} as Record<string, string | null>, setPref: vi.fn(), digestEnabled: false }));
+vi.mock('../../state/keymap', async () => {
+  const actual = await vi.importActual<typeof import('../../state/keymap')>('../../state/keymap');
+  return { ...actual, useKeymap: () => actual.resolveKeymap(shortcutPrefs.overrides) };
+});
 const storeState = vi.hoisted(() => ({
+  nodes: {} as Record<string, { nodeId: string; title: string; status: string }>,
   projectId: 'p1',
   chatIds: ['n1', 'n2'] as string[],
   activeTreeId: null as string | null,
@@ -83,6 +93,7 @@ vi.mock('../../state/chatStore', async () => {
       nodes: {},
       hydrated: true,
       treeSelection: storeState.treeSelection,
+      cancelStream: cancelStreamSpy,
       clearSelection: clearSelectionSpy,
       clearTreeSelection: clearTreeSelectionSpy, selectAllTrees: () => {},
       restoreLastDeletion: () => null, openPane: () => {}, closePane: closePaneSpy,
@@ -121,8 +132,10 @@ vi.mock('../../state/chatStore', async () => {
       closePane: closePaneSpy,
       openPane: () => {},
       createBlankChild: createBlankChildSpy,
+      openLauncherPane: openLauncherPaneSpy,
       openTerminalPane: openTerminalPaneSpy,
       restoreLastDeletion: () => null,
+      cancelStream: cancelStreamSpy,
       clearSelection: clearSelectionSpy,
       clearTreeSelection: clearTreeSelectionSpy,
       selectAllTrees: () => {},
@@ -131,7 +144,7 @@ vi.mock('../../state/chatStore', async () => {
     useNodesSelector: (selector: (nodes: Record<string, unknown>) => unknown) => selector({}),
     useStructuralSelector: (selector: (nodes: Record<string, unknown>) => unknown) => selector({}),
     useChatNode: () => null,
-    useChatNodeReader: () => () => undefined,
+    useChatNodeReader: () => (id: string) => storeState.nodes[id],
     chatLabel: () => '',
   };
 });
@@ -193,8 +206,8 @@ vi.mock('../../state/prefs', async () => {
   return {
     ...actual,
     usePrefs: () => ({
-      prefs: actual.DEFAULT_PREFS,
-      setPref: () => {},
+      prefs: { ...actual.DEFAULT_PREFS, digestEnabled: shortcutPrefs.digestEnabled },
+      setPref: shortcutPrefs.setPref,
     }),
   };
 });
@@ -205,10 +218,17 @@ beforeEach(() => {
   closePaneSpy.mockReset();
   createBlankChildSpy.mockReset();
   openTerminalPaneSpy.mockClear();
+  openLauncherPaneSpy.mockClear();
   createBlankChildSpy.mockResolvedValue('child');
   clearSelectionSpy.mockReset();
   clearTreeSelectionSpy.mockReset();
-  platformState.isMac = false;
+  platformState.isMac = true;
+  shortcutPrefs.overrides = {};
+  shortcutPrefs.digestEnabled = false;
+  cancelStreamSpy.mockReset();
+  vi.mocked(requestDigest).mockClear();
+  storeState.nodes = {};
+  shortcutPrefs.setPref.mockClear();
   storeState.projectId = 'p1';
   storeState.chatIds = ['n1', 'n2'];
   storeState.activeTreeId = null;
@@ -304,7 +324,7 @@ describe('TerminalShell page picker', () => {
     expect(await screen.findByRole('dialog', { name: 'Pages' })).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Artifacts' })).toBeNull();
     // The same toggle closes it; so does a pick, at once.
-    fireEvent.keyDown(window, { key: ';', metaKey: true });
+    fireEvent.keyDown(window, { key: 'A', metaKey: true, shiftKey: true });
     expect(screen.queryByRole('dialog', { name: 'Pages' })).toBeNull();
     act(() => { window.dispatchEvent(new CustomEvent('michi:toggle-artifacts')); });
     fireEvent.click(await screen.findByText('open a page'));
@@ -371,7 +391,7 @@ describe('TerminalShell shortcuts', () => {
     expect(clearTreeSelectionSpy).toHaveBeenCalledOnce();
   });
 
-  it('Cmd+; dispatches michi:toggle-artifacts (legacy Contexts shortcut)', () => {
+  it('Cmd+; no longer dispatches michi:toggle-artifacts', () => {
     renderShell();
     const spy = vi.fn();
     window.addEventListener('michi:toggle-artifacts', spy);
@@ -382,7 +402,7 @@ describe('TerminalShell shortcuts', () => {
     } finally {
       window.removeEventListener('michi:toggle-artifacts', spy);
     }
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   // Like the chords a Browser pane passes on: ⌘ or Ctrl, not both, so
@@ -487,7 +507,7 @@ describe('TerminalShell shortcuts', () => {
     expect(createBlankChildSpy).not.toHaveBeenCalled();
   });
 
-  it('Cmd+T opens Home even when a textarea has focus', () => {
+  it('Cmd+N opens Home even when a textarea has focus', () => {
     const { container } = renderShell();
     const topbar = () => container.querySelector<HTMLElement>('.terminal-topbar');
     fireEvent.keyDown(window, { key: '1', metaKey: true });
@@ -495,17 +515,41 @@ describe('TerminalShell shortcuts', () => {
     const ta = document.createElement('textarea');
     document.body.appendChild(ta);
     ta.focus();
+    let notPrevented: boolean;
     try {
-      fireEvent.keyDown(window, { key: 't', metaKey: true });
+      notPrevented = fireEvent.keyDown(window, { key: 'n', metaKey: true });
     } finally {
       ta.remove();
     }
+    expect(notPrevented).toBe(false);
     expect(topbar()?.dataset.page).toBe('home');
+    expect(openLauncherPaneSpy).not.toHaveBeenCalled();
+  });
+
+  it('Cmd+T opens a New pane on the Dashboard, from Home and from a focused textarea', () => {
+    const { container } = renderShell();
+    const topbar = () => container.querySelector<HTMLElement>('.terminal-topbar');
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+    expect(topbar()?.dataset.page).toBe('home');
+    const ta = document.createElement('textarea');
+    document.body.appendChild(ta);
+    ta.focus();
+    let notPrevented: boolean;
+    try {
+      notPrevented = fireEvent.keyDown(window, { key: 't', metaKey: true });
+      // The launcher pane takes focus: typing must not stay in the old composer.
+      expect(document.activeElement).not.toBe(ta);
+    } finally {
+      ta.remove();
+    }
+    expect(notPrevented).toBe(false);
+    expect(openLauncherPaneSpy).toHaveBeenCalledTimes(1);
+    expect(topbar()?.dataset.page).toBe('dashboard');
   });
 
   // On macOS, Ctrl+T in a text field is the system "transpose characters"
   // binding. Moving ⌘T/⇧⌘T above the isEditable gate must not steal it.
-  it('leaves macOS Ctrl+T and Ctrl+Shift+T to a focused text field', () => {
+  it('leaves macOS Ctrl+N, Ctrl+T and Ctrl+Shift+T to a focused text field', () => {
     platformState.isMac = true;
     // focusedPane alone arms ⇧⌘T; leaving openPanes empty keeps a real TPane
     // (which needs CSS.highlights) out of the dashboard.
@@ -515,17 +559,21 @@ describe('TerminalShell shortcuts', () => {
     const ta = document.createElement('textarea');
     document.body.appendChild(ta);
     ta.focus();
+    let ctrlN: boolean;
     let ctrlT: boolean;
     let ctrlShiftT: boolean;
     try {
+      ctrlN = fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
       ctrlT = fireEvent.keyDown(window, { key: 't', ctrlKey: true });
       ctrlShiftT = fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true });
       expect(document.activeElement).toBe(ta);
     } finally {
       ta.remove();
     }
+    expect(ctrlN).toBe(true);
     expect(ctrlT).toBe(true);
     expect(ctrlShiftT).toBe(true);
+    expect(openLauncherPaneSpy).not.toHaveBeenCalled();
     expect(container.querySelector<HTMLElement>('.terminal-topbar')?.dataset.page).toBe('dashboard');
     expect(createBlankChildSpy).not.toHaveBeenCalled();
   });
@@ -629,8 +677,8 @@ describe('TerminalShell shortcuts', () => {
     field.focus();
     try {
       fireEvent.keyDown(field, { key: 'j', metaKey: true });
-      fireEvent.keyDown(field, { key: 'J', ctrlKey: true, shiftKey: true });
-      fireEvent.keyDown(window, { key: 'J', ctrlKey: true });
+      fireEvent.keyDown(field, { key: 'J', metaKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: 'J', metaKey: true });
       expect(panelFake.toggles).toEqual(['chat', 'today', 'chat']);
       // ⌥⌘J is not the panel's.
       fireEvent.keyDown(window, { key: 'j', metaKey: true, altKey: true });
@@ -750,5 +798,89 @@ describe('TerminalShell shortcuts', () => {
         layer.remove();
       }
     });
+  });
+});
+
+
+describe('custom shell keymap', () => {
+  it('opens Map from the composer with the rebound key and leaves the old key unused', async () => {
+    shortcutPrefs.overrides = { 'nav.map': 'Mod+G' };
+    renderShell();
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    try {
+      field.focus();
+      expect(fireEvent.keyDown(field, { key: 'm', metaKey: true })).toBe(true);
+      expect(screen.queryByTestId('map-page')).toBeNull();
+      fireEvent.keyDown(field, { key: 'g', metaKey: true });
+      expect(await screen.findByTestId('map-page')).toBeTruthy();
+    } finally { field.remove(); }
+  });
+
+  it('opens Map while typing, keeps bold in the field, and leaves Mac Control+K to editing', async () => {
+    renderShell();
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    try {
+      field.focus();
+      expect(fireEvent.keyDown(field, { key: 'b', metaKey: true })).toBe(true);
+      expect(shortcutPrefs.setPref).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(field, { key: 'k', ctrlKey: true })).toBe(true);
+      fireEvent.keyDown(field, { key: 'm', metaKey: true });
+      expect(await screen.findByTestId('map-page')).toBeTruthy();
+    } finally { field.remove(); }
+  });
+
+  it('in a terminal keeps navigation keys and the Mac ⌃ keys for the shell, and still opens the palette with ⌘K', () => {
+    renderShell();
+    const terminal = document.createElement('div');
+    terminal.className = 'xterm';
+    const field = document.createElement('textarea');
+    terminal.append(field);
+    document.body.append(terminal);
+    try {
+      field.focus();
+      expect(fireEvent.keyDown(field, { key: 'm', metaKey: true })).toBe(true);
+      expect(screen.queryByTestId('map-page')).toBeNull();
+      expect(fireEvent.keyDown(field, { key: 'k', ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(field, { key: 'k', metaKey: true })).toBe(false);
+    } finally { terminal.remove(); }
+  });
+
+
+  it('runs a bound Stop row only while the focused chat is streaming, reading its current state', () => {
+    shortcutPrefs.overrides = { 'chat.stop': 'Mod+G' };
+    storeState.focusedPane = 'L';
+    storeState.nodes.L = { nodeId: 'L', title: 'Focused chat', status: 'streaming' };
+    renderShell();
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    expect(fireEvent.keyDown(window, { key: 'g', metaKey: true })).toBe(false);
+    expect(cancelStreamSpy).toHaveBeenCalledWith('L');
+    storeState.nodes.L = { ...storeState.nodes.L, status: 'idle' };
+    expect(fireEvent.keyDown(window, { key: 'g', metaKey: true })).toBe(true);
+    expect(cancelStreamSpy).toHaveBeenCalledOnce();
+  });
+
+  it('runs Digest only while its selection row is offered', () => {
+    shortcutPrefs.digestEnabled = true;
+    storeState.selection = new Set(['n1', 'n2']);
+    renderShell();
+    expect(fireEvent.keyDown(window, { key: 'D', metaKey: true, shiftKey: true })).toBe(false);
+    expect(requestDigest).toHaveBeenCalledWith('p1', ['n1', 'n2']);
+    storeState.selection.clear();
+    expect(fireEvent.keyDown(window, { key: 'D', metaKey: true, shiftKey: true })).toBe(true);
+    expect(requestDigest).toHaveBeenCalledOnce();
+  });
+
+  it('runs a bound palette-only navigation row', async () => {
+    shortcutPrefs.overrides = { 'nav.branches': 'Mod+G' };
+    renderShell();
+    fireEvent.keyDown(window, { key: 'g', metaKey: true });
+    expect(await screen.findByTestId('map-page')).toBeTruthy();
+  });
+  it('does not dispatch the retired palette or Artifacts aliases', () => {
+    renderShell();
+    expect(fireEvent.keyDown(window, { key: 'F', metaKey: true, shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(window, { key: ';', metaKey: true })).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import { startupMark } from '../startupTrace';
 import { activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID, nodeBackendApiBase } from '../../config/backendConnections';
 import { isServerAttentionEvent, receiveServerAttentionFrame } from '../serverAttentionStore';
 import { openRunningWorkFeed, type RunningWorkFeed } from '../../state/runningWorkStore';
+import { receiveBotsChangedFrame, receiveBotsFeedOpened } from '../../state/bots/botsChangedFeed';
 import { backendFetch } from './backendRequest';
 import { SseHttpError, readSseStream } from './sseParser';
 import { shouldRetryRequest } from './httpError';
@@ -26,6 +27,7 @@ import type {
   WorkspaceStructureChangedEvent,
 } from 'michi-shared';
 import {
+  BOTS_CHANGED_EVENT,
   CHAT_SETTINGS_CHANGED_EVENT,
   SERVER_PREF_KEYS,
   isScheduledJobRunEvent,
@@ -908,6 +910,7 @@ export function subscribeBackground(
       if (!res.ok) throw new SseHttpError(res.status);
       if (!res.body) throw new Error('subscribe response has no body');
       opts.onOpen?.();
+      receiveBotsFeedOpened(connectionId ?? LOCAL_BACKEND_CONNECTION_ID);
       const reader = res.body.getReader();
       armWatchdog();
       await readSseStream(reader, (evt, data) => {
@@ -915,6 +918,11 @@ export function subscribeBackground(
         // Server-decided notifications (serverAttentionStore.ts); never awaited.
         if (isServerAttentionEvent(evt)) {
           receiveServerAttentionFrame(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, evt, data);
+          return;
+        }
+        // Bot invalidations (state/bots/botsChangedFeed.ts); never awaited.
+        if (evt === BOTS_CHANGED_EVENT) {
+          receiveBotsChangedFrame(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, data);
           return;
         }
         if (evt === CHAT_SETTINGS_CHANGED_EVENT) {

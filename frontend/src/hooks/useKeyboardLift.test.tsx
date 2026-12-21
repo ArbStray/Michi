@@ -31,18 +31,18 @@ describe('useKeyboardLift', () => {
     delete document.documentElement.dataset.reduceMotion;
   });
 
-  it('predicts on focus, then follows the measured keyboard and form bar', () => {
+  it('predicts on focus, then follows the measured keyboard', () => {
     localStorage.setItem('michi:keyboardHeight', JSON.stringify({ width: window.innerWidth, height: 300 }));
     const { result, rerender } = renderHook(({ active }) => useKeyboardLift(active), { initialProps: { active: false } });
     act(() => result.current.liftForKeyboard());
     rerender({ active: true });
-    expect(result.current.keyboard?.bottom).toBe(352);
+    expect(result.current.keyboard?.bottom).toBe(300);
     act(() => viewport.keyboard(336));
-    expect(result.current.keyboard?.bottom).toBe(388);
-    expect(result.current.keyboard?.maxHeight).toBe(444);
+    expect(result.current.keyboard?.bottom).toBe(336);
+    expect(result.current.keyboard?.maxHeight).toBe(496);
     expect(JSON.parse(localStorage.getItem('michi:keyboardHeight')!)).toEqual({ width: window.innerWidth, height: 336 });
     act(() => vi.advanceTimersByTime(1200));
-    expect(result.current.keyboard?.bottom).toBe(388);
+    expect(result.current.keyboard?.bottom).toBe(336);
     act(() => viewport.keyboard(0));
     expect(result.current.keyboard).toBeNull();
   });
@@ -52,7 +52,7 @@ describe('useKeyboardLift', () => {
     const { result, rerender } = renderHook(({ active }) => useKeyboardLift(active), { initialProps: { active: false } });
     act(() => result.current.liftForKeyboard());
     rerender({ active: true });
-    expect(result.current.keyboard?.bottom).toBe(352);
+    expect(result.current.keyboard?.bottom).toBe(300);
     act(() => vi.advanceTimersByTime(1200));
     expect(result.current.keyboard).toBeNull();
   });
@@ -60,7 +60,7 @@ describe('useKeyboardLift', () => {
   it('lowers on loss of focus even while the viewport still reports a keyboard', () => {
     const { result, rerender } = renderHook(({ active }) => useKeyboardLift(active), { initialProps: { active: true } });
     act(() => viewport.keyboard(336));
-    expect(result.current.keyboard?.bottom).toBe(388);
+    expect(result.current.keyboard?.bottom).toBe(336);
     rerender({ active: false });
     expect(result.current.keyboard).toBeNull();
   });
@@ -82,7 +82,7 @@ describe('useKeyboardLift', () => {
     expect(result.current.keyboard).toBeNull();
     viewport.scale = 1;
     act(() => result.current.liftForKeyboard());
-    expect(result.current.keyboard?.bottom).toBe(352);
+    expect(result.current.keyboard?.bottom).toBe(300);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });

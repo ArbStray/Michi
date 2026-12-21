@@ -82,5 +82,7 @@ test('every Michi install runs npm through scripts/native-install.mjs', () => {
     .filter(([, line]) => COMMAND_POSITION_NPM_INSTALL.test(line))
     .map(([where]) => where);
   assert.deepEqual(bypasses, [], 'run these through node scripts/native-install.mjs');
-  assert.equal(JSON.parse(read('package.json')).scripts['remote:setup'], 'npm run remote:install && npm run build');
+  // The remote build installs through the same helper.
+  assert.equal(JSON.parse(read('package.json')).scripts['remote:setup'], 'node scripts/remote-setup.mjs');
+  assert.match(read('scripts/remote-setup.mjs'), /run\('npm', \['run', 'remote:install'\]/, 'remote:setup installs through remote:install');
 });

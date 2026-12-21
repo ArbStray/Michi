@@ -7,9 +7,9 @@ import type { Project, Tree, ProjectEdge, ChatNodeState } from '../../state/chat
 import { buildTree, findTreeIdForNode } from '../../state/tree';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import ThreadRow from './ThreadRow';
-import BranchRow from './BranchRow';
+import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { SIDEBAR_ROW_GEOM, spinePadding, branchBlockGap, activityIndent } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, spinePadding, activityIndent } from './sidebarRowStyle';
 import { flattenBranchIds, useSidebarTreeController, type ThreadRowClick } from './sidebar/useSidebarTreeController';
 import {
   nodeOpenState,
@@ -23,6 +23,7 @@ import {
 } from '../../state/sidebarSelectors';
 import { useProjectNodeStatuses, useUnreadCandidates } from '../../state/nodeStatusHooks';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import {
   ACTIVITY_PAGE_SIZE,
   ACTIVITY_PREVIEW_LIMIT,
@@ -34,7 +35,7 @@ import {
 } from './activityTruncation';
 import { withoutSystemWorkspaces } from '../../state/assistant/systemWorkspace';
 import { moveTargetsFor, type MoveTargetWorkspace } from '../../state/moveTargets';
-import { isListedThread, isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../../state/conversationVisibility';
 import { jobRowJob, newestJobRuns, recentKindOf } from '../../state/conversationOrigin';
 import { remoteConnectionIdsOf } from '../../config/backendConnections';
 import { useScheduledJobsSnapshot } from './scheduled/useScheduledJobs';
@@ -160,7 +161,7 @@ export function deriveActivityData(
     if (project.deletedAt || project.archivedAt) continue;
     const childrenOf = cachedBranchChildrenOf(project.edges);
     for (const tree of project.trees) {
-      if (!isListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
+      if (!isSidebarListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
       const running = hasRunningNode(tree, childrenOf, nodes, workRunning);
       const held = tree.id === heldUnreadTreeId;
       const unread = !running && (held || treeHasUnreadAmong(tree, project.edges, nodes, focusedNodeId, unreadCandidates, childrenOf));
@@ -215,6 +216,7 @@ export default function ActivityView({
   const structuralNodes = useStructuralSnapshot(nodes);
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
+  const questions = useWaitingOnYouNodeIds();
   const geom = SIDEBAR_ROW_GEOM;
 
   // Threads that can reach no unread candidate skip their unread walk.
@@ -284,7 +286,7 @@ export default function ActivityView({
 
   // Rows for what the Conversations sidebar lists (WorkspaceTree's isNodeAlive).
   const isAlive = useCallback(
-    (id: string) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]),
+    (id: string) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]),
     [nodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
@@ -301,8 +303,12 @@ export default function ActivityView({
         project.edges,
         isAlive,
         nodePinnedAt,
+        phoneDrawer ? undefined : {
+          nodes, focusedNodeId, questions,
+          getOpenState: (id) => nodes[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
+        },
       ),
-    [activityItems, isAlive, nodePinnedAt],
+    [activityItems, isAlive, nodePinnedAt, phoneDrawer, nodes, focusedNodeId, questions, workRunning],
   );
   const {
     isThreadOpen,
@@ -725,22 +731,12 @@ function ActivityTreeEntry({
       )}
       {/* Branches — same as Structure view */}
       {threadOpen && hasBranches && (
-        <div
-          style={{
-            // No horizontal offset — branch rows keep the full row width and
-            // carry the indent in their own padding, so a selected branch fills
-            // edge to edge. And no vertical gap in card modes, or a selected
-            // thread + selected first branch show a slot between them.
-            marginTop: branchBlockGap(geom),
-          }}
-        >
-          {root.children.map((child) => (
-            <BranchRow
-              key={child.nodeId}
-              node={child}
-              depth={1}
+            <SidebarBranchGroup
+              children={root.children}
+              focusedNodeId={focusedNodeId}
+              onOpenTree={() => onActivateTree(tree, project)}
+              phoneDrawer={phoneDrawer}
               baseIndent={activityIndent(geom)}
-              expanded={isBranchExpanded(child.nodeId)}
               isFocused={(id) => id === focusedNodeId}
               isSelected={isBranchSelected}
               isExpanded={isBranchExpanded}
@@ -749,14 +745,11 @@ function ActivityTreeEntry({
               onSelect={onSelectBranch}
               onZoom={onZoom}
               onContextMenu={onBranchContextMenu}
-              openState={getNodeOpenState(child.nodeId)}
               getOpenState={getNodeOpenState}
               renamingNodeId={renamingNodeId}
               onRenameNode={onRenameNode}
               onRenameEnd={onRenameEnd}
             />
-          ))}
-        </div>
       )}
     </motion.div>
   );

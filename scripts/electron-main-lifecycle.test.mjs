@@ -94,7 +94,7 @@ test('importing main registers every desktop contract channel once and starts no
   const features = michiDisabledFeatures(process.platform, { MICHI_NO_VIBRANCY: '1' });
   assert.equal(main.switches.get('disable-features'), features.length > 0 ? features.join(',') : undefined);
   // The login-shell PATH patch runs at import.
-  await waitFor(() => main.log.includes('fix-path'), 'fix-path');
+  await waitFor(() => main.log.includes('shell-path'), 'shell-path');
   assert.equal(main.windows.length, 0);
   assert.equal(main.forks.length, 0);
   assert.equal(main.menu, null);
@@ -282,6 +282,18 @@ test('MICHI_PORT picks the backend port without touching the saved one', BOUNDED
   assert.equal((await waitFor(() => main.forks[0], 'fork')).options.env.PORT, String(port));
   await firstWindow(main, 2);
   assert.equal(fs.readFileSync(path.join(main.home, '.michi', 'backend-port'), 'utf8'), '4100');
+});
+
+test('app ready goes on while the login shell answers, and the backend fork gets its PATH', BOUNDED, async (t) => {
+  let answer;
+  const main = await startMain(t, { mode: 'packaged', ready: false, shellPath: () => new Promise((resolve) => { answer = resolve; }) });
+  await waitFor(() => main.log.includes('shell-path'), 'the login shell');
+  main.ready();
+  await waitFor(() => main.menu, 'the app menu');
+  assert.equal(main.forks.length, 0);
+  answer('/login/shell/bin:/usr/bin');
+  assert.equal((await waitFor(() => main.forks[0], 'fork')).options.env.PATH, '/login/shell/bin:/usr/bin');
+  await firstWindow(main, 2);
 });
 
 test('without MICHI_LAUNCH_CWD the backend gets the working directory main started in', BOUNDED, async (t) => {

@@ -161,7 +161,7 @@ describe('TerminalHome', () => {
     expect(home.hasAttribute('data-arriving')).toBe(true);
     expect(document.querySelector('.home-cards--skeleton')?.hasAttribute('data-leaving')).toBe(true);
     expect(document.querySelector('.home-greeting__skeleton')).toBeNull();
-    expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+    expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
     expect(screen.getByTestId('composer')).toBe(input);
     await waitFor(() => expect(home.hasAttribute('data-arriving')).toBe(false), { timeout: 2000 });
     expect(document.querySelector('.home-cards--skeleton')).toBeNull();
@@ -208,7 +208,7 @@ describe('TerminalHome', () => {
     await renderHome();
     // English on a Chinese browser too.
     expect(document.querySelector('.michi-home-eyebrow')!.textContent).toMatch(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}$/);
-    expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+    expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
     expect(document.body.textContent).not.toContain('早上好。昨晚 3 条线有进展。');
     expect(cardTitles()).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Shuffle' })).toBeNull();
@@ -218,7 +218,7 @@ describe('TerminalHome', () => {
   it('shows the greeting the user chose, or none when they hid it', async () => {
     api.fetchHomeCards.mockResolvedValue(answer({ greetingCustomized: true, greeting: { text: 'Ship 0.9 this week.', detail: null } }));
     const view = await renderHome();
-    expect(greetingText()).toBe('_ Ship 0.9 this week.');
+    expect(greetingText()).toBe('Ship 0.9 this week.');
     view.unmount();
     api.fetchHomeCards.mockResolvedValue(answer({ greetingCustomized: true, greeting: null }));
     await renderHome();
@@ -370,16 +370,16 @@ describe('TerminalHome', () => {
       const before = companionItem('cr-1', { changedAt: headline.at - 60_000 });
       resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on({ items: [before] }), headline } });
       const fresh = await renderHome();
-      expect(greetingText()).toBe('_ Two reviews came back; the nightly passed.');
+      expect(greetingText()).toBe('Two reviews came back; the nightly passed.');
       fresh.unmount();
       resetCompanionStoreForTests({ availability: 'available', snapshot: { ...on({ items: [before, companionItem('cr-2', { changedAt: headline.at + 60_000 })] }), headline } });
       const stale = await renderHome();
-      expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+      expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
       stale.unmount();
       const off = on();
       resetCompanionStoreForTests({ availability: 'available', snapshot: { ...off, settings: { ...off.settings, paused: true }, headline } });
       await renderHome();
-      expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+      expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
     });
 
     it('without Michi (off, never turned on, no Companion) there is no work line; the greeting and the cards stay (Q47)', async () => {
@@ -391,7 +391,7 @@ describe('TerminalHome', () => {
         resetCompanionStoreForTests(state);
         const view = await renderHome();
         expect(screen.queryByRole('group', { name: 'Michi’s work' })).toBeNull();
-        expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+        expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
         expect(recentTitles()).toHaveLength(3);
         view.unmount();
       }
@@ -404,7 +404,7 @@ describe('TerminalHome', () => {
     api.fetchHomeCards.mockResolvedValue(answer({ greeting: null, sets: [], cardsCustomized: true }));
     await renderHome();
     expect(screen.queryAllByTestId('home-card')).toHaveLength(0);
-    expect(greetingText()).toMatch(/^_ Good (morning|afternoon|evening)$/);
+    expect(greetingText()).toMatch(/^Good (morning|afternoon|evening)$/);
     expect(screen.getByTestId('composer')).toBeTruthy();
   });
 
@@ -461,6 +461,20 @@ describe('TerminalHome', () => {
     store.nodes = { helper: node('helper', { pageId: 'pg-1' }), shelved: node('shelved'), binned: node('binned', { deletedAt: 5 }) };
     await renderHome();
     expect(cardTitles()).toEqual(['Start a conversation', 'Try branching', '@ a page', 'Open Pages']);
+  });
+
+  it('counts no Bot conversation: Bots’ threads alone leave a user new, with no Jump back in card (owner 2026-12-18)', async () => {
+    store.projects = [{
+      id: 'p1', name: 'sample-project', createdAt: 0, activeTreeId: null, chatIds: ['main', 'session'], edges: [],
+      trees: [
+        { id: 'tm', rootNodeId: 'main', createdAt: 0, lastActiveAt: 3 },
+        { id: 'ts', rootNodeId: 'session', createdAt: 0, lastActiveAt: 2 },
+      ],
+    }] as unknown as Project[];
+    store.nodes = { main: node('main', { botId: 'bot-builder' }), session: node('session', { botId: 'bot-builder' }) };
+    await renderHome();
+    expect(cardTitles()).toEqual(['Start a conversation', 'Try branching', '@ a page', 'Open Pages']);
+    expect(recentTitles()).toEqual([]);
   });
 
   it('waits for the workspaces before deciding the user is new', async () => {

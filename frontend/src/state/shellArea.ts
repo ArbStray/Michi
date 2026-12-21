@@ -1,12 +1,16 @@
 import type { PageId } from './commands';
 
-/** The four places the left rail switches between. Each has its own sidebar and main area. */
-export type ShellArea = 'conversations' | 'spaces' | 'scheduled' | 'settings';
+/**
+ * The places the left rail switches between. Each has its own sidebar and main area.
+ * `bots` (Bot mode) is offered only while Settings › Experimental › Bots is on.
+ */
+export type ShellArea = 'conversations' | 'bots' | 'spaces' | 'scheduled' | 'settings';
 
 export function areaForPage(page: PageId): ShellArea {
   if (page === 'spaces' || page === 'space') return 'spaces';
   if (page === 'scheduled') return 'scheduled';
   if (page === 'settings') return 'settings';
+  if (page === 'bots') return 'bots';
   return 'conversations';
 }
 
@@ -36,12 +40,13 @@ export const SETTINGS_AREA_SECTIONS: ReadonlyArray<{ id: SettingsAreaSection; la
 
 /**
  * The page an area opens on when entered from the rail. Conversations returns
- * to the last conversation page; Spaces always opens its Home; Scheduled and
- * Settings have a single page whose own selection is remembered separately.
+ * to the last conversation page; Spaces always opens its Home; Bots, Scheduled
+ * and Settings have a single page whose own selection is remembered separately.
  */
 export function entryPageForArea(area: ShellArea, lastConversationPage: PageId): PageId {
   switch (area) {
     case 'conversations': return areaForPage(lastConversationPage) === 'conversations' ? lastConversationPage : 'home';
+    case 'bots': return 'bots';
     case 'spaces': return 'spaces';
     case 'scheduled': return 'scheduled';
     case 'settings': return 'settings';

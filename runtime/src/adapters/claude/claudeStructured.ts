@@ -5,7 +5,7 @@ import type { Options, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { ModelInfo, StructuredCompletion, StructuredCompletionOptions, StructuredCompletionUsage } from '../../contract/types';
 import { killProcessTree, spawnAgentProcess } from '../../core/processTree';
 import { claudeAuthRetryGate } from './claudeAuthRetry';
-import { findClaudeBinary, preflightClaudeAuth } from './claudeBinary';
+import { claudeChildEnv, findClaudeBinary, preflightClaudeAuth } from './claudeBinary';
 import type { ClaudeAdapterOptions } from './claudeAdapterOptions';
 import { resolveClaudeCliModelId } from './claudeModelCatalog';
 import { claudeProviderSettings, loadClaudeSdk, type ClaudeSdkModule } from './claudeSdkTransport';
@@ -103,13 +103,12 @@ export async function completeClaudeStructured(
       persistSession: false,
       outputFormat: { type: 'json_schema', schema: opts.schema },
       maxTurns: MAX_TURNS,
-      env: {
-        ...spawnEnv, ...settingsEnv, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+      env: claudeChildEnv({ ...spawnEnv, ...settingsEnv }, configDir, {
         // Michi keeps memory itself; a one-shot neither reads nor writes Claude Code's.
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
         // A one-shot's prompt is not sent again within the cache's lifetime: writing it there only costs more.
         DISABLE_PROMPT_CACHING: '1',
-      },
+      }),
       abortController: controller,
       canUseTool: async () => ({ behavior: 'deny', message: 'A structured answer uses no tools.' }),
       spawnClaudeCodeProcess: (spawn) => {

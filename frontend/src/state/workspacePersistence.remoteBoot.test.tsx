@@ -9,7 +9,7 @@ import { useRef, useState } from 'react';
 import type { ChatNodeState, Project } from './chatTypes';
 import type { BackendConnectionSummary } from '../config/backendConnections';
 import { backendEntityId } from '../config/backendIdentity';
-import { backendConnectionProvisional, resetBackendConnectionProvisional } from '../config/backendConnectionState';
+import { backendConnectionProvisional, markBackendConnectionUnavailable, resetBackendConnectionProvisional } from '../config/backendConnectionState';
 
 const apiMocks = vi.hoisted(() => ({
   fetchPersistenceCapabilities: vi.fn(),
@@ -26,6 +26,9 @@ import { useWorkspacePersistence } from './workspacePersistence';
 import { MemoryRemoteCacheStorage, RemoteSnapshotCache } from './remoteSnapshotCache';
 import { markRemoteFirstPaint, remoteFirstPainted, resetRemoteFirstPaint } from './remoteFirstPaint';
 import { TREE_FIRST_PAGE, TreeMessageRequests } from './treeMessageRequests';
+import { isStructureComplete, resetStructureCompletenessForTests } from './structureCompleteness';
+import { retryRemoteWorkspace } from './remoteRecovery';
+import { reconcileWorkspaceStructure } from './structureMerge';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -130,6 +133,7 @@ describe('boot on a remote workspace', () => {
     sessionStorage.clear();
     resetRemoteFirstPaint();
     resetBackendConnectionProvisional();
+    resetStructureCompletenessForTests();
     Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: undefined });
     remoteMeta = deferred<unknown[]>();
     apiMocks.fetchPersistenceCapabilities.mockReset().mockResolvedValue({ protocolVersion: 2 });
@@ -138,7 +142,53 @@ describe('boot on a remote workspace', () => {
     apiMocks.applyWorkspaceCommands.mockReset().mockResolvedValue(undefined);
     apiMocks.listBackendConnections.mockReset().mockResolvedValue([connection]);
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.useRealTimers(); resetStructureCompletenessForTests(); });
+
+  it('loads the remote first screen with only that connection’s restored panes and leaves the rest to structure sync', async () => {
+    sessionStorage.setItem('michi:panes:open', JSON.stringify({ slot: [NODE, 'local-node', backendEntityId('other', 'foreign-node')] }));
+    sessionStorage.setItem('michi:panes:focus', JSON.stringify({ [`${WS}::${TREE}`]: NODE }));
+    const { result } = renderHook(() => useHarness({}));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(apiMocks.fetchAllWorkspacesMeta).toHaveBeenCalledWith(connection.id, expect.any(AbortSignal), {
+      firstScreen: { nodeIds: ['n-r'] },
+    });
+    await act(async () => { remoteMeta.resolve([{ ...remoteRow(), firstScreen: true }]); await vi.advanceTimersByTimeAsync(10); });
+    expect(result.current.nodes[NODE].messagesLoaded).toBe(true);
+    expect(isStructureComplete(connection.id)).toBe(false);
+  });
+
+  it.each(['cached', 'live'] as const)('keeps unlisted threads and their drafts when a %s copy meets a first screen', async (source) => {
+    const full = remoteRow();
+    full.trees.push({ id: 'old-tree', workspace_id: 'ws-r', root_node_id: 'old-node', created_at: 1 });
+    full.nodes.push({ ...full.nodes[0], id: 'old-node', tree_id: 'old-tree', title: 'Older thread' });
+    const cache = source === 'cached' ? await cachedCopy('u1', revisionOf(connection), full) : null;
+    const { result } = renderHook(() => useHarness({ userId: 'u1', cache }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    if (source === 'live') {
+      await act(async () => { remoteMeta.resolve([full]); await vi.advanceTimersByTimeAsync(10); });
+    }
+    const oldId = remote('old-node');
+    act(() => result.current.typeDraft(oldId, 'Keep this draft'));
+    if (source === 'live') {
+      apiMocks.fetchAllWorkspacesMeta.mockImplementation(async (id?: string) => id === connection.id
+        ? [{ ...remoteRow(), firstScreen: true }] : [localRow]);
+      await act(async () => { markBackendConnectionUnavailable(connection.id); retryRemoteWorkspace(connection.id); await vi.advanceTimersByTimeAsync(20); });
+    } else {
+      await act(async () => { remoteMeta.resolve([{ ...remoteRow(), firstScreen: true }]); await vi.advanceTimersByTimeAsync(10); });
+    }
+    expect(result.current.projects.find(project => project.id === WS)?.trees.map(tree => tree.id)).toContain(remote('old-tree'));
+    expect(result.current.nodes[oldId]?.composerDraft?.value).toBe('Keep this draft');
+    expect(isStructureComplete(connection.id)).toBe(false);
+    const completed = reconcileWorkspaceStructure({
+      currentProjects: result.current.projects, currentNodes: result.current.nodes,
+      snapshots: [{ workspaceId: WS, raw: remoteRow() }], connectionId: connection.id, complete: true,
+      removals: { workspaceIds: new Set(), treeIds: new Set(), nodeIds: new Set() },
+      readStartedAt: Date.now() + 1, guards: result.current.persistence.structureGuards,
+    });
+    // Only the complete read can now prove the old thread was removed remotely.
+    expect(completed).not.toBeNull();
+    expect(completed!.nodes[oldId]).toBeUndefined();
+  });
 
   it('reads the visible thread alongside the metadata and installs it with it, once', async () => {
     // No copy yet: this window's pane slot names the thread.

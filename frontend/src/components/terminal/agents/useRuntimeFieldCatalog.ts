@@ -15,7 +15,7 @@ export function useRuntimeFieldCatalog(connectionId?: string): RuntimeFieldCatal
     lifetime.disposed = false;
     fetchAgentStatus(scope.connectionId, controller.signal)
       .then((status) => {
-        if (!lifetime.disposed) setState({ key: scope.key, catalog: { runtimes: status.availableRuntimes ?? [], providersFor: {}, modelsFor: {}, capabilitiesFor: {} } });
+        if (!lifetime.disposed) setState({ key: scope.key, catalog: { status, runtimes: status.availableRuntimes ?? [], providersFor: {}, modelsFor: {}, capabilitiesFor: {} } });
       })
       .catch(() => { if (!lifetime.disposed) setState({ key: scope.key, catalog: null }); });
     return () => { lifetime.disposed = true; controller.abort(); lifetime.timers.forEach(clearTimeout); };

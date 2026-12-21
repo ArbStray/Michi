@@ -63,7 +63,7 @@ export type NormalizedEvent =
     | { kind: "session_state"; state: AgentSessionState }
     | { kind: "commands"; commands: AgentCommand[] }
     | { kind: "permission_resolved"; requestId: number }
-    | { kind: "permission_request"; requestId: number; toolCallId?: string; title: string; detail?: string; options: PermissionOption[]; source?: string }
+    | ({ kind: "permission_request" } & ChatStreamPayloads['permission_request'])
     | { kind: "user_input_request"; requestId: number; interactionId?: string; questions: UserInputQuestion[] }
     | { kind: "user_input_resolved"; requestId: number; interactionId?: string; answers: UserInputAnswer[]; outcome?: "answered" | "skipped" }
     /** Patch semantics: entries merge onto the roster by sessionId. */

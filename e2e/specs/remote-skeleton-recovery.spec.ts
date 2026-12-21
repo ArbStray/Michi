@@ -50,6 +50,9 @@ async function openMovedThread(page: Page, state: RemoteState, reads: URL[]) {
   await expect(page.getByTestId('messages-loading')).toBeVisible();
 }
 
+const loadDiagnostics = (page: Page) =>
+  page.evaluate(() => (globalThis as { __michiLoadDiagnostics?: unknown[] }).__michiLoadDiagnostics ?? []);
+
 test.describe('conversation loading skeleton', () => {
   test('a thread the tree read leaves out loads itself from the server\'s thread', async ({ page }) => {
     const reads: URL[] = [];
@@ -58,11 +61,8 @@ test.describe('conversation loading skeleton', () => {
     await expect(page.getByTestId('messages-loading')).toHaveCount(0);
     expect(reads.filter(url => url.pathname.endsWith('/trees/tree-moved/messages'))
       .every(url => url.searchParams.get('nodeId') === 'node')).toBe(true);
-    const diagnostics = await page.evaluate(() => (globalThis as { __michiLoadDiagnostics?: unknown[] }).__michiLoadDiagnostics);
-    expect(diagnostics).toEqual([expect.objectContaining({
-      type: 'message_load_slow', nodeId: 'remote:skeleton-remote:node', reason: 'no_request_issued',
-      lastOutcome: 'responded', ended: 'installed',
-    })]);
+    // The tree read already left it out, so it is read at once: the skeleton never counts as slow.
+    expect(await loadDiagnostics(page)).toEqual([]);
   });
 
   test('says it is still loading and retries at once on request', async ({ page }) => {
@@ -73,6 +73,9 @@ test.describe('conversation loading skeleton', () => {
     state.nodeReads = 'ok';
     await page.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect(page.getByText('Moved history 2', { exact: true })).toBeVisible({ timeout: 3_000 });
+    expect(await loadDiagnostics(page)).toEqual([expect.objectContaining({
+      type: 'message_load_slow', nodeId: 'remote:skeleton-remote:node', lastOutcome: 'responded', ended: 'installed',
+    })]);
   });
 
   test('names the connection while it reconnects', async ({ page }) => {

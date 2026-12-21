@@ -192,6 +192,17 @@ describe('useSpacesFirstRun', () => {
     expect(readSpacesFirstRun('local').data?.workspaces[0].firstRun?.state).toBe('queued');
   });
 
+  it('asks once when several readers mount together, and every one takes the answer', async () => {
+    api.fetch.mockResolvedValue(status([run('reading', 2, 5)]));
+    const { result } = renderHook(() => [useSpacesFirstRun('local'), useSpacesFirstRun('local'), useSpacesFirstRun('local')]);
+    await flush();
+    expect(api.fetch).toHaveBeenCalledTimes(1);
+    expect(result.current.map((snapshot) => snapshot.data?.workspaces[0].firstRun?.readCount)).toEqual([2, 2, 2]);
+    await act(async () => { vi.advanceTimersByTime(FIRST_RUN_POLL_MS); });
+    await flush();
+    expect(api.fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps other readers fresh after the visit to Spaces ends', async () => {
     api.start.mockResolvedValue(status([run('reading', 3, 10)]));
     api.fetch.mockResolvedValue(status([run('reading', 7, 10)]));

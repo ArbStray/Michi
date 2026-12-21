@@ -33,6 +33,8 @@ import type {
   PageWriteResult, TargetMutation, TargetSnapshot,
 } from 'michi-shared';
 import type { ActivePageTurnAttribution, PageToolName } from './pageToolNames';
+import { botServices, type BotServices } from '../services/bots';
+import { listBotTasks, resolveBotCaller } from './botTools';
 
 export interface PageToolCaller {
   ownerUserId: string | null;
@@ -720,7 +722,7 @@ function taintedWriteRefusal(caller: PageToolCaller, name: PageToolName, args: R
 }
 
 /** Shared executor for MCP and Pi; caller identity and attribution are supplied only by runtime closures. */
-export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs: unknown): PageToolResult {
+export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs: unknown, services: BotServices = botServices): PageToolResult {
   try {
     const args = requireRecord(rawArgs ?? {}, 'Tool arguments');
     const scope = pageScope(caller);
@@ -952,6 +954,8 @@ export function runPageTool(name: PageToolName, caller: PageToolCaller, rawArgs:
         return toolResult(taskDatabaseAnswer(opened.database, opened.created));
       }
       case 'list_tasks': {
+        const bot = resolveBotCaller(caller, services);
+        if (bot) return toolResult({ items: listBotTasks(bot, services) });
         const filters = taskListFilters(args);
         const taskScope: TaskListScope = scope.workspaceId === null
           ? { kind: 'across', workspaceIds: taskWorkspaceIds(scope, args.workspaceIds), includeAiHidden: false }

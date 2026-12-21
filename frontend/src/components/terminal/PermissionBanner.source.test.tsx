@@ -20,6 +20,17 @@ describe('PermissionBanner source label', () => {
     expect(buttons[1].closest('.t-permission-group--allow')).not.toBeNull();
   });
 
+  it('puts a Bot’s reason beside the command, above the one set of buttons (D10, D16)', () => {
+    render(<PermissionBanner permission={{ title: 'Bash', detail: 'npm test', options: [
+      { optionId: 'deny', kind: 'reject_once', name: 'Deny' },
+      { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
+    ] }} note={<span>Builder suggests Allow: Only local tests.</span>} onRespond={vi.fn()} />);
+    const note = screen.getByText('Builder suggests Allow: Only local tests.');
+    const command = screen.getByText('npm test');
+    expect(command.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(note.compareDocumentPosition(screen.getAllByRole('button')[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('gives Always and Trust separate notes when both choices are offered', () => {
     render(<PermissionBanner permission={{ title: 'Bash', options: [
       { optionId: 'always', kind: 'allow_always', name: 'Always' },

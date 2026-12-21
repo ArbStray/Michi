@@ -9,7 +9,7 @@ import {
   useStructuralSelector,
 } from '../../../state/chatStore';
 import { assistantAnswerVisibleText } from '../../../state/assistantBlocks';
-import { isVisibleConversationNode } from '../../../state/conversationVisibility';
+import { isSidebarConversationNode } from '../../../state/conversationVisibility';
 import type { ChatNodeState } from '../../../state/chatTypes';
 import type { BranchOverviewEntry } from 'michi-shared';
 import { buildTree, type TreeNode } from '../../../state/tree';
@@ -92,7 +92,7 @@ export function buildBranchDocumentRows(
   const tree = buildTree(rootId, edges, (id) => !!nodes[id] && !nodes[id].deletedAt);
   return flattenTree(tree).flatMap((item) => {
     const node = nodes[item.nodeId];
-    if (!node || node.kind === 'digest' || !isVisibleConversationNode(node)) return [];
+    if (!node || node.kind === 'digest' || !isSidebarConversationNode(node)) return [];
     const entries = node.branchOverviewEntries ?? [];
     const generated = entries.length > 0;
     return [{

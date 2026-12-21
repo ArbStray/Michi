@@ -18,10 +18,9 @@ import { TemporaryChatGlyph } from './TemporaryChat';
 import { ChatIcon, CloseIcon, MinimizeIcon, MoreIcon } from './icons';
 import { tabStripKeyTarget } from './tabKeys';
 import { HoverTip } from '../ui/Popover';
-import { kbd } from '../../lib/platform';
+import { useCommandKey } from '../../state/keymapDisplay';
 
 const TAB_DRAG_MIME = 'application/x-michi-tab-id';
-const PANE_ZOOM_KEYS = kbd('shift', 'mod', 'enter');
 
 /** A zoomed strip, whose panes the tabs show while one fills the strip. */
 export interface PaneTabZoom {
@@ -71,6 +70,7 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
   leftInset: number;
   zoom?: PaneTabZoom;
 }) {
+  const commandKey = useCommandKey();
   const { tabPanes: pageTabs = [], focusedPane: focused, paneItems = {} } = useChatPanes();
   const tabPanes = zoom?.panes ?? pageTabs;
   // While a browser item has focus, a zoom keeps its pane: that tab stays selected.
@@ -167,7 +167,7 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
         <PaneLauncher />
       </span>
       {zoom && (
-        <HoverTip label="Exit zoom" kbd={PANE_ZOOM_KEYS}>
+        <HoverTip label="Exit zoom" kbd={commandKey('pane.zoom')}>
           <button
             type="button"
             data-testid="pane-zoom-exit"
@@ -202,8 +202,8 @@ export default function PaneTabStrip({ titleOverride, leftInset, zoom }: {
           onClose={() => setMenu(null)}
           sections={[{
             items: [
-              ...(zoom ? [{ id: 'zoom', label: 'Exit zoom', keys: PANE_ZOOM_KEYS, run: zoom.onExit }] : []),
-              { id: 'close', label: 'Close', keys: kbd('mod', 'W'), run: () => closePane(menu.id) },
+              ...(zoom ? [{ id: 'zoom', label: 'Exit zoom', keys: commandKey('pane.zoom'), run: zoom.onExit }] : []),
+              { id: 'close', label: 'Close', keys: commandKey('pane.close'), run: () => closePane(menu.id) },
               {
                 id: 'close-others',
                 label: 'Close others',
@@ -305,8 +305,10 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabSt
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         <LabelSwap k={titlePhase} layerStyle={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</LabelSwap>
       </span>
+      {/* Keyed apart, so selecting a tab swaps them at once instead of fading one button's × in or out. */}
       {active ? (
         <TabButton
+          key="menu"
           label={`Actions for ${title}`}
           hasPopup="menu"
           expanded={menuOpen}
@@ -318,7 +320,7 @@ function PaneTab({ id, title, titlePhase, kind, status, temporary, active, tabSt
           <MoreIcon />
         </TabButton>
       ) : (
-        <TabButton label={`Close ${title}`} reveal onClick={() => onClose(id)}>
+        <TabButton key="close" label={`Close ${title}`} reveal onClick={() => onClose(id)}>
           <CloseIcon />
         </TabButton>
       )}

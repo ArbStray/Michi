@@ -3,7 +3,7 @@ import { BACKEND_CONNECTION_READY, BACKEND_CONNECTION_UNAVAILABLE, backendConnec
 import { getKnownBackendConnections } from '../../config/backendConnections';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { noteSkeletonHidden, noteSkeletonShown } from '../../state/messageLoadDiagnostics';
-import { NodeMessagesContext, SKELETON_SELF_HEAL_MS, SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
+import { NodeMessagesContext, SKELETON_STILL_LOADING_MS } from '../../state/nodeMessagesSelfHeal';
 import { useRemoteRecoveryIssues } from '../../state/remoteRecovery';
 import { Button } from '../ui/controls';
 
@@ -29,7 +29,7 @@ const BAR_STYLE: React.CSSProperties = { height: 12, borderRadius: 'var(--ui-rad
 
 /**
  * The skeleton a conversation shows while its history loads. It asks for its
- * own node after SKELETON_SELF_HEAL_MS (the tree loader may not cover it),
+ * own node as it mounts (the loader decides when to read: nodeMessagesSelfHeal),
  * says when the connection is being recovered, and after
  * SKELETON_STILL_LOADING_MS says it is still loading, with a Retry.
  */
@@ -53,11 +53,10 @@ export function MessagesLoadingPlaceholder({ nodeId, connectionId, reduceMotion 
   React.useEffect(() => {
     const controller = new AbortController();
     signalRef.current = controller.signal;
-    const heal = setTimeout(() => { void ensureNodeMessages?.(nodeId, { signal: controller.signal }); }, SKELETON_SELF_HEAL_MS);
+    void ensureNodeMessages?.(nodeId, { signal: controller.signal });
     const slow = setTimeout(() => setStillLoading(true), SKELETON_STILL_LOADING_MS);
     return () => {
       controller.abort();
-      clearTimeout(heal);
       clearTimeout(slow);
     };
   }, [nodeId, ensureNodeMessages]);

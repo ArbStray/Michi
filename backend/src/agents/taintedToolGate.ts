@@ -5,8 +5,8 @@
  * MARK_CARRYING, assistant/toolEffects.ts), from a turn Michi drove
  * (services/turnGuard.ts), runs only with the user's approval for that call,
  * whatever runtime brought it. One that leaves the machine (`egress`:
- * open_url) is not a dangerous kind there and runs. A check-in's own turn
- * refuses both.
+ * open_url) is not a dangerous kind there and runs in ordinary chats. Bot
+ * nodes ask for every classified egress. A check-in's own turn refuses both.
  *
  * The runtime gate asks for such a call on Pi (in process: every call goes
  * through resolveChatPolicy) and on Claude (Michi's PreToolUse hook, D4), and
@@ -38,6 +38,8 @@ import { michiBareToolName, michiToolEffect, type MichiToolEffect } from '../ass
 import { log } from '../services/logger';
 import { approvalMark } from './singleUseApproval';
 import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
+import { callConsequence } from './callConsequence';
+import { isBotNode } from '../services/bots/nodeRows';
 
 /**
  * Michi tools that ask the user themselves where they must: a start outside a
@@ -215,7 +217,13 @@ const RUN: TaintedToolGate = Object.freeze({ kind: 'run' });
  * not already approve this call (one approval answers one call). A guard
  * that cannot be read counts as one (turnGuard fails closed).
  */
-export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string, input?: unknown): TaintedToolGate {
+export function taintedMichiToolGate(nodeId: string | null | undefined, toolName: string, input?: unknown, botNode?: boolean): TaintedToolGate {
+  const bot = botNode ?? !!(nodeId && isBotNode(nodeId));
+  if (bot && callConsequence({ toolName, input, hostTool: true }).consequence === 'egress') {
+    // This must precede mode, session grants, and the ordinary guarded-turn
+    // exception for egress. The host dispatch also runs on Codex.
+    return { kind: 'ask', reason: 'Bot outbound actions require your approval.' };
+  }
   const bare = gatedName(toolName);
   if (!bare || typeof nodeId !== 'string' || !nodeId) return RUN;
   // A scheduled job's turn that asks before each subagent (services/scheduledJobs/agentRuns.ts):
@@ -258,7 +266,8 @@ function preview(args: unknown): string {
  * tool's answer to the agent: declined (with what the user typed), or
  * refused when there is no channel to ask through.
  */
-export async function askBeforeTaintedTool(askUser: AskUser | undefined, toolName: string, args: unknown, reason: string): Promise<ToolTextResult | null> {
+export async function askBeforeTaintedTool(askUser: AskUser | undefined, toolName: string, args: unknown, reason: string,
+  cwd?: string): Promise<ToolTextResult | null> {
   if (!askUser) {
     return {
       content: [{ type: 'text', text: `NEEDS_USER_APPROVAL: in this conversation ${toolName} runs only with the user's approval, `
@@ -275,7 +284,8 @@ export async function askBeforeTaintedTool(askUser: AskUser | undefined, toolNam
       { label: DECLINE_LABEL, description: 'Nothing runs; the agent is told you declined.' },
     ],
     multiSelect: false,
-    approval: approvalMark(RUN_LABEL, DECLINE_LABEL, { verb: 'Run', subject: toolName, body: { text: preview(args), code: true }, note: reason }),
+    approval: approvalMark(RUN_LABEL, DECLINE_LABEL, { verb: 'Run', subject: toolName, body: { text: preview(args), code: true }, note: reason,
+      call: { toolName, input: args, ...(cwd ? { cwd } : {}) } }),
   }]);
   // A choice question: the answer is text.
   const given = answers ? answers[question] ?? Object.values(answers)[0] : null;

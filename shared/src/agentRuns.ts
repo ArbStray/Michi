@@ -21,7 +21,7 @@ export interface AgentRunPermissionApprovalV1 {
 }
 export const MIN_RUN_TTL_MS = 60_000;
 export const MAX_RUN_TTL_MS = 365 * 24 * 60 * 60 * 1_000;
-export const AGENT_RUN_LIMITS = { id: 256, name: 160, title: 120, description: 4_000, instructions: 64_000, task: 32_000, contextContent: 64_000, contextEntries: 128, capabilityRefs: 128, fallbackProfiles: 8, resultArtifacts: 128, resultReceipts: 128, receiptText: 16_000, searchQuery: 512, searchPageSize: 100, waitMs: 120_000, jsonDepth: 12, jsonNodes: 4_096, jsonString: 64_000, jsonArray: 256 } as const;
+export const AGENT_RUN_LIMITS = { id: 256, name: 160, title: 120, description: 4_000, instructions: 64_000, task: 32_000, contextContent: 64_000, contextEntries: 128, capabilityRefs: 128, fallbackProfiles: 8, resultArtifacts: 128, resultReceipts: 128, receiptText: 16_000, searchQuery: 512, searchPageSize: 100, role: 40, plannedCalls: 64, waitMs: 120_000, jsonDepth: 12, jsonNodes: 4_096, jsonString: 64_000, jsonArray: 256 } as const;
 
 export enum AgentDefinitionStatus { Draft = "draft", Enabled = "enabled", Disabled = "disabled" }
 export enum AgentRunStatus { Queued = "queued", Preparing = "preparing", Running = "running", Waiting = "waiting", Recovering = "recovering", Completed = "completed", Failed = "failed", Cancelled = "cancelled" }
@@ -94,13 +94,47 @@ export interface AgentRunStopReasonV1 { code: string; message: string }
 export function agentRunEndNoticeBody(run: Pick<AgentRunDtoV1, "status" | "stopReason" | "resultBundle" | "task">): string {
   return (run.status === AgentRunStatus.Failed ? run.stopReason?.message : undefined) || run.resultBundle?.handoff.conclusion || run.task;
 }
+/**
+ * What a Run's work came to, apart from how its lifecycle ended (GitHub Checks' status and conclusion): a
+ * completed Run can be partial or blocked. `unverified`: it completed with only a result Michi inferred,
+ * since the Run never submitted one (runWorkerTools.ts finalize).
+ */
+export type AgentRunConclusion = "pending" | "done" | "partial" | "blocked" | "unverified" | "failed" | "stopped";
+export function agentRunConclusion(run: Pick<AgentRunDtoV1, "status" | "resultBundle">): AgentRunConclusion {
+  if (run.status === AgentRunStatus.Failed) return "failed";
+  if (run.status === AgentRunStatus.Cancelled) return "stopped";
+  if (run.status !== AgentRunStatus.Completed) return "pending";
+  const bundle = run.resultBundle;
+  if (!bundle) return "unverified";
+  switch (bundle.status) {
+    case "completed": return bundle.source === "submitted" ? "done" : "unverified";
+    case "cancelled": return "stopped";
+    default: return bundle.status;
+  }
+}
+/**
+ * What a Run will do, given before it is dispatched so its environment can be checked first (preflight):
+ * the commands it runs, the paths it reads (ignored files included), whether it needs the network and
+ * whether it commits. Only this structure counts: Michi never reads a plan out of prose.
+ */
+export interface PlannedCallsV1 { version: 1; commands?: PlannedCommandV1[]; reads?: string[]; network?: boolean; commit?: boolean }
+/** `cwd`: relative to the Run's cwd; absent, the Run's cwd. */
+export interface PlannedCommandV1 { command: string; cwd?: string }
 export interface AgentRunDtoV1 extends ParentInvocationAnchorV1 { version: 1; id: string; ownerUserId: string; workspaceId: string; definitionId: string | null; definitionRevision: number | null; effectiveDefinition: EffectiveAgentDefinitionV1; invocationMode: AgentRunInvocationMode; completionMode: AgentRunCompletionMode; task: string; contextManifest: AgentRunContextManifestV1; expectedResult: ExpectedResultContractV1 | null; executionEnvironment: ExecutionEnvironmentSnapshotV1; status: AgentRunStatus; waitingReason: AgentRunWaitingReason | null; activeAttemptId: string | null; resultBundle: ResultBundleV1 | null; latestEventSeq: number; eventsClearedAt?: number; createdAt: number; startedAt: number | null; completedAt: number | null; archivedAt: number | null; expiresAt: number | null; serviceTier?: AgentRunServiceTierV1;
   /** Why a failed or cancelled Run stopped: its last Attempt's error. */
   stopReason?: AgentRunStopReasonV1;
   /** A few words naming the work (spawn_agent's title): the Run's name in its conversation. */
   title?: string;
   /** The script workflow run whose step this Run is (agent_runs.workflow_run_id): its card is the workflow's, not one of its own (U11). */
-  workflowRunId?: string }
+  workflowRunId?: string;
+  /** The finished Run this one continues by resuming its session: its predecessor, not its Parent, so it takes no delegation depth. */
+  predecessorRunId?: string;
+  /** The first Run of the chain, set on its successors: read it with agentRunCollaboratorId. */
+  collaboratorId?: string;
+  /** The collaborator's name in its conversation (spawn_agent's role), such as Reviewer. */
+  role?: string }
+/** The collaborator a Run belongs to: the first Run of its chain of successors. */
+export function agentRunCollaboratorId(run: Pick<AgentRunDtoV1, "id" | "collaboratorId">): string { return run.collaboratorId ?? run.id; }
 /** An ordinary subagent spawned by a chat or another Run. Script steps have their own permission flow. */
 export function isDelegatedSubagentRun(run: Pick<AgentRunDtoV1, 'invocationMode' | 'parentNodeId' | 'parentRunId' | 'workflowRunId'>): boolean {
   return run.invocationMode === AgentRunInvocationMode.Delegated && !run.workflowRunId
@@ -128,7 +162,11 @@ export interface ParentDeliveryDtoV1 { version: 1; deliveryId: string; requested
 
 export interface CreateAgentDefinitionRequestV1 extends Omit<AgentDefinitionDtoV1, "id" | "ownerUserId" | "status" | "revision" | "createdAt" | "updatedAt"> {}
 export type UpdateAgentDefinitionRequestV1 = Partial<Omit<CreateAgentDefinitionRequestV1, "version">> & { version: 1; expectedRevision: number };
-export interface SpawnAgentRunRequestV1 extends ParentInvocationAnchorV1 { version: 1; workspaceId: string; agentId: string | null; ephemeralDefinition: EffectiveAgentDefinitionV1 | null; task: string; contextManifest: AgentRunContextManifestV1; permissionRestriction: AgentPermissionPolicyV1 | null; environment: ExecutionEnvironmentRequestV1; expectedResult: ExpectedResultContractV1 | null; completionMode: AgentRunCompletionMode; invocationMode: AgentRunInvocationMode; runTtlMs: number | null; title?: string | null }
+export interface SpawnAgentRunRequestV1 extends ParentInvocationAnchorV1 { version: 1; workspaceId: string; agentId: string | null; ephemeralDefinition: EffectiveAgentDefinitionV1 | null; task: string; contextManifest: AgentRunContextManifestV1; permissionRestriction: AgentPermissionPolicyV1 | null; environment: ExecutionEnvironmentRequestV1; expectedResult: ExpectedResultContractV1 | null; completionMode: AgentRunCompletionMode; invocationMode: AgentRunInvocationMode; runTtlMs: number | null; title?: string | null;
+  /** Continue this finished Run (AgentRunDtoV1.predecessorRunId). */
+  predecessorRunId?: string | null;
+  role?: string | null;
+  plannedCalls?: PlannedCallsV1 | null }
 export interface AgentRunInputRequestV1 { version: 1; text: string; mode: "queued" | "immediate"; expectedAttemptId: string | null }
 export interface CancelAgentRunRequestV1 { version: 1; expectedAttemptId: string | null; reason: string | null }
 export interface RespondAgentRunInteractionRequestV1 { version: 1; response: JsonValue }
@@ -169,6 +207,37 @@ function strings(value: unknown, path: string, max = AGENT_RUN_LIMITS.capability
 function serviceTierId(value: unknown, path: string): string { if (!isServiceTierId(value)) fail(path, "must be a service tier id"); return value; }
 /** An optional Run title: absent, null or blank leave it out; one line, at most AGENT_RUN_LIMITS.title characters. */
 function runTitle(value: unknown, path: string): { title?: string } { if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return {}; return { title: str(value, path, AGENT_RUN_LIMITS.title).replace(/\s+/g, " ") }; }
+/** An optional collaborator role, read like a title: one line, at most AGENT_RUN_LIMITS.role characters. */
+function runRole(value: unknown, path: string): { role?: string } { if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return {}; return { role: str(value, path, AGENT_RUN_LIMITS.role).replace(/\s+/g, " ") }; }
+/** A stored Run's chain: a successor names its predecessor and the chain's first Run; a first Run names only itself, if anything. */
+function runChain(raw: Record<string, unknown>, id: string, path: string): Pick<AgentRunDtoV1, "predecessorRunId" | "collaboratorId"> {
+  const predecessorRunId = raw.predecessorRunId === undefined || raw.predecessorRunId === null ? undefined : str(raw.predecessorRunId, `${path}.predecessorRunId`);
+  const collaboratorId = raw.collaboratorId === undefined || raw.collaboratorId === null ? undefined : str(raw.collaboratorId, `${path}.collaboratorId`);
+  if (predecessorRunId === undefined) {
+    if (collaboratorId !== undefined && collaboratorId !== id) fail(`${path}.collaboratorId`, "must be the Run itself without a predecessor");
+    return {};
+  }
+  if (predecessorRunId === id) fail(`${path}.predecessorRunId`, "must not be the Run itself");
+  if (collaboratorId === undefined || collaboratorId === id) fail(`${path}.collaboratorId`, "must name the chain's first Run");
+  return { predecessorRunId, collaboratorId };
+}
+export function parsePlannedCallsV1(value: unknown, path = "plannedCalls"): PlannedCallsV1 {
+  const raw = obj(value, path); v1(raw, path);
+  const max = AGENT_RUN_LIMITS.plannedCalls;
+  const out: PlannedCallsV1 = { version: 1 };
+  if (raw.commands !== undefined) out.commands = arr(raw.commands, `${path}.commands`, max).map((value, i): PlannedCommandV1 => {
+    const p = `${path}.commands[${i}]`; const item = obj(value, p);
+    return { command: str(item.command, `${p}.command`, 4096), ...(item.cwd === undefined ? {} : { cwd: str(item.cwd, `${p}.cwd`, 4096) }) };
+  });
+  if (raw.reads !== undefined) {
+    const reads = arr(raw.reads, `${path}.reads`, max).map((item, i) => str(item, `${path}.reads[${i}]`, 4096));
+    if (new Set(reads).size !== reads.length) fail(`${path}.reads`, "must not contain duplicates");
+    out.reads = reads;
+  }
+  if (raw.network !== undefined) out.network = bool(raw.network, `${path}.network`);
+  if (raw.commit !== undefined) out.commit = bool(raw.commit, `${path}.commit`);
+  return out;
+}
 function digest(value: unknown, path: string): string { const out = str(value, path, 64); if (!SHA256.test(out)) fail(path, "must be a SHA-256 hex digest"); return out.toLowerCase(); }
 
 export function parseJsonValue(value: unknown, path = "value"): JsonValue { let nodes = 0; const visit = (item: unknown, p: string, depth: number): JsonValue => { if (++nodes > AGENT_RUN_LIMITS.jsonNodes) fail(path, "contains too many JSON nodes"); if (depth > AGENT_RUN_LIMITS.jsonDepth) fail(p, "exceeds maximum JSON depth"); if (item === null || typeof item === "boolean") return item; if (typeof item === "number") { if (!Number.isFinite(item)) fail(p, "must be finite"); return item; } if (typeof item === "string") { if (item.length > AGENT_RUN_LIMITS.jsonString) fail(p, `must be at most ${AGENT_RUN_LIMITS.jsonString} characters`); return item; } if (Array.isArray(item)) return arr(item, p, AGENT_RUN_LIMITS.jsonArray).map((child, i) => visit(child, `${p}[${i}]`, depth + 1)); const raw = obj(item, p); const out: Record<string, JsonValue> = {}; for (const [key, child] of Object.entries(raw)) { if (SECRET_KEY.test(key)) fail(`${p}.${key}`, "secret-bearing fields are forbidden"); out[str(key, `${p} key`)] = visit(child, `${p}.${key}`, depth + 1); } return out; }; return visit(value, path, 0); }
@@ -220,7 +289,7 @@ export function parseAgentRunDtoV1(value: unknown, path = "run"): AgentRunDtoV1 
     if (kind !== "shared_workspace" || executionEnvironmentAccess(executionEnvironment) !== "read_write" || executionEnvironment.writable) fail(`${path}.executionEnvironment.reach`, "requires a read_write shared_workspace without writable folders");
     executionEnvironment.reach = choice(environmentRaw.reach, ["machine"] as const, `${path}.executionEnvironment.reach`);
   }
-  if (environmentRaw.baseCommit !== undefined) executionEnvironment.baseCommit = str(environmentRaw.baseCommit, `${path}.executionEnvironment.baseCommit`); if (kind === "git_worktree" && !executionEnvironment.baseCommit) fail(`${path}.executionEnvironment.baseCommit`, "is required"); return { version: 1, id: str(raw.id, `${path}.id`), ownerUserId: str(raw.ownerUserId, `${path}.ownerUserId`), workspaceId: str(raw.workspaceId, `${path}.workspaceId`), definitionId, definitionRevision, effectiveDefinition: parseEffectiveAgentDefinitionV1(raw.effectiveDefinition, `${path}.effectiveDefinition`), invocationMode: mode, completionMode: choice(raw.completionMode, Object.values(AgentRunCompletionMode), `${path}.completionMode`), ...anchors(raw, mode, path, true), task: str(raw.task, `${path}.task`, AGENT_RUN_LIMITS.task), contextManifest: manifest(raw.contextManifest, `${path}.contextManifest`), expectedResult: raw.expectedResult === null ? null : expectedResult(raw.expectedResult, `${path}.expectedResult`), executionEnvironment, status, waitingReason, activeAttemptId: nullableStr(raw.activeAttemptId, `${path}.activeAttemptId`), resultBundle: raw.resultBundle === null ? null : parseResultBundleV1(raw.resultBundle, `${path}.resultBundle`), latestEventSeq: int(raw.latestEventSeq, `${path}.latestEventSeq`, -1), ...(raw.eventsClearedAt === undefined ? {} : { eventsClearedAt: int(raw.eventsClearedAt, `${path}.eventsClearedAt`) }), createdAt, startedAt, completedAt, archivedAt: raw.archivedAt === null ? null : int(raw.archivedAt, `${path}.archivedAt`), expiresAt: raw.expiresAt === null ? null : int(raw.expiresAt, `${path}.expiresAt`), ...(raw.serviceTier === undefined ? {} : { serviceTier: runServiceTier(raw.serviceTier, `${path}.serviceTier`) }), ...(raw.workflowRunId === undefined || raw.workflowRunId === null ? {} : { workflowRunId: str(raw.workflowRunId, `${path}.workflowRunId`) }), ...(raw.stopReason === undefined ? {} : { stopReason: runStopReason(raw.stopReason, `${path}.stopReason`) }), ...runTitle(raw.title, `${path}.title`) }; }
+  if (environmentRaw.baseCommit !== undefined) executionEnvironment.baseCommit = str(environmentRaw.baseCommit, `${path}.executionEnvironment.baseCommit`); if (kind === "git_worktree" && !executionEnvironment.baseCommit) fail(`${path}.executionEnvironment.baseCommit`, "is required"); const id = str(raw.id, `${path}.id`); return { version: 1, id, ownerUserId: str(raw.ownerUserId, `${path}.ownerUserId`), workspaceId: str(raw.workspaceId, `${path}.workspaceId`), definitionId, definitionRevision, effectiveDefinition: parseEffectiveAgentDefinitionV1(raw.effectiveDefinition, `${path}.effectiveDefinition`), invocationMode: mode, completionMode: choice(raw.completionMode, Object.values(AgentRunCompletionMode), `${path}.completionMode`), ...anchors(raw, mode, path, true), task: str(raw.task, `${path}.task`, AGENT_RUN_LIMITS.task), contextManifest: manifest(raw.contextManifest, `${path}.contextManifest`), expectedResult: raw.expectedResult === null ? null : expectedResult(raw.expectedResult, `${path}.expectedResult`), executionEnvironment, status, waitingReason, activeAttemptId: nullableStr(raw.activeAttemptId, `${path}.activeAttemptId`), resultBundle: raw.resultBundle === null ? null : parseResultBundleV1(raw.resultBundle, `${path}.resultBundle`), latestEventSeq: int(raw.latestEventSeq, `${path}.latestEventSeq`, -1), ...(raw.eventsClearedAt === undefined ? {} : { eventsClearedAt: int(raw.eventsClearedAt, `${path}.eventsClearedAt`) }), createdAt, startedAt, completedAt, archivedAt: raw.archivedAt === null ? null : int(raw.archivedAt, `${path}.archivedAt`), expiresAt: raw.expiresAt === null ? null : int(raw.expiresAt, `${path}.expiresAt`), ...(raw.serviceTier === undefined ? {} : { serviceTier: runServiceTier(raw.serviceTier, `${path}.serviceTier`) }), ...(raw.workflowRunId === undefined || raw.workflowRunId === null ? {} : { workflowRunId: str(raw.workflowRunId, `${path}.workflowRunId`) }), ...(raw.stopReason === undefined ? {} : { stopReason: runStopReason(raw.stopReason, `${path}.stopReason`) }), ...runTitle(raw.title, `${path}.title`), ...runChain(raw, id, path), ...runRole(raw.role, `${path}.role`) }; }
 export function parseAgentRunAttemptDtoV1(value: unknown, path = "attempt"): AgentRunAttemptDtoV1 { const raw = obj(value, path); v1(raw, path); const status = choice(raw.status, ["preparing", "running", "waiting", "completed", "failed", "cancelled"] as const, `${path}.status`); const startedAt = int(raw.startedAt, `${path}.startedAt`); const checkpointAt = raw.checkpointAt === null ? null : int(raw.checkpointAt, `${path}.checkpointAt`); const completedAt = raw.completedAt === null ? null : int(raw.completedAt, `${path}.completedAt`); if (checkpointAt !== null && checkpointAt < startedAt) fail(`${path}.checkpointAt`, "must not precede startedAt"); if (completedAt !== null && completedAt < startedAt) fail(`${path}.completedAt`, "must not precede startedAt"); const terminal = AGENT_ATTEMPT_TERMINAL_STATUSES.has(status); if (terminal !== (completedAt !== null)) fail(`${path}.completedAt`, "must be set exactly for terminal Attempts"); return { version: 1, id: str(raw.id, `${path}.id`), runId: str(raw.runId, `${path}.runId`), attemptIndex: int(raw.attemptIndex, `${path}.attemptIndex`), profileIndex: int(raw.profileIndex, `${path}.profileIndex`, 0, AGENT_RUN_LIMITS.fallbackProfiles), runtimeProfile: runtime(raw.runtimeProfile, `${path}.runtimeProfile`), status, publicSessionId: str(raw.publicSessionId, `${path}.publicSessionId`), recoveryEnvelope: raw.recoveryEnvelope === null ? null : recoveryEnvelope(raw.recoveryEnvelope, `${path}.recoveryEnvelope`), startedAt, checkpointAt, completedAt, error: raw.error === null ? null : structuredRunError(raw.error, `${path}.error`) }; }
 export function parseAgentRunEventV1(value: unknown, path = "event"): AgentRunEventV1 { const raw = obj(value, path); v1(raw, path); const type = choice(raw.type, Object.values(AgentRunEventType), `${path}.type`); const payload = parseJsonValue(raw.payload, `${path}.payload`); if (type === AgentRunEventType.PermissionDenied) { v1(obj(payload, `${path}.payload`), `${path}.payload`); runPermissionDenial(payload, `${path}.payload`); } if (type === AgentRunEventType.RunStatusChanged) { const p = obj(payload, `${path}.payload`); if (p.version !== 1) fail(`${path}.payload.version`, "must be 1"); const from = p.from === null ? null : choice(p.from, Object.values(AgentRunStatus), `${path}.payload.from`); const to = choice(p.to, Object.values(AgentRunStatus), `${path}.payload.to`); if (!isValidAgentRunTransition(from, to)) fail(`${path}.payload`, "contains an invalid status transition"); } return { version: 1, runId: str(raw.runId, `${path}.runId`), seq: int(raw.seq, `${path}.seq`), attemptId: nullableStr(raw.attemptId, `${path}.attemptId`), type, payload, createdAt: int(raw.createdAt, `${path}.createdAt`) }; }
 export function parseAgentRunInteractionDtoV1(value: unknown, path = "interaction"): AgentRunInteractionDtoV1 { const raw = obj(value, path); v1(raw, path); const status = choice(raw.status, ["pending", "resolved", "rejected", "cancelled"] as const, `${path}.status`); const createdAt = int(raw.createdAt, `${path}.createdAt`); const resolvedAt = raw.resolvedAt === null ? null : int(raw.resolvedAt, `${path}.resolvedAt`); if ((status === "pending") !== (resolvedAt === null)) fail(`${path}.resolvedAt`, "must be null exactly while pending"); if (resolvedAt !== null && resolvedAt < createdAt) fail(`${path}.resolvedAt`, "must not precede createdAt"); const response = raw.response === null ? null : parseJsonValue(raw.response, `${path}.response`); if (status === "pending" && response !== null) fail(`${path}.response`, "must be null while pending"); return { version: 1, id: str(raw.id, `${path}.id`), runId: str(raw.runId, `${path}.runId`), attemptId: nullableStr(raw.attemptId, `${path}.attemptId`), kind: choice(raw.kind, ["permission", "context", "user_input", "parent_input"] as const, `${path}.kind`), status, request: parseJsonValue(raw.request, `${path}.request`), response, createdAt, resolvedAt }; }
@@ -249,7 +318,7 @@ export function parseSpawnAgentRunRequestV1(value: unknown, path = "spawn"): Spa
     if (environment.kind !== "shared_workspace" || environment.access !== "read_write" || environment.writable) fail(`${path}.environment.reach`, "requires a read_write shared_workspace without writable folders");
     environment.reach = choice(environmentRaw.reach, ["machine"] as const, `${path}.environment.reach`);
   }
-  return { version: 1, workspaceId: str(raw.workspaceId, `${path}.workspaceId`), agentId, ephemeralDefinition, task: str(raw.task, `${path}.task`, AGENT_RUN_LIMITS.task), contextManifest: manifest(raw.contextManifest, `${path}.contextManifest`), permissionRestriction: raw.permissionRestriction === null ? null : policy(raw.permissionRestriction, `${path}.permissionRestriction`), environment, expectedResult: raw.expectedResult === null ? null : expectedResult(raw.expectedResult, `${path}.expectedResult`), completionMode: choice(raw.completionMode, Object.values(AgentRunCompletionMode), `${path}.completionMode`), invocationMode, runTtlMs: parseRunTtl(raw.runTtlMs, `${path}.runTtlMs`), ...runTitle(raw.title, `${path}.title`), ...anchors(raw, invocationMode, path) }; }
+  return { version: 1, workspaceId: str(raw.workspaceId, `${path}.workspaceId`), agentId, ephemeralDefinition, task: str(raw.task, `${path}.task`, AGENT_RUN_LIMITS.task), contextManifest: manifest(raw.contextManifest, `${path}.contextManifest`), permissionRestriction: raw.permissionRestriction === null ? null : policy(raw.permissionRestriction, `${path}.permissionRestriction`), environment, expectedResult: raw.expectedResult === null ? null : expectedResult(raw.expectedResult, `${path}.expectedResult`), completionMode: choice(raw.completionMode, Object.values(AgentRunCompletionMode), `${path}.completionMode`), invocationMode, runTtlMs: parseRunTtl(raw.runTtlMs, `${path}.runTtlMs`), ...runTitle(raw.title, `${path}.title`), ...(raw.predecessorRunId === undefined || raw.predecessorRunId === null ? {} : { predecessorRunId: str(raw.predecessorRunId, `${path}.predecessorRunId`) }), ...runRole(raw.role, `${path}.role`), ...(raw.plannedCalls === undefined || raw.plannedCalls === null ? {} : { plannedCalls: parsePlannedCallsV1(raw.plannedCalls, `${path}.plannedCalls`) }), ...anchors(raw, invocationMode, path) }; }
 /**
  * A backup fragment holds a whole owner's Run history, so the public-payload
  * budget (AGENT_RUN_LIMITS.json*) bounds each record in it, not the

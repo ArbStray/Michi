@@ -163,9 +163,16 @@ export function claudeConfigRoot(configDir: string | undefined, spawnEnv: NodeJS
   return configDir || spawnEnv.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 }
 
-/** A claude child's environment: `base`, the profile's CLAUDE_CONFIG_DIR, then `overrides`. */
+/**
+ * A claude child's environment: `base`, the profile's CLAUDE_CONFIG_DIR, then
+ * `overrides`, with CC_NO_RECOMMENDATIONS=1 over all of them. Without it the
+ * ASBX Toolbox wrapper (~/.toolbox/bin/claude) rewrites settings.json at every
+ * launch, unchanged or not, and each running claude then drops its cached
+ * awsCredentialExport result and runs the export again, about 0.5 s on its
+ * next request. Other builds of claude ignore the variable.
+ */
 export function claudeChildEnv(base: NodeJS.ProcessEnv, configDir: string | undefined, overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env = { ...base, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}), ...overrides };
+  const env = { ...base, ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}), ...overrides, CC_NO_RECOMMENDATIONS: '1' };
   if (!env.CLAUDE_CONFIG_DIR) delete env.CLAUDE_CONFIG_DIR;
   return env;
 }

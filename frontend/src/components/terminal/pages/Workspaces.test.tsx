@@ -232,6 +232,31 @@ describe('TerminalWorkspaces — cards', () => {
     expect(card.nodes.map((n) => n.title)).toEqual(['My thread', 'My branch']);
   });
 
+  it('leave a Bot’s conversations out of every count and preview: they are counted in Bot mode (owner 2026-12-18)', () => {
+    const node = (nodeId: string, title: string, extra: Partial<ChatNodeState> = {}): ChatNodeState => ({
+      nodeId, projectId: 'ws-b', kind: 'chat', chatId: null, title, status: 'idle', followUps: [], messages: [], ...extra,
+    });
+    const project: Project = {
+      ...base, id: 'ws-b', name: 'with-bots', createdAt: 0,
+      chatIds: ['mine', 'main', 'session', 'session-branch'],
+      edges: [{ source: 'session', target: 'session-branch', kind: 'branch' }],
+      trees: [
+        { id: 't-mine', rootNodeId: 'mine', createdAt: 0, lastActiveAt: 100 },
+        { id: 't-main', rootNodeId: 'main', createdAt: 0, lastActiveAt: 900 },
+        { id: 't-session', rootNodeId: 'session', createdAt: 0, lastActiveAt: 800 },
+      ],
+    };
+    const snapshot = {
+      mine: node('mine', 'My thread'),
+      main: node('main', 'Builder', { botId: 'bot-builder' }),
+      session: node('session', 'Fix phone keyboard', { botId: 'bot-builder', status: 'streaming' }),
+      'session-branch': node('session-branch', 'Only the phone', { botId: 'bot-builder', parentNodeId: 'session' }),
+    };
+    const card = buildCard(project, snapshot, new Set(['session']), null);
+    expect(card).toMatchObject({ liveCount: 1, threadCount: 1, branches: 0, streaming: 0 });
+    expect(card.threads.map((t) => t.title)).toEqual(['My thread']);
+  });
+
   it('leave a thread in Trash out of the thread count and the latest thread', () => {
     const node = (nodeId: string, title: string, extra: Partial<ChatNodeState> = {}): ChatNodeState => ({
       nodeId, projectId: 'ws-t', kind: 'chat', chatId: null, title, status: 'idle', followUps: [], messages: [], ...extra,
@@ -366,6 +391,19 @@ describe('TerminalWorkspaces — phone', () => {
 
   it('reads a workspace whose workflow waits on a tool approval as waiting', () => {
     expect(selectWorkspaceLive(phoneNodes, new Set(['p-1'])).get('ws-p')).toEqual({ waiting: 'p-1', running: null });
+  });
+
+  it('reads no waiting or running state from a Bot’s conversations (owner 2026-12-18)', () => {
+    const bots: Nodes = {
+      ...phoneNodes,
+      'x-run': { ...phoneNodes['x-run']!, botId: 'bot-builder' },
+      'w-ask': { ...phoneNodes['w-ask']!, botId: 'bot-builder' },
+      'p-1': { ...phoneNodes['p-1']!, botId: 'bot-builder' },
+    };
+    const live = selectWorkspaceLive(bots, new Set(['p-1']));
+    expect([...live.keys()]).toEqual([]);
+    // The same conversations, a person's: running, waiting on an approval, waiting on a workflow.
+    expect([...selectWorkspaceLive(phoneNodes, new Set(['p-1'])).keys()].sort()).toEqual(['ws-p', 'ws-w', 'ws-x']);
   });
 
   it('reads a workspace whose conversation\'s work outlives its turn as running', () => {

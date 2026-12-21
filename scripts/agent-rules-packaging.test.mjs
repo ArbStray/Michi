@@ -11,9 +11,9 @@ const rootPackage = JSON.parse(read('package.json'));
 const packageFiles = ['package.json', ...rootPackage.workspaces.map((workspace) => `${workspace}/package.json`)];
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 
-test('the root package.json depends on fix-path only', () => {
-  assert.deepEqual(Object.keys(rootPackage.dependencies ?? {}), ['fix-path'],
-    'package.json: root "dependencies" are what the packaged Electron main process requires at run time, and that is fix-path.\n'
+test('the root package.json depends on shell-path only', () => {
+  assert.deepEqual(Object.keys(rootPackage.dependencies ?? {}), ['shell-path'],
+    'package.json: root "dependencies" are what the packaged Electron main process requires at run time, and that is shell-path.\n'
     + 'The backend ships as a bundle: declare its dependencies in backend/package.json, not here as a packaging allowlist.'
     + ' A build tool goes in devDependencies.');
 });

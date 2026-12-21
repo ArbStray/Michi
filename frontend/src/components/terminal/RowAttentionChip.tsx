@@ -42,10 +42,11 @@ export function attentionLabel(parts: ReadonlyArray<string | false | undefined>,
  * ⋯. A one-line row puts it after its title, where the hover ⋯ lands unless
  * the row keeps that room; there it `yields`, hidden while the ⋯ shows.
  */
-export function RowAttentionChip({ attention, sep = false, yields = false }: {
+export function RowAttentionChip({ attention, sep = false, yields = false, label }: {
   attention: RowAttention;
   sep?: boolean;
   yields?: boolean;
+  label?: string;
 }) {
   const previous = React.useRef(attention);
   const arriving = previous.current !== attention;
@@ -66,7 +67,7 @@ export function RowAttentionChip({ attention, sep = false, yields = false }: {
         data-yields={yields || undefined}
         style={{ ['--sb-attn-fg' as string]: chip.color }}
       >
-        {chip.label}
+        {label ?? chip.label}
       </motion.span>
     </>
   );

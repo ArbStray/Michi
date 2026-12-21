@@ -12,6 +12,7 @@ export const STRUCTURAL_FIELDS = [
   'markedReadAt', 'seenMessageIds', 'paneWidth', 'digest',
   'lastAssistantAt', 'viewedAt', 'deletionGroupId',
   'completionSeq', 'seenCompletionSeq', 'temporary',
+  'branchOverviewEntries',
   // Which list shows a node (isVisibleConversationNode) and where it lives:
   // the sidebar's useStructuralSnapshot readers and Activity's derivation.
   // Whether a branch is blank (isBlankBranch) also reads its messages and
@@ -19,7 +20,7 @@ export const STRUCTURAL_FIELDS = [
   // branch is applied as a structural write instead (chatStore's dispatch).
   'pageId', 'maintenanceJobId', 'scheduledOnlyJobId', 'projectId',
   // Which part of Recent lists a thread (conversationOrigin.ts).
-  'origin', 'originJobId', 'claimedAt',
+  'origin', 'originJobId', 'botId', 'claimedAt',
   // A turn whose visible answer is complete runs until its done (Activity's
   // Now; the phone pane switcher's streaming mark).
   'backgroundTurnAssistantId', 'visibleResponseComplete',

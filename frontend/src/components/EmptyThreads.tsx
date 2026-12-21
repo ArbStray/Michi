@@ -1,7 +1,8 @@
-import { kbd } from '../lib/platform';
+import { useCommandKey } from '../state/keymapDisplay';
 import { Button } from './ui/controls';
 
 export default function EmptyThreads() {
+  const commandKey = useCommandKey();
   return (
     <div
       style={{
@@ -21,7 +22,7 @@ export default function EmptyThreads() {
         Start a new thread or unarchive one.
       </div>
       <Button variant="primary" onClick={() => window.dispatchEvent(new CustomEvent('michi:goto-home'))}>
-        New thread ({kbd('mod', 'T')})
+        New thread{commandKey('thread.new') ? ` (${commandKey('thread.new')})` : ''}
       </Button>
     </div>
   );

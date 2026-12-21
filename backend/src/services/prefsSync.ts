@@ -11,7 +11,7 @@
  */
 import os from 'node:os';
 import {
-  SERVER_PREF_DEFAULTS, SHARED_SERVER_PREFS, USER_INSTRUCTIONS_MAX_LENGTH, newerSharedPrefEntry, samePrefValue,
+  SERVER_PREF_DEFAULTS, SHARED_SERVER_PREFS, USER_INSTRUCTIONS_MAX_LENGTH, isKeybindingOverrides, newerSharedPrefEntry, samePrefValue,
   type ServerPrefKey, type SharedPrefEntry, type SharedPrefsFile,
 } from 'michi-shared';
 import { readJsonConfig, updateJsonConfig, type JsonConfig } from './jsonConfigStore';
@@ -81,6 +81,7 @@ export interface ImportSharedPrefsOptions {
 /** A value of the kind the pref's default has, within the size another machine may send. */
 function acceptableValue(key: ServerPrefKey, value: unknown): boolean {
   const fallback: unknown = SERVER_PREF_DEFAULTS[key];
+  if (key === 'keybindings') return isKeybindingOverrides(value);
   if (typeof fallback === 'boolean') return typeof value === 'boolean';
   if (typeof fallback === 'number') return typeof value === 'number' && Number.isFinite(value);
   if (typeof fallback === 'string') {

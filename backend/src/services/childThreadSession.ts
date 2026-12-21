@@ -6,7 +6,8 @@ import { edgeRowId } from 'michi-shared';
 import * as sessionRegistry from '../agents/sessionRegistry';
 import type { AgentRuntime, AgentSession } from '../agents/types';
 import { getDb } from './db';
-import { getWorkspace, listTrees, updateNodeResumeBinding, type NodeRow } from './dbRepository';
+import { getNode, getWorkspace, listTrees, updateNodeResumeBinding, type NodeRow } from './dbRepository';
+import { BotSettingsError } from './bots/registry/chatSettingsGuard';
 import { ensureDurableGraphNode, rollbackProvisionalSpawnNode } from './graphCommands';
 import { log } from './logger';
 import { acquireSessionRestoreLock } from './nativeResume';
@@ -17,6 +18,8 @@ import { workConversationWorktrees, type WorkConversationWorktree } from './work
  * Adds an agent-created child chat and its branch edge to the parent's tree,
  * and returns the edge id. The workspace and tree are read here, so a
  * rename or thread switch made while the caller awaited is not reverted.
+ * ensureDurableGraphNode reads bot_id from the stored parent, including when
+ * this caller's copy predates the parent's Bot binding.
  */
 export function insertChildThreadNode(input: {
   parent: NodeRow;
@@ -86,6 +89,11 @@ export async function openChildThreadSession(input: {
   let bound = false;
   let worktree: WorkConversationWorktree | null = null;
   try {
+    const node = getNode(childNodeId);
+    if (node?.bot_id && (runtime.id !== node.runtime_id || (profile.providerId ?? null) !== (node.provider_id ?? null)
+      || (profile.modelId ?? null) !== (node.model_id ?? null) || (profile.reasoning ?? null) !== (node.reasoning ?? null))) {
+      throw new BotSettingsError();
+    }
     getDb().prepare(`UPDATE nodes SET runtime_id = ?, provider_id = ?, model_id = ?, reasoning = ?
        WHERE id = ? AND acp_session_id IS NULL`).run(runtime.id, profile.providerId, profile.modelId, profile.reasoning, childNodeId);
     input.seed?.();

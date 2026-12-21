@@ -12,12 +12,7 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
   white-space: nowrap;
-}
-.michi-home-headline__mark {
-  color: var(--term-accent);
 }
 
 .michi-home-row__confirm:focus-visible,

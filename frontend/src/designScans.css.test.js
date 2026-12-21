@@ -246,6 +246,18 @@ const SCANS = [
     good: ['.note:focus-visible, .note:has(:focus-visible) { background: var(--term-hover-bg); }', '.terminal-composer:focus-within { background: var(--term-surface); }', '.field:focus-within { border-color: var(--term-accent); }'],
   },
   {
+    key: 'ST-09 composer look while its menu is open',
+    id: 'ST-09',
+    rule: 'The composer keeps its focused look while a toolbar menu is open: the menu renders outside it and takes focus, so `:focus-within` alone repaints the field when a menu opens.',
+    fix: "give the same rule `.terminal-composer:has([aria-expanded='true'])`, or write `.terminal-composer:is(:focus-within, :has([aria-expanded='true']))`.",
+    find: (file) => file.rules
+      .filter(({ selectors }) => selectors.some((s) => /\.terminal-composer:(?:is\([^)]*)?focus-within/.test(s))
+        && !selectors.some((s) => /\.terminal-composer(?::is\([^)]*)?:has\(\[aria-expanded=['"]?true['"]?\]\)/.test(s)))
+      .map((rule) => file.hit(rule.at, rule.selectors.join(', '))),
+    bad: ['.terminal-composer:focus-within { background: var(--term-surface); }', '.terminal-composer:focus-within .badge { box-shadow: none; }'],
+    good: [".terminal-composer:focus-within, .terminal-composer:has([aria-expanded='true']) { background: var(--term-surface); }", ".terminal-composer:is(:focus-within, :has([aria-expanded='true'])) .badge { box-shadow: none; }"],
+  },
+  {
     key: 'ST-11 disabled look',
     id: 'ST-11',
     rule: 'A disabled control is `opacity: 0.5; cursor: not-allowed` (a primary button keeps opacity 1): no other opacity, and never `cursor: default` or `pointer`.',

@@ -145,6 +145,16 @@ describe('ComposerModelPicker', () => {
     expect(screen.getByText('Loading models…')).toBeTruthy();
   });
 
+  it('waits for the runtime status instead of reporting no models, and its reload asks for the status', () => {
+    const onRetryModels = vi.fn();
+    render(<ComposerModelPicker {...baseProps} agentStatus={null} providerModels={[]} onRetryModels={onRetryModels}
+      resolvedBinding={{ runtime: 'kiro', provider: undefined, model: undefined, reasoning: undefined, source: 'global' }} />);
+    expect(screen.getByText('Loading runtime…')).toBeTruthy();
+    expect(screen.queryByText('No models available')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reload runtime' }));
+    expect(onRetryModels).toHaveBeenCalledTimes(1);
+  });
+
   it('searches only models by label, identifier and description with a visible empty state', () => {
     render(<ComposerModelPicker {...baseProps} providerModels={Array.from({ length: 10 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}`, description: index === 5 ? 'Vision' : undefined }))} />);
     fireEvent.click(screen.getByRole('button', { name: /Select model/ }));

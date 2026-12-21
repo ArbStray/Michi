@@ -2,6 +2,7 @@ import { DEFAULT_CHAT_PERMISSION_SETTINGS, isChatPermissionMode, isChatPermissio
 import { getDb } from './db';
 import { getNode, getWorkspace } from './dbRepository';
 import { readPrefs } from './prefsConfig';
+import { assertChatSettingsEditable } from './bots/registry/chatSettingsGuard';
 
 // Weak keys keep reset generations bounded to the lifetime of each database.
 const resetGenerations = new WeakMap<object, Map<string, number>>();
@@ -14,6 +15,10 @@ function generations(): Map<string, number> {
 function revokeSessionTrust(key: string): void {
   const values = generations();
   values.set(key, (values.get(key) ?? 0) + 1);
+}
+export function revokeNodePermissionTrust(nodeId: string): void {
+  revokeSessionTrust(`node:${nodeId}`);
+  getDb().prepare('DELETE FROM chat_permission_grants WHERE node_id = ?').run(nodeId);
 }
 export function chatPermissionResetToken(nodeId: string, userId?: string | null): string {
   const values = generations();
@@ -73,6 +78,8 @@ export function writeNodePermissionMode(nodeId: string, mode: ChatPermissionMode
   // Follow-ups already have a durable choice. Even an UPDATE matching zero
   // rows takes SQLite's writer lock, so avoid it during ordinary session setup.
   if (initialOnly && node.permission_mode != null) return;
+  if (node.bot_id && node.permission_mode === mode && (node.permission_approve_for_me === 1) === (mode === 'ask' && approveForMe)) return;
+  assertChatSettingsEditable(node);
   getDb().prepare(`UPDATE nodes SET permission_mode = ?, permission_approve_for_me = ? WHERE id = ?${initialOnly ? ' AND permission_mode IS NULL' : ''}`)
     .run(mode, mode === 'ask' && approveForMe ? 1 : 0, nodeId);
   if (!initialOnly) revokeSessionTrust(`node:${nodeId}`);
@@ -94,6 +101,7 @@ export function grantChatTool(nodeId: string, toolKey: string, userId?: string |
 export function resolveChatPermissionMode(nodeId: string, userId?: string | null): ChatPermissionMode {
   const node = getNode(nodeId);
   if (process.env.MICHI_CLOUD === '1' && (!node || !userId || getWorkspace(node.workspace_id)?.owner_user_id !== userId)) return 'ask';
+  if (node?.bot_id) return isChatPermissionMode(node.permission_mode) ? node.permission_mode : 'ask';
   const settings = readChatPermissionSettings(userId);
   if (settings.global) return settings.mode;
   return isChatPermissionMode(node?.permission_mode) ? node.permission_mode : 'ask';
@@ -127,6 +135,7 @@ export function resolveChatPermissionSetting(nodeId: string, userId?: string | n
 export function resolveChatApproveForMe(nodeId: string, userId?: string | null): boolean {
   const node = getNode(nodeId);
   if (process.env.MICHI_CLOUD === '1' && (!node || !userId || getWorkspace(node.workspace_id)?.owner_user_id !== userId)) return false;
+  if (node?.bot_id) return node.permission_mode === 'ask' && node.permission_approve_for_me === 1;
   const settings = readChatPermissionSettings(userId);
   if (settings.global) return settings.mode === 'ask' && settings.approveForMe === true;
   return node?.permission_mode === 'ask' && node.permission_approve_for_me === 1;

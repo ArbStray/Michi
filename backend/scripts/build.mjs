@@ -8,18 +8,22 @@ import { execFileSync, spawn } from "node:child_process";
 import { build, context } from "esbuild";
 import { michiBuildInfo } from "../../scripts/build-info.mjs";
 import { BuildReadiness } from "./buildReadiness.mjs";
+import { asciiSource } from "./asciiBundle.mjs";
 import { describeNativeProviders } from "../src/agents/pi/piNativeAi.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(root, "dist");
+// dist/server.js is the entry every launcher starts; it runs the bundle
+// (serverBundle.js) through dist/serverEntry.cjs.
 const outfile = resolve(dist, "server.js");
+const bundleFile = resolve(dist, "serverBundle.js");
 const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 
 // esbuild's native writer STATUS_STACK_BUFFER_OVERRUN-crashes on some Windows
 // OneDrive / non-ASCII checkout paths. Stage the bundle on a short TEMP path
 // and copy it into dist/ afterwards.
 function stagingOutfile() {
-  if (process.platform !== "win32") return outfile;
+  if (process.platform !== "win32") return bundleFile;
   return join(tmpdir(), `michi-backend-${process.pid}-${randomBytes(4).toString("hex")}.js`);
 }
 
@@ -86,6 +90,12 @@ function copyAssets() {
 }
 copyAssets();
 
+// The bundle runs from a code cache taken after boot (scripts/serverEntry.cjs).
+copyFileSync(resolve(root, "scripts/serverEntry.cjs"), resolve(dist, "serverEntry.cjs"));
+writeFileSync(outfile, `"use strict";
+require("./serverEntry.cjs").runBundle(require("node:path").join(__dirname, "serverBundle.js"));
+`);
+
 const stagedOutfile = stagingOutfile();
 
 // Options every bundle shares; bundleOptions() adds each entry's own fields.
@@ -96,6 +106,9 @@ const baseOptions = {
   format: "cjs",
   sourcemap: process.env.SOURCEMAP === "1" || WATCH,
   legalComments: "none",
+  // Bundle the linked shared package from source, as the frontend does. Its
+  // CommonJS dist made every importer copy all ~970 exports at boot.
+  alias: { "michi-shared": resolve(root, "../shared/src/index.ts") },
   define: {
     __MICHIBUNDLE__: "true",
     __MICHI_PI_NATIVE_PROVIDERS__: JSON.stringify(describeNativeProviders()),
@@ -263,7 +276,7 @@ if (WATCH) {
         }
         readiness.succeeded(key);
         copyAssets();
-        if (key === 'server' && stagedOutfile !== outfile) copyTree(stagedOutfile, outfile);
+        if (key === 'server' && stagedOutfile !== bundleFile) copyTree(stagedOutfile, bundleFile);
         chain = chain.then(startServer).catch((err) => console.error("[backend] restart failed:", err));
       });
     },
@@ -288,12 +301,12 @@ if (WATCH) {
   process.on("SIGTERM", shutdown);
 } else {
   for (const entry of bundles) await build(bundleOptions(entry));
-  if (stagedOutfile !== outfile) {
-    copyTree(stagedOutfile, outfile);
+  if (stagedOutfile !== bundleFile) {
+    copyTree(stagedOutfile, bundleFile);
     rmSync(stagedOutfile, { force: true });
   }
 
-  const bundled = readFileSync(outfile, "utf8");
+  const bundled = readFileSync(bundleFile, "utf8");
   const runtimeDeps = Object.keys(packageJson.dependencies ?? {});
   const unresolvedRuntimeImport = runtimeDeps.length
     ? new RegExp(
@@ -304,6 +317,10 @@ if (WATCH) {
   if (unresolvedRuntimeImport?.test(bundled)) {
     throw new Error("Backend bundle still contains unresolved runtime dependency imports");
   }
+  // One byte per character, so each start reads it without decoding UTF-8 (scripts/asciiBundle.mjs).
+  const ascii = await asciiSource(bundled);
+  if (ascii.changed) writeFileSync(bundleFile, ascii.source);
+  else if (ascii.reason) console.warn(`[backend] server bundle stays UTF-8: ${ascii.reason}`);
 
   checkRuntimeBoundary({ watch: false });
 }

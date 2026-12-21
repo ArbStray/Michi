@@ -7,7 +7,7 @@
  *  something.
  *
  *  Scope decision (per brief): one active workspace per renderer is sufficient. There is no
- *  cross-backend global inspection/isolation feature here — this hook reports exactly one
+ *  cross-backend global inspection/isolation feature here — of the Dashboard this hook reports one
  *  `PanePresenceBackendSlots` entry, for the ACTIVE project's backend connection, built from every
  *  open-pane slot belonging to that project (every tree, not just the visible one — `openPanesMap`
  *  is passed through read-only from `usePaneState`, not just the currently-focused slot). Only the
@@ -18,6 +18,14 @@
  *  reporter tears down to zero leases via its own empty-backends cleanup path — no special-casing
  *  needed here.
  *
+ *  Bot mode (owner 2026-12-18): the conversations Bot mode has up (`useBotModeNodeIds`: mounted
+ *  only while the Bots area is the current page) are reported too, each as an open node view in
+ *  a lease for ITS workspace, since the server takes a node only in the lease of the workspace it
+ *  lives in. They sit in a slot of their own (`BOT_MODE_SLOT_KEY`), `visible` when Bot mode shows
+ *  them on screen (`botConversationsShownInWindow`, the window's own rule). One in the active
+ *  workspace joins that workspace's entry; any other workspace gets an entry, and so a lease, of
+ *  its own, which the reporter removes once Bot mode has nothing of that workspace up.
+ *
  *  Capability gate: presence is enabled only when `fetchPersistenceCapabilities` for the active
  *  `{backendConnectionId, workspaceId}` scope resolves with `supportsPaneInspection(...) ===
  *  true`. The probe result is tagged with the exact scope it was resolved for — a workspace or
@@ -27,7 +35,10 @@
  *  itself is gated on `hydrated` and depends only on stable primitives
  *  (`hydrated`/`activeProjectId`/`activeBackendConnectionId`), never on the `Project` object's own
  *  reference — an ordinary immutable update to the active project (rename, unrelated field bump)
- *  must not re-probe or tear down an already-active lease.
+ *  must not re-probe or tear down an already-active lease. A Bot workspace on the active
+ *  connection follows the active scope's gate; one on another connection (Bots live on this
+ *  computer, the active workspace may be on a remote one) has that connection probed once for as
+ *  long as Bot mode shows something of it.
  *
  *  Surface allocation: `node` panes resolve to their persistent identity
  *  directly (`node:{nodeId}` — no server round-trip needed, matching
@@ -42,10 +53,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SurfacePaneKind } from 'michi-shared';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
 import type { Project } from './chatTypes';
 import type { PaneItem, PaneItemKind } from './paneItems';
 import { usePanePresenceDashboardVisible } from './panePresenceVisibility';
-import { panesShownInWindow, watchPaneStrip } from './attention/targetVisibility';
+import { botConversationsShownInWindow, panesShownInWindow, watchPaneStrip } from './attention/targetVisibility';
+import { useBotModeNodeIds } from './bots/botModeShown';
 import {
   fetchPersistenceCapabilities,
   supportsPaneInspection,
@@ -108,6 +121,29 @@ interface CapabilityProbeState {
 
 const NO_CAPABILITY_PROBE: CapabilityProbeState = { key: null, supported: false };
 
+/** The slot Bot mode's conversations are reported in. It has no `::`, so it is never a Dashboard
+ *  slot (`paneSlotKey`) and its views carry no tree (`treeId: null`): Bot mode has no tree tabs. */
+const BOT_MODE_SLOT_KEY = 'bot-mode';
+
+/** The conversations Bot mode has up that live in one workspace, and that workspace's connection. */
+interface BotModeWorkspace {
+  backendConnectionId: string;
+  workspaceId: string;
+  nodeIds: string[];
+}
+
+const NO_BOT_MODE_WORKSPACES: readonly BotModeWorkspace[] = [];
+const NO_IDS: readonly string[] = [];
+
+/** The connections other than the active scope's whose capability was probed for Bot mode, tagged
+ *  with the set they were probed for (as CapabilityProbeState is with its scope). */
+interface BotConnectionProbeState {
+  key: string;
+  supported: readonly string[];
+}
+
+const NO_BOT_CONNECTION_PROBE: BotConnectionProbeState = { key: '', supported: NO_IDS };
+
 export interface UsePanePresenceIntegrationArgs {
   /** This window's stable identity (`WINDOW_ID` from `chatStore.tsx`). Passed in rather than
    *  imported directly to avoid a circular import between this module and `chatStore.tsx`, which
@@ -148,11 +184,17 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
  * it is measured. It measures on watchPaneStrip's beats: after the strip settles, and again after
  * strip scrolls, window resizes and size changes of the strip or its panes, debounced, so a scroll
  * fling sends at most one presence update. Measures only while `enabled` (presence is on).
+ *
+ * Bot mode's conversations are measured the same way, by its rule (`shownInWindow` is
+ * `botConversationsShownInWindow`): `displayed` is what Bot mode has up, which is empty unless
+ * the Bots area is the current page, so `dashboardVisible` is passed true. The beats start over
+ * whenever that list changes, which is also when Bot mode's strip, panes or panel come and go.
  */
 function useOnScreenPanes(
   displayed: readonly string[] | undefined,
   dashboardVisible: boolean,
   enabled: boolean,
+  shownInWindow: (displayed: readonly string[]) => string[] = panesShownInWindow,
 ): readonly string[] | undefined {
   const [onScreen, setOnScreen] = useState<readonly string[]>(() => displayed ?? []);
   const displayedRef = useRef(displayed);
@@ -172,11 +214,11 @@ function useOnScreenPanes(
       return sameIds(kept, shown) ? shown : kept;
     });
     const measure = () => {
-      const next = panesShownInWindow(displayedRef.current ?? []);
+      const next = shownInWindow(displayedRef.current ?? []);
       setOnScreen((shown) => (sameIds(shown, next) ? shown : next));
     };
     return watchPaneStrip(measure);
-  }, [displayedKey, dashboardVisible, enabled]);
+  }, [displayedKey, dashboardVisible, enabled, shownInWindow]);
 
   return displayed ? onScreen : undefined;
 }
@@ -246,6 +288,66 @@ export function usePanePresenceIntegration({
     && capabilityProbe.key === currentScopeKey
     && capabilityProbe.supported;
   const onScreenPanes = useOnScreenPanes(displayedPanes, dashboardVisible, paneInspectionEnabled);
+
+  // ---------------------------------------------------------------------
+  // Bot mode. Its conversations, grouped by the workspace each lives in (the project whose
+  // `chatIds` hold it; one whose workspace has not loaded here is left out). Serialized, so the
+  // groups keep their identity while they hold the same ids, whatever else changes in `projects`.
+  // ---------------------------------------------------------------------
+  const inBotMode = useBotModeNodeIds();
+  const botModeWorkspacesKey = useMemo(() => {
+    if (inBotMode.length === 0) return '';
+    const workspaces: BotModeWorkspace[] = [];
+    for (const nodeId of inBotMode) {
+      const project = projects.find((candidate) => candidate.chatIds.includes(nodeId));
+      if (!project) continue;
+      const backendConnectionId = project.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
+      const workspace = workspaces.find((entry) => entry.workspaceId === project.id && entry.backendConnectionId === backendConnectionId);
+      if (workspace) workspace.nodeIds.push(nodeId);
+      else workspaces.push({ backendConnectionId, workspaceId: project.id, nodeIds: [nodeId] });
+    }
+    return workspaces.length ? JSON.stringify(workspaces) : '';
+  }, [inBotMode, projects]);
+  const botModeWorkspaces = useMemo(
+    () => (botModeWorkspacesKey ? JSON.parse(botModeWorkspacesKey) as BotModeWorkspace[] : NO_BOT_MODE_WORKSPACES),
+    [botModeWorkspacesKey],
+  );
+
+  // The same gate for a Bot workspace: the active scope's answer on its connection, and one probe
+  // of any other connection for as long as Bot mode shows something of it (the set is the key, so
+  // a render that changes nothing never probes).
+  const activeConnectionProbed = hydrated && !!activeProjectId;
+  const botConnectionsKey = hydrated
+    ? [...new Set(botModeWorkspaces.map((workspace) => workspace.backendConnectionId))]
+      .filter((connectionId) => !activeConnectionProbed || connectionId !== activeBackendConnectionId)
+      .sort()
+      .join('\u0000')
+    : '';
+  const [botConnectionProbe, setBotConnectionProbe] = useState<BotConnectionProbeState>(NO_BOT_CONNECTION_PROBE);
+  useEffect(() => {
+    if (!botConnectionsKey) return;
+    let cancelled = false;
+    const connectionIds = botConnectionsKey.split('\u0000');
+    void Promise.all(connectionIds.map((connectionId) =>
+      fetchPersistenceCapabilities(connectionId, { configureTransport: false }).then(supportsPaneInspection, () => false)))
+      .then((answers) => {
+        if (cancelled) return;
+        setBotConnectionProbe({ key: botConnectionsKey, supported: connectionIds.filter((_, index) => answers[index]) });
+      });
+    return () => { cancelled = true; };
+  }, [botConnectionsKey]);
+  const botConnectionsSupported = botConnectionsKey && botConnectionProbe.key === botConnectionsKey
+    ? botConnectionProbe.supported
+    : NO_IDS;
+  const reportedBotModeWorkspaces = useMemo(() => {
+    const reported = botModeWorkspaces.filter((workspace) => (
+      activeConnectionProbed && workspace.backendConnectionId === activeBackendConnectionId
+        ? paneInspectionEnabled
+        : botConnectionsSupported.includes(workspace.backendConnectionId)));
+    return reported.length ? reported : NO_BOT_MODE_WORKSPACES;
+  }, [botModeWorkspaces, activeConnectionProbed, activeBackendConnectionId, paneInspectionEnabled, botConnectionsSupported]);
+  // Of the conversations Bot mode has up, the ones on screen: `visible` in whichever lease holds them.
+  const botModeOnScreen = useOnScreenPanes(inBotMode, true, reportedBotModeWorkspaces.length > 0, botConversationsShownInWindow) ?? NO_IDS;
 
   // ---------------------------------------------------------------------
   // Surface registration mappings — one per uiPaneId that needs a server-allocated id. Held in a
@@ -503,9 +605,10 @@ export function usePanePresenceIntegration({
   }, [paneItems, surfaceMappingVersion, activeBackendConnectionId, activeProjectId]);
 
   // ---------------------------------------------------------------------
-  // The single PanePresenceBackendSlots entry for the active project. Stable-identity when
-  // nothing relevant changed, so the reporter's submission effect (which lists `backends` as a
-  // dependency) doesn't resubmit on every unrelated render.
+  // The PanePresenceBackendSlots entry for the active project, and one for every other workspace
+  // Bot mode shows a conversation of. Stable-identity when nothing relevant changed, so the
+  // reporter's submission effect (which lists `backends` as a dependency) doesn't resubmit on
+  // every unrelated render.
   //
   // Retain this integration's lease-scope key for its transport and invalidation callbacks.
   // The reporter also isolates leases by connection/workspace/window; it is safe for callers
@@ -527,16 +630,53 @@ export function usePanePresenceIntegration({
 
   const leaseScopeKey = activeProject ? `${activeBackendConnectionId}\u0000${activeProject.id}` : null;
 
+  // What Bot mode has up of the active workspace joins that workspace's entry, in Bot mode's own
+  // slot. A conversation that is also a Dashboard pane of this workspace is reported once, there.
+  const activeBotModeWorkspace = activeProject && paneInspectionEnabled
+    ? reportedBotModeWorkspaces.find((workspace) =>
+      workspace.workspaceId === activeProject.id && workspace.backendConnectionId === activeBackendConnectionId)
+    : undefined;
+  const activeEntryOpenPanesMap = useMemo(() => {
+    if (!activeBotModeWorkspace) return activeProjectOpenPanesMap;
+    const inBotSlot = new Set(activeBotModeWorkspace.nodeIds);
+    const slots: Record<string, string[]> = {};
+    for (const [key, uiPaneIds] of Object.entries(activeProjectOpenPanesMap)) {
+      slots[key] = uiPaneIds.some((id) => inBotSlot.has(id)) ? uiPaneIds.filter((id) => !inBotSlot.has(id)) : uiPaneIds;
+    }
+    slots[BOT_MODE_SLOT_KEY] = activeBotModeWorkspace.nodeIds;
+    return slots;
+  }, [activeProjectOpenPanesMap, activeBotModeWorkspace]);
+  // An entry has one visible slot. Bot mode is mounted only while the Bots area is the current
+  // page, so the Dashboard's slot and Bot mode's are never up together; the Dashboard's goes first.
+  const botSlotVisible = activeSlotKey === null && !!activeBotModeWorkspace;
+
   const backends: PanePresenceBackendSlots[] = useMemo(() => {
-    if (!activeProject || !paneInspectionEnabled || !leaseScopeKey) return [];
-    return [{
-      backendConnectionId: leaseScopeKey,
-      workspaceId: activeProject.id,
-      openPanesMap: activeProjectOpenPanesMap,
-      activeSlotKey,
-      ...(onScreenPanes ? { visibleUiPaneIds: onScreenPanes } : {}),
-    }];
-  }, [activeProject, paneInspectionEnabled, leaseScopeKey, activeProjectOpenPanesMap, activeSlotKey, onScreenPanes]);
+    const entries: PanePresenceBackendSlots[] = [];
+    if (activeProject && paneInspectionEnabled && leaseScopeKey) {
+      entries.push({
+        backendConnectionId: leaseScopeKey,
+        workspaceId: activeProject.id,
+        openPanesMap: activeEntryOpenPanesMap,
+        ...(botSlotVisible
+          ? { activeSlotKey: BOT_MODE_SLOT_KEY, visibleUiPaneIds: botModeOnScreen }
+          : { activeSlotKey, ...(onScreenPanes ? { visibleUiPaneIds: onScreenPanes } : {}) }),
+      });
+    }
+    for (const workspace of reportedBotModeWorkspaces) {
+      if (workspace === activeBotModeWorkspace) continue; // In the active workspace's entry.
+      entries.push({
+        backendConnectionId: `${workspace.backendConnectionId}\u0000${workspace.workspaceId}`,
+        workspaceId: workspace.workspaceId,
+        openPanesMap: { [BOT_MODE_SLOT_KEY]: workspace.nodeIds },
+        activeSlotKey: BOT_MODE_SLOT_KEY,
+        visibleUiPaneIds: botModeOnScreen,
+      });
+    }
+    return entries;
+  }, [
+    activeProject, paneInspectionEnabled, leaseScopeKey, activeEntryOpenPanesMap, activeSlotKey, onScreenPanes,
+    botSlotVisible, botModeOnScreen, reportedBotModeWorkspaces, activeBotModeWorkspace,
+  ]);
 
   /** Un-mangles a lease-scope key (`${backendConnectionId}::${workspaceId}`) back to the real
    *  `backendConnectionId` for the real transport / for `onLeaseInvalidated` callers. The

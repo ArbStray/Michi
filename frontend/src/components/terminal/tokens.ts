@@ -188,6 +188,28 @@ const CHART_SERIES: Record<TerminalPalette, readonly [string, string, string, st
 };
 
 /**
+ * Bot identity colors (owner 2026-12-18), the five Bot colors c1–c5 in
+ * order: violet, blue, green, sand and pink, after the approved mock's hues
+ * (docs/design/bots-2026-12-18/mock/head.html.txt). Each fills a Bot's mark,
+ * so it reaches 3:1 on the page, its surface and the alternate fill, and
+ * stands at least SERIES_APART from the other four and from the status hues
+ * (waiting amber, done green, danger red): a Bot never reads as waiting or
+ * failed. The light palettes darken the mock's to reach 3:1, and Gruvbox
+ * turns its green toward aqua, away from its done green. Emitted as
+ * --term-bot-1…5; they do not follow the accent.
+ */
+const BOT_HUES_LIGHT = ['#8b6be0', '#3a7fca', '#4a8f2f', '#a8743f', '#cf4f84'] as const;
+const BOT_HUES_DARK = ['#b79cf0', '#79aee8', '#6cc4a1', '#d9a47e', '#e891b0'] as const;
+const BOT_HUES: Record<TerminalPalette, readonly [string, string, string, string, string]> = {
+  bone: BOT_HUES_LIGHT,
+  slate: BOT_HUES_LIGHT,
+  white: BOT_HUES_LIGHT,
+  monokai: BOT_HUES_DARK,
+  gruvbox: ['#b79cf0', '#79aee8', '#5fb9b3', '#d9a47e', '#e891b0'],
+  black: BOT_HUES_DARK,
+};
+
+/**
  * Those hues for the accent in force. Series 1 is the accent itself, and an accent can be picked (violet is bone's
  * and slate's own third hue, mint sits on Monokai's green), which would draw two series in one colour. A hue the
  * accent sits on steps toward the foreground until it stands apart: its family is kept, and a step that way only
@@ -467,10 +489,12 @@ export function cssVarsFor(
     '--term-hover-bg': p.alt,
     // Inside a dialog (index.css .ui-modal-panel); see dialogVarsFor.
     ...dialogVarsFor(palette),
-    '--term-composer-bg': isLight ? 'rgb(254, 254, 254)' : p.bg,
+    // The composer looks the same focused or not (owner 2026-12-17): the
+    // recessed well in dark palettes, the white raised card in light ones.
+    '--term-composer-bg': isLight ? 'rgba(255, 255, 255, 1)' : p.bgDeep,
     '--term-composer-bg-focus': isLight ? 'rgba(255, 255, 255, 1)' : p.bgDeep,
     '--term-composer-border': isLight
-      ? '1px solid rgba(0, 0, 0, 0.08)'
+      ? '1px solid rgba(0, 0, 0, 0.18)'
       : '1px solid var(--term-line-s)',
     '--term-composer-border-focus': isLight
       ? '1px solid rgba(0, 0, 0, 0.18)'
@@ -544,6 +568,7 @@ export function cssVarsFor(
     '--term-mauve': p.mauve,
     '--term-mauve-f': p.mauveF,
     ...Object.fromEntries(chartSeriesFor(palette, accent).map((color, i) => [`--term-chart-${i + 1}`, color])),
+    ...Object.fromEntries(BOT_HUES[palette].map((color, i) => [`--term-bot-${i + 1}`, color])),
     '--term-danger': p.danger,
     // Error text (icons and fills keep --term-danger); see dangerTextFor.
     '--term-danger-text': dangerTextFor(palette),

@@ -741,6 +741,14 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   white-space: nowrap;
 }
 
+/* The turn's own gap stays above it; it sits close to the message it starts. */
+.t-message-time {
+  margin: 0 0 8px;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
 :where(.prose) .michi-code-block {
   margin-top: var(--message-paragraph-spacing, 1em);
   margin-bottom: var(--message-paragraph-spacing, 1em);
@@ -914,6 +922,21 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   background: transparent;
 }
 
+/* Assistant tables sit one tone above the canvas; only rows have rules. */
+.terminal-message-assistant .prose :is(table, .michi-table-feature) {
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: var(--term-alt);
+}
+.terminal-message-assistant .prose .michi-table-feature { overflow: hidden; }
+.terminal-message-assistant .prose :where(th, td) {
+  border-bottom-color: var(--term-line);
+}
+.terminal-message-assistant .prose th {
+  background: transparent;
+  color: var(--term-muted);
+}
+
 /* --- Table lightbox (fullscreen viewer on ModalShell) --- */
 .michi-table-lightbox-controls {
   display: inline-flex;
@@ -1038,6 +1061,7 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
     border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
   }
   .prose table[data-cards] tbody tr:last-child { border-bottom: 0; }
+  .terminal-message-assistant .prose table[data-cards] tr { border-bottom-color: var(--term-line); }
   .prose table[data-cards] td {
     display: grid;
     grid-template-columns: minmax(5em, 32%) minmax(0, 1fr);
@@ -1295,13 +1319,8 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   background-color: var(--shiki-dark-bg, var(--michi-code-token-bg, transparent));
 }
 
-/* User bubble · a quiet card with an accent right rule. No role/time label:
-   the card, its right alignment and the 2px rule mark the speaker, and the
-   time shows in the hover action row (MessageActions). The card is one step
-   up from the pane it sits on (--term-user-bubble-bg, a translucent lift over
-   whatever is behind it) with no shadow, so the rule is its only accent. Its left
-   corners take the composer's radius (square on desktop, rounded on the
-   phone, mobile.css); the rule's side stays square so the rule runs straight.
+/* User bubble · a quiet fill and right alignment mark the speaker.
+   The time shows in the hover action row (MessageActions).
    Typography uses the !important rules so they beat the density-driven
    inline fontFamily/fontSize/lineHeight that MessageBlock sets. */
 .terminal-message-user {
@@ -1311,9 +1330,8 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   position: relative;
   max-width: 72%;
   padding: 10px 16px;
-  border-radius: var(--term-composer-radius) 0 0 var(--term-composer-radius);
+  border-radius: var(--term-composer-radius);
   background: var(--term-user-bubble-bg);
-  border-right: 2px solid var(--term-accent);
 }
 .terminal-message-user[data-density='dense'] { padding: 6px 13px 7px; }
 .terminal-message-user[data-density='compact'] { padding: 8px 15px 9px; }
@@ -1602,7 +1620,7 @@ body {
   --t-ease-responsive: cubic-bezier(0, 0, 0, 1);
   --t-ease-sticky: cubic-bezier(1, 0, .83, 1);
   --t-ease-expressive: cubic-bezier(.84, 0, .16, 1);
-  --term-composer-bg: var(--term-bg);
+  --term-composer-bg: var(--term-surface);
   --term-composer-bg-focus: var(--term-surface);
   --term-composer-border: 1px solid var(--term-line-s);
   --term-composer-border-focus: 1px solid var(--term-line-s);
@@ -1657,8 +1675,20 @@ body {
   --term-sidebar-edge: none;
   --term-sidebar-shadow: none;
 }
-.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) .terminal-topbar[data-page='spaces'] .terminal-topbar-main {
-  box-shadow: inset 1px 0 var(--frame-rule);
+/* The top bar's vertical segment, over the reading area's edge. Pages that
+   paint their own top-bar surface need it, or the frame reads as a tone step
+   above the rule. An overlay, so caption fills cannot cover it. */
+.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
+  position: relative;
+}
+.terminal-shell[data-sidebar-layout='docked']:not([data-sidebar-collapsed]) :is(.terminal-topbar[data-page='spaces'], .terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 1px;
+  background: var(--frame-rule);
+  pointer-events: none;
 }
 .terminal-shell[data-sidebar-layout='docked'] :is(.terminal-topbar[data-page='home'], .terminal-topbar[data-page='dashboard']) .terminal-topbar-main {
   --term-topbar-zone-bg: var(--term-surface);
@@ -1967,15 +1997,19 @@ html[data-vibrancy="on"],
    before it collapses back — the "flash" the user sees. There is no CSS
    selection-containment (no `contain` value, and `user-select: contain` is
    effectively unimplemented cross-browser), so we isolate at the "can this be
-   selected" layer instead: on mousedown inside a pane, Dashboard.tsx adds
-   `.selecting` to the strip and `.sel-source` to that pane's wrapper via
-   classList (NOT React state — this must never enter the streaming render
-   path), and clears both on mouseup. `user-select` is layout- and
-   paint-neutral, so the flip costs a single style recalc that propagates the
-   inherited value down each non-source subtree — not a reflow — and it happens
-   twice per drag, never per frame. A non-selectable subtree simply can't be a
-   selection endpoint, so the range stays clamped to the source pane. */
-.terminal-dashboard.selecting > *:not(.sel-source) {
+   selected" layer instead: once a press turns into a drag, Dashboard.tsx marks
+   every OTHER direct child of the strip `data-sel-blocked` and clears the marks
+   on release, through the DOM and never React state (this must never enter the
+   streaming render path). A non-selectable subtree simply can't be a selection
+   endpoint, so the range stays clamped to the source pane.
+   Nothing is marked for a press that stays put — a click, double or triple
+   click. `user-select` inherits and the typography plugin keys its `.prose`
+   rules on `[class~=not-prose]`, so a mark, or a class, on the strip or on the
+   pane holding the selection recosts every message under it: measured 14s of
+   style recalc for one double click in a 600-message pane at 4x CPU, 2ms with
+   nothing marked. The source pane is never marked, so a single-pane window
+   marks nothing at all. */
+.terminal-dashboard > [data-sel-blocked] {
   -webkit-user-select: none;
   user-select: none;
 }
@@ -2004,7 +2038,11 @@ html[data-vibrancy="on"],
     --composer-chip-size: var(--fs-md);
   }
 }
-.terminal-composer:focus-within {
+/* A menu the toolbar opens (workspace, model, agent, permissions) renders
+   outside the composer and takes focus, so its open trigger keeps the
+   focused look: opening a menu does not repaint the field behind it. */
+.terminal-composer:focus-within,
+.terminal-composer:has([aria-expanded='true']) {
   background: var(--term-composer-bg-focus, var(--term-surface)) !important;
   border: var(--term-composer-border-focus) !important;
   box-shadow: var(--term-composer-shadow) !important;
@@ -2419,12 +2457,14 @@ html[data-vibrancy="on"],
 /* Single-page mode's pane tabs (PaneTabStrip.tsx): the selected tab is a
    --term-alt pill, as .michi-db-tab draws it (ST-18); another tab's hover
    changes its ink only, and reveals its × (.t-reveal), as keyboard focus
-   does. */
+   does. The pill moves to the picked tab at once, with the pane it shows:
+   a fade would leave it on the old tab for frames the new pane is already
+   on screen. */
 .pane-tab {
   border: 1px solid transparent;
   background: transparent;
   color: var(--term-muted);
-  transition: background var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease);
+  transition: color var(--t-quick) var(--t-ease);
 }
 .pane-tab[aria-selected='true'] {
   background: var(--term-alt);
@@ -5154,7 +5194,11 @@ ol.t-ctx-list,
    user works in a region it would cover, the stack steps aside off the edge
    ([data-aside]). The anchor takes no height in the shell's flow; toasts
    start below the stack (--shell-notices-height, set by ShellNotices).
-   Phone sizes live in mobile.css. */
+   A page that keeps a row of controls of its own under the topbar names
+   that row's height in --shell-notices-clear (Bot mode, BotModeArea.tsx): the
+   stack, and the toasts with it, start below the row. A panel docked at the
+   page's right moves the stack left of itself with --shell-notices-inset
+   (noticeCorner.ts). Phone sizes live in mobile.css. */
 .shell-notices-anchor {
   position: relative;
   height: 0;
@@ -5163,8 +5207,8 @@ ol.t-ctx-list,
 }
 .shell-notices {
   position: absolute;
-  top: 6px;
-  right: 0;
+  top: calc(6px + var(--shell-notices-clear, 0px));
+  right: var(--shell-notices-inset, 0px);
   width: min(372px, calc(100vw - 16px));
   display: flex;
   flex-direction: column;
@@ -5483,7 +5527,7 @@ ol.t-ctx-list,
    over the stack's own step-aside time. The list repeats sonner's own
    transition, its 400ms lift while an expanded stack is hovered. */
 :root [data-sonner-toaster][data-y-position='top'] {
-  translate: 0 var(--shell-notices-height, 0px);
+  translate: 0 calc(var(--shell-notices-height, 0px) + var(--shell-notices-clear, 0px));
   transition: transform 400ms ease, translate var(--t-enter) var(--t-ease);
 }
 

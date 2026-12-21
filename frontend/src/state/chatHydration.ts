@@ -20,7 +20,7 @@ import type { DigestState } from './digest';
 import { firstLiveUserWorkspaceId, isLiveUserWorkspace } from './assistant/systemWorkspace';
 import { BACKEND_RESTARTED_KIND, BACKEND_RESTARTED_MESSAGE, classifiedErrorKind } from './turnInterruption';
 import { noteCompletionFactsBackend } from './completionFacts';
-import { isVisibleConversationNode, pickLandingTreeId } from './conversationVisibility';
+import { isSidebarConversationNode, pickLandingTreeId } from './conversationVisibility';
 import {
   appendBranchOverviewEntry, LEAN_NODE_FIELD_COLUMNS, parseBranchOverviewEntries, parseCompanionPostMetadata,
   parseCompanionSendSource, parseCompanionTurnMetadata, parseCompanionTurnRefs, parseLeanNodeFields, parseSteeringReports,
@@ -811,6 +811,7 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
     // older backend) is the person's conversation.
     origin: row.origin === 'scheduled' || row.origin === 'michi' ? row.origin : null,
     originJobId: asString(row.origin_job_id) ?? null,
+    botId: asString(row.bot_id) ?? null,
     claimedAt: asOptionalNumber(row.claimed_at) ?? null,
     // A temporary chat: memory off, set once when its first session was made.
     // Read-only here like pageId; serializeNodeRow never writes it back.
@@ -981,11 +982,11 @@ export function hydrateBackendWorkspaces(
     // A page helper's, maintenance run's or Scheduled-only run's tree is newest
     // the moment it is created, but it is not a conversation the shell should land on: panes
     // opened "beside chat" would join the hidden tree instead of the user's thread.
-    // Nor is one in Trash. An archived thread stays open: the archive opens one.
+    // Nor is one in Trash, or a Bot's (it opens in Bot mode). An archived thread stays open: the archive opens one.
     const requestedActiveTreeId = asString(workspace.active_tree_id);
     const requestedTree = requestedActiveTreeId ? trees.find((t) => t.id === requestedActiveTreeId) : undefined;
     const requestedRoot = requestedTree && nodes[requestedTree.rootNodeId];
-    const activeTreeId = requestedTree && requestedRoot && !requestedRoot.deletedAt && isVisibleConversationNode(requestedRoot)
+    const activeTreeId = requestedTree && requestedRoot && !requestedRoot.deletedAt && isSidebarConversationNode(requestedRoot)
       ? requestedTree.id
       : pickLandingTreeId(trees, nodes);
 

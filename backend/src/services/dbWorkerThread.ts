@@ -228,15 +228,18 @@ function saveNode(node: Record<string, SQLInputValue>, userId?: string | null): 
   if (isWorkspaceTombstoned(wsId)) return;
   if (isNodeTombstoned(node.id as string)) return;
   const parentMarkers = node.parent_node_id
-    ? getRow('SELECT maintenance_job_id, scheduled_only_job_id, memory_mode FROM nodes WHERE id = ?', node.parent_node_id)
+    ? getRow(`SELECT maintenance_job_id, scheduled_only_job_id, memory_mode, bot_id, permission_mode,
+        permission_approve_for_me, runtime_id, provider_id, model_id, reasoning FROM nodes WHERE id = ? AND workspace_id = ?`, node.parent_node_id, wsId)
     : undefined;
   runNamed(`
     INSERT INTO nodes (
       id, workspace_id, tree_id, parent_node_id, kind, title, status, minimized,
-      spawned_by_agent, current_mode_id, composer_draft, created_at, maintenance_job_id, scheduled_only_job_id, memory_mode, service_tier
+      spawned_by_agent, current_mode_id, composer_draft, created_at, maintenance_job_id, scheduled_only_job_id, memory_mode, service_tier,
+      bot_id, permission_mode, permission_approve_for_me, runtime_id, provider_id, model_id, reasoning
     ) VALUES (
       @id, @workspace_id, @tree_id, @parent_node_id, @kind, @title, @status, @minimized,
-      @spawned_by_agent, @current_mode_id, @composer_draft, @created_at, @maintenance_job_id, @scheduled_only_job_id, @memory_mode, @service_tier
+      @spawned_by_agent, @current_mode_id, @composer_draft, @created_at, @maintenance_job_id, @scheduled_only_job_id, @memory_mode, @service_tier,
+      @bot_id, @permission_mode, @permission_approve_for_me, @runtime_id, @provider_id, @model_id, @reasoning
     )
     ON CONFLICT(id) DO NOTHING
   `, {
@@ -244,6 +247,14 @@ function saveNode(node: Record<string, SQLInputValue>, userId?: string | null): 
     maintenance_job_id: parentMarkers?.maintenance_job_id ?? null,
     scheduled_only_job_id: parentMarkers?.scheduled_only_job_id ?? null,
     memory_mode: parentMarkers?.memory_mode === 'off' ? 'off' : null,
+    bot_id: parentMarkers?.bot_id ?? null,
+    permission_mode: parentMarkers?.bot_id ? parentMarkers.permission_mode ?? 'ask' : null,
+    permission_approve_for_me: parentMarkers?.bot_id ? parentMarkers.permission_approve_for_me ?? 0 : 0,
+    runtime_id: parentMarkers?.bot_id ? parentMarkers.runtime_id ?? null : null,
+    provider_id: parentMarkers?.bot_id ? parentMarkers.provider_id ?? null : null,
+    model_id: parentMarkers?.bot_id ? parentMarkers.model_id ?? null : null,
+    reasoning: parentMarkers?.bot_id ? parentMarkers.reasoning ?? null : null,
+    current_mode_id: parentMarkers?.bot_id ? null : node.current_mode_id,
     service_tier: node.kind === 'chat' && !parentMarkers?.maintenance_job_id
       ? readDefaultChatServiceTier(db, userId) : null,
   });

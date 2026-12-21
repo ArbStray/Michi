@@ -5,7 +5,7 @@ import { useChatActions, useChatNodesSnapshot, useChatProjects } from '../../../
 import type { ChatNodeState, Project } from '../../../../state/chatTypes';
 import { findTreeIdForNode } from '../../../../state/tree';
 import { threadDisplayTitle } from '../../../../state/displayTitle';
-import { isListedThread } from '../../../../state/conversationVisibility';
+import { isSidebarListedThread } from '../../../../state/conversationVisibility';
 import { useWorkspaceHome } from '../../../../state/pages/useSpacesHome';
 import { useSpaces } from '../../../../state/pages/useSpaces';
 import { newerFirstRun, retrySpacesFirstRunNow, useSpacesFirstRun } from '../../../../state/metaAgent/spacesFirstRun';
@@ -82,7 +82,7 @@ export function workspaceConversations(
     }
   }
   return project.trees
-    .filter((tree) => isListedThread(tree, nodes[tree.rootNodeId]) && nodes[tree.rootNodeId]?.kind === 'chat')
+    .filter((tree) => isSidebarListedThread(tree, nodes[tree.rootNodeId]) && nodes[tree.rootNodeId]?.kind === 'chat')
     .map((tree) => {
       const root = nodes[tree.rootNodeId]!;
       return {

@@ -245,17 +245,20 @@ function readAllWorkspacesMeta(
   const wsIds = new Set(workspaces.map(w => w.id));
 
   let allTrees: TreeRow[];
-  let allNodes: NodeRow[];
   let allEdges: EdgeRow[];
   let allContexts: ContextRow[];
+  // The nodes of this user's workspaces; `columns` of `n`.
+  const nodeScope = isCloud
+    ? { sql: 'FROM nodes n JOIN workspaces w ON n.workspace_id = w.id WHERE w.owner_user_id = ? AND n.purged_at IS NULL', params: [userId] }
+    : { sql: 'FROM nodes n WHERE n.purged_at IS NULL', params: [] };
+  const readNodes = <Row>(columns: string) =>
+    (db.prepare(`SELECT ${columns} ${nodeScope.sql}`).all(...nodeScope.params) as unknown as Row[])
+      .filter(n => wsIds.has((n as { workspace_id: string }).workspace_id));
 
   if (isCloud) {
     allTrees = db.prepare(
       'SELECT t.* FROM trees t JOIN workspaces w ON t.workspace_id = w.id WHERE w.owner_user_id = ? ORDER BY t.last_active_at DESC'
     ).all(userId) as unknown as TreeRow[];
-    allNodes = db.prepare(
-      'SELECT n.* FROM nodes n JOIN workspaces w ON n.workspace_id = w.id WHERE w.owner_user_id = ? AND n.purged_at IS NULL'
-    ).all(userId) as unknown as NodeRow[];
     allEdges = db.prepare(
       'SELECT e.* FROM edges e JOIN workspaces w ON e.workspace_id = w.id WHERE w.owner_user_id = ?'
     ).all(userId) as unknown as EdgeRow[];
@@ -264,29 +267,32 @@ function readAllWorkspacesMeta(
     ).all(userId) as unknown as ContextRow[];
   } else {
     allTrees = db.prepare('SELECT * FROM trees ORDER BY last_active_at DESC').all() as unknown as TreeRow[];
-    allNodes = db.prepare('SELECT * FROM nodes WHERE purged_at IS NULL').all() as unknown as NodeRow[];
     allEdges = db.prepare('SELECT * FROM edges').all() as unknown as EdgeRow[];
     allContexts = db.prepare('SELECT * FROM contexts ORDER BY created_at ASC').all() as unknown as ContextRow[];
   }
 
   // Only rows of the workspaces listed for this user (the owner scope above).
   allTrees = allTrees.filter(t => wsIds.has(t.workspace_id));
-  allNodes = allNodes.filter(n => wsIds.has(n.workspace_id));
   allEdges = allEdges.filter(e => wsIds.has(e.workspace_id));
+  let allNodes: NodeRow[] | null = null;
   let partial = false;
   if (firstScreen) {
-    const kept = firstScreenTreeIds(workspaces, allTrees, allNodes, allEdges, firstScreen);
+    // Choose the trees from each node's tree and deletion alone: decoding every
+    // column of every node was most of this read, and most of it was dropped.
+    let shownNodes = readNodes<FirstScreenNode>('n.id, n.workspace_id, n.tree_id, n.deleted_at');
+    const kept = firstScreenTreeIds(workspaces, allTrees, shownNodes, allEdges, firstScreen);
     partial = kept.size < allTrees.length;
     if (partial) {
       // A node of no known tree is left as the full read leaves it.
       const left = new Set(allTrees.filter(t => !kept.has(t.id)).map(t => t.id));
       allTrees = allTrees.filter(t => kept.has(t.id));
-      allNodes = allNodes.filter(n => !n.tree_id || !left.has(n.tree_id));
-      const keptNodes = new Set(allNodes.map(n => n.id));
+      shownNodes = shownNodes.filter(n => !n.tree_id || !left.has(n.tree_id));
+      const keptNodes = new Set(shownNodes.map(n => n.id));
       allEdges = allEdges.filter(e => keptNodes.has(e.source_node_id) && keptNodes.has(e.target_node_id));
+      allNodes = nodeRowsInOrder(shownNodes.map(n => n.id));
     }
   }
-
+  allNodes ??= readNodes<NodeRow>('n.*');
   // Group by workspace_id
   const treesByWs = new Map<string, TreeRow[]>();
   for (const t of allTrees) {
@@ -348,11 +354,28 @@ function readAllWorkspacesMeta(
   }) };
 }
 
+/** What choosing a first screen reads of each node. */
+type FirstScreenNode = Pick<NodeRow, 'id' | 'workspace_id' | 'tree_id' | 'deleted_at'>;
+
+/** Whole rows of these nodes, in the order of `ids`. */
+function nodeRowsInOrder(ids: readonly string[]): NodeRow[] {
+  const byId = new Map<string, NodeRow>();
+  // SQLite has a variable limit (~999 by default).
+  const CHUNK = 900;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const rows = getDb().prepare(`SELECT * FROM nodes WHERE id IN (${chunk.map(() => '?').join(',')})`)
+      .all(...chunk) as unknown as NodeRow[];
+    for (const row of rows) byId.set(row.id, row);
+  }
+  return ids.flatMap(id => byId.get(id) ?? []);
+}
+
 /** The trees a first-screen read keeps (see loadFirstScreenWorkspacesMeta). `trees` is newest first. */
 function firstScreenTreeIds(
   workspaces: readonly WorkspaceRow[],
   trees: readonly TreeRow[],
-  nodes: readonly NodeRow[],
+  nodes: readonly FirstScreenNode[],
   edges: readonly EdgeRow[],
   selection: FirstScreenSelection,
 ): Set<string> {

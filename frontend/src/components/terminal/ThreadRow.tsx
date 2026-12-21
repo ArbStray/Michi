@@ -14,7 +14,10 @@ import { treeHasUnread, isNodeUnread, nodeAttention, subtreeAttention, type RowA
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { descendants } from '../../state/tree';
-import { isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isSidebarConversationNode } from '../../state/conversationVisibility';
+import { firstOverviewSentence, latestTreeOverview, latestTreeTurn } from '../../state/treeOverview';
+import { interruptionCauseOfKind } from '../../state/turnInterruption';
+import { RemoteWorkspaceMark, useWorkspaceRemoteLabel } from '../WorkspaceLocation';
 import { SIDEBAR_ROW_GEOM, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
 import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
@@ -28,7 +31,8 @@ import { PROVISIONAL_LABEL_STYLE, rowLabel } from './sidebar/rowLabel';
 import { rowKeyDown } from './sidebar/rowKeyboard';
 import { isRowBodyDoubleClick } from './sidebar/rowDoubleClick';
 import { TemporaryChatGlyph } from './TemporaryChat';
-import { CheckIcon, FolderIcon, StarIcon } from './icons';
+import { CheckIcon, StarIcon } from './icons';
+import type { InnerBranchState } from '../../state/sidebarBranches';
 
 const EMPTY_EDGES: readonly ProjectEdge[] = [];
 
@@ -106,8 +110,8 @@ interface Props {
    *  step so a workspace's threads sit in from the workspace name. */
   indent?: number;
   /** Workspace name shown as a second line INSIDE the row, card modes only.
-   *  Activity view passes it (its threads span workspaces); Structure view
-   *  omits it because the workspace group header already says it. */
+   *  Recent passes it (its threads span workspaces); By workspace omits it
+   *  because the workspace group header already says it. */
   subtitle?: string;
 }
 
@@ -131,7 +135,11 @@ export default function ThreadRow({
   const { prefs } = usePrefs();
   const selected = treeSelection.has(tree.id);
   const prefetchIntent = useTreePrefetchIntent(tree.rootNodeId);
-  const projectEdges = projects.find((p) => p.id === projectId)?.edges ?? EMPTY_EDGES;
+  const project = projects.find((p) => p.id === projectId);
+  // Only Recent passes a subtitle: By workspace already names it in the group header.
+  const workspaceName = subtitle ? project?.name ?? subtitle : undefined;
+  const remoteLabel = useWorkspaceRemoteLabel(project?.backendConnectionId);
+  const projectEdges = project?.edges ?? EMPTY_EDGES;
   // Shared by every row of the workspace (one table per edges array).
   const branchChildrenOf = cachedBranchChildrenOf(projectEdges);
   const rootNodeId = tree.rootNodeId;
@@ -149,19 +157,31 @@ export default function ThreadRow({
     (nodes: Record<string, ChatNodeState>): RowAttention => {
       const now = Date.now();
       const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
-      return expanded
+      const attention = expanded
         ? perNode(rootNodeId)
         : subtreeAttention(
             rootNodeId,
             projectEdges,
-            (id) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]),
+            (id) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]),
             perNode,
             branchChildrenOf,
           );
+      if (attention === 'waiting' || attention === 'paused') return attention;
+      const last = expanded ? nodes[rootNodeId] : latestTreeTurn(rootNodeId, branchChildrenOf, nodes);
+      // Reading a failure does not turn it into a successful result. A newer
+      // successful turn does, even when an older sibling remains in error.
+      return last && !last.deletedAt && isSidebarConversationNode(last)
+        && last.status === 'error' && !last.errorPlan && !interruptionCauseOfKind(last.errorKind)
+        ? 'failed' : 'none';
     },
     [rootNodeId, projectEdges, focusedNodeId, branchChildrenOf, expanded, questions],
   );
   const attention = useStructuralSelector(attentionSelector);
+  const overviewSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>) => firstOverviewSentence(latestTreeOverview(rootNodeId, branchChildrenOf, nodes)),
+    [rootNodeId, branchChildrenOf],
+  );
+  const overview = useStructuralSelector(overviewSelector);
   const treeName = tree.name;
   // What the row shows of its root, as primitives: a streamed chunk replaces
   // the node but leaves these fields and the structure version alone, so it
@@ -178,10 +198,10 @@ export default function ThreadRow({
       durable: !!(treeName?.trim() || root?.title?.trim()),
       // The root itself vs. something in its tree: the root gets the solid dot and
       // a brighter title; a collapsed thread hiding an unread branch gets the ring.
-      ownUnread: !!root && isVisibleConversationNode(root) && isNodeUnread(root, focusedNodeId),
+      ownUnread: !!root && isSidebarConversationNode(root) && isNodeUnread(root, focusedNodeId),
       temporary: root?.temporary === true,
       branchCount: hasBranches && !expanded
-        ? descendants(rootNodeId, projectEdges, (id) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id])).size
+        ? descendants(rootNodeId, projectEdges, (id) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id])).size
         : 0,
     };
   }, [rootNodeId, treeName, focusedNodeId, hasBranches, expanded, projectEdges]);
@@ -200,7 +220,7 @@ export default function ThreadRow({
   const paddingClearsKebab = geom.isCard && (isActive || !!menu) && !hasBranches;
   // A card with a workspace line says its state there, after the name; a
   // one-line row says it after its title.
-  const twoLine = geom.isCard && geom.subtitleInRow && !!subtitle;
+  const twoLine = geom.isCard && geom.subtitleInRow && !!workspaceName;
   const newPanePulse = useNewPanePulse(tree.rootNodeId);
   // Same rule in every mode: the rail is a SUMMARY for a collapsed subtree, so
   // it's suppressed once the row is expanded and each branch speaks for itself.
@@ -258,7 +278,8 @@ export default function ThreadRow({
         tabIndex={0}
         className="t-row-focus"
         // Its title (and workspace), not the ⋯ inside it.
-        aria-label={attentionLabel([label, subtitle, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention)}
+        aria-label={attentionLabel([label, workspaceName, workspaceName ? remoteLabel ?? undefined : undefined, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention)}
+        aria-description={twoLine && attention === 'none' ? overview ?? undefined : undefined}
         aria-current={isActive ? 'true' : undefined}
         aria-expanded={hasBranches ? expanded : undefined}
         active={isActive || selected}
@@ -328,7 +349,7 @@ export default function ThreadRow({
               }),
           // The fill marks the current row. Only unread titles change emphasis.
           color: ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: ownUnread ? UNREAD_TITLE_WEIGHT : 400,
+          fontWeight: unreadMark !== 'none' ? UNREAD_TITLE_WEIGHT : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
           position: 'relative',
@@ -424,11 +445,11 @@ export default function ThreadRow({
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 6,
+              gap: 4,
               marginTop: 2,
               // A state at the line's end keeps clear of the hover ⋯; the name
               // shrinks first. The current row's padding, or a caret, already does.
-              ...(attention !== 'none' && !hasBranches && !paddingClearsKebab
+              ...(!hasBranches && !paddingClearsKebab
                 ? { marginRight: caretKebabClearance(geom) }
                 : {}),
               fontSize: 'var(--sb-ts-fs, var(--fs-md))',
@@ -437,23 +458,18 @@ export default function ThreadRow({
               whiteSpace: 'nowrap',
             }}
           >
-            <SubtitleFolder />
             <span
-              style={attention === 'none'
-                ? {
-                    flex: 1,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    maskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
-                    WebkitMaskImage: 'linear-gradient(to right, black calc(100% - 28px), transparent)',
-                  }
-                // Followed by the state: as wide as the name, so the state
-                // sits right after it. A fade would dim a name that fits.
-                : { flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+              className="sb-workspace-name"
             >
-              {subtitle}
+              {workspaceName}
             </span>
-            <RowAttentionChip attention={attention} sep />
+            {remoteLabel && <RemoteWorkspaceMark label={remoteLabel} />}
+            {attention !== 'none'
+              ? <RowAttentionChip attention={attention} sep label={attention === 'failed' ? 'Turn failed' : undefined} />
+              : overview && <>
+                  <span aria-hidden className="sb-attn-sep">·</span>
+                  <span className="sb-row-result">{overview}</span>
+                </>}
           </div>
         )}
         </div>
@@ -507,12 +523,6 @@ export default function ThreadRow({
   );
 }
 
-/** Small folder glyph that anchors the workspace-name subtitle in card modes,
- *  so the second line reads as metadata rather than another list item. */
-export function SubtitleFolder() {
-  return <FolderIcon size="sm" style={{ flexShrink: 0, opacity: 0.8 }} />;
-}
-
 /**
  * A card-mode row's expand caret, in thread and branch rows: its own column at
  * the row end, `--sb-caret-w` square (24px with a mouse, 40px on touch,
@@ -520,7 +530,9 @@ export function SubtitleFolder() {
  * it (ST-21). A hit anywhere else on the row opens it. A finger on it presses
  * the column alone (sidebar.css), never the row or its long press (ST-36).
  */
-export function CardCaret({ expanded, geom, onToggle }: { expanded: boolean; geom: RowGeom; onToggle: () => void }) {
+export function CardCaret({ expanded, geom, onToggle, innerState = 'none' }: {
+  expanded: boolean; geom: RowGeom; onToggle: () => void; innerState?: InnerBranchState;
+}) {
   return (
     <span
       aria-hidden
@@ -548,6 +560,9 @@ export function CardCaret({ expanded, geom, onToggle }: { expanded: boolean; geo
         cursor: 'pointer',
       }}
     >
+      {!expanded && innerState !== 'none' && (
+        <span className="sb-inner-state" data-inner-state={innerState} />
+      )}
       {/* Expanded turns the same › a quarter turn, as the classic leading
           Chevron does, rather than drawing ⌄, whose glyph sits below the
           line's centre and so below the ⋯. Only the glyph turns: the column

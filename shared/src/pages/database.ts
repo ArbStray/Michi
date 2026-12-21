@@ -17,6 +17,7 @@ import {
 import { CodedToolError } from '../codedToolError';
 import { isRecord } from '../guards';
 import { parsePageComponentHostConfig } from './components';
+import { TASK_COLUMN } from './tasks';
 
 export type PageDatabaseColumn = Omit<MichiDbColumn, 'builtin'>;
 export type PageDatabaseView = Omit<MichiDbView, 'type' | 'config'> & {
@@ -202,6 +203,22 @@ const moveAfter = <T extends { id:string }>(list:T[], id:string, after:string|nu
   rest.splice(afterIndex+1,0,item); return rest;
 };
 /** Apply an already validated batch as one immutable native database update. */
+/**
+ * A Bot task row's Bot cell. Only the server writes it (backend
+ * services/pages/botTasks.ts); a task changes Bot by handoff, never by a cell edit.
+ */
+export const BOT_TASK_COLUMN_ID = 'bot';
+const BOT_CELL_REFUSAL = 'The Bot column is set by Bots. To give a task to another Bot, ask its Bot to hand it off.';
+/** A Bot task row's Status is the projection of its task state (D14), written by the server; owner 2026-12-18: read-only in Pages. */
+const BOT_STATUS_REFUSAL = 'Its Bot sets Status. Use Stop or Mark done on the task.';
+const BOT_COLUMN_REFUSAL = 'The Bot column is set by Bots: it can be renamed, resized or moved, not changed or deleted.';
+/** The Bot column's type, options and editability are the server's (withBotOption); a person or agent may rename, resize or move it. */
+function refuseBotColumnChange(op: PageDatabaseEditOp): void {
+  const changesBotColumn = op.op === 'column.delete' || op.op === 'option.add'
+    || (op.op === 'column.update' && ('type' in op.patch || 'options' in op.patch || 'editable' in op.patch));
+  if (changesBotColumn && op.id === BOT_TASK_COLUMN_ID) throw new CodedToolError('INVALID_ARGUMENT', BOT_COLUMN_REFUSAL);
+}
+
 export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageDatabaseEditOp[], options: ApplyPageDatabaseOptions): ApplyPageDatabaseResult {
   if(!Number.isSafeInteger(options.revision)||options.revision<=database.revision||!Number.isFinite(options.now))throw new CodedToolError('INVALID_ARGUMENT', 'invalid next database revision or timestamp');
   const parsed = parsePageDatabaseOps(ops, options.actor);
@@ -219,6 +236,7 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
   };
   for (let opIndex=0; opIndex<ops.length; opIndex+=1) {
     const op=ops[opIndex]!;
+    refuseBotColumnChange(op);
     if (op.op==='column.add') {
       const columnId=op.column.id??id('col');
       if(columns.some((c)=>c.id===columnId)) throw new CodedToolError('INVALID_ARGUMENT', `duplicate column id: ${columnId}`);
@@ -266,6 +284,7 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
       if(op.after!=null&&!rows.some((r)=>r.id===op.after))throw new CodedToolError('NOT_FOUND', `row anchor missing: ${op.after}`);
       const unknownColumn = Object.keys(op.values).find(key => !columns.some(column => column.id === key));
       if (unknownColumn !== undefined) throw new CodedToolError('INVALID_ARGUMENT', `Row ${rid} contains an unknown column id: ${unknownColumn}`);
+      if ((op.values[BOT_TASK_COLUMN_ID] ?? null) !== null) throw new CodedToolError('INVALID_ARGUMENT', BOT_CELL_REFUSAL);
       const row:PageDatabaseRow={id:rid,values:{...op.values},...(op.body===undefined?{}:{body:op.body}),position:rows.reduce((top,r)=>Math.max(top,r.position+1),0),updatedAt:options.now,rev:options.revision,edited:{},bodyEditedAt:null};
       if(options.actor==='user'){row.edited=Object.fromEntries(Object.keys(op.values).map((key)=>[key,options.now]));if(op.body!==undefined)row.bodyEditedAt=options.now;}
       rows.push(row); if(op.after!==undefined){const moved=moveAfter(rows,rid,op.after);rows=moved.map((r,index)=>{if(r.id===rid)return {...r,position:index};const prev=rows.find((x)=>x.id===r.id)!;if(prev.position===index)return prev;touchedRows.add(r.id);return {...r,position:index,updatedAt:options.now,rev:options.revision};});} touchedRows.add(rid); applied=true;
@@ -275,6 +294,13 @@ export function applyPageDatabaseOps(database: PageDatabase, ops: readonly PageD
       const prev=rows[index]!; if(op.expectRev!==undefined&&prev.rev!==op.expectRev){failOrReject(opIndex,'revision_conflict');continue;}
       const unknownColumn = Object.keys(op.values??{}).find(key => !columns.some(column => column.id === key));
       if (unknownColumn !== undefined) throw new CodedToolError('INVALID_ARGUMENT', `Row ${op.id} contains an unknown column id: ${unknownColumn}`);
+      if (op.values && BOT_TASK_COLUMN_ID in op.values && JSON.stringify(prev.values[BOT_TASK_COLUMN_ID] ?? null) !== JSON.stringify(op.values[BOT_TASK_COLUMN_ID] ?? null)) {
+        throw new CodedToolError('INVALID_ARGUMENT', BOT_CELL_REFUSAL);
+      }
+      if ((prev.values[BOT_TASK_COLUMN_ID] ?? null) !== null && op.values && TASK_COLUMN.status in op.values
+        && JSON.stringify(prev.values[TASK_COLUMN.status] ?? null) !== JSON.stringify(op.values[TASK_COLUMN.status] ?? null)) {
+        throw new CodedToolError('INVALID_ARGUMENT', BOT_STATUS_REFUSAL);
+      }
       const changedValues:Record<string,MichiDbCellValue>={}; const edited={...prev.edited};
       for(const [key,value] of Object.entries(op.values??{})){
         const valueChanged=JSON.stringify(prev.values[key]??null)!==JSON.stringify(value??null);

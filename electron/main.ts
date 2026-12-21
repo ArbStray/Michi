@@ -2,7 +2,7 @@ import type {
   AttentionTargetV1, BackgroundServiceStatus, BrowserSurfaceState, CompanionChangedEvent,
   CompanionTarget as SharedCompanionTarget, CompanionTrayDto, DesktopCommandContract, DesktopEventContract, DesktopInvokeContract,
   DesktopBootstrapParam, DesktopInvokeArgs, DesktopInvokeResult, DesktopResidency, DesktopResidencyPatch, MichiBackendHealth,
-  ScheduledRunTarget, TerminalSurfaceSnapshot, UI_TOKEN_IPC_MESSAGE,
+  ScheduledRunTarget, TerminalSurfaceSnapshot, UI_TOKEN_IPC_MESSAGE, DesktopShellKeys,
 } from 'michi-shared';
 import { app, BrowserWindow, Menu, Tray, WebContentsView, ipcMain, clipboard, ClipboardItem, dialog, shell, systemPreferences, nativeImage, nativeTheme, powerSaveBlocker, powerMonitor, Notification as ElectronNotification } from 'electron';
 import type { NativeImage } from 'electron';
@@ -11,6 +11,7 @@ import * as pty from 'node-pty';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as fs from 'fs';
+import * as originalFs from 'original-fs';
 import * as os from 'os';
 import * as http from 'http';
 import * as net from 'net';
@@ -24,7 +25,7 @@ import {
   withStartupTraceQuery,
 } from './startupTrace';
 import { checkForUpdate, getUpdateState, downloadUpdate, installUpdate, initAutoUpdate, stopAutoUpdate } from './autoUpdate';
-import { forwardedShellChord, frameShellChord, isClosePaneShortcut } from './paneShortcuts';
+import { forwardedShellChord, frameShellChord, isClosePaneShortcut, readShellKeys } from './paneShortcuts';
 import { textContextMenuTemplate } from './textContextMenu';
 import { listWorkspaceDirectory, resolveAllowedDirectory } from './workspaceFiles';
 import { applyBrowserTheme, normalizeBrowserTheme, type BrowserTheme } from './browserTheme';
@@ -123,12 +124,17 @@ type MirrorsFitTheirContracts = [
 ];
 
 // Patch PATH from the user's login shell so the forked backend can find
-// kiro-cli (common macOS issue when launched from Finder). fix-path v5 is
-// ESM-only; use dynamic import so our CommonJS build doesn't fail at require.
-(async () => {
+// kiro-cli (common macOS issue when launched from Finder). The shell runs
+// beside Chromium's start: fix-path ran it synchronously and held the main
+// thread before app ready (~170 ms with a warm shell, over a second cold).
+// What hands PATH to a child process awaits it: forkBackend and the service's
+// launch spec. Terminals start a login shell of their own. shell-path is
+// ESM-only; the CommonJS build loads it through this dynamic import.
+const loginShellPath: Promise<void> = (async () => {
+  if (process.platform === 'win32') return;
   try {
-    const mod = await import('fix-path');
-    (mod.default ?? (mod as unknown as () => void))();
+    const { shellPath } = await import('shell-path');
+    process.env.PATH = (await shellPath()) || ['./node_modules/.bin', '/.nodebrew/current/bin', '/usr/local/bin', process.env.PATH].join(':');
   } catch {
     /* best effort */
   }
@@ -150,6 +156,17 @@ function onDesktopCommand<K extends keyof DesktopCommandContract>(
 ): void {
   ipcMain.on(channel, handler);
 }
+
+// The keys each window's keymap hands back from its Browser panes and iframes
+// (paneShortcuts.ts); a window that has not sent them yet gets the defaults.
+const forwardedKeys = new WeakMap<Electron.WebContents, DesktopShellKeys>();
+onDesktopCommand('shell:set-forwarded-keys', (event, value: unknown) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !windows.has(win) || win.webContents !== event.sender
+    || event.senderFrame !== event.sender.mainFrame) return;
+  const keys = readShellKeys(value);
+  if (keys) forwardedKeys.set(event.sender, keys);
+});
 
 const isDev = process.env.ELECTRON_DEV === '1';
 
@@ -579,12 +596,13 @@ handleDesktopInvoke('browser:create', async (event, surfaceId: unknown, projectI
       if (!host.isDestroyed()) sendDesktopEvent(host.webContents, 'browser:focus', surfaceId);
     });
     view.webContents.on('before-input-event', (inputEvent, input) => {
-      if (isClosePaneShortcut(input)) {
+      const keys = forwardedKeys.get(host.webContents);
+      if (isClosePaneShortcut(input, process.platform, keys)) {
         inputEvent.preventDefault();
         if (!host.isDestroyed()) sendDesktopEvent(host.webContents, 'browser:close-request', surfaceId);
         return;
       }
-      const chord = forwardedShellChord(input);
+      const chord = forwardedShellChord(input, process.platform, keys);
       if (!chord) return;
       inputEvent.preventDefault();
       if (host.isDestroyed()) return;
@@ -970,6 +988,7 @@ async function forkBackend(): Promise<number | null> {
     return null;
   }
   const port = await chooseBackendPort();
+  await loginShellPath;
 
   // ~/.michi/.env keeps runtime API keys in one place whatever launched the
   // app (terminal, Dock, Spotlight). Explicit env vars and launchctl setenv
@@ -1068,9 +1087,14 @@ function isOurService(health: BackendHealth | null): boolean {
     && health.serviceMode === true;
 }
 
+/** This app build's stamp, from app.asar as a file (see serviceBuildStamp). */
+function currentServiceBuild(): string {
+  return serviceBuildStamp(app.getAppPath(), app.getVersion(), originalFs.statSync);
+}
+
 async function verifiedServiceBuild(port: number, health: BackendHealth): Promise<boolean> {
   if (!isOurService(health)) return false;
-  if (health.serviceBuild === serviceBuildStamp(app.getAppPath(), app.getVersion())) return true;
+  if (health.serviceBuild === currentServiceBuild()) return true;
   // A service that first answered after a stall may belong to the preceding app build.
   await ensureServiceRunning(port);
   return false;
@@ -1102,7 +1126,7 @@ async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean
  * installing it if absent or updating an identified older build. The boot watcher verifies readiness.
  */
 async function ensureServiceRunning(port: number): Promise<boolean> {
-  const build = serviceBuildStamp(app.getAppPath(), app.getVersion());
+  const build = currentServiceBuild();
   const probe = await probeService(port);
   const health = probe.state === 'answered' ? probe.health : null;
   if (await unansweredServiceIsLive(probe, runLaunchctl, os.userInfo().uid)) {
@@ -1117,6 +1141,7 @@ async function ensureServiceRunning(port: number): Promise<boolean> {
   const entry = resolveBackendEntry();
   if (!entry) return false;
   const helper = (process as NodeJS.Process & { helperExecPath?: string }).helperExecPath || process.execPath;
+  await loginShellPath;
   const spec = buildServiceLaunchSpec({
     nodeExecPath: helper,
     entry,
@@ -1786,7 +1811,8 @@ function buildAppMenu(): void {
       submenu: [
         {
           label: 'New Window',
-          accelerator: 'CmdOrCtrl+N',
+          // ⌘N is the renderer's New thread, as ⌘T is its New pane.
+          accelerator: 'Shift+CmdOrCtrl+N',
           click: () => { void createWindow(); },
         },
         { type: 'separator' },
@@ -1919,7 +1945,7 @@ async function createWindow(openRun?: ScheduledRunTarget, openCompanion?: Compan
   win.webContents.on('before-input-event', (inputEvent, input) => {
     const frame = win.webContents.focusedFrame;
     if (!frame || frame === win.webContents.mainFrame) return;
-    const chord = frameShellChord(input);
+    const chord = frameShellChord(input, process.platform, forwardedKeys.get(win.webContents));
     if (!chord) return;
     inputEvent.preventDefault();
     sendDesktopEvent(win.webContents, 'shell:shortcut', chord);

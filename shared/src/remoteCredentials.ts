@@ -14,6 +14,7 @@ export interface RemoteCredentialProvider {
   localCommand: readonly string[];
   /** Interactive command run on the remote machine for credentials its agents use; null when there is none. */
   remoteCommand: readonly string[] | null;
+  remoteMint?: { command: readonly string[]; agentSocket: string; sshOptions: readonly string[] } | null;
   remoteCheckCommand: readonly string[] | null;
   /** Netscape-format cookie file under the remote home whose expiry is checked when connecting. */
   remoteCookie?: { path: string; domain: string } | null;
@@ -28,6 +29,7 @@ export const REMOTE_CREDENTIALS: RemoteCredentialProvider = {
   localAction: 'Load your SSH key on this computer',
   localCommand: ['ssh-add'],
   remoteCommand: null,
+  remoteMint: null,
   remoteCheckCommand: null,
   remoteCookie: null,
   remoteCredentialError: null,

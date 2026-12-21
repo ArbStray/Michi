@@ -21,6 +21,27 @@ describe('deriveActivityData', () => {
     expect(deriveActivityData([project], nodes).trees.map((item) => item.tree.id)).toEqual(['t-user']);
   });
 
+  it('lists no Bot conversation: they live in Bot mode and ⌘K (owner 2026-12-18)', () => {
+    const project: Project = {
+      id: 'p1', name: 'One', createdAt: 0, activeTreeId: 't-user', chatIds: ['user', 'main', 'session', 'brief'], edges: [],
+      trees: [
+        { id: 't-user', rootNodeId: 'user', createdAt: 0, lastActiveAt: 10 },
+        { id: 't-main', rootNodeId: 'main', createdAt: 0, lastActiveAt: 30 },
+        { id: 't-session', rootNodeId: 'session', createdAt: 0, lastActiveAt: 20 },
+        { id: 't-brief', rootNodeId: 'brief', createdAt: 1, lastActiveAt: 40 },
+      ],
+    };
+    const nodes = {
+      user: node('user'),
+      main: node('main', { botId: 'bot-1', status: 'streaming' }),
+      session: node('session', { botId: 'bot-1', lastAssistantAt: 5, viewedAt: 1 }),
+      brief: node('brief', { botId: 'bot-1', origin: 'scheduled', originJobId: 'job-brief' }),
+    };
+    const data = deriveActivityData([project], nodes);
+    expect(data.trees.map((item) => item.tree.id)).toEqual(['t-user']);
+    expect(data.jobs).toEqual([]);
+  });
+
   it('puts a thread in Now while a workflow one of its conversations launched still runs', () => {
     const noon = new Date().setHours(12, 0, 0, 0);
     const project: Project = {

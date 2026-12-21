@@ -548,6 +548,18 @@ describe('claudeEventTranslator', () => {
     assert.deepEqual(emitted.at(-1), { kind: 'context_usage', contextUsagePercentage: 10 });
   });
 
+  test('informational notices of a script lost with an earlier process stay hidden', () => {
+    const { emitted, feed } = makeTranslator();
+    for (const reason of ['Claude Code exited before this finished', 'the result never reached the agent']) {
+      feed({ type: 'system', subtype: 'informational', level: 'warning',
+        content: `Code that Claude ran failed with this error: Lost: ${reason}` });
+    }
+    feed({ type: 'system', subtype: 'informational', level: 'warning', content: 'Code that Claude ran failed with this error: ENOENT' });
+    assert.deepEqual(emitted.map((event) => event.kind === 'warning' && event.message), [
+      'Code that Claude ran failed with this error: ENOENT',
+    ]);
+  });
+
   test('informational messages ignore lower levels, internal banners and malformed warning content', () => {
     const { emitted, feed } = makeTranslator();
     for (const level of ['info', 'notice', 'suggestion', undefined]) {

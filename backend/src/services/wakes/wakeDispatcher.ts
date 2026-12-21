@@ -28,7 +28,7 @@
  * or withdrawSource().
  */
 import type { WorkspaceStructureChangedEvent, WorkspaceStructureOp } from 'michi-shared';
-import { TurnGuardError, type ChatHub } from '../../agents/chatHub';
+import { TurnGuardError, type ChatHub, type StartRequestedSelfTurnArgs } from '../../agents/chatHub';
 import { ParentSessionBusyError, SessionChangedError, startUnderRestoreLock } from '../../agents/requestedTurnStart';
 import type { AgentSession } from '../../agents/types';
 import type { ChatTargetUnavailable } from '../chatTarget';
@@ -493,7 +493,7 @@ export class WakeDispatcher {
     try {
       const started = await startUnderRestoreLock(release, session, this.deps.isLiveSession, () => {
         rendered.beforeStart?.(session);
-        return this.hub.startRequestedSelfTurn({
+        const args: StartRequestedSelfTurnArgs = {
           chatId: session.id,
           nodeId: wake.targetNodeId,
           ownerUserId: wake.ownerUserId,
@@ -517,10 +517,23 @@ export class WakeDispatcher {
               vetoed = 'withdrawn';
               return false;
             }
+            const prepared = rendered.prepareAtStart?.();
+            if (prepared && isVerdict(prepared)) {
+              this.settleVerdict(wake, prepared);
+              vetoed = 'withdrawn';
+              return false;
+            }
+            if (prepared) {
+              args.text = prepared.text;
+              args.displayText = prepared.displayText;
+              args.userMetadata = prepared.userMetadata;
+              prepared.beforeStart?.(session);
+            }
             this.committing.set(id, session.id);
             return true;
           },
-        });
+        };
+        return this.hub.startRequestedSelfTurn(args);
       });
       this.committing.delete(id);
       void started.done.catch(() => {});

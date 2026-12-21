@@ -605,6 +605,20 @@ describe('ActivityView Scheduled section', () => {
   const extraJobList = (n: number) => Array.from({ length: n }, (_, i) => job(`job-x${i}`, `Job ${i}`));
   const moreButton = () => document.querySelector<HTMLButtonElement>('[data-scheduled-more]');
 
+  it('lists no Bot conversation, counts none on the tab, and gives a Bot’s run no job row (owner 2026-12-18)', async () => {
+    mocks.listJobs.mockResolvedValue({ jobs: JOBS, scheduler: null });
+    const bot = { bot_id: 'bot-builder' };
+    renderScheduled({ rootB: { ...UNREAD, ...bot }, childB: { ...UNREAD, ...bot }, runB: { ...UNREAD, ...bot } });
+    await screen.findByText('Child of A');
+    await waitFor(() => expect(mocks.listJobs).toHaveBeenCalled());
+    for (const id of ['rootB', 'childB']) expect(row(id), id).toBeNull();
+    expect(screen.queryByText('Thread B')).toBeNull();
+    expect(recentTab().getAttribute('aria-label')).toBeNull();
+    fireEvent.click(header()!);
+    await waitFor(() => expect(jobNames()).toEqual(['Daily CR']));
+    expect(jobRow('job-b')).toBeNull();
+  });
+
   it('opens on the five newest job rows, packed, with Show N more for the rest, and starts over when it folds', async () => {
     mocks.listJobs.mockResolvedValue({ jobs: [...JOBS, ...extraJobList(6)], scheduler: null });
     renderScheduled({}, 6);

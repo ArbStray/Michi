@@ -65,6 +65,20 @@ describe('sidebarPreloadTargets', () => {
     const wide = sidebarPreloadTargets([many], placeholders([many]), { ...prefs, sidebarThreadLimit: 50 }, 'm');
     expect(wide).toHaveLength(SIDEBAR_PRELOAD_LIMIT);
   });
+
+  it('with Bot mode on, adds the Bot threads ordinary lists leave out, newest first, past the sidebar\'s limit', () => {
+    const ordinary = Array.from({ length: 20 }, (_, i) => tree(`t${i}`, 100 - i));
+    const bots = Array.from({ length: 10 }, (_, i) => tree(`bot${i}`, 50 - i));
+    const ws = project('w', [...ordinary, ...bots], 't0');
+    const nodes = placeholders([ws]);
+    for (const t of bots) nodes[t.rootNodeId] = { ...nodes[t.rootNodeId]!, botId: 'michi' };
+    nodes['n-bot1'] = { ...nodes['n-bot1']!, messagesLoaded: true };
+    const wide = { ...prefs, sidebarThreadLimit: 50 };
+    expect(sidebarPreloadTargets([ws], nodes, wide, 'w').map((t) => t.treeId)).not.toContain('bot0');
+    const ids = sidebarPreloadTargets([ws], nodes, { ...wide, enableBotMode: true }, 'w').map((t) => t.treeId);
+    expect(ids.slice(0, SIDEBAR_PRELOAD_LIMIT).some((id) => id.startsWith('bot'))).toBe(false);
+    expect(ids.slice(SIDEBAR_PRELOAD_LIMIT)).toEqual(['bot0', 'bot2', 'bot3', 'bot4', 'bot5', 'bot6', 'bot7', 'bot8']);
+  });
 });
 
 describe('useSidebarPreload', () => {

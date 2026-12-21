@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useFocusedNodeSeen, useShownNodesSeen } from './useCompletionSeen';
 import { resetCompanionPanelForTests, setCompanionPanelTab, useCompanionPanelShownNodeIds } from './companion/companionPanel';
 import { resetCompanionStoreForTests } from './companion/companionStore';
+import { resetBotModeShownForTests, showInBotMode } from './bots/botModeShown';
+import { useSurfaceShownNodeIds } from './attention/targetVisibility';
 import type { AssistantInfo } from '../services/api/assistant';
 import type { ChatNodeState } from './chatTypes';
 
@@ -50,6 +52,7 @@ describe('the ⌘J panel sees its conversation like a focused pane', () => {
     act(() => {
       resetCompanionPanelForTests();
       resetCompanionStoreForTests();
+      resetBotModeShownForTests();
     });
   });
 
@@ -103,6 +106,35 @@ describe('the ⌘J panel sees its conversation like a focused pane', () => {
     expect(dispatch, 'the panel is open on Today').not.toHaveBeenCalled();
     act(() => { setCompanionPanelTab('chat'); });
     expect(dispatch.mock.calls.map(([action]) => action.nodeId)).toEqual(['assistant']);
+    hook.unmount();
+  });
+
+  it('records what Bot mode shows seen while it is on screen and the window is in front, as it does the panel\u2019s', () => {
+    const dispatch = vi.fn();
+    let attentive = true;
+    const hook = renderHook(({ nodes }: { nodes: Record<string, ChatNodeState> }) =>
+      useShownNodesSeen(useSurfaceShownNodeIds(), nodes, dispatch, () => attentive),
+    { initialProps: { nodes: { main: node('main', 3, 1), session: node('session', 2, 2) } } });
+    expect(dispatch, 'the Bots area is not up').not.toHaveBeenCalled();
+
+    let leave: Array<() => void> = [];
+    act(() => { leave = ['main', 'session'].map(showInBotMode); });
+    // Only the one with something new to see.
+    expect(dispatch.mock.calls).toEqual([[{ type: 'node-viewed', nodeId: 'main', viewedAt: expect.any(Number), seen: true }]]);
+
+    dispatch.mockClear();
+    attentive = false;
+    hook.rerender({ nodes: { main: node('main', 3, 3), session: node('session', 3, 2) } });
+    expect(dispatch, 'the task finishes while the window is in the background').not.toHaveBeenCalled();
+    attentive = true;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(dispatch.mock.calls.map(([action]) => action.nodeId)).toEqual(['session']);
+
+    dispatch.mockClear();
+    act(() => { leave.forEach((gone) => gone()); });
+    hook.rerender({ nodes: { main: node('main', 4, 3), session: node('session', 4, 3) } });
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(dispatch, 'the Bots area was left').not.toHaveBeenCalled();
     hook.unmount();
   });
 });

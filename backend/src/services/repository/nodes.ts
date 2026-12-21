@@ -5,6 +5,8 @@ import { inheritedMemoryMode } from '../memory/temporaryChat';
 import { readDefaultChatServiceTier } from '../chatServiceTierPreferences';
 
 export interface NodeRow {
+  /** Server-owned Bot identity; snapshots cannot set, clear or reassign it. */
+  bot_id?: string | null;
   /** Server-owned native Page helper binding; saveNode never accepts changes to it. */
   page_id?: string | null;
   /** Server-owned scheduled maintenance identity; graph snapshots cannot set or clear it. */
@@ -142,7 +144,7 @@ export function saveNode(node: NodeRow, userId?: string): void {
   const { permission_mode: _permissionMode, permission_approve_for_me: _approveForMe, crew_memory_mode: _crewMemoryMode, maintenance_job_id: _maintenanceJobId,
     scheduled_only_job_id: _scheduledOnlyJobId, viewed_at: _viewedAt, ultracode: _ultracode, service_tier: _serviceTier, completion_seq: _completionSeq, last_completed_at: _lastCompletedAt,
     last_completed_turn_id: _lastCompletedTurnId, seen_completion_seq: _seenCompletionSeq, multi_model_run_id: _multiModelRunId,
-    fresh_context: _freshContext, memory_mode: _memoryMode, origin: _origin, origin_job_id: _originJobId, claimed_at: _claimedAt,
+    fresh_context: _freshContext, memory_mode: _memoryMode, origin: _origin, origin_job_id: _originJobId, claimed_at: _claimedAt, bot_id: _botId,
     ...graphNode } = node;
   if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
     const owned = getDb().prepare('SELECT 1 FROM workspaces WHERE id = ? AND owner_user_id = ?').get(node.workspace_id, userId);
@@ -153,8 +155,8 @@ export function saveNode(node: NodeRow, userId?: string): void {
   // POST /sync from another tab can no longer undo a purge.
   if (isNodeTombstoned(node.id) || isWorkspaceTombstoned(node.workspace_id)) return;
   const existing = getDb().prepare(
-    'SELECT workspace_id, tree_id, parent_node_id, title, deleted_at, deletion_group_id FROM nodes WHERE id = ?',
-  ).get(node.id) as Pick<NodeRow, 'workspace_id' | 'tree_id' | 'parent_node_id' | 'title' | 'deleted_at' | 'deletion_group_id'> | undefined;
+    'SELECT workspace_id, tree_id, parent_node_id, title, deleted_at, deletion_group_id, bot_id FROM nodes WHERE id = ?',
+  ).get(node.id) as Pick<NodeRow, 'workspace_id' | 'tree_id' | 'parent_node_id' | 'title' | 'deleted_at' | 'deletion_group_id' | 'bot_id'> | undefined;
 
   // A child cloned from a scheduled maintenance transcript remains restricted.
   // Do not accept a client-provided marker; derive it only from the durable
@@ -163,9 +165,15 @@ export function saveNode(node: NodeRow, userId?: string): void {
   // shows where its parent does, so it inherits that marker the same way, and
   // a branch of a temporary chat is one too (memory_mode, never cleared here).
   const parentMarkers = node.parent_node_id
-    ? getDb().prepare('SELECT maintenance_job_id, scheduled_only_job_id, memory_mode FROM nodes WHERE id = ?').get(node.parent_node_id) as
-      Pick<NodeRow, 'maintenance_job_id' | 'scheduled_only_job_id' | 'memory_mode'> | undefined
+    ? getDb().prepare(`SELECT maintenance_job_id, scheduled_only_job_id, memory_mode, bot_id, permission_mode,
+        permission_approve_for_me, runtime_id, provider_id, model_id, reasoning FROM nodes WHERE id = ? AND workspace_id = ?`)
+      .get(node.parent_node_id, node.workspace_id) as
+      NodeRow | undefined
     : undefined;
+  if (existing?.bot_id && existing.parent_node_id !== (node.parent_node_id ?? null)
+    && parentMarkers?.bot_id !== existing.bot_id) {
+    throw new Error('A Bot conversation cannot be moved to another Bot');
+  }
   const inheritedMaintenanceJobId = parentMarkers?.maintenance_job_id ?? null;
   // A lean window holds no value for a field it deferred (shared/leanNodeFields)
   // and leaves its key out: the stored column stays. An explicit null clears it.
@@ -179,14 +187,14 @@ export function saveNode(node: NodeRow, userId?: string): void {
       acp_session_id, runtime_id,
       provider_id, model_id, reasoning, resume_fingerprint, composer_draft, external_session_id,
       trim_snapshot, last_applied_turn_id, last_applied_seq, pinned_at, created_at, rev, maintenance_job_id,
-      scheduled_only_job_id, memory_mode, service_tier)
+      scheduled_only_job_id, memory_mode, service_tier, bot_id, permission_mode, permission_approve_for_me)
     VALUES (@id, @workspace_id, @tree_id, @parent_node_id, @kind, @title, @branch_overview, @status,
       @position_x, @position_y, @minimized, @deleted_at, @deletion_group_id,
       @spawned_by_agent, @current_mode_id, @pane_width, @digest, @follow_ups, @follow_ups_source_message_id,
       @acp_session_id, @runtime_id,
       @provider_id, @model_id, @reasoning, @resume_fingerprint, @composer_draft, @external_session_id,
       @trim_snapshot, @last_applied_turn_id, @last_applied_seq, @pinned_at, @created_at, @rev, @maintenance_job_id,
-      @scheduled_only_job_id, @memory_mode, @service_tier)
+      @scheduled_only_job_id, @memory_mode, @service_tier, @bot_id, @permission_mode, @permission_approve_for_me)
     ON CONFLICT(id) DO UPDATE SET
       tree_id=excluded.tree_id, parent_node_id=excluded.parent_node_id,
       kind=excluded.kind, title=excluded.title,
@@ -195,7 +203,8 @@ export function saveNode(node: NodeRow, userId?: string): void {
       position_x=excluded.position_x, position_y=excluded.position_y,
       minimized=excluded.minimized, deleted_at=excluded.deleted_at,
       deletion_group_id=excluded.deletion_group_id, spawned_by_agent=excluded.spawned_by_agent,
-      current_mode_id=excluded.current_mode_id, pane_width=excluded.pane_width,
+      current_mode_id=CASE WHEN nodes.bot_id IS NOT NULL THEN nodes.current_mode_id ELSE excluded.current_mode_id END,
+      pane_width=excluded.pane_width,
       digest=excluded.digest,
       follow_ups=CASE WHEN @keep_follow_ups = 1 THEN nodes.follow_ups ELSE excluded.follow_ups END,
       follow_ups_source_message_id=CASE WHEN @keep_follow_ups_source_message_id = 1
@@ -208,15 +217,16 @@ export function saveNode(node: NodeRow, userId?: string): void {
       -- Runtime ownership is also server-side. Agent-spawn can race a frontend
       -- graph snapshot that has not received runtime metadata yet; never let
       -- that nullable snapshot erase a binding persisted by the adapter.
-      runtime_id=COALESCE(nodes.runtime_id, excluded.runtime_id),
+      runtime_id=CASE WHEN nodes.bot_id IS NOT NULL THEN nodes.runtime_id
+        ELSE COALESCE(nodes.runtime_id, excluded.runtime_id) END,
       -- Keep the native id and its signature atomic. Delayed graph snapshots
       -- must not make ensure-session mistake the live model for a new choice.
       -- Explicit runtime/model changes go through updateNodeResumeBinding.
-      provider_id=CASE WHEN nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
+      provider_id=CASE WHEN nodes.bot_id IS NOT NULL OR nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
         THEN nodes.provider_id ELSE excluded.provider_id END,
-      model_id=CASE WHEN nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
+      model_id=CASE WHEN nodes.bot_id IS NOT NULL OR nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
         THEN nodes.model_id ELSE excluded.model_id END,
-      reasoning=CASE WHEN nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
+      reasoning=CASE WHEN nodes.bot_id IS NOT NULL OR nodes.acp_session_id IS NOT NULL OR nodes.external_session_id IS NOT NULL
         THEN nodes.reasoning ELSE excluded.reasoning END,
       resume_fingerprint=excluded.resume_fingerprint,
       composer_draft=CASE WHEN @keep_composer_draft = 1 THEN nodes.composer_draft ELSE excluded.composer_draft END,
@@ -266,6 +276,14 @@ export function saveNode(node: NodeRow, userId?: string): void {
     scheduled_only_job_id: parentMarkers?.scheduled_only_job_id ?? null,
     memory_mode: inheritedMemoryMode(parentMarkers?.memory_mode),
     ...graphNode,
+    bot_id: parentMarkers?.bot_id ?? null,
+    ...(parentMarkers?.bot_id ? {
+      runtime_id: parentMarkers.runtime_id ?? null, provider_id: parentMarkers.provider_id ?? null,
+      model_id: parentMarkers.model_id ?? null, reasoning: parentMarkers.reasoning ?? null,
+      current_mode_id: null,
+    } : {}),
+    permission_mode: parentMarkers?.bot_id ? parentMarkers.permission_mode ?? 'ask' : null,
+    permission_approve_for_me: parentMarkers?.bot_id ? parentMarkers.permission_approve_for_me ?? 0 : 0,
     service_tier: !existing && node.kind === 'chat' && !inheritedMaintenanceJobId
       ? readDefaultChatServiceTier(getDb(), userId ?? (getDb().prepare('SELECT owner_user_id FROM workspaces WHERE id = ?')
         .get(node.workspace_id) as { owner_user_id: string | null } | undefined)?.owner_user_id)

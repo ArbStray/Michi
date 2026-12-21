@@ -50,7 +50,12 @@ export interface OpenCompanionPanelRequest {
   attachments?: MichiContextItem[];
   /** The block the message is about, in any area. */
   target?: CompanionPanelTarget;
-  /** Give the Chat composer focus; an explicit open does by default. */
+  /**
+   * Give the Chat composer focus. By default only an open that leaves the
+   * user something to write there does (a draft, chips or a target): a plain
+   * open shows the conversation and leaves focus, and a phone's keyboard,
+   * alone (owner 2026-12-20).
+   */
   focusComposer?: boolean;
   /**
    * A message of the conversation to show: opens Chat, scrolls to it and
@@ -81,7 +86,7 @@ export interface CompanionPanelState {
   tab: CompanionTab;
   /** An item to bring into view on Today; `seq` bumps per request. Today takes it once (takeCompanionFocusItem). */
   focusItem: { id: string; seq: number } | null;
-  /** Bumped by opens that should give the Chat composer focus. */
+  /** Bumped by opens that should give the Chat composer focus. The Chat tab takes each once (takeCompanionComposerFocus). */
   composerFocusSeq: number;
   /** Bumped by opens that move focus into the panel without the composer (⇧⌘J to Today). */
   panelFocusSeq: number;
@@ -141,6 +146,8 @@ let state: CompanionPanelState = initialState();
 const listeners = new Set<() => void>();
 let focusSeq = 0;
 let requests: CompanionPanelRequest[] = [];
+/** The last composerFocusSeq the Chat tab took: a tab or panel shown again later does not focus for it again. */
+let composerFocusTaken = 0;
 /** Where focus was when the panel opened (not inside it): closing hands it back (§1.2). */
 let returnFocusTo: HTMLElement | null = null;
 /** That element, kept while the page it is on is inert under the phone panel (takeCompanionReturnFocus). */
@@ -188,8 +195,8 @@ function noteReturnFocus(): void {
 /**
  * Open the panel (DESIGN-v2 §1.3). Without a tab it opens where it was last
  * (Chat the first time ever); a draft, a send, chips or a target open Chat,
- * an item to bring into view opens Today. An explicit open gives the Chat
- * composer focus unless the caller says not to.
+ * an item to bring into view opens Today. The Chat composer takes focus when
+ * the caller asks, or when the open leaves something to write there.
  */
 export function openCompanionPanel(req: OpenCompanionPanelRequest = {}): void {
   const wantsChat = req.draft !== undefined || req.send !== undefined || !!req.attachments?.length || !!req.target
@@ -209,8 +216,8 @@ export function openCompanionPanel(req: OpenCompanionPanelRequest = {}): void {
   };
   const queued = Object.keys(request).length > 0;
   if (queued) requests.push(request);
-  // Bringing a message into view (or opening History) keeps focus off the composer unless asked.
-  const focusComposer = tab === 'chat' && (req.focusComposer ?? (!req.focusMessageId && req.history !== true));
+  // A plain open, a send, a message brought into view or History keep focus off the composer unless asked.
+  const focusComposer = tab === 'chat' && (req.focusComposer ?? (req.draft !== undefined || !!req.attachments?.length || !!req.target));
   if (req.target) noteTargetScreen();
   set({
     open: true,
@@ -259,7 +266,8 @@ export function closeCompanionPanel(): void {
 export function toggleCompanionPanel(tab: CompanionTab): void {
   // Open, the chord closes wherever focus is: a click on the page leaves focus outside the panel.
   if (tab === 'chat' ? state.open : state.open && state.tab === 'today') closeCompanionPanel();
-  else openCompanionPanel({ tab: tab === 'chat' && needsReview() ? 'today' : tab });
+  // From the keyboard, Chat opens ready to type.
+  else openCompanionPanel({ tab: tab === 'chat' && needsReview() ? 'today' : tab, ...(tab === 'chat' ? { focusComposer: true } : {}) });
 }
 
 function needsReview(): boolean {
@@ -324,6 +332,17 @@ export function takeCompanionFocusItem(seq: number): void {
 }
 
 /** The Chat tab brought the message of request `seq` into view: going back to Chat later does not jump again. */
+/**
+ * Whether the Chat tab should focus its composer for this composerFocusSeq:
+ * true once per open that asked, so showing Chat again (a tab switch, the
+ * panel reopened without asking) leaves focus where it is.
+ */
+export function takeCompanionComposerFocus(seq: number): boolean {
+  if (seq <= composerFocusTaken) return false;
+  composerFocusTaken = seq;
+  return true;
+}
+
 export function takeCompanionFocusMessage(seq: number): void {
   if (state.focusMessage?.seq === seq) set({ focusMessage: null });
 }
@@ -400,6 +419,7 @@ export function openCompanionSource(target: AssistantLinkTarget): boolean {
 export function resetCompanionPanelForTests(patch: Partial<CompanionPanelState> = {}): void {
   focusSeq = 0;
   requests = [];
+  composerFocusTaken = 0;
   returnFocusTo = null;
   pendingReturnFocus = null;
   openSources = [];

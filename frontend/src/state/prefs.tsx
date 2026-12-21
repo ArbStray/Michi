@@ -18,7 +18,7 @@ import {
   type ChatPermissionSettings,
   type ChatPermissionMode,
   type PrefsWrite,
-  type ServerPrefKey, isDictationLanguage, type DictationLanguage } from 'michi-shared';
+  type ServerPrefKey, isDictationLanguage, type DictationLanguage, isKeybindingOverrides, type KeybindingOverrides } from 'michi-shared';
 import { normalizePaneWidthMode, type PaneWidthMode } from './paneLayout';
 
 export type { PaneWidthMode };
@@ -65,6 +65,8 @@ export interface Prefs {
   /** Per-palette accent override. Missing key → palette's built-in accent.
    *  Resolve via `resolveAccent(prefs, palette)` from `tokens.ts`. */
   terminalAccentOverrides: Partial<Record<TerminalPalette, string>>;
+  /** The user's changes to the default keys (state/keymap.ts), ids a newer window knows kept. */
+  keybindings: KeybindingOverrides;
   /** Interface font — every UI element (sidebar, tabs, dialogs, buttons, kbd
    *  hints, badges, code blocks). Drives --ui-face (index.css builds
    *  --ui-font and --message-latin-font from it), --font-mono and
@@ -168,6 +170,8 @@ export interface Prefs {
   claudeSubagentEffort: string;
   /** Settings › Experimental › Claude Code Mode: whether a new Claude chat starts in Code Mode. */
   claudeCodeMode: boolean;
+  /** Settings › Experimental › Bots: the shell offers the Bots area (Bot mode). Only the Michi app changes it. */
+  enableBotMode: boolean;
   /** When true, suppress all UI motion (drawer slide-ins, pane animations,
    *  scroll-to-view). Acts as an app-level override on top of the OS-level
    *  `prefers-reduced-motion` media query. Default false. */
@@ -248,6 +252,7 @@ export const PREF_STORAGE = {
   dictationShortcut: 'local',
   terminalPalette: 'server',
   terminalAccentOverrides: 'server',
+  keybindings: 'server',
   uiFont: 'server',
   messageFontSize: 'server',
   composerFontSize: 'server',
@@ -287,6 +292,7 @@ export const PREF_STORAGE = {
   claudeSubagentModel: 'server',
   claudeSubagentEffort: 'server',
   claudeCodeMode: 'server',
+  enableBotMode: 'server',
   // Per device, like the OS reduced-motion setting it adds to.
   reduceMotion: 'local',
   globalPermissions: 'permissions',
@@ -356,6 +362,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   const shortcut = parsed.dictationShortcut;
   merged.dictationShortcut = typeof shortcut?.key === 'string' && parseDictationShortcut(shortcut.key)
     && (shortcut.mode === 'hold' || shortcut.mode === 'toggle') ? shortcut : DEFAULT_DICTATION_SHORTCUT;
+  merged.keybindings = isKeybindingOverrides(parsed.keybindings) ? parsed.keybindings : {};
   merged.homeRecommendations = typeof parsed.homeRecommendations === 'boolean' ? parsed.homeRecommendations : DEFAULT_PREFS.homeRecommendations;
   delete (merged as { bypassPermissions?: unknown }).bypassPermissions;
   merged.linkOpenTarget = merged.linkOpenTarget === 'external' ? 'external' : 'internal';
@@ -476,6 +483,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   if (typeof merged.claudeSubagentModel !== 'string') merged.claudeSubagentModel = DEFAULT_PREFS.claudeSubagentModel;
   if (typeof merged.claudeSubagentEffort !== 'string') merged.claudeSubagentEffort = DEFAULT_PREFS.claudeSubagentEffort;
   if (typeof merged.claudeCodeMode !== 'boolean') merged.claudeCodeMode = DEFAULT_PREFS.claudeCodeMode;
+  if (typeof merged.enableBotMode !== 'boolean') merged.enableBotMode = DEFAULT_PREFS.enableBotMode;
   if (
     merged.singlePaneContentWidth !== null &&
     merged.singlePaneContentWidth !== undefined &&

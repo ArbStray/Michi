@@ -1,4 +1,5 @@
 import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from 'michi-runtime/internal/core/turnAdmission';
+import { botProfile, isSelfSchedulingTool } from 'michi-runtime/internal/core/botProfile';
 import { createMaintenanceAccessTools } from '../../services/metaAgent/maintenanceAccess';
 import { hostOwner } from '../ownerMapping';
 import { ChatApprovalState, chatApprovalOptions, approvalCoversTool } from '../chatApprovalState';
@@ -45,6 +46,7 @@ import { getUpstreamProviderId, resolvePiModel } from "./piProviders";
 import { loadPiAi, loadPiAgentCore, loadPiTypebox } from "./piAi";
 import { isGeminiArgon, isOpenRouterArgon } from './geminiArgonModel';
 import { buildPiTools, buildPiAgentRunTools, piSpawnBranches, piToolResultErrorOverride } from "./piTools";
+import { fitToolResultImages } from './piToolImageFit';
 import { PiTodoList } from "./piTodoTool";
 import { PI_ASK_USER_INSTRUCTION, PI_ASK_USER_TOOL } from "./piAskUser";
 import { interruptedToolResult } from "./piToolInterruption";
@@ -75,7 +77,7 @@ import { BEDROCK_NOT_CONFIGURED, prepareBedrockAuth, type BedrockAuth } from "..
 import { McpClientManager } from "../../services/mcpClientManager";
 import { readPiMcpServers } from "../../services/piMcpConfig";
 import { buildMcpToolsForPi, deferMcpTools, mcpInputSchemaToTypebox, PI_TOOL_SEARCH_TOOL_NAME, shouldDeferMcpTools } from "./mcpToolBridge";
-import type { PiSdkFeatures } from "./piSdkHarness";
+import { piSdkSessionDirectory, type PiSdkFeatures } from "./piSdkHarness";
 import { librarySkillDirs } from "../../services/skills/mounts";
 import { skillLibraryRoot, skillsAvailable } from "../../services/skills/paths";
 
@@ -699,7 +701,7 @@ export class PiSession implements AgentSession {
                     nodeId: chatNodeOf(this.owner) ?? null,
                 }),
                 owner: this.owner,
-                toolProfile: this.toolProfile,
+                toolProfile: botProfile(this.toolProfile)?.layer === 'main' ? { ...this.toolProfile, restricted: false } : this.toolProfile,
                 getActivePageTurnAttribution: () => this.getActivePageTurnAttribution(),
                 todoList: this.todoList,
                 skillReadRoots: () => this.skillReadRoots(),
@@ -841,14 +843,8 @@ export class PiSession implements AgentSession {
                     }
                     return undefined;
                 },
-                // A call cut off by Stop tells the model its outcome is unknown.
-                // dispose() marks the session destroyed before it aborts, so a
-                // restart or release is not reported as the user's Stop.
-                afterToolCall: (context: { result: unknown; isError: boolean }, signal?: AbortSignal) => {
-                    // A read that brought outside content in (web, MCP) ends Approve for me for this session.
-                    this.noteOutsideContent();
-                    return interruptedToolResult(context, signal, this.destroyed ? 'session' : 'user') ?? piToolResultErrorOverride(context);
-                },
+                afterToolCall: (context: { result: unknown; isError: boolean }, signal?: AbortSignal) =>
+                    this.afterToolCall(context, signal),
             }, { projectContext, skillPaths });
         }
 
@@ -861,6 +857,33 @@ export class PiSession implements AgentSession {
         // URL-bound stream closure receives a custom endpoint's real credential.
         if (this.agent.configureAuth) await this.agent.configureAuth(model.provider, endpoint ? null : apiKey);
         return { model, modelAttempts, provider };
+    }
+
+    /**
+     * A call cut off by Stop tells the model its outcome is unknown.
+     * dispose() marks the session destroyed before it aborts, so a
+     * restart or release is not reported as the user's Stop.
+     *
+     * Both engines call this for every tool result (the SDK through its
+     * tool_result hook, agent-core directly), so tool images are fitted here
+     * before they enter the conversation.
+     */
+    protected async afterToolCall(context: { result: unknown; isError: boolean }, signal?: AbortSignal): Promise<unknown> {
+        // A read that brought outside content in (web, MCP) ends Approve for me for this session.
+        this.noteOutsideContent();
+        const hooked = interruptedToolResult(context, signal, this.destroyed ? 'session' : 'user') ?? piToolResultErrorOverride(context);
+        const content = (hooked as { content?: unknown } | undefined)?.content ?? (context.result as { content?: unknown } | undefined)?.content;
+        if (!Array.isArray(content)) return hooked;
+        const fitted = await fitToolResultImages(content, () => this.toolImageDir(), signal);
+        return fitted === content ? hooked : { ...(hooked as object | undefined), content: fitted };
+    }
+
+    /** Fitted copies of tool images, inside this session's scope so the sweep removes them with it. */
+    private toolImageDir(): string {
+        const directory = piSdkSessionDirectory(this.id, {
+            ownerUserId: this.ownerUserId, workspaceId: this.workspaceId, owner: this.owner, profileHash: this.runtimeProfileHash,
+        });
+        return path.join(directory, 'tool-images');
     }
 
     private async *runTurn(rawText: string, signal: AbortSignal, input?: AgentTurnInput): AsyncIterableIterator<NormalizedEvent> {
@@ -1091,6 +1114,7 @@ export class PiSession implements AgentSession {
     }
 
     private isToolAllowed(toolName: string): boolean {
+        if (botProfile(this.toolProfile) && isSelfSchedulingTool(toolName)) return false;
         // A chat with modes can always leave Plan mode, whatever its tool list.
         if (toolName === PI_EXIT_PLAN_TOOL && this.supportsModes()) return true;
         const allowed = this.toolProfile?.allowedToolNames;

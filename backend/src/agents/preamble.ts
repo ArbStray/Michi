@@ -8,6 +8,12 @@ import { multiModelToolsEnabled } from "./builtinTools";
 import { customAgentsFeature } from "../services/customAgentsFeatureGate";
 import { ARTIFACT_TOOL_NAMES, type ArtifactToolName } from "./artifactToolNames";
 import { followUpSentinels, OVERVIEW_CONTENT, OVERVIEW_NO_RESTATE } from "./turnMetadataText";
+import { botProfile } from 'michi-runtime/internal/core/botProfile';
+import type { RuntimeToolProfile } from './types';
+
+export function botSystemPrompt(profile?: RuntimeToolProfile | null): string | undefined {
+    return botProfile(profile)?.instructions;
+}
 
 const TOOL_CAPABILITIES_SECTION = `
 Capabilities — you have these tools available and should use them proactively:

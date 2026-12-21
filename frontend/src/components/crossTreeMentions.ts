@@ -1,7 +1,7 @@
 import type { ChatNodeState, Project } from '../state/chatTypes';
 import { chatLabel } from '../state/chatStore';
 import { findTreeIdForNode } from '../state/tree';
-import { isVisibleConversationNode } from '../state/conversationVisibility';
+import { isSidebarConversationNode } from '../state/conversationVisibility';
 import { hasMentionableContent, type CrossTreeGroup } from './mentionItems';
 
 /** Upper bound on cross-tree candidates so the @ popup stays scannable. */
@@ -11,8 +11,8 @@ export const CROSS_TREE_MENTION_CAP = 50;
 /**
  * Collect @-mentionable nodes from threads OTHER than `excludeTreeId`, grouped
  * by thread and ordered by the thread's `lastActiveAt` descending. Archived
- * threads, deleted nodes, non-chat nodes, empty nodes, page helpers and Meta
- * agent maintenance runs are skipped. Total
+ * threads, deleted nodes, non-chat nodes, empty nodes, page helpers, Meta
+ * agent maintenance runs and Bots' conversations are skipped. Total
  * candidates are capped at CROSS_TREE_MENTION_CAP.
  *
  * Pass `excludeTreeId: null` to include every thread — the Home composer has
@@ -32,7 +32,7 @@ export function collectCrossTreeGroups(
   const byTree = new Map<string, ChatNodeState[]>();
   for (const nid of project.chatIds) {
     const nd = nodesMap[nid];
-    if (!nd || nd.deletedAt || nd.kind !== 'chat' || !isVisibleConversationNode(nd)) continue;
+    if (!nd || nd.deletedAt || nd.kind !== 'chat' || !isSidebarConversationNode(nd)) continue;
     if (!hasMentionableContent(nd)) continue;
     const treeId = findTreeIdForNode(nid, project);
     if (!treeId) continue;

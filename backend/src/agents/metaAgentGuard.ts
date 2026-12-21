@@ -11,6 +11,7 @@
 
 import { MICHI_AGENT_RUNTIMES, type MetaAgentToolset } from 'michi-shared';
 import type { RuntimeToolProfile } from './types';
+import { botProfile } from 'michi-runtime/internal/core/botProfile';
 
 export type { MetaAgentToolset };
 
@@ -40,6 +41,7 @@ export function metaAgentRuntimeAvailability(runtimeId: string): MetaAgentRuntim
 /** The toolset a profile runs with, or null for an ordinary session. */
 export function metaAgentToolsetOf(profile: RuntimeToolProfile | null | undefined): MetaAgentToolset | null {
   if (!profile) return null;
+  if (botProfile(profile)?.layer === 'main') return 'chat';
   if (profile.metaAgentToolset) return profile.metaAgentToolset;
   if (profile.maintenance === true) return 'maintenance';
   if (profile.assistant === true && profile.restricted === true) return 'chat';

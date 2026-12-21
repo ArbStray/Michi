@@ -1,4 +1,5 @@
 import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from '../../core/turnAdmission';
+import { botProfile, isSelfSchedulingTool } from '../../core/botProfile';
 import { isRunExternalTool } from '../../contract/tools';
 import { nextInteractionRequestId } from '../../core/pendingInteractions';
 import { ApprovalCoordinator, chatApprovalOptions, permissionRequestEvent, type PermissionRequestEvent } from '../../core/approvals';
@@ -409,6 +410,7 @@ export class AcpAgentSession implements AgentSession {
             ...(toolCallId ? { toolCallId } : {}),
             toolName,
             input: input ?? update.toolCall?.rawInput ?? toolCallNames.call(toolCallId).rawInput,
+            callKind: typeof update.toolCall?.kind === 'string' ? update.toolCall.kind : toolCallNames.call(toolCallId).kind,
             options,
             source: "acp_permission",
             ...(reason ? { reason } : {}),
@@ -551,7 +553,7 @@ export class AcpAgentSession implements AgentSession {
             this.runtime.assertMetaAgentReady(this.nativeSessionId);
         }
         this.turnPermissionMode = this.runtime.host.permissions.mode(this.owner);
-        this.turnGuarded = this.approvals.turnGuard(this.owner, this.ownerUserId) !== 'none';
+        this.turnGuarded = !!botProfile(this.toolProfile) || this.approvals.turnGuard(this.owner, this.ownerUserId) !== 'none';
         const turn = new AbortController();
         this.activeTurn = turn;
         this.nativeTurnEnded = false;
@@ -1252,6 +1254,11 @@ export class AcpAgentSession implements AgentSession {
                     const relayed = this.flavor.tools?.relayedHostTool?.(update.toolCall, update._meta);
                     const toolName = relayed?.name
                         ?? acpPermissionToolName(update.toolCall, update._meta, resolveToolName, toolCallNames.get(update.toolCall?.toolCallId));
+                    if (botProfile(this.toolProfile) && isSelfSchedulingTool(toolName ?? '')) {
+                        this.runtime.cancelPermission(this.nativeSessionId, update.requestId);
+                        this.settleDeclinedToolCall(update.toolCall?.toolCallId);
+                        continue;
+                    }
                     const owner = this.owner ?? interactiveOwner(this.id);
                     // Kiro sends the call's kind (and on v3 its arguments) on the tool_call update, not in the request.
                     const seen = toolCallNames.call(update.toolCall?.toolCallId);

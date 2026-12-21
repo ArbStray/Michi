@@ -77,6 +77,24 @@ function progressText(partial: any): string | undefined {
 /** How much of a running tool's output its progress line carries (Codex shows the last 200 characters). */
 const PROGRESS_TAIL_CHARS = 200;
 
+/**
+ * The activity line for a retry: why the model call failed and which attempt
+ * this is, in the wording Claude's api_retry uses. The SDK's auto_retry_start
+ * carries the raw provider message ("terminated", "socket hang up") plus the
+ * attempt numbers; a retry_start with its own detail text keeps that text.
+ */
+function piRetryDetail(event: any): string {
+    if (typeof event.detail === "string") return event.detail;
+    const attempt = typeof event.attempt === "number" ? event.attempt : undefined;
+    if (attempt === undefined) return event.type;
+    const max = typeof event.maxAttempts === "number" ? event.maxAttempts : undefined;
+    const message = typeof event.errorMessage === "string" ? event.errorMessage : "";
+    const reason = /overload|server.?busy|capacity|high demand/i.test(message) ? "API overloaded"
+        : /rate.?limit|too many requests|\b429\b/i.test(message) ? "Rate limited"
+        : "Connection lost";
+    return `${reason} · retrying ${attempt}${max !== undefined ? `/${max}` : ""}`;
+}
+
 // Start/boundary events have no content; tool arguments and final messages
 // already supply the tool-call data, so partial tool JSON is not projected.
 const IGNORED_ASSISTANT_EVENTS = new Set([
@@ -325,7 +343,7 @@ export function* mapAgentEvent(event: any, ctx: MapperContext): Iterable<Normali
 
         case "auto_retry_start":
         case "retry_start":
-            yield { kind: "retry_start", detail: typeof event.detail === "string" ? event.detail : event.type };
+            yield { kind: "retry_start", detail: piRetryDetail(event) };
             return;
 
         case "auto_retry_end":

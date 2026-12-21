@@ -1,0 +1,50 @@
+/*
+ * A conversation that reads as a messenger (owner 2026-12-18, Bot mode):
+ * each text segment of a reply sits in a bubble of its own, and the user's
+ * message in an accent-tinted one. What the agent did stays outside the
+ * bubbles, on the pane: tool lines, task receipts, Branches, the meta line and
+ * the cards that wait for an answer. Ordinary panes keep flat answers.
+ *
+ * `.chat-bubbles` goes on the element around the conversation's pane, with
+ * `data-layout='phone'` in the phone layout.
+ *
+ * The corner is Michi's: 4px on a desktop, 8px on a phone (eff30fc26). Both
+ * fills are translucent, so they follow the pane when it recedes. The tint is
+ * 18% so that it still parts from the reply's fill on Gruvbox and Bone.
+ */
+.chat-bubbles {
+  --chat-bubble-radius: var(--ui-radius);
+  --chat-bubble-bg: var(--term-lift-bg);
+  --chat-bubble-user-bg: color-mix(in srgb, var(--term-accent) 18%, transparent);
+}
+.chat-bubbles[data-layout='phone'] { --chat-bubble-radius: calc(var(--ui-radius) * 2); }
+
+/* A bubble is as wide as its text, up to the whole column (UX-VS-03). */
+.chat-bubbles .terminal-message-assistant > .prose {
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-radius: var(--chat-bubble-radius);
+  background: var(--chat-bubble-bg);
+}
+/* Padded as the user's bubble is at each density (index.css,
+   .terminal-message-user), so one line stands as tall in both. */
+.chat-bubbles .terminal-message-assistant[data-density='compact'] > .prose { padding: 8px 15px 9px; }
+.chat-bubbles .terminal-message-assistant[data-density='dense'] > .prose { padding: 6px 13px 7px; }
+.chat-bubbles .terminal-message-assistant > .prose:empty { display: none; }
+/* A table, code or a diagram takes the whole column. Inside the bubble it
+   keeps the pane's colour, and that colour is its only frame (UX-VS-02):
+   its outer border goes, its own lines inside stay. */
+.chat-bubbles .terminal-message-assistant > .prose:has(pre, table, .michi-code-block, .michi-table-feature, .michi-mermaid-frame) { width: 100%; }
+.chat-bubbles .terminal-message-assistant > .prose :is(.michi-code-block, .michi-table-feature, .michi-mermaid-frame) {
+  border-color: transparent;
+  background: var(--term-pane-bg, var(--term-surface));
+}
+
+/* The user's message: the tint is its accent, so the rule at its side goes. */
+.chat-bubbles .terminal-message-user {
+  border-right: 0;
+  border-radius: var(--chat-bubble-radius);
+  background: var(--chat-bubble-user-bg);
+}

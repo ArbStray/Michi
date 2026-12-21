@@ -165,7 +165,7 @@ describe('Settings search', () => {
 
   it('names the agent’s two shortcuts by its name, and finds the background switch under Machines', () => {
     expect(search('today', ['shortcuts'], 'Robin').map((result) => result.label)).toContain('Robin: Today');
-    expect(search('open robin', ['shortcuts'], 'Robin')[0]).toMatchObject({ label: 'Open Robin', path: 'App › Keyboard shortcuts › Navigation' });
+    expect(search('open robin', ['shortcuts'], 'Robin')[0]).toMatchObject({ label: 'Open Robin', path: 'App › Keyboard shortcuts › Robin' });
     expect(search('keep michi running')[0]).toMatchObject({ page: 'machines', path: 'App › Machines › Connected machines' });
     expect(search('tray')[0]).toMatchObject({ page: 'notifications' });
   });

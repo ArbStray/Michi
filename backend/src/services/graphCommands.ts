@@ -123,7 +123,7 @@ export function recordEnsuredGraphNode(
  */
 export function ensureDurableGraphNode(
   input: EnsureDurableGraphNodeInput,
-  server: { scheduledOnlyJobId?: string; origin?: ConversationOrigin } = {},
+  server: { scheduledOnlyJobId?: string; origin?: ConversationOrigin; botId?: string } = {},
 ): EnsureDurableGraphNodeResult {
   assertGraphNodeInput(input);
   return runInTransaction(() => {
@@ -212,6 +212,10 @@ export function ensureDurableGraphNode(
         composer_draft: input.node.composerDraft ?? null,
         created_at: input.node.createdAt,
       }, input.ownerUserId ?? undefined);
+      // Branches inherit in saveNode; only trusted callers can bind a new Bot root.
+      if (server.botId && !input.node.parentNodeId) {
+        getDb().prepare('UPDATE nodes SET bot_id=? WHERE id=? AND workspace_id=?').run(server.botId, nodeId, workspaceId);
+      }
       if (server.scheduledOnlyJobId) {
         getDb().prepare('UPDATE nodes SET scheduled_only_job_id = ? WHERE id = ? AND workspace_id = ?')
           .run(server.scheduledOnlyJobId, nodeId, workspaceId);

@@ -18,7 +18,7 @@
 
 - 后端每次启动都按现有 Artifact 补建、修正页面（`backend/src/services/pages/savedPages.ts` 的 reconcile），每次 Artifact 写入都在同一个事务里同步；`/persistence/capabilities` 总是返回 `unifiedPages: 'v1'` 和 `pageNoteAnchors: 'v1'`。
 - 之前开关关着的后端，升级后第一次启动时只多出数据：每个 Artifact 一张 `pg-ctx-<contextId>` 页面和 `contexts.page_id`，Artifact 的 `rev` 和 `updated_at` 不变；Artifact 已删除、又没有笔记的已保存页面进回收站。
-- 前端仍按每个后端连接判断（`frontend/src/state/unifiedPages.ts`）：⇧⌘A、⌘; 和顶栏打开页面选择器；回复下显示页面结果卡；已保存页面在聊天旁整屏打开，带 Notes；输入框的 @ 按标题列出页面，发送时只给引用，正文由 agent 用 read_page 读取。连到没有这个能力的旧后端（或旧后端上开关没开）时，保持 Artifacts 抽屉。
+- 前端仍按每个后端连接判断（`frontend/src/state/unifiedPages.ts`）：Artifacts 快捷键（默认 ⇧⌘A）和顶栏打开页面选择器；回复下显示页面结果卡；已保存页面在聊天旁整屏打开，带 Notes；输入框的 @ 按标题列出页面，发送时只给引用，正文由 agent 用 read_page 读取。连到没有这个能力的旧后端（或旧后端上开关没开）时，保持 Artifacts 抽屉。
 - config.json 里留下的 `enableUnifiedPages` 不再有用：后端不读它，Settings 和 agent 的 read_settings 也不列它；前端读偏好时把它丢掉。
 
 ## 代码在哪

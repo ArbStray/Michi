@@ -1,19 +1,19 @@
 import type { ChatNodeState, Project } from '../chatTypes';
-import { isListedThread } from '../conversationVisibility';
+import { isSidebarListedThread } from '../conversationVisibility';
 
-type UseNode = Pick<ChatNodeState, 'deletedAt' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId' | 'viewedAt'>;
+type UseNode = Pick<ChatNodeState, 'deletedAt' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId' | 'viewedAt'> & Partial<Pick<ChatNodeState, 'botId'>>;
 type UseProject = Pick<Project, 'id' | 'createdAt' | 'trees' | 'chatIds'>;
 
 /**
  * When the user last used a workspace: the newest activity in a thread its
  * lists show, the last time they looked at one of its conversations, or its
  * creation. Maintenance and Scheduled-only runs happen without them and do
- * not count.
+ * not count; nor does a Bot's work, which shows in Bot mode.
  */
 export function workspaceLastUsedAt(project: UseProject, nodes: Readonly<Record<string, UseNode | undefined>>): number {
   let latest = project.createdAt ?? 0;
   for (const tree of project.trees ?? []) {
-    if (isListedThread(tree, nodes[tree.rootNodeId])) latest = Math.max(latest, tree.lastActiveAt ?? 0);
+    if (isSidebarListedThread(tree, nodes[tree.rootNodeId])) latest = Math.max(latest, tree.lastActiveAt ?? 0);
   }
   for (const id of project.chatIds ?? []) {
     const node = nodes[id];

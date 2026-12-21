@@ -78,7 +78,7 @@ vi.mock('../../state/chatStore', async () => {
 });
 
 const rail = (name: string) => screen.getByRole('navigation', { name: 'Areas' }).querySelector<HTMLButtonElement>(`[data-area="${name}"]`)!;
-const pressCmdJ = () => fireEvent.keyDown(window, { key: 'j', metaKey: true });
+const pressCmdJ = () => fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
 
 describe('TerminalShell in Pages (DESIGN-v2 §1)', () => {
   beforeEach(() => {

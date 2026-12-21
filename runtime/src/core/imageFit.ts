@@ -6,7 +6,13 @@ import { Worker } from "node:worker_threads";
 /**
  * The largest image Michi hands a model. Every runtime receives attached
  * images through readInlineImages (Claude, Kiro, Pi) or fitImagesForModel
- * (Codex, which takes a path), so this is the one place the bound is kept.
+ * (Codex, which takes a path), and images a Pi tool returns go through
+ * fitImagesForModel too (backend/src/agents/pi/piToolImageFit.ts), so this is
+ * the one place the bound is kept.
+ *
+ * A tool image enters session history and is sent again on every later turn,
+ * so one over the provider's edge does not fail a turn: it fails the whole
+ * conversation (DeepSeek rejects an image wider or taller than 8192 px).
  *
  * A 3916x2300 Retina screenshot is 7-10 MB as PNG; Codex sends it at its
  * original size, three of them made a 30 MB message, and the provider

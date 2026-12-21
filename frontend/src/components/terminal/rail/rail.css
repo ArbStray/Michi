@@ -66,7 +66,9 @@
 .area-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* One equal column per area: four, five while Bots is on. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 8px 10px;
   border-bottom: 1px solid color-mix(in srgb, var(--term-line) 50%, transparent);

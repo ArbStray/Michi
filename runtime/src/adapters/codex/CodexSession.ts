@@ -207,7 +207,7 @@ export class CodexSession implements AgentSession {
   private readonly titleModel: string | null;
   public readonly enableFollowUps: boolean;
   /** Tool profile for Agent Runs. Undefined for chat sessions. */
-  private readonly toolProfile: RuntimeToolProfile | undefined;
+  readonly toolProfile: RuntimeToolProfile | undefined;
   /** Durable permission broker for Agent Runs. Undefined for chat sessions. */
   private readonly permissionBroker: RuntimePermissionBroker | undefined;
   /** An Agent Run's access to its cwd (workspaceAccess); undefined for a chat. */

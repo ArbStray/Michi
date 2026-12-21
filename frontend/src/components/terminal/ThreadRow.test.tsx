@@ -21,7 +21,7 @@ const mockStoreState = {
   node: makeNode(),
   /** What else useStructuralSelector reads: the tree's other nodes, branches included. */
   nodes: {} as Record<string, ChatNodeState>,
-  projects: [] as Array<{ id: string; edges: ProjectEdge[] }>,
+  projects: [] as Array<{ id: string; edges: ProjectEdge[]; name?: string; backendConnectionId?: string }>,
 };
 const structuralSelectors: Array<(nodes: Record<string, unknown>) => unknown> = [];
 
@@ -257,13 +257,36 @@ describe('ThreadRow', () => {
       expect(workspace()?.contains(title)).toBe(false);
       expect(title.parentElement?.nextElementSibling).toBe(workspace());
       expect(workspace()?.style.color).toBe('var(--term-muted)');
-      expect(workspace()?.querySelector('svg')).not.toBeNull();
+      expect(workspace()?.querySelector('svg')).toBeNull();
       expect(title.style.flex).toBe('1 1 0%');
     });
 
-    it('is absent in Structure view, which passes no workspace name', () => {
+    it('is absent until a workspace name is available', () => {
       renderThreadRow();
       expect(workspace()).toBeNull();
+    });
+
+    it('shows the workspace and newest branch’s first result sentence', () => {
+      mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [{ source: 'n1', target: 'child', kind: 'branch' }] }];
+      mockStoreState.node.branchOverviewEntries = [{ at: 1, text: 'Earlier result.' }];
+      mockStoreState.nodes.child = { ...makeNode(), nodeId: 'child', branchOverviewEntries: [{ at: 2, text: 'Fixed the sidebar。More detail' }] };
+      const { rerender } = renderThreadRow({ subtitle: 'Michi' });
+      expect(workspace()?.textContent).toBe('Michi·Fixed the sidebar。');
+      mockStoreState.nodes.child.branchOverviewEntries = [{ at: 3, text: 'New result; second sentence' }];
+      rerender({});
+      expect(workspace()?.textContent).toBe('Michi·New result;');
+      mockStoreState.node.pendingPermission = { requestId: 'q', title: 'Run', options: [] } as unknown as ChatNodeState['pendingPermission'];
+      rerender({});
+      expect(workspace()?.textContent).toBe('Michi·Needs you');
+      expect(workspace()?.querySelector('.sb-row-result')).toBeNull();
+    });
+
+    it('places the faint remote cloud immediately after the workspace name', () => {
+      mockStoreState.projects = [{ id: 'p1', name: 'Remote work', backendConnectionId: 'remote-a', edges: [] }];
+      renderThreadRow({ subtitle: 'Remote work' });
+      const name = screen.getByText('Remote work');
+      expect(name.nextElementSibling?.querySelector('[data-testid="workspace-remote-mark"]')
+        ?? name.nextElementSibling?.matches('[data-testid="workspace-remote-mark"]')).toBeTruthy();
     });
   });
 
@@ -278,7 +301,7 @@ describe('ThreadRow', () => {
       expect(rail()!.dataset.rail).toBe('unread');
       expect(rail()!.style.background).toBe('var(--term-digest-mark)');
       expect(row().querySelector('.sb-unread-dot')).toBeNull();
-      expect(row().style.fontWeight).toBe('500');
+      expect(row().style.fontWeight).toBe('600');
     });
 
     it('paints the same green rail for a collapsed thread hiding an unread branch, until it is expanded', () => {
@@ -404,7 +427,7 @@ describe('ThreadRow', () => {
     const waitingRoot = (): ChatNodeState => ({
       ...makeNode(),
       status: 'streaming',
-      pendingPermission: { requestId: 'r1', title: 'Run rg', options: [] } as unknown as ChatNodeState['pendingPermission'],
+      pendingPermission: { requestId: 'r1', title: 'Run rg', options: [] } as unknown as unknown as ChatNodeState['pendingPermission'],
     });
     const failedRoot = (): ChatNodeState => ({
       ...makeNode(), status: 'error', error: 'Agent exited', errorCompletedAt: Date.now() - 1000, viewedAt: 10,
@@ -475,6 +498,29 @@ describe('ThreadRow', () => {
       expect(row().getAttribute('aria-label')).toBe('Root title, last turn failed');
     });
 
+    it('replaces the result with Turn failed on the workspace line', () => {
+      mockStoreState.node = { ...failedRoot(), branchOverviewEntries: [{ at: 1, text: 'Previous result.' }] };
+      renderThreadRow({ subtitle: 'Michi' });
+      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');
+      expect(chip()!.style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
+      expect(row().querySelector('.sb-row-result')).toBeNull();
+    });
+
+    it('shows a newer successful branch result instead of an older sibling failure', () => {
+      mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [
+        { source: 'n1', target: 'failed', kind: 'branch' }, { source: 'n1', target: 'success', kind: 'branch' },
+      ] }];
+      mockStoreState.nodes = {
+        failed: { ...failedRoot(), nodeId: 'failed', errorCompletedAt: 10 },
+        success: { ...makeNode(), nodeId: 'success', lastAssistantAt: 20, branchOverviewEntries: [{ at: 20, text: 'Finished.' }] },
+      };
+      const { rerender } = renderThreadRow({ hasBranches: true, expanded: false, subtitle: 'Michi' });
+      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Finished.');
+      mockStoreState.nodes.failed.errorCompletedAt = 30;
+      rerender({});
+      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');
+    });
+
     it('says it on an Activity card\'s workspace line, and after a one-line title gives way to the ⋯', () => {
       mockStoreState.node = waitingRoot();
       const { rerender } = renderThreadRow({ isActive: false, subtitle: 'Michi' });
@@ -489,20 +535,20 @@ describe('ThreadRow', () => {
       expect(row().style.paddingRight).toBe('calc(32px)');
     });
 
-    it('says nothing of a failure the user has already looked at, or an old one', () => {
+    it('continues describing the last failed turn after it was read or aged', () => {
       mockStoreState.node = { ...failedRoot(), viewedAt: Date.now() };
       const { rerender } = renderThreadRow({ isActive: false });
-      expect(chip()).toBeNull();
+      expect(chip()?.textContent).toBe('Failed');
       mockStoreState.node = { ...failedRoot(), errorCompletedAt: Date.now() - 30 * 24 * 60 * 60 * 1000 };
       rerender({});
-      expect(chip()).toBeNull();
+      expect(chip()?.textContent).toBe('Failed');
     });
 
-    it('says nothing of the row the user is looking at', () => {
+    it('describes the last failed turn while the row is focused', () => {
       mockStoreState.node = failedRoot();
       mockStoreState.focusedNodeId = 'n1';
       renderThreadRow();
-      expect(chip()).toBeNull();
+      expect(chip()?.textContent).toBe('Failed');
       mockStoreState.focusedNodeId = null;
     });
 

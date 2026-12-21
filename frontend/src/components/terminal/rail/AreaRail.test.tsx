@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { AreaRail } from './AreaRail';
+import { AreaRail, AreaTabs } from './AreaRail';
 
 describe('AreaRail', () => {
   it('shows four areas, Settings last, and marks the current one', () => {
@@ -9,6 +9,29 @@ describe('AreaRail', () => {
     expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'spaces', 'scheduled', 'settings']);
     expect(buttons[1].getAttribute('aria-current')).toBe('page');
     expect(buttons.filter((button) => button.hasAttribute('aria-current'))).toHaveLength(1);
+  });
+
+  it('offers Bots, after Conversations, only while Settings › Experimental › Bots is on', () => {
+    const onSelect = vi.fn();
+    const view = render(<AreaRail area="conversations" onSelect={onSelect} />);
+    expect(screen.queryByRole('button', { name: 'Bots' })).toBeNull();
+    view.rerender(<AreaRail area="bots" onSelect={onSelect} botMode />);
+    const buttons = within(screen.getByRole('navigation', { name: 'Areas' })).getAllByRole('button');
+    expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'bots', 'spaces', 'scheduled', 'settings']);
+    expect(screen.getByRole('button', { name: 'Bots' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByRole('button', { name: 'Bots' }));
+    expect(onSelect).toHaveBeenCalledWith('bots');
+  });
+
+  it('gives the phone drawer the same Bots tab under the same switch', () => {
+    const onSelect = vi.fn();
+    const view = render(<AreaTabs area="conversations" onSelect={onSelect} />);
+    const areas = () => within(screen.getByRole('navigation', { name: 'Areas' })).getAllByRole('button').map((button) => button.getAttribute('data-area'));
+    expect(areas()).toEqual(['conversations', 'spaces', 'scheduled', 'settings']);
+    view.rerender(<AreaTabs area="conversations" onSelect={onSelect} botMode />);
+    expect(areas()).toEqual(['conversations', 'bots', 'spaces', 'scheduled', 'settings']);
+    fireEvent.click(screen.getByRole('button', { name: 'Bots' }));
+    expect(onSelect).toHaveBeenCalledWith('bots');
   });
 
   it('reports the area clicked', () => {

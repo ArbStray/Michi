@@ -51,6 +51,16 @@ function ensureRoot(nodeId: string, origin?: ConversationOrigin): void {
   }, origin ? { origin } : {});
 }
 
+function ensureBranch(nodeId: string, parentNodeId: string, spawnedByAgent: boolean): void {
+  const treeId = getNode(parentNodeId)?.tree_id;
+  assert.ok(treeId, `parent ${parentNodeId} exists`);
+  ensureDurableGraphNode({
+    workspace: { id: 'ws-1', name: 'Workspace', cwd: null, createdAt: 1 },
+    node: { id: nodeId, treeId, parentNodeId, kind: 'chat', createdAt: 2, spawnedByAgent },
+    edges: [{ id: `e-${nodeId}`, sourceNodeId: parentNodeId, targetNodeId: nodeId, kind: 'branch', createdAt: 2 }],
+  });
+}
+
 /** One finished turn in the node; its user message carries `metadata` and is written at `at`. */
 function turn(nodeId: string, id: string, at: number, metadata?: Record<string, unknown>): void {
   const begun = createDurableTurn({ turnId: id, assistantId: `a-${id}`, nodeId, workspaceId: 'ws-1', displayUserText: `input ${id}`,
@@ -144,6 +154,36 @@ describe('conversation origin', () => {
     assert.equal(origins('n-mine').claimed_at, null);
   });
 
+  test('a person\'s message in a branch claims the root: a branch they opened with its first, one an agent spawned with a later one', () => {
+    ensureRoot('n-run', { kind: 'scheduled', jobId: 'job-1' });
+    turn('n-run', 'run-1', 100, { scheduledJobId: 'job-1' });
+    ensureBranch('n-agent', 'n-run', true);
+    turn('n-agent', 'agent-1', 150);
+    assert.equal(origins('n-run').claimed_at, null, 'an agent-spawned branch\'s first message is its task');
+    ensureBranch('n-person', 'n-run', false);
+    turn('n-person', 'sent', 180, { threadMessage: MICHI_SENT.threadMessage });
+    assert.equal(origins('n-run').claimed_at, null, 'a Michi-sent message in a branch claims nothing');
+    // A branch of that branch is the same conversation.
+    ensureBranch('n-nested', 'n-person', false);
+    turn('n-nested', 'nested-1', 200);
+    assert.deepEqual(origins('n-run'), { origin: 'scheduled', origin_job_id: 'job-1', claimed_at: 200 });
+    assert.equal(origins('n-nested').claimed_at, null, 'the claim marks the root only');
+
+    ensureRoot('n-run-2', { kind: 'scheduled', jobId: 'job-1' });
+    turn('n-run-2', 'run-2', 100, { scheduledJobId: 'job-1' });
+    ensureBranch('n-agent-2', 'n-run-2', true);
+    turn('n-agent-2', 'agent-2-1', 150);
+    turn('n-agent-2', 'agent-2-2', 250);
+    assert.equal(origins('n-run-2').claimed_at, 250, 'the person\'s reply in an agent-spawned branch claims it');
+
+    // A branch of the person's own conversation claims nothing.
+    ensureRoot('n-mine');
+    turn('n-mine', 'mine-1', 100);
+    ensureBranch('n-mine-branch', 'n-mine', false);
+    turn('n-mine-branch', 'mine-branch-1', 200);
+    assert.equal(origins('n-mine').claimed_at, null);
+  });
+
   for (const key of CHAT_SENT_BY_MICHI_KEYS) {
     test(`a user message Michi sent (${key}) does not claim it`, () => {
       ensureRoot('n-run', { kind: 'scheduled', jobId: 'job-1' });
@@ -180,10 +220,16 @@ describe('conversation origin', () => {
     try {
       const second = createDurableTurn({ turnId: 'second', assistantId: 'a-second', nodeId: 'n-michi', workspaceId: 'ws-1', displayUserText: 'Thanks', startedAt: 250 });
       await dbWorker.beginTurn(second);
+      ensureRoot('n-run', { kind: 'scheduled', jobId: 'job-1' });
+      turn('n-run', 'run', 100, { scheduledJobId: 'job-1' });
+      ensureBranch('n-run-branch', 'n-run', false);
+      await dbWorker.beginTurn(createDurableTurn({ turnId: 'branch', assistantId: 'a-branch', nodeId: 'n-run-branch', workspaceId: 'ws-1',
+        displayUserText: 'Dig in', startedAt: 350 }));
     } finally {
       await shutdownDbWorker();
     }
     assert.equal(origins('n-michi').claimed_at, 250);
+    assert.equal(origins('n-run').claimed_at, 350, 'a branch claims its root through the worker too');
   });
 
   test('a claim tells every window, once; writes that claim nothing stay silent', async () => {
@@ -233,12 +279,21 @@ describe('conversation origin', () => {
       structureEvents.flush();
       assert.deepEqual(claims().map((change) => change.nodeId), ['n-run', 'n-michi', 'n-run-2']);
 
+      // A branch the person opens claims the root and announces the root, once.
+      ensureRoot('n-run-3', { kind: 'scheduled', jobId: 'job-1' });
+      turn('n-run-3', 'run-3', 100, { scheduledJobId: 'job-1' });
+      ensureBranch('n-run-3-branch', 'n-run-3', false);
+      begin(createDurableTurn({ turnId: 'b-1', assistantId: 'a-b-1', nodeId: 'n-run-3-branch', workspaceId: 'ws-1', displayUserText: 'Dig in', startedAt: 500 }));
+      begin(createDurableTurn({ turnId: 'b-2', assistantId: 'a-b-2', nodeId: 'n-run-3-branch', workspaceId: 'ws-1', displayUserText: 'More', startedAt: 600 }));
+      structureEvents.flush();
+      assert.deepEqual(claims().slice(3).map(({ nodeId, treeId }) => ({ nodeId, treeId })), [{ nodeId: 'n-run-3', treeId: 't-n-run-3' }]);
+
       // A person's own conversation never announces.
       ensureRoot('n-mine');
       turn('n-mine', 'mine-1', 100);
       begin(createDurableTurn({ turnId: 'mine-2', assistantId: 'a-mine-2', nodeId: 'n-mine', workspaceId: 'ws-1', displayUserText: 'More', startedAt: 200 }));
       structureEvents.flush();
-      assert.equal(claims().length, 3);
+      assert.equal(claims().length, 4);
     } finally {
       unsubscribe();
     }
@@ -348,6 +403,67 @@ describe('conversation origin', () => {
       ['prework-unrecorded', 'michi', null, null],
       ['run-branch', null, null, null],
       ['sparkle', null, null, null],
+    ]);
+  });
+
+  test('the 0147 migration claims runs from the branches the person wrote in', () => {
+    const db = getDb();
+    const node = (id: string, treeId: string, parent: string | null, spawnedByAgent = 0) => {
+      if (!parent) saveTree({ id: treeId, workspace_id: 'ws-1', root_node_id: id, last_active_at: 1, created_at: 1 });
+      saveNode({ id, workspace_id: 'ws-1', tree_id: treeId, parent_node_id: parent, kind: 'chat', status: 'idle', minimized: 0,
+        spawned_by_agent: spawnedByAgent, created_at: 1 });
+    };
+    let seq = 0;
+    const message = (nodeId: string, at: number, metadata?: Record<string, unknown>) =>
+      db.prepare("INSERT INTO messages (id, node_id, role, content, seq, metadata, created_at) VALUES (?, ?, 'user', 'text', ?, ?, ?)")
+        .run(`m-${seq}`, nodeId, seq++, metadata ? JSON.stringify(metadata) : null, at);
+    const run = (id: string) => {
+      node(id, `t-${id}`, null);
+      db.prepare("UPDATE nodes SET origin = 'scheduled', origin_job_id = 'job-1' WHERE id = ?").run(id);
+      message(id, 10, { scheduledJobId: 'job-1' });
+    };
+
+    // A branch the person opened, after a message another thread sent it.
+    run('opened');
+    node('opened-b', 't-opened', 'opened');
+    message('opened-b', 250, { threadMessage: MICHI_SENT.threadMessage });
+    message('opened-b', 300);
+    // Agent-spawned branches: only their task, or the person's later reply.
+    run('agent-only');
+    node('agent-only-b', 't-agent-only', 'agent-only', 1);
+    message('agent-only-b', 100);
+    run('agent-replied');
+    node('agent-replied-b', 't-agent-replied', 'agent-replied', 1);
+    message('agent-replied-b', 100);
+    message('agent-replied-b', 400);
+    // A branch the person deleted, and a run claimed before.
+    run('deleted');
+    node('deleted-b', 't-deleted', 'deleted');
+    message('deleted-b', 300);
+    db.prepare("UPDATE nodes SET deleted_at = 900 WHERE id = 'deleted-b'").run();
+    run('claimed');
+    db.prepare("UPDATE nodes SET claimed_at = 50 WHERE id = 'claimed'").run();
+    node('claimed-b', 't-claimed', 'claimed');
+    message('claimed-b', 300);
+    // The person's own conversation.
+    node('mine', 't-mine', null);
+    message('mine', 10);
+    node('mine-b', 't-mine', 'mine');
+    message('mine-b', 300);
+
+    db.prepare("DELETE FROM schema_migrations WHERE version = '0147_branch_claims'").run();
+    closeDb();
+    initDb();
+
+    const claimed = getDb().prepare('SELECT id, claimed_at FROM nodes WHERE parent_node_id IS NULL ORDER BY id').all()
+      .map((row) => [row.id, row.claimed_at]);
+    assert.deepEqual(claimed, [
+      ['agent-only', null],
+      ['agent-replied', 400],
+      ['claimed', 50],
+      ['deleted', null],
+      ['mine', null],
+      ['opened', 300],
     ]);
   });
 });

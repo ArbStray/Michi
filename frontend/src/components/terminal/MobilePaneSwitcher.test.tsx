@@ -77,6 +77,18 @@ it('keeps blank branches reachable after their panes close', () => {
   expect(within(list).getAllByRole('button', { name: 'New branch' }).map(row => row.style.getPropertyValue('--pane-depth'))).toEqual(['1', '1']);
 });
 
+it('lists a Bot’s conversation only while its pane is open (owner 2026-12-18)', () => {
+  const bot = (nodeId: string) => ({ ...state.nodes.child, nodeId, title: nodeId, botId: 'bot-1' }) as ChatNodeState;
+  state.nodes = { ...state.nodes, 'bot-closed': bot('bot-closed'), 'bot-open': bot('bot-open') };
+  state.project = { ...state.project!, chatIds: [...state.project!.chatIds, 'bot-closed', 'bot-open'],
+    edges: [...state.project!.edges, { source: 'root', target: 'bot-closed' }, { source: 'root', target: 'bot-open' }] };
+  state.panes = ['root', 'child', 'bot-open'];
+  render(<MobilePaneSwitcher {...menuProps} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Switch pane or view, root' }));
+  const list = screen.getByRole('dialog', { name: 'Branches and panes' });
+  expect(Array.from(list.querySelectorAll('.mobile-pane-row')).map(row => row.textContent)).toEqual(['root', 'child', 'closed', 'bot-open']);
+});
+
 it('opens with a single pane and shows the count when another chat opens', () => {
   state.project = { ...state.project!, edges: [] };
   state.panes = ['root'];

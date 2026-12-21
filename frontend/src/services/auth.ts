@@ -36,24 +36,4 @@ export function useAuthSession(): AuthSession {
     return useContext(AuthSessionContext);
 }
 
-export interface AuthConfig {
-    requireAuth: boolean;
-}
-
-/** Probe the backend to decide whether to mount the sign-in UI. */
-export async function fetchAuthConfig(): Promise<AuthConfig> {
-    const apiBase = import.meta.env.VITE_API_URL || "/api";
-    try {
-        const res = await fetch(`${apiBase}/auth-config`, {
-            // Phone ingress needs its paired session even for this public API
-            // probe. Keep cross-origin development probes credential-free.
-            credentials: "same-origin",
-        });
-        if (!res.ok) return { requireAuth: false };
-        const body = await res.json();
-        return { requireAuth: !!body.requireAuth };
-    } catch {
-        // Pre-auth backend (or unreachable) — render shell as before.
-        return { requireAuth: false };
-    }
-}
+export { fetchAuthConfig, type AuthConfig } from './authConfig';

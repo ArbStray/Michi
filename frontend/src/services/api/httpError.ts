@@ -3,7 +3,8 @@ import { readApiError } from 'michi-shared';
 /** Preserve the response status so background callers can distinguish invalid
  * configuration from a Backend that is still starting. */
 export class HttpResponseError extends Error {
-  constructor(message: string, public readonly status: number, public readonly code?: string) {
+  /** `serverMessage`: the server's own error words, when the body carried some (the message is otherwise a fallback). */
+  constructor(message: string, public readonly status: number, public readonly code?: string, public readonly serverMessage?: string) {
     super(message);
     this.name = 'HttpResponseError';
   }
@@ -11,7 +12,7 @@ export class HttpResponseError extends Error {
 
 export async function responseError(response: Response, operation: string): Promise<HttpResponseError> {
   const { message, code } = readApiError(await response.json().catch(() => null));
-  return new HttpResponseError(message ?? `${operation} failed: ${response.status}`, response.status, code);
+  return new HttpResponseError(message ?? `${operation} failed: ${response.status}`, response.status, code, message ?? undefined);
 }
 
 /** The response's JSON body (null when unreadable); its error message (or the status) as an HttpResponseError when not ok. */

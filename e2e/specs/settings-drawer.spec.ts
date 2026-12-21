@@ -28,6 +28,13 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   // Its search starts with focus, and its pages sit in groups beside the page.
   const search = drawer.getByRole('searchbox', { name: 'Search settings' });
   const sections = drawer.getByRole('navigation', { name: 'Settings sections' });
+  await page.evaluate(() => document.fonts.ready);
+  // The search field and page title share one header row across the two columns.
+  await expect.poll(async () => {
+    const field = (await drawer.locator('.settings-window__search').boundingBox())!;
+    const heading = (await drawer.getByRole('heading', { level: 1, name: 'Appearance', exact: true }).boundingBox())!;
+    return Math.abs(field.y + field.height / 2 - heading.y - heading.height / 2);
+  }).toBeLessThanOrEqual(1);
   await expect(sections.getByRole('group', { name: 'App' }).getByRole('button', { name: 'Machines', exact: true })).toBeVisible();
   await expect(sections.getByRole('button', { name: 'Keyboard shortcuts', exact: true })).toBeVisible();
   await expect(drawer.getByRole('complementary', { name: 'Preview' })).toBeVisible();

@@ -25,7 +25,10 @@ afterEach(() => {
   closeDb();
 });
 
-test('Settings includes every SDK provider, including those with no chat models', async () => {
+test('Settings includes every SDK provider, including those with no chat models', async (t) => {
+  // The installed SDK catalog, without the pi.dev overlay that adds newer releases.
+  process.env.MICHI_MODEL_DISCOVERY = '0';
+  t.after(() => { delete process.env.MICHI_MODEL_DISCOVERY; });
   const sdk = (await importSdk()).builtinModels();
   const providers = await runtime.listProviders();
   const ids = providers.map(p => p.id);

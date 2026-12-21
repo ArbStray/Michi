@@ -1,5 +1,5 @@
 import type { Project, ProjectEdge } from '../../../state/chatTypes';
-import { isListedThread, isVisibleConversationNode } from '../../../state/conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../../../state/conversationVisibility';
 import { isBranchEdge } from '../../../state/tree';
 
 type MapNodeVisibilityState = {
@@ -7,6 +7,7 @@ type MapNodeVisibilityState = {
   kind?: 'chat' | 'digest';
   pageId?: string | null;
   mergeSources?: string[];
+  botId?: string | null;
 };
 
 type MapProject = Pick<Project, 'chatIds' | 'trees' | 'edges' | 'activeTreeId'>;
@@ -20,7 +21,8 @@ export function isMapGraphEdge(edge: Pick<ProjectEdge, 'kind'>): boolean {
 /**
  * The active thread's Map nodes in breadth-first walk order from the tree
  * root and, for a merge thread, from its sources and their ancestors. Both
- * layouts take these ids in this order; ELK considers model order.
+ * layouts take these ids in this order; ELK considers model order. A Bot's
+ * conversations are not on the Map: they show in Bot mode.
  */
 export function mapGraphNodeIds(
   project: MapProject | null | undefined,
@@ -29,7 +31,7 @@ export function mapGraphNodeIds(
   if (!project?.activeTreeId) return [];
   const activeTree = project.trees.find((tree) => tree.id === project.activeTreeId);
   const rootNode = activeTree ? nodes[activeTree.rootNodeId] : undefined;
-  if (!activeTree || !rootNode || !isListedThread(activeTree, rootNode)) return [];
+  if (!activeTree || !rootNode || !isSidebarListedThread(activeTree, rootNode)) return [];
 
   const children = new Map<string, string[]>();
   const branchParent = new Map<string, string>();
@@ -65,7 +67,7 @@ export function mapGraphNodeIds(
     const id = queue.shift()!;
     if (reachable.has(id)) continue;
     const node = nodes[id];
-    if (!node || node.deletedAt || !isVisibleConversationNode(node) || node.kind === 'digest') continue;
+    if (!node || node.deletedAt || !isSidebarConversationNode(node) || node.kind === 'digest') continue;
     reachable.add(id);
     for (const childId of children.get(id) ?? []) queue.push(childId);
   }

@@ -8,7 +8,7 @@ import { findTreeIdForNode } from './tree';
 import { installTreeMessagePage, type TreeMessageInstallTarget } from './treeMessageInstall';
 import type { TreeMessageRequests } from './treeMessageRequests';
 
-/** A pane's skeleton asks for its own node after this long without content. */
+/** A node the active tree's loader is reading is read here too only after this long without content. */
 export const SKELETON_SELF_HEAL_MS = 3000;
 /** ...and says it is still loading, with a Retry, after this long. */
 export const SKELETON_STILL_LOADING_MS = 8000;
@@ -37,16 +37,19 @@ interface Job {
   promise: Promise<NodeMessagesResult>;
   attempts: number;
   skipJoin: boolean;
-  /** Ends the current wait (join or back-off) early. */
+  /** Ends the current wait (the loader's head start, a join or a back-off) early. */
   wakeUp?: () => void;
 }
 
 type AttemptResult = 'loaded' | 'gone' | 'failed' | 'retry';
 
 /**
- * Loads one node's latest page when its pane has shown the skeleton too long,
- * whatever the tree loader made of it: a node the active tree does not match
- * locally, one a tree read left out, one whose read failed or stalled.
+ * Loads one node's latest page for the pane whose skeleton asks for it. A
+ * node the active tree's loader is reading (`treeLoaderReads`) gets that read
+ * SKELETON_SELF_HEAL_MS first, then is read here whatever the loader made of
+ * it: one the active tree does not match locally, one a tree read left out,
+ * one whose read failed or stalled. Any other node, as a Bot's conversation
+ * or a pane of another thread, has no other reader and is read at once.
  *
  * It first waits (briefly) on a pool read already covering the node, then
  * reads the node through its local thread and, when the server does not have
@@ -61,6 +64,8 @@ export class NodeMessagesSelfHeal {
   constructor(private readonly deps: TreeMessageInstallTarget & {
     projects: () => Project[];
     requests: TreeMessageRequests;
+    /** The active tree's loader is reading this node (useLazyTreeMessages). Absent: none is. */
+    treeLoaderReads?: (nodeId: string) => boolean;
   }) {}
 
   ensure: EnsureNodeMessages = (nodeId, { signal, immediate = false } = {}) => {
@@ -94,14 +99,16 @@ export class NodeMessagesSelfHeal {
       attempts: 0, skipJoin: immediate,
     };
     this.jobs.set(nodeId, job);
-    job.promise = this.run(nodeId, job)
+    const behindLoader = !immediate && !!this.deps.treeLoaderReads?.(nodeId);
+    job.promise = this.run(nodeId, job, behindLoader)
       .catch((): NodeMessagesResult => (job.controller.signal.aborted ? 'cancelled' : 'failed'))
       .finally(() => { if (this.jobs.get(nodeId) === job) this.jobs.delete(nodeId); });
     return job;
   }
 
-  private async run(nodeId: string, job: Job): Promise<NodeMessagesResult> {
+  private async run(nodeId: string, job: Job, behindLoader: boolean): Promise<NodeMessagesResult> {
     const { signal } = job.controller;
+    if (behindLoader) await this.wait(job, SKELETON_SELF_HEAL_MS, {});
     const first = this.deps.nodesRef.current[nodeId];
     const owner = first && this.deps.projects().find((project) => project.id === first.projectId);
     const connectionId = owner ? projectConnectionId(owner) : backendConnectionIdForNode(nodeId);

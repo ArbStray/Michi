@@ -135,7 +135,7 @@ async function startNewConversation(nodeId: string): Promise<void> {
     adoptCompanionAssistant(next);
     setCompanionTarget(null);
     scheduleCompanionRefresh();
-    openCompanionPanel({ tab: 'chat' });
+    openCompanionPanel({ tab: 'chat', focusComposer: true });
   } catch (cause) {
     if (cause instanceof AssistantApiError && cause.current) adoptCompanionAssistant(cause.current);
     else toast.error(cause instanceof Error ? cause.message : 'Could not start a new conversation');

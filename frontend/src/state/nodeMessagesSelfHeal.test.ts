@@ -86,6 +86,27 @@ describe('NodeMessagesSelfHeal', () => {
     expect(nodesRef.current[ID]).toMatchObject({ messagesLoaded: true, messages: [], messageCount: 0 });
   });
 
+  it('reads a node no loader reads at once, and gives the active tree\'s loader 3 s first', async () => {
+    api.fetchTreeMessagePage.mockResolvedValue({ messages: [row('now')], pages: [{ nodeId: ID, total: 1, before: null }] });
+    const loaderReads = new Set<string>();
+    heal = new NodeMessagesSelfHeal({ nodesRef, dispatch, reconnectStreamingRef, requests, projects: () => [project],
+      treeLoaderReads: (nodeId) => loaderReads.has(nodeId) });
+    const bot = heal.ensure(ID);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+    await expect(bot).resolves.toBe('loaded');
+
+    nodesRef.current = { [ID]: placeholder() };
+    loaderReads.add(ID);
+    api.fetchTreeMessagePage.mockClear();
+    const covered = heal.ensure(ID);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(api.fetchTreeMessagePage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(covered).resolves.toBe('loaded');
+    expect(api.fetchTreeMessagePage).toHaveBeenCalledTimes(1);
+  });
+
   it('waits on a read already covering the node instead of starting its own', async () => {
     let resolveTree!: (page: unknown) => void;
     api.fetchTreeMessagePage.mockReturnValueOnce(new Promise((resolve) => { resolveTree = resolve; }));

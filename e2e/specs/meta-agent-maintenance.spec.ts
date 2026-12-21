@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 import { openArea, openSettings } from '../fixtures/shell';
 
-test('background Ultrafast is saved, survives reload, and reports standard speed on an unsupported model', async ({ page }) => {
+test('background Ultrafast is saved, survives reload, and leaves when the picker switches to a model without it', async ({ page }) => {
   const settings = { runtimeId: 'codex', providerId: null, modelId: 'fast', reasoning: null, serviceTier: null as string | null };
   const capabilities = { modes: false, permissions: true, models: true, providerModels: false, reasoning: false,
     apiKeys: false, warmSessions: false, saveContext: false, spawnBranches: false, nativeResume: false };
@@ -46,9 +46,12 @@ test('background Ultrafast is saved, survives reload, and reports standard speed
   await page.reload();
   await openSettings(page, 'Michi');
   await expect(speed).toBeChecked();
-  await page.getByRole('combobox', { name: 'Background work model' }).selectOption('plain');
+  await page.getByRole('button', { name: /^Runs on/ }).click();
+  const picker = page.getByRole('dialog', { name: 'Model settings' });
+  await picker.getByRole('button', { name: /^Select model:/ }).click();
+  await picker.getByRole('menuitemradio', { name: 'Plain' }).click();
   await expect(speed).toHaveCount(0);
-  await expect(page.getByRole('status').filter({ hasText: 'background work uses standard speed' })).toBeVisible();
+  expect(settings.modelId).toBe('plain');
 });
 
 test('Scheduled lists only the user’s jobs: Pages upkeep and its managed jobs have no row there (Q8)', async ({ page }) => {

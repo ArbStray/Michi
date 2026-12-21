@@ -88,6 +88,11 @@ for (const name of scenarios) {
       'permission_request.toolCallId is the gated tool_call\'s');
       assertSameAcross(across(name, 'permission_request', (data) => data.title), 'permission_request.title');
       assertSameAcross(across(name, 'permission_request', (data) => data.detail), 'permission_request.detail');
+      // The call a Bot's approval review judges: the tool's input only, never a runtime's envelope.
+      assertSameAcross(across(name, 'permission_request', (data) => {
+        const call = data.call as { toolName?: string; input?: unknown } | undefined;
+        return { toolName: call?.toolName, input: call?.input };
+      }), 'permission_request.call');
       // The frontend reads options by kind; native option ids may differ.
       assertSameAcross(across(name, 'permission_request', (data) => (data.options as Array<{ kind: string; disabled?: boolean }>)
         .map((option) => `${option.kind}${option.disabled ? '(disabled)' : ''}`).sort()), 'permission_request option kinds');

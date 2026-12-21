@@ -2,7 +2,7 @@ import React from 'react';
 import { resolveProfileReasoning } from '../../../lib/runtimeProfile';
 import { filterAvailableRuntimes } from '../../../lib/runtimeVisibility';
 import type { RuntimeReasoning } from 'michi-shared';
-import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentRuntimeOption } from '../../../services/api/agentRuntime';
+import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentRuntimeOption, AgentStatus } from '../../../services/api/agentRuntime';
 
 export interface RuntimeProfileDraft {
   runtimeId: string;
@@ -21,6 +21,8 @@ export interface RuntimeProfileDraft {
  * lazily so fallback rows do not fan out fetches until they need options.
  */
 export interface RuntimeFieldCatalog {
+  /** The machine's agent status: its default runtime, model and reasoning, which a model picker reads. */
+  status?: AgentStatus;
   runtimes: AgentRuntimeOption[];
   providersFor: Record<string, AgentProviderInfo[] | undefined>;
   modelsFor: Record<string, AgentModelInfo[] | undefined>;
@@ -50,14 +52,4 @@ export function useRuntimeProfileChoices(value: Pick<RuntimeProfileDraft, 'runti
     ? () => catalog.retry?.(value.runtimeId, value.providerId)
     : undefined;
   return { runtimes, providers, models, reasoningLevels, retry };
-}
-
-export function RuntimeOptionsError({ onRetry }: { onRetry: () => void }) {
-  return <p role="alert">Unable to load runtime options. <button type="button" onClick={onRetry}>Retry</button></p>;
-}
-
-/** An option for a saved id the list no longer has, so the select shows what will be saved. */
-export function SavedOption({ id, options, hidden = false }: { id: string; options: readonly { id: string }[]; hidden?: boolean }) {
-  if (!id || options.some((option) => option.id === id)) return null;
-  return hidden ? <option value={id} disabled hidden>{id}</option> : <option value={id}>{id}</option>;
 }

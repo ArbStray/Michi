@@ -13,7 +13,7 @@ export interface CommandRunSnapshot {
 }
 
 const EMPTY: CommandRunSnapshot = { output: '' };
-const errorText = (error: unknown) => error instanceof Error ? error.message : 'The command could not run.';
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'Couldn’t run the command.';
 type Listener = () => void;
 
 /** One connection cache, with independent subscriptions for each block's output. */

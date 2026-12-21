@@ -34,6 +34,6 @@ export function microphoneSettingsAction(): (() => void) | undefined {
 /** Replays a chord Electron passed on (from a Browser pane or an iframe) for the shell's own keydown handlers. */
 export function replayShellChord(chord: BrowserShellChord): void {
   window.dispatchEvent(new KeyboardEvent('keydown', {
-    key: chord.key, metaKey: chord.meta, ctrlKey: chord.control, shiftKey: chord.shift, altKey: chord.alt, bubbles: true, cancelable: true,
+    code: chord.code, key: chord.key, metaKey: chord.meta, ctrlKey: chord.control, shiftKey: chord.shift, altKey: chord.alt, bubbles: true, cancelable: true,
   }));
 }

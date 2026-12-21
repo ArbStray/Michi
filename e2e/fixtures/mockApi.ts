@@ -135,8 +135,9 @@ export interface PanePresenceMockController {
    *  a pane-close/reload lifecycle path never triggers a cancel (brief P3-7 gap #3). */
   readonly cancelCalls: string[];
   /** Currently-live leases, keyed by rendererLeaseId, exactly as last submitted. Empty once a
-   *  lease has been DELETEd. Read-only snapshot for test assertions. */
-  liveLeases(): Array<{ rendererLeaseId: string; windowId: string; paneIds: string[] }>;
+   *  lease has been DELETEd. Read-only snapshot for test assertions. `visiblePaneIds` are the
+   *  views of `paneIds` last submitted `visible: true`. */
+  liveLeases(): Array<{ rendererLeaseId: string; windowId: string; workspaceId: string; paneIds: string[]; visiblePaneIds: string[] }>;
 }
 
 /** Creates a fresh, isolated Pane Presence mock controller. Construct one PER TEST (never share
@@ -145,8 +146,10 @@ export function createPanePresenceMockController(): PanePresenceMockController {
   interface Lease {
     rendererLeaseId: string;
     windowId: string;
+    workspaceId: string;
     viewRevision: number;
     paneIds: string[];
+    visiblePaneIds: string[];
   }
   const leasesById = new Map<string, Lease>();
   const submitCalls: PanePresenceMockController['submitCalls'] = [];
@@ -165,9 +168,10 @@ export function createPanePresenceMockController(): PanePresenceMockController {
     keepaliveCalls,
     cancelCalls,
     liveLeases() {
-      return Array.from(leasesById.values()).map((l) => (
-        { rendererLeaseId: l.rendererLeaseId, windowId: l.windowId, paneIds: [...l.paneIds] }
-      ));
+      return Array.from(leasesById.values()).map((l) => ({
+        rendererLeaseId: l.rendererLeaseId, windowId: l.windowId, workspaceId: l.workspaceId,
+        paneIds: [...l.paneIds], visiblePaneIds: [...l.visiblePaneIds],
+      }));
     },
     async handle(route: Route): Promise<boolean> {
       const request = route.request();
@@ -196,7 +200,8 @@ export function createPanePresenceMockController(): PanePresenceMockController {
           rendererLeaseId?: string;
           viewRevision: number;
           windowId: string;
-          views: Array<{ paneId: string }>;
+          workspaceId: string;
+          views: Array<{ paneId: string; visible?: boolean }>;
         };
         // A fresh rendererLeaseId per FIRST submission from a given renderer — this is the remote
         // of the whole controller: two pages that never supplied a rendererLeaseId each get
@@ -208,8 +213,10 @@ export function createPanePresenceMockController(): PanePresenceMockController {
         leasesById.set(rendererLeaseId, {
           rendererLeaseId,
           windowId: body.windowId,
+          workspaceId: body.workspaceId,
           viewRevision: body.viewRevision,
           paneIds: body.views.map((v) => v.paneId),
+          visiblePaneIds: body.views.filter((v) => v.visible).map((v) => v.paneId),
         });
         submitCalls.push({
           rendererLeaseId, viewRevision: body.viewRevision, windowId: body.windowId, viewCount: body.views.length,
@@ -236,6 +243,7 @@ export function createPanePresenceMockController(): PanePresenceMockController {
           const toRemove = new Set(body.paneIds);
           const before = lease.paneIds.length;
           lease.paneIds = lease.paneIds.filter((id) => !toRemove.has(id));
+          lease.visiblePaneIds = lease.visiblePaneIds.filter((id) => !toRemove.has(id));
           removedCount = before - lease.paneIds.length;
         } else {
           // No paneIds -> full lease removal (the "closing the last pane" / explicit teardown

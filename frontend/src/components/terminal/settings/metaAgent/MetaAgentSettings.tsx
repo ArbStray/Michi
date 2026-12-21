@@ -1,6 +1,7 @@
 import { useSettingsSave } from '../../pages/settings/useSettingsSave';
-import { SettingsWait, ChoiceRows, useChoiceEntrance } from '../../pages/settings/SettingsMotion';
-import { useEffect, useId, useRef, useState } from 'react';
+import { ChoiceRows, useChoiceEntrance } from '../../pages/settings/SettingsMotion';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { WarningIcon } from '../../icons';
 import { toast } from 'sonner';
 import {
@@ -12,7 +13,7 @@ import {
   type MetaAgentSettingsPatch,
 } from 'michi-shared';
 import { FOLLOW_GLOBAL_PATCH, type MetaAgentInfo } from '../../../../services/api/metaAgent';
-import { fetchAgentStatus, type AgentReasoning, type AgentStatus } from '../../../../services/api/agentRuntime';
+import { fetchAgentStatus, type AgentStatus } from '../../../../services/api/agentRuntime';
 import {
   metaAgentGuardFailures,
   refreshMetaAgent,
@@ -22,11 +23,12 @@ import {
 } from '../../../../state/metaAgent/useMetaAgent';
 import type { ResolvedNodeBinding } from '../../../../state/nodeBindingResolution';
 import { useRuntimeCatalog } from '../../../../hooks/useRuntimeCatalog';
-import { filterAvailableRuntimes } from '../../../../lib/runtimeVisibility';
 import { useBackendScope } from '../../../../hooks/useBackendScope';
-import { resolveComposerModel, resolveComposerReasoning } from '../../composerReasoning';
+import { effortFraction, resolveComposerModel, resolveComposerReasoning } from '../../composerReasoning';
 import { modelDisplayLabel } from '../../../../lib/modelLabel';
-import { REASONING_LABELS } from '../../PaneComposerToolbarLeft';
+import type { PaneMenuAnchor } from '../../PaneComposerToolbarLeft';
+import { ComposerModelPicker } from '../../ComposerModelPicker';
+import { RuntimeTargetButton, type RuntimeTarget } from '../../pages/settings/RuntimeTarget';
 import { Button, Switch } from '../../../ui/controls';
 import { MetaAgentGuardAlert } from './MetaAgentGuardAlert';
 import { META_AGENT_PAGE_POLL_MS, useMetaAgentOverview } from '../../../../state/metaAgent/useMetaAgentOverview';
@@ -158,7 +160,7 @@ function MetaAgentForm({ info, part }: { info: MetaAgentInfo; part: FormPart }) 
         )}
         {errorNote}
       </SettingsRow>
-      <ChoiceRows pointer={choice.pointer}>{custom && <CustomRuntime settings={settings} resolved={resolved} agentStatus={agentStatus} pending={pending} onSave={save} />}</ChoiceRows>
+      <ChoiceRows pointer={choice.pointer}>{custom && <CustomRuntime settings={settings} resolved={resolved} agentStatus={agentStatus} onSave={save} />}</ChoiceRows>
       <BackgroundSpeed settings={settings} resolved={resolved} pending={pending} onSave={save} />
     </>
   );
@@ -232,103 +234,69 @@ function UnavailableHint({ id, reason }: { id: string; reason: string | undefine
   );
 }
 
-/** Background work's own runtime, provider, model and reasoning: a row each, under Custom. */
-function CustomRuntime({ settings, resolved, agentStatus, pending, onSave }: {
+/**
+ * Background work's own runtime, provider, model and reasoning, under Custom:
+ * one row whose chip opens the composer's model picker, as Settings › Runtime
+ * & model › New chats does. Only the runtimes background work runs on are offered.
+ */
+function CustomRuntime({ settings, resolved, agentStatus, onSave }: {
   settings: Settings;
-  /** What the record resolves to now: names what "Default" stands for. */
+  /** What the record resolves to now: the model and reasoning a "Default" field runs on. */
   resolved: MetaAgentInfo['resolved'];
   agentStatus: AgentStatus | null;
-  pending: ReadonlySet<string>;
-  onSave: (field: string, patch: MetaAgentSettingsPatch) => void;
+  onSave: (field: string, patch: MetaAgentSettingsPatch) => Promise<void>;
 }) {
   const runtimeId = settings.runtimeId ?? '';
-  const ids = { runtime: useId(), provider: useId(), model: useId(), reasoning: useId() };
-  const catalog = useRuntimeCatalog({ enabled: true, connectionId: LOCAL_BACKEND_CONNECTION_ID, runtime: runtimeId, provider: settings.providerId });
+  const labelId = useId();
+  const [menu, setMenu] = useState<PaneMenuAnchor | null>(null);
+  const catalog = useRuntimeCatalog({ enabled: true, pickerOpen: !!menu, connectionId: LOCAL_BACKEND_CONNECTION_ID, runtime: runtimeId, provider: settings.providerId });
+  // A field left at Default runs on what the record resolves to, read from the same runtime only.
+  const sameRuntime = resolved.runtimeId === runtimeId;
   const binding: ResolvedNodeBinding = {
     runtime: runtimeId,
-    provider: settings.providerId ?? undefined,
-    model: settings.modelId ?? undefined,
-    reasoning: settings.reasoning ?? undefined,
+    provider: settings.providerId ?? (sameRuntime ? resolved.providerId ?? undefined : undefined),
+    model: settings.modelId ?? (sameRuntime ? resolved.modelId ?? undefined : undefined),
+    reasoning: settings.reasoning ?? (sameRuntime ? resolved.reasoning ?? undefined : undefined),
     source: 'global',
   };
   const effortFor = (model: ResolvedNodeBinding['model']) => resolveComposerReasoning(
     { ...binding, model }, agentStatus, catalog.capabilities, catalog.models, catalog.providers);
   const effort = effortFor(binding.model);
-  const pickedLevel = settings.reasoning !== null && effort.levels.includes(settings.reasoning) ? settings.reasoning : null;
-  const modelMissing = !!settings.modelId && !catalog.models.some((model) => model.id === settings.modelId);
-  const providerMissing = !!settings.providerId && !catalog.providers.some((provider) => provider.id === settings.providerId);
-  const runtimeOption = (id: string) => agentStatus?.availableRuntimes.find((runtime) => runtime.id === id);
-  const visibleRuntimeIds = new Set(filterAvailableRuntimes(agentStatus?.availableRuntimes ?? []).map((runtime) => runtime.id));
-  // Unavailable runtimes are left out; only a saved choice that became unavailable stays, and says why.
-  const runtimes = MICHI_AGENT_RUNTIMES.filter((id) => id === runtimeId || visibleRuntimeIds.has(id));
-  const unavailable = runtimeOption(runtimeId)?.available === false;
-  // "Default" names what it stands for, read from the resolved runtime of the same runtime only.
-  const sameRuntime = resolved.runtimeId === runtimeId;
-  const defaultOf = (value: string | null | undefined) => (sameRuntime && value ? `Default (${value})` : 'Default');
-  const defaultProvider = settings.providerId === null
-    ? defaultOf(catalog.providers.find((provider) => provider.id === resolved.providerId)?.label ?? resolved.providerId) : 'Default';
-  const defaultModel = settings.modelId === null && resolved.modelId
-    ? defaultOf(modelDisplayLabel(runtimeId, resolved.modelId, catalog.models)) : 'Default';
-  const defaultReasoning = settings.reasoning === null && resolved.reasoning
-    ? defaultOf(REASONING_LABELS[resolved.reasoning] ?? resolved.reasoning) : 'Default';
+  // The picker lists only the runtimes background work runs on; one that can't run now is left out.
+  const pickerStatus = useMemo(() => agentStatus && {
+    ...agentStatus,
+    availableRuntimes: agentStatus.availableRuntimes.filter((runtime) => (MICHI_AGENT_RUNTIMES as readonly string[]).includes(runtime.id)),
+  }, [agentStatus]);
+  const runtimeOption = agentStatus?.availableRuntimes.find((runtime) => runtime.id === runtimeId);
+  const target: RuntimeTarget = {
+    runtimeId, providerId: binding.provider, modelId: binding.model,
+    ...(effort.adjustable && effort.value && { reasoning: effort.value as RuntimeTarget['reasoning'] }),
+  };
 
   // A reasoning level the new model does not offer goes back to the model's default.
   const saveModel = (next: string | null) => {
     const levels = effortFor(next ?? undefined);
     const drop = settings.reasoning !== null && levels.known && catalog.models.length > 0 && !levels.levels.includes(settings.reasoning);
-    onSave('modelId', drop ? { modelId: next, reasoning: null } : { modelId: next });
+    return onSave('modelId', drop ? { modelId: next, reasoning: null } : { modelId: next });
   };
 
   return (
-    <>
-      <SettingsRow label="Runtime" labelFor={ids.runtime}
-        control={(
-          <select id={ids.runtime} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work runtime" value={runtimeId} disabled={pending.size > 0} aria-busy={pending.has('runtimeId')}
-            // A model belongs to one runtime: switching starts from the new runtime's defaults.
-            onChange={(event) => { if (event.target.value !== runtimeId) onSave('runtimeId', { runtimeId: event.target.value, providerId: null, modelId: null, reasoning: null }); }}>
-            {runtimes.map((id) => <option key={id} value={id}>{metaAgentRuntimeLabel(id)}</option>)}
-          </select>
-        )}>
-        {unavailable && <UnavailableHint id={runtimeId} reason={runtimeOption(runtimeId)?.unavailableReason} />}
-      </SettingsRow>
-      {(catalog.providers.length > 1 || providerMissing) && (
-        <SettingsRow label="Provider" labelFor={ids.provider}
-          control={(
-            <select id={ids.provider} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work provider" value={settings.providerId ?? ''} disabled={pending.size > 0} aria-busy={pending.has('providerId')}
-              onChange={(event) => onSave('providerId', { providerId: event.target.value || null, modelId: null, reasoning: null })}>
-              <option value="">{defaultProvider}</option>
-              {providerMissing && <option value={settings.providerId!}>{settings.providerId}</option>}
-              {catalog.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
-            </select>
-          )} />
-      )}
-      <SettingsRow label="Model" labelFor={ids.model}
-        control={(
-          <select id={ids.model} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work model" value={settings.modelId ?? ''} disabled={pending.size > 0} aria-busy={pending.has('modelId')}
-            onChange={(event) => saveModel(event.target.value || null)}>
-            <option value="">{defaultModel}</option>
-            {modelMissing && <option value={settings.modelId!}>{modelDisplayLabel(runtimeId, settings.modelId!, catalog.models)}</option>}
-            {catalog.models.map((model) => <option key={model.id} value={model.id}>{model.label || model.id}</option>)}
-          </select>
-        )}>
-        <SettingsWait busy={catalog.loading} label="Reading models…" />
-        {!catalog.loading && catalog.error && (
-          <p className="settings-row__note">
-            {catalog.error} · <button type="button" className="settings-row__link" onClick={catalog.retry}>Re-check</button>
-          </p>
-        )}
-      </SettingsRow>
-      {effort.adjustable && (
-        <SettingsRow label="Reasoning" labelFor={ids.reasoning}
-          control={(
-            <select id={ids.reasoning} className="ui-select settings-row__select meta-runtime-select" aria-label="Background work reasoning" value={pickedLevel ?? ''} disabled={pending.size > 0} aria-busy={pending.has('reasoning')}
-              onChange={(event) => onSave('reasoning', { reasoning: (event.target.value || null) as AgentReasoning | null })}>
-              <option value="">{defaultReasoning}</option>
-              {effort.levels.map((level: AgentReasoning) => <option key={level} value={level}>{REASONING_LABELS[level] ?? level}</option>)}
-            </select>
-          )} />
-      )}
-    </>
+    <SettingsRow label="Runs on" labelId={labelId}
+      control={<RuntimeTargetButton target={target} model={modelDisplayLabel(runtimeId, binding.model, catalog.models)}
+        effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
+        emptyLabel="Pick a runtime" align="end" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />}>
+      {runtimeOption?.available === false && <UnavailableHint id={runtimeId} reason={runtimeOption.unavailableReason} />}
+      <AnimatePresence>{menu && (
+        <ComposerModelPicker anchor={menu} agentStatus={pickerStatus} resolvedBinding={binding} catalogCapabilities={catalog.capabilities}
+          providerModels={catalog.models} providers={catalog.providers} modelsLoading={catalog.loading} modelsWaiting={catalog.waiting} modelsError={catalog.error}
+          onRetryModels={() => catalog.retry?.()} onClose={() => setMenu(null)}
+          // A model belongs to one runtime: switching starts from the new runtime's defaults.
+          onSwitchRuntime={(next) => next === runtimeId ? undefined : onSave('runtimeId', { runtimeId: next, providerId: null, modelId: null, reasoning: null })}
+          onSaveProvider={(providerId) => onSave('providerId', { providerId: providerId || null, modelId: null, reasoning: null })}
+          onSaveModel={(modelId) => saveModel(modelId || null)}
+          onSaveReasoning={(reasoning) => onSave('reasoning', { reasoning })} />
+      )}</AnimatePresence>
+    </SettingsRow>
   );
 }
 

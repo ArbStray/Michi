@@ -3,7 +3,7 @@ import type { ChatNodeState, Project, Tree } from './chatTypes';
 import { backendEntityId, entityConnectionId } from '../config/backendIdentity';
 import { projectConnectionId } from '../config/backendConnections';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
-import { isListedThread } from './conversationVisibility';
+import { isSidebarListedThread } from './conversationVisibility';
 
 /**
  * Where Recent lists a thread, by who started its root (owner decisions
@@ -68,7 +68,7 @@ export function newestJobRuns(
     if (project.deletedAt || project.archivedAt || isSystemWorkspace(project)) continue;
     for (const tree of project.trees) {
       const root = nodes[tree.rootNodeId];
-      if (root?.origin !== 'scheduled' || !isListedThread(tree, root)) continue;
+      if (root?.origin !== 'scheduled' || !isSidebarListedThread(tree, root)) continue;
       const jobId = originJobKey(project, root);
       if (!jobId) continue;
       const held = newest.get(jobId);

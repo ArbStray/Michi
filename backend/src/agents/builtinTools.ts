@@ -11,7 +11,7 @@ import { customAgentsFeature } from '../services/customAgentsFeatureGate';
 import { SHOW_TO_USER_MAX_CHARS } from './showToUser';
 import {
     UPDATE_SETTINGS_DESCRIPTION, AGENT_WRITABLE_SETTINGS, ARTIFACT_NAME_MAX_BYTES, CHAT_BLOCK_LIMITS, chatBlockFieldsDoc, MEMORY_BODY_MAX_CHARS, MEMORY_KINDS, MICHI_DB_OPTION_COLORS, pageBlockFieldsDoc, SCHEDULED_JOB_DEFAULTS, SCHEDULED_JOB_LIMITS,
-    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS,
+    SCHEDULED_ONLY_KEPT_DAYS, SCHEDULED_ONLY_RETENTION, TASK_LIST_LIMITS, PAGE_LIMITS, PAGE_COMPONENT_LIMITS, type BotToolName,
 } from 'michi-shared';
 
 /**
@@ -70,6 +70,7 @@ export interface ParamField {
 }
 
 export type BuiltinToolName = "open_url"
+    | BotToolName
     | "manage_threads"
     | "read_settings" | "update_settings"
     | "update_workspace_instructions"

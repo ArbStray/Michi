@@ -6,7 +6,7 @@ import { threadItemProps } from '../../threads/threadItem';
 import { CellEditor } from '../CellEditor';
 import { CellView } from '../CellView';
 import { AddColumnButton, ColumnMenu, columnIcon } from '../ColumnMenu';
-import { cellEditable, cellOf, isThreadsDb, shownColumns, startValues, titleColumn, type CellValue } from '../dbModel';
+import { cellOf, isThreadsDb, rowCellEditable, shownColumns, startValues, titleColumn, type CellValue } from '../dbModel';
 import { columnName, viewName } from '../dbLabels';
 import { addRowOp, cellEditLabel, cellEditOps } from '../dbOps';
 import { FoldLine } from '../../../FoldLine';
@@ -328,7 +328,7 @@ function Cell({
 }) {
   const td = useRef<HTMLTableCellElement>(null);
   const value = cellOf(row, c.id);
-  const can = cellEditable(c);
+  const can = rowCellEditable(db, row, c);
   const live = can && c.type !== 'checkbox';
   const spot = spotKey({ row: row.id, col: c.id });
   return (

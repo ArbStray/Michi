@@ -5,8 +5,9 @@ import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, 
 import { usePrefs } from '../../state/prefs';
 import { isWorkspaceExpanded, sortTrees, sortLiveProjects, workspaceHasUnreadAmong, type NodePinnedAt } from '../../state/sidebarSelectors';
 import { useUnreadSelector } from '../../state/nodeStatusHooks';
-import { isListedThread, isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../../state/conversationVisibility';
 import { useRunningWorkNodeIds } from '../../state/runningWork';
+import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import WorkspaceRow, { type WorkspaceRowMove } from './WorkspaceRow';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
 import { descendants } from '../../state/tree';
@@ -105,6 +106,7 @@ export default function WorkspaceTree({
   const { openPanes } = useChatPanes();
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
+  const questions = useWaitingOnYouNodeIds();
   const geom = SIDEBAR_ROW_GEOM;
   const earlierGroupId = `sidebar-earlier-${useId().replace(/[^\w-]/g, '')}`;
 
@@ -217,7 +219,7 @@ export default function WorkspaceTree({
   // while tokens stream (and the memoized rows they go to stay put).
   const structuralNodes = useStructuralSnapshot(nodesSnapshot);
   const isAlive = useCallback(
-    (id: string) => !structuralNodes[id]?.deletedAt && isVisibleConversationNode(structuralNodes[id]),
+    (id: string) => !structuralNodes[id]?.deletedAt && isSidebarConversationNode(structuralNodes[id]),
     [structuralNodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
@@ -226,8 +228,11 @@ export default function WorkspaceTree({
   );
 
   const branchIdsForProject = useCallback(
-    (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt),
-    [isAlive, nodePinnedAt],
+    (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt, phoneDrawer ? undefined : {
+      nodes: structuralNodes, focusedNodeId, questions,
+      getOpenState: (id) => structuralNodes[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
+    }),
+    [isAlive, nodePinnedAt, phoneDrawer, structuralNodes, focusedNodeId, questions, workRunning],
   );
   const {
     isThreadOpen,
@@ -348,7 +353,7 @@ export default function WorkspaceTree({
       project.id,
       activeProjectId,
     );
-    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isListedThread(t, nodesSnapshot[t.rootNodeId]));
+    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isSidebarListedThread(t, nodesSnapshot[t.rootNodeId]));
     const isActive = project.id === activeProjectId;
     const mergeGroups = isActive
       ? sortTrees(mergeTrees, project.activeTreeId).map((t) => {

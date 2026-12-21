@@ -21,7 +21,8 @@
  * branch back into the user's checkout.
  *
  * The worktree is a checkout of HEAD: the user's uncommitted changes and
- * untracked files (node_modules included) are not in it.
+ * untracked files are not in it. Its dependencies come from the repository's
+ * own setup script, when it has one (worktreeDependencies.ts).
  */
 
 import { execFile } from 'node:child_process';
@@ -30,6 +31,7 @@ import path from 'node:path';
 import { getDb, openDbOrNull } from './db';
 import { getMichiDataDir } from './dataDir';
 import { log } from './logger';
+import { setUpWorktreeDependencies } from './worktreeDependencies';
 
 export type WorktreeGitRunner = (cwd: string, args: readonly string[]) => Promise<string>;
 
@@ -195,6 +197,7 @@ export function createWorkConversationWorktrees(deps: {
     } catch (error) {
       return warn('the worktree could not be created', error);
     }
+    await setUpWorktreeDependencies(worktreePath);
     const relative = path.relative(repositoryRoot, workspaceFolder);
     const inside = relative && !relative.startsWith('..') && !path.isAbsolute(relative);
     const sessionCwd = inside ? path.join(worktreePath, relative) : worktreePath;
@@ -242,6 +245,7 @@ export function createWorkConversationWorktrees(deps: {
       await git(repositoryRoot, hasBranch
         ? ['worktree', 'add', worktreePath, branch]
         : ['worktree', 'add', '-b', branch, worktreePath, row.base_commit]);
+      await setUpWorktreeDependencies(worktreePath);
       fs.mkdirSync(row.session_cwd, { recursive: true });
       getDb().prepare('UPDATE work_conversation_worktrees SET removed_at = NULL, kept_reason = NULL, checked_at = NULL WHERE node_id = ?').run(nodeId);
       log.info('workspace', 'work conversation worktree made again', { nodeId, branch, fromBranch: hasBranch });

@@ -41,6 +41,16 @@ describe('FollowUpRow', () => {
     expect(button.querySelectorAll('svg')).toHaveLength(detail ? 2 : 1);
   });
 
+  it('offers no Branch where the conversation branches only from selected text: no button, no B key', () => {
+    const onContinue = vi.fn();
+    render(<FollowUpRow index={0} question="hello" onContinue={onContinue} />);
+    expect(screen.queryByRole('button', { name: /Branch follow-up/i })).toBeNull();
+    const text = screen.getByRole('button', { name: 'Continue follow-up in current pane: hello' });
+    fireEvent.keyDown(text, { key: 'b' });
+    fireEvent.click(text);
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
   it('does not trigger actions while disabled', () => {
     const onContinue = vi.fn();
     const onBranch = vi.fn();

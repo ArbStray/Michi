@@ -39,6 +39,14 @@ it('fades the drag outline on entry and clears a rapid reversal immediately', ()
   expect(composer.style.transition).not.toContain('outline-color');
 });
 
+it('keeps the focused shadow on the desktop composer at rest', () => {
+  const view = render(<Shell collapsible={false} />);
+  const composer = view.container.querySelector<HTMLElement>('.terminal-composer')!;
+  expect(composer.style.boxShadow).toBe('var(--term-composer-shadow)');
+  fireEvent.focus(screen.getByRole('textbox', { name: 'Message' }));
+  expect(composer.style.boxShadow).toBe('var(--term-composer-shadow)');
+});
+
 describe('ComposerShell on a phone', () => {
   it('rests as one row, opens when engaged and settles again on a tap elsewhere', () => {
     setWidth(390);
@@ -564,7 +572,7 @@ describe('ComposerShell on an iPhone keyboard', () => {
     }
   });
 
-  it('rides above the keyboard and its form bar while its field has focus', () => {
+  it('rides 12px above the keyboard and its form bar while its field has focus', () => {
     setWidth(390);
     const lift = vi.fn();
     render(<Shell position="absolute" onKeyboardLift={lift}
@@ -577,17 +585,17 @@ describe('ComposerShell on an iPhone keyboard', () => {
     });
     expect(card.style.bottom).toBe('12px');
     act(() => screen.getByRole('textbox').focus());
-    // innerHeight 768: a 300px keyboard before iOS pans, the 52px form bar over it.
+    // innerHeight 768: a 300px keyboard, its form bar included, before iOS pans.
     move(468, 0);
-    expect(card.style.bottom).toBe('364px');
-    expect(lift).toHaveBeenLastCalledWith(352);
-    // Its top stays on screen: 416px above the bar, 12px off each edge.
-    expect(card.style.getPropertyValue('--composer-field-room')).toBe('392px');
+    expect(card.style.bottom).toBe('312px');
+    expect(lift).toHaveBeenLastCalledWith(300);
+    // Its top stays on screen: 468px visible, 12px off each edge.
+    expect(card.style.getPropertyValue('--composer-field-room')).toBe('444px');
     // iOS pans 280px to the caret: the card takes what is left.
     move(468, 280);
-    expect(card.style.bottom).toBe('84px');
-    expect(lift).toHaveBeenLastCalledWith(72);
-    expect(card.style.getPropertyValue('--composer-field-room')).toBe('392px');
+    expect(card.style.bottom).toBe('32px');
+    expect(lift).toHaveBeenLastCalledWith(20);
+    expect(card.style.getPropertyValue('--composer-field-room')).toBe('444px');
     act(() => screen.getByText('elsewhere').focus());
     expect(card.style.bottom).toBe('12px');
     expect(lift).toHaveBeenLastCalledWith(0);

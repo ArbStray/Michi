@@ -1,5 +1,6 @@
 import { useChoiceEntrance, ChoiceRows } from './SettingsMotion';
 import { useState } from 'react';
+import { UI_ONLY_SERVER_PREFS } from 'michi-shared';
 import { useChatStore } from '../../../../state/chatStore';
 import { usePrefs } from '../../../../state/prefs';
 import { Switch } from '../../../ui/controls';
@@ -7,7 +8,7 @@ import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SettingsErrorRow } from './SettingsStatus';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 
-type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'claudeCodeMode';
+type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'claudeCodeMode' | 'enableBotMode';
 
 export function ExperimentalPane() {
   const { prefs, setPref, saveServerPref, saveUiOnlyServerPref } = usePrefs();
@@ -19,7 +20,8 @@ export function ExperimentalPane() {
   async function toggle(pref: ExperimentalPref, on: boolean) {
     setBusy(pref);
     setError(null);
-    const write = pref === 'enableScriptWorkflows' || pref === 'claudeCodeMode'
+    // A pref only the Michi app may change goes with this window's UI token.
+    const write = UI_ONLY_SERVER_PREFS.includes(pref)
       ? await saveUiOnlyServerPref(pref, on)
       : (await saveServerPref(pref, on) ? 'saved' : 'failed');
     if (write === 'saved') refreshAgentStatus();
@@ -50,6 +52,12 @@ export function ExperimentalPane() {
         control={<Switch on={prefs.claudeCodeMode} busy={busy === 'claudeCodeMode'} aria-label="Claude Code Mode"
           onChange={(on) => void toggle('claudeCodeMode', on)} />}>
         {saveError('claudeCodeMode')}
+      </SettingsRow>
+      <SettingsRow label="Bots"
+        description="Work with Bots that keep their own tasks." tip="Turning this off hides Bots and keeps their chats and tasks."
+        control={<Switch on={prefs.enableBotMode} busy={busy === 'enableBotMode'} aria-label="Bots"
+          onChange={(on) => void toggle('enableBotMode', on)} />}>
+        {saveError('enableBotMode')}
       </SettingsRow>
       <SettingsRow label="Digest"
         description="Summarize selected chats with sources." tip="Turning this off hides Digest and keeps existing digests."

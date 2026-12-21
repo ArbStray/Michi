@@ -92,7 +92,12 @@ const distributions = (agent: RegistryAgent): AcpRegistryAgentView['distribution
 export function createAcpRegistryService(deps: AcpRegistryServiceDeps): AcpRegistryService {
   const root = acpAgentsRoot(deps.dataDir);
   const now = deps.now ?? Date.now;
-  const platform = deps.platform === undefined ? currentRegistryPlatform() : deps.platform;
+  // Read on first use: on Linux the musl check builds a process report, ~20 ms of the server's boot.
+  let resolvedPlatform: RegistryPlatform | null | undefined = deps.platform;
+  const platform = (): RegistryPlatform | null => {
+    if (resolvedPlatform === undefined) resolvedPlatform = currentRegistryPlatform();
+    return resolvedPlatform;
+  };
   const client: RegistryClient = createRegistryClient({
     cacheFile: path.join(root, 'registry-cache.json'), url: deps.registryUrl, fetch: deps.fetch, now,
   });
@@ -251,11 +256,11 @@ export function createAcpRegistryService(deps: AcpRegistryServiceDeps): AcpRegis
       const receipts = listReceipts(root);
       const byId = new Map(receipts.map((receipt) => [receipt.id, receipt]));
       const index = 'error' in current ? null : current.index;
-      const listings = index ? registryListings(index, platform) : [];
-      const updates = index ? checkForUpdates(receipts, index, platform) : new Map();
+      const listings = index ? registryListings(index, platform()) : [];
+      const updates = index ? checkForUpdates(receipts, index, platform()) : new Map();
       const listed = new Set(listings.map((listing) => listing.agent.id));
       return {
-        platform,
+        platform: platform(),
         fetchedAt: 'error' in current ? null : current.fetchedAt,
         ...('error' in current ? { fetchError: current.error } : current.fetchError ? { fetchError: current.fetchError } : {}),
         agents: [
@@ -272,7 +277,7 @@ export function createAcpRegistryService(deps: AcpRegistryServiceDeps): AcpRegis
       // The listing comes from the cache the user opened; read synchronously below.
       const cached = client.cached();
       if (!cached) throw new AcpRegistryError('registry_unavailable', 503, 'Open the ACP Registry first: Michi has no index of it yet');
-      const listing = registryListings(cached.index, platform).find((entry) => entry.agent.id === id);
+      const listing = registryListings(cached.index, platform()).find((entry) => entry.agent.id === id);
       if (!listing) throw new AcpRegistryError('not_found', 404, `The ACP Registry lists no agent ${id} that Michi can show`);
       if (!listing.installability.installable) {
         throw new AcpRegistryError('not_installable', 409, `${listing.agent.name} cannot be installed here (${listing.installability.reason})`,
@@ -290,7 +295,7 @@ export function createAcpRegistryService(deps: AcpRegistryServiceDeps): AcpRegis
       if (!receipt) throw new AcpRegistryError('not_installed', 404, `${id} is not installed`);
       const cached = client.cached();
       if (!cached) throw new AcpRegistryError('registry_unavailable', 503, 'Open the ACP Registry first: Michi has no index of it yet');
-      const listing = registryListings(cached.index, platform).find((entry) => entry.agent.id === id);
+      const listing = registryListings(cached.index, platform()).find((entry) => entry.agent.id === id);
       if (!listing) throw new AcpRegistryError('not_found', 404, `The ACP Registry no longer lists ${receipt.name}`);
       if (!listing.installability.installable) {
         throw new AcpRegistryError('not_installable', 409, `${listing.agent.name} ${listing.agent.version} cannot be installed here (${listing.installability.reason})`,

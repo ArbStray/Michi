@@ -15,7 +15,7 @@ import { formatMichiAge } from '../../michiFormat';
 import { michiOneLine, michiSameText } from '../../michiPlainText';
 import { threadItemProps, type ThreadItemHandlers } from '../../threads/threadItem';
 import { AppTag } from '../CellView';
-import { applyView, cellEditable, cellOf, isDateValue, isThreadsDb, shownColumns, startValues, titleColumn, type CellValue, type DbGroup } from '../dbModel';
+import { applyView, cellOf, isDateValue, isThreadsDb, rowCellEditable, shownColumns, startValues, titleColumn, type CellValue, type DbGroup } from '../dbModel';
 import { groupName, optionName, viewName } from '../dbLabels';
 import { linkedConversationWaits, useLiveThreads } from '../liveThreads';
 import { isImeComposing } from '../../../../../lib/ime';
@@ -300,7 +300,8 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
   );
   // A thread is a conversation, not a line to put in order; a sorted view orders its cards itself; All tasks keeps each workspace's order.
   const reorder = !isThreadsDb(db) && !db.merged && !config.sorts.some((s) => db.columns.some((c) => c.id === s.column));
-  const movable = reorder || (!!by && cellEditable(by));
+  // A card moves when it can go in order or to another column: a Bot's task keeps its Status (rowCellEditable).
+  const movable = (row: MichiDbRow) => reorder || (!!by && rowCellEditable(db, row, by));
   const [drag, setDrag] = useState<{ row: MichiDbRow; from: string | null; over?: { column: string | null } } | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   // A card moved to another column by keyboard is drawn anew under that column; focus follows it.
@@ -411,7 +412,8 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
       const to = columnOf(over);
       if (!to) return null;
       const from = columnOf(active)?.column ?? null;
-      return { name: label(to.column), no: to.column === from ? null : boardDropRefusal(db, by, to.column) };
+      const row = db.rows.find((r) => r.id === dataOf(active)?.row);
+      return { name: label(to.column), no: to.column === from ? null : boardDropRefusal(db, by, to.column, row) };
     };
     const announcements: Announcements = {
       onDragStart: ({ active }) => `Picked up “${name(active)}”`,
@@ -449,7 +451,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
         <div key={scope} ref={boardRef} className="michi-db-board" role="region" aria-label={viewName(db, view)}>
           {groups.map((g, i) => {
             const here = !!drag?.over && drag.over.column === g.key && drag.from !== g.key;
-            const refused = here ? boardDropRefusal(db, by, g.key) : null;
+            const refused = here ? boardDropRefusal(db, by, g.key, drag?.row) : null;
             // Grouped by its own title column, a new card could not land in the column it was added to.
             const addable = !!title && !isThreadsDb(db) && !db.merged && (!by || (by.id !== title.id && boardColumnTakes(db, by, g.key)));
             // A card just put down counts in its new column at once.
@@ -474,7 +476,7 @@ export function BoardView({ db, view, config, groups, groupColumn: by, prefs, ed
                 thread={threadOf(row.id)}
                 now={now}
                 handlers={handlers}
-                movable={movable}
+                movable={movable(row)}
               />
             ));
             return (

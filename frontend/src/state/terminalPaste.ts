@@ -26,7 +26,7 @@ export function bindTerminalPaste(paneId: string, writer: Writer): () => void {
   pending.delete(paneId);
   queued?.forEach((paste) => {
     try { writer(paste.data); paste.resolve(); }
-    catch (error) { paste.reject(error instanceof Error ? error : new Error('The terminal could not accept input.')); }
+    catch (error) { paste.reject(error instanceof Error ? error : new Error('Couldn’t send input to the terminal.')); }
   });
   return () => { if (writers.get(paneId) === writer) writers.delete(paneId); };
 }

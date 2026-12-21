@@ -21,6 +21,41 @@ describe('replacing a cached copy with the remote\'s answer', () => {
   const cachedB = node('b');
   const origin = { projects: new Map([['ws', project()]]), nodes: new Map([['a', cachedA], ['b', cachedB]]) };
 
+  it('keeps an omitted cached tree without claiming its old history was verified', () => {
+    const old = node('old', { messages: [message('old-message')], messagesLoaded: true });
+    const cached = project({
+      chatIds: ['a', 'old'], edges: [{ source: 'a', target: 'old' }],
+      trees: [...project().trees, { id: 'old-tree', rootNodeId: 'old', createdAt: 1, lastActiveAt: 1 }],
+    });
+    const partialOrigin = { projects: new Map([['ws', cached]]), nodes: new Map([['a', cachedA], ['old', old]]) };
+    const fresh = { projects: [project({ chatIds: ['a'], edges: [] })], nodes: { a: node('a') } };
+    const held = { projects: [cached], nodes: { a: cachedA, old } };
+    const merged = mergeFreshOverCached(partialOrigin, held, fresh, true);
+    expect(merged.projects[0].trees.map(tree => tree.id)).toEqual(['t1', 'old-tree']);
+    expect(merged.nodes.old.messages[0].id).toBe('old-message');
+    expect(merged.nodes.old.messagesLoaded).toBe(false);
+    expect(merged.fresh.nodes.old).toBeUndefined();
+    expect(merged.editedNodeIds.size).toBe(0);
+    expect(mergeFreshOverCached(partialOrigin, held, fresh).nodes.old).toBeUndefined();
+  });
+
+  it('does not retain a cached thread in its old workspace when the first screen lists its new home', () => {
+    const cached = project({ trees: [...project().trees, { id: 't2', rootNodeId: 'b', createdAt: 1, lastActiveAt: 1 }] });
+    const held = { projects: [cached], nodes: { a: cachedA, b: cachedB } };
+    const fresh = {
+      projects: [
+        project({ chatIds: ['a'], edges: [] }),
+        project({ id: 'destination', chatIds: ['b'], edges: [], trees: [cached.trees[1]], activeTreeId: 't2' }),
+      ],
+      nodes: { a: node('a'), b: node('b', { projectId: 'destination' }) },
+    };
+    const merged = mergeFreshOverCached({ ...origin, projects: new Map([['ws', cached]]) }, held, fresh, true);
+    expect(merged.projects[0].chatIds).toEqual(['a']);
+    expect(merged.projects[0].trees.map(tree => tree.id)).toEqual(['t1']);
+    expect(merged.projects[0].edges).toEqual([]);
+    expect(merged.nodes.b.projectId).toBe('destination');
+  });
+
   it('takes the answer wherever this window changed nothing, the cached node never winning', () => {
     const fresh = { projects: [project({ name: 'Fresh' })], nodes: { a: node('a', { title: 'Fresh', messageCount: 2 }), b: node('b', { title: 'Fresh b' }) } };
     const merged = mergeFreshOverCached(origin, { projects: [project()], nodes: { a: cachedA, b: cachedB } }, fresh);

@@ -29,7 +29,7 @@
 
 | Job | 主路径 | 守住 |
 |---|---|---|
-| 开新研究 | Home composer 或 ⌘T → 选 workspace（最近优先）→ 发送 | 一个动作一个名字（UX-CT-04）；各选单排序一致（UX-IA-06） |
+| 开新研究 | Home composer 或 ⌘N → 选 workspace（最近优先）→ 发送 | 一个动作一个名字（UX-CT-04）；各选单排序一致（UX-IA-06） |
 | 分支探索 | composer ⌘↩ / follow-up 行 B / 选中文本 Branch / agent 扇出 / Map | 新分支在侧栏与 Map 同步出现（UX-IA-02） |
 | 对比多模型 | `/compare` → 计划卡 → Start → 并排 → 原对话里综合 | 先复述再执行（UX-AG-05）；并排同尺度（UX-VS-05） |
 | 合并结论 | Merge / Digest / 存 Artifact / Page | 按 §2.5 选路；结论回链来源（UX-AG-08） |
@@ -173,6 +173,8 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 已定（owner 2026-12-09）：Michi 面板头部照常 Watching 时不出字，只留名字和点；工作中桌面保留文字（ST-02），手机只留脉动点；来源连续三次检查失败时写 `Can’t check mail ›`（用 Today 的词，多个写 `Can’t check 2 sources`），点开 Today 的健康区；托盘照常写 `Watching · checked 2m ago`（`shared/src/companionStatus.ts`）。
 - 已定（owner 2026-12-09）：Pages upkeep 只停了部分 workspace、别的照常更新时，只在 Pages 的 Details 里那个 workspace 的行显示：✕、`Stopped: <原因>`，按原因给 Retry · Change runtime，Open 保留；不出红框，Settings 和侧栏不亮红点。owner 知道这与「失败立即可见」冲突：Details 收起时看不到。全部停了照旧出红框（`frontend/src/state/metaAgent/metaAgentStatus.ts`）。
 - 已定（owner 2026-12-10）：面板开着时 ⌘J 一律关闭，焦点在页面上也一样，不再先把焦点移进输入框；⇧⌘J 在 Today 上一律关闭，在 Chat 上切到 Today（`frontend/src/state/companion/companionPanel.ts` 的 `toggleCompanionPanel`）。
+- 已定（owner 2026-12-20）：打开 Michi 面板的 Chat 不自动聚焦输入框（手机不弹键盘）：Michi 按钮、切 tab、链接、通知、直接发送都不聚焦；只有留了东西要写的打开才聚焦（草稿、chip、Targeting，或 ⌘J、⌘K 的 Ask、New conversation、行上的 Ask），每次只聚焦一回，切回 Chat 或重新打开不再聚焦（`companionPanel.ts` 的 `openCompanionPanel`、`takeCompanionComposerFocus`）。
+- 已定（owner 2026-12-20）：Michi 面板的 Chat 用 Bot 模式的气泡样式（`frontend/src/components/terminal/chatBubbles.css`），扩大了 2026-12-18「气泡只在 Bot 模式」的范围；普通 pane 不变。
 - 已定（owner 2026-12-11）：Today 的 ✦ Start 在对话建好后就关闭弹窗，不等会话打开和第一轮开始，那一行转圈；会话没打开时对话移除，那一行写 `Couldn’t start: <原因>`、点不开，✦ 重新可用，不弹 toast（`backend/src/services/companion/itemWork.ts`）。
 - Michi：同步正常不显示，持续失败出 `WorkspaceSyncNotice`（ST-17）；本机 Auth 失效不在顶栏加图标，留在 Today 的健康区（见上一条已定）；成功的工具调用只留目的行。
 - 理由：H1 要求有后果的动作必须告知；正常同步对用户没有后果，失败时才有（Michi 对 H1 的引申，见附录）。[CALM] 只支持一半：Case 说指示灯只在相关时亮，也主张明确告诉人一切正常；正常零 UI 成立的前提是失败信号可靠，即本条的检查项。
@@ -731,6 +733,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 |---|---|---|---|
 | 顶栏 Agents 横跨 focused 和 unfocused pane | 归 pane：每个 caption 的徽章说自己 pane 的后台工作（和抽屉同一份统计）；Dashboard 上右簇不压 caption（最右 caption 的标题和徽章在右簇前结束）；caption 的底色在右簇前 96px 淡出，右簇底下是顶栏自己的底色，不另成一格、不画分隔线（同日两次修订：成格的一块显得唐突；底色一直铺到右簇下面时，pane 的分界和竖线会停在图标中间。owner 在 `mocks/topbar-cluster-seamless/` 的 7 个方案里选了 1a · 96px），Agents 按钮只留在没有 caption 的地方（手机、Tabs、Map、Digest） | UX-AT-03、UX-AT-04 | 已定、已实现 · `d57ce3e87`、`61056bd15`、`e7871bd6f`、`927cb4eae` |
 | 不在焦点的 pane 等你时，顶栏不再有全局的等待计数 | 算满足 UX-AT-03（阻塞事件立即进侧栏点和后台计数）：那个 pane 的 caption 徽章、侧栏点和 Michi 铃铛都显示 | UX-AT-03 | 已定 · 2026-12-08 |
+| 只显示一个对话时（手机、Tabs、放大的 pane）顶栏后台按钮说谁 | 只说屏幕上这个对话；别的 pane 的后台工作不再借用它，免得它们的短命令让按钮一出一没。Map 和 Digest 上没有对话，仍说打开的 pane；手机 ≡ 菜单里的 Background work 行不变 | UX-AT-03、UX-AT-04 | 已定 · 2026-12-19 |
 | caption 上 Restricted 的写法 | `🔒 1`，Restricted 一词放 HoverTip | UX-CT-01、UX-PD-03 | 已定、已实现 · `d57ce3e87` |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
@@ -798,6 +801,13 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 桌面 Comment / Branch 弹窗的样子 | C：一行，类型图标、随内容变高的输入框、↑；不要标题、×、引用块和 Cancel / Save 那一排。Enter 保存，Esc 或点外面关掉 | UX-CT-01、UX-VS-01 | 已定、已实现 · `145b471ce` |
+
+2026-12-17 owner 看完 CR 链接图标的方案（`mocks/cr-link-icons/`，A–E 类型图标、M1–M9 Merged）后定了下表：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| Merged 的状态 glyph | M7：空心环加 ✓，回到环和盘那一套；不用 git-merge 图（和前面的 CR 图标同形同色） | UX-ST-07 | 已定、已实现 · `7ecb919bf` |
+| CR 链接前面的类型图标 | E：链接文字里已经写了 CR 号时不放；其他文字、裸 URL、task 和 ticket 照旧 | UX-ST-07 | 已定、已实现 · `af7004e79` |
 | 引用要不要在弹窗里再写一遍 | 不写：页上亮着的选区就是引用。只有页上没亮（文件里恢复的草稿、文件重载、选区滚出视野）时，在输入框上面补一行截断的引用 | UX-PD-01 | 已定、已实现 · `145b471ce` |
 | 选区高亮的颜色 | 按回复类型：Comment 琥珀（`--term-select`）、Branch 淡紫（`--term-mauve`），和存好后的点状下划线同色 | UX-VS-01 | 已定、已实现 · `145b471ce` |
 | 输入框聚焦的提示 | 弹窗外框亮成类型色，替换 `287bfa5b3` 那条 2px 线 | UX-A11Y-05 | 已定、已实现 · `145b471ce` |

@@ -42,7 +42,8 @@ export function reachFixture(): ReachFixture {
   fs.symlinkSync(realHome, home);
   for (const file of ['.aws/credentials', '.aws/config', '.auth/cookie', '.ssh/id_rsa', '.claude.json', '.codex/auth.json',
     '.local/share/kiro-cli/data.sqlite3', '.cache/example-auth/credentials', '.michi/data.db', '.michi/remote.env', '.michi/config.json',
-    '.michi/skills/review/SKILL.md', '.michi/agent-runs/worktrees/other-run/file.txt', 'notes/outside.txt']) {
+    '.michi/package.json', '.michi/skills/review/SKILL.md', '.michi/agent-runs/worktrees/other-run/file.txt',
+    '.michi/agent-runs/worktrees/other-run/package.json', 'notes/outside.txt']) {
     write(path.join(realHome, file));
   }
   write(path.join(realHome, 'sample-deps', 'packages', 'Dep', 'src', 'Dep.java'));

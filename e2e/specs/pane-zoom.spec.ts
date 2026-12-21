@@ -120,6 +120,54 @@ test.describe('pane zoom', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a tab moves the zoom without fading the pane it shows, while starting and ending a zoom still fade', async ({ page }) => {
+    await seedThreePanes(page);
+    // Every animation a pane's surface plays, by pane.
+    await page.evaluate(() => {
+      const played: string[] = [];
+      (window as unknown as { __paneFades: string[] }).__paneFades = played;
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (this: Element, ...args: Parameters<Element['animate']>) {
+        if (this.classList.contains('pane-entry-surface')) played.push(this.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId ?? '?');
+        return animate.apply(this, args);
+      };
+    });
+    const fades = () => page.evaluate(() => (window as unknown as { __paneFades: string[] }).__paneFades.splice(0));
+
+    await caption(page, 'second').getByText('second conversation').dblclick();
+    await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'second');
+    expect(await fades()).toEqual(['second']);
+
+    await tabs(page).filter({ hasText: 'root conversation' }).click();
+    await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'root');
+    // Settled first, so what runs next is the next switch's own.
+    await expect.poll(() => page.evaluate(() => document.getAnimations().filter(a => 'transitionProperty' in a).length)).toBe(0);
+    // The transitions still running in the pane a tab switch shows, read in the task that switches it.
+    await strip(page).evaluate((el) => {
+      const w = window as unknown as { __switchTransitions?: string[] };
+      new MutationObserver((_, observer) => {
+        observer.disconnect();
+        const pane = el.querySelector(`:scope > [data-node-id="${el.getAttribute('data-pane-zoomed')}"]`)!;
+        // The tab strip's pill and buttons move with it; only a tab's ink may ease.
+        const tablist = document.querySelector('[role="tablist"][aria-label="Open panes"]')!;
+        w.__switchTransitions = [...pane.getAnimations({ subtree: true }), ...tablist.getAnimations({ subtree: true })]
+          .filter(a => 'transitionProperty' in a && a.playState === 'running')
+          .map(a => `${(a.effect as KeyframeEffect).target?.className}: ${(a as CSSTransition).transitionProperty}`)
+          .filter(line => !/^pane-tab .*: color$/.test(line));
+      }).observe(el, { attributes: true, attributeFilter: ['data-pane-zoomed'] });
+    });
+    await press(page, 'Tab', { ctrlKey: true, metaKey: false });
+    await expect(strip(page)).toHaveAttribute('data-pane-zoomed', 'second');
+    expect(await fades()).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __switchTransitions?: string[] }).__switchTransitions)).toEqual([]);
+    const surface = strip(page).locator('[data-node-id="second"] .pane-entry-surface');
+    expect(await surface.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+
+    await page.getByTestId('pane-zoom-exit').click();
+    await expect(strip(page)).not.toHaveAttribute('data-pane-zoomed');
+    expect((await fades()).sort()).toEqual(['root', 'second', 'third']);
+  });
+
   test('the shortcut works from the composer without typing into it, and closing the zoomed pane ends the zoom', async ({ page }, info) => {
     await seedThreePanes(page);
     const editor = page.locator(`[data-node-id="root"] ${COMPOSER_EDITOR}`).first();

@@ -1,5 +1,5 @@
 import React from 'react';
-import { kbd } from '../../lib/platform';
+import { useCommandKey } from '../../state/keymapDisplay';
 import { HoverTip } from '../ui/Popover';
 import { TOPBAR_TIP_DELAY_MS } from './TopbarIconButton';
 import { SidebarIcon } from './icons';
@@ -13,9 +13,10 @@ export interface SidebarToggleButtonProps {
 }
 
 export default function SidebarToggleButton({ collapsed, onToggle, style, filled = false }: SidebarToggleButtonProps) {
+  const commandKey = useCommandKey();
   const label = collapsed ? 'Open sidebar' : 'Collapse sidebar';
   return (
-    <HoverTip label={label} kbd={kbd('mod', 'B')} delayMs={TOPBAR_TIP_DELAY_MS}>
+    <HoverTip label={label} kbd={commandKey('sidebar.toggle')} delayMs={TOPBAR_TIP_DELAY_MS}>
       <button
         type="button"
         onClick={onToggle}

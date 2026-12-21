@@ -47,19 +47,62 @@ export function isListedThread(
   return !tree.archivedAt && !!root && !root.deletedAt && isVisibleConversationNode(root);
 }
 
+type BotFact = Partial<Pick<ChatNodeState, 'botId'>>;
+
+/** Whether ordinary Michi (everything outside Bot mode) lists `node`: a
+ * visible conversation that is not a Bot's. A Bot's main chat, its task
+ * sessions and their branches (the server sets `botId`, and a branch inherits
+ * it) live in Bot mode and ⌘K (owner 2026-12-18). The surfaces that ask
+ * here: the sidebar (By workspace, Recent, their counts and marks, on desktop
+ * and in the phone drawer), Home's Jump back in and a workspace's home, the
+ * Workspaces page's counts, the landing thread (pickLandingTreeId), the map
+ * and branch graph, @-mentions, the pane chooser and the phone title menu.
+ * Manage, Trash and Archived, Profile activity, Export, pasted thread links,
+ * attention and ⌘K keep isVisibleConversationNode: they list a Bot's
+ * conversation, and opening one goes to Bot mode
+ * (state/bots/botDestination.ts revealBotConversation). */
+export function isSidebarConversationNode(
+  node: (Parameters<typeof isVisibleConversationNode>[0] & BotFact) | null | undefined,
+): boolean {
+  return isVisibleConversationNode(node) && !node?.botId;
+}
+
+/** isListedThread for ordinary Michi: a Bot's thread is not listed (isSidebarConversationNode). */
+export function isSidebarListedThread(
+  tree: Pick<Tree, 'archivedAt'>,
+  root: (ThreadRoot & BotFact) | null | undefined,
+): boolean {
+  return isListedThread(tree, root) && !root?.botId;
+}
+
 /** The thread to open when the open one is archived, deleted, trimmed or
  * moved away: the most recently active listed thread, the lowest id on a tie
  * (as dbRepository.moveTreeToWorkspace's SQL picks), or none. A helper's
  * thread is often the newest, and a chat opened beside it would join it,
- * out of the user's lists. */
+ * out of the user's lists. A Bot's thread is never landed on either: it
+ * opens in Bot mode. */
 export function pickLandingTreeId(
   trees: readonly Pick<Tree, 'id' | 'rootNodeId' | 'archivedAt' | 'lastActiveAt'>[],
-  nodes: Readonly<Record<string, ThreadRoot | undefined>>,
+  nodes: Readonly<Record<string, (ThreadRoot & BotFact) | undefined>>,
 ): string | null {
   let best: (typeof trees)[number] | undefined;
   for (const tree of trees) {
-    if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
+    if (!isSidebarListedThread(tree, nodes[tree.rootNodeId])) continue;
     if (!best || tree.lastActiveAt > best.lastActiveAt || (tree.lastActiveAt === best.lastActiveAt && tree.id < best.id)) best = tree;
   }
   return best?.id ?? null;
+}
+
+/** ⌘\'s chat: the workspace's newest conversation that no pane shows, or
+ * none. Not one in Trash, and not a Bot's: it opens in Bot mode. */
+export function pickReopenNodeId(
+  chatIds: readonly string[],
+  openPaneIds: readonly string[],
+  nodes: Readonly<Record<string, (Pick<ChatNodeState, 'deletedAt'> & BotFact) | undefined>>,
+): string | null {
+  for (let i = chatIds.length - 1; i >= 0; i -= 1) {
+    const id = chatIds[i];
+    if (!openPaneIds.includes(id) && !nodes[id]?.deletedAt && !nodes[id]?.botId) return id;
+  }
+  return null;
 }

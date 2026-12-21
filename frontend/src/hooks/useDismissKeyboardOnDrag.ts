@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { onScreenKeyboardUp } from './useKeyboardInset';
+import { isPhoneLayout } from './usePhoneLayout';
 
 /** A finger has to travel this far before the touch counts as a drag. */
 const DRAG_PX = 10;
@@ -11,12 +12,13 @@ export function blurWithin(container: HTMLElement | null | undefined): void {
 }
 
 /**
- * Ends typing in `container` when that typing has the on-screen keyboard up:
- * its field lets go of focus, so the keyboard goes down rather than moving
- * to the next field. A hardware keyboard keeps focus where it is.
+ * Ends typing in `container` on a phone or when the on-screen keyboard is up.
+ * A phone may resize both viewports or still be opening its keyboard, so its
+ * field must let go even without a measured inset. Desktop hardware keyboard
+ * focus stays available for the caller to restore.
  */
 export function lowerKeyboardFrom(container: HTMLElement | null | undefined): void {
-  if (onScreenKeyboardUp()) blurWithin(container);
+  if (isPhoneLayout() || onScreenKeyboardUp()) blurWithin(container);
 }
 
 /**

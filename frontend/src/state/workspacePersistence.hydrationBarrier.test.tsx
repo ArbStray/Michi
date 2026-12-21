@@ -95,6 +95,39 @@ function useHarness(initialActiveProjectId: string | null = null, windowId?: str
 }
 
 describe('cold-start hydration barrier', () => {
+  it('retries a rejected entry read and its failed fresh fetch before finishing from the backend', async () => {
+    sessionStorage.clear();
+    const meta = vi.fn()
+      .mockRejectedValueOnce(new Error('entry connection refused'))
+      .mockRejectedValueOnce(new Error('fresh connection refused'))
+      .mockResolvedValue(Response.json({ workspaces: [backendWorkspaceRow] }));
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => (
+      String(input).endsWith('/auth-config')
+        ? Promise.resolve(Response.json({ requireAuth: false }))
+        : meta()
+    ));
+    try {
+      await import('./bootReads');
+      expect(meta).toHaveBeenCalledTimes(1);
+      const { fetchAllWorkspacesMeta } = await import('../services/api/persistence');
+      apiMocks.fetchAllWorkspacesMeta.mockImplementation(fetchAllWorkspacesMeta);
+      const { result } = renderHook(() => useHarness());
+      await act(async () => { await Promise.resolve(); });
+      expect(meta).toHaveBeenCalledTimes(2);
+      expect(result.current.hydrated).toBe(false);
+      expect(result.current.projects).toEqual([]);
+      expect(result.current.hydrationError).toBe('fresh connection refused');
+
+      await act(async () => { result.current.retryHydration(); });
+      expect(meta).toHaveBeenCalledTimes(3);
+      expect(result.current.hydrated).toBe(true);
+      expect(result.current.hydrationError).toBeNull();
+      expect(result.current.projects[0].name).toBe('Recovered');
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it('exposes a failed boot read and retries in place without opening the barrier early', async () => {
     apiMocks.fetchAllWorkspacesMeta.mockRejectedValueOnce(new Error('connection refused'))
       .mockResolvedValue([backendWorkspaceRow]);

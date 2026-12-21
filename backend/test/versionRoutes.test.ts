@@ -69,6 +69,21 @@ after(() => {
   fs.rmSync(repo, { recursive: true, force: true });
 });
 
+test('GET /version asks git once about a directory that is not a repository', async () => {
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'michi-version-plain-'));
+  process.chdir(plain);
+  try {
+    assert.equal((await version()).status, 500);
+    // A repository made there later is not looked for again: the answer came from the first ask.
+    execFileSync('git', ['init', '-q'], { cwd: plain, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: plain, stdio: 'ignore' });
+    assert.equal((await version()).status, 500);
+  } finally {
+    process.chdir(repo);
+    fs.rmSync(plain, { recursive: true, force: true });
+  }
+});
+
 describe('GET /version reports whether this caller may update', () => {
   test('local mode never allows the HTTP update, and the update route stays closed', async () => {
     mode('local');

@@ -39,8 +39,9 @@ export function injectedContexts(...contexts: Array<InjectedTurnContext | null>)
 }
 
 /** The workspace instructions and the delegation policy a turn carries, as one instructionsContext. */
-export function instructionsContext(instructions: PreparedInstructionsContext | null, delegation: PreparedDelegationContext | null): string | undefined {
-  return [instructions?.text, delegation?.text].filter(Boolean).join('\n\n') || undefined;
+export function instructionsContext(instructions: PreparedInstructionsContext | null, delegation: PreparedDelegationContext | null,
+  bot?: { text: string } | null): string | undefined {
+  return [instructions?.text, delegation?.text, bot?.text].filter(Boolean).join('\n\n') || undefined;
 }
 
 /**

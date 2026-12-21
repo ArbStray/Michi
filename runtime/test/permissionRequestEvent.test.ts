@@ -14,12 +14,13 @@ describe('permissionRequestEvent', () => {
   it('titles the request by the canonical tool, details the call, and names the call it gates', () => {
     assert.deepEqual(permissionRequestEvent({ requestId: 7, toolCallId: 'call-1', toolName: 'bash', input: { command: 'echo hello' }, options: ONCE, source: 'test' }), {
       kind: 'permission_request', requestId: 7, toolCallId: 'call-1', title: 'Approve bash?', detail: 'Command: echo hello', options: ONCE, source: 'test',
+      call: { toolName: 'bash', input: { command: 'echo hello' } },
     });
   });
 
   it('leaves out what it does not know: no call id, no detail, no source', () => {
     assert.deepEqual(permissionRequestEvent({ requestId: 1, toolName: 'list_pages', input: {}, options: [] }),
-      { kind: 'permission_request', requestId: 1, title: 'Approve list_pages?', options: [] });
+      { kind: 'permission_request', requestId: 1, title: 'Approve list_pages?', options: [], call: { toolName: 'list_pages', input: {} } });
   });
 
   it("shows the agent's own words only where Michi has none", () => {
@@ -27,7 +28,7 @@ describe('permissionRequestEvent', () => {
     assert.equal(permissionRequestEvent({ requestId: 1, toolName: 'bash', input: { command: 'ls' }, native, options: [] }).title, 'Approve bash?');
     assert.equal(permissionRequestEvent({ requestId: 1, toolName: 'bash', input: { command: 'ls' }, native, options: [] }).detail, 'Command: ls');
     assert.deepEqual(permissionRequestEvent({ requestId: 1, native, options: [] }),
-      { kind: 'permission_request', requestId: 1, title: 'Run command', detail: '$ echo hello', options: [] });
+      { kind: 'permission_request', requestId: 1, title: 'Run command', detail: '$ echo hello', options: [], call: { toolName: 'unknown' } });
     assert.equal(permissionRequestEvent({ requestId: 1, options: [] }).title, 'Approve tool use?');
   });
 
@@ -41,7 +42,8 @@ describe('permissionRequestEvent', () => {
 
   it('reviews a plan by its text', () => {
     assert.deepEqual(permissionRequestEvent({ requestId: 1, toolCallId: 'p', review: 'plan', input: { plan: '1. Do it' }, options: [] }),
-      { kind: 'permission_request', requestId: 1, toolCallId: 'p', title: 'Approve the plan?', detail: 'Plan: 1. Do it', options: [] });
+      { kind: 'permission_request', requestId: 1, toolCallId: 'p', title: 'Approve the plan?', detail: 'Plan: 1. Do it', options: [],
+        call: { toolName: 'unknown', input: { plan: '1. Do it' } } });
   });
 
   it('reads the same for one shell approval from Claude, Codex and Kiro v3', () => {

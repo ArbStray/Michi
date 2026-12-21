@@ -73,6 +73,8 @@ export interface PermissionRequestSpec {
   toolName?: string;
   /** The call's arguments. */
   input?: unknown;
+  /** The ACP call kind, when its tool name alone does not classify it. */
+  callKind?: string;
   options: PermissionOption[];
   source?: string;
   /** Why Michi asks (a forced ask's reason, a sandbox escalation): shown first, then a blank line. */
@@ -125,6 +127,9 @@ export function permissionRequestEvent(spec: PermissionRequestSpec): PermissionR
     title,
     ...(detail ? { detail } : {}),
     options: spec.options,
+    call: { toolName: toolName ?? 'unknown', ...(spec.input !== undefined ? { input: spec.input } : {}),
+      ...(spec.callKind ? { kind: spec.callKind } : {}),
+      ...(typeof args?.cwd === 'string' ? { cwd: args.cwd } : {}) },
     ...(spec.source ? { source: spec.source } : {}),
   };
 }

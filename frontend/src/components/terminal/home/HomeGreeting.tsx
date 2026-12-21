@@ -20,7 +20,7 @@ export function HomeGreeting({ greeting, now, pending = false }: { greeting: Gre
       ) : greeting && (
         <h1 className="home-greeting__text">
           <LineSwap k={greeting.text} rest className="home-greeting__swap">
-            <span className="michi-home-headline__mark">_ </span><CjkWrap text={greeting.text} />
+            <CjkWrap text={greeting.text} />
           </LineSwap>
           {greeting.detail && <small className="home-greeting__detail"><CjkWrap text={greeting.detail} /></small>}
         </h1>
@@ -38,7 +38,6 @@ export function TemporaryChatGreeting() {
         <span>Temporary chat</span>
       </div>
       <h1 className="home-greeting__text">
-        <span className="michi-home-headline__mark">_ </span>
         Nothing here goes into memory.
       </h1>
       <p className="home-greeting__detail">

@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as claudeBinary from '../src/adapters/claude/claudeBinary';
+import ts from 'typescript';
 
 // ─── env save/restore helpers ────────────────────────────────────────────────
 
@@ -216,11 +217,53 @@ describe('Claude config directory', () => {
   });
 
   test("a child's environment names the same directory, and never an empty one", () => {
-    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '/env' }, '/profile'), { A: '1', CLAUDE_CONFIG_DIR: '/profile' });
-    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '/env' }, undefined), { A: '1', CLAUDE_CONFIG_DIR: '/env' });
-    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '' }, undefined), { A: '1' });
-    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '' }, ''), { A: '1' });
+    const off = { CC_NO_RECOMMENDATIONS: '1' };
+    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '/env' }, '/profile'), { A: '1', CLAUDE_CONFIG_DIR: '/profile', ...off });
+    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '/env' }, undefined), { A: '1', CLAUDE_CONFIG_DIR: '/env', ...off });
+    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '' }, undefined), { A: '1', ...off });
+    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1', CLAUDE_CONFIG_DIR: '' }, ''), { A: '1', ...off });
     // Explicit per-spawn entries come last.
-    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1' }, '/profile', { A: '2', CLAUDE_CONFIG_DIR: '/spawn' }), { A: '2', CLAUDE_CONFIG_DIR: '/spawn' });
+    assert.deepEqual(claudeBinary.claudeChildEnv({ A: '1' }, '/profile', { A: '2', CLAUDE_CONFIG_DIR: '/spawn' }), { A: '2', CLAUDE_CONFIG_DIR: '/spawn', ...off });
+  });
+
+  test("a child never lets the Toolbox wrapper rewrite settings.json, whatever the backend's environment says", () => {
+    assert.equal(claudeBinary.claudeChildEnv({}, undefined).CC_NO_RECOMMENDATIONS, '1');
+    assert.equal(claudeBinary.claudeChildEnv({ CC_NO_RECOMMENDATIONS: '' }, undefined, { CC_NO_RECOMMENDATIONS: '0' }).CC_NO_RECOMMENDATIONS, '1');
+  });
+});
+
+describe('Every Claude launch', () => {
+  /** Object literals in runtime/src that hand the Agent SDK a claude executable. */
+  function launchOptions(): { file: string; line: number; env: ts.Expression | undefined }[] {
+    const src = path.join(__dirname, '..', 'src');
+    const found: { file: string; line: number; env: ts.Expression | undefined }[] = [];
+    const files = (fs.readdirSync(src, { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.ts') && !file.split(path.sep).includes('generated'));
+    for (const file of files) {
+      const text = fs.readFileSync(path.join(src, file), 'utf8');
+      if (!text.includes('pathToClaudeCodeExecutable')) continue;
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+      const visit = (node: ts.Node): void => {
+        if (ts.isObjectLiteralExpression(node)) {
+          const props = node.properties.filter(ts.isPropertyAssignment);
+          const named = (name: string) => props.find((prop) => ts.isIdentifier(prop.name) && prop.name.text === name);
+          if (named('pathToClaudeCodeExecutable')) {
+            found.push({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, env: named('env')?.initializer });
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+    }
+    return found;
+  }
+  const callsChildEnv = (node: ts.Node): boolean => (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+    && node.expression.text === 'claudeChildEnv') || (ts.forEachChild(node, callsChildEnv) ?? false);
+
+  test('takes its environment from claudeChildEnv', () => {
+    const launches = launchOptions();
+    assert.ok(launches.length >= 5, `found ${launches.length} launches`);
+    const own = launches.filter((launch) => !launch.env || !callsChildEnv(launch.env)).map((launch) => `${launch.file}:${launch.line}`);
+    assert.deepEqual(own, [], 'build the env with claudeChildEnv (runtime/src/adapters/claude/claudeBinary.ts)');
   });
 });

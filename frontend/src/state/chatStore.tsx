@@ -98,12 +98,12 @@ import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isBlankBranch, isVisibleConversationNode } from './conversationVisibility';
 import { selectableTreeIds } from './sidebarSelectors';
 import { rememberUserWorkspace, userWorkspaceToReturnTo } from './assistant/userWorkspace';
-import { isNodeShownInWindow } from './attention/targetVisibility';
+import { isNodeShownInWindow, useSurfaceShownNodeIds } from './attention/targetVisibility';
 import { isConversationAttentionRecord, isServerAttentionActive, subscribeServerAttention, type AttentionIntent as ServerAttentionIntent } from '../services/serverAttention';
 import { activeServerAttentionRecord } from '../services/serverAttentionStore';
 import { rendererTimeOf } from '../services/backendClock';
 import { getCompanionAssistant, isCompanionNodeId, noteCompanionTurnEnded } from './companion/companionStore';
-import { closeCompanionPanel, getCompanionPanelState, openCompanionPanel, useCompanionPanelShownNodeIds } from './companion/companionPanel';
+import { closeCompanionPanel, getCompanionPanelState, openCompanionPanel } from './companion/companionPanel';
 import { requestOpenCompanionTarget, requestOpenScheduledRun } from './attentionOpenRequests';
 import { heldByWaitQueue } from './askUserSelectors';
 import { noteEndedWaits } from './endedWaits';
@@ -154,6 +154,7 @@ import { revealWhenStructureLoads } from './structureCompleteness';
 import { subscribeSavedArtifactChanges } from './pages/savedArtifactChanges';
 import { mapContextRow } from './chatHydration';
 import { navPageEvent } from './appEvents';
+import { openNewBotBranch, revealBotConversation } from './bots/botDestination';
 import { requestMessageJump } from './sourceNav/sourceNav';
 
 /**
@@ -482,10 +483,21 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     const updated = typeof update === 'function'
       ? (update as (prev: Project[]) => Project[])(projectsRef.current)
       : update;
+    let renamed = false;
     const next = updated.map(project => {
       const identity = remoteEntityIdentity(project.id);
-      return identity && !project.backendConnectionId ? { ...project, backendConnectionId: identity.connectionId } : project;
+      if (!identity || project.backendConnectionId) return project;
+      renamed = true;
+      return { ...project, backendConnectionId: identity.connectionId };
     });
+    // An update that returned the array it was given changed nothing, so it
+    // must not hand out a new array either: `projects` is a dependency of the
+    // action callbacks built from it (activateTree → revealNode → openNodePane
+    // → the message list's props), so a fresh array re-renders the transcript
+    // of every pane on a plain click (a click into a focused pane calls
+    // setFocusedNodeId, which returns the list unchanged). See TPane's
+    // openNodePane and PaneMessageList's memo.
+    if (updated === projectsRef.current && !renamed) return;
     projectsRef.current = next;
     indexBackendProjects(next);
     setProjectsState(next);
@@ -1106,7 +1118,8 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   structureFeedHandlerRef.current = structureFeedHandler;
 
   // Pane Presence — reports every open pane slot for the ACTIVE project (across all its trees,
-  // not just the visible one) to the backend presence registry (design §9; W13 brief). Mounted
+  // not just the visible one), and the conversations Bot mode shows, each in its own workspace,
+  // to the backend presence registry (design §9; W13 brief). Mounted
   // exactly once here so the reporter's own per-connection lease never gets duplicated by a
   // second mount elsewhere. Disabled entirely (empty `backends`) until the active connection's
   // capability probe confirms `paneInspection: 'v1'` support and workspace hydration completes —
@@ -1673,10 +1686,10 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
   // Server completion facts: the focused node's completions are seen only while this window is in front.
   const focusedNodeFacts = focusedNodeId !== null ? nodes[focusedNodeId] : undefined;
   useFocusedNodeSeen(focusedNodeId, focusedNodeFacts?.completionSeq, focusedNodeFacts?.seenCompletionSeq, dispatch);
-  // So are those of the conversation the panel shows (V, open on Chat).
-  const assistantShownNodeIds = useCompanionPanelShownNodeIds();
-  useShownNodesSeen(assistantShownNodeIds, nodes, dispatch);
-  // A failure is viewed once a pane on screen shows it, focused or not (the sidebar's Failed mark).
+  // So are those of the conversations another surface shows: the panel (V, open on Chat) and Bot mode.
+  const surfaceShownNodeIds = useSurfaceShownNodeIds();
+  useShownNodesSeen(surfaceShownNodeIds, nodes, dispatch);
+  // A failure is viewed once a pane on screen or Bot mode shows it, focused or not (the sidebar's Failed mark).
   useShownFailuresSeen(openPanes, nodes, dispatch);
 
   // Bulk close of the read loop — used by the unread filter's "Read all"
@@ -2661,6 +2674,12 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     setProjects((prev) => prev.map((p) => p.id === projectId
       ? { ...p, chatIds: [...p.chatIds, ...childIds], edges: [...p.edges, ...edges] }
       : p));
+    // With Bots on, a Bot's branch is never a pane here: it opens at once in the Bots area (owner 2026-12-18; spec UI16).
+    const botId = prefsRef.current.enableBotMode ? nodesRef.current[branchParentNodeId]?.botId : null;
+    if (botId) {
+      if (childIds[0]) openNewBotBranch(childIds[0], botId);
+      return;
+    }
     setOpenPanes((prev) => [...prev, ...childIds.filter((id) => !prev.includes(id))]);
     if (opts?.focus !== false) {
       setFocusedPane(childIds[0]);
@@ -3169,11 +3188,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       .catch(() => { toast.error('Failed to send user input response'); return false; });
   }, [dispatch]);
 
-  const skipUserInputRequest = useCallback((nodeId: string): Promise<boolean> => {
+  const skipUserInputRequest = useCallback((nodeId: string, inChatAnswer?: string): Promise<boolean> => {
     const node = nodesRef.current[nodeId];
     if (!node?.chatId || !node.pendingUserInput) return Promise.resolve(false);
     const { requestId, interactionId } = node.pendingUserInput;
-    return skipUserInput(node.chatId, requestId, interactionId)
+    return skipUserInput(node.chatId, requestId, interactionId, inChatAnswer)
       .then(() => { dispatch({ type: 'user-input-resolved', nodeId, requestId, interactionId, answers: [], outcome: 'skipped' }); return true; })
       .catch(() => { toast.error('Failed to skip user input'); return false; });
   }, [dispatch]);
@@ -3743,22 +3762,28 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     // Over the page in a narrow window the panel would hide the conversation: it
     // closes, as for a page opened from it (F1a-review #6). Docked beside the page it stays.
     if (isPhoneLayout()) closeCompanionPanel();
-    navigateToNode(
-      {
-        projects: projectsRef.current,
-        activeProjectId: activeProjectIdRef.current,
-        selectProject,
-        openPane,
-        openPaneInTree,
-        activateTree,
-        setFocusedNodeId,
-      },
-      nodeId,
-      owner.id,
-    );
-    navPageEvent.dispatch({ page: 'dashboard' });
-    // The pane carries the jump out once it shows the message, even when it mounts later.
-    if (opts?.messageId) requestMessageJump(nodeId, opts.messageId);
+    const openAsPane = () => {
+      navigateToNode(
+        {
+          projects: projectsRef.current,
+          activeProjectId: activeProjectIdRef.current,
+          selectProject,
+          openPane,
+          openPaneInTree,
+          activateTree,
+          setFocusedNodeId,
+        },
+        nodeId,
+        owner.id,
+      );
+      navPageEvent.dispatch({ page: 'dashboard' });
+      // The pane carries the jump out once it shows the message, even when it mounts later.
+      if (opts?.messageId) requestMessageJump(nodeId, opts.messageId);
+    };
+    // With Bots on, a Bot's conversation, a branch included, opens in the Bots area (owner 2026-12-18), not as a pane here.
+    if (prefsRef.current.enableBotMode
+      && revealBotConversation(nodeId, { botId: nodesRef.current[nodeId]?.botId, messageId: opts?.messageId, ordinary: openAsPane })) return true;
+    openAsPane();
     return true;
   }, [activateTree, openPane, openPaneInTree, selectProject, setFocusedNodeId]);
   revealNodeRef.current = revealNode;
@@ -3834,6 +3859,11 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     });
     const group = [callerNodeId, ...children];
     const focusId = opts?.focusNodeId && group.includes(opts.focusNodeId) ? opts.focusNodeId : children[0] ?? callerNodeId;
+    // With Bots on, a Bot's conversation and its branches are never panes here: the one asked for opens in the Bots area.
+    if (prefsRef.current.enableBotMode && caller?.botId) {
+      revealNodeRef.current(focusId);
+      return;
+    }
     if (project.id === activeProjectIdRef.current && treeId === project.activeTreeId) {
       // The branches sit right after the chat, even with unrelated panes open around it.
       setOpenPanes((prev) => {

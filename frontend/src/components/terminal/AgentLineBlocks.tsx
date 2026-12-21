@@ -57,6 +57,7 @@ import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import {
   ChatIcon,
   CloseIcon,
+  CodeIcon,
   EditIcon,
   FileIcon,
   GitCommitIcon,
@@ -67,7 +68,6 @@ import {
   SearchIcon,
   SpinnerIcon,
   SubagentIcon,
-  TerminalIcon,
   TurningChevronRightIcon,
   type IconComponent,
 } from './icons';
@@ -178,7 +178,7 @@ export type LineGlyph = OutcomeIcon | 'spin' | 'steps' | 'thread' | 'wait';
 
 /** Thinking is the agent's own work; a delegation is a subagent's. */
 const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
-  terminal: TerminalIcon,
+  terminal: CodeIcon,
   push: GitPushIcon,
   commit: GitCommitIcon,
   file: FileIcon,

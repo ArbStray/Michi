@@ -1,94 +1,102 @@
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { Chord } from 'michi-shared';
 import { Segmented } from '../../../ui/Segmented';
+import { HoverTip } from '../../../ui/Popover';
 import { DEFAULT_DICTATION_SHORTCUT, eventModifiers, formatDictationShortcut, modifierForCode, parseDictationShortcut, shortcutFromEvent, type DictationShortcut } from '../../../../lib/dictationShortcut';
+import { chordFromEvent, chordParts, formatChord } from '../../../../lib/chord';
+import { getElectron } from '../../../../lib/electronBridge';
 import { isImeComposing } from '../../../../lib/ime';
 import { kbd } from '../../../../lib/platform';
 import { useCompanionName } from '../../../../state/companion/companionName';
+import { PROFILE_PAGE_ENABLED } from '../../../../state/featureFlags';
+import { KEYMAP_COMMANDS, assignChord, browserOwns, keymapCommand, keymapLabel, reservedChord, useKeymap, type KeymapCommand, type KeymapCommandId, type ResolvedKeymap } from '../../../../state/keymap';
 import { useDigestEnabled, usePrefsContext } from '../../../../state/prefs';
+import { AlertCircleIcon, GlobeIcon, LockIcon, RefreshIcon } from '../../icons';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
 /** `digest` bindings are listed only while Settings › Digest is on. */
-type Binding = { keys: string; chords?: string[]; label: string; digest?: true };
+type Binding = { keys: string; label: string; chord?: Chord; digest?: true };
 type Group = { title: string; bindings: Binding[] };
+const KEYMAP_GROUPS = ['navigation', 'panes', 'threads', 'agent'] as const;
+const GROUP_TITLES = { navigation: 'Navigation', panes: 'Panes', threads: 'Threads' };
 
-function chord(...parts: string[]) {
-  const name = parts[parts.length - 1];
-  const codes: Record<string, string> = { enter: 'Enter', ',': 'Comma', '\\': 'Backslash' };
-  const code = codes[name] ?? (/^[A-Z]$/.test(name) ? `Key${name}` : /^\d$/.test(name) ? `Digit${name}` : name);
-  const chords = (parts.includes('mod') ? ['Meta', 'Ctrl'] : ['']).map(primary => {
-    const mods = [primary, parts.includes('ctrl') && 'Ctrl', parts.includes('alt') && 'Alt', parts.includes('shift') && 'Shift'];
-    return [...mods.filter(Boolean), code].join('+');
-  });
-  return { keys: kbd(...parts), chords };
+const FIXED_GROUPS: Group[] = [
+  {
+    title: 'Composer',
+    bindings: [
+      { keys: kbd('enter'), chord: 'Enter', label: 'Send message' },
+      { keys: kbd('shift', 'enter'), chord: 'Shift+Enter', label: 'New line; continues a list, quote or code block' },
+      { keys: kbd('enter'), label: 'New line in a code block' },
+      { keys: kbd('alt', 'enter'), chord: 'Alt+Enter', label: 'Steer queued messages into the running reply' },
+      { keys: kbd('mod', 'enter'), chord: 'Mod+Enter', label: 'Send as a new branch' },
+    ],
+  },
+  {
+    title: 'Command palette',
+    bindings: [
+      { keys: '↑ ↓', label: 'Move highlight' },
+      { keys: kbd('enter'), label: 'Run selected command' },
+      { keys: 'Esc', label: 'Close palette' },
+    ],
+  },
+  {
+    // Typed in the composer, not pressed: kept apart from the shortcuts.
+    title: 'Slash commands',
+    bindings: [
+      { keys: '/fanout a; b; c', label: 'Fan out into branches' },
+      { keys: '/btw <msg>', label: 'Branch with this message' },
+    ],
+  },
+];
+
+function visibleInBuild(command: KeymapCommand): boolean {
+  return !command.profile || PROFILE_PAGE_ENABLED;
 }
 
-/** Every shortcut by group; the agent's two (DESIGN-v2 §1.2) carry its name. */
+/** Settings search uses the same labels, groups and build flags as the page. */
 export function shortcutGroups(name: string): Group[] {
   return [
-    {
-      title: 'Navigation',
-      bindings: [
-        { ...chord('mod', 'K'), label: 'Open command palette' },
-        { ...chord('shift', 'mod', 'H'), label: 'Home' },
-        { ...chord('mod', '1'), label: 'Dashboard' },
-        { ...chord('mod', 'M'), label: 'Map' },
-        { ...chord('mod', 'D'), label: 'Thread digest', digest: true },
-        { ...chord('mod', 'O'), label: 'Workspaces' },
-        { ...chord('mod', ','), label: 'Settings' },
-        { ...chord('mod', 'J'), label: `Open ${name}` },
-        { ...chord('shift', 'mod', 'J'), label: `${name}: Today` },
-      ],
-    },
-    {
-      title: 'Panes',
-      bindings: [
-        { ...chord('mod', 'W'), label: 'Close focused pane' },
-        { ...chord('mod', 'T'), label: 'New thread' },
-        { ...chord('shift', 'mod', 'T'), label: 'New blank branch from focused pane' },
-        { ...chord('mod', '\\'), label: 'Open next chat not yet in a pane' },
-        { ...chord('ctrl', 'Tab'), label: 'Cycle to next pane' },
-        { ...chord('ctrl', 'shift', 'Tab'), label: 'Cycle to previous pane' },
-      ],
-    },
-    {
-      title: 'Composer',
-      bindings: [
-        { ...chord('enter'), label: 'Send message' },
-        { ...chord('shift', 'enter'), label: 'New line; continues a list, quote or code block' },
-        { ...chord('enter'), label: 'New line in a code block' },
-        { ...chord('alt', 'enter'), label: 'Steer queued messages into the running reply' },
-        { ...chord('mod', 'enter'), label: 'Send as a new branch' },
-      ],
-    },
-    {
-      title: 'Command palette',
-      bindings: [
-        { keys: '↑ ↓', label: 'Move highlight' },
-        { ...chord('enter'), label: 'Run selected command' },
-        { keys: 'Esc', label: 'Close palette' },
-      ],
-    },
-    {
-      // Typed in the composer, not pressed: kept apart from the shortcuts.
-      title: 'Slash commands',
-      bindings: [
-        { keys: '/fanout a; b; c', label: 'Fan out into branches' },
-        { keys: '/btw <msg>', label: 'Branch with this message' },
-      ],
-    },
+    ...KEYMAP_GROUPS.map(group => ({
+      title: group === 'agent' ? name : GROUP_TITLES[group],
+      bindings: KEYMAP_COMMANDS.filter(command => command.group === group && visibleInBuild(command)).map(command => ({
+        label: keymapLabel(command, name), keys: command.default ? formatChord(command.default) : '', digest: 'digest' in command ? command.digest : undefined,
+      })),
+    })),
+    ...FIXED_GROUPS,
   ];
 }
 
-export function dictationShortcutConflict(key: string, groups: Group[]): string | null {
+function KeyCaps({ parts }: { parts: string[] }) {
+  return parts.map((part, index) => <kbd key={`${index}-${part}`}>{part}</kbd>);
+}
+
+function displayParts(display: string): string[] {
+  return display.startsWith('/') ? [display] : display.match(/[⌃⌥⇧⌘]|[^+ ⌃⌥⇧⌘]+/gu) ?? [];
+}
+
+/** Dictate stores physical codes; resolve them with the keymap's layout conversion. */
+function dictationChord(key: string): Chord | null {
+  const parts = key.split('+');
+  return chordFromEvent(new KeyboardEvent('keydown', {
+    code: parts.pop(), metaKey: parts.includes('Meta'), ctrlKey: parts.includes('Ctrl'),
+    altKey: parts.includes('Alt'), shiftKey: parts.includes('Shift'),
+  }));
+}
+
+export function dictationShortcutConflict(key: string, keymap: ResolvedKeymap, name: string): string | null {
   const display = formatDictationShortcut(key);
   if (key === 'Ctrl+Space' || key === 'Ctrl+Alt+Space') return `${display} switches input sources.`;
-  const binding = groups.flatMap(group => group.bindings).find(item => item.chords?.includes(key));
-  if (binding) return `${display} is already used for “${binding.label}”.`;
+  const chord = dictationChord(key);
+  const holder = chord && keymap.commandOf(chord);
+  const command = holder && keymapCommand(holder);
+  if (command) return `${display} is already used for “${keymapLabel(command, name)}”.`;
+  const composer = chord && FIXED_GROUPS[0].bindings.find(binding => binding.chord === chord);
+  if (composer) return `${display} is already used for “${composer.label}”.`;
   if (['Space', 'Enter', 'Escape', 'Tab'].includes(key)) return `${display} is reserved for typing or navigation.`;
   return parseDictationShortcut(key) ? null : 'Choose a modifier alone or hold a modifier with another key.';
 }
 
-function DictateRow({ groups }: { groups: Group[] }) {
+function DictateRow({ keymap, name }: { keymap: ResolvedKeymap; name: string }) {
   const context = usePrefsContext();
   const shortcut = context?.prefs.dictationShortcut ?? DEFAULT_DICTATION_SHORTCUT;
   const [recording, setRecording] = useState(false);
@@ -101,7 +109,7 @@ function DictateRow({ groups }: { groups: Group[] }) {
   };
   const finish = (key: string) => {
     setRecording(false);
-    const conflict = dictationShortcutConflict(key, groups);
+    const conflict = dictationShortcutConflict(key, keymap, name);
     if (conflict) setError(conflict);
     else save({ ...shortcut, key });
   };
@@ -122,7 +130,7 @@ function DictateRow({ groups }: { groups: Group[] }) {
       aria-label={recording ? 'Press keys…' : `Record dictation shortcut (${display})`} data-dictation-recording={recording || undefined}
       onClick={event => { event.currentTarget.focus(); single.current = null; setError(''); setRecording(true); }} onBlur={() => setRecording(false)}
       onKeyDown={record} onKeyUp={record}>
-      {recording ? 'Press keys…' : (display.match(/[⌃⌥⇧⌘]|[^+ ⌃⌥⇧⌘]+/gu) ?? []).map(part => <kbd key={part}>{part}</kbd>)}
+      {recording ? 'Press keys…' : <KeyCaps parts={displayParts(display)} />}
     </button>
     <Segmented<DictationShortcut['mode']> label="Dictation shortcut mode" opts={[{ label: 'Hold', value: 'hold' }, { label: 'Toggle', value: 'toggle' }]}
       value={shortcut.mode} onChange={mode => save({ ...shortcut, mode })} />
@@ -133,21 +141,104 @@ function DictateRow({ groups }: { groups: Group[] }) {
   </SettingsRow>;
 }
 
+type RecordingResult = { chord: Chord; reason: string } | { chord: Chord; holder: KeymapCommandId };
+
+function KeymapRow({ command, keymap, name }: { command: KeymapCommand & { id: KeymapCommandId }; keymap: ResolvedKeymap; name: string }) {
+  const context = usePrefsContext();
+  const button = useRef<HTMLButtonElement>(null);
+  const [recording, setRecording] = useState(false);
+  const [result, setResult] = useState<RecordingResult | null>(null);
+  const label = keymapLabel(command, name);
+  const chord = keymap.chordOf(command.id);
+  const save = (value: Chord | null) => {
+    context?.setPref('keybindings', assignChord(context.prefs.keybindings, command.id, value).overrides);
+    setResult(null);
+    setRecording(false);
+    button.current?.focus();
+  };
+  const cancel = (event: ReactKeyboardEvent) => {
+    if (event.key !== 'Escape' && event.code !== 'Escape') return false;
+    event.preventDefault();
+    event.stopPropagation();
+    setRecording(false);
+    setResult(null);
+    button.current?.focus();
+    return true;
+  };
+  const record = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!recording && !result) return;
+    event.stopPropagation();
+    if (event.repeat || isImeComposing(event)) return;
+    if (cancel(event) || !recording) return;
+    event.preventDefault();
+    const next = chordFromEvent(event.nativeEvent);
+    if (!next) return;
+    setRecording(false);
+    const dictate = context?.prefs.dictationShortcut ?? DEFAULT_DICTATION_SHORTCUT;
+    const reason = next === dictationChord(dictate.key) ? 'Dictate' : reservedChord(next, command.id);
+    if (reason) { setResult({ chord: next, reason }); return; }
+    const holder = keymap.commandOf(next);
+    if (holder && holder !== command.id) { setResult({ chord: next, holder }); return; }
+    save(next);
+  };
+  return <SettingsRow className="settings-shortcut-row"
+    label={<>{keymap.changed(command.id) && <span className="settings-shortcut-row__changed" aria-label="Changed" />}{label}</>}
+    control={<div className="settings-shortcut-row__controls">
+      <button ref={button} type="button" className="t-text-btn settings-shortcut-row__keys settings-shortcut-row__record"
+        aria-label={recording ? `Press keys… for ${label}` : `Record shortcut for ${label} (${chord ? formatChord(chord) : 'no key'})`}
+        data-recording={recording || undefined} data-empty={!chord || undefined}
+        onClick={() => { button.current?.focus(); setResult(null); setRecording(true); }}
+        onBlur={() => setRecording(false)} onKeyDown={record}>
+        {recording ? 'Press keys…' : chord ? <KeyCaps parts={chordParts(chord)} /> : 'Add'}
+      </button>
+      {keymap.changed(command.id) && <HoverTip label={`Reset to ${command.default ? formatChord(command.default) : 'no key'}`}>
+        <button type="button" className="t-icon-btn"
+          aria-label={`Reset to ${command.default ? formatChord(command.default) : 'no key'}`} onClick={() => save(command.default)}>
+          <RefreshIcon size={14} />
+        </button>
+      </HoverTip>}
+    </div>}>
+    {result && <div className="settings-shortcut-row__message" role={'reason' in result ? 'alert' : 'status'}
+      onKeyDown={event => { cancel(event); }}>
+      {'reason' in result ? <LockIcon size={14} /> : <AlertCircleIcon size={14} />}
+      <span className="settings-shortcut-row__keys"><KeyCaps parts={chordParts(result.chord)} /></span>
+      {'reason' in result ? result.reason : <>
+        {keymapLabel(keymapCommand(result.holder)!, name)}
+        <button type="button" className="t-text-btn" onClick={() => save(result.chord)}>Replace</button>
+        <kbd>Esc</kbd>
+      </>}
+    </div>}
+    {chord && !getElectron() && browserOwns(chord) && <div className="settings-shortcut-row__message">
+      <GlobeIcon size={14} /> A browser tab keeps this key
+    </div>}
+  </SettingsRow>;
+}
+
 export function ShortcutsPane() {
   const name = useCompanionName();
   const digestEnabled = useDigestEnabled();
-  const groups = shortcutGroups(name);
+  const context = usePrefsContext();
+  const keymap = useKeymap();
   return (
     <>
-      {groups.map((g) => (
+      {keymap.changedCount > 0 && <div className="settings-shortcuts-changes">
+        <span>{keymap.changedCount} changed</span>
+        <button type="button" className="t-text-btn" onClick={() => context?.setPref('keybindings', {})}>Reset all</button>
+      </div>}
+      {KEYMAP_GROUPS.map(group => <SettingsSection key={group} title={group === 'agent' ? name : GROUP_TITLES[group]}>
+        {KEYMAP_COMMANDS.filter(command => command.group === group && visibleInBuild(command) && (digestEnabled || !('digest' in command))).map(command =>
+          <KeymapRow key={command.id} command={command} keymap={keymap} name={name} />)}
+      </SettingsSection>)}
+      {FIXED_GROUPS.map((g) => (
         <SettingsSection key={g.title} title={g.title}>
-          {g.bindings.filter((b) => digestEnabled || !b.digest).map((b, i) => (
+          {g.bindings.map((b, i) => (
             <SettingsRow key={i} className="settings-shortcut-row" label={b.label}
-              control={<span className="settings-shortcut-row__keys" aria-label={b.keys}>
-                {(b.keys.startsWith('/') ? [b.keys] : b.keys.match(/[⌃⌥⇧⌘]|[^+ ⌃⌥⇧⌘]+/gu) ?? []).map((key) => <kbd key={key}>{key}</kbd>)}
-              </span>} />
+              control={<div className="settings-shortcut-row__controls">
+                <span className="settings-shortcut-row__keys" aria-label={b.keys}><KeyCaps parts={displayParts(b.keys)} /></span>
+                <LockIcon size={12} aria-label="Fixed shortcut" />
+              </div>} />
           ))}
-          {g.title === 'Composer' && <DictateRow groups={groups} />}
+          {g.title === 'Composer' && <DictateRow keymap={keymap} name={name} />}
         </SettingsSection>
       ))}
     </>

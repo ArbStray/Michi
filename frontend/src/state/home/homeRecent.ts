@@ -1,9 +1,11 @@
 import type { ChatNodeState, Project } from '../chatTypes';
 import { hasUnseenCompletion } from '../completionFacts';
-import { isListedThread, isVisibleConversationNode } from '../conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../conversationVisibility';
 import { threadDisplayTitle } from '../displayTitle';
 import { isSystemWorkspace } from '../assistant/systemWorkspace';
 import { buildBranchChildrenOf } from '../tree';
+import { nodeAwaiting } from '../spaceConversations/liveStatus';
+import { latestTreeOverview } from '../treeOverview';
 
 /** A conversation on Home's "Jump back in" (Q46): one card that opens it. */
 export interface HomeRecentThread {
@@ -11,6 +13,7 @@ export interface HomeRecentThread {
   treeId: string;
   rootNodeId: string;
   workspaceName: string;
+  backendConnectionId?: string;
   title: string;
   /**
    * What the conversation's own agent last wrote about a turn (the newest
@@ -19,6 +22,7 @@ export interface HomeRecentThread {
   overview: string | null;
   /** A turn of it is running now. */
   running: boolean;
+  waiting: boolean;
   /** A reply finished that the user has not looked at. */
   unread: boolean;
   /** Michi started it (one of its delegations). */
@@ -28,19 +32,24 @@ export interface HomeRecentThread {
 }
 
 type HomeNode = Pick<ChatNodeState, 'kind' | 'status' | 'deletedAt' | 'title' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId' | 'temporary'
-  | 'branchOverviewEntries' | 'completionSeq' | 'seenCompletionSeq' | 'lastAssistantAt' | 'viewedAt'> & Partial<Pick<ChatNodeState, 'messages'>>;
+  | 'branchOverviewEntries' | 'completionSeq' | 'seenCompletionSeq' | 'lastAssistantAt' | 'viewedAt' | 'pendingPermission' | 'pendingUserInput'> & Partial<Pick<ChatNodeState, 'messages' | 'botId'>>;
 
 /**
  * The user's most recently active conversations across their workspaces
  * (Tree.lastActiveAt, as ⌘K's Recent), newest first: the threads their lists
  * show, less temporary chats (Home recommends; it is not a list the user
- * looks things up in), with what each card says about it. `michiStarted`
+ * looks things up in) and Bots' conversations (they live in Bot mode), with
+ * what each card says about it. `michiStarted`
  * holds the node ids of the conversations Michi started.
  */
 export function selectHomeRecent(
   projects: readonly Project[],
   nodes: Readonly<Record<string, HomeNode | undefined>>,
-  { limit = 3, michiStarted = new Set<string>() }: { limit?: number; michiStarted?: ReadonlySet<string> } = {},
+  { limit = 3, michiStarted = new Set<string>(), waitingNodes = new Set<string>() }: {
+    limit?: number;
+    michiStarted?: ReadonlySet<string>;
+    waitingNodes?: ReadonlySet<string>;
+  } = {},
 ): HomeRecentThread[] {
   const found: HomeRecentThread[] = [];
   for (const project of projects) {
@@ -48,12 +57,13 @@ export function selectHomeRecent(
     let childrenOf: ReadonlyMap<string, readonly string[]> | null = null;
     for (const tree of project.trees) {
       const root = nodes[tree.rootNodeId];
-      if (!isListedThread(tree, root) || root?.temporary) continue;
+      if (!isSidebarListedThread(tree, root) || root?.temporary) continue;
       childrenOf ??= buildBranchChildrenOf(project.edges);
       let running = false;
+      let waiting = false;
       let unread = false;
       let startedByMichi = false;
-      let overview: { at: number; text: string } | null = null;
+      const overview = latestTreeOverview(tree.rootNodeId, childrenOf, nodes);
       const seen = new Set<string>();
       const stack = [tree.rootNodeId];
       while (stack.length > 0) {
@@ -62,14 +72,11 @@ export function selectHomeRecent(
         seen.add(id);
         const node = nodes[id];
         if (!node || node.deletedAt) continue;
-        if (isVisibleConversationNode(node)) {
+        if (isSidebarConversationNode(node)) {
           running ||= node.status === 'streaming';
+          waiting ||= !!nodeAwaiting(node) || waitingNodes.has(id);
           unread ||= node.kind !== 'digest' && hasUnseenCompletion(node);
           startedByMichi ||= michiStarted.has(id);
-          const entries = node.branchOverviewEntries ?? [];
-          // Legacy entries have no time (0): the last one of a branch stands for it.
-          const last = entries.reduce<{ at: number; text: string } | null>((best, entry) => (entry.text.trim() && (!best || entry.at >= best.at) ? entry : best), null);
-          if (last && (!overview || last.at > overview.at)) overview = last;
         }
         for (const child of childrenOf.get(id) ?? []) stack.push(child);
       }
@@ -78,9 +85,11 @@ export function selectHomeRecent(
         treeId: tree.id,
         rootNodeId: tree.rootNodeId,
         workspaceName: project.name,
+        backendConnectionId: project.backendConnectionId,
         title: threadDisplayTitle(tree, root, 'Untitled'),
-        overview: overview ? overview.text.trim() : null,
+        overview,
         running,
+        waiting,
         unread,
         startedByMichi,
         at: tree.lastActiveAt ?? tree.createdAt ?? 0,
@@ -109,7 +118,8 @@ export function homeWhen(at: number, now: number): string {
 }
 
 /** The card's small status line: what the thread is doing, or when it was last active. */
-export function homeRecentStatus(thread: Pick<HomeRecentThread, 'running' | 'unread' | 'startedByMichi' | 'at'>, now: number, name: string): string {
+export function homeRecentStatus(thread: Pick<HomeRecentThread, 'running' | 'waiting' | 'unread' | 'startedByMichi' | 'at'>, now: number, name: string): string {
+  if (thread.waiting) return 'Needs you';
   if (thread.running) return thread.startedByMichi ? `Started by ${name} · running` : 'Running';
   const when = homeWhen(thread.at, now);
   if (thread.unread) return `Done · ${when === 'Just now' || when === 'Yesterday' ? when.toLowerCase() : when}`;

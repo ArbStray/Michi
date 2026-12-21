@@ -3,7 +3,7 @@ import type { Tree, ChatNodeState, ProjectEdge, Project } from './chatTypes';
 import { buildBranchChildrenOf, isBranchEdge, type TreeNode } from './tree';
 import { cachedBranchChildrenOf, cachedBranchTargetsOf } from './branchChildrenCache';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
-import { isListedThread, isVisibleConversationNode } from './conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread, isVisibleConversationNode } from './conversationVisibility';
 import { EVERY_JOB_ROW, newestJobRuns, recentKindOf, type JobRowShown } from './conversationOrigin';
 import { hasUnseenCompletion } from './completionFacts';
 import { nodeAwaiting } from './spaceConversations/liveStatus';
@@ -15,7 +15,7 @@ type ExpandedMaps = Prefs['sidebarExpanded'];
 /** The threads of `project` that Select all takes: the ones the sidebar lists, merge chats aside. */
 export function selectableTreeIds(project: Pick<Project, 'trees'>, nodes: Record<string, ChatNodeState>): string[] {
   return project.trees
-    .filter((tree) => tree.kind !== 'merge' && isListedThread(tree, nodes[tree.rootNodeId]))
+    .filter((tree) => tree.kind !== 'merge' && isSidebarListedThread(tree, nodes[tree.rootNodeId]))
     .map((tree) => tree.id);
 }
 
@@ -344,11 +344,11 @@ export function workspaceAttention(
   questions: ReadonlySet<string> = NO_QUESTIONS,
 ): RowAttention {
   const children = childrenOf ?? buildBranchChildrenOf(project.edges);
-  const isAlive = (id: string) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]);
+  const isAlive = (id: string) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]);
   const perNode = (id: string) => nodeAttention(id, nodes[id], focusedNodeId, now, questions);
   let best: RowAttention = 'none';
   for (const tree of project.trees) {
-    if (!isListedThread(tree, nodes[tree.rootNodeId])) continue;
+    if (!isSidebarListedThread(tree, nodes[tree.rootNodeId])) continue;
     best = maxAttention(best, subtreeAttention(tree.rootNodeId, project.edges, isAlive, perNode, children));
     if (best === 'waiting') return best;
   }
@@ -456,7 +456,7 @@ function projectUnreadCount(
   let count = 0;
   const seen = new Set<string>();
   for (const tree of project.trees) {
-    if (!isListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
+    if (!isSidebarListedThread(tree, nodes[tree.rootNodeId]) || recentKindOf(nodes[tree.rootNodeId]) !== 'yours') continue;
     const stack = [tree.rootNodeId];
     while (stack.length > 0) {
       const id = stack.pop()!;
@@ -465,7 +465,7 @@ function projectUnreadCount(
       const node = nodes[id];
       // A deleted node's subtree leaves the list with it (buildTree's isAlive).
       if (node?.deletedAt) continue;
-      if (node && isVisibleConversationNode(node) && isNodeUnread(node, focusedNodeId)) count++;
+      if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) count++;
       for (const child of childrenOf.get(id) ?? []) stack.push(child);
     }
   }
@@ -591,7 +591,7 @@ export function treeHasUnread(
   childrenOf?: ReadonlyMap<string, readonly string[]>,
 ): boolean {
   const root = nodes[tree.rootNodeId];
-  if (root && isVisibleConversationNode(root) && isNodeUnread(root, focusedNodeId)) return true;
+  if (root && isSidebarConversationNode(root) && isNodeUnread(root, focusedNodeId)) return true;
   // Use the shared map when provided; otherwise build one locally.
   const children: ReadonlyMap<string, readonly string[]> =
     childrenOf ?? buildBranchChildrenOf(edges);
@@ -604,7 +604,7 @@ export function treeHasUnread(
     const node = nodes[id];
     // Deleted branches are in the trash, not under the thread (buildTree's isAlive).
     if (node?.deletedAt) continue;
-    if (node && isVisibleConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
+    if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
     for (const child of children.get(id) ?? []) stack.push(child);
   }
   return false;
@@ -624,7 +624,7 @@ export function branchSubtreeHasUnread(
   while (stack.length > 0) {
     const child = stack.pop()!;
     const node = nodes[child.nodeId];
-    if (node && isVisibleConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
+    if (node && isSidebarConversationNode(node) && isNodeUnread(node, focusedNodeId)) return true;
     for (const grandchild of child.children) stack.push(grandchild);
   }
   return false;
@@ -643,6 +643,6 @@ export function workspaceHasUnread(
   childrenOf?: ReadonlyMap<string, readonly string[]>,
 ): boolean {
   const children = childrenOf ?? buildBranchChildrenOf(project.edges);
-  return project.trees.some((tree) => isListedThread(tree, nodes[tree.rootNodeId])
+  return project.trees.some((tree) => isSidebarListedThread(tree, nodes[tree.rootNodeId])
     && treeHasUnread(tree, project.edges, nodes, focusedNodeId, children));
 }

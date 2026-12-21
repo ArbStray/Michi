@@ -36,7 +36,7 @@ import { useReviewSheetIds, withoutCoveredWidths } from './review/reviewSheets';
 import { ChatReviewToggle } from './review/ChatReviewToggle';
 
 import type { PageId } from '../../state/commands';
-import { kbd } from '../../lib/platform';
+import { useCommandKey } from '../../state/keymapDisplay';
 import { pageBackground } from '../../lib/pageBackground';
 import { ArtifactsIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, ColumnsIcon, PagesIcon, PlusIcon, SearchIcon } from './icons';
 import { useSpaceTopbar } from '../../state/pages/spaceTopbar';
@@ -133,6 +133,7 @@ export default function TerminalTopbar({
   /** Direct parent navigation, independent of back/forward history. */
   onAreaHome?: () => void;
 }) {
+  const commandKey = useCommandKey();
   const {
     activeProject,
     agentStatus,
@@ -359,7 +360,7 @@ export default function TerminalTopbar({
   // and Artifacts controls act on the conversations on screen, so they wait
   // until one is.
   const showsHome = page === 'home' || dashboardShowsHome;
-  const showWorkspaceControls = page !== 'scheduled' && page !== 'spaces' && page !== 'space' && !showsHome;
+  const showWorkspaceControls = page !== 'scheduled' && page !== 'bots' && page !== 'spaces' && page !== 'space' && !showsHome;
   // Home's temporary-chat switch is for the chat Home starts next: leaving
   // Home turns it off, so a later chat is never temporary by accident.
   const temporaryChat = useTemporaryChatDraft();
@@ -372,6 +373,11 @@ export default function TerminalTopbar({
     ? (activePanes.includes(focusedPane ?? '') && paneItems[focusedPane ?? '']?.kind !== 'browser'
       ? focusedPane : activePanes.find((id) => paneItems[id]?.kind !== 'browser'))
     : zoomedPane ?? pagePane;
+  // With one conversation on screen (a phone, Tabs, a zoomed pane) the button
+  // speaks for that one only, so another pane's short commands do not make it
+  // come and go. Map and Digest show none and speak for the open panes.
+  const workPanes = page === 'dashboard' && visibleWorkPane && !paneItems[visibleWorkPane]
+    ? [visibleWorkPane] : tabPanes ?? activePanes;
   // Michi pages are global, not thread-scoped: All threads is a bare label, a
   // workspace document gets a ‹ back crumb plus the Michi project's title
   // (MichiProjectCrumb, the only part of the topbar that follows Michi data).
@@ -405,7 +411,7 @@ export default function TerminalTopbar({
   });
 
   const showWorkspaceTitle =
-    page === 'workspaces' || page === 'scheduled' ||
+    page === 'workspaces' || page === 'scheduled' || page === 'bots' ||
     page === 'workspace-manage' ||
     page === 'threads' || page === 'spaces' || page === 'space' || page === 'settings' ||
     (!!activeProject && threadPage);
@@ -422,6 +428,7 @@ export default function TerminalTopbar({
     : page === 'digest' ? 'DIGEST'
     : page === 'workspaces' ? 'WORKSPACES'
     : page === 'scheduled' ? 'SCHEDULED'
+    : page === 'bots' ? 'BOTS'
     : page === 'settings' ? 'SETTINGS'
     : page === 'threads' ? 'ALL THREADS'
     : page === 'spaces' || page === 'space' ? 'PAGES'
@@ -610,7 +617,7 @@ export default function TerminalTopbar({
           onClick={navigation.onBack}
           disabled={!workspaceReady || !navigation.canBack}
           tooltip="Back"
-          tooltipKbd={kbd('mod', '[')}
+          tooltipKbd={commandKey('nav.back')}
           label="Navigate back"
         >
           <ChevronLeftIcon />
@@ -619,19 +626,19 @@ export default function TerminalTopbar({
           onClick={navigation.onForward}
           disabled={!workspaceReady || !navigation.canForward}
           tooltip="Forward"
-          tooltipKbd={kbd('mod', ']')}
+          tooltipKbd={commandKey('nav.forward')}
           label="Navigate forward"
         >
           <ChevronRightIcon />
         </TopbarIconButton>
         {/* After back/forward, in the same place with the sidebar open or closed. */}
         {showNewChat && (
-          <TopbarIconButton onClick={onNewThread!} tooltip="New thread" tooltipKbd={kbd('mod', 'T')} label="New thread" className="topbar-new-chat">
+          <TopbarIconButton onClick={onNewThread!} tooltip="New thread" tooltipKbd={commandKey('thread.new')} label="New thread" className="topbar-new-chat">
             <PlusIcon bold={phone} />
           </TopbarIconButton>
         )}
         {showSearch && (
-          <TopbarIconButton onClick={onOpenPalette!} disabled={!workspaceReady} tooltip="Search" tooltipKbd={kbd('mod', 'K')} label="Search" className="t-search-trigger">
+          <TopbarIconButton onClick={onOpenPalette!} disabled={!workspaceReady} tooltip="Search" tooltipKbd={commandKey('palette.toggle')} label="Search" className="t-search-trigger">
             <SearchIcon />
           </TopbarIconButton>
         )}
@@ -865,14 +872,14 @@ export default function TerminalTopbar({
             )}
             {page !== 'workspace-manage' && page !== 'workspaces'
               && page !== 'threads' && page !== 'spaces' && page !== 'space'
-              && page !== 'scheduled' && page !== 'settings' && (
+              && page !== 'scheduled' && page !== 'bots' && page !== 'settings' && (
               <span aria-hidden="true" style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>›</span>
             )}
             {page === 'workspace-manage' ? (
               <BreadcrumbBackButton onClick={() => _onNav('workspaces')}>
                 ‹ All workspaces
               </BreadcrumbBackButton>
-            ) : page === 'workspaces' ? null : page === 'scheduled' || page === 'settings' ? (
+            ) : page === 'workspaces' || page === 'bots' ? null : page === 'scheduled' || page === 'settings' ? (
               areaCrumb ? <CrumbTitle title={areaCrumb} /> : null
             ) : page === 'spaces' ? (
               spacesCrumb ? <CrumbTitle title={spacesCrumb} /> : null
@@ -965,9 +972,9 @@ export default function TerminalTopbar({
           )}
           {(page === 'space' || page === 'spaces') && <SpaceTopbarActions page={page} />}
           {/* Pane captions state each pane's work themselves; without them
-              (a phone, tabs, Map, Digest) this button speaks for the panes. */}
+              (a phone, tabs, Map, Digest) this button does (workPanes). */}
           {!showPaneCells && showWorkspaceControls && workspaceReady && !!activeProject && !inAssistant && (
-            <BackgroundWorkButton paneIds={tabPanes ?? activePanes} paneItems={paneItems}
+            <BackgroundWorkButton paneIds={workPanes} paneItems={paneItems}
               focusedId={visibleWorkPane || focusedPane || activePanes[0]} workspaceId={activeProject.id} />
           )}
           {showWorkspaceControls && !(phone && (page === 'dashboard' || threadPage)) && <ResponsiveToolbar>

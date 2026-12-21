@@ -20,7 +20,7 @@ import { Button } from '../../ui/controls';
 import { WorkspaceLocation } from '../../WorkspaceLocation';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { isSystemWorkspace } from '../../../state/assistant/systemWorkspace';
-import { isListedThread, isVisibleConversationNode } from '../../../state/conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../../../state/conversationVisibility';
 import { threadDisplayTitle } from '../../../state/displayTitle';
 import { threadTitle } from '../../../state/spaceConversations/liveStatus';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
@@ -41,13 +41,13 @@ import { InlineRenameInput } from '../../ui/InlineRenameInput';
 import './Workspaces.css';
 
 export function buildCard(p: Project, snapshot: Record<string, ChatNodeState>, streamingIds: ReadonlySet<string>, activeProjectId: string | null): WorkspaceCardData {
-  // Page helpers and Meta agent maintenance runs are not the user's conversations.
-  const liveIds = p.chatIds.filter((id) => !snapshot[id]?.deletedAt && isVisibleConversationNode(snapshot[id]));
+  // Page helpers and Meta agent maintenance runs are not the user's conversations; a Bot's are counted in Bot mode.
+  const liveIds = p.chatIds.filter((id) => !snapshot[id]?.deletedAt && isSidebarConversationNode(snapshot[id]));
   const liveCount = liveIds.length;
   const streaming = liveIds.filter((id) => streamingIds.has(id)).length;
   const digests = liveIds.filter((id) => snapshot[id]?.kind === 'digest').length;
 
-  const liveTrees = p.trees.filter((t) => isListedThread(t, snapshot[t.rootNodeId]));
+  const liveTrees = p.trees.filter((t) => isSidebarListedThread(t, snapshot[t.rootNodeId]));
   const sortedTrees = [...liveTrees].sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
   const threads: ThreadPreview[] = sortedTrees.slice(0, 3).map((t) => {
     const root = snapshot[t.rootNodeId];

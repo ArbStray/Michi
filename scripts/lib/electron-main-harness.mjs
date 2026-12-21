@@ -430,9 +430,16 @@ function createFakes(state, options) {
     modules: {
       electron,
       'node-pty': pty,
+      // Electron's fs without the asar shim; the harness has no archive.
+      'original-fs': fs,
       child_process: childProcess,
       'node:child_process': childProcess,
-      'fix-path': () => { state.log.push('fix-path'); },
+      'shell-path': {
+        shellPath() {
+          state.log.push('shell-path');
+          return options.shellPath ? options.shellPath() : Promise.resolve(process.env.PATH);
+        },
+      },
       'electron-devtools-installer/dist/downloadChromeExtension': {
         async downloadChromeExtension() { throw new Error('React DevTools must not be downloaded in tests'); },
       },

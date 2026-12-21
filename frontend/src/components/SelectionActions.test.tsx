@@ -2,7 +2,7 @@ import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DOCK_ROOM_VAR } from './selectionDockRoom';
-import SelectionActions, { dockClearance, placeDock, placeTouchPopup, selectionBridge, stickyPlacement, findMessageIdForRange, type SelectionActionsProps } from './SelectionActions';
+import SelectionActions, { dockClearance, measureRange, placeDock, placeTouchPopup, selectionBridge, stickyPlacement, findMessageIdForRange, type SelectionActionsProps } from './SelectionActions';
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
   return {
@@ -16,6 +16,10 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
     height,
     toJSON: () => ({}),
   } as DOMRect;
+}
+
+function rectValues(left: number, top: number, width: number, height: number) {
+  return { left, top, right: left + width, bottom: top + height, width, height };
 }
 
 describe('SelectionActions', () => {
@@ -70,6 +74,122 @@ describe('SelectionActions', () => {
       vi.advanceTimersByTime(80);
     });
   }
+
+  it('measures only the selected text nodes in a long conversation', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>outside</p>'.repeat(300);
+    document.body.append(container);
+    container.getBoundingClientRect = () => rect(50, 60, 100, 100);
+    const start = container.children[150].firstChild!;
+    const end = container.children[151].firstChild!;
+    const range = document.createRange();
+    range.setStart(start, 2);
+    range.setEnd(end, 4);
+    const intersects = vi.spyOn(range, 'intersectsNode');
+    expect(measureRange(range, container)).toEqual({
+      bounds: rectValues(40, 50, 160, 40),
+      highlightRects: [
+        rectValues(50, 60, 100, 8), rectValues(50, 72, 100, 18),
+        rectValues(50, 60, 100, 8), rectValues(50, 72, 100, 18),
+      ],
+    });
+    expect(intersects).toHaveBeenCalledTimes(2);
+    container.remove();
+  });
+
+  it('preserves element-offset boundaries, skipped text and the empty-rect fallback', () => {
+    const container = document.createElement('div');
+    container.innerHTML = '<p>before</p><p>selected <b style="user-select:none">skip</b><i>end</i></p><p>after</p>';
+    document.body.append(container);
+    const range = document.createRange();
+    range.setStart(container, 1);
+    range.setEnd(container, 2);
+    const rects = vi.spyOn(Range.prototype, 'getClientRects');
+    rects.mockClear();
+    expect(measureRange(range)?.highlightRects).toHaveLength(4);
+    expect(rects).toHaveBeenCalledTimes(2);
+    expect((rects.mock.contexts as Range[]).map(r => [r.startContainer.textContent, r.startOffset, r.endOffset]))
+      .toEqual([['selected ', 0, 9], ['end', 0, 3]]);
+    const clip = document.createElement('div');
+    clip.getBoundingClientRect = () => rect(800, 800, 20, 20);
+    expect(measureRange(range, clip)?.highlightRects).toEqual([rectValues(40, 50, 160, 40)]);
+    container.remove();
+  });
+
+  it('serializes only the owning pane and waits until settle to measure', () => {
+    render(<>{Array.from({ length: 4 }, (_, i) => <ContextHarness key={i} onBranch={vi.fn()} onComment={vi.fn()} />)}</>);
+    const selection = window.getSelection()!;
+    const stringify = vi.spyOn(selection, 'toString');
+    const measure = vi.spyOn(Range.prototype, 'getBoundingClientRect');
+    act(() => {
+      const range = document.createRange();
+      range.selectNodeContents(screen.getAllByText('immutable source text')[0]);
+      selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(stringify).toHaveBeenCalledTimes(1);
+    expect(measure).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(80); });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByRole('group', { name: 'Selection actions' })).toHaveLength(1);
+    stringify.mockRestore();
+  });
+
+  it('coalesces visible selection edits into one frame without resubscribing listeners', () => {
+    const capture = vi.fn();
+    render(<ContextHarness onBranch={vi.fn()} onComment={vi.fn()} captureSelectionContext={capture} />);
+    selectContextSource();
+    const measure = vi.spyOn(Range.prototype, 'getBoundingClientRect');
+    const subscribe = vi.spyOn(document, 'addEventListener');
+    measure.mockClear();
+    const selection = window.getSelection()!;
+    act(() => {
+      for (const end of [5, 7, 12]) {
+        const range = document.createRange();
+        range.setStart(screen.getByText('immutable source text').firstChild!, 0);
+        range.setEnd(range.startContainer, end);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      }
+    });
+    expect(measure).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenLastCalledWith('immutable so', expect.any(Range));
+    expect(subscribe.mock.calls.filter(([type]) => type === 'selectionchange')).toHaveLength(0);
+    measure.mockClear();
+    vi.mocked(Range.prototype.getBoundingClientRect).mockReturnValueOnce(rect(0, 0, 0, 0));
+    act(() => {
+      document.dispatchEvent(new Event('selectionchange'));
+      vi.advanceTimersByTime(20);
+    });
+    expect(screen.getByRole('group', { name: 'Selection actions' })).toBeTruthy();
+    expect(capture).toHaveBeenCalledTimes(2);
+    subscribe.mockRestore();
+  });
+
+  it.each([false, true])('still clips a selection with startOutside=%s', (startOutside) => {
+    const capture = vi.fn();
+    render(<>
+      <span style={{ userSelect: 'none' }}>before pane</span>
+      <ContextHarness onBranch={vi.fn()} onComment={vi.fn()} captureSelectionContext={capture} />
+      <span style={{ userSelect: 'none' }}>after pane</span>
+    </>);
+    const source = screen.getByText('immutable source text').firstChild!;
+    act(() => {
+      const range = document.createRange();
+      range.setStart(startOutside ? screen.getByText('before pane').firstChild! : source, 0);
+      const end = startOutside ? source : screen.getByText('after pane').firstChild!;
+      range.setEnd(end, end.textContent!.length);
+      window.getSelection()!.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      vi.advanceTimersByTime(80);
+    });
+    expect(screen.getByRole('group', { name: 'Selection actions' })).toBeTruthy();
+    const savedRange = capture.mock.calls[0][1] as Range;
+    expect(savedRange.toString()).toBe('immutable source text');
+  });
 
   it('lets the lit passage stand for the quote while composing', () => {
     const onComment = vi.fn();
@@ -634,12 +754,14 @@ describe('SelectionActions', () => {
     // (and sub-pixel rect noise nudges the top). The bar must not budge.
     lineRects = [rect(301.4, 201.2, 124, 18), rect(300, 223.1, 165, 18)];
     select(11);
+    act(() => { vi.advanceTimersByTime(20); });
     expect(bar.style.left).toBe(settled.left);
     expect(bar.style.top).toBe(settled.top);
 
     // A real extension — union centre jumps 90px — moves it.
     lineRects = [rect(300, 200, 300, 18), rect(300, 222, 340, 18)];
     select(18);
+    act(() => { vi.advanceTimersByTime(20); });
     expect(bar.style.left).toBe('330px');
   });
 
@@ -910,9 +1032,20 @@ describe('SelectionActions', () => {
 
     fireEvent.wheel(bridge()!, { deltaY: 120 });
     expect(scrollBy).toHaveBeenCalledWith({ left: 0, top: 120 });
+    fireEvent.wheel(document.querySelector('.sel-actions-term-bar')!, { deltaY: -2, deltaMode: 1 });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 0, top: -32 });
 
     select('touch');
     expect(bridge()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+    fireEvent.wheel(document.querySelector('.sel-actions-term-composer')!, { deltaY: 80 });
+    expect(scrollBy).toHaveBeenLastCalledWith({ left: 0, top: 80 });
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperties(textarea, { scrollHeight: { value: 200 }, clientHeight: { value: 40 } });
+    textarea.style.overflowY = 'auto';
+    scrollBy.mockClear();
+    fireEvent.wheel(textarea, { deltaY: 80 });
+    expect(scrollBy).not.toHaveBeenCalled();
   });
 });
 
@@ -1060,12 +1193,13 @@ describe('SelectionActions on a phone', () => {
 
   describe('saving a comment', () => {
     afterEach(() => { delete (window as { visualViewport?: unknown }).visualViewport; });
-    const saveComment = () => {
+    const saveComment = (submit: 'tap' | 'enter' = 'tap') => {
       render(<Harness />);
       select('touch');
       fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
       fireEvent.change(document.querySelector('.sel-actions-popup textarea')!, { target: { value: 'a note' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
+      if (submit === 'enter') fireEvent.keyDown(screen.getByRole('textbox', { name: 'Comment' }), { key: 'Enter' });
+      else fireEvent.click(screen.getByRole('button', { name: 'Save comment' }));
     };
 
     it('lowers the on-screen keyboard instead of moving it to the composer', () => {
@@ -1075,9 +1209,16 @@ describe('SelectionActions on a phone', () => {
       expect(document.activeElement).toBe(document.body);
     });
 
-    it('hands a hardware keyboard to the composer', () => {
+    it.each(['tap', 'enter'] as const)('ends typing on %s even when the viewport does not report a keyboard', (submit) => {
+      const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+      saveComment(submit);
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it('ends typing when visualViewport is unavailable', () => {
       saveComment();
-      expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
+      expect(document.activeElement).toBe(document.body);
     });
   });
 

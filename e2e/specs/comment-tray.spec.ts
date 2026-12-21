@@ -333,3 +333,33 @@ test("a sent row's chevron takes 40px on touch, short of the next row and the me
   // The text starts about 10px past where the last area ends (without the 32px rows, 0).
   expect(text.y).toBeGreaterThanOrEqual(buttons[2].bottom + 19);
 });
+
+test.describe('saving comments on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  for (const submit of ['tap', 'enter'] as const) {
+    test(`${submit} ends typing even without a visual viewport keyboard inset`, async ({ page }) => {
+      await boot(page);
+      // Android can resize both viewports; a keyboard can also still be opening.
+      // Neither case gives visualViewport a keyboard-height difference.
+      await page.locator('[data-msg-id="a1"] p').first().evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+      await page.getByRole('button', { name: 'Comment', exact: true }).tap();
+      const note = page.getByRole('textbox', { name: 'Comment', exact: true });
+      await expect(note).toBeFocused();
+      await note.fill('Check the cache key.');
+      if (submit === 'tap') await page.getByRole('button', { name: 'Save comment' }).tap();
+      else await note.press('Enter');
+      await expect(tray(page).getByRole('button', { name: 'Comment: Check the cache key.', exact: true })).toBeAttached();
+      await expect(note).toHaveCount(0);
+      await expect(page.getByRole('textbox', { name: 'Message', exact: true })).not.toBeFocused();
+      expect(await page.evaluate(() => document.activeElement?.matches('textarea, input, [contenteditable="true"]'))).toBe(false);
+    });
+  }
+});

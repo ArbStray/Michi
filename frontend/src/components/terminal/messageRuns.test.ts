@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeRunUsage, messageRunPositions } from './messageRuns';
+import { isEmptyCarriedPart, mergeRunUsage, messageRunPositions } from './messageRuns';
 import type { ChatMessage } from '../../state/chatTypes';
 
 const msg = (role: 'user' | 'assistant'): ChatMessage => ({ id: role, role, text: '', toolCalls: [] });
@@ -28,6 +28,20 @@ describe('messageRunPositions', () => {
     expect(messageRunPositions(messages.slice(0, 3))[1].runContinues).toBe(false);
     // The inherited-history divider still ends a run.
     expect(messageRunPositions(messages, 2)[3]).toMatchObject({ continuesRun: false, start: 3 });
+  });
+
+  it('joins the reply a continuation Michi sent started, and leaves out the empty part it carried on', () => {
+    const resumed: ChatMessage = { ...msg('user'), id: 'c1', autoContinue: { n: 1, of: 5, reason: 'throttled', fromTurnId: 't0' } };
+    const empty: ChatMessage = { ...msg('assistant'), id: 'a0' };
+    const answer: ChatMessage = { ...msg('assistant'), id: 'a1', text: 'Found it.' };
+    const messages = [msg('user'), empty, resumed, answer];
+    const positions = messageRunPositions(messages);
+    expect(positions[3]).toEqual({ continuesRun: true, runContinues: false, start: 1 });
+    expect(isEmptyCarriedPart(empty, positions[1])).toBe(true);
+    // The run's last part keeps its row, empty or not: it holds the meta or the failed line.
+    expect(isEmptyCarriedPart({ ...answer, text: '' }, positions[3])).toBe(false);
+    // A part that wrote something keeps its row.
+    expect(isEmptyCarriedPart({ ...empty, text: 'Searched.' }, positions[1])).toBe(false);
   });
 
   it('does not join across the inherited-history divider', () => {

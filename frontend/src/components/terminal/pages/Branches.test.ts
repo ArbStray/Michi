@@ -43,6 +43,18 @@ describe('buildBranchDocumentRows', () => {
     expect(rows.map((row) => row.nodeId)).toEqual(['root', 'said']);
   });
 
+  it('skips a Bot’s conversations: they show in Bot mode (owner 2026-12-18)', () => {
+    const nodes = {
+      root: node('root', { botId: 'bot-1' }),
+      branch: node('branch', { parentNodeId: 'root', botId: 'bot-1', title: 'Only the phone' }),
+    };
+    const edges = [{ source: 'root', target: 'branch', kind: 'branch' as const }];
+    expect(buildBranchDocumentRows('root', edges, nodes)).toEqual([]);
+    // The same thread, a person's.
+    const mine = { root: { ...nodes.root, botId: null }, branch: { ...nodes.branch, botId: null } };
+    expect(buildBranchDocumentRows('root', edges, mine).map((row) => row.nodeId)).toEqual(['root', 'branch']);
+  });
+
   it('derives the directory parentage from the same Markdown document order', () => {
     const documentRows = [
       { nodeId: 'root', depth: 0, title: 'Root', overview: null, entries: [], generated: false, streaming: false },

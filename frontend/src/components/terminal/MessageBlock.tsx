@@ -1,4 +1,4 @@
-import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, type AutoContinuePlan, type AutoContinueSource, type CrWakeSource, formatTokenCount, isCheckinNodeId, openingFence, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
+import { ASSISTANT_THREAD_MESSAGE_TITLE, closesFence, type AutoContinuePlan, type AutoContinueSource, type CrWakeSource, formatTokenCount, isCheckinNodeId, openingFence, THROTTLED_BACKOFF_MS, type DurableUserInput, type MarkdownFence, type ThreadMessagePlanSource, type ThreadMessageSource, type UsageCharge } from 'michi-shared';
 import { CrWakeComments } from './review/CrWakeComments';
 import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, animate, motion, useIsPresent, useReducedMotionConfig } from 'motion/react';
@@ -13,7 +13,7 @@ import { isSubagentActive } from '../../state/backgroundWork';
 import { isRunningStatus, isHiddenInternalTool, toolSpanMs } from './toolCallGrouping';
 import { AgentTurnContext, LineRun, LineWorkFold, MessageAgentRuns, useAgentTurnInfo, type LineRunItem } from './AgentLineBlocks';
 import { splitFinishedTurn } from './workFold';
-import { isPersonTranscriptMessage } from './messageRuns';
+import { isEmptyReply, isPersonTranscriptMessage } from './messageRuns';
 import { sameSteers, splitReplyAtSteers, steersAmong, SteerSlotContext, type ReplySegment, type SteerInterjection } from './steerPlacement';
 import { subagentTone, visibleGroupTools } from './subagents/subagentPresentation';
 import { MessageSubagentsMeta } from './subagents/SubagentRoster';
@@ -67,7 +67,7 @@ import { withoutDrawnBlocksCalls } from './chatBlocks/drawnBlocksCalls';
 import { SteeringReports } from './SteeringReports';
 import { streamingMarkdownBlocksEnabled } from './streamingMarkdownBlocksFlag';
 import { focusPaneComposer, openPaneModelPicker } from './paneFocus';
-import { BackoffSteps, autoContinueCaption, authNote, throttledOut, turnMachineName, waitingWords } from './failedTurnWait';
+import { BackoffBars, BackoffRail, autoContinueCaption, authNote, throttledFor, throttledOut, turnMachineName, waitingWords } from './failedTurnWait';
 import { requestRemoteAuthentication } from '../../state/remoteAuthentication';
 import { useBackendConnections } from '../../state/useBackendConnections';
 import { getKnownBackendConnections, isLocalConnectionId } from '../../config/backendConnections';
@@ -89,6 +89,7 @@ import { CompanionGlyph } from './companion/CompanionGlyph';
 import { BranchIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CodeReviewIcon, EditIcon, ForkIcon, KeyIcon, LockIcon, PlayIcon, RetryIcon, ServerIcon, SubagentIcon, TurningChevronRightIcon } from './icons';
 import { useMetaChatDecorations } from '../../state/metaChat/metaChatDecorations';
 import { formatMessageTime } from '../../lib/messageTime';
+import type { PaneCapabilities } from './paneCapabilities';
 import { CONTENT_LANG_HEAD, contentLang } from '../../lib/contentLang';
 import { useCopyFeedback } from '../../hooks/useCopyFeedback';
 import { isImeComposing } from '../../lib/ime';
@@ -240,6 +241,7 @@ function MessageActions({
   editRef,
   onBranch,
   usageInfo,
+  retries = 0,
   followUps,
   subagents,
 }: {
@@ -261,6 +263,8 @@ function MessageActions({
   editRef?: React.Ref<HTMLButtonElement>;
   onBranch?: () => void;
   usageInfo?: TurnUsageInfo | null;
+  /** Throttled tries Michi made before this answer came through: the meta text counts them. */
+  retries?: number;
   followUps?: FollowUpsToggle;
   /** The conversation's inline roster: the meta text counts it once all are Done. */
   subagents?: readonly SubagentInfo[];
@@ -329,12 +333,18 @@ function MessageActions({
           </HoverTip>
         )}
         {answer ? (
-          (time || usageText || !!subagents?.length) && (
+          (time || usageText || retries > 0 || !!subagents?.length) && (
             // Parts are joined by a CSS "·" (index.css), so a surface that
             // hides the usage part (the Meta agent window) leaves no stray dot.
             <span className="t-answer-meta__text" title={usageDetails || undefined}>
               {time && <span className="t-answer-meta__part">{time}</span>}
               {usageText && <span className="t-answer-meta__part" data-testid="turn-usage">{usageText}</span>}
+              {retries > 0 && (
+                <span className="t-answer-meta__part" data-testid="turn-retries"
+                  title={`Throttled ${retries === 1 ? 'once' : `${retries} times`}: Michi retried until the answer came through`}>
+                  {retries} {retries === 1 ? 'retry' : 'retries'}
+                </span>
+              )}
               {subagents && subagents.length > 0 && <MessageSubagentsMeta subagents={subagents} />}
             </span>
           )
@@ -1704,7 +1714,7 @@ interface RecoveryAction {
  *     force-respawn probe).
  *   - overloaded or a usage limit: Retry, with the other models to retry
  *     on and Switch model… in the ▾; a throttle Michi retried five times
- *     says so.
+ *     says how long it tried, with its five tries as dots.
  *   - refused (403): no action; a retry would be refused again.
  *   - anything else: Turn failed, with the message itself in view.
  * While Michi waits to continue the turn by itself (`plan`, backend
@@ -1712,8 +1722,8 @@ interface RecoveryAction {
  * waits for a time or a sign-in, not on the user.
  *   - limited: Usage limit reached · resumes at 14:05, Don't resume, with
  *     Retry now and the models in the ▾.
- *   - throttled: Throttled · retrying in 3:42, Retry now; Details draws the
- *     five backoff steps.
+ *   - throttled: Throttled · retrying in 3:42, Retry now; its tries are
+ *     dots on the line, and Details draws each wait as a bar.
  *   - auth: Auth expired on <machine> · resumes after sign-in, Sign in
  *     (the Topbar's sign-in terminal), with Resume now and Don't resume.
  * Don't resume withdraws the wait on the turn's backend: the line is then
@@ -1733,6 +1743,7 @@ function ErrorTail({
   workspaceId,
   plan,
   source,
+  trail,
   failedAt,
   backendConnectionId,
   onDecline,
@@ -1744,6 +1755,8 @@ function ErrorTail({
   plan?: AutoContinuePlan | null;
   /** The failed turn's request was Michi's continuation of the turn before it. */
   source?: AutoContinueSource;
+  /** When each throttled try behind the turn went out (failedTurnWait throttleTrail). */
+  trail?: readonly (number | undefined)[];
   failedAt?: number;
   /** The backend the turn ran on: its machine is the one to sign in. */
   backendConnectionId?: string;
@@ -1809,10 +1822,15 @@ function ErrorTail({
 
   // What failed, then where or what to do first. Connection: we already retried once, so say so.
   const limitedOrThrottled = errorKind === 'provider_overloaded' || errorKind === 'provider_limited';
+  const gaveUp = !wait && throttledOut(source) && (errorKind === 'provider_overloaded' || !errorKind);
+  // A throttle's tries, as dots on the line and bars in Details: those made, and the one it waits for.
+  const tries = wait?.reason === 'throttled'
+    ? { made: wait.n - 1, of: wait.of, progress: Math.min(1, Math.max(0, 1 - (wait.at - now) / (THROTTLED_BACKOFF_MS[wait.n - 1] ?? 1))) }
+    : gaveUp ? { made: source!.n, of: source!.of } : undefined;
   const [what, rest]: [string, string?] = wait
     ? waitingWords(wait, now, machine)
-    : throttledOut(source) && (errorKind === 'provider_overloaded' || !errorKind)
-      ? [`Still throttled after ${source!.of} tries`, 'this turn']
+    : gaveUp
+      ? ['Still throttled', throttledFor(source!.n)]
     : errorKind === 'provider_limited'
       ? ['Usage limit reached', 'this turn']
     : resumable
@@ -1900,8 +1918,7 @@ function ErrorTail({
       : undefined;
   const shownMessage = (wait || !resumable) && testState !== 'ok' ? errorMessage?.trim() || undefined : undefined;
   const raw = named ? shownMessage : undefined;
-  const backoff = wait?.reason === 'throttled' ? wait : undefined;
-  const hasDetails = !!note || !!raw || !!backoff;
+  const hasDetails = !!note || !!raw || !!tries;
 
   return (
     <div className="error-tail" data-tone={wait ? 'wait' : undefined}>
@@ -1913,6 +1930,7 @@ function ErrorTail({
             <span className="error-tail__what">{what}</span>
             {rest && <span className="error-tail__rest"><span aria-hidden="true"> · </span>{rest}</span>}
           </span>
+          {tries && <BackoffRail made={tries.made} of={tries.of} progress={tries.progress} />}
         </span>
         {shown && (
           <span className="error-tail__action">
@@ -1961,7 +1979,7 @@ function ErrorTail({
           <Reveal show={detailsOpen} scrollOnOpen={detailsByClick}
             find={{ probe: (query) => query.text(`${note ?? ''}\n${raw ?? ''}`), reveal: () => setDetailsOpen(true) }}>
             <div className="error-tail__body">
-              {backoff && <BackoffSteps plan={backoff} />}
+              {tries && <BackoffBars made={tries.made} of={tries.of} trail={trail} nextAt={wait?.reason === 'throttled' ? wait.at : undefined} />}
               {note && <p>{note}</p>}
               {raw && <pre className="term-scrollbar">{raw}</pre>}
             </div>
@@ -2015,6 +2033,7 @@ function ErrorTail({
 
 interface MessageBlockProps {
   m: ChatMessage;
+  messageTimes?: PaneCapabilities['messageTimes'];
   workspaceId?: string;
   nodeId?: string;
   backendConnectionId?: string;
@@ -2032,6 +2051,8 @@ interface MessageBlockProps {
   showThoughts: boolean;
   density: TerminalDensity;
   usageInfo?: TurnUsageInfo | null;
+  /** The run's last part: the throttled tries Michi made before its answer came through (meta line). */
+  retries?: number;
   isErrorTail?: boolean;
   errorMessage?: string;
   /** Runtime/storage/transport classification, including uncertain turn outcomes. */
@@ -2049,6 +2070,8 @@ interface MessageBlockProps {
   errorPlan?: AutoContinuePlan | null;
   /** Error tail: the failed turn's request was Michi's continuation (its user message's autoContinue). */
   errorSource?: AutoContinueSource;
+  /** Error tail: when each throttled try behind the turn went out. */
+  errorTrail?: readonly (number | undefined)[];
   errorFailedAt?: number;
   /** Error tail: Don't resume. */
   onDeclineContinuation?: () => Promise<void>;
@@ -2145,11 +2168,6 @@ interface MessageBlockProps {
 }
 
 const PLAN_SOURCE_TITLE = 'Sent by the multi-model plan you started';
-
-/** A finished reply with nothing to show: no answer, thought, plan, tool call or block. */
-function isEmptyReply(m: ChatMessage): boolean {
-  return !m.text.trim() && !m.thought && !m.plan?.length && m.toolCalls.length === 0 && !m.blocks?.length;
-}
 
 /**
  * "Results from 3 branches" (the synthesis wake), "Late result from 1 branch" (an addendum), "Answer from
@@ -2456,6 +2474,7 @@ function UserMessageLayer({ children }: { children: React.ReactNode }) {
 
 function MessageBlockInner({
   m,
+  messageTimes = 'actions',
   workspaceId,
   nodeId,
   backendConnectionId,
@@ -2471,6 +2490,7 @@ function MessageBlockInner({
   showThoughts,
   density,
   usageInfo,
+  retries = 0,
   isErrorTail,
   errorMessage,
   errorKind,
@@ -2481,6 +2501,7 @@ function MessageBlockInner({
   planStep,
   errorPlan,
   errorSource,
+  errorTrail,
   errorFailedAt,
   onDeclineContinuation,
   freshContext,
@@ -2916,6 +2937,7 @@ function MessageBlockInner({
           workspaceId={workspaceId}
           plan={errorPlan}
           source={errorSource}
+          trail={errorTrail}
           failedAt={errorFailedAt}
           backendConnectionId={backendConnectionId}
           onDecline={onDeclineContinuation}
@@ -2960,7 +2982,7 @@ function MessageBlockInner({
               message={m}
               index={index}
               contextNames={contextNames}
-              time={formatMessageTime(m.createdAt)}
+              time={messageTimes === 'actions' ? formatMessageTime(m.createdAt) : ''}
               copyText={copyText}
               onRetry={onRetry ? () => {
                 if (hasLaterMessages) setConfirmRetry(true);
@@ -2981,12 +3003,13 @@ function MessageBlockInner({
             answer
             pinned={!!pinned && !decorations}
             restVisible={actionsAtRest}
-            time={formatMessageTime(m.createdAt)}
+            time={messageTimes === 'actions' ? formatMessageTime(m.createdAt) : ''}
             copyText={copyText}
             // A failed turn's line has the action; the meta line does not repeat it.
             onRetry={isErrorTail ? undefined : onRetry}
             onBranch={onBranch}
             usageInfo={usageInfo}
+            retries={retries}
             followUps={followUpsToggle}
             subagents={rosterSubagents}
           />
@@ -3090,6 +3113,7 @@ function childAnchorsEqual(
 
 const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.m === next.m &&
+  (prev.messageTimes ?? 'actions') === (next.messageTimes ?? 'actions') &&
   prev.workspaceId === next.workspaceId &&
   prev.nodeId === next.nodeId &&
   prev.backendConnectionId === next.backendConnectionId &&
@@ -3105,6 +3129,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.editing === next.editing &&
   !!prev.turnRunning === !!next.turnRunning &&
   usageEqual(prev.usageInfo, next.usageInfo) &&
+  (prev.retries ?? 0) === (next.retries ?? 0) &&
   !!prev.isErrorTail === !!next.isErrorTail &&
   prev.errorMessage === next.errorMessage &&
   prev.errorKind === next.errorKind &&
@@ -3115,6 +3140,7 @@ const MessageBlock = React.memo(MessageBlockInner, (prev, next) =>
   prev.planStep === next.planStep &&
   prev.errorPlan === next.errorPlan &&
   prev.errorSource === next.errorSource &&
+  prev.errorTrail === next.errorTrail &&
   prev.errorFailedAt === next.errorFailedAt &&
   prev.onDeclineContinuation === next.onDeclineContinuation &&
   !!prev.freshContext === !!next.freshContext &&

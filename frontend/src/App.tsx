@@ -4,6 +4,7 @@ import TerminalShell from './components/terminal/TerminalShell';
 import { TOPBAR_HEIGHT } from './components/terminal/Topbar';
 import { followPhoneToast } from './components/toastPlacement';
 import { usePhoneLayout } from './hooks/usePhoneLayout';
+import { useDesktopShellChords } from './hooks/useDesktopShellChords';
 import { MichiLinkScope } from './components/terminal/assistant/AssistantLinks';
 import ApiKeyGate from './components/ApiKeyGate';
 import FirstRunSetup from './components/FirstRunSetup';
@@ -228,6 +229,7 @@ function AppToaster() {
 }
 
 function ShellSwitcher() {
+  useDesktopShellChords();
   return <TerminalShell />;
 }
 

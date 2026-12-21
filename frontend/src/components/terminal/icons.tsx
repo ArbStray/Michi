@@ -269,6 +269,15 @@ export function TaskItemIcon({ size, ...rest }: IconProps) {
   );
 }
 
+/** Nobody is on it (closed, not started): the empty ring. */
+export function EmptyRingIcon({ size, ...rest }: IconProps) {
+  return (
+    <svg {...base(size, rest, LINK_GRID)}>
+      <circle cx="7" cy="7" r="5" />
+    </svg>
+  );
+}
+
 export function RetryIcon({ size, ...rest }: IconProps) {
   return (
     <svg {...base(size, rest)}>

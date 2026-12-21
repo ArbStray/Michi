@@ -2,7 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import { useStructuralSelector } from '../../state/chatStore';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../state/chatTypes';
 import type { JobRowJob } from '../../state/conversationOrigin';
-import { isVisibleConversationNode } from '../../state/conversationVisibility';
+import { isSidebarConversationNode } from '../../state/conversationVisibility';
 import { useUnreadSelector } from '../../state/nodeStatusHooks';
 import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
@@ -47,7 +47,7 @@ export function ScheduledJobsFeed({ remoteConnectionIds }: { remoteConnectionIds
 }
 
 const childrenOfTree = (entry: ScheduledJobEntry) => cachedBranchChildrenOf(entry.project.edges);
-const aliveConversation = (nodes: Record<string, ChatNodeState>) => (id: string) => !nodes[id]?.deletedAt && isVisibleConversationNode(nodes[id]);
+const aliveConversation = (nodes: Record<string, ChatNodeState>) => (id: string) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]);
 
 /**
  * What the folded header says, as a folded workspace row does (WorkspaceRow):
@@ -223,7 +223,7 @@ export function ScheduledJobRow({ entry, geom, focusedNodeId, isActive, openStat
     return {
       // An unknown job is named by its newest run.
       fallback: rowLabel(treeName, root).text,
-      ownUnread: !!root && isVisibleConversationNode(root) && isNodeUnread(root, focusedNodeId),
+      ownUnread: !!root && isSidebarConversationNode(root) && isNodeUnread(root, focusedNodeId),
       treeUnread: treeHasUnread({ rootNodeId }, edges, nodes, focusedNodeId, childrenOf),
       attention: subtreeAttention(rootNodeId, edges, aliveConversation(nodes), (id) => nodeAttention(id, nodes[id], focusedNodeId, now, questions), childrenOf),
     };

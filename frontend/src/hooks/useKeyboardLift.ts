@@ -55,8 +55,7 @@ export function useKeyboardLift(active: boolean): { keyboard: KeyboardFit | null
   const liftForKeyboard = useCallback(() => {
     const viewport = window.visualViewport;
     if (!isIOS() || !viewport || Math.abs(viewport.scale - 1) > 0.01) return;
-    // Keep the form-bar allowance in useKeyboardInset's geometry, including
-    // before the first actual viewport report.
+    // Use useKeyboardInset's geometry before the first actual viewport report.
     const predicted = {
       height: window.innerHeight - rememberedHeight(),
       offsetTop: viewport.offsetTop,

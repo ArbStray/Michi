@@ -200,6 +200,14 @@ const unique = (paths: readonly string[]) => [...new Set(paths)];
  * that lead there, and the secrets MICHI_SECRETS names. Codex's sandbox
  * cannot read below a denied folder, so a Run whose worktree is in Michi's
  * data folder needs that folder split.
+ *
+ * A `package.json` stays readable in a folder that leads to a kept one:
+ * esbuild (Vite's config loader, Vitest, every `vite build`) reads the
+ * package.json of every folder above the file it bundles, not only the
+ * nearest. Denying the one in Michi's data folder stopped every Run whose
+ * worktree is inside it from running its tests (`Cannot read file
+ * "../../../../package.json": permission denied`). A sibling Run's worktree
+ * is not reached this way: it is denied as a whole folder.
  */
 function denyAround(dir: string, keep: readonly string[]): string[] {
   const within = keep.filter((root) => isWithinRoot(root, dir));
@@ -209,6 +217,7 @@ function denyAround(dir: string, keep: readonly string[]): string[] {
   let entries: string[] = [];
   try { entries = fs.readdirSync(dir); } catch { /* nothing to split */ }
   for (const name of entries) {
+    if (name === 'package.json') continue;
     const child = path.join(dir, name);
     if (!within.some((root) => isWithinRoot(root, child))) denied.push(child);
     else if (!within.includes(child)) denied.push(...denyAround(child, within));

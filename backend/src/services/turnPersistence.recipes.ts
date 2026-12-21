@@ -125,14 +125,20 @@ export const NODE_SQL = {
     WHERE id = ?`,
 
   /**
-   * A person's user message claims a conversation the person did not start
-   * (migration 0131) unless it is the node's first user message: another
-   * user row of the node is already stored. Params: positional (claimed_at, node id, message id).
+   * A person's user message in any node of a conversation the person did not
+   * start claims its root, the node holding the origin (migration 0131),
+   * unless it is the first user message of a node someone else opened: the
+   * root itself (the job's input, Michi's step) or a branch an agent spawned.
+   * A branch the person opened claims with its first message. Params:
+   * positional (claimed_at, node id, node id, message id).
    */
   claimByPersonMessage: `
     UPDATE nodes SET claimed_at = ?
-    WHERE id = ? AND origin IS NOT NULL AND claimed_at IS NULL
-      AND EXISTS (SELECT 1 FROM messages m WHERE m.node_id = nodes.id AND m.role = 'user' AND m.id <> ?)`,
+    WHERE id = (SELECT t.root_node_id FROM nodes b JOIN trees t ON t.id = b.tree_id AND t.workspace_id = b.workspace_id WHERE b.id = ?)
+      AND origin IS NOT NULL AND claimed_at IS NULL
+      AND EXISTS (SELECT 1 FROM nodes b WHERE b.id = ? AND (
+        (b.parent_node_id IS NOT NULL AND b.spawned_by_agent = 0)
+        OR EXISTS (SELECT 1 FROM messages m WHERE m.node_id = b.id AND m.role = 'user' AND m.id <> ?)))`,
 
 } as const;
 

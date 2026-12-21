@@ -1,3 +1,4 @@
+import { useCommandKey } from '../../../state/keymapDisplay';
 import { useFadeOnShow, usePreviousIds } from '../useFadeOnShow';
 import { receiptUndoCount } from './CompanionActivity';
 import { rememberChoiceUndo } from '../../../state/companion/companionChoiceUndo';
@@ -67,6 +68,7 @@ import {
   openCompanionSource,
   setCompanionTarget,
   subscribeCompanionPanel,
+  takeCompanionComposerFocus,
   takeCompanionFocusMessage,
   takeCompanionRequests,
   useCompanionPanel,
@@ -93,6 +95,8 @@ import {
 import { CompanionScriptDetails } from './CompanionScriptDetails';
 import { CompanionVisibleText } from './CompanionVisibleText';
 import { CompanionGetStartedSlot } from './CompanionGetStarted';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import '../chatBubbles.css';
 import { companionItemUrls, companionLinkVerdict } from '../../../state/companion/companionLinks';
 import { companionToolLine, companionWorkLine, type CompanionToolLineNames } from '../../../state/companion/companionToolLines';
 
@@ -545,10 +549,11 @@ function readUpgradeNoteDismissed(): boolean {
  * conversation (DESIGN-v2 §1.5).
  */
 function UpgradeNote({ name, onDismiss }: { name: string; onDismiss(): void }) {
+  const commandKey = useCommandKey();
   return (
     <p className="companion-upgrade-note" role="note">
       <span>
-        ⌘J now opens {name}: the same conversation, now with check-ins on your work. Scheduled-job chats are under History.
+        {commandKey('companion.ask') ?? 'The agent button'} now opens {name}: the same conversation, now with check-ins on your work. Scheduled-job chats are under History.
         Replies use Settings › {name} › Reasoning (High or lower by default).
       </span>
       <button type="button" className="t-icon-btn t-rest-ink" aria-label="Dismiss" onClick={onDismiss}><CloseIcon size="sm" /></button>
@@ -558,7 +563,8 @@ function UpgradeNote({ name, onDismiss }: { name: string; onDismiss(): void }) {
 
 /**
  * Chat (DESIGN-v2 §1.1–§1.3): the one visible conversation V in a normal
- * composer (TPane), with the proposals waiting on the user above it. It needs
+ * composer (TPane), its replies and the user's messages in bubbles as in Bot
+ * mode, with the proposals waiting on the user above it. It needs
  * only `/assistant` (V's node), never the Companion snapshot, which adds the
  * cards, the Get started card and the receipts' titles when it is there. Each message
  * carries what is on screen when it is sent; posted check-ins render as
@@ -567,6 +573,7 @@ function UpgradeNote({ name, onDismiss }: { name: string; onDismiss(): void }) {
  */
 export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapshot | null; page?: PageId }) {
   const assistant = useCompanionAssistant();
+  const phone = usePhoneLayout();
   const info = assistant.info;
   const nodeId = info?.nodeId ?? null;
   const panel = useCompanionPanel();
@@ -611,6 +618,13 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
     takeCompanionFocusMessage(focusMessage.seq);
     window.dispatchEvent(new CustomEvent('michi:scroll-to-message', { detail: { nodeId, messageId: focusMessage.id, flash: true } }));
   }, [ready, nodeId, focusMessage]);
+  // An open that asked for the composer focuses it once, in the conversation then on screen:
+  // Chat shown again later (Today and back, the panel reopened) leaves focus where it is.
+  const [composerFocus, setComposerFocus] = useState<{ seq: number; nodeId: string } | null>(null);
+  const composerFocusSeq = panel.composerFocusSeq;
+  useEffect(() => {
+    if (ready && nodeId && takeCompanionComposerFocus(composerFocusSeq)) setComposerFocus({ seq: composerFocusSeq, nodeId });
+  }, [ready, nodeId, composerFocusSeq]);
   useEffect(() => {
     if (nodeState === 'failed' || assistant.status === 'error') dropCompanionRequests();
   }, [nodeState, assistant.status]);
@@ -775,8 +789,10 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
     );
   } else if (ready && nodeId) {
     body = (
+      // Read as a messenger, as a Bot's conversation is (chatBubbles.css; owner 2026-12-20).
       <div
-        className="companion-conversation"
+        className="companion-conversation chat-bubbles"
+        data-layout={phone ? 'phone' : 'desktop'}
         onFocusCapture={(event) => { if (inComposer(event.target)) noteCompanionComposing(true); }}
         onBlurCapture={(event) => { if (inComposer(event.target) && !inComposer(event.relatedTarget)) noteCompanionComposing(false); }}
         onKeyDownCapture={(event) => {
@@ -790,7 +806,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
           <AssistantLinkScope>
             <MarkdownLinkRendererContext.Provider value={COMPANION_REPLY_LINKS}>
               <TPane key={nodeId} nodeId={nodeId} embedded spacesAssistant assistantSource={source}
-                composerFocusToken={panel.composerFocusSeq} composerPreBlocks={preBlocks} />
+                composerFocusToken={composerFocus?.nodeId === nodeId ? composerFocus.seq : 0} composerPreBlocks={preBlocks} />
             </MarkdownLinkRendererContext.Provider>
           </AssistantLinkScope>
         </MetaChatDecorationsContext.Provider>

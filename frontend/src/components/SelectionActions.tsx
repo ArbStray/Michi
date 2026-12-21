@@ -246,6 +246,9 @@ export default function SelectionActions({
   const branchWords = BRANCH_WORDS[branchAs];
   const BranchActionIcon = branchAs === 'new-chat' ? PlusIcon : BranchIcon;
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
+  const popupVisible = anchor !== null;
   const [composerMode, setComposerMode] = useState<ComposerMode>('closed');
   const [prompt, setPrompt] = useState('');
   const [hiddenDraft, setHiddenDraft] = useState<SelectionDraft | null>(null);
@@ -302,43 +305,48 @@ export default function SelectionActions({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+    let frame: number | null = null;
+    const resetSelection = () => {
+      if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
+      if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
+      lastSelTextRef.current = '';
+      setAnchor(null);
+    };
 
-    const updateFromSelection = () => {
+    const updateFromSelection = (measureNow = false) => {
       if (composerOpenRef.current || hiddenDraftRef.current) { return; }
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) {
         // Selection cleared → immediately hide, reset stability tracking
-        if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
-        lastSelTextRef.current = '';
-        setAnchor(null);
-        return;
-      }
-      const text = sel.toString().trim();
-      if (!text || text.length < 2) {
-        if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
-        lastSelTextRef.current = '';
-        setAnchor(null);
+        resetSelection();
         return;
       }
       const range = rangeInside(sel.getRangeAt(0), container);
       if (!range) {
-        if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
-        lastSelTextRef.current = '';
-        setAnchor(null);
+        resetSelection();
         return;
       }
-
-      const measured = measureRange(range, container);
-      // Transient zero-size rects show up mid-drag; don't clobber a good anchor
-      // with a collapsed one — the next selectionchange will bring the real box.
-      if (!measured) return;
+      if (anchorRef.current && !measureNow) {
+        if (frame === null) frame = requestAnimationFrame(() => {
+          frame = null;
+          updateFromSelection(true);
+        });
+        return;
+      }
+      const text = sel.toString().trim();
+      if (!text || text.length < 2) {
+        resetSelection();
+        return;
+      }
 
       const contentChanged = text !== lastSelTextRef.current;
       lastSelTextRef.current = text;
 
-      if (anchor) {
-        // Bar already visible → update position immediately (no delay),
-        // so it follows drag-to-extend without feeling sluggish.
+      const current = anchorRef.current;
+      if (current) {
+        const measured = measureRange(range, container);
+        // A transient zero-size selection must not replace a good anchor.
+        if (!measured) return;
         setAnchor({
           bounds: measured.bounds,
           highlightRects: measured.highlightRects,
@@ -347,8 +355,8 @@ export default function SelectionActions({
           touch: touchSelection(),
           // Native selectionchange also fires without a selection edit (for
           // example after focus changes). Do not recapture a different target.
-          ...(sameSelection(anchor, text, range)
-            ? { context: anchor.context, hasContext: anchor.hasContext }
+          ...(sameSelection(current, text, range)
+            ? { context: current.context, hasContext: current.hasContext }
             : { context: captureContextRef.current?.(text, range), hasContext: !!captureContextRef.current }),
         });
       } else {
@@ -358,14 +366,15 @@ export default function SelectionActions({
           if (stableTimerRef.current) clearTimeout(stableTimerRef.current);
           stableTimerRef.current = setTimeout(() => {
             stableTimerRef.current = null;
+            if (composerOpenRef.current || hiddenDraftRef.current || anchorRef.current) return;
             // Re-read selection at the time the timer fires — it may have
             // changed or disappeared during the wait.
             const freshSel = window.getSelection();
             if (!freshSel || freshSel.isCollapsed) return;
-            const freshText = freshSel.toString().trim();
-            if (!freshText || freshText.length < 2) return;
             const freshRange = rangeInside(freshSel.getRangeAt(0), container);
             if (!freshRange) return;
+            const freshText = freshSel.toString().trim();
+            if (!freshText || freshText.length < 2) return;
             const freshMeasured = measureRange(freshRange, container);
             if (!freshMeasured) return;
             setAnchor({
@@ -382,12 +391,14 @@ export default function SelectionActions({
       }
     };
 
-    document.addEventListener('selectionchange', updateFromSelection);
+    const onSelectionChange = () => updateFromSelection();
+    document.addEventListener('selectionchange', onSelectionChange);
     return () => {
-      document.removeEventListener('selectionchange', updateFromSelection);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      if (frame !== null) cancelAnimationFrame(frame);
       if (stableTimerRef.current) { clearTimeout(stableTimerRef.current); stableTimerRef.current = null; }
     };
-  }, [containerRef, anchor]);
+  }, [containerRef]);
 
   // Reposition on scroll / resize. Coalesce bursts through a single rAF: a
   // scroll generates many events per frame, and each recompute reads layout
@@ -396,11 +407,13 @@ export default function SelectionActions({
   // that happens to contain a selection. One measurement per frame is enough
   // to keep the highlight glued to the text.
   useEffect(() => {
-    if (!anchor) return;
+    if (!popupVisible) return;
     let frame: number | null = null;
     const recompute = () => {
+      const current = anchorRef.current;
+      if (!current) return;
       try {
-        if (!anchor.range) {
+        if (!current.range) {
           const container = containerRef.current;
           if (container) {
             stickyPlacementRef.current = null;
@@ -410,8 +423,8 @@ export default function SelectionActions({
           }
           return;
         }
-        if (!rangeLive(anchor.range, containerRef.current)) return;
-        const measured = measureRange(anchor.range, containerRef.current);
+        if (!rangeLive(current.range, containerRef.current)) return;
+        const measured = measureRange(current.range, containerRef.current);
         if (!measured) return;
         // Scroll / resize must track the text 1:1. The dead-zone exists for
         // selection edits only — applying it here would make the popup lag
@@ -437,7 +450,7 @@ export default function SelectionActions({
       window.removeEventListener('scroll', schedule, true);
       window.removeEventListener('resize', schedule);
     };
-  }, [anchor?.range, !!anchor]);
+  }, [containerRef, popupVisible]);
 
   const close = useCallback(() => {
     if (selectionDraftKey) writeDraft(selectionDraftKey, null);
@@ -570,7 +583,6 @@ export default function SelectionActions({
   // dead-zone entirely. The `if` matters: without it this would also fire on
   // the render that first shows the popup, clearing the placement it just
   // committed and letting the next selection edit move freely.
-  const popupVisible = anchor !== null;
   useLayoutEffect(() => {
     if (!popupVisible) stickyPlacementRef.current = null;
     // A restored popup has mounted settled, or has gone: the next one is new.
@@ -814,6 +826,7 @@ export default function SelectionActions({
         originY={originY}
         settled={settleNextRef.current || (sheet && !swap.animate)}
         className={`${composerOpen ? `${styles.composerWrap} is-${composerMode}` : styles.barWrap}${sheet ? ' is-sheet' : ''}${dock ? ' is-dock' : ''}${renderSelectionContext ? ' sel-actions-with-context' : ''} sel-actions-popup`}
+        onWheel={(event) => forwardSelectionWheel(event, containerRef.current)}
         style={{
           position: 'fixed',
           left: sheet ? 0 : dock ? dock.left : placement.left,
@@ -940,7 +953,7 @@ const MORPH_TRANSITION = { duration: DUR.enter, ease: EASE.drawer };
  * entrance; leaving, it fades out as a ghost that is no longer a layer: no Esc
  * routing, no focus, no hits.
  */
-export function SelectionPopup({ ref, contentKey, morph, originY, settled, sheetEntrance = false, className, style, children }: {
+export function SelectionPopup({ ref, contentKey, morph, originY, settled, sheetEntrance = false, className, style, onWheel, children }: {
   ref: React.Ref<HTMLDivElement>;
   /** What the surface shows; a change morphs it to the new content's box. */
   contentKey: string;
@@ -951,6 +964,7 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, sheet
   sheetEntrance?: boolean;
   className: string;
   style: React.CSSProperties;
+  onWheel?: React.WheelEventHandler<HTMLDivElement>;
   children: React.ReactNode;
 }) {
   const present = useIsPresent();
@@ -985,6 +999,7 @@ export function SelectionPopup({ ref, contentKey, morph, originY, settled, sheet
       onLayoutAnimationStart={() => setMorphing(true)}
       onLayoutAnimationComplete={() => setMorphing(false)}
       onMouseDown={(e) => e.stopPropagation()}
+      onWheel={onWheel}
     >
       <AnimatePresence initial={false} mode="popLayout" key={swap.generation}>
         <SelectionContent key={contentKey} morph={morph} contentKey={contentKey}>
@@ -1129,7 +1144,33 @@ function rangeInside(range: Range, container: Node): Range | null {
   return inside;
 }
 
-function measureRange(
+function afterSubtree(node: Node, root: Node): Node | null {
+  for (let current: Node | null = node; current && current !== root; current = current.parentNode) {
+    if (current.nextSibling) return current.nextSibling;
+  }
+  return null;
+}
+
+/** Start at the range boundary and stop before the first node beyond its end. */
+function* textNodesInRange(range: Range): Generator<Text> {
+  const root = range.commonAncestorContainer;
+  const start = range.startContainer;
+  const end = range.endContainer;
+  const first = start.nodeType === Node.ELEMENT_NODE
+    ? start.childNodes[range.startOffset] ?? afterSubtree(start, root)
+    : start;
+  const stop = end.nodeType === Node.ELEMENT_NODE
+    ? end.childNodes[range.endOffset] ?? afterSubtree(end, root)
+    : afterSubtree(end, root);
+  if (!first) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+  walker.currentNode = first;
+  for (let node: Node | null = first; node && node !== stop; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE && range.intersectsNode(node)) yield node as Text;
+  }
+}
+
+export function measureRange(
   range: Range,
   clipElement?: HTMLElement | null,
 ): { bounds: ViewRect; highlightRects: ViewRect[] } | null {
@@ -1145,15 +1186,8 @@ function measureRange(
   // whose glyphs overflow its clipped box) is not part of what the user sees
   // selected, so it neither widens the bar's centre nor gets highlighted.
   const rects: ViewRect[] = [];
-  const root =
-    range.commonAncestorContainer.nodeType === Node.TEXT_NODE
-      ? range.commonAncestorContainer.parentElement!
-      : range.commonAncestorContainer;
   const selects = new Map<Element, boolean>();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let node: Text | null;
-  while ((node = walker.nextNode() as Text | null)) {
-    if (!range.intersectsNode(node)) continue;
+  for (const node of textNodesInRange(range)) {
     const parent = node.parentElement;
     if (parent) {
       let painted = selects.get(parent);
@@ -1311,14 +1345,24 @@ function SelectionBridge({ points, scrollerRef }: {
         clipPath: `polygon(${polygon})`,
         pointerEvents: held ? 'none' : undefined,
       }}
-      onWheel={(event) => {
-        const scroller = scrollerRef.current;
-        if (!scroller) return;
-        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
-        scroller.scrollBy?.({ left: event.deltaX * unit, top: event.deltaY * unit });
-      }}
+      onWheel={(event) => forwardSelectionWheel(event, scrollerRef.current)}
     />
   );
+}
+
+function forwardSelectionWheel(event: React.WheelEvent<HTMLElement>, scroller: HTMLElement | null) {
+  if (!scroller) return;
+  for (let element = event.target instanceof Element ? event.target : null;
+    element; element = element === event.currentTarget ? null : element.parentElement) {
+    const vertical = event.deltaY !== 0 && element.scrollHeight > element.clientHeight;
+    const horizontal = event.deltaX !== 0 && element.scrollWidth > element.clientWidth;
+    if (!vertical && !horizontal) continue;
+    const style = getComputedStyle(element);
+    if ((vertical && /^(auto|scroll)$/.test(style.overflowY))
+      || (horizontal && /^(auto|scroll)$/.test(style.overflowX))) return;
+  }
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+  scroller.scrollBy?.({ left: event.deltaX * unit, top: event.deltaY * unit });
 }
 
 function viewportRect(): ViewRect {

@@ -86,7 +86,7 @@ describe('Home with its temporary-chat switch on', () => {
     const eyebrow = document.querySelector('.michi-home-eyebrow')!;
     expect(eyebrow.textContent).toBe('Temporary chat');
     expect(eyebrow.querySelector('[data-temporary-chat-mark]')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('_ Nothing here goes into memory.');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nothing here goes into memory.');
     expect(screen.getByText(DETAIL)).toBeTruthy();
     expect(screen.queryAllByTestId('home-card')).toHaveLength(0);
     expect(screen.queryAllByTestId('home-recent')).toHaveLength(0);
@@ -101,20 +101,20 @@ describe('Home with its temporary-chat switch on', () => {
     act(() => setTemporaryChatDraft(true));
     await renderHome();
     expect(screen.queryByRole('region', { name: 'Home content' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('_ Nothing here goes into memory.');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nothing here goes into memory.');
   });
 
   it('switches back and forth with the same composer, so a draft stays', async () => {
     await renderHome();
     MotionGlobalConfig.skipAnimations = false;
     // Direction B (Q44): the time of day and Jump back in.
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^_ Good (morning|afternoon|evening)$/);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening)$/);
     expect(screen.queryAllByTestId('home-recent')).toHaveLength(1);
     expect(lastComposerProps()?.temporary).toBe(false);
     const input = screen.getByTestId('composer');
 
     act(() => setTemporaryChatDraft(true));
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('_ Nothing here goes into memory.');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nothing here goes into memory.');
     expect(screen.getByTestId('home-recent').closest('[inert]')).toBeTruthy();
     expect(screen.getByTestId('composer')).toBe(input);
     expect(input.getAttribute('data-temporary')).toBe('true');

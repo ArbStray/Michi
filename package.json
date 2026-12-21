@@ -29,7 +29,7 @@
     "build": "npm run frontend:build && npm run backend:build",
     "start": "cd backend && npm start",
     "remote:install": "node scripts/native-install.mjs npm install --workspace backend --workspace shared --workspace runtime --workspace frontend --include-workspace-root=false --no-audit --no-fund",
-    "remote:setup": "npm run remote:install && npm run build",
+    "remote:setup": "node scripts/remote-setup.mjs",
     "remote:start": "cd backend && MICHI_REMOTE_ACCESS=1 npm start",
     "remote:launch": "node scripts/remote-control.mjs launch",
     "remote:status": "node scripts/remote-control.mjs status",
@@ -91,7 +91,7 @@
     "michi-shared": "*"
   },
   "dependencies": {
-    "fix-path": "^5.0.0"
+    "shell-path": "^3.1.0"
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"

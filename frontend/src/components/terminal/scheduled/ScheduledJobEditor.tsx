@@ -1,5 +1,12 @@
 import React from 'react';
-import { changeRuntimeProfile, supportedProfileReasoning } from '../../../lib/runtimeProfile';
+import { AnimatePresence } from 'motion/react';
+import { changeRuntimeProfile } from '../../../lib/runtimeProfile';
+import { modelDisplayLabel } from '../../../lib/modelLabel';
+import type { ResolvedNodeBinding } from '../../../state/nodeBindingResolution';
+import { ComposerModelPicker } from '../ComposerModelPicker';
+import { effortFraction, resolveComposerReasoning } from '../composerReasoning';
+import type { PaneMenuAnchor } from '../PaneComposerToolbarLeft';
+import { RuntimeTargetButton, type RuntimeTarget } from '../pages/settings/RuntimeTarget';
 import type {
   ChatPermissionMode,
   ScheduledJobDto,
@@ -17,7 +24,7 @@ import { applyWorkspaceCommands } from '../../../services/api/persistence';
 import { serializeWorkspaceRow } from '../../../state/workspacePersistence';
 import type { Project } from '../../../state/chatTypes';
 import { PERMISSION_CHOICES } from '../ComposerPermissionControl';
-import { RuntimeOptionsError, SavedOption, useRuntimeProfileChoices } from '../agents/AgentRuntimeProfileFields';
+import { catalogKey, useRuntimeProfileChoices } from '../agents/AgentRuntimeProfileFields';
 import { useRuntimeFieldCatalog } from '../agents/useRuntimeFieldCatalog';
 import {
   SCHEDULE_MODE_LABELS,
@@ -256,51 +263,66 @@ function ScheduleFields({ draft, connectionId, onChange, error }: { draft: Sched
   );
 }
 
+/**
+ * What the job runs on: Settings' default on the machine that runs it, or a
+ * runtime, provider, model and reasoning of its own. Its own is the chip of
+ * Settings › Runtime & model › New chats, which opens the composer's model
+ * picker; a pick changes the form, which Save keeps.
+ */
 function AgentFields({ value, onChange }: { value: JobFormValue; onChange: (next: JobFormValue) => void }) {
   // The agents offered are those of the machine that runs the job.
-  const { runtimes, providers, models, reasoningLevels, retry } = useRuntimeProfileChoices(value, useRuntimeFieldCatalog(backendConnectionIdForWorkspace(value.workspaceId)));
-  const disabled = !value.runtimeId;
+  const catalog = useRuntimeFieldCatalog(backendConnectionIdForWorkspace(value.workspaceId));
+  const { providers, models, retry } = useRuntimeProfileChoices(value, catalog);
+  const modelsError = retry ? catalog?.errorsFor?.[catalogKey(value.runtimeId, value.providerId)] ?? 'Unable to load runtime options' : null;
+  const status = catalog?.status ?? null;
+  const labelId = React.useId();
+  const [menu, setMenu] = React.useState<PaneMenuAnchor | null>(null);
+  const custom = !!value.runtimeId;
+  const capabilities = catalog?.capabilitiesFor?.[value.runtimeId] ?? null;
+  const binding: ResolvedNodeBinding = {
+    runtime: value.runtimeId as ResolvedNodeBinding['runtime'],
+    provider: value.providerId || undefined,
+    model: value.modelId || undefined,
+    reasoning: (value.reasoning || undefined) as ResolvedNodeBinding['reasoning'],
+    source: 'global',
+  };
+  const effort = resolveComposerReasoning(binding, status, capabilities, models ?? [], providers ?? []);
+  const target: RuntimeTarget = {
+    runtimeId: value.runtimeId, providerId: binding.provider, modelId: binding.model,
+    ...(effort.adjustable && effort.value && { reasoning: effort.value as RuntimeTarget['reasoning'] }),
+  };
+  // Custom starts from what Settings runs on that machine now, so choosing it changes nothing until a pick.
+  const chooseCustom = () => {
+    if (custom || !status) return;
+    onChange({ ...value, runtimeId: status.runtime, providerId: status.provider ?? '', modelId: status.model ?? '', reasoning: status.reasoning ?? '' });
+  };
   return (
     <div className="sched-grid">
-      {retry && <RuntimeOptionsError onRetry={retry} />}
       <Field label="Agent" htmlFor="sched-runtime">
-        <select id="sched-runtime" className="ui-select" value={value.runtimeId}
-          onChange={(event) => onChange(changeRuntimeProfile(value, 'runtimeId', event.target.value))}>
-          <option value="">Default from Settings</option>
-          {runtimes.map((runtime) => (
-            <option key={runtime.id} value={runtime.id}>
-              {runtime.label}
-            </option>
-          ))}
-          <SavedOption id={value.runtimeId} options={runtimes} hidden />
+        <select id="sched-runtime" className="ui-select" value={custom ? 'custom' : 'default'}
+          onChange={(event) => { if (event.target.value === 'custom') chooseCustom(); else onChange({ ...value, runtimeId: '', providerId: '', modelId: '', reasoning: '' }); }}>
+          <option value="default">Default from Settings</option>
+          <option value="custom" disabled={!custom && !status}>Custom</option>
         </select>
       </Field>
-      {providers && providers.length > 0 && (
-        <Field label="Provider" htmlFor="sched-provider">
-          <select id="sched-provider" className="ui-select" value={value.providerId}
-            onChange={(event) => onChange(changeRuntimeProfile(value, 'providerId', event.target.value))}>
-            <option value="">Runtime default</option>
-            {providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}
-            <SavedOption id={value.providerId} options={providers} />
-          </select>
-        </Field>
+      {custom && (
+        <div className="sched-field sched-field--target">
+          <span className="sched-field-label" id={labelId}>Runs on</span>
+          <RuntimeTargetButton target={target} model={modelDisplayLabel(value.runtimeId, binding.model, models ?? [])}
+            effort={effort.adjustable ? effortFraction(effort.levels, effort.value) : undefined} open={!!menu} labelledBy={labelId}
+            emptyLabel="Pick a runtime" onToggle={(anchor) => setMenu((open) => open ? null : anchor)} />
+          <AnimatePresence>{menu && (
+            <ComposerModelPicker anchor={menu} agentStatus={status} resolvedBinding={binding} catalogCapabilities={capabilities}
+              providerModels={models ?? []} providers={providers ?? []} modelsLoading={models === undefined && !retry} modelsError={modelsError}
+              onRetryModels={() => retry?.()} onClose={() => setMenu(null)}
+              // A model belongs to one runtime: switching starts from the new runtime's defaults.
+              onSwitchRuntime={(runtimeId) => onChange(changeRuntimeProfile(value, 'runtimeId', runtimeId))}
+              onSaveProvider={(providerId) => onChange(changeRuntimeProfile(value, 'providerId', providerId))}
+              onSaveModel={(modelId) => onChange(changeRuntimeProfile(value, 'modelId', modelId))}
+              onSaveReasoning={(reasoning) => onChange({ ...value, reasoning })} />
+          )}</AnimatePresence>
+        </div>
       )}
-      <Field label="Model" htmlFor="sched-model">
-        <select id="sched-model" className="ui-select" value={value.modelId} disabled={disabled}
-          onChange={(event) => onChange(changeRuntimeProfile(value, 'modelId', event.target.value))}>
-          <option value="">{disabled ? 'Default from Settings' : 'Runtime default'}</option>
-          {(models ?? []).map((model) => <option key={model.id} value={model.id}>{model.label ?? model.id}</option>)}
-          <SavedOption id={value.modelId} options={models ?? []} />
-        </select>
-      </Field>
-      <Field label="Reasoning" htmlFor="sched-reasoning">
-        <select id="sched-reasoning" className="ui-select" value={value.reasoning} disabled={disabled}
-          onChange={(event) => onChange({ ...value, reasoning: event.target.value })}>
-          <option value="">Default</option>
-          {value.reasoning && !supportedProfileReasoning(value.reasoning, reasoningLevels) && <option value={value.reasoning} disabled>{value.reasoning} (unavailable)</option>}
-          {reasoningLevels.map((level) => <option key={level} value={level}>{level}</option>)}
-        </select>
-      </Field>
     </div>
   );
 }
@@ -406,7 +428,8 @@ export function ScheduledJobEditor({ job, initial, projects, defaultWorkspaceId,
   };
 
   return (
-    <ModalShell open onClose={onClose} title={job ? 'Edit scheduled job' : 'New scheduled job'} width={640} maxHeight="min(88vh, 860px)">
+    // A window: the model picker it opens sits over it.
+    <ModalShell open onClose={onClose} title={job ? 'Edit scheduled job' : 'New scheduled job'} width={640} maxHeight="min(88vh, 860px)" layer="window">
       <form className="sched-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <div className="sched-editor-scroll term-scrollbar">
           <Field label="Name" htmlFor="sched-name" error={errors.name}>

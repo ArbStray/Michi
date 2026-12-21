@@ -120,7 +120,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Interface font', keywords: ['font', 'typeface', 'geist', 'inter', 'plex', 'message font', 'theme.uiFont'] },
       { label: 'Composer size', keywords: ['font size', 'text size', 'theme.composerFontSize'] },
       { label: 'Sidebar timestamps', keywords: ['sidebar', 'time', 'last active', 'theme.sidebarTimestamps'] },
-      { label: 'Window glass', description: 'Turn off if drawers or ⌘K flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
+      { label: 'Window glass', description: 'Turn off if drawers or the command palette flicker.', keywords: ['vibrancy', 'transparent', 'translucent', 'see-through', 'flicker', 'macos', 'theme.windowGlass'], vibrancy: true },
       { label: 'Sidebar glass', keywords: ['glass', 'translucency', 'transparent', 'opacity', 'reset', 'default', 'glass defaults', 'theme.sidebarTranslucency'] },
       { label: 'Single-pane reading width', keywords: ['reading', 'width', 'layout.singlePaneWidth'] },
       { label: 'Pane dividers', keywords: ['lines', 'hairline', 'borders', 'chrome rules', 'theme.rules'] },

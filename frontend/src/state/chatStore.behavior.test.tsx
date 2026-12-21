@@ -79,6 +79,7 @@ import * as api from '../services/api';
 import * as persistence from '../services/api/persistence';
 import { dismissAttention, presentAttention, type AttentionIntent } from '../services/attention/policy';
 import { setPanePresenceDashboardVisible } from './panePresenceVisibility';
+import { showInBotMode } from './bots/botModeShown';
 import { ChatProvider, useChatActions, useChatStore, useChatNode, useChatNodeReader, useChatNodesSnapshot } from './chatStore';
 import { useSendPreview } from './sendPreview';
 import { PrefsProvider } from './prefs';
@@ -2484,6 +2485,25 @@ describe('auto-branch behavior (real provider)', () => {
     expect(visibleOnDashboard(finished)).toBe(false);
   });
 
+  it('reports a finished turn as visible while Bot mode shows its conversation, the Dashboard being another page', async () => {
+    const { result, ids: [firstRootId] } = await threadsInFocusedWindow(2);
+    const handlers = await streamingHandlers(result, firstRootId, 'task work');
+    act(() => {
+      handlers.onDone?.();
+    });
+    const [finished] = attentionIntents('finished');
+    // The Bots area is the current page, and has nothing of this conversation up.
+    expect(finished.isTargetVisible!()).toBe(false);
+    const leave = showInBotMode(firstRootId);
+    try {
+      // Its task session is open in the Bot's panel: the policy stays quiet, as for a Dashboard pane.
+      expect(finished.isTargetVisible!()).toBe(true);
+    } finally {
+      leave();
+    }
+    expect(finished.isTargetVisible!()).toBe(false);
+  });
+
   it('renames a thread by renaming its root, and announces its finish by that name', async () => {
     const { result, ids: [firstRootId] } = await threadsInFocusedWindow(2);
     const tree = result.current.store.activeProject!.trees.find((candidate) => candidate.rootNodeId === firstRootId)!;
@@ -2617,6 +2637,9 @@ describe('auto-branch behavior (real provider)', () => {
       };
 
       await act(async () => {
+        while (rafCallbacks.length > 0) rafCallbacks.shift()?.(performance.now());
+      });
+      await act(async () => {
         handlers.onChunk?.('a');
         expect(rafCallbacks).toHaveLength(1);
         rafCallbacks.shift()?.(performance.now());
@@ -2677,6 +2700,9 @@ describe('auto-branch behavior (real provider)', () => {
       });
       rerender({ watch: rootId });
 
+      await act(async () => {
+        while (rafCallbacks.length > 0) rafCallbacks.shift()?.(performance.now());
+      });
       act(() => {
         result.current.store.setComposerDraft(rootId, {
           value: 'do not resurrect',
@@ -3014,7 +3040,7 @@ describe('auto-branch behavior (real provider)', () => {
         const intent = await presented(runNotice('a1', workspaceId));
         act(() => { intent.onOpen!(); });
         // No Run pane any more: the shell shows the Run as its conversation's subagent.
-        expect(opener).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'run-a1' }, workspaceId);
+        expect(opener).toHaveBeenCalledWith({ backendConnectionId: 'local', id: 'run-a1' }, workspaceId, undefined);
         expect(Object.values(result.current.store.paneItems).some((item) => (item as { kind: string }).kind === 'agent-run')).toBe(false);
 
         const elsewhere = await presented(runNotice('a2', 'workspace-not-loaded'));

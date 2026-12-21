@@ -8,7 +8,8 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => ({}),
   selectAllChats: () => [],
 }));
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
+vi.mock('../../state/prefs', () => ({
+  usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 
 beforeEach(() => {

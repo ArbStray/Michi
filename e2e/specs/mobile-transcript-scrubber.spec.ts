@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
+import { expectTranscriptWithinPane } from '../fixtures/transcriptScrubber';
 
 // The phone scrubber: scrolling a long conversation brings a handle out of the
 // transcript's right edge; held and dragged with a finger it scrolls the
@@ -13,9 +14,9 @@ async function phone(browser: Browser, baseURL: string | undefined) {
   return context.newPage();
 }
 
-async function boot(page: Page) {
+async function boot(page: Page, reduceMotion = true) {
   await installMockApi(page);
-  await page.addInitScript((count) => {
+  await page.addInitScript(({ count, reduceMotion }) => {
     localStorage.clear(); sessionStorage.clear();
     const answer = Array(12).fill('Each answer runs long enough that the conversation spans many screens.').join('\n\n');
     const messages = Array.from({ length: count }, (_, i) => [
@@ -29,12 +30,36 @@ async function boot(page: Page) {
       trees: [{ id: 'tree-0', rootNodeId: 'root', name: 'Long chat', createdAt: 1, lastActiveAt: 100 }], edges: [],
     }] }));
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarView: 'structure', sidebarCollapsed: true,
-      sidebarExpanded: { workspaces: { phone: true }, threads: {}, branches: {} }, reduceMotion: true }));
+      sidebarExpanded: { workspaces: { phone: true }, threads: {}, branches: {} }, reduceMotion }));
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'phone::tree-0': ['root'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'phone::tree-0': 'root' }));
-  }, QUESTIONS);
+  }, { count: QUESTIONS, reduceMotion });
   await page.goto('/');
 }
+
+test('phone transcript stays inside its pane as the scrubber appears and hides', async ({ browser, baseURL }) => {
+  const page = await phone(browser, baseURL);
+  await boot(page, false);
+  await openThreadFromSidebar(page, 'Long chat');
+  const pane = page.locator('.terminal-pane[data-node-id="root"]');
+  const transcript = pane.locator('.terminal-pane__transcript');
+  const handle = pane.locator('.transcript-scrubber__handle');
+  await expect(transcript).toHaveAttribute('data-scrubber', '');
+  await expect(handle).not.toHaveAttribute('data-shown', '');
+  await expectTranscriptWithinPane(pane);
+
+  const touch = finger(await page.context().newCDPSession(page));
+  const box = (await transcript.boundingBox())!;
+  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+  await touch.down(x, y);
+  await touch.move(x, y, y + 200);
+  await touch.up();
+  await expect(handle).toHaveAttribute('data-shown', '');
+  await expectTranscriptWithinPane(pane);
+  await expect(handle).not.toHaveAttribute('data-shown', '', { timeout: 5000 });
+  await expectTranscriptWithinPane(pane);
+  await page.context().close();
+});
 
 /** Raw touch input: put a finger down, move it in steps, lift it. */
 const finger = (cdp: CDPSession) => ({

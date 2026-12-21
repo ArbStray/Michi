@@ -9,9 +9,9 @@ import { usePrefs } from '../../state/prefs';
 import WorkspaceIcon from './WorkspaceIcon';
 import { workspaceAccent } from './workspaceAccent';
 import ThreadRow, { CARD_FILL, PinMark } from './ThreadRow';
-import { SIDEBAR_ROW_GEOM, spinePadding, branchBlockGap, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
+import { SIDEBAR_ROW_GEOM, spinePadding, WORKSPACE_ICON_GAP, WORKSPACE_ICON_SIZE, type RowGeom } from './sidebarRowStyle';
 import { ChevronRightIcon, FolderIcon, FolderOpenIcon, MoreIcon, PlusIcon } from './icons';
-import BranchRow from './BranchRow';
+import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import { UnreadDot } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
@@ -799,14 +799,12 @@ function renderThread(args: {
         indent={geom.workspaceIconSlot}
       />
       {threadOpen && hasBranches && (
-        <div style={{ marginTop: branchBlockGap(geom) }}>
-          {root.children.map((child) => (
-            <BranchRow
-              key={child.nodeId}
-              node={child}
-              depth={1}
+            <SidebarBranchGroup
+              children={root.children}
+              focusedNodeId={focusedNodeId}
+              onOpenTree={() => actions.activateTree(tree.id)}
+              phoneDrawer={phoneDrawer}
               baseIndent={geom.workspaceIconSlot}
-              expanded={isBranchExpanded(child.nodeId)}
               isFocused={(id) => id === focusedNodeId}
               isSelected={isBranchSelected}
               isExpanded={isBranchExpanded}
@@ -815,14 +813,11 @@ function renderThread(args: {
               onSelect={actions.selectBranch}
               onZoom={actions.zoomRow}
               onContextMenu={actions.branchContextMenu}
-              openState={getNodeOpenState(child.nodeId)}
               getOpenState={getNodeOpenState}
               renamingNodeId={renamingNodeId}
               onRenameNode={onRenameNode}
               onRenameEnd={onRenameEnd}
             />
-          ))}
-        </div>
       )}
     </motion.div>
   );

@@ -27,7 +27,8 @@ vi.mock('../../state/chatStore', () => ({
   useChatNodesSnapshot: () => store.nodes,
   selectAllChats: () => [],
 }));
-vi.mock('../../state/prefs', () => ({ usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
+vi.mock('../../state/prefs', () => ({
+  usePrefsContext: () => null, usePrefs: () => ({ prefs: { bypassPermissions: false }, setPref: vi.fn() }) }));
 vi.mock('../../state/navigateToNode', () => ({ navigateToNode: vi.fn() }));
 vi.mock('../../lib/digestPrompt', () => ({ requestDigest: vi.fn() }));
 vi.mock('../../state/useNodeSearch', () => ({ useNodeSearch: () => ({ nodes: [], totalNodes: 0, status: 'ready' }) }));

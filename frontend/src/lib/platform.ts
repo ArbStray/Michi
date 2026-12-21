@@ -1,13 +1,11 @@
 /**
  * Platform detection + keyboard-shortcut formatting.
  *
- * The key handlers take ⌘ or Ctrl for the same bindings (the shell's main
- * handler takes one but not both, leaving ⌃⌘ chords to macOS) — this module
- * only exists to render the *display* string in tooltips, the palette, and
- * the Settings cheat sheet.
+ * Keymap commands use lib/chord.ts for dispatch and display. This formatter
+ * remains for typing, list navigation and other keys outside the keymap.
  *
- * Mac convention:   '⌘K', '⌘↵', '⇧⌘F'      (glyphs, no separator)
- * Win/Linux:        'Ctrl+K', 'Ctrl+Enter', 'Ctrl+Shift+F'  (words, '+' separator)
+ * Mac convention:   '⌘K', '⌘↵', '⇧⌘T'      (glyphs, no separator)
+ * Win/Linux:        'Ctrl+K', 'Ctrl+Enter', 'Ctrl+Shift+T'  (words, '+' separator)
  */
 
 export const IS_MAC =
@@ -37,7 +35,7 @@ const MODIFIER_RANK: Readonly<Record<string, number>> = IS_MAC
  * whatever order the caller names them in.
  *
  *   kbd('mod', 'K')             → '⌘K'        / 'Ctrl+K'
- *   kbd('shift', 'mod', 'F')    → '⇧⌘F'       / 'Ctrl+Shift+F'
+ *   kbd('shift', 'mod', 'T')    → '⇧⌘T'       / 'Ctrl+Shift+T'
  *   kbd('mod', 'alt', 'T')      → '⌥⌘T'       / 'Ctrl+Alt+T'
  *   kbd('mod', 'enter')         → '⌘↵'        / 'Ctrl+Enter'
  *   kbd('mod', ',')             → '⌘,'        / 'Ctrl+,'

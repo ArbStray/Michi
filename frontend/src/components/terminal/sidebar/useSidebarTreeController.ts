@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChatActions, useChatNodeReader, useChatNodesSnapshot, useChatPanes, useChatProjects } from '../../../state/chatStore';
 import { usePrefs, type Prefs } from '../../../state/prefs';
-import { isListedThread, isVisibleConversationNode } from '../../../state/conversationVisibility';
+import { isSidebarConversationNode, isSidebarListedThread } from '../../../state/conversationVisibility';
 import {
   isBranchExpanded,
   isThreadExpanded,
@@ -17,6 +17,7 @@ import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import type { MenuSection } from '../../ContextMenu';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from '../../../state/chatTypes';
 import { exportPanelEvent, revealWorkspaceEvent } from '../../../state/appEvents';
+import { orderSidebarChildren, type BranchFacts } from '../../../state/sidebarBranches';
 
 type Expanded = Prefs['sidebarExpanded'];
 
@@ -27,20 +28,20 @@ interface BranchMenu {
   project: Project;
 }
 
-/** Flat DFS over the branch nodes of `trees` (tree roots excluded: thread rows
- *  don't take part in branch multi-select), pinned branches first, in the order
- *  the view lists the trees. ⇧+click range selection walks this list, so it
- *  must match what the user sees. Collapsed branches are still included. */
+/** Flat DFS for ⇧+click range selection (thread roots excluded). Desktop
+ *  uses the same state/recency order as its rows; the phone retains its
+ *  pinned order. Collapsed branches are still included. */
 export function flattenBranchIds(
   trees: readonly Tree[],
   edges: readonly ProjectEdge[],
   isAlive: (id: string) => boolean,
   pinnedAt: NodePinnedAt,
+  facts?: BranchFacts,
 ): string[] {
   const ids: string[] = [];
   const visit = (node: TreeNode, isRoot: boolean) => {
     if (!isRoot) ids.push(node.nodeId);
-    for (const child of node.children) visit(child, false);
+    for (const child of isRoot && facts ? orderSidebarChildren(node.children, facts) : node.children) visit(child, false);
   };
   for (const tree of trees) {
     if (tree.archivedAt || !isAlive(tree.rootNodeId)) continue;
@@ -66,11 +67,11 @@ function listedInSidebar(
   readNode: (id: string) => ChatNodeState | undefined,
 ): boolean {
   const node = readNode(nodeId);
-  if (!node || node.deletedAt || !isVisibleConversationNode(node)) return false;
+  if (!node || node.deletedAt || !isSidebarConversationNode(node)) return false;
   const project = projects.find((p) => !p.deletedAt && !p.archivedAt && p.chatIds.includes(nodeId));
   const treeId = project ? findTreeIdForNode(nodeId, project) : null;
   const tree = project?.trees.find((t) => t.id === treeId);
-  return !!tree && isListedThread(tree, readNode(tree.rootNodeId));
+  return !!tree && isSidebarListedThread(tree, readNode(tree.rootNodeId));
 }
 
 /** Pin both ends of a thread/workspace switch into the explicit maps so every

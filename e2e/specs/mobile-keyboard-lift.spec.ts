@@ -7,8 +7,8 @@ import { openThreadFromSidebar } from '../fixtures/shell';
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const WIDTH = 440;
 const HEIGHT = 900;
+// The keyboard with its ^ ∨ ✓ bar: Safari leaves both out of the visual viewport.
 const KEYBOARD = 336;
-const FORM_BAR = 52;
 const COMPOSER = '.terminal-dashboard .terminal-composer';
 const TRANSCRIPT = '.terminal-dashboard .terminal-pane__transcript';
 
@@ -79,10 +79,10 @@ for (const reduceMotion of [false, true]) {
       await expect(field(page)).toBeFocused();
       // The tap lifts for the keyboard it remembers, before the viewport reports one
       // (which gives up on it after 1.2s).
-      await expect.poll(() => composerBottom(page), { timeout: 1000 }).toBe(HEIGHT - KEYBOARD - FORM_BAR - 12);
+      await expect.poll(() => composerBottom(page), { timeout: 1000 }).toBe(HEIGHT - KEYBOARD - 12);
       expect(await field(page).evaluate((el) => el.style.transform)).toBe('');
       await keyboard(page, KEYBOARD);
-      await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - FORM_BAR - 12);
+      await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
       expect(await page.locator('.terminal-topbar').boundingBox()).toEqual(topbar);
       expect(await page.locator(TRANSCRIPT).boundingBox()).toEqual(body);
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
@@ -104,7 +104,7 @@ for (const reduceMotion of [false, true]) {
       await scrollTo(page, 'end');
       await field(page).tap();
       await keyboard(page, KEYBOARD);
-      await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - FORM_BAR - 12);
+      await expect.poll(() => composerBottom(page)).toBe(HEIGHT - KEYBOARD - 12);
       const composerTop = (await page.locator(COMPOSER).boundingBox())!.y;
       const last = (await page.locator(`${TRANSCRIPT} p`).last().boundingBox())!;
       expect(last.y + last.height).toBeLessThanOrEqual(composerTop);

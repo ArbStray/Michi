@@ -131,3 +131,74 @@ describe('PaneMessageList answer meta lines', () => {
     expect(pinned(actionsOf(container, 'a2'))).toBe(false);
   });
 });
+
+describe('PaneMessageList: replies Michi carried on by itself', () => {
+  const tryN = (n: number): Partial<ChatMessage> => ({ autoContinue: { n, of: 5, reason: 'throttled', fromTurnId: `t${n}` } });
+  const cont = (id: string, n: number) => message(id, 'user', `[auto-continue ${n}/5 · throttled]\n\nPlease continue.`, tryN(n));
+  /** The person's message, then a throttled reply and `tries` throttled continuations, each with an empty reply. */
+  const throttledChain = (tries: number) => [
+    message('u1', 'user', 'Find my mahjong app'),
+    message('a0', 'assistant', ''),
+    ...Array.from({ length: tries }, (_, k) => [cont(`c${k + 1}`, k + 1), message(`a${k + 1}`, 'assistant', '')]).flat(),
+  ];
+
+  function pane(messages: ChatMessage[], status: ChatNodeState['status'], onRetryTurn: (i: number) => void = noop) {
+    const node: ChatNodeState = {
+      nodeId: 'n', kind: 'chat', chatId: null, projectId: 'project',
+      status, followUps: [], messagesLoaded: true, messages,
+      ...(status === 'error' ? { error: 'API Error: 429 rate_limit_exceeded', errorKind: 'provider_overloaded' } : {}),
+    };
+    return <PaneMessageList
+      node={node} prefs={DEFAULT_PREFS} contentStyle={{}} streaming={false}
+      onRetryTurn={onRetryTurn} onContinueFollowUp={noop} onBranchFollowUp={noop}
+    />;
+  }
+  const drawn = (container: HTMLElement) => [...container.querySelectorAll('[data-msg-id]')].map((el) => el.getAttribute('data-msg-id'));
+
+  it('draws five throttled tries that wrote nothing as the one failed line, whose Retry sends the person\'s message again', () => {
+    const onRetryTurn = vi.fn();
+    const { container } = render(pane(throttledChain(5), 'error', onRetryTurn));
+    expect(drawn(container)).toEqual(['u1', 'a5']);
+    expect(screen.queryByText(/Retried after throttling/)).toBeNull();
+    expect(screen.queryByText(/auto-continue/)).toBeNull();
+    // The failed line draws the tries; its meta line does not count them again.
+    expect(screen.queryByTestId('turn-retries')).toBeNull();
+    fireEvent.click(screen.getByTestId('error-tail-retry'));
+    expect(onRetryTurn).toHaveBeenCalledWith(0);
+  });
+
+  it('counts the tries on the answer that came through, and its Retry starts from the person\'s message', () => {
+    const onRetryTurn = vi.fn();
+    const messages = [...throttledChain(1), cont('c2', 2), message('a2', 'assistant', 'It is in ~/Desktop/mahjong-score.')];
+    const { container } = render(pane(messages, 'idle', onRetryTurn));
+    expect(drawn(container)).toEqual(['u1', 'a2']);
+    expect(screen.getByTestId('turn-retries').textContent).toBe('2 retries');
+    fireEvent.click(container.querySelector('[data-msg-id="a2"] [aria-label^="Retry this turn"]')!);
+    expect(onRetryTurn).toHaveBeenCalledWith(0);
+  });
+
+  it('keeps what a try wrote, with a line where Michi carried it on', () => {
+    const onRetryTurn = vi.fn();
+    const messages = [
+      message('u1', 'user', 'Find my mahjong app'),
+      message('a0', 'assistant', 'Searched the desktop.'),
+      cont('c1', 1),
+      message('a1', 'assistant', 'Found it.'),
+    ];
+    const { container } = render(pane(messages, 'idle', onRetryTurn));
+    expect(drawn(container)).toEqual(['u1', 'a0', 'a1']);
+    expect(container.querySelector('[data-msg-id="a1"] .t-run-joint')?.textContent).toBe('Retried after throttling');
+    expect(container.querySelector('[data-msg-id="a0"] .t-run-joint')).toBeNull();
+    // Something was written before Michi's prompt: Retry carries on from that prompt, as before.
+    fireEvent.click(container.querySelector('[data-msg-id="a1"] [aria-label^="Retry this turn"]')!);
+    expect(onRetryTurn).toHaveBeenCalledWith(2);
+  });
+
+  it('treats the person\'s message as their latest: its Retry runs at once', () => {
+    const onRetryTurn = vi.fn();
+    const { container } = render(pane(throttledChain(2), 'error', onRetryTurn));
+    fireEvent.click(container.querySelector('[data-msg-id="u1"] [aria-label^="Retry this turn"]')!);
+    expect(screen.queryByText(/Replaces this message/)).toBeNull();
+    expect(onRetryTurn).toHaveBeenCalledWith(0);
+  });
+});

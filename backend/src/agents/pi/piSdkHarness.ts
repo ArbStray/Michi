@@ -542,7 +542,14 @@ export async function createPiSdkHarness(
   }
   const transcript = path.join(directory, 'session.jsonl');
   const settings = sdk.SettingsManager.inMemory({
-    retry: { enabled: false }, // Michi/provider retry policy owns retries.
+    // The SDK retries a model call that ended in a transient provider error
+    // (pi-ai's retry list: "terminated", "socket hang up", overloaded…), from
+    // its agent_end, leaving the failed attempt out of the model's history and
+    // emitting auto_retry_start/auto_retry_end (mapped to retry_start/retry_end).
+    // A stream that drops after output began cannot be retried inside the
+    // stream, and Michi's model fallback (piStreamFallback.ts) only switches
+    // models before output, so this is the one layer that catches those drops.
+    retry: { enabled: true },
     compaction: { enabled: true },
     cacheWarming: 'off',
     images: { autoResize: false }, // Michi already enforces attachment budgets.

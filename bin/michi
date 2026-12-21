@@ -100,28 +100,47 @@ remote_update() {
   if [ "$force" -ne 1 ] && [ -n "$(git -C "$old_repo" status --porcelain --untracked-files=normal -- . ':!package-lock.json' 2>/dev/null || true)" ]; then
     remote_fail "The running build in $old_repo has local source changes that the update would not keep. Re-run with: michi update --force"
   fi
-  revision="$(git ls-remote "$url" "refs/heads/$ref" | cut -f1)"
-  [ -n "$revision" ] || remote_fail "Could not read $ref from $url"
+  attempt="$("$REMOTE_NODE" -e 'process.stdout.write(require("node:crypto").randomUUID())')"
+  log="$REMOTE_ROOT/update.$attempt.log"
+  (umask 077 && : >"$log")
+  # Fetch through the running checkout: it already holds the history, so only
+  # the new commits cross the network. The new checkout is then cloned from it
+  # locally, which links the objects instead of transferring them again, and the
+  # build reuses what the running checkout already built (scripts/remote-setup.mjs).
+  fetched_ref="refs/michi/update/$attempt"
+  revision=""
+  if git -C "$old_repo" fetch --quiet --no-tags -- "$url" "+refs/heads/$ref:$fetched_ref" >>"$log" 2>&1; then
+    revision="$(git -C "$old_repo" rev-parse --verify "$fetched_ref" 2>/dev/null || true)"
+  fi
+  [ -n "$revision" ] || revision="$(git ls-remote "$url" "refs/heads/$ref" | cut -f1)"
+  [ -n "$revision" ] || { tail -n 20 "$log"; remote_fail "Could not read $ref from $url"; }
   if [ "$(remote_revision "$old_repo")" = "$revision" ]; then
+    git -C "$old_repo" update-ref -d "$fetched_ref" 2>/dev/null || true
     echo "✔ Michi is already at $ref (${revision:0:8})"
     return 0
   fi
 
-  attempt="$("$REMOTE_NODE" -e 'process.stdout.write(require("node:crypto").randomUUID())')"
   repo="$REMOTE_ROOT/releases/$revision-$attempt"
-  log="$REMOTE_ROOT/update.$attempt.log"
-  (umask 077 && : >"$log")
   echo "🐰 Building $ref ${revision:0:8} (log: $log)"
   # scripts/build-edition.cjs selects the internal edition from a Git remote
   # named amazon. Name the new checkout's remote like the running one's, so an
   # update keeps the build's edition.
   remote_name=origin
   if git -C "$old_repo" remote get-url amazon >/dev/null 2>&1; then remote_name=amazon; fi
-  if ! (git clone --no-checkout --single-branch --branch "$ref" --origin "$remote_name" -- "$url" "$repo" \
+  if ! (git clone --local --no-checkout --origin "$remote_name" -- "$old_repo" "$repo" \
+    && git -C "$repo" remote set-url "$remote_name" "$url" \
     && git -C "$repo" checkout --detach "$revision") >>"$log" 2>&1; then
-    tail -n 20 "$log"
-    remote_fail "Could not fetch $ref; Michi keeps running $old_repo"
+    # A checkout that cannot be cloned locally (another filesystem, a sparse
+    # source) is cloned from the source as before.
+    rm -rf "$repo"
+    if ! (git clone --no-checkout --single-branch --branch "$ref" --origin "$remote_name" -- "$url" "$repo" \
+      && git -C "$repo" checkout --detach "$revision") >>"$log" 2>&1; then
+      git -C "$old_repo" update-ref -d "$fetched_ref" 2>/dev/null || true
+      tail -n 20 "$log"
+      remote_fail "Could not fetch $ref; Michi keeps running $old_repo"
+    fi
   fi
+  git -C "$old_repo" update-ref -d "$fetched_ref" 2>/dev/null || true
   # The new build can need a newer Node than the running one: choose it from
   # the new checkout's engines.node, as the desktop app's update does, among
   # the Node binaries on the PATH that this command started with.
@@ -131,7 +150,8 @@ remote_update() {
   michi_select_node "$minimum" "$REMOTE_ROOT/node/bin/node" \
     || remote_fail "The new build needs Node.js $minimum or newer; Michi keeps running $old_repo"
   REMOTE_NODE="$MICHI_NODE"
-  if ! (cd "$repo" && MICHI_DATA_DIR="$REMOTE_DATA" MICHI_CONFIG_DIR="$REMOTE_DATA" MICHI_LOG_DIR="$REMOTE_DATA/logs" \
+  if ! (cd "$repo" && MICHI_REUSE_FROM="$old_repo" \
+    MICHI_DATA_DIR="$REMOTE_DATA" MICHI_CONFIG_DIR="$REMOTE_DATA" MICHI_LOG_DIR="$REMOTE_DATA/logs" \
     npm run remote:setup) >>"$log" 2>&1; then
     tail -n 20 "$log"
     remote_fail "Build failed; Michi keeps running $old_repo"

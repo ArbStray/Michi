@@ -6,33 +6,21 @@ export const KEYBOARD_UP_PX = 120;
 
 /**
  * The bottom of the layout viewport the user cannot see: what the visual
- * viewport leaves out, plus the iPhone's form bar while the keyboard is up.
+ * viewport leaves out. iOS 26's floating ^ ∨ ✓ bar on an iPhone is already
+ * out of it, like an iPad's shortcut bar: adding the bar again left the pane
+ * composer 52px above it (owner's iPhone, 2026-12-19).
  * Positional readers use it as is, zoomed or not: under a pinch zoom it puts
  * a bottom-fixed element at the visible bottom edge. It is not a keyboard
  * reading: once iOS pans the page to the field, it shrinks while the keyboard
  * stays up.
  */
 export function keyboardInsetOf(viewport: VisualViewport): number {
-  return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop + formBarOf(viewport)));
+  return Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
 }
 
-/** How tall the visual viewport is above the iPhone's form bar; readers that fit a surface to the visible area use it for the height. */
+/** How tall the visible area is above the keyboard and its bar; readers that fit a surface to the visible area use it for the height. */
 export function visibleHeightOf(viewport: VisualViewport): number {
-  return Math.max(0, Math.round(viewport.height - formBarOf(viewport)));
-}
-
-/**
- * iOS 26's floating ^ ∨ ✓ bar over an iPhone's keyboard. Safari draws it over
- * the bottom of the visual viewport instead of leaving it out, so a surface on
- * the visual viewport's bottom edge sits under it. The owner's iPhone kept the
- * pane composer's send row clear with this much more (mocks/composer-keyboard-bar,
- * 2026-12-02). An iPad's shortcut bar is part of its keyboard.
- */
-export const FORM_BAR_PX = 52;
-
-function formBarOf(viewport: VisualViewport): number {
-  const iPhone = typeof navigator !== 'undefined' && /iPhone|iPod/.test(navigator.userAgent);
-  return iPhone && Math.abs(viewport.scale - 1) <= 0.01 && keyboardHeightOf(viewport) >= KEYBOARD_UP_PX ? FORM_BAR_PX : 0;
+  return Math.max(0, Math.round(viewport.height));
 }
 
 /**

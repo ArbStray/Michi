@@ -55,7 +55,7 @@
  * runtime config pre-approves (D15).
  */
 import type { DatabaseSync } from 'node:sqlite';
-import { COMPANION_TAINT_DETAILS, type CompanionTaintDetail } from 'michi-shared';
+import { BOT_TOOL, COMPANION_TAINT_DETAILS, type CompanionTaintDetail } from 'michi-shared';
 import type { NormalizedEvent } from './chatEvents';
 import { getDb, openDbOrNull } from './db';
 import { log } from './logger';
@@ -140,6 +140,7 @@ const TRUSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
  * without its server. Exported for the drift test against Michi's catalogs.
  */
 export const MICHI_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
+  ...Object.values(BOT_TOOL),
   ...PAGE_TOOL_NAMES, ...SCHEDULED_JOB_TOOL_NAMES, ...MEMORY_TOOL_NAMES, ...ARTIFACT_TOOL_NAMES, ...AGENT_RUN_TOOL_NAMES,
   'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
   'list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates',

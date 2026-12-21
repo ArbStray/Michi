@@ -65,9 +65,9 @@ describe('TerminalShell areas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }));
     expect(await screen.findByText('Space view')).toBeTruthy();
     expect(JSON.parse(sessionStorage.getItem('michi.native-page-route')!).pageId).toBe('p1');
-    fireEvent.keyDown(window, { key: ']', metaKey: true });
+    fireEvent.keyDown(window, { key: ']', ctrlKey: true });
     expect(await screen.findByText('Conversation home')).toBeTruthy();
-    fireEvent.keyDown(window, { key: '[', metaKey: true });
+    fireEvent.keyDown(window, { key: '[', ctrlKey: true });
     expect(await screen.findByText('Space view')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Navigate forward' }));
     expect(await screen.findByText('Conversation home')).toBeTruthy();
@@ -77,7 +77,7 @@ describe('TerminalShell areas', () => {
   it('opens Settings over the current area and remembers its section when reopened', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     expect(rail('conversations').getAttribute('aria-current')).toBe('page');
-    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
     expect(await screen.findByText('Conversation dashboard')).toBeTruthy();
     const dashboard = screen.getByText('Conversation dashboard');
 
@@ -110,15 +110,15 @@ describe('TerminalShell areas', () => {
 
   it('toggles the drawer with Cmd+, while preserving the page and its shortcuts underneath', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.keyDown(window, { key: '1', metaKey: true });
-    fireEvent.keyDown(window, { key: ',', metaKey: true });
+    fireEvent.keyDown(window, { key: '1', ctrlKey: true });
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
     const dialog = await screen.findByRole('dialog', { name: 'Settings' });
     // These are page shortcuts: Settings owns keyboard interaction while open.
-    fireEvent.keyDown(window, { key: 'H', metaKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
     expect(screen.getByText('Conversation dashboard')).toBeTruthy();
     expect(screen.queryByText('Conversation home')).toBeNull();
     dialog.focus();
-    fireEvent.keyDown(dialog, { key: ',', metaKey: true });
+    fireEvent.keyDown(dialog, { key: ',', ctrlKey: true });
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(screen.getByText('Conversation dashboard')).toBeTruthy();
   });
@@ -160,9 +160,9 @@ describe('TerminalShell areas', () => {
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }));
     expect(await screen.findByText('Conversation home')).toBeTruthy();
-    fireEvent.keyDown(window, { key: ']', metaKey: true });
+    fireEvent.keyDown(window, { key: ']', ctrlKey: true });
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
-    fireEvent.keyDown(window, { key: ']', metaKey: true });
+    fireEvent.keyDown(window, { key: ']', ctrlKey: true });
     expect(await screen.findByText('Job detail page')).toBeTruthy();
     fireEvent.click(rail('conversations'));
     expect(await screen.findByText('Conversation home')).toBeTruthy();

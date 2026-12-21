@@ -78,9 +78,9 @@ import {
   type CachedRemoteSnapshot,
   type RemoteSnapshotCache,
 } from './remoteSnapshotCache';
-import { installMatchingPage, mergeFreshOverCached, pageBehindNodes, pageShowable, type CachedOrigin } from './remoteCacheMerge';
+import { installMatchingPage, mergeFreshOverCached, pageBehindNodes, pageShowable, retainUnlistedThreads, type CachedOrigin } from './remoteCacheMerge';
 import { markRemoteFirstPaint, resetRemoteFirstPaint } from './remoteFirstPaint';
-import { rememberedPaneNodeIds, rememberedPaneTreeIds } from './paneState';
+import { localFirstScreenNodeIds, rememberedPaneNodeIds, rememberedPaneTreeIds } from './paneStorage';
 import { isFirstScreenSnapshot, markStructurePartial } from './structureCompleteness';
 import {
   connectionRevision,
@@ -2694,6 +2694,8 @@ export function useWorkspacePersistence({
     };
     const finishHydration = (hydrateSource: string) => {
       startupMarkOnce('state_hydrate_done', { hydrateSource });
+      // The frame after the hydrated workspace has rendered and painted.
+      requestAnimationFrame(() => requestAnimationFrame(() => startupMarkOnce('workspace_painted')));
       setHydrationError(null);
       setHydrated(true);
     };
@@ -2740,6 +2742,7 @@ export function useWorkspacePersistence({
       return addedProjects;
     };
     const replaceBackendSnapshot = (state: HydratedState, snapshot: BackendSnapshot): number => {
+      const partial = isFirstScreenSnapshot(snapshot.workspaces);
       const cachedProjects = new Map(state.projects.filter(project => project.backendConnectionId === snapshot.connectionId)
         .map(project => [project.id, project]));
       const cachedNodes = { ...state.nodes };
@@ -2756,14 +2759,17 @@ export function useWorkspacePersistence({
       }
       state.projects = retainedProjects;
       const changed = removedProjects + appendBackendSnapshot(state, snapshot);
+      const listedNodeIds = new Set(Object.keys(state.nodes));
       // A metadata refresh cannot replace already-loaded history, unsent work
       // or replay watermarks. The durable event feeds reconcile missed output;
       // server removals still win because absent entities are not reintroduced.
       state.projects = state.projects.map(project => {
         const cached = cachedProjects.get(project.id);
         if (!cached) return project;
+        if (partial) project = retainUnlistedThreads(project, cached, listedNodeIds);
         for (const id of project.chatIds) {
           const node = state.nodes[id], held = cachedNodes[id];
+          if (!node && held) state.nodes[id] = held;
           if (!node || !held) continue;
           state.nodes[id] = { ...node, ...held,
             messageCount: Math.max(node.messageCount ?? 0, held.messageCount ?? held.messages.length),
@@ -2794,7 +2800,8 @@ export function useWorkspacePersistence({
       for (const project of freshProjects) {
         for (const nodeId of project.chatIds) if (freshState.nodes[nodeId]) freshNodes[nodeId] = freshState.nodes[nodeId];
       }
-      const merge = mergeFreshOverCached(origin, { projects: held, nodes: state.nodes }, { projects: freshProjects, nodes: freshNodes });
+      const merge = mergeFreshOverCached(origin, { projects: held, nodes: state.nodes }, { projects: freshProjects, nodes: freshNodes },
+        isFirstScreenSnapshot(snapshot.workspaces));
       for (const nodeId of heldNodeIds) delete state.nodes[nodeId];
       state.projects = [...retained, ...merge.projects];
       Object.assign(state.nodes, merge.nodes);
@@ -2868,6 +2875,16 @@ export function useWorkspacePersistence({
       const page = treeId ? await cache.readPage(cacheUser, bootConnectionId, cached.revision, preferredAtBoot, treeId) : null;
       return { connection, snapshot: cached.snapshot, activeTrees: cached.activeTrees, page, treeId };
     };
+    const firstScreenOptions = (connectionId: string) => ({
+      firstScreen: {
+        nodeIds: connectionId === LOCAL_BACKEND_CONNECTION_ID
+          ? localFirstScreenNodeIds()
+          : rememberedPaneNodeIds()
+            .filter(id => namesRemoteEntity(id) && remoteEntityIdentity(id)?.connectionId === connectionId)
+            .map(id => serverEntityId(id, connectionId))
+            .filter(id => !id.includes(',') && id.length <= 256),
+      },
+    });
     const fetchRemoteSnapshot = async (
       connection: BackendConnectionSummary,
       logFailure = true,
@@ -2879,7 +2896,7 @@ export function useWorkspacePersistence({
       const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, REMOTE_HYDRATION_TIMEOUT_MS);
       markRemoteRecoveryRetrying(connection.id);
       try {
-        const workspaces = await fetchAllWorkspacesMeta(connection.id, controller.signal);
+        const workspaces = await fetchAllWorkspacesMeta(connection.id, controller.signal, firstScreenOptions(connection.id));
         if (!isCurrentConnection(connection) || controller.signal.aborted) return null;
         retryRequested.delete(connection.id);
         clearRemoteRecoveryIssue(connection.id);
@@ -2966,11 +2983,8 @@ export function useWorkspacePersistence({
           // whole-forest 13MB to a ~structural fraction. Only the first screen
           // of it: each workspace's recent threads, its active one and those
           // this window's restored panes show; the rest follows hydration.
-          const paneNodeIds = rememberedPaneNodeIds()
-            .filter((id) => !namesRemoteEntity(id) && !id.includes(',') && id.length <= 256);
-          const localWorkspaces = await fetchAllWorkspacesMeta(LOCAL_BACKEND_CONNECTION_ID, undefined, {
-            firstScreen: { nodeIds: paneNodeIds },
-          });
+          const localWorkspaces = await fetchAllWorkspacesMeta(LOCAL_BACKEND_CONNECTION_ID, undefined,
+            firstScreenOptions(LOCAL_BACKEND_CONNECTION_ID));
           resolveLocalReachable();
           if (cancelled) return null;
           setHydrationError(null);
@@ -3034,6 +3048,11 @@ export function useWorkspacePersistence({
       // Shown from the local cache until now: the remote's answer replaces the
       // copy outright, keeping only what this window changed meanwhile.
       const origin = cachedOrigins.get(connection.id);
+      if (origin && isFirstScreenSnapshot(snapshot.workspaces)) {
+        // The copy came from a prior remote read. A later full read can prove
+        // its unlisted rows were removed; rows made here are not in the origin.
+        for (const project of origin.projects.values()) noteProjectHeld(heldSinceRef.current, project, 0);
+      }
       const merge = origin ? mergeCachedSnapshot(nextState, snapshot, origin) : null;
       const changedProjects = merge
         ? merge.projects.length + origin!.projects.size
@@ -3131,6 +3150,7 @@ export function useWorkspacePersistence({
         // Nothing of it to show.
         markRemoteFirstPaint(connection.id);
       }
+      if (isFirstScreenSnapshot(snapshot.workspaces)) markStructurePartial(connection.id);
       console.info(`remote backend hydrated (${connection.name}); reconciled ${changedProjects} workspace(s)`);
     };
     const retryRemoteHydration = async (connection: BackendConnectionSummary, replace = true): Promise<void> => {
@@ -3314,6 +3334,9 @@ export function useWorkspacePersistence({
         const backendState: HydratedState = { projects: [], activeProjectId: null, nodes: {} };
         for (const snapshot of snapshots) {
           appendBackendSnapshot(backendState, snapshot);
+          if (snapshot.connectionId !== LOCAL_BACKEND_CONNECTION_ID && isFirstScreenSnapshot(snapshot.workspaces)) {
+            markStructurePartial(snapshot.connectionId);
+          }
           markBackendConnectionReady(snapshot.connectionId);
         }
         if (cachedBoot) installCachedBoot(backendState, cachedBoot);

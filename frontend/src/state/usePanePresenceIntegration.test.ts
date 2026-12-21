@@ -16,7 +16,8 @@ import type { Project } from './chatTypes';
 import type { PaneItem } from './paneItems';
 import * as persistenceApi from '../services/api/persistence';
 import * as panePresenceApi from '../services/api/panePresence';
-import { setPanePresenceDashboardVisible } from './panePresenceVisibility';
+import { setPageUncovered, setPanePresenceDashboardVisible } from './panePresenceVisibility';
+import { resetBotModeShownForTests, showInBotMode } from './bots/botModeShown';
 
 const WINDOW_ID = 'window-1';
 const CONN = 'local';
@@ -1168,6 +1169,252 @@ describe('usePanePresenceIntegration: visible means on screen', () => {
     await act(async () => { setPanePresenceDashboardVisible(true); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(visible(), 'back on the Dashboard').toEqual({ 'root-1': true });
+    hook.unmount();
+  });
+});
+
+describe('usePanePresenceIntegration: what Bot mode shows', () => {
+  const BOTS_WORKSPACE = 'proj-bots';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // The Bots area is the current page: the Dashboard is not up.
+    setPanePresenceDashboardVisible(false);
+    resetBotModeShownForTests();
+  });
+
+  afterEach(() => {
+    resetBotModeShownForTests();
+    setPageUncovered(false);
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const rect = (left: number, width: number) => ({
+    left, right: left + width, width, top: 0, bottom: 100, height: 100, x: left, y: 0, toJSON: () => ({}),
+  }) as DOMRect;
+
+  /** Bot mode's strip as BotMode.tsx lays it out, 800px wide, with a 400px pane per conversation at the left edges given. */
+  function paintBotStrip(lefts: Record<string, number>): { strip: HTMLElement; scrollTo: (next: Record<string, number>) => void } {
+    const strip = document.createElement('div');
+    strip.getBoundingClientRect = () => rect(0, 800);
+    const positions = { ...lefts };
+    Object.keys(lefts).forEach((id, index) => {
+      const section = document.createElement('section');
+      section.dataset.botPane = index === 0 ? 'main' : `w/db/${id}`;
+      section.getBoundingClientRect = () => rect(positions[id]!, 400);
+      const pane = document.createElement('div');
+      pane.className = 'terminal-pane';
+      pane.dataset.nodeId = id;
+      section.appendChild(pane);
+      strip.appendChild(section);
+    });
+    document.body.appendChild(strip);
+    return { strip, scrollTo: (next) => { Object.assign(positions, next); } };
+  }
+
+  /** The workspace the Bots' conversations live in, beside the active one. */
+  const botsProject = (overrides: Partial<Project> = {}) => makeProject({
+    id: BOTS_WORKSPACE, name: 'Bots', chatIds: ['bot-main', 'bot-task'],
+    trees: [{ id: 'tree-bot', rootNodeId: 'bot-main', createdAt: 0, lastActiveAt: 0 }], activeTreeId: 'tree-bot',
+    ...overrides,
+  });
+
+  interface Props {
+    projects: Project[];
+    activeProjectId: string | null;
+    activeBackendConnectionId: string;
+    openPanesMap: Record<string, string[]>;
+  }
+
+  function mount(props: Props, supported: (connectionId: string) => boolean = () => true) {
+    const probe = vi.spyOn(persistenceApi, 'fetchPersistenceCapabilities')
+      .mockImplementation(async (connectionId) => capabilities(supported(connectionId ?? CONN) ? 'v1' : undefined) as never);
+    // One lease per workspace, as the server allocates them.
+    const submit = vi.spyOn(panePresenceApi.panePresenceTransport, 'submit')
+      .mockImplementation(async (_connectionId, workspaceId, req) => (
+        { ok: true, rendererLeaseId: `lease-${workspaceId}`, accepted: req.views.length, rejectedTargets: [] }));
+    const remove = vi.spyOn(panePresenceApi.panePresenceTransport, 'remove').mockResolvedValue({ ok: true, removed: 1 });
+    const paneItems = {};
+    const hook = renderHook((current: Props) => usePanePresenceIntegration({
+      windowId: WINDOW_ID, hydrated: true, paneItems, ...current,
+    }), { initialProps: props });
+    /** What was submitted for the workspace, in order. */
+    const sent = (workspaceId: string) => submit.mock.calls.filter(([, id]) => id === workspaceId);
+    /** The last views submitted for the workspace: uiPaneId -> visible. */
+    const views = (workspaceId: string) => {
+      const call = sent(workspaceId).at(-1);
+      return call ? Object.fromEntries(call[2].views.map((view) => [view.uiPaneId, view.visible])) : null;
+    };
+    /** What was removed: the connection, the workspace and the request. */
+    const removed = () => remove.mock.calls.map(([connectionId, workspaceId, req]) => [connectionId, workspaceId, req]);
+    return { hook, probe, submit, sent, removed, views };
+  }
+
+  const settle = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+  it('a conversation Bot mode shows is submitted visible in a lease of its own workspace', async () => {
+    const active = makeProject();
+    const props: Props = {
+      projects: [active, botsProject()], activeProjectId: active.id, activeBackendConnectionId: CONN,
+      openPanesMap: { [`${active.id}::tree-1`]: ['root-1'] },
+    };
+    const { hook, probe, submit, sent, removed, views } = mount(props);
+    await settle();
+    expect(views(active.id), 'the Dashboard is not up').toEqual({ 'root-1': false });
+    expect(views(BOTS_WORKSPACE), 'Bot mode has nothing up').toBeNull();
+
+    let leave = () => {};
+    act(() => { leave = showInBotMode('bot-main'); });
+    await settle();
+    expect(sent(BOTS_WORKSPACE)[0]![2].rendererLeaseId, 'a lease of its own, not the active workspace\u2019s').toBeUndefined();
+    const [connectionId, , req] = sent(BOTS_WORKSPACE).at(-1)!;
+    expect(connectionId, 'the workspace\u2019s own connection').toBe(CONN);
+    expect(req.views).toEqual([expect.objectContaining({
+      paneId: 'node:bot-main', uiPaneId: 'bot-main', windowId: WINDOW_ID, visible: true, treeId: null,
+    })]);
+    expect(views(active.id), 'the active workspace\u2019s lease holds none of it').toEqual({ 'root-1': false });
+    expect(probe, 'the same connection: the active scope\u2019s gate, no probe of its own').toHaveBeenCalledTimes(1);
+
+    // Nothing of it changed: the workspace as a new object in a new list (any store update) sends nothing.
+    await settle(1_000);
+    const before = submit.mock.calls.length;
+    hook.rerender({ ...props, projects: [active, botsProject()] });
+    await settle(1_000);
+    expect(submit).toHaveBeenCalledTimes(before);
+
+    // The Bots area left for another page: its conversations unmount, and the lease goes.
+    const ofBots = sent(BOTS_WORKSPACE).length;
+    act(() => leave());
+    await settle();
+    expect(removed()).toEqual([[CONN, BOTS_WORKSPACE, { rendererLeaseId: `lease-${BOTS_WORKSPACE}` }]]);
+    expect(sent(BOTS_WORKSPACE)).toHaveLength(ofBots);
+    hook.unmount();
+  });
+
+  it('one in the active workspace joins that workspace\u2019s lease, and leaves it with the Bots page', async () => {
+    const project = makeProject({ chatIds: ['root-1', 'n-2', 'bot-main'] });
+    // n-2 is also a Dashboard pane of the workspace.
+    const openPanesMap = { [`${project.id}::tree-1`]: ['root-1', 'n-2'] };
+    const { hook, submit, removed, views } = mount({
+      projects: [project], activeProjectId: project.id, activeBackendConnectionId: CONN, openPanesMap,
+    });
+    await settle();
+    let leave: Array<() => void> = [];
+    act(() => { leave = ['bot-main', 'n-2'].map(showInBotMode); });
+    await settle();
+    expect(views(project.id)).toEqual({ 'root-1': false, 'n-2': true, 'bot-main': true });
+    const req = submit.mock.calls.at(-1)![2];
+    expect(req.rendererLeaseId, 'the workspace\u2019s one lease').toBe(`lease-${project.id}`);
+    expect(req.views.map((view) => view.paneId).sort(), 'each conversation once').toEqual(['node:bot-main', 'node:n-2', 'node:root-1']);
+    expect(new Set(submit.mock.calls.map(([, workspaceId]) => workspaceId))).toEqual(new Set([project.id]));
+
+    act(() => { leave.forEach((gone) => gone()); });
+    await settle();
+    expect(removed()).toEqual([[CONN, project.id, { rendererLeaseId: `lease-${project.id}`, paneIds: ['node:bot-main'] }]]);
+    expect(views(project.id), 'the Dashboard\u2019s panes stay, still not on screen').toEqual({ 'root-1': false, 'n-2': false });
+    hook.unmount();
+  });
+
+  it('a conversation Bot mode\u2019s strip keeps scrolled away is open but not visible, measured once per scroll', async () => {
+    const active = makeProject();
+    const { strip, scrollTo } = paintBotStrip({ 'bot-main': 0, 'bot-task': 700 });
+    const { hook, sent, views } = mount({
+      projects: [active, botsProject()], activeProjectId: active.id, activeBackendConnectionId: CONN,
+      openPanesMap: { [`${active.id}::tree-1`]: ['root-1'] },
+    });
+    await settle();
+    act(() => { ['bot-main', 'bot-task'].forEach(showInBotMode); });
+    await settle();
+    expect(views(BOTS_WORKSPACE), 'on screen until the strip has settled').toEqual({ 'bot-main': true, 'bot-task': true });
+    await settle(PANE_STRIP_SETTLE_MS);
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-main': true, 'bot-task': false });
+    await settle(1_000);
+    const settled = sent(BOTS_WORKSPACE).length;
+
+    // A fling: many scroll events of Bot mode's strip, one update once it stops.
+    for (const offset of [100, 200, 300, 400]) {
+      scrollTo({ 'bot-main': -offset, 'bot-task': 700 - offset });
+      act(() => { strip.dispatchEvent(new Event('scroll')); });
+      await settle(50);
+    }
+    expect(sent(BOTS_WORKSPACE)).toHaveLength(settled);
+    await settle(PANE_STRIP_SETTLE_MS);
+    expect(sent(BOTS_WORKSPACE)).toHaveLength(settled + 1);
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-main': false, 'bot-task': true });
+    hook.unmount();
+  });
+
+  it('a shell layer over the Bots page leaves it visible, as one over the Dashboard leaves a pane', async () => {
+    const active = makeProject();
+    paintBotStrip({ 'bot-main': 0 });
+    const { hook, submit, views } = mount({
+      projects: [active, botsProject()], activeProjectId: active.id, activeBackendConnectionId: CONN,
+      openPanesMap: { [`${active.id}::tree-1`]: ['root-1'] },
+    });
+    // Settings, the palette or a phone's drawer lies over the page (TerminalShell's setPageUncovered).
+    setPageUncovered(false);
+    await settle();
+    act(() => { showInBotMode('bot-main'); });
+    await settle(1_000);
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-main': true });
+    const sent = submit.mock.calls.length;
+    await act(async () => { setPageUncovered(true); });
+    await settle(1_000);
+    expect(submit, 'the layer going is not a presence change').toHaveBeenCalledTimes(sent);
+    hook.unmount();
+  });
+
+  it('follows the capability gate of the conversation\u2019s own connection, probed once', async () => {
+    // The active workspace is on a remote machine; the Bots live on this computer.
+    const remote = makeProject({ id: 'proj-remote', backendConnectionId: 'remote-1' });
+    const props: Props = {
+      projects: [remote, botsProject()], activeProjectId: remote.id, activeBackendConnectionId: 'remote-1',
+      openPanesMap: { [`${remote.id}::tree-1`]: ['root-1'] },
+    };
+    const { hook, probe, submit, views } = mount(props);
+    await settle();
+    expect(probe.mock.calls.map(([connectionId]) => connectionId), 'nothing of this computer is up yet').toEqual(['remote-1']);
+    act(() => { showInBotMode('bot-main'); });
+    await settle();
+    expect(probe.mock.calls.map(([connectionId]) => connectionId)).toEqual(['remote-1', CONN]);
+    expect(probe).toHaveBeenLastCalledWith(CONN, { configureTransport: false });
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-main': true });
+    expect(submit.mock.calls.filter(([, id]) => id === BOTS_WORKSPACE).at(-1)![0]).toBe(CONN);
+
+    // More renders and another conversation of the same connection: no further probe.
+    hook.rerender({ ...props, projects: [remote, botsProject()] });
+    act(() => { showInBotMode('bot-task'); });
+    await settle(1_000);
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-main': true, 'bot-task': true });
+    expect(probe).toHaveBeenCalledTimes(2);
+    hook.unmount();
+  });
+
+  it('reports nothing of Bot mode to a backend without presence, or of a workspace not loaded here', async () => {
+    const remote = makeProject({ id: 'proj-remote', backendConnectionId: 'remote-1' });
+    const { hook, probe, views } = mount({
+      projects: [remote, botsProject({ chatIds: ['bot-main'] })], activeProjectId: remote.id, activeBackendConnectionId: 'remote-1',
+      openPanesMap: { [`${remote.id}::tree-1`]: ['root-1'] },
+    }, (connectionId) => connectionId === 'remote-1');
+    await settle();
+    act(() => { ['bot-main', 'bot-elsewhere'].forEach(showInBotMode); });
+    await settle(1_000);
+    expect(probe).toHaveBeenCalledWith(CONN, { configureTransport: false });
+    expect(views(BOTS_WORKSPACE)).toBeNull();
+    expect(views(remote.id)).toEqual({ 'root-1': false });
+    hook.unmount();
+  });
+
+  it('reports what Bot mode shows while no workspace is active', async () => {
+    const { hook, views } = mount({
+      projects: [botsProject()], activeProjectId: null, activeBackendConnectionId: CONN, openPanesMap: {},
+    });
+    await settle();
+    act(() => { showInBotMode('bot-task'); });
+    await settle();
+    expect(views(BOTS_WORKSPACE)).toEqual({ 'bot-task': true });
     hook.unmount();
   });
 });

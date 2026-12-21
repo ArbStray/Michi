@@ -94,6 +94,19 @@ const readThreadTitle = (results: readonly unknown[]) => {
 };
 
 const MICHI_TOOL_COPY: Readonly<Record<string, MichiToolCopy>> = {
+  // Bots
+  open_task: { verb: 'open', object: 'a task', many: 'tasks', from: (i) => quoted(i, 'title', 'task') },
+  say_to_task: { verb: 'send', object: 'a message to a task', many: 'messages to tasks' },
+  step_start: { verb: 'start', object: 'a step', many: 'steps', from: (i) => quoted(i, 'text', 'step') },
+  step_finish: { verb: 'report', object: 'a step result', many: 'step results' },
+  mark_done: { verb: 'report', object: 'a task result', many: 'task results' },
+  read_ledger: { verb: 'read', object: 'a Bot ledger', many: 'Bot ledgers' },
+  ask_bot: { verb: 'ask', object: 'a Bot', many: 'Bots' },
+  handoff: { verb: 'hand', object: 'a task to a Bot', many: 'tasks to Bots' },
+  create_routine: { verb: 'create', object: 'a routine', many: 'routines', from: (i) => quoted(i, 'name', 'routine') },
+  answer_worker: { verb: 'send', object: 'an answer to a worker', many: 'answers to workers' },
+  escalate_to_user: { verb: 'ask', object: 'you a question', many: 'you # times' },
+  judge_approval: { verb: 'review', object: 'an approval', many: 'approvals' },
   // Threads and panes
   list_threads: { verb: 'list', object: 'threads', many: 'threads # times' },
   search_messages: { verb: 'search', object: 'messages', many: 'messages # times', from: (i) => quoted(i, 'query', 'messages for') },

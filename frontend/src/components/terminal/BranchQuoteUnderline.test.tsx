@@ -300,9 +300,9 @@ describe('BranchQuoteUnderline editing a reply still in the composer', () => {
     expect(edit.saveComment).toHaveBeenCalledWith('c1', 'from the phone');
   });
 
-  it('on a phone saving from the sheet lowers the keyboard at once', () => {
+  it.each([0, 300])('on a phone saving lowers the keyboard when the viewport reports %ipx covered', (covered) => {
     H.phone = true;
-    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 0, scale: 1 });
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - covered, offsetTop: 0, scale: 1 });
     Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
     try {
       renderWith([draftComment], edits());

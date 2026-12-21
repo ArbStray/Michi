@@ -262,7 +262,7 @@ test('PiSession resolves model and reasoning against pi runtime, not the active 
   assert.equal(modelId, 'pi-model');
   assert.equal(thinkingLevel, 'low');
   assert.equal(typeof afterToolCall, 'function');
-  assert.deepEqual(afterToolCall?.({ result: { isError: true }, isError: false }), { isError: true });
+  assert.deepEqual(await afterToolCall?.({ result: { isError: true }, isError: false }), { isError: true });
   assert.equal(typeof beforeToolCall, 'function');
 
   let permissionEvent: any;

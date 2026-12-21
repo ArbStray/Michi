@@ -32,7 +32,3 @@ export function resolveProfileReasoning(
     || model != null || !(capabilities.models || capabilities.providerModels));
   return { known, levels: known ? profileReasoningLevels(capabilities, model, provider) : REASONING_LEVELS };
 }
-
-export function supportedProfileReasoning(value: string, levels: readonly string[]) {
-  return !value || (isReasoningLevel(value) && levels.includes(value));
-}

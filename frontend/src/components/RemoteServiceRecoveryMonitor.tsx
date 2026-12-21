@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { fetchRemoteServiceRecoveries } from '../services/api/remoteRecovery';
 import { getKnownBackendConnections } from '../config/backendConnections';
 import { clearRemoteRecoveryIssue, reportRemoteRecoveryProgress, reportRemoteRecoveryFailure, retryRemoteWorkspace } from '../state/remoteRecovery';
-import { fetchAllWorkspacesMeta } from '../services/api/persistence';
+import { fetchRemoteWorkspaces } from '../services/api/remoteWorkspaces';
 import { completeRemoteAuthentication, requestRemoteAuthentication } from '../state/remoteAuthentication';
 
 /** Gateway-owned recovery also covers failures after initial hydration. */
@@ -26,10 +26,10 @@ export function RemoteServiceRecoveryMonitor() {
           seen.set(status.connectionId, signature);
           if (status.phase === 'ready') {
             completeRemoteAuthentication(`service:${connection.id}`);
-            // A failure after startup has no hydration retry loop left. Confirm
-            // readability here without reinstalling metadata over live drafts.
+            // Confirm the database is readable without downloading its threads
+            // or advancing the structure cursor of a snapshot we never install.
             try {
-              await fetchAllWorkspacesMeta(connection.id, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]));
+              await fetchRemoteWorkspaces(connection.id, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]));
               if (controller.signal.aborted) return;
               clearRemoteRecoveryIssue(connection.id);
             } catch (error) {

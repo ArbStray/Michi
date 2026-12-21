@@ -306,7 +306,7 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
     const phone = usePhoneLayout();
     const canCollapse = collapsible && phone;
     // The page stays still at focus; the card and its transcript clearance
-    // rise together, including the iPhone's floating form bar.
+    // rise together onto the keyboard and its bar.
     const { keyboard, liftForKeyboard } = useKeyboardLift(phone && isFocused && position === 'absolute');
     const keyboardLift = keyboard?.bottom ?? 0;
     const onKeyboardLiftRef = useRef(onKeyboardLift);
@@ -590,10 +590,12 @@ export const ComposerShell = forwardRef<ComposerShellHandle, ComposerShellProps>
             : 'var(--term-composer-bg, var(--term-bg))',
           border: 'var(--term-composer-border)',
           borderRadius: 'var(--term-composer-radius, 0px)',
-          boxShadow: isFocused
-            ? 'var(--term-composer-shadow)'
-            : recededSurface
-              ? 'none'
+          // The desktop composer keeps its focused shadow at rest; the phone
+          // family lifts on focus (mobile.css).
+          boxShadow: recededSurface && !isFocused
+            ? 'none'
+            : isFocused || !phone
+              ? 'var(--term-composer-shadow)'
               : 'var(--term-composer-shadow-muted)',
           transition: `background var(--t-soft) ease-out, border-color var(--t-soft) ease-out, box-shadow var(--t-soft) ease-out${animateDrag ? ', outline-color var(--t-quick) var(--t-ease)' : ''}`,
           // Shell chrome inherits this font size. Defaults to --fs-md; Home

@@ -9,6 +9,10 @@
   right: 0;
   z-index: 3;
   pointer-events: none;
+  /* The hidden grip waits past the right edge to slide in. Clipped here, it
+     never widens the pane's scroll range, which would let the pane scroll
+     the whole transcript sideways. */
+  overflow-x: clip;
 }
 
 /* While the scrubber is available its handle is the transcript's thumb; the

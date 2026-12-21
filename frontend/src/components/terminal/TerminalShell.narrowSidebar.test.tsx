@@ -38,7 +38,7 @@ describe('TerminalShell narrow sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'toggle sidebar' }));
     expect(screen.getByRole('navigation', { name: 'test sidebar' })).not.toBeNull();
 
-    fireEvent.keyDown(window, { key: 'p', metaKey: true });
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true });
     expect(await screen.findByText('Profile page')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Profile home' }));
 

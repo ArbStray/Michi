@@ -52,6 +52,20 @@ describe('visibleMapNodeIds', () => {
     }), { root: {}, helper: { pageId: 'page-1' }, ordinary: {} })).toEqual(['root', 'ordinary']);
   });
 
+  it('draws none of a Bot’s conversations: its thread shows in Bot mode (owner 2026-12-18)', () => {
+    const botThread = project({
+      chatIds: ['session', 'session-branch'],
+      edges: [{ source: 'session', target: 'session-branch' }],
+      trees: [{ id: 'tree', rootNodeId: 'session', createdAt: 0, lastActiveAt: 0 }],
+      activeTreeId: 'tree',
+    });
+    expect(visibleMapNodeIds(botThread, { session: { botId: 'bot-1' }, 'session-branch': { botId: 'bot-1' } })).toEqual([]);
+    // The same thread, a person's.
+    expect(visibleMapNodeIds(botThread, { session: {}, 'session-branch': {} })).toEqual(['session', 'session-branch']);
+    // A Bot's conversation under a person's thread is left out with what hangs from it.
+    expect(visibleMapNodeIds(botThread, { session: {}, 'session-branch': { botId: 'bot-1' } })).toEqual(['session']);
+  });
+
   it('follows branch and merge edges but ignores link edges and excludes orphaned or cyclic nodes', () => {
     expect(
       visibleMapNodeIds(

@@ -87,7 +87,7 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
       })
       .catch((error) => {
         if (disposed) return;
-        failTerminalPaste(item.id, error instanceof Error ? error : new Error('The terminal could not start.'));
+        failTerminalPaste(item.id, error instanceof Error ? error : new Error('Couldn’t start the terminal.'));
         setStatus('unavailable');
         terminal.write(`\r\n\x1b[31m${error instanceof Error ? error.message : 'Unable to start terminal'}\x1b[0m\r\n`);
       });
@@ -127,7 +127,7 @@ function NativeTerminalPane({ item }: { item: TerminalPaneItem }) {
       <div ref={hostRef} style={{ flex: 1, minHeight: 0, padding: '8px 8px 4px', background: 'var(--term-pane-bg)' }} />
       {status === 'unavailable' ? (
         <div style={{ padding: '8px 12px', borderTop: '1px solid var(--term-line)', color: 'var(--term-danger-text)', fontSize: 'var(--fs-xs)' }}>
-          The terminal could not start.
+          Couldn’t start the terminal.
         </div>
       ) : null}
       {recede}

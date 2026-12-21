@@ -349,10 +349,10 @@ describe('UserInputBanner answering', () => {
     expect(rows[1].querySelector('.ask-qa-answer.skipped')).toBeTruthy();
   });
 
-  it('waits on the person with the Needs you chip and no accent dot', () => {
+  it('waits on the person with the Needs you label and waiting dot', () => {
     const { container } = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(container.querySelector('.ask-card .run-chip')?.textContent).toBe('Needs you');
-    expect(container.querySelector('.ask-card-qmark')).toBeNull();
+    expect(container.querySelector('.ask-card-status')?.textContent).toBe('Needs you');
+    expect(container.querySelector('.ask-card-status-dot')).toBeTruthy();
   });
 
   it('plays the entrance only for a request that just arrived', () => {
@@ -665,16 +665,16 @@ describe('UserInputBanner', () => {
   });
 });
 
-describe('UserInputBanner v2 layout', () => {
+describe('UserInputBanner question layout', () => {
   const longQuestion = 'The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race in `useChatBlockAnswer` takes longer but stops it for good. Which should I do?';
 
-  it('puts the header in a top row with the Needs you chip, and leads with the ask over its context', () => {
+  it('puts the header beside Needs you, and leads with the ask over its context', () => {
     const { container } = render(<UserInputBanner userInput={req({ questions: [{
       question: longQuestion, header: 'Flaky test', options: [{ label: 'Fix the race' }, { label: 'Add a CI retry' }], multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
     const meta = container.querySelector('.ask-card-meta')!;
     expect(meta.querySelector('.ask-card-kicker')?.textContent).toBe('Flaky test');
-    expect(meta.querySelector('.run-chip')?.textContent).toBe('Needs you');
+    expect(meta.querySelector('.ask-card-status')?.textContent).toBe('Needs you');
     expect(container.querySelector('.ask-card-qtitle')?.textContent).toBe('Which should I do?');
     const context = container.querySelector('.t-q-context')!;
     expect(context.textContent).toContain('fails about one run in twenty.');
@@ -683,13 +683,13 @@ describe('UserInputBanner v2 layout', () => {
     expect(screen.getByRole('radiogroup').getAttribute('aria-label')).toBe('Which should I do?');
   });
 
-  it('calls a question without a header a Question, and draws inline code and bold in titles and options', () => {
+  it('draws inline code and bold in titles and options without a redundant Question label', () => {
     const { container } = render(<UserInputBanner userInput={req({ questions: [{
       question: 'Run `npm test` **now**?',
       options: [{ label: 'Run `test:file`', description: 'Only **this** file.' }, { label: 'Skip it' }],
       multiSelect: false,
     }] })} onSubmit={() => {}} onSkip={() => {}} />);
-    expect(container.querySelector('.ask-card-kicker')?.textContent).toBe('Question');
+    expect(container.querySelector('.ask-card-kicker')).toBeNull();
     const title = container.querySelector('.ask-card-qtitle')!;
     expect(title.querySelector('code')?.textContent).toBe('npm test');
     expect(title.querySelector('strong')?.textContent).toBe('now');
@@ -706,7 +706,7 @@ describe('UserInputBanner v2 layout', () => {
     expect(container.querySelector('.ask-card-qtitle')).toBeNull();
   });
 
-  it('shows the Recommended mark as a tag and still sends the label as written', async () => {
+  it('shows Recommended at the row end and still sends the label as written', async () => {
     const onSubmit = vi.fn();
     const userInput = req({ questions: [{
       question: 'Which fix?',
@@ -715,8 +715,9 @@ describe('UserInputBanner v2 layout', () => {
     }] });
     const { container } = render(<UserInputBanner userInput={userInput} onSubmit={onSubmit} onSkip={() => {}} />);
     const fix = screen.getByRole('radio', { name: /Fix the race/ });
-    expect(fix.querySelector('.ask-card-opt-name')?.textContent).toBe('Fix the raceRecommended');
+    expect(fix.querySelector('.ask-card-opt-name')?.textContent).toBe('Fix the race');
     expect(fix.querySelector('.ask-card-rec')?.textContent).toBe('Recommended');
+    expect(fix.lastElementChild?.className).toBe('ask-card-rec');
     expect(fix.textContent).not.toMatch(/\(recommended\)/i);
     expect(container.querySelectorAll('.ask-card-rec')).toHaveLength(1);
     fireEvent.click(fix);
@@ -728,7 +729,7 @@ describe('UserInputBanner v2 layout', () => {
     expect(document.querySelector('.ask-resolved .ask-qa-answer')?.textContent).toBe('Fix the race');
   });
 
-  it('lays short options out as a row at their own width, and longer ones in the card\'s columns with Other counted', () => {
+  it('lays short options out as a row at their own width, and longer ones in the card\'s columns with Other counted (owner 2026-11-26)', () => {
     const short = render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
     const row = short.container.querySelector('.ask-card-options') as HTMLElement;
     expect(row.hasAttribute('data-flow')).toBe(true);
@@ -749,11 +750,11 @@ describe('UserInputBanner v2 layout', () => {
     expect(grid.lastElementChild?.classList.contains('ask-card-opt-other')).toBe(true);
   });
 
-  it('types Other in place in its own tile: solid once it has text, chosen while it is the answer', () => {
+  it('types Other in place in its own row, chosen while it is the answer', () => {
     render(<UserInputBanner userInput={req()} onSubmit={() => {}} onSkip={() => {}} />);
     const tile = () => document.querySelector('.ask-card-opt-other') as HTMLElement;
     expect(tile().classList.contains('has-text')).toBe(false);
-    fireEvent.change(screen.getByPlaceholderText('Other — type your own…'), { target: { value: 'Sessions' } });
+    fireEvent.change(screen.getByPlaceholderText('Other…'), { target: { value: 'Sessions' } });
     expect(tile().classList.contains('has-text')).toBe(true);
     expect(tile().classList.contains('selected')).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: /JWT/ }));

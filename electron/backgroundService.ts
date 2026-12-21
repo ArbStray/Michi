@@ -138,10 +138,14 @@ export function expectedServerId(env: NodeJS.ProcessEnv = process.env, home: str
   return createHash('sha256').update(dataDir).digest('hex').slice(0, 16);
 }
 
-/** Identifies the installed app build, so an update restarts the service. */
-export function serviceBuildStamp(appPath: string, version: string): string {
+/**
+ * Identifies the installed app build, so an update restarts the service.
+ * Electron main passes original-fs's statSync: Electron's fs gives app.asar
+ * a new mtime in every process, which would restart the service at each launch.
+ */
+export function serviceBuildStamp(appPath: string, version: string, stat: (file: string) => { mtimeMs: number } = fs.statSync): string {
   try {
-    return `${version}-${Math.round(fs.statSync(appPath).mtimeMs)}`;
+    return `${version}-${Math.round(stat(appPath).mtimeMs)}`;
   } catch {
     return version;
   }

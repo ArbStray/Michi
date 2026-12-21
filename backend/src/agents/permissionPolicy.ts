@@ -22,7 +22,7 @@
 import { getRuntimeDeps } from "./runtimeDeps";
 import type { RuntimeDeps } from './runtimeDeps';
 import type { RuntimeSessionOwner } from './types';
-import type { ChatPermissionMode } from 'michi-shared';
+import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { chatNodeOf } from './ownerMapping';
 import { isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
@@ -31,6 +31,19 @@ import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule
 import { delegationInjector, isThreadSpawn } from './delegationInjection';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
 import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
+import { isSelfSchedulingTool } from 'michi-runtime/internal/core/botProfile';
+
+/** A Bot conversation's node row; null for an ordinary chat, an Agent Run, or deps without a history store. */
+function botNodeRow(owner: RuntimeSessionOwner | undefined): { bot_id: string; permission_mode?: string | null } | null {
+    const nodeId = permissionNodeId(owner);
+    if (!nodeId) return null;
+    const row = permissionDeps()?.historyStore?.getNode(nodeId) as { bot_id?: string | null; permission_mode?: string | null } | null | undefined;
+    return row?.bot_id ? { bot_id: row.bot_id, permission_mode: row.permission_mode } : null;
+}
+
+export function isBotSessionOwner(owner: RuntimeSessionOwner | undefined): boolean {
+    return botNodeRow(owner) !== null;
+}
 
 /**
  * The chat node whose modes, grants and reset token apply to an owner;
@@ -48,6 +61,8 @@ export function permissionNodeId(owner: RuntimeSessionOwner | undefined): string
 export function chatPermissionMode(owner: RuntimeSessionOwner | undefined, ownerUserId?: string | null): ChatPermissionMode {
     const nodeId = permissionNodeId(owner);
     if (nodeId === undefined) return 'ask';
+    const bot = botNodeRow(owner);
+    if (bot) return isChatPermissionMode(bot.permission_mode) ? bot.permission_mode : 'ask';
     const deps = permissionDeps();
     if (!deps?.chatPermissions) return 'ask';
     const userId = permissionOwnerUserId(owner!, ownerUserId);
@@ -157,6 +172,9 @@ const MICHI_READ_ONLY_TOOLS = michiToolNames([
 const TURN_METADATA_TOOLS = michiToolNames([
     'set_branch_overview', 'set_follow_ups', 'report_conversation_no_change',
 ]);
+// The tool enforces its own bound Bot, live request and tier ceiling. Asking
+// permission to judge an approval would block the review itself in Ask.
+const BOT_REVIEW_TOOLS = michiToolNames(['judge_approval']);
 
 /** Michi's own tools a chat runs without a prompt in every mode, guarded
  * turns included. Tools that write pages, artifacts or files, reach the web,
@@ -165,6 +183,7 @@ const TURN_METADATA_TOOLS = michiToolNames([
  * own only (isMichiTool). */
 const CHAT_SELF_SCOPED_TOOLS: ReadonlySet<string> = new Set([
     ...THREAD_MESSAGE_TOOLS, ...QUESTION_TOOLS, ...SHOW_TO_USER_TOOLS, ...MEMORY_SELF_SCOPED_TOOLS, ...MICHI_READ_ONLY_TOOLS, ...TURN_METADATA_TOOLS,
+    ...BOT_REVIEW_TOOLS,
 ]);
 
 /**
@@ -363,6 +382,13 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
     // A workflow step's ask is single-use too: no grant or trust for the session may answer its lane's next call.
     // Its deny is never forced: an adapter that reads the forced ask first would show a card for it.
     const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
+    if (lane?.decision === 'deny') return null;
+    if (isBotSessionOwner(owner)) {
+        const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
+        if (verdict.consequence === 'egress') return {
+            decision: 'ask', reason: `Bot outbound actions require your approval (${verdict.why ?? toolName}).`, verdict,
+        };
+    }
     if (lane) return lane.decision === 'ask' ? { decision: 'ask', reason: lane.reason, verdict: lane.verdict } : null;
     const scheduled = scheduledSubagentAsk(owner, toolName, detail, nativeRequest, hostTool);
     if (scheduled) return scheduled;
@@ -441,6 +467,11 @@ export function resolveChatPolicy(owner: RuntimeSessionOwner, ownerUserId: strin
     const nodeId = permissionNodeId(owner);
     if (isRunInputTool(toolName, nativeRequest, hostTool) && hasRunInteractionId(detail.input)) return 'deny';
     const lane = workflowLaneDecision(owner, toolName, detail, nativeRequest, hostTool);
+    if (lane?.decision === 'deny') return 'deny';
+    if (isBotSessionOwner(owner)) {
+        if (isSelfSchedulingTool(toolName)) return 'deny';
+        if (forcedChatDecision(owner, toolName, detail, nativeRequest, hostTool)) return 'ask';
+    }
     if (lane) return lane.decision;
     if (selfGated(owner, toolName, nativeRequest, hostTool)) return 'allow';
     if (backgroundRefusal(owner, toolName, detail, nativeRequest, hostTool)) return 'deny';

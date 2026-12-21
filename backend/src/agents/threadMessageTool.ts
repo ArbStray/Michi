@@ -80,6 +80,9 @@ import { approvalAnswer, approvalMark, askUserSingleUseApproval, declinedApprova
 import { CodedToolError, codedErrorResult, jsonResult, type McpTextResult } from "./tools/types";
 import { startUnderRestoreLock } from "./requestedTurnStart";
 import { sendsElsewhere, sendToThreadElsewhere } from "../services/crossMachine/crossMachineWrites";
+import { botServices } from "../services/bots";
+import { carryBotReadScope } from "../services/bots/readScope";
+import { threadReplyTurnId } from "./threadMessageWakes";
 
 export const SEND_TO_THREAD_TOOL = "send_to_thread";
 
@@ -229,7 +232,7 @@ interface ResolvedTarget {
 }
 
 /** All authorization and target checks. Run before asking the user and again after. */
-function resolveTarget(caller: ThreadMessageCaller, targetNodeId: string): ResolvedTarget {
+function resolveTarget(caller: ThreadMessageCaller, targetNodeId: string, botId?: string): ResolvedTarget {
   if (caller.isAgentRun) {
     throw new CodedToolError("UNSUPPORTED", "send_to_thread is only available in chat threads, not Agent Runs");
   }
@@ -274,7 +277,9 @@ function resolveTarget(caller: ThreadMessageCaller, targetNodeId: string): Resol
   if (unavailable === "archived") throw new CodedToolError("READ_ONLY", "target thread is archived");
   if (unavailable === "workspace_archived") throw new CodedToolError("READ_ONLY", "target workspace is archived");
   if (unavailable) throw new CodedToolError("NOT_FOUND", "target not found");
-  if (!node.acp_session_id && !node.external_session_id) {
+  const botTarget = botId !== undefined && botServices.registry.get(paneCaller.ownerUserId, botId)?.mainNodeId === node.id;
+  if (botId !== undefined && !botTarget) throw new CodedToolError("INVALID_TARGET", "Bot main chat is unavailable");
+  if (!botTarget && !node.acp_session_id && !node.external_session_id) {
     throw new CodedToolError("NOT_STARTED", "target thread has no conversation yet; the user must start it first");
   }
   return {
@@ -500,7 +505,7 @@ export async function sendToThreadTool(
   args: SendToThreadArgs,
   approve: ThreadMessageApprover,
   deps: ThreadMessagingDeps | null = configuredDeps,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; bot?: { targetBotId: string; turnId: string; readExclusions: readonly string[] } } = {},
 ): Promise<McpTextResult> {
   // Another machine's thread, or a new thread in another machine's workspace: sent there.
   if (sendsElsewhere(args)) return sendToThreadElsewhere(caller, args, approve);
@@ -510,7 +515,7 @@ export async function sendToThreadTool(
   let chain: { turnId: string | null; hop: number };
   try {
     request = parseArgs(args);
-    target = resolveTarget(caller, request.targetNodeId);
+    target = resolveTarget(caller, request.targetNodeId, options.bot?.targetBotId);
     chain = callerChain(caller, target.callerNodeId, request);
   } catch (error) {
     return toolError(error);
@@ -544,7 +549,7 @@ export async function sendToThreadTool(
   // valid destination before touching its runtime.
   let current: ResolvedTarget;
   try {
-    current = resolveTarget(caller, request.targetNodeId);
+    current = resolveTarget(caller, request.targetNodeId, options.bot?.targetBotId);
   } catch (error) {
     return toolError(error);
   }
@@ -555,7 +560,7 @@ export async function sendToThreadTool(
   // still goes, and the call does not wait.
   const slot = request.wait ? reservePaneWaitSlot(current.paneCaller.ownerUserId) : null;
   try {
-    return await deliverMessage({ caller, request, chain, current, targetTitle, deps, slot, signal: options.signal });
+    return await deliverMessage({ caller, request, chain, current, targetTitle, deps, slot, signal: options.signal, bot: options.bot });
   } finally {
     slot?.release();
   }
@@ -571,9 +576,10 @@ interface MessageDelivery {
   /** With wait: the call's wait slot, or null when the owner is at the limit (the call does not wait). */
   slot: PaneWaitSlot | null;
   signal?: AbortSignal;
+  bot?: { targetBotId: string; turnId: string; readExclusions: readonly string[] };
 }
 
-async function deliverMessage({ caller, request, chain, current, targetTitle, deps, slot, signal }: MessageDelivery): Promise<McpTextResult> {
+async function deliverMessage({ caller, request, chain, current, targetTitle, deps, slot, signal, bot }: MessageDelivery): Promise<McpTextResult> {
   const deadline = slot ? Date.now() + request.timeoutMs : null;
   const opened = await bounded(deps.ensureSession({
     ownerUserId: current.ownerUserId,
@@ -594,21 +600,30 @@ async function deliverMessage({ caller, request, chain, current, targetTitle, de
   const userMetadata: DurableMessageMetadata = {
     threadMessage: { fromNodeId: current.callerNodeId, fromTitle: sanitizeThreadTitle(sourceTitle), hop: chain.hop + 1 },
   };
-  const turnId = deps.newTurnId();
+  const turnId = bot?.turnId ?? deps.newTurnId();
+  if (bot) {
+    carryBotReadScope(current.node.id, turnId, bot.readExclusions);
+    carryBotReadScope(current.callerNodeId, threadReplyTurnId(turnId), bot.readExclusions);
+  }
 
   // Recorded before the message goes out, so a crash from here on still
   // wakes the sender (boot reconciliation).
   if (request.wake) {
     try {
-      registerThreadWake({
-        targetTurnId: turnId,
-        ownerUserId: caller.ownerUserId,
-        workspaceId: current.workspaceId,
-        callerNodeId: current.callerNodeId,
-        callerTurnId: chain.turnId,
-        targetNodeId: current.node.id,
-        hop: chain.hop + 2,
-      });
+      const prior = bot ? getThreadWake(turnId) : null;
+      if (prior && (prior.callerNodeId !== current.callerNodeId || prior.targetNodeId !== current.node.id ||
+          prior.ownerUserId !== caller.ownerUserId)) {
+        throw new Error("The directed question identity already belongs to another request");
+      }
+      if (!prior) registerThreadWake({
+          targetTurnId: turnId,
+          ownerUserId: caller.ownerUserId,
+          workspaceId: current.workspaceId,
+          callerNodeId: current.callerNodeId,
+          callerTurnId: chain.turnId,
+          targetNodeId: current.node.id,
+          hop: chain.hop + 2,
+        });
     } catch (error) {
       return codedErrorResult("UNAVAILABLE", `could not record the wake, so nothing was sent: ${errorText(error)}`);
     }

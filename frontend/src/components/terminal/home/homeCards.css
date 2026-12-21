@@ -335,7 +335,21 @@
 }
 .home-default > .home-work + .home-cards { margin-top: 24px; }
 
-.home-card--recent { min-height: 0; gap: 7px; }
+.home-card--recent {
+  min-height: 0;
+  gap: 7px;
+  border: 0;
+  box-shadow: none;
+  background: var(--term-alt);
+}
+.home-card--recent:hover {
+  box-shadow: none;
+  background: var(--term-alt2);
+}
+.home-card--recent .home-card__kind {
+  letter-spacing: normal;
+  text-transform: none;
+}
 .home-card__overview {
   display: -webkit-box;
   overflow: hidden;
@@ -355,12 +369,18 @@
   font-size: var(--fs-sm);
   line-height: 1.4;
 }
-.home-card--recent .home-card__status[data-state='running'] { color: var(--term-run); }
+.home-card__spinner {
+  flex: none;
+  color: var(--term-run);
+  animation: tspin var(--t-loop-fast) linear infinite;
+}
+.home-card__done { flex: none; color: var(--term-faint); }
 .home-card__dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: var(--ui-radius-pill);
-  background: var(--term-accent);
+  background: var(--term-waiting);
 }
 
 /* While Home loads: bars where the greeting goes and the grid's outline,
@@ -509,7 +529,9 @@
   opacity: 1;
   pointer-events: auto;
 }
-.home-workspace-chip__clear:hover { color: var(--term-fg); }
+@media (hover: hover) {
+  .home-workspace-chip__clear:hover { color: var(--term-fg); }
+}
 .home-workspace-chip:has(> .home-workspace-chip__clear:focus-visible) .home-workspace-chip__folder {
   visibility: hidden;
 }

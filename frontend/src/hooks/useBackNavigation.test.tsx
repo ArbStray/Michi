@@ -1,4 +1,5 @@
-import { act, fireEvent, render } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBackLayer, type BackLayer } from '../lib/backStack';
 import { useBackSwipe, useSystemBack } from './useBackNavigation';
@@ -25,8 +26,12 @@ describe('useSystemBack', () => {
     back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
   });
   afterEach(() => {
+    // Unmount here, so an entry the hook drops at the end of its task goes before the real timers return.
+    cleanup();
+    vi.runAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    window.history.replaceState(null, '');
   });
   const pop = (state: unknown) => act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state })); });
 
@@ -56,6 +61,52 @@ describe('useSystemBack', () => {
     pop(null);
     expect(close).not.toHaveBeenCalled();
     expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  describe('under StrictMode, which runs each effect twice in development', () => {
+    it('drops ours once after a reload with nothing left to go back to', () => {
+      // Reloaded with our entry on top, before the page's layer registers.
+      window.history.replaceState(ours, '');
+      render(<StrictMode><SystemBack /></StrictMode>);
+      act(() => { vi.runAllTimers(); });
+      // Twice went back past the page, to the site before it.
+      expect(back).toHaveBeenCalledTimes(1);
+      pop(null);
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it('keeps the entry it put on top, and leaves the open layer alone', () => {
+      const close = vi.fn();
+      render(<StrictMode><SystemBack /><Layer layer={{ back: close }} /></StrictMode>);
+      act(() => { vi.runAllTimers(); });
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(back).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+    });
+
+    it('keeps ours after a reload with a layer open, and steps that layer only on the user’s Back', () => {
+      window.history.replaceState(ours, '');
+      const close = vi.fn();
+      // Registered first, as the shell's page layer is.
+      render(<StrictMode><Layer layer={{ back: close }} /><SystemBack /></StrictMode>);
+      act(() => { vi.runAllTimers(); });
+      // The rehearsal may drop ours and put it back; what it dropped lands before the user's Back.
+      for (let n = back.mock.calls.length; n > 0; n--) pop(null);
+      act(() => { vi.runAllTimers(); });
+      expect(close).not.toHaveBeenCalled();
+      expect(push.mock.calls.length).toBe(back.mock.calls.length);
+      pop(null);
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('drops its entry when it unmounts for good', () => {
+    const view = render(<><SystemBack /><Layer layer={{ back: () => {} }} /></>);
+    view.unmount();
+    expect(back).not.toHaveBeenCalled();
+    act(() => { vi.runAllTimers(); });
+    expect(back).toHaveBeenCalledTimes(1);
   });
 });
 
