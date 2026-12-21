@@ -270,7 +270,8 @@ const FOLLOW_UPS_REMIND_AFTER_TURNS = 2;
 // Repeat the reminder every N turns after the initial trigger.
 const FOLLOW_UPS_REMIND_INTERVAL = 1;
 
-const FOLLOW_UPS_REMINDER = `\n\n[Reminder: end with ${followUpSentinels(() => "...").join(", ")} — three user-voice questions on separate lines, each ending with "]". Then, as the very last line, include one [BRANCH-OVERVIEW: ...] line — 1-3 sentences on what this turn did or concluded (it appends to the branch's journal; ${OVERVIEW_NO_RESTATE}).]`;
+/** The follow-up and branch-overview lines, restated at the end of a turn. */
+export const FOLLOW_UPS_REMINDER = `\n\n[Reminder: end with ${followUpSentinels(() => "...").join(", ")} — three user-voice questions on separate lines, each ending with "]". Then, as the very last line, include one [BRANCH-OVERVIEW: ...] line — 1-3 sentences on what this turn did or concluded (it appends to the branch's journal; ${OVERVIEW_NO_RESTATE}).]`;
 
 /**
  * Returns a short reminder suffix when the conversation is long enough that
@@ -290,7 +291,7 @@ export function followUpReminder(userTurnCount: number, enableFollowUps: boolean
  * Michi's reply format (PromptPolicyPort.skillTurnNote): the skill's own
  * instructions decide that reply.
  */
-export const SKILL_TURN_NOTE = "\n\n[This turn runs a skill the user chose: follow the skill's instructions for what to output and which tools to use. Michi's reply metadata does not apply to this turn: write no title or follow-up lines, and call neither set_branch_overview nor set_follow_ups.]";
+export const SKILL_TURN_NOTE = "\n\n[This turn runs a skill the user chose: follow the skill's instructions for what to output and which tools to use. Michi's reply metadata does not apply to this turn: write no TITLE, FOLLOW-UP, or BRANCH-OVERVIEW lines, and do not call set_follow_ups.]";
 
 /**
  * Short restatement of the [TITLE:] / [FOLLOW-UP n/3:] sentinel rules, glued

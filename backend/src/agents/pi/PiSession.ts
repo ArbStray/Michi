@@ -81,6 +81,13 @@ import { piSdkSessionDirectory, type PiSdkFeatures } from "./piSdkHarness";
 import { librarySkillDirs } from "../../services/skills/mounts";
 import { skillLibraryRoot, skillsAvailable } from "../../services/skills/paths";
 
+/**
+ * How long a Pi chat keeps its MCP servers after its last turn. Like the
+ * Companion's pool (companion/sources/mcpPool.ts), no child lives for ever:
+ * the next turn connects them again.
+ */
+export const PI_MCP_IDLE_MS = 10 * 60_000;
+
 async function buildPiImageBlocks(
     images: ResolvedAttachment[],
     signal: AbortSignal,
@@ -278,12 +285,16 @@ export class PiSession implements AgentSession {
     private mcpToolSearch = false;
     private destroyed = false;
     /**
-     * Lazily created on first turn when piMcpServers config is non-empty.
-     * Disposed in destroy(). Session-scoped so each PiSession gets its own
-     * MCP child processes (isolated env, independent lifecycle).
+     * Lazily created on a turn when piMcpServers config is non-empty.
+     * Closed PI_MCP_IDLE_MS after the last turn and in destroy(). Session-scoped
+     * so each PiSession gets its own MCP child processes (isolated env,
+     * independent lifecycle).
      */
     private mcpManager: McpClientManager | undefined;
     private mcpInitialized = false;
+    private mcpIdleTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Configured server order, which orders MCP tools however their servers finish connecting. */
+    private mcpServerOrder: readonly string[] = [];
     private readonly mcpWarnings: NormalizedEvent[] = [];
     private mcpInitialization: Promise<any[]> | undefined;
     private mcpCleanup: Promise<void> | undefined;
@@ -529,6 +540,7 @@ export class PiSession implements AgentSession {
                 : 'The previous Pi task is still stopping. Please retry after it finishes; no new request was sent.');
         }
         const maintenanceContext = this.maintenanceContextForSend(input);
+        this.clearMcpIdleRelease();
         this.turnPermissionMode = chatPermissionMode(this.owner, this.ownerUserId);
         const controller = new AbortController();
         this.turnAbort = controller;
@@ -570,8 +582,42 @@ export class PiSession implements AgentSession {
             }
             this.pendingAssistantBuf = undefined;
             try { await this.onTurnSettled(); }
-            finally { if (this.turnAbort === controller) this.turnAbort = undefined; }
+            finally {
+                if (this.turnAbort === controller) this.turnAbort = undefined;
+                this.armMcpIdleRelease();
+            }
         }
+    }
+
+    private clearMcpIdleRelease(): void {
+        if (this.mcpIdleTimer) clearTimeout(this.mcpIdleTimer);
+        this.mcpIdleTimer = undefined;
+    }
+
+    private armMcpIdleRelease(): void {
+        this.clearMcpIdleRelease();
+        if (this.destroyed || !this.mcpManager) return;
+        this.mcpIdleTimer = setTimeout(() => this.releaseIdleMcp(), PI_MCP_IDLE_MS);
+        this.mcpIdleTimer.unref?.();
+    }
+
+    /**
+     * Close the MCP servers of a session no turn has used for PI_MCP_IDLE_MS.
+     * The manager is detached first, so a turn that starts meanwhile connects
+     * a new one instead of waiting for this one to stop.
+     */
+    private releaseIdleMcp(): void {
+        this.mcpIdleTimer = undefined;
+        const manager = this.mcpManager;
+        if (this.destroyed || !manager) return;
+        if (!canStartTurn(this.turnActivity)) { this.armMcpIdleRelease(); return; }
+        this.mcpManager = undefined;
+        this.mcpInitialized = false;
+        const servers = manager.connectedServers().length;
+        void withDeadline(Promise.resolve().then(() => manager.dispose()), 5_000, 'Pi MCP cleanup timed out').then(
+            () => log.info('mcp', 'Pi idle MCP servers closed', { sessionId: this.id, servers }),
+            (error) => log.warn('mcp', 'Pi idle MCP servers did not close', { sessionId: this.id, servers, error: (error as Error).message }),
+        );
     }
 
     protected async onTurnSettled(): Promise<void> {}
@@ -1270,6 +1316,7 @@ export class PiSession implements AgentSession {
             return { started: false, detail: 'Pi is still working on this conversation. Run /compact again after the current turn finishes.' };
         }
         const controller = new AbortController();
+        this.clearMcpIdleRelease();
         const work = (async () => {
             const setup = this.prepareTurn(controller.signal);
             // Setup warnings belong to the next turn's stream.
@@ -1289,6 +1336,7 @@ export class PiSession implements AgentSession {
             return { started: false, detail: message.startsWith('Compaction') ? message : `Compaction failed: ${message}` };
         } finally {
             if (this.compaction?.work === work) this.compaction = undefined;
+            this.armMcpIdleRelease();
         }
     }
 
@@ -1385,6 +1433,7 @@ export class PiSession implements AgentSession {
     /** Await native prompt/MCP retirement before the public id may be reused. */
     async dispose(): Promise<void> {
         this.destroyed = true;
+        this.clearMcpIdleRelease();
         this.cancel();
         this.pendingPermissions.cancelAll();
         for (const [, entry] of this.pendingUserInputs) entry.resolve(null);
@@ -1445,7 +1494,7 @@ export class PiSession implements AgentSession {
 
     private async connectMcpTools(Type: any, signal: AbortSignal): Promise<any[]> {
         if (this.mcpInitialized) {
-            return this.mcpManager ? buildMcpToolsForPi({ mcpManager: this.mcpManager, Type }) : [];
+            return this.mcpManager ? buildMcpToolsForPi({ mcpManager: this.mcpManager, Type, serverOrder: this.mcpServerOrder }) : [];
         }
 
         // These are process-global desktop configs. A cloud session must not
@@ -1464,39 +1513,41 @@ export class PiSession implements AgentSession {
         catch (error) {
             this.mcpWarnings.push({ kind: 'warning', source: 'mcp', category: 'setup',
                 code: 'MCP_CONFIG_INVALID', message: (error as Error).message });
-            return this.mcpManager ? buildMcpToolsForPi({ mcpManager: this.mcpManager, Type }) : [];
+            return this.mcpManager ? buildMcpToolsForPi({ mcpManager: this.mcpManager, Type, serverOrder: this.mcpServerOrder }) : [];
         }
         if (configs.length === 0) {
             this.mcpInitialized = true;
             return [];
         }
 
+        this.mcpServerOrder = configs.map((cfg) => cfg.serverName);
         signal.throwIfAborted();
         const manager = this.mcpManager ?? new McpClientManager({ ownerUserId: this.ownerUserId });
         this.mcpManager = manager;
         let failed = false;
         try {
-            for (const cfg of configs) {
-                signal.throwIfAborted();
-                if (manager.connectedServers().includes(cfg.serverName)) continue;
-                try {
-                    await abortable(manager.connect(cfg.transport === 'http' ? cfg : { ...cfg, cwd: cfg.cwd ?? this.cwd }, signal), signal);
-                } catch (err) {
-                    signal.throwIfAborted();
-                    if ((err as { code?: string }).code === 'MCP_CLEANUP_TIMEOUT') throw err;
-                    failed = true;
-                    this.mcpWarnings.push({ kind: 'warning', source: 'mcp', category: 'setup',
-                        serverName: cfg.serverName, message: (err as Error).message });
-                }
-            }
+            const connected = new Set(manager.connectedServers());
+            const pending = configs.filter((cfg) => !connected.has(cfg.serverName));
+            // Servers start side by side, so a turn waits for the slowest one, not for their sum.
+            const results = await Promise.allSettled(pending.map((cfg) => abortable(
+                manager.connect(cfg.transport === 'http' ? cfg : { ...cfg, cwd: cfg.cwd ?? this.cwd }, signal), signal)));
             signal.throwIfAborted();
+            const cleanupFailure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected'
+                && (result.reason as { code?: string })?.code === 'MCP_CLEANUP_TIMEOUT');
+            if (cleanupFailure) throw cleanupFailure.reason;
+            results.forEach((result, index) => {
+                if (result.status === 'fulfilled') return;
+                failed = true;
+                this.mcpWarnings.push({ kind: 'warning', source: 'mcp', category: 'setup',
+                    serverName: pending[index].serverName, message: (result.reason as Error).message });
+            });
             if (manager.connectedServers().length === 0) {
                 await this.disposeMcpManager();
                 this.mcpInitialized = !failed;
                 return [];
             }
             this.mcpInitialized = !failed;
-            return buildMcpToolsForPi({ mcpManager: manager, Type });
+            return buildMcpToolsForPi({ mcpManager: manager, Type, serverOrder: this.mcpServerOrder });
         } catch (error) {
             await this.disposeMcpManager();
             throw error;

@@ -112,7 +112,7 @@ function complete(client: Client, session: CodexSession, status = 'completed'): 
   client.emit(session.threadId, 'turn/completed', { turn: { id: currentTurn(session), status } });
 }
 
-test('chat crash recovery refreshes tool overview instructions and preserves disabled follow-ups', async (t) => {
+test('chat crash recovery refreshes overview instructions and preserves disabled follow-ups', async (t) => {
   const { runtime: value, client } = runtime(t);
   const session = await value.newSession({ sessionId: 'chat-overview-recovery', cwd: '/tmp',
     model: 'test-model', enableFollowUps: false }) as CodexSession;
@@ -121,10 +121,9 @@ test('chat crash recovery refreshes tool overview instructions and preserves dis
   await (value as any).recoverSession(session);
   const resume = client.calls.find((call) => call.method === 'thread/resume')!;
   assert.equal(resume.params.threadId, originalThreadId);
-  assert.match(String(resume.params.developerInstructions), /call mcp____michi_internal____set_branch_overview exactly once/);
-  assert.match(String(resume.params.developerInstructions), /replaces any older instructions/);
-  assert.match(String(resume.params.developerInstructions), /Follow-ups are disabled/);
-  assert.doesNotMatch(String(resume.params.developerInstructions), /\[BRANCH-OVERVIEW: 1-3/);
+  assert.match(String(resume.params.developerInstructions), /\[BRANCH-OVERVIEW: 1-3/);
+  assert.doesNotMatch(String(resume.params.developerInstructions), /set_branch_overview/);
+  assert.match(String(resume.params.developerInstructions), /Follow-ups are DISABLED/);
   assert.match(JSON.stringify(resume.params.config), /slot-2/);
   assert.equal(session.enableFollowUps, false);
   assert.equal(session.nativeSessionId, originalThreadId);

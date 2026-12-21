@@ -287,8 +287,8 @@ async function callMichiTools(callTool: CallTool): Promise<void> {
 /**
  * The turn-metadata callbacks the slot offers, called directly: the adapter
  * reports these itself, and four follow-ups (more than set_follow_ups
- * accepts) pin the adapter's own cleaning. A Claude slot offers neither and
- * a Codex slot only the overview: their answers carry the rest as sentinels.
+ * accepts) pin the adapter's own cleaning. Branch overviews now travel in
+ * the final answer; only legacy test slots can offer that callback.
  */
 function setTurnMetadata(slot: McpSlot): void {
   slot.onSetBranchOverview?.('  Explored alpha and beta.  ');

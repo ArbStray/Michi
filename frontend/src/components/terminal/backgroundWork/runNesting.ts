@@ -18,20 +18,30 @@ export interface RunCard {
    * An Agent Run's row moves under the card of a Run above it.
    */
   kind: 'workflow' | 'agent';
+  /** A workflow card's own rows (workflowCardDraws): a Run it draws is no row of its Runs (nestedRuns). */
+  draws?: CardDraws;
 }
 
-/** The Agent Run rows the drawer lists under another card instead: a Run above each has a card in the drawer. */
+/**
+ * The Agent Run rows the drawer lists under another card instead: the
+ * nearest Run above each that has a card in the drawer lists it among its
+ * Runs. A Run that card draws itself (a workflow step, opened from its step)
+ * keeps its own row, as nestedRuns lists it nowhere.
+ */
 export function runsNestedUnderCards(cards: readonly RunCard[], index: RunIndex | null): ReadonlySet<string> {
   const nested = new Set<string>();
   if (!index) return nested;
-  const listed = new Set(cards.map((card) => card.id));
+  const listed = new Map(cards.map((card) => [card.id, card]));
   for (const card of cards) {
     if (card.kind !== 'agent') continue;
+    const self = index.byId[card.id];
+    if (!self) continue;
     const seen = new Set([card.id]);
-    let parent = index.byId[card.id]?.parentRunId ?? null;
+    let parent = self.parentRunId;
     while (parent !== null && !seen.has(parent)) {
-      if (listed.has(parent)) {
-        nested.add(card.id);
+      const above = listed.get(parent);
+      if (above) {
+        if (!above.draws?.(self, self.parentRunId === above.id)) nested.add(card.id);
         break;
       }
       seen.add(parent);

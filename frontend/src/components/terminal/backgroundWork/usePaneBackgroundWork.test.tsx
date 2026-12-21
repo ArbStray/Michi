@@ -55,7 +55,7 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   const listeners = new Set<() => void>();
   const value = {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: () => () => {},
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getStructureVersion: () => 0,

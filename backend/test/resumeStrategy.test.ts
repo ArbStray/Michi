@@ -7,6 +7,8 @@ import { closeDb, getDb, initDb } from '../src/services/db';
 import { saveNode, saveWorkspace } from '../src/services/dbRepository';
 import {
   buildCompatibleResumeContext,
+  buildCompatibleResumeContextWithReceipt,
+  buildMessageReplayReceipt,
   chooseResumeStrategy,
   COMPAT_TRANSCRIPT_BUDGET,
   type ResumeSignature,
@@ -123,5 +125,57 @@ describe('compatible resume context of a long transcript', () => {
     const whole = buildCompatibleResumeContext(messages, { nodeId: 'n1' })!;
     assert.ok(small.length < 8_000, `${small.length}`);
     assert.ok(whole.includes('Q5 ') && !whole.includes('omitted'), 'under the default budget nothing is cut');
+  });
+});
+
+
+describe('handoff receipt accounting', () => {
+  const heading = '=== Compatible resume transcript: n1 ===\n'
+    + 'The following is the visible transcript from this node. It may come from a different runtime, provider, or model. Treat it as prior conversation context and continue naturally; do not mention the restore mode unless the user asks.';
+
+  test('uncut context is byte-for-byte unchanged and excludes empty messages', () => {
+    const messages: TranscriptMessage[] = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: '你好' }, { role: 'user', content: ' ' }];
+    const result = buildCompatibleResumeContextWithReceipt(messages, { nodeId: 'n1' })!;
+    const expected = heading + '\n\nUser:\nhi\n\n---\n\nAssistant:\n你好';
+    assert.equal(result.context, expected);
+    assert.equal(buildCompatibleResumeContext(messages, { nodeId: 'n1' }), expected);
+    assert.deepEqual(result.receipt, {
+      totalMessages: 2, carriedMessages: 2, headMessages: 2, tailMessages: 0, cutMessages: 0,
+      wasCut: false, charsCut: 0, charsIncluded: expected.length, tokensIncluded: 77,
+      budget: 112_000, budgetTokens: 28_000,
+    });
+    assert.equal(buildCompatibleResumeContextWithReceipt([], { nodeId: 'n1' }), null);
+  });
+
+  test('cut counts and pointer describe the same cut as the unchanged text', () => {
+    const messages: TranscriptMessage[] = Array.from({ length: 20 }, (_, k) => ({
+      role: k % 2 === 0 ? 'user' : 'assistant',
+      content: `${k % 2 === 0 ? 'Q' : 'A'}${Math.floor(k / 2)} `.padEnd(k % 2 === 0 ? 987 : 982, '.'),
+    }));
+    const blocks = messages.map(m => `${m.role === 'user' ? 'User' : 'Assistant'}:\n${m.content}`);
+    const result = buildCompatibleResumeContextWithReceipt(messages, { nodeId: 'n1' }, { budget: 7_000 })!;
+    const expected = heading + '\n\n' + blocks.slice(0, 2).join('\n\n---\n\n') + '\n\n---'
+      + '\n\n[... omitted 13997 chars from the middle of the prior transcript ...]'
+      + '\nTo read the omitted messages, call read_node with nodeId "n1", from "head", offset 3; it starts at or just before the omitted part.'
+      + '\n\n---\n\n' + blocks.slice(16).join('\n\n---\n\n');
+    assert.equal(result.context, expected);
+    assert.deepEqual(result.receipt, { totalMessages: 20, carriedMessages: 6, headMessages: 2, tailMessages: 4,
+      cutMessages: 14, wasCut: true, charsCut: 13997, readNodeOffset: 3,
+      charsIncluded: expected.length, tokensIncluded: Math.ceil(expected.length / 4), budget: 7_000, budgetTokens: 1_750 });
+  });
+
+  test('a partly cut message is not counted as carried whole', () => {
+    const result = buildCompatibleResumeContextWithReceipt([{ role: 'user', content: 'x'.repeat(1000) }], { nodeId: 'n1' }, { budget: 100 })!;
+    assert.equal(result.receipt.carriedMessages, 0);
+    assert.equal(result.receipt.cutMessages, 1);
+    assert.equal(result.receipt.readNodeOffset, 1);
+  });
+
+  test('message replay counts all text actually sent, including CJK, without claiming a cut', () => {
+    const receipt = buildMessageReplayReceipt([{ role: 'user', content: '你好' }, { role: 'assistant', content: 'abcd' }]);
+    assert.equal(receipt.tokensIncluded, 3);
+    assert.equal(receipt.charsIncluded, 6);
+    assert.equal(receipt.carriedMessages, 2);
+    assert.equal(receipt.wasCut, false);
   });
 });

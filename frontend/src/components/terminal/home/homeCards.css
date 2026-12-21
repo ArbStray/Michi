@@ -529,9 +529,7 @@
   opacity: 1;
   pointer-events: auto;
 }
-@media (hover: hover) {
-  .home-workspace-chip__clear:hover { color: var(--term-fg); }
-}
+.home-workspace-chip__clear:hover { color: var(--term-fg); }
 .home-workspace-chip:has(> .home-workspace-chip__clear:focus-visible) .home-workspace-chip__folder {
   visibility: hidden;
 }

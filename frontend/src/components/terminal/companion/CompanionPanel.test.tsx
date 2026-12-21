@@ -6,6 +6,7 @@ import {
   openCompanionPanel,
   resetCompanionPanelForTests,
   setCompanionTarget,
+  toggleCompanionPanel,
 } from '../../../state/companion/companionPanel';
 import { adoptCompanionSnapshot, getCompanionAssistant, getCompanionState, resetCompanionStoreForTests, updateCompanionSnapshot } from '../../../state/companion/companionStore';
 import { getAssistantComposer, resetAssistantComposerForTests } from '../../../state/assistant/assistantComposer';
@@ -311,6 +312,22 @@ describe('the panel (DESIGN-v2 §1)', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close history' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close history' }));
     expect(document.activeElement).toBe(more);
+  });
+
+  it('⌘J opens with focus on the Chat tab, not the composer; opened again with the button, focus stays on the page (owner 2026-12-20)', async () => {
+    // Nothing new waits in Today, so ⌘J opens on Chat.
+    resetCompanionStoreForTests({ snapshot: companionSnapshot({ items: [] }), assistant: ready });
+    render(<><button type="button">On the page</button><CompanionPanelHost narrow={false} /></>);
+    const page = screen.getByRole('button', { name: 'On the page' });
+    page.focus();
+    await act(async () => { toggleCompanionPanel('chat'); });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: /Chat/ }));
+    await act(async () => { toggleCompanionPanel('chat'); });
+    expect(panel()).toBeNull();
+    page.focus();
+    await open();
+    expect(screen.getByRole('tab', { name: /Chat/ })).toBeTruthy();
+    expect(document.activeElement).toBe(page);
   });
 
   it('closes on Escape and gives focus back to where it was before it opened; docked, it is gone in that commit', async () => {

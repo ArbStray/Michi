@@ -23,7 +23,7 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   const byNode = new Map<string, Set<() => void>>();
   const value = {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: (id: string, listener: () => void) => {
       const listeners = byNode.get(id) ?? new Set();
       byNode.set(id, listeners);

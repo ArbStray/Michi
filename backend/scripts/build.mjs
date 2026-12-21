@@ -120,21 +120,36 @@ const baseOptions = {
   ],
 };
 
+/** Writes a temporary file and renames it into place, so a reader never sees half a file. */
+function replaceFile(path, contents) {
+  const temporary = `${path}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(temporary, contents);
+    renameSync(temporary, path);
+  } finally { rmSync(temporary, { force: true }); }
+}
+
 // crewMcpHost.js reloads crewMcp.js while it runs, so that bundle is written
 // to a temporary file and renamed into place instead of being written in place.
 const atomicCrewRelay = { name: "atomic-crew-relay", setup(pluginBuild) {
   pluginBuild.onEnd((result) => {
     if (result.errors.length) return;
-    for (const file of result.outputFiles ?? []) {
-      const temporary = `${file.path}.${process.pid}.tmp`;
-      try {
-        mkdirSync(dirname(file.path), { recursive: true });
-        writeFileSync(temporary, file.contents);
-        renameSync(temporary, file.path);
-      } finally { rmSync(temporary, { force: true }); }
-    }
+    for (const file of result.outputFiles ?? []) replaceFile(file.path, file.contents);
   });
 } };
+
+/**
+ * Rewrites a built bundle as pure ASCII when that provably changes nothing it
+ * does (scripts/asciiBundle.mjs). V8 holds a script that has any character
+ * past U+00FF as two bytes per character for as long as it runs: the 14 MB Pi
+ * SDK took 28 MB of the server's heap, and each worker thread its own copy.
+ */
+async function asciiBundle(file, { atomic = false } = {}) {
+  const ascii = await asciiSource(readFileSync(file, "utf8"));
+  if (ascii.changed) { if (atomic) replaceFile(file, ascii.source); else writeFileSync(file, ascii.source); }
+  else if (ascii.reason) console.warn(`[backend] ${file.slice(dist.length + 1)} stays UTF-8: ${ascii.reason}`);
+}
 
 // One row per bundle, in build order. Output file names are loaded by name
 // elsewhere, so do not rename them. Fields: entry (relative to backend/),
@@ -301,6 +316,8 @@ if (WATCH) {
   process.on("SIGTERM", shutdown);
 } else {
   for (const entry of bundles) await build(bundleOptions(entry));
+  // The server bundle is escaped below, once it is copied into dist/ and checked.
+  for (const entry of bundles) if (entry.restartKey !== "server") await asciiBundle(entry.outfile, { atomic: entry.atomicWrite });
   if (stagedOutfile !== bundleFile) {
     copyTree(stagedOutfile, bundleFile);
     rmSync(stagedOutfile, { force: true });
@@ -317,10 +334,8 @@ if (WATCH) {
   if (unresolvedRuntimeImport?.test(bundled)) {
     throw new Error("Backend bundle still contains unresolved runtime dependency imports");
   }
-  // One byte per character, so each start reads it without decoding UTF-8 (scripts/asciiBundle.mjs).
-  const ascii = await asciiSource(bundled);
-  if (ascii.changed) writeFileSync(bundleFile, ascii.source);
-  else if (ascii.reason) console.warn(`[backend] server bundle stays UTF-8: ${ascii.reason}`);
+  // One byte per character, so each start reads it without decoding UTF-8 (serverEntry.cjs).
+  await asciiBundle(bundleFile);
 
   checkRuntimeBoundary({ watch: false });
 }

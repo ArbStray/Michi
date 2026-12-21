@@ -766,9 +766,9 @@ test('the host idle sweep releases on the shared TTL, preserves durable binding 
   assert.equal(calls.filter((call) => call.method === 'thread/start').length, 1);
   assert.equal(calls.filter((call) => call.method === 'thread/resume').length, 1);
   const resume = calls.find((call) => call.method === 'thread/resume')!;
-  assert.match(resume.params.developerInstructions, /call mcp____michi_internal____set_branch_overview exactly once/);
-  assert.doesNotMatch(resume.params.developerInstructions, /\[BRANCH-OVERVIEW: 1-3/);
-  assert.match(resume.params.developerInstructions, /Follow-ups are disabled/);
+  assert.match(resume.params.developerInstructions, /\[BRANCH-OVERVIEW: 1-3/);
+  assert.doesNotMatch(resume.params.developerInstructions, /set_branch_overview/);
+  assert.match(resume.params.developerInstructions, /Follow-ups are DISABLED/);
   assert.equal((resumed as any).enableFollowUps, false);
   assert.equal(sessionRegistry.getSession('idle-node'), resumed);
 });

@@ -11,20 +11,34 @@
 //   - the same sources for a part: its build output is copied, not rebuilt
 // Everything that differs is built from source as usual. Without
 // MICHI_REUSE_FROM (a first install) nothing is reused.
+//
+// The packages (about 850 MB) are needed to build, not to run: the backend
+// bundles carry theirs. So a release checkout ends its build by moving them to
+// the build cache beside `releases/` (MICHI_BUILD_CACHE names another place),
+// keeping only node-pty, and the next update with the same lockfile moves
+// them back in for its build. A release then holds about a fifth of what it did.
 
 import { execFileSync, spawn } from 'node:child_process';
 import {
-  copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync,
+  copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync,
+  rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const REUSE_FROM_ENV = 'MICHI_REUSE_FROM';
+export const BUILD_CACHE_ENV = 'MICHI_BUILD_CACHE';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Where npm can nest packages: the root and every workspace that has packages of its own.
 const MODULE_DIRS = ['.', 'backend', 'shared', 'runtime', 'frontend', 'review'];
+// What node-pty loads at run time (its lib/utils.js loadNativeModule). It is
+// the one package the backend bundles leave to be loaded from node_modules
+// (the `external` lists in backend/scripts/build.mjs).
+const NODE_PTY_RUNTIME = ['package.json', 'lib', 'build/Release', `prebuilds/${process.platform}-${process.arch}`];
+// Compiler intermediates node-gyp leaves in build/Release.
+const BUILD_INTERMEDIATES = new Set(['obj.target', '.deps', 'obj']);
 
 /** The tree hash git records for `path` at HEAD, or null outside a git checkout. */
 function sourceTree(root, dir) {
@@ -65,22 +79,38 @@ export function linkTree(src, dst) {
   try { linkSync(src, dst); } catch { copyFileSync(src, dst); }
 }
 
+/** Where the packages of the checkout at `root` are kept between builds, or
+ *  null for a checkout that keeps its own, such as a development checkout. */
+export function buildCacheDir(root, env = process.env) {
+  if (env[BUILD_CACHE_ENV]) return resolve(env[BUILD_CACHE_ENV]);
+  const releases = dirname(resolve(root));
+  return basename(releases) === 'releases' ? join(dirname(releases), 'build-cache') : null;
+}
+
+/** The lockfile whose packages `cache` holds, or null for an empty cache. */
+function cachedLockfile(cache) {
+  try { return readFileSync(join(cache, 'lockfile'), 'utf8').trim() || null; } catch { return null; }
+}
+
 /**
- * What each step of the build can reuse from `from`. Pure: it reads the two
- * checkouts and runs no build.
+ * What each step of the build can reuse from `from` and the build cache. Pure:
+ * it reads the checkouts and runs no build.
  */
-export function reusePlan({ root = ROOT, from } = {}) {
+export function reusePlan({ root = ROOT, from, cache = null } = {}) {
   const reuse = from && existsSync(from) ? from : null;
-  // Installing over a linked tree would write through the links into the
-  // checkout that is still serving, so packages are linked only when the same
-  // ones are already installed. npm rewrites the lockfile it installed from, so
-  // the committed lockfile is what names the installed packages.
-  const sameLockfile = !!reuse && !!sourceTree(reuse, 'package-lock.json') && sourceTree(reuse, 'package-lock.json') === sourceTree(root, 'package-lock.json');
-  const linked = sameLockfile && existsSync(join(reuse, 'node_modules'));
-  const unchanged = (dirs) => !!reuse && linked && sameSources(reuse, root, dirs);
+  // Installing over a linked tree would write through the links into the tree
+  // it was linked from, so packages are linked only when the same ones are
+  // already installed. npm rewrites the lockfile it installed from, so the
+  // committed lockfile is what names the installed packages.
+  const lockfile = sourceTree(root, 'package-lock.json');
+  const sameLockfile = !!reuse && !!lockfile && sourceTree(reuse, 'package-lock.json') === lockfile;
+  const cached = !!cache && !!lockfile && cachedLockfile(cache) === lockfile ? join(cache, 'tree') : null;
+  // A release from before the build cache still has its own packages.
+  const modules = cached ?? (sameLockfile && existsSync(join(reuse, 'node_modules')) ? reuse : null);
+  const unchanged = (dirs) => sameLockfile && !!modules && sameSources(reuse, root, dirs);
   return {
     from: reuse,
-    linkModules: linked,
+    modules,
     shared: unchanged(['shared']) && existsSync(join(reuse, 'shared/dist')),
     frontend: unchanged(['frontend', 'shared', 'review']) && existsSync(join(reuse, 'frontend/build')),
     // The backend's typecheck reads shared's declarations and its packages, so
@@ -123,21 +153,110 @@ function copyEntry(src, dst) {
   else copyFileSync(src, dst);
 }
 
-export async function remoteSetup({ root = ROOT, env = process.env, log = console.log } = {}) {
-  const plan = reusePlan({ root, from: env[REUSE_FROM_ENV] });
+/** Where node-pty is installed in `root`, found the way the backend bundle
+ *  resolves it from backend/dist, or null when it is not installed there. */
+function installedNodePty(root) {
+  for (const dir of ['backend', '.']) {
+    const path = join(root, dir, 'node_modules', 'node-pty');
+    if (existsSync(join(path, 'package.json'))) return join(dir, 'node_modules', 'node-pty');
+  }
+  return null;
+}
 
-  if (plan.linkModules) {
-    log(`remote-setup: reusing packages from ${plan.from}`);
+/**
+ * Moves the packages of the built checkout at `root` into `cache`, replacing
+ * the ones it held, and leaves the checkout node-pty's run-time files, copied
+ * so the cache never changes a release that serves. When a step fails the
+ * packages go back where they were: the release then runs as before, only
+ * larger.
+ */
+export function movePackagesToCache({ root = ROOT, cache, log = console.log }) {
+  const lockfile = sourceTree(root, 'package-lock.json');
+  if (!lockfile) return false;
+  const next = `${cache}.next`;
+  const pty = installedNodePty(root);
+  const moved = [];
+  try {
+    rmSync(next, { recursive: true, force: true });
     for (const dir of MODULE_DIRS) {
-      const from = join(plan.from, dir, 'node_modules');
-      const to = join(root, dir, 'node_modules');
-      if (!existsSync(from) || existsSync(to)) continue;
-      linkTree(from, to);
+      const from = join(root, dir, 'node_modules');
+      if (!lstatSync(from, { throwIfNoEntry: false })?.isDirectory()) continue;
+      const to = join(next, 'tree', dir, 'node_modules');
+      mkdirSync(dirname(to), { recursive: true });
+      renameSync(from, to);
+      moved.push([from, to]);
+    }
+    if (pty) {
+      for (const file of NODE_PTY_RUNTIME) {
+        const src = join(next, 'tree', pty, file);
+        if (!existsSync(src)) continue;
+        cpSync(src, join(root, pty, file), {
+          recursive: true, filter: (path) => !path.split(sep).some((part) => BUILD_INTERMEDIATES.has(part)),
+        });
+      }
+    }
+    writeFileSync(join(next, 'lockfile'), `${lockfile}\n`);
+    rmSync(cache, { recursive: true, force: true });
+    renameSync(next, cache);
+    log(`remote-setup: moved the packages to ${cache}${pty ? '; this checkout keeps node-pty' : ''}`);
+    return true;
+  } catch (error) {
+    for (const [from, to] of moved.reverse()) {
+      try {
+        rmSync(from, { recursive: true, force: true });
+        renameSync(to, from);
+      } catch { /* the release still has its bundles; node-pty may be missing */ }
+    }
+    rmSync(next, { recursive: true, force: true });
+    log(`remote-setup: kept the packages in this checkout: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
+}
+
+/**
+ * Moves the cached packages into the checkout at `root` for its build, which
+ * hands them back with movePackagesToCache. Renaming costs nothing where
+ * linking each file took seconds. The stamp goes first, so a build that never
+ * hands them back leaves an empty cache, not a wrong one.
+ */
+export function takePackagesFromCache({ root = ROOT, cache }) {
+  rmSync(join(cache, 'lockfile'), { force: true });
+  for (const dir of MODULE_DIRS) {
+    const from = join(cache, 'tree', dir, 'node_modules');
+    const to = join(root, dir, 'node_modules');
+    if (!existsSync(from) || existsSync(to)) continue;
+    try { renameSync(from, to); } catch { linkTree(from, to); }
+  }
+}
+
+export async function remoteSetup({ root = ROOT, env = process.env, log = console.log } = {}) {
+  const cache = buildCacheDir(root, env);
+  const plan = reusePlan({ root, from: env[REUSE_FROM_ENV], cache });
+
+  if (plan.modules) {
+    log(`remote-setup: reusing packages from ${plan.modules}`);
+    if (cache && plan.modules === join(cache, 'tree')) takePackagesFromCache({ root, cache });
+    else {
+      for (const dir of MODULE_DIRS) {
+        const from = join(plan.modules, dir, 'node_modules');
+        const to = join(root, dir, 'node_modules');
+        if (!existsSync(from) || existsSync(to)) continue;
+        linkTree(from, to);
+      }
     }
   } else {
     requireOk([await run('npm', ['run', 'remote:install'], root, env)]);
   }
+  // From here the packages are complete, so they go to the cache even when the
+  // build fails: the next attempt starts from them.
+  try {
+    await build(root, plan, env, log);
+  } finally {
+    if (cache) movePackagesToCache({ root, cache, log });
+  }
+}
 
+async function build(root, plan, env, log) {
   // Resolved from the packages just put in place: a fresh checkout has none yet.
   const tsc = tool(root, 'typescript', 'tsc');
 

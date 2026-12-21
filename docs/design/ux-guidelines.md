@@ -173,8 +173,8 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 已定（owner 2026-12-09）：Michi 面板头部照常 Watching 时不出字，只留名字和点；工作中桌面保留文字（ST-02），手机只留脉动点；来源连续三次检查失败时写 `Can’t check mail ›`（用 Today 的词，多个写 `Can’t check 2 sources`），点开 Today 的健康区；托盘照常写 `Watching · checked 2m ago`（`shared/src/companionStatus.ts`）。
 - 已定（owner 2026-12-09）：Pages upkeep 只停了部分 workspace、别的照常更新时，只在 Pages 的 Details 里那个 workspace 的行显示：✕、`Stopped: <原因>`，按原因给 Retry · Change runtime，Open 保留；不出红框，Settings 和侧栏不亮红点。owner 知道这与「失败立即可见」冲突：Details 收起时看不到。全部停了照旧出红框（`frontend/src/state/metaAgent/metaAgentStatus.ts`）。
 - 已定（owner 2026-12-10）：面板开着时 ⌘J 一律关闭，焦点在页面上也一样，不再先把焦点移进输入框；⇧⌘J 在 Today 上一律关闭，在 Chat 上切到 Today（`frontend/src/state/companion/companionPanel.ts` 的 `toggleCompanionPanel`）。
-- 已定（owner 2026-12-20）：打开 Michi 面板的 Chat 不自动聚焦输入框（手机不弹键盘）：Michi 按钮、切 tab、链接、通知、直接发送都不聚焦；只有留了东西要写的打开才聚焦（草稿、chip、Targeting，或 ⌘J、⌘K 的 Ask、New conversation、行上的 Ask），每次只聚焦一回，切回 Chat 或重新打开不再聚焦（`companionPanel.ts` 的 `openCompanionPanel`、`takeCompanionComposerFocus`）。
-- 已定（owner 2026-12-20）：Michi 面板的 Chat 用 Bot 模式的气泡样式（`frontend/src/components/terminal/chatBubbles.css`），扩大了 2026-12-18「气泡只在 Bot 模式」的范围；普通 pane 不变。
+- 已定（owner 2026-12-20）：打开 Michi 面板的 Chat 不自动聚焦输入框（手机不弹键盘）：Michi 按钮、⌘J、切 tab、链接、通知、直接发送都不聚焦；⌘J 和 ⇧⌘J 把焦点放在面板的 tab 上。只有留了东西要写的打开才聚焦输入框（草稿、chip、Targeting，或 ⌘K 的 Ask、New conversation、行上的 Ask）。每个请求只用一回，切回 Chat 或重新打开不再聚焦（`companionPanel.ts` 的 `openCompanionPanel`、`toggleCompanionPanel`、`takeCompanionComposerFocus`、`takeCompanionPanelFocus`）。
+- 已定（owner 2026-12-20）：Michi 面板的 Chat 照 Bot 的对话：气泡（`frontend/src/components/terminal/chatBubbles.css`，扩大了 2026-12-18「气泡只在 Bot 模式」的范围）、时间隔一段在消息组之间显示一次、输入框没有模型和权限 chip，模型在 Settings › Michi › Model › Conversations 打开的 Runtime & model 里改（`paneCapabilities.ts` 的 `COMPANION_PANE_CAPABILITIES`）。普通 pane 不变。
 - 已定（owner 2026-12-11）：Today 的 ✦ Start 在对话建好后就关闭弹窗，不等会话打开和第一轮开始，那一行转圈；会话没打开时对话移除，那一行写 `Couldn’t start: <原因>`、点不开，✦ 重新可用，不弹 toast（`backend/src/services/companion/itemWork.ts`）。
 - Michi：同步正常不显示，持续失败出 `WorkspaceSyncNotice`（ST-17）；本机 Auth 失效不在顶栏加图标，留在 Today 的健康区（见上一条已定）；成功的工具调用只留目的行。
 - 理由：H1 要求有后果的动作必须告知；正常同步对用户没有后果，失败时才有（Michi 对 H1 的引申，见附录）。[CALM] 只支持一半：Case 说指示灯只在相关时亮，也主张明确告诉人一切正常；正常零 UI 成立的前提是失败信号可靠，即本条的检查项。
@@ -484,6 +484,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 - 检查：Map 上每条边都对应一种数据关系。
 
 **UX-VS-07** 同类元素完全一致；醒目只留给需要突出的那一个。[NDD][DVI] [OWNER 2026-11-14 TK-Q5]
+- 已定（owner 2026-12-20）：对话气泡（Bot 模式、Michi 面板的 Chat）在桌面和手机都圆 12px：三个 4px，即紧凑气泡 8px 的内边距加里面代码块的 4px。它是唯一比 4px 圆的一族，只对气泡推翻 `eff30fc26`；卡片、composer、普通 pane 仍是 4px。同一段 run 里前一条以气泡结尾、后一条以气泡开头时连成一组：相隔 4px，相接的两个角 4px；中间隔着 Work、工具行、卡片或 joint 就不连。用户自己的消息不成组（`frontend/src/components/terminal/chatBubbles.css`）。
 - Michi：回执、caption、卡片、各 runtime 的工具行各一种结构，做成 primitive（ST-01、TR-01）；同屏突出只给需要你的那一个（UX-ST-07）；危险按钮按 ST-01 的 danger 行和 ST-35。
 - 不要：每种新回执发明一种新布局；Claude 和 Kiro 的工具行排版不同。
 - 检查：新组件的 PR 说明它复用哪个 primitive。
@@ -689,6 +690,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 长 turn 计时写法 | 保持逐秒 | UX-ST-04、UX-ST-08 | 已定 · 2026-11-24 |
 | Home headline 的新鲜窗口 | 跟着当前状态：Today 有变化就退回时段问候，没有固定窗口 | UX-AT-05 | 已定、已实现 · `66283bb51` |
 | 单窗格默认宽度 | 676px，Full width 作为 Appearance 选项（现状） | UX-VS-03 | 已定 · 2026-11-24 |
+| Settings 窗口与 ⌘K 的大小 | Settings 960×820（高不超过屏高减 96px）；⌘K 宽 720，高上限 min(78vh, 720px)。屏宽不到 1504px 时 Appearance 预览收进窗口 | UX-VS-03 | 已定 · 2026-12-21 |
 | 从 ⌘K、通知、侧栏打开对象 | 新开 pane（现状） | UX-IA-11 | 已定 · 2026-11-24 |
 | 多个 pane 时打开 ⌘J 面板 | pane 保持原宽，条滚到焦点 pane；单个 pane 照旧变窄 | UX-IA-11、MO-21 | 已定 · 2026-12-06 |
 | 面板开着时按 ⌘J | 一律关闭，不管焦点在哪；⇧⌘J 在 Today 上一律关闭 | UX-IN-06 | 已定 · 2026-12-10 |
@@ -839,7 +841,7 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 胶囊形 | 芯片、胶囊按钮、tab、分段控件、标签改成 4px；计数 Badge、点、开关、头像保持圆 | UX-VS-07 | 已定、已实现 · `eff30fc26` |
-| 大圆角 | 桌面 8px → 4px；手机上和 composer 一起圆的那一族仍是 8px（TK-Q4） | UX-VS-07 | 已定、已实现 · `eff30fc26` |
+| 大圆角 | 桌面 8px → 4px；手机上和 composer 一起圆的那一族仍是 8px（TK-Q4）；对话气泡 2026-12-20 起桌面和手机都是 12px（UX-VS-07 已定） | UX-VS-07 | 已定、已实现 · `eff30fc26`、`7d49e77c4` |
 | 线条图标描边 | 1.25px → 1.5px（空状态 30px 图标仍是 1.3） | UX-VS-07 | 已定、已实现 · `eff30fc26` |
 | 界面字号下限 | 9–11px 一律抬到 12px，12px 及以上不动；`--fs-2xs`、`--fs-xs`、`--fs-sm` 留着，手机字号档按它们分档 | UX-VS-07 | 已定、已实现 · `530c871c8`、`9d22e08d2` |
 | 文字画的符号 | `›`、`±`、`↑↓↵`、InfoTip 的 `?`、单字符键帽也跟着到 12px，不开例外 | UX-VS-07 | 已定（owner 2026-12-13）、保持现状 · `530c871c8` |

@@ -10,10 +10,11 @@ import { setupMichiRoutes } from '../src/routes/michi';
 import { ChatManager } from '../src/services/chatManager';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { loadAgentConfig, updateAgentConfig } from '../src/services/agentConfig';
-import { registerRuntime } from '../src/agents/registry';
-import { clearAllSessions, dropSession } from '../src/agents/sessionRegistry';
+import { getRuntime, registerRuntime } from '../src/agents/registry';
+import { clearAllSessions, dropSession, getSession } from '../src/agents/sessionRegistry';
 import { log } from '../src/services/logger';
-import { saveContext } from '../src/services/dbRepository';
+import { sessionHandoffReceipt } from '../src/services/handoffReceipt';
+import { saveContext, saveMessage } from '../src/services/dbRepository';
 import { AgentDefinitionService } from '../src/services/agentDefinitionService';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
 import type { AgentRuntime, AgentSession, NewAgentSessionOptions } from '../src/agents/types';
@@ -191,4 +192,42 @@ test("a primary Agent's list is clamped to 50, and an ordinary chat still gets t
   assert.equal(plain.status, 200, await plain.clone().text());
   assert.equal(fresh[1].artifactCount, 60);
   assert.equal(fresh[1].contextManifest, undefined);
+});
+
+
+test('a stored-transcript rebuild queues a receipt, while a fresh empty chat does not', async () => {
+  const first = await ensure({});
+  assert.equal(first.status, 200, await first.clone().text());
+  assert.equal(sessionHandoffReceipt(getSession('node')!), undefined);
+  clearAllSessions();
+  getDb().prepare("UPDATE nodes SET runtime_id = 'claude' WHERE id = 'node'").run();
+  saveMessage({ id: 'u-old', node_id: 'node', role: 'user', content: 'hello', seq: 0, created_at: 1 });
+  saveMessage({ id: 'a-old', node_id: 'node', role: 'assistant', content: 'world', seq: 1, created_at: 2 });
+  const rebuilt = await ensure({ runtimeId: 'codex', priorMessages: undefined });
+  assert.equal(rebuilt.status, 200, await rebuilt.clone().text());
+  assert.deepEqual(sessionHandoffReceipt(getSession('node')!), {
+    fromRuntime: 'claude', toRuntime: 'codex', totalMessages: 2, carriedMessages: 2,
+    headMessages: 2, tailMessages: 0, cutMessages: 0, wasCut: false, charsCut: 0,
+    charsIncluded: fresh.at(-1)!.mergeContexts![0].length,
+    tokensIncluded: Math.ceil(fresh.at(-1)!.mergeContexts![0].length / 4), budget: 112000, budgetTokens: 28000,
+  });
+});
+
+
+test('native restore, a live session, and an in-runtime model change do not create a receipt', async () => {
+  const baseRuntime = getRuntime('codex')!;
+  const native: AgentSession = { id: 'node', nativeSessionId: 'native-existing', runtimeId: 'codex', currentModelId: 'test-model',
+    getHistory: () => [], getPendingAssistant: () => undefined, async *send() {}, async cancel() {},
+    async setModel(model) { native.currentModelId = model; } };
+  registerRuntime({ ...baseRuntime, capabilities: { ...baseRuntime.capabilities, nativeResume: true,
+    nativeResumeSettings: ['model', 'reasoning'] }, async loadSession() { return native; } });
+  getDb().prepare("UPDATE nodes SET runtime_id = 'codex', acp_session_id = 'native-existing', model_id = 'test-model' WHERE id = 'node'").run();
+  saveMessage({ id: 'history', node_id: 'node', role: 'user', content: 'already in native session', seq: 0, created_at: 1 });
+  for (const options of [{}, {}, { modelId: 'next-model' }]) {
+    const response = await ensure(options);
+    assert.equal(response.status, 200, await response.clone().text());
+    assert.equal(sessionHandoffReceipt(getSession('node')!), undefined);
+    assert.equal(fresh.length, 0);
+  }
+  assert.equal(native.currentModelId, 'next-model');
 });

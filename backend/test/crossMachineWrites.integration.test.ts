@@ -185,7 +185,6 @@ describe('cross-machine writes between two backends (P1)', { timeout: 300_000 },
       MICHI_CONFIG_DIR: devboxData,
       MICHI_LOG_DIR: path.join(root, 'devbox-logs'),
       MICHI_ENABLED_RUNTIMES: 'pi',
-      MICHI_AGENT_RUNTIME: 'pi',
       MICHI_SCHEDULED_JOBS: '0',
       TS_NODE_TRANSPILE_ONLY: '1',
     };

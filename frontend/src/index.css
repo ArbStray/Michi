@@ -741,6 +741,58 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   white-space: nowrap;
 }
 
+.t-handoff-receipt {
+  margin: 18px -4px 10px;
+  padding-inline: 4px;
+  color: var(--term-muted);
+  font-size: var(--fs-xs);
+}
+.t-handoff-receipt__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  letter-spacing: var(--ls-wide);
+  text-transform: uppercase;
+}
+.t-handoff-receipt__line::before,
+.t-handoff-receipt__line::after {
+  content: '';
+  flex: 1 1 12px;
+  height: 1px;
+  background: var(--term-line);
+}
+.t-handoff-receipt__line > span[id] {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.t-handoff-receipt__segment {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.t-handoff-receipt__segment + .t-handoff-receipt__segment::before {
+  content: '·';
+  margin-right: 8px;
+}
+.t-handoff-receipt__body {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 10px 0 0;
+  padding: 12px;
+  background: var(--term-surface);
+  overflow-wrap: anywhere;
+}
+.t-handoff-receipt__body dt {
+  letter-spacing: var(--ls-wide);
+  text-transform: uppercase;
+}
+.t-handoff-receipt__body dd { margin: 0; }
+
 /* The turn's own gap stays above it; it sits close to the message it starts. */
 .t-message-time {
   margin: 0 0 8px;

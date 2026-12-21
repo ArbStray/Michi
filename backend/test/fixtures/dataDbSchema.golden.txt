@@ -2387,6 +2387,9 @@ table meta_agent_home_runs
   foreign key 0.0 workspace_id -> workspaces(id); on update NO ACTION; on delete CASCADE; match NONE
 index idx_meta_agent_home_runs_owner_created on meta_agent_home_runs; origin c (owner_user_id, kind, state, created_at)
   | CREATE INDEX idx_meta_agent_home_runs_owner_created ON meta_agent_home_runs(owner_user_id, kind, state, created_at)
+index idx_meta_agent_home_runs_owner_updated on meta_agent_home_runs; origin c (owner_user_id, kind, state, updated_at, fingerprint)
+  | CREATE INDEX idx_meta_agent_home_runs_owner_updated
+  | ON meta_agent_home_runs(owner_user_id, kind, state, updated_at, fingerprint)
 index sqlite_autoindex_meta_agent_home_runs_1 on meta_agent_home_runs; unique; origin pk (id)
 index sqlite_autoindex_meta_agent_home_runs_2 on meta_agent_home_runs; unique; origin u (job_id, run_id)
 table meta_agent_home_state

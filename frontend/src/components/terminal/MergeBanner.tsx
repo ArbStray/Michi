@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useChatActions, useChatStore, useChatNodesSnapshot } from '../../state/chatStore';
+import { useCallback, useEffect, useState } from 'react';
+import { useChatActions, useChatStore, useOptionalNodesSelector, type ChatNodeState } from '../../state/chatStore';
 import {
   estimateMergePreambleTokens,
   MERGE_PREAMBLE_TOKEN_WARN,
@@ -8,36 +8,42 @@ import {
 import { useBannerArrival } from './useBannerArrival';
 import { WarningIcon } from './icons';
 
+interface MergeEstimate { unloaded: string; tokens: number; sourceTitles: string }
+const NO_MERGE: MergeEstimate = { unloaded: '', tokens: 0, sourceTitles: '' };
+const sameEstimate = (a: MergeEstimate, b: MergeEstimate) =>
+  a.unloaded === b.unloaded && a.tokens === b.tokens && a.sourceTitles === b.sourceTitles;
+
 export default function MergeBanner({ nodeId }: { nodeId: string }) {
   const { activeProject } = useChatStore();
   const { ensureCompleteHistory } = useChatActions();
-  const nodes = useChatNodesSnapshot();
   const [dismissed, setDismissed] = useState(false);
   const [failedLoad, setFailedLoad] = useState('');
-
-  const node = nodes[nodeId];
-  // Before the first send only.
-  const sources = node && node.messages.length === 0 && !dismissed ? node.mergeSources ?? [] : [];
   const edges = activeProject?.edges;
-  const isAlive = (id: string) => !nodes[id]?.deletedAt;
-  // The send loads every merged history before it renders the preamble;
-  // a placeholder or a recent page alone would undercount it.
-  const unloaded = sources.length > 0 && edges
-    ? mergeContextNodeIds(sources, nodes, edges, isAlive).filter((id) => nodes[id]?.messagesLoaded === false).join('\n')
-    : '';
+
+  // A selection, not a snapshot read: the banner sits in every pane, and a
+  // streaming pane renders it each frame, where a whole-map read would build
+  // the map anew (heldNodeWrites.ts).
+  const { unloaded, tokens, sourceTitles } = useOptionalNodesSelector(useCallback((nodes: Record<string, ChatNodeState>) => {
+    const node = nodes[nodeId];
+    // Before the first send only.
+    const sources = node && node.messages.length === 0 && !dismissed ? node.mergeSources ?? [] : [];
+    if (sources.length === 0 || !edges) return NO_MERGE;
+    const isAlive = (id: string) => !nodes[id]?.deletedAt;
+    // The send loads every merged history before it renders the preamble;
+    // a placeholder or a recent page alone would undercount it.
+    const unloaded = mergeContextNodeIds(sources, nodes, edges, isAlive).filter((id) => nodes[id]?.messagesLoaded === false).join('\n');
+    const tokens = !unloaded || unloaded === failedLoad ? estimateMergePreambleTokens(sources, nodes, edges, isAlive) : 0;
+    const sourceTitles = tokens > MERGE_PREAMBLE_TOKEN_WARN ? sources.map((s) => nodes[s]?.title ?? 'Untitled').join(' + ') : '';
+    return { unloaded, tokens, sourceTitles };
+  }, [nodeId, dismissed, edges, failedLoad]), sameEstimate);
+
   useEffect(() => {
     if (!unloaded) return;
     ensureCompleteHistory(unloaded.split('\n')).catch(() => setFailedLoad(unloaded));
   }, [unloaded, ensureCompleteHistory]);
 
-  const tokens = sources.length && edges && (!unloaded || unloaded === failedLoad)
-    ? estimateMergePreambleTokens(sources, nodes, edges, isAlive) : 0;
   const arrival = useBannerArrival(tokens > MERGE_PREAMBLE_TOKEN_WARN);
   if (tokens <= MERGE_PREAMBLE_TOKEN_WARN) return null;
-
-  const sourceTitles = sources
-    .map((s) => nodes[s]?.title ?? 'Untitled')
-    .join(' + ');
 
   return (
     <div

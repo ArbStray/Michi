@@ -236,7 +236,7 @@ describe('lazy-load repository', () => {
     const snapshot = loadTreeMessageSnapshot('ws-1', 'tree-A');
     assert.equal(snapshot.messages.length, 3);
     assert.deepEqual(snapshot.turns.map(row => ({ ...row })), [
-      { node_id: 'n-a1', turn_id: 'latest', status: 'active', last_seq: 40, error: null, completed_at: null, plan: null },
+      { node_id: 'n-a1', turn_id: 'latest', status: 'active', last_seq: 40, error: null, completed_at: null },
     ]);
     assert.deepEqual(loadTreeMessagePage('ws-1', 'tree-A', { limit: 50 }).turns, snapshot.turns);
   });

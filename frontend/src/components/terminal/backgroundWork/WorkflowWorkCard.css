@@ -475,6 +475,10 @@ button.workflow-phase-band:focus-visible {
 .wf-row-line .wf-row-name {
   flex: 1;
 }
+/* A phase's one agent on a phone: what it does, then its time, on one line. */
+.wf-row-line > .wf-row-value {
+  flex: 1;
+}
 .wf-row[data-stacked] > .wf-row-value {
   display: -webkit-box;
   padding-left: calc(var(--indent, 0) * 20px);

@@ -25,6 +25,21 @@ test('Bots on opens from the rail and always lists Michi first', async ({ page }
   await expect(page.locator('.bot-list')).not.toContainText('Recent');
 });
 
+test('a running Bot’s ring stays inside its list row', async ({ page }) => {
+  // Still, so its box is the ring's own and not the spin's rotated square.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await bootBots(page, createBotsMock());
+  await openBots(page);
+  const row = page.locator('[data-bot-row="builder"]');
+  const ring = row.locator('.bot-avatar__ring');
+  await expect(ring).toBeVisible();
+  const [r, b] = await Promise.all([ring.boundingBox(), row.boundingBox()]);
+  if (!r || !b) throw new Error('no layout');
+  expect(r.x).toBeGreaterThanOrEqual(b.x);
+  expect(r.y).toBeGreaterThanOrEqual(b.y);
+  expect(r.y + r.height).toBeLessThanOrEqual(b.y + b.height);
+});
+
 test('Bot mode puts times between message groups; ordinary panes keep times in their action rows', async ({ page }) => {
   await bootBots(page, createBotsMock());
   await openBots(page);

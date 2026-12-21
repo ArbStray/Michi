@@ -19,7 +19,7 @@ import {
 import { AgentDefinitionService } from "./agentDefinitionService";
 import { getDb } from "./db";
 import { acquireSessionRestoreLock, loadNativeSession, nativeResumeIdFor } from './nativeResume';
-import { buildCompatibleResumeContext, chooseResumeStrategy, normalizeResumeSignature, signaturesEqual } from './resumeStrategy';
+import { buildCompatibleResumeContextWithReceipt, buildMessageReplayReceipt, chooseResumeStrategy, normalizeResumeSignature, signaturesEqual } from './resumeStrategy';
 import { rebuildInheritance } from './sessionRestore';
 import { chatHub } from '../agents/chatHub';
 import { ParentSessionBusyError } from '../agents/requestedTurnStart';
@@ -56,7 +56,8 @@ import {
 } from "michi-shared";
 import { DEFAULT_PLATFORM_POLICY } from "../agents/runs/effectivePermissionPolicy";
 import { persistResumeBinding } from './persistResumeBinding';
-import type { PendingChatModelChange } from 'michi-shared';
+import { setSessionHandoffReceipt } from './handoffReceipt';
+import type { HandoffReceipt, PendingChatModelChange } from 'michi-shared';
 import { chatTargetUnavailable, type ChatTargetUnavailable } from "./chatTarget";
 import { assertChatSettingsEditable, writeBotPermission, type BotPendingProfile } from './bots/registry/settings';
 import { botSessionBinding } from '../agents/botSessionOptions';
@@ -878,6 +879,7 @@ export class ChatManager {
         }
 
         let session: AgentSession | null = null;
+        let handoffReceipt: HandoffReceipt | undefined;
         if (decision.strategy === 'exact') {
             session = await loadNativeSession(runtime, {
                 sessionId: input.nodeId,
@@ -904,7 +906,13 @@ export class ChatManager {
             const inherited = rebuildInheritance({
                 nodeId: input.nodeId, row: node, parentChatId: node.parent_node_id ?? undefined, hasBranchContext: false, userId,
             });
-            const contexts = [inherited.context, replaysMessages ? null : buildCompatibleResumeContext(replayHistory, { nodeId: input.nodeId, title: node.title })]
+            const replay = replaysMessages ? null : buildCompatibleResumeContextWithReceipt(replayHistory, { nodeId: input.nodeId, title: node.title });
+            const receipt = replaysMessages ? buildMessageReplayReceipt(replayHistory) : replay?.receipt;
+            if (receipt && receipt.totalMessages > 0 && !input.maintenance) {
+                handoffReceipt = { ...receipt,
+                    ...(existingSignature?.runtimeId ? { fromRuntime: existingSignature.runtimeId } : {}) };
+            }
+            const contexts = [inherited.context, replay?.context]
                 .filter((value): value is string => !!value);
             session = await runtime.newSession({
                 sessionId: input.nodeId,
@@ -931,6 +939,7 @@ export class ChatManager {
             sessionRegistry.dropSession(session.id);
             throw error;
         }
+        if (handoffReceipt) setSessionHandoffReceipt(session, handoffReceipt);
         return session;
     }
 }

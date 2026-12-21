@@ -1,3 +1,4 @@
+import { clearSessionHandoffReceipt, sessionHandoffReceipt } from '../services/handoffReceipt';
 /**
  * Turns nobody typed: a runtime's own (startSelfTurn), a backend-requested
  * continuation under a caller-supplied durable id (startRequestedSelfTurn)
@@ -253,6 +254,8 @@ async function runRequestedSelfTurn(
   const assistantId = existing?.assistantId ?? selfTurnAssistantId(args.nodeId, args.turnId);
   const displayText = args.displayText ?? '';
   const keepUserMessage = displayText.length > 0;
+  const handoffReceipt = keepUserMessage ? sessionHandoffReceipt(args.session) : undefined;
+  const userMetadata = handoffReceipt ? { ...args.userMetadata, handoffReceipt } : args.userMetadata;
   const log = createTurnLog(hub, {
     chatId: args.chatId,
     turnId: args.turnId,
@@ -260,7 +263,7 @@ async function runRequestedSelfTurn(
     nodeId: args.nodeId,
     wireText: args.text,
     displayText,
-    userMetadata: keepUserMessage ? args.userMetadata : undefined,
+    userMetadata: keepUserMessage ? userMetadata : undefined,
     selfInitiated: true,
     keepUserMessage,
     ownerUserId: args.ownerUserId ?? null,
@@ -269,6 +272,7 @@ async function runRequestedSelfTurn(
   log.runtimeId = args.session.runtimeId;
   if (args.private === true || isCheckinNodeId(args.nodeId)) log.private = true;
   await hub.persistence.begin(log.snapshot);
+  if (handoffReceipt) clearSessionHandoffReceipt(args.session);
   hub.turns.set(args.chatId, log);
   hub.activeSessions.set(args.chatId, args.session);
   append(hub, args.chatId, log, {
@@ -280,7 +284,7 @@ async function runRequestedSelfTurn(
       userText: displayText,
       selfInitiated: true,
       startedAt: log.snapshot.startedAt,
-      ...(keepUserMessage && args.userMetadata ? { userMetadata: args.userMetadata } : {}),
+      ...(keepUserMessage && userMetadata ? { userMetadata } : {}),
     },
   } as ChatStreamEvent, false);
   const cancelledTurnIds = hub.cancelledTurnIds;

@@ -1144,24 +1144,6 @@
         }
       },
       {
-        "name": "set_branch_overview",
-        "description": "Append this turn's entry to the branch's durable journal. Summarize what this turn did — what was explored, decided, or discovered — in 1-3 concise sentences, matching the user's language. Do not restate earlier turns. Call near the end of every reply.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "overview": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4000
-            }
-          },
-          "required": [
-            "overview"
-          ],
-          "$schema": "http://json-schema.org/draft-07/schema#"
-        }
-      },
-      {
         "name": "list_threads",
         "description": "List threads (trees) and their nodes in this workspace as JSON. Use when user references prior work outside this thread. Not speculatively. Each thread has its own id (\"t-...\") and a nodes[] array; only node ids (\"n-...\") are valid input to read_node.",
         "inputSchema": {
@@ -2552,7 +2534,7 @@
       },
       {
         "name": "spawn_agent",
-        "description": "Start delegated work and return its Run ID. surface \"headless\" (default) starts one durable Agent Run without a branch: it shows as a subagent line in this chat, named by title. A headless Run names exactly one target: under a delegation policy, {taskClass, task} (the rule picks runtime, model and maximum access) or {profile, task}; else agentId, or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. notify tells the user when the Run ends, and detach reports nowhere.",
+        "description": "Start delegated work and return its Run ID. surface \"headless\" (default) starts one durable Agent Run without a branch: it shows as a subagent line in this chat, named by title. A headless Run names exactly one target: under a delegation policy, {taskClass, task} (the rule picks runtime, model and maximum access) or {profile, task}; else agentId, or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). For several Runs on one piece of work, put what they share in a file once: name files that already hold it (AGENTS.md, a spec) or write one in the workspace that Git does not ignore, and give each task that path and only its own part. A worktree Run sees uncommitted files but not ignored ones, and none with baseRef; one with workspaceId needs the text in its task. With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. notify tells the user when the Run ends, and detach reports nowhere.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6990,7 +6972,7 @@
       },
       {
         "name": "spawn_agent",
-        "description": "Start delegated work and return its Run ID. surface \"headless\" (default) starts one durable Agent Run without a branch: it shows as a subagent line in this chat, named by title. surface \"thread\" opens branch chats instead, each a pane the user can open and talk to, only when the user asks to branch, fan out or split, or wants the work in a pane of its own: topics (at most 5), or title and task for one, each with an optional taskClass or profile that picks its runtime and model. A branch inherits this chat's context and permission setting and starts at once; each comes back with its thread Run id, nodeId and chat link, which check_agent and wait_agent take. A headless Run names exactly one target: under a delegation policy, {taskClass, task} (the rule picks runtime, model and maximum access) or {profile, task}; else agentId, or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. notify tells the user when the Run ends, and detach reports nowhere.",
+        "description": "Start delegated work and return its Run ID. surface \"headless\" (default) starts one durable Agent Run without a branch: it shows as a subagent line in this chat, named by title. surface \"thread\" opens branch chats instead, each a pane the user can open and talk to, only when the user asks to branch, fan out or split, or wants the work in a pane of its own: topics (at most 5), or title and task for one, each with an optional taskClass or profile that picks its runtime and model. A branch inherits this chat's context and permission setting and starts at once; each comes back with its thread Run id, nodeId and chat link, which check_agent and wait_agent take. A headless Run names exactly one target: under a delegation policy, {taskClass, task} (the rule picks runtime, model and maximum access) or {profile, task}; else agentId, or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). For several Runs on one piece of work, put what they share in a file once: name files that already hold it (AGENTS.md, a spec) or write one in the workspace that Git does not ignore, and give each task that path and only its own part. A worktree Run sees uncommitted files but not ignored ones, and none with baseRef; one with workspaceId needs the text in its task. With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. notify tells the user when the Run ends, and detach reports nowhere.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7481,30 +7463,6 @@
           },
           "required": [
             "follow_ups",
-            "session_id"
-          ],
-          "$schema": "http://json-schema.org/draft-07/schema#"
-        }
-      },
-      {
-        "name": "set_branch_overview",
-        "description": "Append this turn's entry to the branch's durable journal. Summarize what this turn did — what was explored, decided, or discovered — in 1-3 concise sentences, matching the user's language. Do not restate earlier turns. Call near the end of every reply.",
-        "inputSchema": {
-          "type": "object",
-          "properties": {
-            "overview": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4000
-            },
-            "session_id": {
-              "type": "string",
-              "minLength": 1,
-              "description": "Current ACP SessionID from the latest Michi session context."
-            }
-          },
-          "required": [
-            "overview",
             "session_id"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"

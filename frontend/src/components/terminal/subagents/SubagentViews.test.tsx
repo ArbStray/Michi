@@ -561,7 +561,7 @@ describe('background agents', () => {
     const listeners = new Set<() => void>();
     const store = {
       getNode: (id: string) => (id === 'node-1' ? current : undefined),
-      getNodes: () => ({ 'node-1': current }),
+      getNodes: () => ({ 'node-1': current }), getSettledNodes: () => ({ 'node-1': current }),
       subscribeNode: (_id: string, listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       subscribe: () => () => {},
       getStructureVersion: () => 0,

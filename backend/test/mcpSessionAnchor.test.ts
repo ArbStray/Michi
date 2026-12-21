@@ -9,7 +9,7 @@ import { McpSlotRegistry, mountMcp, type McpSlotCallbacks } from '../src/service
 test('shared MCP endpoint routes explicit SessionIDs, keeps warm catalog stable, and rejects inactive bindings', async () => {
     const registry = new McpSlotRegistry();
     const calls: Array<{ session: string; name: string; body: string }> = [];
-    const overviews: Array<{ session: string; overview: string }> = [];
+    const followUps: Array<{ session: string; questions: string[] }> = [];
     const notifications: Array<{ session: string; name: string; result: unknown }> = [];
     const agentCalls: Array<{ session: string; args: Record<string, unknown> }> = [];
     const callbacks = (session: string): McpSlotCallbacks => ({
@@ -24,7 +24,7 @@ test('shared MCP endpoint routes explicit SessionIDs, keeps warm catalog stable,
         },
         onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported' }),
-        onSetBranchOverview: overview => { overviews.push({ session, overview }); },
+        onSetFollowUps: questions => { followUps.push({ session, questions }); },
         agentRuns: { invoke: async (_name, args) => {
             agentCalls.push({ session, args });
             return { session };
@@ -80,8 +80,9 @@ test('shared MCP endpoint routes explicit SessionIDs, keeps warm catalog stable,
             'a UI notification failure must not change the tool response');
         assert.ok(calls.every(call => call.body === `from-${call.session}`));
         assert.deepEqual(calls.slice(0, 3).map(call => call.session), ['A', 'B', 'A']);
-        await client.callTool({ name: 'set_branch_overview', arguments: { session_id: 'B', overview: 'B journal' } });
-        assert.deepEqual(overviews, [{ session: 'B', overview: 'B journal' }]);
+        assert.ok(initial.tools.every(tool => tool.name !== 'set_branch_overview'));
+        await client.callTool({ name: 'set_follow_ups', arguments: { session_id: 'B', follow_ups: ['One?', 'Two?', 'Three?'] } });
+        assert.deepEqual(followUps, [{ session: 'B', questions: ['One?', 'Two?', 'Three?'] }]);
         await client.callTool({ name: 'list_agents', arguments: { session_id: 'A' } });
         await client.callTool({ name: 'list_agents', arguments: { session_id: 'B' } });
         assert.deepEqual(agentCalls, [{ session: 'A', args: {} }, { session: 'B', args: {} }],
@@ -113,7 +114,7 @@ test('shared MCP endpoint routes explicit SessionIDs, keeps warm catalog stable,
         registry.bindSession(otherGroup, 'C', foreign.slotId);
         registry.beginSessionTurn(otherGroup, 'C');
         await assertUnrouted(save('C', 'wrong-group'), unbound);
-        b.exposedToolNames = new Set(['set_branch_overview']);
+        b.exposedToolNames = new Set(['set_follow_ups']);
         const denied = await save('B', 'hidden-tool');
         assert.equal(denied.isError, true, 'each target retains its own exposed-tool gate');
         registry.disposeSessionGroup(group);

@@ -156,26 +156,64 @@ interface CancellableRunRow {
 
 const EVENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000;
 
-export function pruneAgentRunEvents(now: number, limit = 50): { changed: number; more: boolean } {
+/**
+ * The most events one call of pruneAgentRunEvents deletes, so a batch of the
+ * retention sweep stays short: a Run held up to 8,441 on 2026-12-21.
+ */
+export const AGENT_RUN_EVENTS_ROWS_PER_BATCH = 200;
+
+/**
+ * The retention step for Agent Run events: a Run that ended EVENT_RETENTION_MS
+ * ago is marked cleared in the transaction that starts on its events, so no
+ * reader asks for them again, and its events go at most `rowLimit` a call,
+ * newest first; the next calls finish a cleared Run before they mark another.
+ * `changed` counts the Runs marked; `limit` caps them per call.
+ */
+export function pruneAgentRunEvents(now: number, limit = 50, rowLimit = AGENT_RUN_EVENTS_ROWS_PER_BATCH): { changed: number; more: boolean } {
   if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('limit must be a non-negative integer');
+  if (!Number.isSafeInteger(rowLimit) || rowLimit < 1) throw new RangeError('rowLimit must be a positive integer');
   const cutoff = now - EVENT_RETENTION_MS;
   const db = getDb();
-  const eligible = `events_cleared_at IS NULL AND completed_at <= ? AND status IN ('completed','failed','cancelled')
+  // `+status` keeps the planner on idx_agent_runs_event_retention: through the status index it read every
+  // ended Run's row, 31 ms for 1,214 Runs on a copy of the owner's data.db.
+  const eligible = `events_cleared_at IS NULL AND completed_at <= ? AND +status IN ('completed','failed','cancelled')
     AND EXISTS (SELECT 1 FROM agent_run_events e WHERE e.run_id = agent_runs.id)
     AND NOT ${pendingRunWakeSql('agent_runs.id')}`;
-  const candidates = db.prepare(`SELECT id FROM agent_runs WHERE ${eligible} ORDER BY completed_at, id LIMIT ?`)
-    .all(cutoff, limit + 1) as Array<{ id: string }>;
+  // A cleared Run that still holds events: found from the events' own key, one index seek per Run that has any.
+  const unfinished = db.prepare(`WITH RECURSIVE held(run_id) AS (
+      SELECT (SELECT run_id FROM agent_run_events ORDER BY run_id LIMIT 1)
+      UNION ALL
+      SELECT (SELECT run_id FROM agent_run_events WHERE run_id > held.run_id ORDER BY run_id LIMIT 1)
+      FROM held WHERE held.run_id IS NOT NULL)
+    SELECT r.id FROM held JOIN agent_runs r ON r.id = held.run_id WHERE r.events_cleared_at IS NOT NULL LIMIT 1`);
+  const candidates = db.prepare(`SELECT id FROM agent_runs WHERE ${eligible} ORDER BY completed_at, id LIMIT ?`);
   const mark = db.prepare(`UPDATE agent_runs SET events_cleared_at = ? WHERE id = ? AND ${eligible}`);
-  const remove = db.prepare('DELETE FROM agent_run_events WHERE run_id = ?');
-  let changed = 0;
-  for (const { id } of candidates.slice(0, limit)) {
-    changed += runInTransaction(() => {
-      if (!mark.run(now, id, cutoff).changes) return 0;
-      remove.run(id);
-      return 1;
-    });
+  const remove = db.prepare(`DELETE FROM agent_run_events WHERE run_id = ?
+    AND seq IN (SELECT seq FROM agent_run_events WHERE run_id = ? ORDER BY seq DESC LIMIT ?)`);
+  const held = db.prepare('SELECT 1 AS held FROM agent_run_events WHERE run_id = ? LIMIT 1');
+  let budget = rowLimit;
+  const drain = (id: string): boolean => {
+    budget -= Number(runInTransaction(() => remove.run(id, id, budget).changes));
+    return budget > 0 || !held.get(id);
+  };
+  for (let leftover = unfinished.get() as { id: string } | undefined; leftover; leftover = unfinished.get() as { id: string } | undefined) {
+    if (!drain(leftover.id) || budget === 0) return { changed: 0, more: true };
   }
-  return { changed, more: candidates.length > limit };
+  const runs = candidates.all(cutoff, limit + 1) as Array<{ id: string }>;
+  let changed = 0;
+  for (const [index, { id }] of runs.slice(0, limit).entries()) {
+    if (budget === 0) return { changed, more: true };
+    const marked = runInTransaction(() => {
+      if (!mark.run(now, id, cutoff).changes) return false;
+      budget -= Number(remove.run(id, id, budget).changes);
+      return true;
+    });
+    if (!marked) continue;
+    changed += 1;
+    if (budget === 0 && held.get(id)) return { changed, more: true };
+    if (budget === 0) return { changed, more: index + 1 < runs.length };
+  }
+  return { changed, more: runs.length > limit };
 }
 
 export class AgentRunsRepository {

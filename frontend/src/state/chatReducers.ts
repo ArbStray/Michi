@@ -1,7 +1,7 @@
 import { isUnreadCandidate } from './sidebarSelectors';
 import { uniqueContextName } from '../lib/sanitizeContextName';
 import type { ChatAction, ChatMessage, ChatNodeState, ArtifactChange, ArtifactEntry, PermissionRequest, Project, ProjectAction, Tree, UserInputRequest } from './chatTypes';
-import { parseCompanionTurnMetadata, turnEndMarkOf } from 'michi-shared';
+import { parseCompanionTurnMetadata, parseHandoffReceipt, turnEndMarkOf } from 'michi-shared';
 import { applyTreeMessages, mapMessageRow, settleDeferredNodeFields } from './chatHydration';
 import { deriveTitleFromUserText } from './assistantParsing';
 import { classifiedErrorKind } from './turnInterruption';
@@ -476,11 +476,12 @@ export function reduceNodes(
       // A check-in's post (DESIGN-v2 §3.3) renders as one from its first frame, as it will after a reload.
       const companionPost = action.assistantMetadata?.companionPost;
       if (n.messages.some((m) => m.id === action.assistantId)) {
+        const updated = reduceNodes(nodes, { type: 'turn-start-metadata', nodeId: action.nodeId,
+          assistantId: action.assistantId, userMetadata: action.userMetadata, assistantMetadata: action.assistantMetadata })[action.nodeId];
         return {
           ...nodes,
           [action.nodeId]: {
-            ...n,
-            ...(companionPost ? { messages: n.messages.map((m) => (m.id === action.assistantId ? { ...m, companionPost } : m)) } : {}),
+            ...updated,
             status: 'streaming',
             activeTurnId: action.turnId,
             streamingStartedAt: n.streamingStartedAt ?? Date.now(),
@@ -571,12 +572,13 @@ export function reduceNodes(
       if (!n) return nodes;
       const companionPost = action.assistantMetadata?.companionPost;
       const companionTurn = parseCompanionTurnMetadata(action.userMetadata?.companionTurn);
-      if (!companionPost && !companionTurn) return nodes;
+      const handoffReceipt = parseHandoffReceipt(action.userMetadata?.handoffReceipt);
+      if (!companionPost && !companionTurn && !handoffReceipt) return nodes;
       const assistantIndex = n.messages.findIndex((m) => m.id === action.assistantId);
       if (assistantIndex < 0) return nodes;
       // The user message this turn answers: the last one before its assistant message.
       let userIndex = -1;
-      if (companionTurn) {
+      if (companionTurn || handoffReceipt) {
         for (let i = assistantIndex - 1; i >= 0; i -= 1) {
           if (n.messages[i].role === 'user') { userIndex = i; break; }
           if (n.messages[i].role === 'assistant') break;
@@ -585,7 +587,7 @@ export function reduceNodes(
       if (!companionPost && userIndex < 0) return nodes;
       const messages = n.messages.map((m, index) => {
         if (index === assistantIndex && companionPost) return { ...m, companionPost };
-        if (index === userIndex && companionTurn) return { ...m, companionTurn };
+        if (index === userIndex) return { ...m, ...(companionTurn ? { companionTurn } : {}), ...(handoffReceipt ? { handoffReceipt } : {}) };
         return m;
       });
       return { ...nodes, [action.nodeId]: { ...n, messages } };

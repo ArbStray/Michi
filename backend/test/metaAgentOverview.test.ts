@@ -18,7 +18,7 @@ import { ScheduledJobScheduler, type ScheduledJobExecutor } from '../src/service
 import { metaAgentOverview, setMetaAgentPaused, startOfLocalDay } from '../src/services/metaAgent/overview';
 import { metaAgentUsageToday } from '../src/services/metaAgent/todayUsage';
 import { setFirstRunWindowDays } from '../src/services/metaAgent/firstRunHistory';
-import { createHomeRun, finishHomeRun } from '../src/services/metaAgent/firstRunStore';
+import { createHomeRun, finishedSummaryRun, finishHomeRun } from '../src/services/metaAgent/firstRunStore';
 import { setupMetaAgentOverviewRoutes } from '../src/routes/metaAgentOverview';
 import { recordMetaAgentGuardCheck } from '../src/services/metaAgent/guardStatus';
 import { resolveBackgroundRuntime } from '../src/services/metaAgent/settings';
@@ -335,6 +335,24 @@ describe('Meta agent overview', () => {
     const row = overview.recentRuns.find((row) => row.kind === 'summary')!;
     assert.equal(row.writes, 7, 'count includes every distinct name, even those beyond the display limit');
     assert.deepEqual(row.rewroteBlocks, names.slice(0, 5));
+  });
+
+  test('the newest finished summary is found from an index alone, not by reading every summary\'s result', (t) => {
+    workspace('ws-summary', 'Summary');
+    for (const [run, fingerprint, minute] of [['older', 'f-old', 1], ['newer', 'f-new', 2]] as const) {
+      const created = createHomeRun({ kind: 'home-summary', ownerUserId: LOCAL, workspaceId: 'ws-summary',
+        jobId: 'job-summary', runId: run, targetPageId: 'summary-page', fingerprint, now: at(9, minute) })!;
+      finishHomeRun(created.id, { state: 'written', result: { applied: [{ text: 'x'.repeat(200_000) }], proposed: [] } }, at(9, minute));
+    }
+    const db = getDb();
+    const prepare = db.prepare.bind(db);
+    const seen: string[] = [];
+    t.mock.method(db, 'prepare', (sql: string) => { seen.push(sql); return prepare(sql); });
+    assert.equal(finishedSummaryRun(LOCAL, 'f-new'), true);
+    assert.equal(finishedSummaryRun(LOCAL, 'f-old'), false);
+    t.mock.restoreAll();
+    const plan = (prepare(`EXPLAIN QUERY PLAN ${seen[0]}`).all(LOCAL) as Array<{ detail: string }>).map((row) => row.detail).join('\n');
+    assert.match(plan, /USING COVERING INDEX/);
   });
 
   test('legacy display backfill is bounded to recent owner receipts and is reused across polls', () => {

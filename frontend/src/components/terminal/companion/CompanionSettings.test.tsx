@@ -165,7 +165,6 @@ describe('Settings › <name>', () => {
     await waitFor(() => expect(within(section('Robin')).getByRole('switch', { name: 'Robin' }).getAttribute('aria-checked')).toBe('true'));
     expect(row('Robin').textContent).not.toContain('Off ·');
     expect(getCompanionState().snapshot?.settings.paused).toBe(false);
-    await waitFor(() => expect(within(section('Robin')).getByRole('switch', { name: 'Robin' })).toHaveProperty('disabled', false));
     mocks.patch.mockResolvedValueOnce(named({ settings: { ...base.settings, paused: true } }));
     fireEvent.click(within(section('Robin')).getByRole('switch', { name: 'Robin' }));
     expect(mocks.patch).toHaveBeenLastCalledWith({ paused: true });

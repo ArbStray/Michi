@@ -32,12 +32,13 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 
-import { renderHook, act } from '@testing-library/react';
+import { render, renderHook, act } from '@testing-library/react';
 import React from 'react';
 import {
   ChatProvider, UNWATCHED_STREAM_RENDER_MS, useChatActions, useChatNode, useChatNodeReader, useChatNodesSnapshot, useNodesSelector,
 } from './chatStore';
 import type { ChatAction, ChatNodeState } from './chatTypes';
+import MergeBanner from '../components/terminal/MergeBanner';
 import { NodeChangeTracker } from './nodeChanges';
 import { PrefsProvider } from './prefs';
 
@@ -104,6 +105,58 @@ describe('streamed writes', () => {
     act(() => { for (const text of ['a', 'b']) result.current.dispatch(chunk(text)); });
     act(() => { vi.advanceTimersByTime(20); });
     expect(reply(result.current.shown)).toBe(`${before}ab`);
+  });
+
+  // A frame of an open pane's stream must not copy the map or render
+  // ChatProvider: both walk every node of every workspace (4,474 on
+  // 2026-12-21), sixty or a hundred and twenty times a second.
+  it('to a node someone subscribes to render it in the next frame without building the map; whole-map readers follow together', () => {
+    const { result } = renderHook(
+      () => ({
+        dispatch: useChatActions().dispatch,
+        shown: useChatNode('n1'),
+        rendered: useNodesSelector((nodes) => reply(nodes.n1)),
+      }),
+      { wrapper },
+    );
+    start(result.current.dispatch);
+    const before = reply(result.current.shown) ?? '';
+    const note = vi.spyOn(NodeChangeTracker.prototype, 'note');
+
+    act(() => { for (const text of ['a', 'b']) result.current.dispatch(chunk(text)); });
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(reply(result.current.shown)).toBe(`${before}ab`);
+    expect(note).not.toHaveBeenCalled();
+    expect(result.current.rendered ?? '').toBe(before);
+
+    act(() => { result.current.dispatch(chunk('c')); });
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(reply(result.current.shown)).toBe(`${before}abc`);
+    expect(note).not.toHaveBeenCalled();
+
+    act(() => { vi.advanceTimersByTime(UNWATCHED_STREAM_RENDER_MS); });
+    expect(result.current.rendered).toBe(`${before}abc`);
+    expect(note.mock.calls.map(([, , ids]) => ids)).toEqual([['n1'], ['n1']]);
+  });
+
+  // Every pane renders the merge banner, so a streaming pane renders it each
+  // frame: it selects from the published map instead of reading the map.
+  it('to an open pane build no map for the banners it renders each frame', () => {
+    let dispatch!: (a: ChatAction) => void;
+    function Pane() {
+      dispatch = useChatActions().dispatch;
+      useChatNode('n1');
+      return <MergeBanner nodeId="n1" />;
+    }
+    render(<Pane />, { wrapper });
+    start(dispatch);
+    const note = vi.spyOn(NodeChangeTracker.prototype, 'note');
+
+    act(() => { dispatch(chunk('a')); });
+    act(() => { vi.advanceTimersByTime(20); });
+    act(() => { dispatch(chunk('b')); });
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(note).not.toHaveBeenCalled();
   });
 
   // Each copy of the map walks every node of every workspace: 0.9 ms at

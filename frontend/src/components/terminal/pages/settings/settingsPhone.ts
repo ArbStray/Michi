@@ -32,7 +32,7 @@ export function useSettingsPhone(): boolean {
 }
 
 /** The desktop Settings window's width (TerminalShell's ModalShell). */
-export const SETTINGS_WINDOW_WIDTH = 880;
+export const SETTINGS_WINDOW_WIDTH = 960;
 /** Widths of what the panel beside the window holds (.settings-toc, .settings-window__aside > .appearance-preview). */
 export const SETTINGS_TOC_WIDTH = 196;
 export const SETTINGS_PREVIEW_WIDTH = 240;

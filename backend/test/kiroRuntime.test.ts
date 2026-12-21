@@ -194,7 +194,7 @@ describe('AcpAgentRuntime node/native identity', () => {
   });
 });
 
-describe('Kiro branch overview metadata tool', () => {
+describe('Kiro branch overview metadata', () => {
   test('AcpAgentSession reminds the agent and translates injected overview updates', async () => {
     const prompts: string[] = [];
     const promptSessionIds: string[] = [];
@@ -215,9 +215,11 @@ describe('Kiro branch overview metadata tool', () => {
 
     const events: any[] = [];
     for await (const event of session.send('hello')) events.push(event);
+    for await (const _ of session.send('again')) { /* second turn */ }
 
-    assert.deepEqual(promptSessionIds, ['kiro-overview-session']);
-    assert.match(prompts[0], /set_branch_overview/);
+    assert.deepEqual(promptSessionIds, ['kiro-overview-session', 'kiro-overview-session']);
+    assert.match(prompts[1], /\[BRANCH-OVERVIEW:/);
+    assert.doesNotMatch(prompts.join('\n'), /set_branch_overview/);
     assert.deepEqual(events.find((event) => event.kind === 'host_event' && event.type === 'branch_overview'), {
       kind: 'host_event',
       type: 'branch_overview',
@@ -225,31 +227,12 @@ describe('Kiro branch overview metadata tool', () => {
     });
   });
 
-  test('Kiro MCP callback injects the overview into the matching ACP session', () => {
-    let injected: { sessionId: string; update: Record<string, unknown> } | null = null;
-    const registry = {
-      get: (slotId: string) => slotId === 'slot-overview'
-        ? { parentChatId: 'kiro-session-a', cwd: '/tmp/a' }
-        : undefined,
-    } as any;
-    const runtime = new AcpAgentRuntime({ bridge, mcpSlots: registry, defaultCwd: '/tmp/default', host: michiTestHost() });
-    const rt = runtime as any;
-    rt.pool.set('/tmp/a', {
-      injectUpdate: (sessionId: string, update: Record<string, unknown>) => {
-        injected = { sessionId, update };
-      },
-    });
-    const callbacks = rt.makeSlotCallbacks(() => 'slot-overview');
-
-    callbacks.onSetBranchOverview('  Current Kiro branch state.  ');
-
-    assert.deepEqual(injected, {
-      sessionId: 'kiro-session-a',
-      update: {
-        sessionUpdate: 'branch_overview',
-        overview: 'Current Kiro branch state.',
-      },
-    });
+  test('Kiro chat and warm catalog callbacks omit the overview tool', () => {
+    const runtime = new AcpAgentRuntime({ bridge, defaultCwd: '/tmp/default', host: michiTestHost() });
+    for (const slotId of ['slot-chat', '__pending__']) {
+      const callbacks = (runtime as any).makeSlotCallbacks(() => slotId);
+      assert.equal(callbacks.onSetBranchOverview, undefined);
+    }
   });
 });
 

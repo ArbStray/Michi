@@ -280,7 +280,7 @@ test('the first open shows Get started in Chat: nothing starts before Start, and
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const sources = { ...DEFAULT_COMPANION_SETTINGS.sources };
-  for (const kind of ['cr', 'pipeline', 'email', 'calendar'] as const) sources[kind] = { ...sources[kind], enabled: false };
+  for (const kind of ['michi', 'cr', 'pipeline', 'email', 'calendar'] as const) sources[kind] = { ...sources[kind], enabled: false };
   const companion = createCompanionMock({
     conversation, settings: { sources }, welcome: { wanted: true },
     getStarted: { state: 'offer', at: null, nodeId: 'companion-node', homes: null, watch: null, homesOn: true, firstRunDays: 30 },
@@ -317,7 +317,7 @@ test('the first open shows Get started in Chat: nothing starts before Start, and
   const card = panel.getByRole('region', { name: 'Get started' });
   await expect(panel.getByText(/I’m Michi\. I keep a home page for each workspace/)).toBeVisible();
   await expect(card.getByRole('checkbox', { name: /Keep workspace overviews up to date/ })).toBeChecked();
-  await expect(card.getByRole('checkbox', { name: 'Watch: Code reviews · Pipelines · Email · Calendar' })).not.toBeChecked();
+  await expect(card.getByRole('checkbox', { name: 'Watch: Michi conversations' })).not.toBeChecked();
   await expect(card.getByText(/Learn from conversations: Off/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('companion-get-started.png') });
   // Opened once: no New dot any more. Nothing started: no welcome, no Start.
@@ -663,7 +663,10 @@ test('docked, the panel opens and closes as a pane: the pane has its new width i
         paneClip: right(pane), captionClip: right(paneCaption),
         paneMotion: [pane, paneCaption].flatMap((element) => element?.getAnimations() ?? []).length,
       });
-      if (!aside && frames.some((frame) => frame.panel) && ++gone === reopenAt) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true }));
+      if (!aside && frames.some((frame) => frame.panel) && ++gone === reopenAt) {
+        const mac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: !mac, metaKey: mac }));
+      }
       if (frames.length < count) requestAnimationFrame(tick);
       else resolve(frames);
     };
@@ -1146,13 +1149,83 @@ test('on a phone Michi’s Chat reads in bubbles, as a Bot’s conversation does
     });
     const reply = await look(chat.locator('.terminal-message-assistant > .prose').last());
     expect(reply.bg).not.toBe('rgba(0, 0, 0, 0)');
-    expect(reply.radius).toBe('8px');
+    expect(reply.radius).toBe('12px');
     const mine = await look(chat.locator('.terminal-message-user').first());
-    expect(mine).toMatchObject({ radius: '8px', rule: '0px' });
+    expect(mine).toMatchObject({ radius: '12px', rule: '0px' });
     expect(mine.bg).not.toBe(reply.bg);
     // What Michi did and the message's actions stay on the pane.
     expect((await look(chat.locator('.terminal-message-assistant').last())).bg).toBe('rgba(0, 0, 0, 0)');
     await page.screenshot({ path: info.outputPath('companion-phone-chat.png') });
+  } finally {
+    await context.close();
+  }
+});
+
+test('replies in a row join into one group where their bubbles touch: 4px apart, 4px where they meet (owner 2026-12-20)', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    const at = (seconds: number) => new Date(2026, 11, 20, 9, 0, seconds).getTime();
+    const look = { id: 's1', title: 'WebSearch', kind: 'search', status: 'completed', inputJson: JSON.stringify({ query: 'PASS Shibuya' }), startedAt: at(4), endedAt: at(5) };
+    const row = [
+      { id: 'u-1', node_id: 'companion-node', role: 'user', seq: 0, content: 'Is PASS open on Thursday?', created_at: at(0) },
+      { id: 'a-1', node_id: 'companion-node', role: 'assistant', seq: 1, content: 'It is.', created_at: at(1) },
+      { id: 'a-2', node_id: 'companion-node', role: 'assistant', seq: 2, content: 'Two bar seats are left at 20:00.', created_at: at(2) },
+      // A reply that opens with what Michi did stays its own bubble.
+      {
+        id: 'a-3', node_id: 'companion-node', role: 'assistant', seq: 3, content: 'Shall I book one?', created_at: at(6),
+        tool_calls: JSON.stringify([look]),
+        blocks: JSON.stringify([
+          { id: 'b-s1', kind: 'tool', toolCallId: 's1', section: 'answer', rawOffset: 0 },
+          { id: 'b-1', kind: 'answer', rawText: 'Shall I book one?' },
+        ]),
+      },
+    ];
+    await boot(page, createCompanionMock({ conversation }), row, { openedBefore: true });
+    await page.locator('[data-companion-button]').tap();
+    const chat = page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('tabpanel', { name: 'Chat' });
+    await expect(chat.getByText('Shall I book one?')).toBeVisible();
+    const bubble = (id: string) => chat.locator(`[data-msg-id="${id}"] .terminal-message-assistant > .prose`);
+    const shape = (id: string) => bubble(id).evaluate((el) => {
+      const s = getComputedStyle(el);
+      const box = el.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, topStart: s.borderTopLeftRadius, bottomStart: s.borderBottomLeftRadius };
+    });
+    const [one, two, three] = [await shape('a-1'), await shape('a-2'), await shape('a-3')];
+    expect(one).toMatchObject({ topStart: '12px', bottomStart: '4px' });
+    expect(two).toMatchObject({ topStart: '4px', bottomStart: '12px' });
+    expect(Math.round(two.top - one.bottom)).toBe(4);
+    expect(three.topStart).toBe('12px');
+    const work = await chat.locator('[data-msg-id="a-3"]').evaluate((el) => el.getBoundingClientRect().top);
+    expect(Math.round(work - two.bottom)).toBeGreaterThan(4);
+  } finally {
+    await context.close();
+  }
+});
+
+test('on a phone Michi’s Chat has a Bot’s chrome: times between message groups, no model or permission chip (owner 2026-12-20)', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    const at = (hours: number, minutes: number) => new Date(2026, 11, 17, hours, minutes).getTime();
+    const timed = [
+      { id: 'u-1', node_id: 'companion-node', role: 'user', seq: 0, content: 'Call me Sam.', created_at: at(9, 0) },
+      { id: 'a-1', node_id: 'companion-node', role: 'assistant', seq: 1, content: 'Got it, Sam.', created_at: at(9, 1) },
+      { id: 'u-2', node_id: 'companion-node', role: 'user', seq: 2, content: 'What needs me?', created_at: at(10, 30) },
+      { id: 'a-2', node_id: 'companion-node', role: 'assistant', seq: 3, content: 'Nothing right now.', created_at: at(10, 31) },
+    ];
+    const companion = createCompanionMock({ conversation });
+    await boot(page, companion, timed, { openedBefore: true });
+    await page.locator('[data-companion-button]').tap();
+    const chat = page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('tabpanel', { name: 'Chat' });
+    await expect(chat.getByText('Nothing right now.')).toBeVisible();
+    await expect(chat.locator('.t-message-time')).toHaveText(['12/17 09:00', '12/17 10:30']);
+    await expect(chat.locator('.t-msg-meta, .t-answer-meta__part')).toHaveCount(0);
+    // The composer opened by a tap: + and the mic, no model or permission chip.
+    await chat.locator('.terminal-composer [contenteditable="true"]').tap();
+    await expect(chat.getByRole('button', { name: 'Send (Enter)', exact: true })).toBeVisible();
+    await expect(chat.getByRole('button', { name: /^Model( settings)?:/ })).toHaveCount(0);
+    await expect(chat.getByRole('button', { name: /^Permissions:/ })).toHaveCount(0);
   } finally {
     await context.close();
   }

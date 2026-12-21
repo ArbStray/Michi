@@ -51,7 +51,7 @@ const nodes: Record<string, ChatNodeState> = {
 function nodeStore() {
   return {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: () => () => {},
     subscribe: () => () => {},
     getStructureVersion: () => 0,
@@ -90,7 +90,7 @@ const tree = [
   summary('direct', { parentRunId: COMPARE_RUN_ID, title: null, runtime: 'pi', status: 'waiting', createdAt: 6 }),
 ];
 
-function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | null = startedCompareRun({ nodeId: 'caller' })) {
+function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | null = startedCompareRun({ nodeId: 'caller' }), runs = [agentRun()]) {
   const workflowApi: WorkflowDomainApi = {
     get: vi.fn(async () => compare!), act: vi.fn(), answer: vi.fn(),
     subscribe: vi.fn((_workspaceId, options) => { if (compare) options.onRun(compare); return () => {}; }),
@@ -116,7 +116,7 @@ function setup(request: OpenBackgroundWorkDetail, compare: WorkflowRunDtoV1 | nu
       </AgentDomainProvider>
     </ChatNodeStoreContext.Provider>,
   );
-  act(() => { agents!.dispatch({ type: 'upsert-runs', resources: [agentRun()] }); });
+  act(() => { agents!.dispatch({ type: 'upsert-runs', resources: runs }); });
   return { ...view, feeds, runsApi, snapshot: (runs: RunSummaryV1[]) => act(() => feeds[0].onSnapshot(runs)) };
 }
 
@@ -200,5 +200,31 @@ describe('BackgroundWorkDrawer with the Run tree', () => {
     const children = within(card).getByTestId('background-run-children');
     expect(children.getAttribute('data-placement')).toBe('row');
     expect(nested()).toEqual([['probe', '0', 'Probe the worker', 'Done']]);
+  });
+
+  it("lists a workflow step's Run its card's Open run opened on, though the card draws that step itself", () => {
+    const script: WorkflowRunDtoV1 = {
+      version: 1, id: 'wfr_audit', runtime: 'michi', nativeId: 'wfs_audit', workspaceId: 'ws', nodeId: 'caller', parentToolCallId: 'toolu_1',
+      name: 'full-review', status: 'running', revision: 1, startedAt: 1, updatedAt: 1, actions: [], log: [],
+      scriptPlan: { phase: 'started', planRevision: 1, roles: [], phases: [{ title: 'Audit' }] },
+      nodes: [
+        { id: 'p1', kind: 'phase', title: 'Audit', status: 'completed', phaseIndex: 1 },
+        { id: 's1', kind: 'agent', parentId: 'p1', title: 'auditor', status: 'completed', runtime: 'codex', open: { run: 'step' }, result: 'Audit done', phaseIndex: 1 },
+      ],
+    };
+    const step = agentRun({
+      id: 'step', parentNodeId: 'caller', parentMessageId: 'a1', workflowRunId: 'wfr_audit', title: 'auditor', task: 'Audit the AFAPI adapters.',
+      status: AgentRunStatus.Completed, completedAt: 20,
+    });
+    const { snapshot } = setup({ nodeId: 'caller', focus: { kind: 'subagent', sessionId: 'agent-run:local:step' } }, script, [step]);
+    snapshot([
+      summary('wfr_audit', { executor: 'script', skin: 'workflow', rootRunId: 'wfr_audit', title: 'full-review' }),
+      summary('step', { parentRunId: 'wfr_audit', rootRunId: 'wfr_audit', title: 'auditor', status: 'completed', endedAt: 20 }),
+    ]);
+    expect(subagentIds()).toEqual(['agent-run:local:step']);
+    const row = screen.getByTestId('background-subagent-row');
+    expect(within(row).getByTestId('subagent-detail').textContent).toContain('Audit the AFAPI adapters.');
+    // The card does not draw it a second time among its Runs.
+    expect(nested()).toEqual([]);
   });
 });

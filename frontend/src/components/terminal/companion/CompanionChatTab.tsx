@@ -7,6 +7,7 @@ import { LOCAL_BACKEND_CONNECTION_ID } from '../../../config/backendIdentity';
 import { toast } from 'sonner';
 import { companionPostRunId, type CompanionCardDto, type CompanionPostMetadata } from 'michi-shared';
 import TPane from '../TPane';
+import { COMPANION_PANE_CAPABILITIES } from '../paneCapabilities';
 import { RevealOnShow } from '../agentBlockMotion';
 import { CloseIcon, LockIcon, WarningIcon } from '../icons';
 import { ReceiptLedger, ReceiptRow } from '../ReceiptLedger';
@@ -563,8 +564,10 @@ function UpgradeNote({ name, onDismiss }: { name: string; onDismiss(): void }) {
 
 /**
  * Chat (DESIGN-v2 §1.1–§1.3): the one visible conversation V in a normal
- * composer (TPane), its replies and the user's messages in bubbles as in Bot
- * mode, with the proposals waiting on the user above it. It needs
+ * composer (TPane), read as a Bot's conversation: replies and the user's
+ * messages in bubbles, times between message groups, and no model or
+ * permission chip (they are set in Settings). The proposals waiting on the
+ * user sit above it. It needs
  * only `/assistant` (V's node), never the Companion snapshot, which adds the
  * cards, the Get started card and the receipts' titles when it is there. Each message
  * carries what is on screen when it is sent; posted check-ins render as
@@ -805,7 +808,7 @@ export function CompanionChatTab({ snapshot, page }: { snapshot: CompanionSnapsh
         <MetaChatDecorationsContext.Provider value={decorations}>
           <AssistantLinkScope>
             <MarkdownLinkRendererContext.Provider value={COMPANION_REPLY_LINKS}>
-              <TPane key={nodeId} nodeId={nodeId} embedded spacesAssistant assistantSource={source}
+              <TPane key={nodeId} nodeId={nodeId} embedded spacesAssistant assistantSource={source} capabilities={COMPANION_PANE_CAPABILITIES}
                 composerFocusToken={composerFocus?.nodeId === nodeId ? composerFocus.seq : 0} composerPreBlocks={preBlocks} />
             </MarkdownLinkRendererContext.Provider>
           </AssistantLinkScope>

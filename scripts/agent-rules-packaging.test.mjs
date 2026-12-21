@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { posix } from 'node:path';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
 import test from 'node:test';
-import { filesUnder, lineOf, parse, productSources, read, ts } from './lib/agent-rules.mjs';
+import { filesUnder, lineOf, parse, productSources, read, root, ts } from './lib/agent-rules.mjs';
 
 // Packaging and build-configuration rules: what the root package.json may
 // depend on, what stays removed, which tsconfig carries the unused-code flags,
-// and how a script starts Electron.
+// that incremental tsconfigs keep separate caches, and how a script starts Electron.
 
 const rootPackage = JSON.parse(read('package.json'));
 const packageFiles = ['package.json', ...rootPackage.workspaces.map((workspace) => `${workspace}/package.json`)];
@@ -80,6 +82,36 @@ test('noUnusedLocals is set only in the check-only tsconfig.unused.json files', 
   assert.equal(unusedFlagProblem('a/tsconfig.build.json', '{ "extends": "./tsconfig.unused.json" }'), 'a/tsconfig.build.json: extends a tsconfig.unused.json');
   assert.equal(unusedFlagProblem('a/tsconfig.unused.json', '{ "compilerOptions": { "noUnusedLocals": true } }'), null);
   assert.equal(unusedFlagProblem('a/tsconfig.json', '{ // comment\n "extends": "./tsconfig.base.json", "compilerOptions": { "noUnusedLocals": false } }'), null);
+});
+
+/** `<buildinfo>: <config>, <config>` for each incremental cache file that more than one tsconfig writes. */
+function sharedBuildInfo(configFiles) {
+  const writers = new Map();
+  for (const file of configFiles) {
+    const parsed = ts.getParsedCommandLineOfConfigFile(file, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
+    const buildInfo = parsed && ts.isIncrementalCompilation(parsed.options) ? ts.getTsBuildInfoEmitOutputFilePath(parsed.options) : null;
+    if (buildInfo) writers.set(buildInfo, [...(writers.get(buildInfo) ?? []), file]);
+  }
+  return [...writers].filter(([, files]) => files.length > 1).map(([buildInfo, files]) => `${buildInfo}: ${files.join(', ')}`);
+}
+
+test('each incremental tsconfig keeps its own .tsbuildinfo', () => {
+  const configs = filesUnder('.', /^tsconfig.*\.json$/).filter((file) => !file.startsWith('docs/'));
+  assert.deepEqual(sharedBuildInfo(configs.map((file) => join(root, file))), [],
+    'A tsconfig that extends an incremental one inherits its tsBuildInfoFile, which is resolved against the parent:'
+    + ' both checks then overwrite one cache and each recheck starts from nothing. Set "tsBuildInfoFile" in the child.');
+
+  const dir = mkdtempSync(join(tmpdir(), 'tsbuildinfo-'));
+  try {
+    writeFileSync(join(dir, 'tsconfig.json'), '{ "compilerOptions": { "incremental": true, "tsBuildInfoFile": "./.a.tsbuildinfo" }, "files": [] }');
+    writeFileSync(join(dir, 'tsconfig.child.json'), '{ "extends": "./tsconfig.json", "files": [] }');
+    writeFileSync(join(dir, 'tsconfig.own.json'), '{ "extends": "./tsconfig.json", "compilerOptions": { "tsBuildInfoFile": "./.b.tsbuildinfo" }, "files": [] }');
+    const [base, child, own] = ['tsconfig.json', 'tsconfig.child.json', 'tsconfig.own.json'].map((name) => join(dir, name));
+    assert.deepEqual(sharedBuildInfo([base, child]), [`${join(dir, '.a.tsbuildinfo')}: ${base}, ${child}`]);
+    assert.deepEqual(sharedBuildInfo([base, own]), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // Flags Node accepts in a shell (NODE_OPTIONS=--experimental-sqlite, a

@@ -1,3 +1,5 @@
+import { setSessionHandoffReceipt } from '../services/handoffReceipt';
+import type { HandoffReceipt } from 'michi-shared';
 import { clearPendingChatModel, pendingChatModel, queueChatModelChange, setChatSessionModel } from '../services/chatModelChange';
 import { refuseBotSelection, refuseBotSettings, BotSettingsError } from '../services/bots/registry/settings';
 import { botEvents, encodeBotsChangedEvent } from '../services/bots/events';
@@ -115,7 +117,8 @@ import { META_AGENT_GUARD_ERROR_CODE, isMetaAgentGuardError } from '../agents/me
 import { artifactToolsForProfile, canLookUpArtifacts } from '../agents/artifactToolNames';
 import { workspaceArtifactManifest } from '../agents/artifactTools';
 import {
-    buildCompatibleResumeContext,
+    buildCompatibleResumeContextWithReceipt,
+    buildMessageReplayReceipt,
     buildTargetResumeSignature,
     chooseResumeStrategy,
     normalizeResumeSignature,
@@ -989,6 +992,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             const forkBoundary = compatible && row?.multi_model_run_id && row.fresh_context !== 1
                 ? multiModelForkBoundary(resolvedNodeId, row.parent_node_id ?? undefined, isCloud ? req.user?.id : undefined)
                 : null;
+            const replay = compatible && descriptorOf(runtime).topology.historyReplay !== 'messages'
+                ? buildCompatibleResumeContextWithReceipt(transcript, { nodeId: resolvedNodeId, title: row?.title ?? null }) : null;
             const session = canReuse ? live : compatible
                 ? await runtime.newSession({
                     ...loadOptions,
@@ -996,7 +1001,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                         : row?.multi_model_run_id ? (forkBoundary ? { branchContext: toBranchContext(forkBoundary) } : {})
                         : { parentChatId: row?.parent_node_id ?? undefined }),
                     ...(descriptorOf(runtime).topology.historyReplay === 'messages' ? { replayHistory: transcript } : {
-                        mergeContexts: [buildCompatibleResumeContext(transcript, { nodeId: resolvedNodeId, title: row?.title ?? null })]
+                        mergeContexts: [replay?.context]
                             .filter((value): value is string => !!value),
                     }),
                 })
@@ -1013,6 +1018,12 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             } catch (error) {
                 if (session !== live) await retireLiveSession(session);
                 throw error;
+            }
+            if (!canReuse && compatible && transcript.length > 0) {
+                setSessionHandoffReceipt(session, {
+                    ...(replay?.receipt ?? buildMessageReplayReceipt(transcript)),
+                    ...(boundRuntimeId ? { fromRuntime: boundRuntimeId } : {}),
+                });
             }
             res.json({
                 ok: true,
@@ -1239,6 +1250,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
             });
 
             let session: AgentSession | undefined;
+            let handoffReceipt: HandoffReceipt | undefined;
             let liveSessionRetired = false;
             let resumeStrategy: ResumeStrategy = decision.strategy;
             let resumeReason = decision.reason;
@@ -1319,7 +1331,8 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 if (liveSession && !liveSessionRetired) {
                     await retireLiveSession(liveSession);
                 }
-                const resumeContext = buildCompatibleResumeContext(transcript, {
+                const replaysMessages = descriptorOf(runtime).topology.historyReplay === 'messages';
+                const replay = replaysMessages ? null : buildCompatibleResumeContextWithReceipt(transcript, {
                     nodeId,
                     title: row?.title ?? null,
                 });
@@ -1332,9 +1345,13 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 });
                 effectiveParentChatId = inherited.parentChatId;
 
-                const replaysMessages = descriptorOf(runtime).topology.historyReplay === 'messages';
+                const receipt = replaysMessages ? buildMessageReplayReceipt(transcript) : replay?.receipt;
+                if (receipt && receipt.totalMessages > 0) {
+                    handoffReceipt = { ...receipt,
+                        ...(existingSignature?.runtimeId ? { fromRuntime: existingSignature.runtimeId } : {}) };
+                }
                 const seededMergeContexts = [
-                    ...(resumeContext && !replaysMessages ? [resumeContext] : []),
+                    ...(replay && !replaysMessages ? [replay.context] : []),
                     ...(inherited.context ? [inherited.context] : []),
                     ...mergeContexts,
                 ];
@@ -1386,6 +1403,7 @@ export function setupMichiRoutes(chatManager: ChatManager) {
                 if (session !== liveSession) await retireLiveSession(session);
                 throw error;
             }
+            if (handoffReceipt) setSessionHandoffReceipt(session, handoffReceipt);
             const forkKind = branchBoundary
                 && (resumeReason === 'native_fork' || resumeReason === 'text_fallback')
                 ? resumeReason === 'native_fork' ? 'native' as const : 'text' as const

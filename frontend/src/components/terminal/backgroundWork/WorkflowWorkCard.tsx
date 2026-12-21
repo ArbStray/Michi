@@ -379,6 +379,11 @@ function StageCounts({ tally, total }: { tally: StageTally; total: boolean }) {
   );
 }
 
+/** A row's time, live while it runs; none before it starts. */
+function leafDurationMs(node: WorkflowNodeDto, state: CardLeafState, now: number): number | undefined {
+  return state === 'queued' || state === 'skipped' ? undefined : nodeDurationMs(node, now);
+}
+
 /** A stage's time: its own, else from its first agent's start to its last one's end, or now. */
 function stageDurationMs(stage: CardStage, now: number): number | undefined {
   const own = stage.node ? nodeDurationMs(stage.node, now) : undefined;
@@ -455,9 +460,9 @@ function StageRows({ run, stage, rows, openNodes, onToggleNode, onToggleGroup, m
         const summary = leafSummary(node, state, now, !!actions);
         const id = domId(run.id, node.id);
         const open = openNodes.has(node.id);
-        // Every row's figure is its time, live while it runs; tokens are in the detail.
-        const duration = state === 'queued' || state === 'skipped' ? undefined : nodeDurationMs(node, now);
-        const tail = only ? undefined : duration !== undefined ? formatDurationMs(duration) : undefined;
+        // Every row's figure is its time, a stage's one agent's too; tokens are in the detail.
+        const duration = leafDurationMs(node, state, now);
+        const tail = duration !== undefined ? formatDurationMs(duration) : undefined;
         const value = summary ? <span className="wf-row-value" data-tone={summary.tone}>{summary.text}</span> : null;
         // A script step names its runtime with a dot (U1); a wait is marked as one.
         const name = (
@@ -476,7 +481,9 @@ function StageRows({ run, stage, rows, openNodes, onToggleNode, onToggleGroup, m
               aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${label}, ${STATE_WORD[state]}${summary ? `: ${summary.text}` : ''}`} onClick={() => onToggleNode(node.id)}>
               {stacked && !only
                 ? <><span className="wf-row-line">{name}<RowEnd state={state} tail={tail} /></span>{value}</>
-                : <>{name}{value ?? <span />}<RowEnd state={state} tail={tail} /></>}
+                : stacked
+                  ? <span className="wf-row-line">{value ?? <span className="wf-row-value" />}<RowEnd state={state} tail={tail} /></span>
+                  : <>{name}{value ?? <span />}<RowEnd state={state} tail={tail} /></>}
             </button>
             {open && <LeafDetail id={id} node={node} runtime={run.runtime} model={model} now={now} indent={row.indent} actions={actions} />}
           </li>
@@ -621,7 +628,9 @@ export const WorkflowWorkCard = React.memo(function WorkflowWorkCard({ runKey, r
   const rows = expanded && current && outputsShown ? stageRows(tree, current, { waiting, open: openGroups }) : [];
   const labelOf = (node: WorkflowNodeDto) => leafLabel(node, current?.node?.kind === 'phase' ? current.node : undefined);
   const subline = current ? stageSubline(tree, current) : undefined;
-  const stageTime = current ? stageDurationMs(current, now) : undefined;
+  // A stage's one agent shows the time on its row, so the stage does not repeat it on a line of its own.
+  const soleRowTimed = rows.length === 1 && rows[0].kind === 'leaf' && leafDurationMs(rows[0].node, rows[0].state, now) !== undefined;
+  const stageTime = current && !soleRowTimed ? stageDurationMs(current, now) : undefined;
   const longResult = ((report !== undefined && !resultAsJson ? report : run.result)?.length ?? 0) > 700;
   const footerLink = (target: 'script' | 'log', label: string) => (
     <button type="button" aria-expanded={panel === target} onClick={() => setPanel((value) => (value === target ? null : target))} className="t-hover-fg workflow-card-link wf-foot-link">

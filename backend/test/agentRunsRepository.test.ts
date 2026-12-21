@@ -807,6 +807,49 @@ describe('AgentRunsRepository', () => {
     assert.deepEqual(runs.listEvents('owner-b', restored.id), []);
   });
 
+  test('a Run with many events is marked cleared at once, and its events go a bounded number per call', () => {
+    const runs = repo();
+    const big = runs.createRun(createInput('big'));
+    const small = runs.createRun(createInput('small'));
+    getDb().prepare("UPDATE agent_runs SET status='completed', completed_at=2000 WHERE id IN (?, ?)").run(big.id, small.id);
+    getDb().prepare("UPDATE agent_runs SET completed_at=3000 WHERE id = ?").run(small.id);
+    const insert = getDb().prepare("INSERT INTO agent_run_events (run_id, seq, attempt_id, type, payload, created_at) VALUES (?, ?, NULL, 'note', '{}', 1)");
+    const first = (id: string) => (getDb().prepare('SELECT COALESCE(MAX(seq), -1) + 1 AS seq FROM agent_run_events WHERE run_id = ?').get(id) as { seq: number }).seq;
+    for (let i = 0, seq = first(big.id); i < 5; i += 1) insert.run(big.id, seq + i);
+    const left = (id: string) => (getDb().prepare('SELECT count(*) AS n FROM agent_run_events WHERE run_id = ?').get(id) as { n: number }).n;
+    const bigEvents = left(big.id);
+    assert.ok(bigEvents > 4);
+    const due = 604_803_000;
+
+    assert.deepEqual(pruneAgentRunEvents(due, 10, 4), { changed: 1, more: true });
+    assert.equal(runs.getRun('owner-a', big.id)!.eventsClearedAt, due, 'cleared before its last events go');
+    assert.equal(left(big.id), bigEvents - 4);
+    assert.equal(runs.getRun('owner-a', small.id)!.eventsClearedAt, undefined, 'the next Run waits for the first to finish');
+    const total = () => left(big.id) + left(small.id);
+    for (let more = true; more;) {
+      const before = total();
+      more = pruneAgentRunEvents(due, 10, 4).more;
+      assert.ok(before - total() <= 4, 'one call deletes at most rowLimit events');
+    }
+    assert.equal(left(big.id), 0);
+    assert.equal(left(small.id), 0);
+    assert.equal(runs.getRun('owner-a', small.id)!.eventsClearedAt, due);
+  });
+
+  test('the event retention candidates are read through their partial index, not every ended Run', (t) => {
+    repo();
+    const db = getDb();
+    const prepare = db.prepare.bind(db);
+    const seen: string[] = [];
+    t.mock.method(db, 'prepare', (sql: string) => { seen.push(sql); return prepare(sql); });
+    pruneAgentRunEvents(604_803_000);
+    t.mock.restoreAll();
+    const candidates = seen.find((sql) => sql.startsWith('SELECT id FROM agent_runs WHERE events_cleared_at IS NULL'));
+    assert.ok(candidates);
+    const plan = (prepare(`EXPLAIN QUERY PLAN ${candidates}`).all(1, 1) as Array<{ detail: string }>).map((row) => row.detail).join('\n');
+    assert.match(plan, /USING INDEX idx_agent_runs_event_retention/);
+  });
+
   test('a Run outlives its deleted Parent chat: it reads with no Parent and stays a retention candidate', () => {
     getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, created_at) VALUES ('chat', 'ws-a', 'chat', 'idle', 1);
       INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);

@@ -1501,19 +1501,6 @@ export class CodexSession implements AgentSession {
         const answers = await this.requestUserInput(questions, signal);
         return answers && askUserAnswers(questions, answers);
       },
-      ...(!this.isMetaAgent && this.interactive ? {
-        onSetBranchOverview: (overview: string) => {
-          const result = this.turnMetadata.setOverview(overview);
-          if (!result) return;
-          const cleaned = result.overview;
-          this.host.observability.log('debug', 'mcp', 'codex set_branch_overview received', {
-            nodeId: this.id,
-            threadId: this.threadId,
-            length: cleaned.length,
-          });
-          this.queue.push({ kind: 'host_event', type: 'branch_overview', payload: { overview: cleaned } });
-        },
-      } : {}),
     };
 
     // Agent Run owner: use the Run MCP slot factory with owner metadata,

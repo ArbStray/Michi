@@ -40,7 +40,7 @@ function mount(page: 'dashboard' | 'map' = 'dashboard') {
   const nodes: Record<string, ChatNodeState> = { a: chat('a', 'Fix login'), b: chat('b', 'Review the fix') };
   const store = {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: () => () => {},
     subscribe: () => () => {},
     getStructureVersion: () => 0,

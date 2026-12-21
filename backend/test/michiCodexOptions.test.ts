@@ -8,25 +8,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { michiCodexHostText } from '../src/agents/michiCodexOptions';
 import { codexAdapterOptions } from '../src/agents/runtimeFactories';
 import * as codexText from '../src/agents/hostText/codex';
 import { notifySkillLibraryChanged } from '../src/services/skills/events';
 import { skillMountsRoot } from '../src/services/skills/paths';
 import { michiTestHost } from './helpers/michiTestHost';
 
-test('the turn-metadata protocol text matches the direct calls', () => {
-  const text = michiCodexHostText();
-  for (const enableFollowUps of [true, false]) {
-    assert.equal(text.turnMetadataInstruction!('sentinel', enableFollowUps), codexText.buildCodexTurnMetadataInstruction('sentinel', enableFollowUps));
-  }
-});
-
 test("the factory's Codex options carry Michi's wording", () => {
   const { hostText } = codexAdapterOptions({ host: michiTestHost() }, {});
-  assert.deepEqual(Object.keys(hostText ?? {}).sort(), ['titleInput', 'titleInstructions', 'turnMetadataInstruction']);
+  assert.deepEqual(Object.keys(hostText ?? {}).sort(), ['titleInput', 'titleInstructions']);
   assert.equal(hostText!.titleInstructions!(), codexText.TITLE_INSTRUCTIONS);
-  assert.equal(hostText!.turnMetadataInstruction!('sentinel', true), codexText.buildCodexTurnMetadataInstruction('sentinel', true));
 });
 
 test("the factory's Codex options give app-server the library's flat Codex mount and its changes; none in cloud mode", () => {

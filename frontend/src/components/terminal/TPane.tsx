@@ -561,9 +561,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // Branch and fan-out sends go to the conversation itself; a selection's
   // Branch asks in a new chat in the user's workspace (askInNewChat).
   const nodeProjectId = n?.projectId;
+  // The ⌘J panel's pane (spacesAssistant) is the assistant's even with capabilities: they only trim its chrome.
   const isAssistantConversation = useMemo(
-    () => (embedded && !capabilities) || isSystemWorkspace(projects?.find((p) => p.id === nodeProjectId)),
-    [embedded, capabilities, nodeProjectId, projects],
+    () => (embedded && !capabilities) || spacesAssistant || isSystemWorkspace(projects?.find((p) => p.id === nodeProjectId)),
+    [embedded, capabilities, spacesAssistant, nodeProjectId, projects],
   );
   const branchesOff = isAssistantConversation;
   // Capabilities (paneCapabilities.ts). Branch from selected text stays when the rest of Branch is left out.

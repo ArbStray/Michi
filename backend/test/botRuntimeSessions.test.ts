@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureKiroMetaAgent, michiKiroRestrictedAgent, KIRO_META_AGENT_EXTRA_ALLOWED } from '../src/agents/kiro/kiroMetaAgent';
+import { ensureKiroMetaAgent, KIRO_META_AGENT_EXTRA_ALLOWED, michiKiroRestrictedAgent } from '../src/agents/kiro/kiroMetaAgent';
 import { botSessionBinding } from '../src/agents/botSessionOptions';
 import { PiRuntime } from '../src/agents/pi/PiRuntime';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';

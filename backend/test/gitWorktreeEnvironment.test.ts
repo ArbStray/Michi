@@ -12,6 +12,8 @@ import {
   type PrepareExecutionEnvironmentInput,
 } from '../src/agents/runs/executionEnvironment';
 import { GitWorktreeEnvironment, type GitCommandRunner } from '../src/agents/runs/gitWorktreeEnvironment';
+import { FileSystemRunCleaner } from '../src/agents/agentRunAssembly';
+import type { RunContextSnapshotStore } from '../src/agents/runs/ports';
 
 let root: string;
 let repo: string;
@@ -476,6 +478,25 @@ describe('GitWorktreeEnvironment', () => {
       assert.equal(git(repo, 'for-each-ref', 'refs/michi/agent-run-baselines').length, 0);
     });
   }
+
+  // The owner's data directory is ~/.michi through /home -> /local/home
+  // (2026-12-21): 89 finished Runs failed their retention cleanup every hour.
+  test('retention cleanup removes a Run\'s worktree and lease when the data directory is reached through a symlink', async () => {
+    fs.mkdirSync(dataRoot, { recursive: true });
+    const linkedData = path.join(root, 'linked-data');
+    fs.symlinkSync(dataRoot, linkedData);
+    const worktrees = new GitWorktreeEnvironment({ dataRoot: linkedData, now: () => 1234, nextId: () => 'lease-linked' });
+    const lease = await worktrees.prepareWorktree(input('run-linked'));
+    assert.equal(path.dirname(lease.snapshot.cwd), path.join(dataRoot, 'agent-runs', 'worktrees'));
+    const contexts = { cleanup: async () => {} } as unknown as RunContextSnapshotStore;
+
+    await new FileSystemRunCleaner(linkedData, contexts).cleanupResources('run-linked', {
+      contextManifest: { version: 1, entries: [], assembledAt: 1, estimatedChars: 0 },
+      executionEnvironment: lease.snapshot,
+    });
+    assert.equal(fs.existsSync(lease.snapshot.cwd), false);
+    assert.equal(fs.existsSync(path.join(dataRoot, 'agent-runs', 'environment-leases', 'lease-linked')), false);
+  });
 
   test('turns patch application failure into a structured error and removes partial resources', async () => {
     write('unstaged.txt', 'will fail\n');

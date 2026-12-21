@@ -111,7 +111,7 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   return {
     value: {
       getNode: (id: string) => current[id],
-      getNodes: () => current,
+      getNodes: () => current, getSettledNodes: () => current,
       subscribeNode: () => () => {},
       subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       getStructureVersion: () => 0,
@@ -1056,7 +1056,9 @@ describe('BackgroundWorkDrawer', () => {
       expect(within(value).getByTestId('result-cut').textContent).toContain("Claude shares a preview of each agent's result.");
     });
 
-    it("gives a phase's one agent, named as the phase, its line alone", () => {
+    it("gives a phase's one agent, named as the phase, its line alone with its time", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(191_050);
       setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({
         nodes: [
           { id: 'phase:0', kind: 'phase', title: 'Synthesize', status: 'running' },
@@ -1064,8 +1066,31 @@ describe('BackgroundWorkDrawer', () => {
         ],
       })]);
       expect(within(leaf('agent:0')).getByRole('button').getAttribute('aria-label')).toBe('synthesize, running: Working…');
-      // The band says its name and time.
-      expect(leaf('agent:0').textContent).toBe('Working…');
+      // The band says its name; the row says what it does and for how long, the stage no second time.
+      expect(leaf('agent:0').textContent).toBe('Working…3m 11s');
+      expect(card().querySelector('.wf-stage-time')).toBeNull();
+    });
+
+    it("keeps a phase's one agent's time on its row alone", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(191_050);
+      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun({
+        nodes: [
+          { id: 'phase:0', kind: 'phase', title: 'Shell', status: 'running' },
+          agent('agent:0', 'shell+build tools', 'phase:0', { status: 'running', currentTool: 'Bash npx shiki' }),
+        ],
+      })]);
+      expect(within(leaf('agent:0')).getByRole('button').textContent).toContain('3m 11s');
+      expect(card().querySelector('.wf-stage-time')).toBeNull();
+    });
+
+    it('keeps the time of a stage of several agents beside Show outputs', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(191_050);
+      setup({ nodeId: 'root', focus: { kind: 'workflow', runKey } }, [claudeRun()]);
+      expect(card().querySelector('.wf-stage-time')?.textContent).toBe('3m 11s');
+      showOutputs(card());
+      expect(card().querySelector('.wf-stage-time')?.textContent).toBe('3m 11s');
     });
 
     it('opens a closed card on the phase clicked, shows another when picked, and closes on the one it shows', () => {

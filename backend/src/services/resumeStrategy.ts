@@ -1,7 +1,7 @@
 import type { AgentConfig } from "./agentConfig";
 import { getBuiltinDefaultModel, getBuiltinDefaultReasoning, resolveProvider } from "./agentConfig";
 import type { AgentReasoning, AgentRuntime } from "../agents/types";
-import { parseBranchOverviewEntries, type BranchOverviewEntry } from "michi-shared";
+import { estimateTokens, parseBranchOverviewEntries, type BranchOverviewEntry, type HandoffReceipt } from "michi-shared";
 import { getNode } from "./dbRepository";
 
 export type ResumeStrategy = "fresh" | "live" | "exact" | "compatible";
@@ -176,6 +176,14 @@ export function buildCompatibleResumeContext(
   opts: { nodeId: string; title?: string | null },
   extra?: CompatibleContextOptions,
 ): string | null {
+  return buildCompatibleResumeContextWithReceipt(messages, opts, extra)?.context ?? null;
+}
+
+export function buildCompatibleResumeContextWithReceipt(
+  messages: readonly TranscriptMessage[],
+  opts: { nodeId: string; title?: string | null },
+  extra?: CompatibleContextOptions,
+): { context: string; receipt: HandoffReceipt } | null {
   const nonEmpty = messages.filter((m) => m.content.trim().length > 0);
   if (nonEmpty.length === 0 && !extra?.note) return null;
   const label = opts.title?.trim() || opts.nodeId;
@@ -184,14 +192,30 @@ export function buildCompatibleResumeContext(
   const budget = extra?.budget !== undefined && Number.isFinite(extra.budget) && extra.budget > 0
     ? Math.floor(extra.budget)
     : COMPAT_TRANSCRIPT_BUDGET;
-  const body = transcript.length <= budget ? transcript : cutMiddle(nonEmpty, blocks, budget, opts.nodeId);
+  const cut = transcript.length <= budget ? null : cutMiddle(nonEmpty, blocks, budget, opts.nodeId);
+  const body = cut?.body ?? transcript;
   const parts = [
     `=== ${extra?.heading ?? "Compatible resume transcript"}: ${label} ===`,
     extra?.intro ?? "The following is the visible transcript from this node. It may come from a different runtime, provider, or model. Treat it as prior conversation context and continue naturally; do not mention the restore mode unless the user asks.",
   ];
   if (body.length > 0) parts.push("", body);
   if (extra?.note) parts.push("", `Note: ${extra.note}`);
-  return parts.join("\n");
+  const context = parts.join("\n");
+  return { context, receipt: {
+    ...wholeReceipt(nonEmpty.length, context, budget),
+    ...(cut ? cut.receipt : {}),
+  } };
+}
+
+function wholeReceipt(count: number, text: string, budget: number): HandoffReceipt {
+  return { totalMessages: count, carriedMessages: count, headMessages: count, tailMessages: 0,
+    cutMessages: 0, wasCut: false, charsCut: 0, charsIncluded: text.length,
+    tokensIncluded: estimateTokens(text), budget, budgetTokens: Math.ceil(budget / 4) };
+}
+
+/** Message-replay runtimes receive the complete history, without the compatible text envelope or its cut. */
+export function buildMessageReplayReceipt(messages: readonly TranscriptMessage[]): HandoffReceipt {
+  return wholeReceipt(messages.length, messages.map(message => message.content).join(''), COMPAT_TRANSCRIPT_BUDGET);
 }
 
 /**
@@ -199,7 +223,9 @@ export function buildCompatibleResumeContext(
  * the agent recorded for those turns (nodes.branch_overview) and where
  * read_node finds the messages themselves.
  */
-function cutMiddle(messages: readonly TranscriptMessage[], blocks: readonly string[], budget: number, nodeId: string): string {
+function cutMiddle(messages: readonly TranscriptMessage[], blocks: readonly string[], budget: number, nodeId: string): {
+  body: string; receipt: Pick<HandoffReceipt, 'carriedMessages' | 'headMessages' | 'tailMessages' | 'cutMessages' | 'wasCut' | 'charsCut' | 'readNodeOffset'>;
+} {
   const text = blocks.join(TRANSCRIPT_SEPARATOR);
   const headEnd = Math.floor(budget * COMPAT_HEAD_SHARE);
   const tailStart = text.length - Math.floor(budget * COMPAT_TAIL_SHARE);
@@ -226,7 +252,14 @@ function cutMiddle(messages: readonly TranscriptMessage[], blocks: readonly stri
     lines.push(`To read the omitted messages, call read_node with nodeId "${nodeId}", from "head", offset ${first + 1}; `
       + "it starts at or just before the omitted part.");
   }
-  return `${head}\n\n${lines.join("\n")}\n\n${tail}`;
+  const headMessages = first < 0 ? 0 : first;
+  const tailMessages = last < 0 ? 0 : blocks.length - last - 1;
+  return { body: `${head}\n\n${lines.join("\n")}\n\n${tail}`, receipt: {
+    carriedMessages: headMessages + tailMessages, headMessages, tailMessages,
+    cutMessages: blocks.length - headMessages - tailMessages, wasCut: true,
+    charsCut: text.length - head.length - tail.length,
+    ...(first >= 0 ? { readNodeOffset: first + 1 } : {}),
+  } };
 }
 
 /** The overview entries recorded during the turns of messages first..last, newest kept first when they exceed `room`. */

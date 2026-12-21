@@ -7,6 +7,7 @@ import { log } from '../src/services/logger';
 import { ReportedRuntimeError } from 'michi-runtime/internal/contract/errors';
 import type { ChatStreamEvent } from 'michi-shared';
 import type { DurableTurnSnapshot } from 'michi-shared';
+import { sessionHandoffReceipt, setSessionHandoffReceipt } from '../src/services/handoffReceipt';
 import { chatOwner, runOwner } from './helpers/owners';
 
 function asyncIteratorFrom(events: NormalizedEvent[]): AsyncIterableIterator<NormalizedEvent> {
@@ -881,6 +882,21 @@ describe('ChatHub.cancel', () => {
 });
 
 describe('ChatHub.startRequestedSelfTurn with a visible message (send_to_thread)', () => {
+  it('carries the rebuild receipt on a requested user message, once', async () => {
+    const begins: DurableTurnSnapshot[] = [];
+    const hub = requestedHub(begins);
+    const session = sessionFrom([]);
+    setSessionHandoffReceipt(session, { totalMessages: 1, carriedMessages: 1, headMessages: 1, tailMessages: 0,
+      cutMessages: 0, wasCut: false, charsCut: 0, charsIncluded: 100, tokensIncluded: 25, budget: 112000, budgetTokens: 28000 });
+    const receipt = sessionHandoffReceipt(session);
+    const events: ChatStreamEvent[] = [];
+    hub.subscribe('scheduled-chat', { send: event => events.push(event), close() {} });
+    await (await hub.startRequestedSelfTurn({ chatId: 'scheduled-chat', nodeId: 'scheduled-chat', turnId: 'receipt-turn',
+      text: 'work', displayText: 'work', session })).done;
+    assert.deepEqual(begins[0].userMessage?.metadata?.handoffReceipt, receipt);
+    assert.deepEqual(events.find(event => event.event === 'turn_start')?.data.userMetadata?.handoffReceipt, receipt);
+    assert.equal(sessionHandoffReceipt(session), undefined);
+  });
   function requestedHub(begins: DurableTurnSnapshot[]): ChatHub {
     return new ChatHub({
       retentionMs: 100,

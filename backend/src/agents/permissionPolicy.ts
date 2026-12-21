@@ -166,11 +166,11 @@ const MICHI_READ_ONLY_TOOLS = michiToolNames([
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'michi_list_tools', 'list_workflows',
 ]);
 
-// What Michi records about the running turn and its thread: the branch
-// overview journal, follow-ups, and a scheduled batch's no-change receipt
-// for that batch's own turns. Only Michi's metadata of this thread changes.
+// What Michi records about the running turn and its thread: follow-ups and
+// a scheduled batch's no-change receipt for that batch's own turns. Only
+// Michi's metadata of this thread changes.
 const TURN_METADATA_TOOLS = michiToolNames([
-    'set_branch_overview', 'set_follow_ups', 'report_conversation_no_change',
+    'set_follow_ups', 'report_conversation_no_change',
 ]);
 // The tool enforces its own bound Bot, live request and tier ceiling. Asking
 // permission to judge an approval would block the review itself in Ask.

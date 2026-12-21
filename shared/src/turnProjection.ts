@@ -320,12 +320,21 @@ function followUpsMatch(raw: string): { followUps: string[]; cutStart: number } 
   return null;
 }
 
+/** A last line that opens the overview and ends the answer without its `]`, which the visible answer already hides. */
+const TRAILING_OPEN_BRANCH_OVERVIEW_RE = /(?:^|\n)[ \t]*(\[BRANCH-OVERVIEW:[ \t]*([^\n\r\]]+))\s*$/i;
+
 /**
  * The branch overview an answer ends with: the last one-line marker outside
  * inline code that has text. The preamble asks for it on the very last line,
- * and an answer may quote the format earlier.
+ * and an answer may quote the format earlier. GPT models sometimes drop the
+ * `]` of that last line (Codex rollout, 2026-12-21); it still counts.
  */
 export function extractBranchOverview(raw: string): string | null {
+  const trailing = raw.match(TRAILING_OPEN_BRANCH_OVERVIEW_RE);
+  if (trailing?.index !== undefined && trailing[2].trim()) {
+    const start = trailing.index + trailing[0].indexOf(trailing[1]);
+    if (!inlineCodeBrackets(raw).has(start)) return trailing[2].trim();
+  }
   const overviews = unquotedMatches(raw, INLINE_BRANCH_OVERVIEW_RE_G)
     .map((match) => match[1].trim())
     .filter(Boolean);

@@ -120,7 +120,6 @@ function kiroChatCallbacks(): McpSlotCallbacks {
         onUpdateArtifact: () => { throw new Error('unexpected artifact write'); },
         onShowImage: () => ({ error: 'unsupported in test' }),
         onSetFollowUps: () => {},
-        onSetBranchOverview: () => {},
         onAskUser: noAnswer,
     };
 }
@@ -161,7 +160,7 @@ async function snapshot(): Promise<Record<string, ServedCatalog>> {
     // V as ClaudeSession opens it: the open profile (no allow-list, not restricted) and, as an assistant, no
     // follow-up callbacks; the conversation's purpose picks the catalog.
     const assistant = ensureAssistant();
-    const { onSetFollowUps: _followUps, onSetBranchOverview: _overview, ...claudeOpen } = claudeChatCallbacks();
+    const { onSetFollowUps: _followUps, ...claudeOpen } = claudeChatCallbacks();
     const assistantSlot = registry.create(assistant.nodeId, dataDir, null, {
         ...claudeOpen,
         owner: chatOwner(assistant.nodeId),
@@ -177,13 +176,17 @@ async function snapshot(): Promise<Record<string, ServedCatalog>> {
 
     const claude = registry.create('claude-chat', dataDir, null, claudeChatCallbacks(), { nodeId: 'n-claude', workspaceId: 'ws-chat' });
 
-    return {
+    const catalogs = {
         kiroChat: await listCatalog(`/mcp/${chat.slotId}`),
         agentRun: await listCatalog(`/mcp/${run.slotId}`),
         assistant: await listCatalog(`/mcp/${assistantSlot.slotId}`),
         kiroSessionGroup: await listCatalog(`/mcp-session/${group}`),
         claudeChat: await listCatalog(`/mcp/${claude.slotId}`),
     };
+    for (const catalog of Object.values(catalogs)) {
+        assert.ok(catalog.tools.every(tool => tool.name !== 'set_branch_overview'));
+    }
+    return catalogs;
 }
 
 test('every slot kind serves exactly the golden MCP tool catalog', async () => {

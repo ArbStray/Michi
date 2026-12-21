@@ -91,12 +91,20 @@ and `--data-dir` another installation.
 
 The new checkout is fetched through the running one and cloned from it locally,
 so only the new commits cross the network. Its build (`scripts/remote-setup.mjs`)
-then reuses the running checkout: the same `package-lock.json` means its
-`node_modules` are hard-linked instead of installed, and a part whose sources
-did not change (shared, the frontend build, the backend typecheck) keeps its
-previous result. The backend bundle is always rebuilt, since it names its
-revision. On the machine that served the 2026-12-18 update this took an update
-from about 110 s to about 30 s.
+then reuses earlier work: for the same `package-lock.json` the packages are
+moved in from the build cache instead of installed, and a part whose sources
+did not change (shared, the frontend build, the backend typecheck) keeps the
+running checkout's result. The backend bundle is always rebuilt, since it names
+its revision. On the machine that served the 2026-12-18 update this took an
+update from about 110 s to about 30 s.
+
+The packages (about 850 MB) are needed to build, not to run: the backend
+bundles carry theirs. After each build they go to
+`~/.local/share/michi/devdesktop/build-cache`, and the release keeps only
+node-pty's run-time files, so a release is about 240 MB instead of 1.1 GB
+(measured 2026-12-21). The desktop's first install does the same for
+`devdesktop/source`. A release built before the build cache still lends its
+own `node_modules` to the next update.
 
 In a desktop or phone browser, open **Settings**, then **Update** in the
 **App** group. **Check for updates** lists new commits. **Update now** runs

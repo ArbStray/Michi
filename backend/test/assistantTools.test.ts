@@ -498,5 +498,7 @@ describe('Michi assistant MCP tools', () => {
     const one = await call(slot, 'search_messages', { query: 'zebra', workspaceId: 'ws-b' });
     assert.match(one.text, /Found 1 match:/);
     assert.match(one.text, /workspace: ws-b, node: n-b1, message: m-b1\)/);
+    assert.match(one.text, /\[Release checklist\]\(michi:\/\/node\/n-b1\)/, 'each match names the conversation\'s link, the form an answer cites it in');
+    assert.match(one.text, /Cite a conversation with its \[title\]\(michi:\/\/node\/…\) link above\./);
   });
 });

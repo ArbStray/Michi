@@ -8,16 +8,19 @@
  * `.chat-bubbles` goes on the element around the conversation's pane, with
  * `data-layout='phone'` in the phone layout.
  *
- * The corner is Michi's: 4px on a desktop, 8px on a phone (eff30fc26). Both
- * fills are translucent, so they follow the pane when it recedes. The tint is
- * 18% so that it still parts from the reply's fill on Gruvbox and Bone.
+ * A bubble's corner is three of Michi's 4px corners, on a desktop and a
+ * phone alike (owner 2026-12-20, overriding eff30fc26 for bubbles): its 8px
+ * top padding plus the 4px of a code block inside it, so the two curves share
+ * a centre. Bubbles are the one family rounder than 4px. Both fills are
+ * translucent, so they follow the pane when it recedes. The tint is 18% so
+ * that it still parts from the reply's fill on Gruvbox and Bone.
  */
 .chat-bubbles {
-  --chat-bubble-radius: var(--ui-radius);
+  --chat-bubble-radius: calc(var(--ui-radius) * 3);
+  --chat-bubble-gap: 4px;
   --chat-bubble-bg: var(--term-lift-bg);
   --chat-bubble-user-bg: color-mix(in srgb, var(--term-accent) 18%, transparent);
 }
-.chat-bubbles[data-layout='phone'] { --chat-bubble-radius: calc(var(--ui-radius) * 2); }
 
 /* A bubble is as wide as its text, up to the whole column (UX-VS-03). */
 .chat-bubbles .terminal-message-assistant > .prose {
@@ -47,4 +50,23 @@
   border-right: 0;
   border-radius: var(--chat-bubble-radius);
   background: var(--chat-bubble-user-bg);
+}
+
+/* Two parts of one run whose bubbles sit directly together read as one
+   group, as Signal and Telegram draw a sender's run (owner 2026-12-20): they
+   stand 4px apart, and the corners where they meet are Michi's 4px. The
+   first part has to end in its bubble and the next begin with one; a Work
+   fold, tool line, card, plan or continuation joint between them keeps both
+   bubbles whole and the run's usual spacing. On a 4% fill a 2px gap does not
+   show, so the gap is 4px. */
+.chat-bubbles .terminal-message-frame[data-run-part]:has(> div:last-child > .terminal-message-assistant:last-child > .prose:last-child:not(:empty)):has(+ .terminal-message-frame > div:first-child > .terminal-message-assistant:first-child > .t-pending-slot:first-child:empty + .prose:not(:empty)) > div:last-child > .terminal-message-assistant > .prose:last-child {
+  border-bottom-left-radius: var(--ui-radius);
+}
+.chat-bubbles .terminal-message-frame[data-run-part]:has(> div:last-child > .terminal-message-assistant:last-child > .prose:last-child:not(:empty)):has(+ .terminal-message-frame > div:first-child > .terminal-message-assistant:first-child > .t-pending-slot:first-child:empty + .prose:not(:empty)) + .terminal-message-frame {
+  /* The part's own spacing is inline (MessageBlock): its padding below, the
+     message gap and the next part's padding above. */
+  margin-top: calc(var(--chat-bubble-gap) - var(--msg-gap) - 2 * var(--msg-assistant-pad));
+}
+.chat-bubbles .terminal-message-frame[data-run-part]:has(> div:last-child > .terminal-message-assistant:last-child > .prose:last-child:not(:empty)):has(+ .terminal-message-frame > div:first-child > .terminal-message-assistant:first-child > .t-pending-slot:first-child:empty + .prose:not(:empty)) + .terminal-message-frame > div:first-child > .terminal-message-assistant > .t-pending-slot:first-child + .prose {
+  border-top-left-radius: var(--ui-radius);
 }

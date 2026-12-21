@@ -46,6 +46,14 @@ export class HeldNodeWrites {
     return this.held.get(nodeId) ?? this.map[nodeId];
   }
 
+  /**
+   * The map as it was last read, without the writes held since: what the
+   * last render showed whole-map readers. Reading it builds nothing.
+   */
+  settled(): Nodes {
+    return this.map;
+  }
+
   /** Hold a node's new state until the map is next read. */
   hold(nodeId: string, node: ChatNodeState): void {
     this.held.set(nodeId, node);

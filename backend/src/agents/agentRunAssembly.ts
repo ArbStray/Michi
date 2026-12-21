@@ -274,12 +274,10 @@ class DefaultWorkspaceResolver implements AgentRunWorkspaceResolver {
 
 export class FileSystemRunCleaner implements AgentRunResourceCleaner {
   private readonly contextsRoot: string;
-  private readonly worktreesRoot: string;
   private readonly worktrees: GitWorktreeEnvironment;
 
   constructor(dataDir: string, private readonly contexts: RunContextSnapshotStore) {
     this.contextsRoot = path.resolve(dataDir, 'agent-runs', 'context-snapshots');
-    this.worktreesRoot = path.resolve(dataDir, 'agent-runs', 'worktrees');
     this.worktrees = new GitWorktreeEnvironment({ dataRoot: dataDir });
   }
 
@@ -306,9 +304,10 @@ export class FileSystemRunCleaner implements AgentRunResourceCleaner {
 
     const environment = resources.executionEnvironment as { kind?: string; cwd?: string };
     if (environment.kind !== 'git_worktree' || !environment.cwd) return;
-    const worktree = path.resolve(environment.cwd);
-    if (!isWithinRoot(worktree, this.worktreesRoot)) throw new Error('Run worktree escaped the Michi data directory');
-    await this.worktrees.discardWorktree(worktree);
+    // The worktree was created under the data directory's real path, which a
+    // symlinked data directory does not spell the same way: discardWorktree
+    // checks it against that real path and removes only the lease's worktree.
+    await this.worktrees.discardWorktree(environment.cwd);
   }
 }
 

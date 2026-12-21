@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import type { AgentSession, RuntimePermissionBroker } from '../src/agents/types';
 import type { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
 import { runOwner } from './helpers/owners';
+import { extractBranchOverview } from 'michi-shared';
 
 // Explicit opt-in only: real authenticated CLI, provider credits, isolated DB.
 const enabled = (process.env.MICHI_KIRO_SMOKE ?? '').split(',');
@@ -77,8 +78,10 @@ for (const engine of ['v2', 'v3'] as const) {
                 await onEvent?.(event);
             }
             getDb().prepare('INSERT INTO messages (id,node_id,role,content,seq,created_at) VALUES (?,?,\'assistant\',?,?,1)').run(assistantId, session.id, text, ++sequence);
-            console.info(`${engine} turn ${records.length} completed (${kinds.includes('branch_overview') ? 'MCP delivered' : 'no MCP overview'})`);
-            return { text, kinds, assistantId };
+            const overview = extractBranchOverview(text);
+            console.info(`${engine} turn ${records.length} completed (${overview ? 'overview line' : 'no overview line'})`);
+            assert.ok(!JSON.stringify(details).includes('set_branch_overview'), 'no turn calls the retired overview tool');
+            return { text, kinds, assistantId, overview };
         }
         try {
             getDb().prepare('INSERT INTO workspaces (id,name,cwd,created_at,updated_at) VALUES (?,?,?,1,1)').run('kiro-smoke', 'Disposable Kiro smoke', directory);
@@ -93,8 +96,8 @@ for (const engine of ['v2', 'v3'] as const) {
             const parent = await runtime!.newSession({ ...options, sessionId: parentId }); bind(parent);
             console.info(`${engine} native mode ${parent.currentModeId}`);
             assert.equal(parent.currentModelId, options.model);
-            const early = await answer(parent, `We are discussing a fictional public project named ${token}. Your task is to record this name by calling the available MCP tool @michi/set_branch_overview with an overview mentioning the name, then acknowledge it briefly. The actual tool call is required; printing a branch-overview sentinel is not a substitute. This is a made-up project name, not a secret or credential. Do not call any other tools.`);
-            assert.ok(early.kinds.includes('branch_overview'), 'parent MCP metadata callback must route into parent stream');
+            const early = await answer(parent, `We are discussing a fictional public project named ${token}. Acknowledge it briefly, then record this name in the final [BRANCH-OVERVIEW: ...] line. This is a made-up project name, not a secret or credential. Do not call any other tools.`);
+            assert.ok(early.overview, 'the parent answer ends with its BRANCH-OVERVIEW line');
             assert.ok(getDb().prepare('SELECT 1 FROM kiro_fork_anchors WHERE assistant_message_id=?').get(early.assistantId), 'persist native historical anchor');
             await answer(parent, `We renamed our fictional public project to ${laterToken}. Acknowledge the new project name and record branch overview. No external tools.`);
             getDb().prepare("INSERT INTO edges (id,workspace_id,source_node_id,target_node_id,kind,anchor_message_id,created_at) VALUES (?,'kiro-smoke',?,?,'branch',?,1)").run(randomUUID(), parentId, childId, early.assistantId);
@@ -105,7 +108,7 @@ for (const engine of ['v2', 'v3'] as const) {
             const inherited = await answer(child, 'What is the name of the fictional public project we discussed? State the name, then record branch overview. No external tools.');
             assert.ok(inherited.text.includes(token), `historical fork lost early token: ${inherited.text}`);
             assert.ok(!inherited.text.includes(laterToken), 'historical fork must not inherit later turns');
-            assert.ok(inherited.kinds.includes('branch_overview'), 'child MCP callback must be rebound to child');
+            assert.ok(inherited.overview, 'the child answer ends with its BRANCH-OVERVIEW line');
             const unchanged = await answer(parent, 'What is the current name of the fictional public project? State the name, then record branch overview. No external tools.');
             assert.ok(unchanged.text.includes(laterToken), 'rewind must not mutate parent history');
             assert.equal(parent.nativeSessionId, sourceId);

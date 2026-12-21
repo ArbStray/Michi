@@ -17,7 +17,7 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   return {
     value: {
       getNode: (id: string) => nodes[id],
-      getNodes: () => nodes,
+      getNodes: () => nodes, getSettledNodes: () => nodes,
       subscribeNode: () => () => {},
       subscribe,
       getStructureVersion: () => version,

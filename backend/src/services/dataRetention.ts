@@ -15,7 +15,8 @@ import { pruneTurnStreamEvents } from './turnStreamEvents';
  * The retention sweep: data the owner keeps only for a while (2026-11-29,
  * docs/design/ux-guidelines.md §4 "数据保留期限") is cut down by each step's
  * prune, one short batch at a time with the event loop free in between, and
- * the pages that frees go back to the file system a few MiB at a time.
+ * the pages that frees go back to the file system in steps of about
+ * RECLAIM_STEP_MS each.
  *
  * A step's prune changes at most `limit` rows in one short transaction and
  * says whether more are left; a step that throws is logged and the next one
@@ -55,10 +56,27 @@ export const DATA_RETENTION_STEPS: readonly RetentionStep[] = [
 
 /** A step stops after this many batches in one sweep; the next sweep carries on. */
 const MAX_BATCHES_PER_STEP = 1000;
-/** 1 MiB at the default 4 KiB page: about 80 ms on that copy (8 MiB took 650 ms). */
-const RECLAIM_PAGES_PER_STEP = 256;
-/** At most 4 GiB of free pages go back in one sweep. */
-const MAX_RECLAIM_STEPS = 4096;
+/**
+ * How long one reclaim step aims to hold the event loop. A page's cost differs
+ * by machine and file: 256 pages took 80 ms on a fresh copy of the owner's
+ * data.db and a median 256 ms (up to 442 ms) on the data.db itself
+ * (2026-12-21), so each step's page count follows what the last one took.
+ */
+export const RECLAIM_STEP_MS = 40;
+const FIRST_RECLAIM_PAGES = 32;
+const MIN_RECLAIM_PAGES = 8;
+const MAX_RECLAIM_PAGES = 1024;
+/** At most 4 GiB of free pages (at 4 KiB) go back in one sweep. */
+const MAX_RECLAIM_PAGES_PER_SWEEP = 1 << 20;
+/** A sweep's reclaim stops after this many steps; the next sweep carries on. */
+const MAX_RECLAIM_STEPS = 16_384;
+
+/** The next step's page count: half after a step past RECLAIM_STEP_MS, double after one under half of it. */
+export function nextReclaimPages(pages: number, tookMs: number): number {
+  if (tookMs > RECLAIM_STEP_MS) return Math.max(MIN_RECLAIM_PAGES, Math.floor(pages / 2));
+  if (tookMs < RECLAIM_STEP_MS / 2) return Math.min(MAX_RECLAIM_PAGES, pages * 2);
+  return pages;
+}
 
 const nextTick = () => new Promise<void>((resolve) => { setImmediate(resolve); });
 
@@ -66,8 +84,11 @@ export async function runRetentionSweep(steps: readonly RetentionStep[], deps: {
   now?: () => number;
   pause?: () => Promise<void>;
   reclaim?: (maxPages: number) => { freedPages: number; remainingPages: number };
+  /** Milliseconds for timing the reclaim steps (performance.now). */
+  clock?: () => number;
 } = {}): Promise<RetentionSweepResult> {
   const now = deps.now ?? Date.now;
+  const clock = deps.clock ?? (() => performance.now());
   const pause = deps.pause ?? nextTick;
   const reclaim = deps.reclaim ?? ((maxPages: number) => reclaimFreePagesStep(getDb(), maxPages));
   const changed: Record<string, number> = {};
@@ -88,10 +109,13 @@ export async function runRetentionSweep(steps: readonly RetentionStep[], deps: {
   }
   let reclaimedPages = 0;
   try {
-    for (let i = 0; i < MAX_RECLAIM_STEPS; i += 1) {
-      const { freedPages, remainingPages } = reclaim(RECLAIM_PAGES_PER_STEP);
+    let pages = FIRST_RECLAIM_PAGES;
+    for (let i = 0; i < MAX_RECLAIM_STEPS && reclaimedPages < MAX_RECLAIM_PAGES_PER_SWEEP; i += 1) {
+      const startedAt = clock();
+      const { freedPages, remainingPages } = reclaim(pages);
       reclaimedPages += freedPages;
       if (freedPages === 0 || remainingPages === 0) break;
+      pages = nextReclaimPages(pages, clock() - startedAt);
       await pause();
     }
   } catch (error) {

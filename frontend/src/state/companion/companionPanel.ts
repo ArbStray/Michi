@@ -88,7 +88,7 @@ export interface CompanionPanelState {
   focusItem: { id: string; seq: number } | null;
   /** Bumped by opens that should give the Chat composer focus. The Chat tab takes each once (takeCompanionComposerFocus). */
   composerFocusSeq: number;
-  /** Bumped by opens that move focus into the panel without the composer (⇧⌘J to Today). */
+  /** Bumped by opens that move focus into the panel, onto its tab, without the composer (⌘J, ⇧⌘J). The panel takes each once (takeCompanionPanelFocus). */
   panelFocusSeq: number;
   /** Bumped when a request is queued; the Chat tab takes them (takeCompanionRequests). */
   requestSeq: number;
@@ -146,8 +146,8 @@ let state: CompanionPanelState = initialState();
 const listeners = new Set<() => void>();
 let focusSeq = 0;
 let requests: CompanionPanelRequest[] = [];
-/** The last composerFocusSeq the Chat tab took: a tab or panel shown again later does not focus for it again. */
-let composerFocusTaken = 0;
+/** The last composerFocusSeq and panelFocusSeq taken: a tab or panel shown again later does not focus for them again. */
+const focusTaken = { composer: 0, panel: 0 };
 /** Where focus was when the panel opened (not inside it): closing hands it back (§1.2). */
 let returnFocusTo: HTMLElement | null = null;
 /** That element, kept while the page it is on is inert under the phone panel (takeCompanionReturnFocus). */
@@ -257,17 +257,20 @@ export function closeCompanionPanel(): void {
 }
 
 /**
- * ⌘J (`chat`) and ⇧⌘J (`today`), DESIGN-v2 §1.2. ⌘J: closed → open on Chat
- * with the composer focused, or on Today while something waiting there is
- * unseen (the Topbar button's rule); open → close, wherever focus is
- * (owner 2026-12-10). ⇧⌘J: closed or on Chat → open on Today; on Today →
- * close.
+ * ⌘J (`chat`) and ⇧⌘J (`today`), DESIGN-v2 §1.2. ⌘J: closed → open on Chat,
+ * or on Today while something waiting there is unseen (the Topbar button's
+ * rule); open → close, wherever focus is (owner 2026-12-10). ⇧⌘J: closed or
+ * on Chat → open on Today; on Today → close. Either opens with focus on the
+ * panel's tab, never in the composer (owner 2026-12-20): Esc and the next
+ * chord work there, and keys do not land in the page's composer.
  */
 export function toggleCompanionPanel(tab: CompanionTab): void {
   // Open, the chord closes wherever focus is: a click on the page leaves focus outside the panel.
   if (tab === 'chat' ? state.open : state.open && state.tab === 'today') closeCompanionPanel();
-  // From the keyboard, Chat opens ready to type.
-  else openCompanionPanel({ tab: tab === 'chat' && needsReview() ? 'today' : tab, ...(tab === 'chat' ? { focusComposer: true } : {}) });
+  else {
+    openCompanionPanel({ tab: tab === 'chat' && needsReview() ? 'today' : tab, focusComposer: false });
+    set({ panelFocusSeq: state.panelFocusSeq + 1 });
+  }
 }
 
 function needsReview(): boolean {
@@ -338,8 +341,17 @@ export function takeCompanionFocusItem(seq: number): void {
  * panel reopened without asking) leaves focus where it is.
  */
 export function takeCompanionComposerFocus(seq: number): boolean {
-  if (seq <= composerFocusTaken) return false;
-  composerFocusTaken = seq;
+  return takeFocus('composer', seq);
+}
+
+/** The same for panelFocusSeq: the panel puts focus on its tab once per open that asked. */
+export function takeCompanionPanelFocus(seq: number): boolean {
+  return takeFocus('panel', seq);
+}
+
+function takeFocus(kind: keyof typeof focusTaken, seq: number): boolean {
+  if (seq <= focusTaken[kind]) return false;
+  focusTaken[kind] = seq;
   return true;
 }
 
@@ -419,7 +431,8 @@ export function openCompanionSource(target: AssistantLinkTarget): boolean {
 export function resetCompanionPanelForTests(patch: Partial<CompanionPanelState> = {}): void {
   focusSeq = 0;
   requests = [];
-  composerFocusTaken = 0;
+  focusTaken.composer = 0;
+  focusTaken.panel = 0;
   returnFocusTo = null;
   pendingReturnFocus = null;
   openSources = [];

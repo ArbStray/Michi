@@ -111,12 +111,12 @@ export function createMichiRuntimeHost(): RuntimeHost {
         metadataOutputMode, enableFollowUps, nativeAskUser, (restricted || maintenancePolicy.isMaintenanceProfile(profile) || assistantPolicy.isAssistantProfile(profile)) ? restrictedHead(profile) : undefined,
         artifactToolsForProfile(profile), titleLine,
       ),
-      // As AcpAgentSession.send builds it: Crew's inline answer format (none for
-      // Agent Runs), else the follow-up reminder and the set_branch_overview note.
+      // As AcpAgentSession.send builds it: none for Agent Runs, Crew's inline
+      // answer format, else the follow-up and overview reminder.
       turnSuffix: ({ metadataChannel, userTurnCount, enableFollowUps, owner }) => {
-        if (metadataChannel === 'inline') return isRunOwner(owner) ? '' : kiroHostText.crewTurnFormat(enableFollowUps);
-        return (preamble.followUpReminder(userTurnCount, enableFollowUps) || '')
-          + kiroHostText.BRANCH_OVERVIEW_TOOL_REMINDER;
+        if (isRunOwner(owner)) return '';
+        if (metadataChannel === 'inline') return kiroHostText.crewTurnFormat(enableFollowUps);
+        return enableFollowUps ? preamble.followUpReminder(userTurnCount, true) : kiroHostText.BRANCH_OVERVIEW_REMINDER;
       },
       headlessSystemPrompt: () => RUN_WORKER_SYSTEM_PROMPT,
       skillTurnNote: () => preamble.SKILL_TURN_NOTE,
@@ -124,7 +124,7 @@ export function createMichiRuntimeHost(): RuntimeHost {
       followUpsMetadataOutputMode: (overviewTool) => followUpsExperiment.followUpsMetadataOutputMode(overviewTool),
       followUpsTurnReminder: (userTurnCount, overviewTool, _mode, enableFollowUps) =>
         followUpsExperiment.followUpsTurnReminder(userTurnCount, overviewTool, enableFollowUps),
-      mcpSessionReminder: (nativeSessionId, turn) => kiroHostText.kiroMcpSessionReminder(nativeSessionId, turn?.skill === true),
+      mcpSessionReminder: (nativeSessionId) => kiroHostText.kiroMcpSessionReminder(nativeSessionId),
       renderBranchContext: (...args) => branchBoundary.renderBranchContext(...args),
       workspaceInstructions: (workspaceId) => dbRepository.getWorkspaceInstructions(workspaceId),
       turnMetadata: () => new turnMetadataState.TurnMetadataState(),

@@ -20,6 +20,7 @@ import { clearAllSessions, ensureAncestorChainLoaded, getSession } from '../src/
 import { sessionReplayHistory, sessionReplayRows, type ReplayRow } from '../src/agents/sessionReplayView';
 import { ensureAssistant } from '../src/assistant/store';
 import { LOCAL_AGENT_OWNER_ID } from '../src/services/agentOwner';
+import { sessionHandoffReceipt } from '../src/services/handoffReceipt';
 import { ChatManager } from '../src/services/chatManager';
 import { patchCompanionSettings } from '../src/services/companion/settings';
 import { closeDb, getDb, initDb } from '../src/services/db';
@@ -182,6 +183,8 @@ describe('ensureParentSession replays posts as facts', () => {
     const session = await manager.ensureParentSession({ ownerUserId: LOCAL_AGENT_OWNER_ID, workspaceId: info.workspaceId, nodeId: info.nodeId });
     assert.ok(session);
     assert.equal(captured.length, 1);
+    assert.equal(sessionHandoffReceipt(session)?.carriedMessages, 3);
+    assert.equal(sessionHandoffReceipt(session)?.toRuntime, runtime.id);
     // A runtime that reads history as text gets it in the prior-context block, never also as replayed turns.
     assert.equal(captured[0].replayHistory, undefined);
     const merged = (captured[0].mergeContexts ?? []).join('\n');

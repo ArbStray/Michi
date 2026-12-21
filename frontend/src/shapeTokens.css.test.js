@@ -26,12 +26,11 @@ it('gives --ui-radius-lg the surface radius on desktop and 8px in the phone layo
   expect(values(index, ':root', '--ui-radius-lg', [PHONE])).toEqual(['8px']);
 });
 
-it('rounds the phone composer family at twice the surface radius, whatever --ui-radius-lg is (TK-Q4)', () => {
-  const family = sheet('components/terminal/mobile.css').rules.find((rule) => rule.selectors.includes('.shell-notice') && rule.declarations.some(({ prop }) => prop === '--term-composer-radius'));
-  expect(family?.conditions).toEqual([PHONE]);
-  expect(family.selectors).toEqual(expect.arrayContaining(['.terminal-composer', '.shell-notice', '.shell-notice-tab', '.t-branch-anchors-list', '.interrupted-notice-list']));
-  expect(family.declarations.find(({ prop }) => prop === '--term-composer-radius').value).toBe('calc(var(--ui-radius) * 2)');
+it('keeps the composer family at the surface radius on desktop and phone (owner 2026-12-20)', () => {
   expect(values(index, ':root', '--term-composer-radius')).toEqual(['var(--ui-radius)']);
+  const mobileOverrides = sheet('components/terminal/mobile.css').rules
+    .flatMap((rule) => rule.declarations.filter(({ prop }) => prop === '--term-composer-radius'));
+  expect(mobileOverrides).toEqual([]);
 });
 
 it('keeps the phone composer free of an accent focus border or ring (owner 2026-12-19)', () => {

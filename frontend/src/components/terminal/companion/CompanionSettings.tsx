@@ -130,9 +130,10 @@ function EditToggle({ open, label, onToggle }: { open: boolean; label: string; o
 }
 
 /**
- * Model: conversations run on Settings › Runtime & model (and the composer's
- * pick), shown here only; Background work, what check-ins and Pages upkeep
- * run on, is the one model setting of the agent's own (D8).
+ * Model: conversations run on Settings › Runtime & model, shown here and
+ * opened from here (the panel's composer has no model picker, owner
+ * 2026-12-20); Background work, what check-ins and Pages upkeep run on, is
+ * the one model setting of the agent's own (D8).
  */
 let lastRuntime: { scope: string; runtime: string } | undefined;
 

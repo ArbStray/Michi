@@ -42,13 +42,14 @@ for (const palette of ['bone', 'monokai']) test(`global Settings opens as a wind
   await expect(areaButton(page, 'conversations')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.terminal-topbar')).toHaveAttribute('data-page', originalPage!);
   expect(await page.locator('.terminal-topbar-breadcrumb').allTextContents()).toEqual(originalCrumb);
-  // A window centred over the page, not a drawer at its edge; the preview beside it, on screen.
+  // A window centred over the page, not a drawer at its edge. At 1440 there is no
+  // room beside a 960px window (that takes 1504px), so the preview is inside it.
   const bounds = (await drawer.boundingBox())!;
-  expect(bounds.width).toBe(880);
+  expect(bounds.width).toBe(960);
   expect(Math.abs(bounds.x + bounds.width / 2 - 720)).toBeLessThanOrEqual(1);
   const preview = (await drawer.getByRole('complementary', { name: 'Preview' }).boundingBox())!;
-  expect(preview.x).toBeGreaterThan(bounds.x + bounds.width);
-  expect(preview.x + preview.width).toBeLessThanOrEqual(1440);
+  expect(preview.x).toBeGreaterThanOrEqual(bounds.x);
+  expect(preview.x + preview.width).toBeLessThanOrEqual(bounds.x + bounds.width);
   expect(bounds.y).toBeGreaterThan(0);
   expect(bounds.y + bounds.height).toBeLessThan(1000);
   await page.screenshot({ path: resolve(evidence, `global-settings-${palette}.png`) });

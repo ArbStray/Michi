@@ -6,7 +6,8 @@
  *
  * A pane given capabilities is an ordinary conversation even when `embedded`
  * (outside the Dashboard's pane grid): it is not treated as the ⌘J
- * assistant's, so it keeps attachments, skills and branches.
+ * assistant's, so it keeps attachments, skills and branches. The ⌘J panel's
+ * own pane (`spacesAssistant`) stays the assistant's with them.
  */
 export interface PaneCapabilities {
   /**
@@ -36,3 +37,11 @@ export interface PaneCapabilities {
  * groups instead of appearing in action rows (owner 2026-12-18).
  */
 export const BOT_PANE_CAPABILITIES: PaneCapabilities = { model: false, agent: false, permission: false, branch: 'selection', messageTimes: 'between' };
+
+/**
+ * The ⌘J panel's Chat, as a Bot's conversation (owner 2026-12-20): its model
+ * is changed in Settings (Michi › Model › Conversations opens Runtime & model),
+ * never in the chat, it shows no permission chip, and times separate message
+ * groups. Branches and the agent chip are already off for the assistant.
+ */
+export const COMPANION_PANE_CAPABILITIES: PaneCapabilities = { model: false, permission: false, messageTimes: 'between' };

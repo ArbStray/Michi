@@ -406,7 +406,9 @@ export PATH="$(dirname "$node_bin"):$PATH"
 echo MICHI_PROGRESS:build
 export MICHI_DATA_DIR="$data" MICHI_CONFIG_DIR="$data" MICHI_LOG_DIR="$data/logs"
 if [ ! -f "$repo/backend/dist/server.js" ]; then
-  if ! (cd "$repo" && npm run remote:setup) >>"$log" 2>&1; then echo MICHI_ERROR:build; exit 1; fi
+  # Updates build under releases/ and keep their packages in $root/build-cache
+  # (scripts/remote-setup.mjs); this first checkout keeps them there too.
+  if ! (cd "$repo" && MICHI_BUILD_CACHE="$root/build-cache" npm run remote:setup) >>"$log" 2>&1; then echo MICHI_ERROR:build; exit 1; fi
 fi
 echo MICHI_PROGRESS:start
 # Preserve the generated token and port across reconnects. On first launch choose

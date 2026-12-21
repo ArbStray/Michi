@@ -13,8 +13,10 @@ for (const [width, height] of [[1440, 1000], [1280, 560]] as const) {
     const input = panel.getByPlaceholder('Search chats, commands, messages…');
     await expect(input).toBeFocused();
 
-    const cap = Math.min(height * 0.7, 640);
-    await expect.poll(async () => Math.round((await panel.boundingBox())!.y)).toBe(Math.round((height - cap) / 2));
+    const cap = Math.min(height * 0.78, 720);
+    // Measure once the entrance's scale has settled: the cap is a fraction of a pixel at some heights.
+    await expect.poll(() => panel.evaluate((el) => getComputedStyle(el).transform)).toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+    expect(Math.abs((await panel.boundingBox())!.y - (height - cap) / 2)).toBeLessThan(0.5);
     const before = (await input.boundingBox())!.y;
     const opened = (await panel.boundingBox())!.height;
 

@@ -94,6 +94,36 @@ for (const layout of LAYOUTS) {
       expect(edges.row).toBe(edges.count);
     });
 
+    // The agent the phase names shows what it does where its name would be.
+    for (const [title, beside] of [['shell+build tools', '.wf-row-name'], ['shell', '.wf-row-value']] as const) {
+      test(`a stage of one agent, ${title}, shows its time once, at the end of its row, on the line of ${beside}`, async ({ page }) => {
+        const run = phasedRun();
+        const now = Date.now();
+        run.nodes = [
+          { id: 'phase:1', kind: 'phase', title: 'Shell', status: 'running', startedAt: now - 191_000 },
+          { id: 'a0', parentId: 'phase:1', kind: 'agent', title, status: 'running', startedAt: now - 191_000, currentTool: 'Bash npx shiki', statusMessage: 'Test shiki CSS variables theme output' },
+          { id: 'phase:2', kind: 'phase', title: 'Write', status: 'queued' },
+        ];
+        const { message } = await openScriptChat(page, run, {
+          tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: 'docs build', reply: 'Started.',
+        });
+        const { card } = await openDrawerCard(page, message);
+        await page.evaluate(() => document.fonts.ready);
+        if (!(await card.getByTestId('background-workflow-agents').isVisible())) await card.locator('[data-stage-name="Shell"]').click();
+        await expect(card.locator('.wf-row-tail')).toHaveText(/^3m \d+s$/);
+        await expect(card.locator('.wf-stage-time')).toHaveCount(0);
+        const row = card.getByTestId('workflow-node').locator('.wf-row').first();
+        const [line, time] = await baselines(row, [beside, '.wf-row-tail']);
+        expect(time).toBe(line);
+        // A running row's live time ends where a finished row's mark would.
+        const edges = await row.evaluate((element) => ({
+          end: Math.round(element.getBoundingClientRect().right - parseFloat(getComputedStyle(element).paddingRight)),
+          time: Math.round(element.querySelector('.wf-row-tail')!.getBoundingClientRect().right),
+        }));
+        expect(edges.time).toBe(edges.end);
+      });
+    }
+
     test('a stage band centres its number and name; a step row and a log entry keep their faces on one baseline', async ({ page }) => {
       const { message } = await openScriptChat(page, reviewRun(), {
         tool: RUN_WORKFLOW, output: toolOutput({ status: 'workflow_started', runId: RUN_ID, revision: 1 }), ask: '/review-loop 支付重试设计', reply: 'Started.',

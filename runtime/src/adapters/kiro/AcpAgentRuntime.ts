@@ -1228,7 +1228,6 @@ export class AcpAgentRuntime implements AgentRuntime {
             ...(this.bridge.saveContext ? { onSaveArtifact: (name, body, path) => this.handleSaveContext(getSlotId()!, name, body, path) } : {}),
             ...(this.bridge.updateContext ? { onUpdateArtifact: (name, body) => this.handleUpdateContext(getSlotId()!, name, body) } : {}),
             onSetFollowUps: (followUps) => this.handleSetFollowUps(getSlotId()!, followUps),
-            onSetBranchOverview: (overview) => this.handleSetBranchOverview(getSlotId()!, overview),
             onShowImage: (inputPath) => this.handleShowImage(getSlotId(), inputPath),
             askRunPermission: async (tool, input, signal) => {
                 const slot = this.mcpRegistry?.get(getSlotId()!);

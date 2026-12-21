@@ -234,13 +234,13 @@ describe('crew native fork and sessions', () => {
       for await (const event of session.send('go')) events.push(event);
       assert.equal(events.filter((e) => e.kind === 'title').length, id === 'crew' ? 1 : 0);
       assert.equal(events.find((e) => e.kind === 'tool_call_update')?.output, 'file contents');
-      assert.equal(prompt.includes('call the MCP tool set_branch_overview'), id !== 'crew');
+      assert.doesNotMatch(prompt, /set_branch_overview/);
       if (id === 'crew') {
         assert.doesNotMatch(prompt, /michi_call_tool|michi_list_tools/);
         assert.match(prompt, /No tools are needed for this metadata/);
         assert.ok(prompt.length < 600);
+        assert.match(prompt, /\[BRANCH-OVERVIEW:/);
       }
-      assert.match(prompt, /\[BRANCH-OVERVIEW:/);
     }
   });
 

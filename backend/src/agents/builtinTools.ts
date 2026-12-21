@@ -1182,6 +1182,9 @@ const PROPOSE_WORKFLOW: BuiltinTool = {
         "return {done: true} to stop), gate(question, {options}), waitFor(\"cr\"|\"pipeline\"|\"time\", query, {timeoutMin}), " +
         "workflow(name, args), log(text), quote(text, {from}) for another model's output inside a prompt, args, budget, now() and random(). " +
         "loop, gate and waitFor must be listed in meta.uses. There is no Date.now(), Math.random(), timer, file or network: steps do that. " +
+        "Keep prompts short: what every step shares goes in a file each prompt names (one that already says it, or one you write in the " +
+        "workspace that Git does not ignore, which a step in a worktree also sees), so each prompt says only its own part; the whole " +
+        "script is written again on every call. " +
         "Michi checks the script and answers with each problem's path and fix; nothing is created until it passes. This only shows a plan " +
         "card: the user presses Start. End your turn after calling it; to change the plan, call it again with the whole script and the same " +
         "card updates. Once it runs, inspect_pane { workflowRunId: runId } shows its progress. Not available in an Agent Run.",
@@ -1340,6 +1343,9 @@ function spawnAgentDefinition(canBranch: boolean): SharedToolDefinition {
         + 'A headless Run names exactly one target: '
         + 'under a delegation policy, {taskClass, task} (the rule picks runtime, model and maximum access) or {profile, task}; else agentId, '
         + 'or ephemeralDefinition with a name and runtimeProfile.runtimeId (Michi fills the rest). '
+        + 'For several Runs on one piece of work, put what they share in a file once: name files that already hold it (AGENTS.md, a spec) '
+        + 'or write one in the workspace that Git does not ignore, and give each task that path and only its own part. '
+        + 'A worktree Run sees uncommitted files but not ignored ones, and none with baseRef; one with workspaceId needs the text in its task. '
         + 'With completionMode wake, Michi watches the Run and wakes this conversation with the result once it ends: '
         + 'end your turn instead of waiting, and add no Watch. Runs spawned with wake in one turn share one wake, after all of them end. '
         + 'A Run ends with its turn, so a Run that spawns another uses the default wait and wait_agent untilTerminal. '

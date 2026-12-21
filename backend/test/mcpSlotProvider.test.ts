@@ -503,7 +503,7 @@ test("public ACP tool events and output backfills reach only its own ACP session
     ]);
 });
 
-test("set_branch_overview answers a Kiro slot with the plain result every slot gets, and no instruction", async (t) => {
+test("a Kiro slot no longer serves set_branch_overview; a slot with the callback gets the plain result, no instruction", async (t) => {
     t.mock.method(dbRepository, 'getNodeSessionBinding', () => null);
     const { registry, connect } = await startMcpApp(t);
     const cwd = '/tmp/michi-kiro-overview';
@@ -519,6 +519,6 @@ test("set_branch_overview answers a Kiro slot with the plain result every slot g
     });
     const overview = async (id: string) => textOf(await (await connect(registry.endpoint(id).url))
         .callTool({ name: 'set_branch_overview', arguments: { overview: 'Explained the fix.' } }) as CallResult);
-    assert.equal(await overview(kiro.slotId), 'Branch overview updated.');
+    assert.equal(await overview(kiro.slotId), 'Unknown tool: set_branch_overview');
     assert.equal(await overview(other.slotId), 'Branch overview updated.');
 });

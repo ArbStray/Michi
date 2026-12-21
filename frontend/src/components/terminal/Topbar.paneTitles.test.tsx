@@ -40,7 +40,7 @@ function chat(nodeId: string, patch: Partial<ChatNodeState> = {}): ChatNodeState
 function mount(nodes: Record<string, ChatNodeState>) {
   const store = {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: () => () => {},
     subscribe: () => () => {},
     getStructureVersion: () => 0,

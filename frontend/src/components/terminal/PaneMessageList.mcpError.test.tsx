@@ -60,7 +60,7 @@ it('shows a repeated provider warning for a different owning turn after dismissa
   const listeners = new Set<() => void>();
   const store = {
     getNode: (id: string) => (id === current.nodeId ? current : undefined),
-    getNodes: () => ({ [current.nodeId]: current }),
+    getNodes: () => ({ [current.nodeId]: current }), getSettledNodes: () => ({ [current.nodeId]: current }),
     subscribeNode: () => () => {},
     subscribe: () => () => {},
     getStructureVersion: () => version,
@@ -88,7 +88,7 @@ function withWarnings(...lists: RuntimeWarning[][]): ChatNodeState {
 function show(current: ChatNodeState) {
   const store = {
     getNode: (id: string) => (id === current.nodeId ? current : undefined),
-    getNodes: () => ({ [current.nodeId]: current }),
+    getNodes: () => ({ [current.nodeId]: current }), getSettledNodes: () => ({ [current.nodeId]: current }),
     subscribeNode: () => () => {},
     subscribe: () => () => {},
     getStructureVersion: () => 0,

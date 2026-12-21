@@ -12,9 +12,7 @@ import * as workflowRunHub from '../src/services/workflowRunHub';
 import * as assistantPolicy from '../src/assistant/policy';
 import { michiPermissionPolicy } from '../src/agents/chatApprovalState';
 import { chatHub } from '../src/agents/chatHub';
-import * as followUpsExperiment from '../src/agents/followUpsExperiment';
 import * as kiroHostText from '../src/agents/hostText/kiro';
-import { KIRO_METADATA_DONE_SENTINEL } from 'michi-runtime/internal/adapters/kiro/kiroProtocol';
 import { CLAUDE_RESTRICTED_DISALLOWED_TOOLS, claudeSpawnPolicy } from 'michi-runtime/internal/adapters/claude/claudeRestrictedProfile';
 import {
   CODEX_RESTRICTED_FEATURES_OFF, CODEX_RESTRICTED_TURN_POLICY, codexRestrictedMcpCheck, codexRestrictedThreadConfig, codexThreadSandbox,
@@ -150,23 +148,29 @@ describe('prompt', () => {
   });
 
   it('turnSuffix carries the Kiro and Crew protocol text', () => {
-    const tools = prompt.turnSuffix({ metadataChannel: 'tools', userTurnCount: 1, enableFollowUps: true, owner: chat });
-    assert.ok(tools.includes('set_branch_overview') && tools.includes(KIRO_METADATA_DONE_SENTINEL));
+    const tools = prompt.turnSuffix({ metadataChannel: 'tools', userTurnCount: 2, enableFollowUps: true, owner: chat });
+    assert.equal(tools, preamble.followUpReminder(2, true));
+    assert.match(tools, /last line.*\[BRANCH-OVERVIEW:/i);
+    assert.doesNotMatch(tools, /set_branch_overview|MICHI_METADATA_DONE|\[TITLE:/);
+    const disabled = prompt.turnSuffix({ metadataChannel: 'tools', userTurnCount: 3, enableFollowUps: false, owner: chat });
+    assert.match(disabled, /\[BRANCH-OVERVIEW:/);
+    assert.doesNotMatch(disabled, /FOLLOW-UP/);
     assert.equal(prompt.turnSuffix({ metadataChannel: 'inline', userTurnCount: 1, enableFollowUps: false, owner: chat }), kiroHostText.crewTurnFormat(false));
     assert.equal(prompt.turnSuffix({ metadataChannel: 'inline', userTurnCount: 1, enableFollowUps: true, owner: run }), '');
+    assert.equal(prompt.turnSuffix({ metadataChannel: 'tools', userTurnCount: 3, enableFollowUps: false, owner: run }), '');
   });
 
-  it('mcpSessionReminder names the metadata tools, except on a skill turn', () => {
+  it('mcpSessionReminder routes tools without naming retired metadata tools', () => {
     const reminder = prompt.mcpSessionReminder!('sid-1');
     assert.equal(reminder, kiroHostText.kiroMcpSessionReminder('sid-1'));
-    assert.ok(reminder.includes('set_branch_overview and set_follow_ups'));
+    assert.doesNotMatch(reminder, /set_branch_overview|set_follow_ups/);
     const skill = prompt.mcpSessionReminder!('sid-1', { skill: true });
     assert.ok(skill.includes('"sid-1"') && skill.includes('session_id'));
     assert.equal(/set_branch_overview|set_follow_ups/.test(skill), false);
   });
 
   it('followUpsTurnReminder → followUpsExperiment.followUpsTurnReminder', () => {
-    assert.equal(prompt.followUpsTurnReminder(3, true, 'sentinel'), followUpsExperiment.FOLLOW_UPS_SENTINEL_TURN_REMINDER);
+    assert.equal(prompt.followUpsTurnReminder(3, true, 'sentinel'), preamble.FOLLOW_UPS_REMINDER);
     assert.equal(prompt.followUpsTurnReminder(3, true, 'sentinel', false), '');
     assert.equal(prompt.followUpsTurnReminder(3, false, 'sentinel', false), '');
   });

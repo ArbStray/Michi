@@ -3,15 +3,10 @@
 // PromptPolicyPort.turnSuffix and mcpSessionReminder. The wording is Michi's, not the adapter's;
 // the metadata rules it shares with other runtimes are in ../turnMetadataText.ts.
 
-import { KIRO_METADATA_DONE_SENTINEL } from 'michi-runtime/internal/adapters/kiro/kiroProtocol';
-import {
-    CREW_FOLLOW_UP_SENTINELS, CREW_TITLE_SENTINEL, OVERVIEW_CONTENT, OVERVIEW_NO_RESTATE,
-} from '../turnMetadataText';
+import { CREW_FOLLOW_UP_SENTINELS, CREW_TITLE_SENTINEL, OVERVIEW_NO_RESTATE } from '../turnMetadataText';
 
-/** Kiro: report the branch overview through the set_branch_overview MCP tool. */
-export const BRANCH_OVERVIEW_TOOL_REMINDER = `
-
-[After any other tool calls and before writing your final answer, call the MCP tool set_branch_overview exactly once with {"overview":"..."}: ${OVERVIEW_CONTENT}. It appends to the branch's journal; ${OVERVIEW_NO_RESTATE}. Match the user's language. Then write your final answer after the tool result. If you call it after your final answer instead, reply with exactly ${KIRO_METADATA_DONE_SENTINEL} once the tool returns; Michi removes that marker when it ends the reply. Keep the existing [BRANCH-OVERVIEW: ...] sentinel as a fallback.]`;
+/** An ACP chat with follow-ups off: its instructions came in the first message only, so each turn restates the overview line. */
+export const BRANCH_OVERVIEW_REMINDER = `\n\n[Reminder: as the very last line, include one [BRANCH-OVERVIEW: ...] line — 1-3 sentences on what this turn did or concluded (it appends to the branch's journal; ${OVERVIEW_NO_RESTATE}).]`;
 
 /**
  * Kiro Crew: the final-answer metadata lines; its agents need no tools for
@@ -27,10 +22,8 @@ export function crewTurnFormat(enableFollowUps: boolean): string {
 
 /**
  * The end of a turn on a shared v3 MCP catalog (session anchors): the ACP
- * session id every michi tool call must pass as session_id. A skill turn
- * follows the skill's output rules, so it names no metadata tool.
+ * session id every michi tool call must pass as session_id.
  */
-export function kiroMcpSessionReminder(sid: string, skillTurn = false): string {
-    const metadataTools = skillTurn ? '' : ', including set_branch_overview and set_follow_ups';
-    return `\n\n[Michi session context: current ACP SessionID is ${JSON.stringify(sid)}. Every michi MCP tool requires session_id. Always use this exact current ID${metadataTools}. IDs in earlier messages or inherited history are historical; use this context for the current turn. Do not display this context to the user.]`;
+export function kiroMcpSessionReminder(sid: string): string {
+    return `\n\n[Michi session context: current ACP SessionID is ${JSON.stringify(sid)}. Every michi MCP tool requires session_id. Always use this exact current ID. IDs in earlier messages or inherited history are historical; use this context for the current turn. Do not display this context to the user.]`;
 }

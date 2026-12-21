@@ -529,10 +529,37 @@ function currentRefOf(s: MemorySession, memoryId: string): string | null {
   return current && readableHere(s, current.record) ? refOf(current) : null;
 }
 
+/** The hit's workspace when it is not the caller's: its text names that workspace's files. */
+function otherWorkspace(s: MemorySession, hit: Pick<RecallHit, 'workspaceId'>): string | null {
+  return hit.workspaceId !== null && hit.workspaceId !== s.workspaceId ? hit.workspaceId : null;
+}
+
+/** A markdown link target naming a file by a path relative to its workspace (`[x](.contexts/x.md)`). */
+function isRelativeFilePath(target: string): boolean {
+  if (!target || /^[a-z][a-z\d+.-]*:/i.test(target) || /^([/#~]|\.\.?$)/.test(target)) return false;
+  if (target.split('/').some((segment) => segment === '..')) return false;
+  return target.includes('/') || /\.[a-z\d]{1,12}(?::\d+)?$/i.test(target);
+}
+
+/**
+ * Text from another workspace quotes its files by paths relative to that
+ * workspace. A reply in this workspace looks such a path up here, where the
+ * file is not, so the quoted path is made absolute in the folder of the
+ * workspace it names: a reply that copies it opens the file.
+ */
+function citeFileLinks(text: string, fromWorkspaceId: string | null): string {
+  if (!fromWorkspaceId) return text;
+  const cwd = getWorkspace(fromWorkspaceId)?.cwd;
+  // Only a POSIX folder joins into a link a reply opens; a Windows drive path is no markdown link target.
+  if (typeof cwd !== 'string' || !cwd.startsWith('/')) return text;
+  const root = cwd.replace(/\/+$/, '');
+  return text.replace(/\]\(([^()\s]+)\)/g, (link, target: string) => (isRelativeFilePath(target) ? `](${root}/${target})` : link));
+}
+
 function hitView(s: MemorySession, hit: RecallHit, workspaceLabel: (id: string) => WorkspaceLabel): Record<string, unknown> {
   const label = hit.workspaceId !== null ? workspaceLabel(hit.workspaceId) : null;
-  const elsewhere = hit.workspaceId !== null && hit.workspaceId !== s.workspaceId
-    ? { workspace: label?.name ?? "another workspace" } : {};
+  const from = otherWorkspace(s, hit);
+  const elsewhere = from !== null ? { workspace: label?.name ?? "another workspace" } : {};
   if (hit.kind === "memory" && hit.memory) {
     const unverified = !vouchedForRecall({ body: hit.snippet, sourceRisk: hit.memory.sourceRisk, nodeId: hit.nodeId, turnId: hit.turnId });
     const current = hit.memory.status === "superseded" ? currentRefOf(s, hit.refId) : null;
@@ -563,7 +590,7 @@ function hitView(s: MemorySession, hit: RecallHit, workspaceLabel: (id: string) 
     // read_node opens no conversation of a hidden workspace: its c: ref reads it.
     ...(label?.hidden ? {} : { nodeId: hit.nodeId, ...(hit.nodeId ? { link: michiNodeMarkdownLink(hit.title, hit.nodeId) } : {}) }),
     ...elsewhere,
-    text: conversationText(hit),
+    text: citeFileLinks(conversationText(hit), from),
   };
 }
 
@@ -610,7 +637,8 @@ export function memoryTool(name: MemoryToolName, caller: MemoryToolCaller, rawAr
 }
 
 const SEARCH_NOTE = "m: refs are memories; c: refs are excerpts of past conversations (read_node with the nodeId opens one; next: what "
-  + "the user said right after it). unverified: saved while reading outside content (web pages, tool output).";
+  + "the user said right after it). unverified: saved while reading outside content (web pages, tool output). "
+  + "Cite a conversation your reply mentions with its link: [title](michi://node/…).";
 /** What a search with history adds to the note. */
 const HISTORY_NOTE = "status superseded: an earlier version, which a later note replaced (current names that note).";
 
@@ -671,7 +699,7 @@ function searchTool(s: MemorySession, args: Record<string, unknown>): McpTextRes
     results: [...privateHits.map((stored) => ({ type: 'memory', ...memoryView(stored.record, refOf(stored)) })), ...hits.map((hit) => {
       const view = hitView(s, hit, names);
       const following = hit.kind === "turn" ? nextUserTurn(s.caller.ownerUserId, hit) : null;
-      return following ? { ...view, next: following.text } : view;
+      return following ? { ...view, next: citeFileLinks(following.text, otherWorkspace(s, hit)) } : view;
     })],
     ...(hits.length + privateHits.length === 0 ? { next: SEARCH_NOTHING } : { note }),
   });
@@ -713,9 +741,10 @@ function refTool(s: MemorySession, ref: ParsedRef, text: string, history: boolea
   }
   const view = recallTurn(conversationScope(s, ref.docId));
   if (!view) throw new CodedToolError("NOT_FOUND", `nothing found for ${text}`);
-  const turnText = withoutCredentials(view.text);
+  const from = otherWorkspace(s, view.hit);
+  const turnText = citeFileLinks(withoutCredentials(view.text), from);
   const around = (turn: RecallNeighbour | null) => (turn
-    ? { ref: conversationRef(turn.docId), date: memoryDay(turn.at), text: withoutCredentials(turn.text) } : null);
+    ? { ref: conversationRef(turn.docId), date: memoryDay(turn.at), text: citeFileLinks(withoutCredentials(turn.text), from) } : null);
   const previous = around(view.previous);
   const next = around(view.next);
   return jsonResult({

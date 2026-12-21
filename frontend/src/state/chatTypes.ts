@@ -4,7 +4,7 @@ import type { AgentStatus, PermissionRequest, TreeMessagePageEntry } from '../se
 import type { MentionKind, MentionRecord } from '../components/mentions';
 import type { AttachmentRef } from '../lib/composerAttachments';
 import type { UserInputAnswer, UserInputQuestion } from '../services/chatStreamEvents';
-import type { AgentRunWakeSource, AutoContinuePlan, AutoContinueSource, BranchOverviewEntry, CrWakeSource, LeanNodeField, StartedFromSource, SteeringReport, TurnEndMark } from 'michi-shared';
+import type { HandoffReceipt, AgentRunWakeSource, AutoContinuePlan, AutoContinueSource, BranchOverviewEntry, CrWakeSource, LeanNodeField, StartedFromSource, SteeringReport, TurnEndMark } from 'michi-shared';
 import type { CompanionPostMetadata, CompanionSendSource, CompanionTurnMetadata, DurableMessageMetadata, NarrationOption, ThreadMessageSource, TurnStartAssistantMetadata } from 'michi-shared';
 import type { PaneItem, PaneLauncherChoice } from './paneItems';
 
@@ -253,6 +253,7 @@ export interface ChatMessage {
   turnEnd?: TurnEndMark;
   /** User messages: Michi sent this one to continue the turn before it (services/autoContinue.ts). */
   autoContinue?: AutoContinueSource;
+  handoffReceipt?: HandoffReceipt;
   /**
    * User messages: Michi sent this one to wake the chat for its Agent Runs
    * (their results, or a question one asks). `text` is the prompt the agent

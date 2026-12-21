@@ -35,6 +35,7 @@ import {
   setCompanionHistoryOpen,
   setCompanionPanelTab,
   setCompanionTarget,
+  takeCompanionPanelFocus,
   useCompanionPanel,
 } from '../../../state/companion/companionPanel';
 import { useCompanionName } from '../../../state/companion/companionName';
@@ -153,7 +154,7 @@ function CompanionAvatar({ tone = 'off' }: { tone?: string }) {
   return <span className={tone === 'working' ? 'companion-avatar term-dot-i--run' : 'companion-avatar'} data-tone={tone} aria-hidden="true" />;
 }
 
-function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose, onHistory, onActivity, todayRef, moreRef }: {
+function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose, onHistory, onActivity, chatRef, todayRef, moreRef }: {
   snapshot: CompanionSnapshot | null;
   tab: CompanionTab;
   nodeId: string | null;
@@ -163,6 +164,8 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
   onClose(): void;
   onHistory(): void;
   onActivity(): void;
+  /** The tabs, where ⌘J and ⇧⌘J put focus. */
+  chatRef: React.RefObject<HTMLButtonElement | null>;
   todayRef: React.RefObject<HTMLButtonElement | null>;
   /** The More button, where History and Activity give focus back. */
   moreRef: React.RefObject<HTMLButtonElement | null>;
@@ -220,7 +223,6 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
     </span>
   ));
   // ← and → select the other tab, Home and End the ends, and the focus goes with it (ST-20).
-  const chatRef = useRef<HTMLButtonElement>(null);
   const onTabKeyDown = (event: React.KeyboardEvent, from: CompanionTab) => {
     const next = tabStripKeyTarget(event, COMPANION_TABS.indexOf(from), COMPANION_TABS.length);
     if (next === null) return;
@@ -344,6 +346,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   const name = useCompanionName();
   const rootRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const chatRef = useRef<HTMLButtonElement>(null);
   const todayRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   // Found as it mounts, so the caption is in the topbar in its first frame.
@@ -415,9 +418,10 @@ function CompanionPanel({ narrow, page, covered, settled }: {
     };
   }, [narrow, gone]);
 
-  // ⇧⌘J lands in the panel on Today, so a second ⇧⌘J closes it (§1.2).
+  // ⌘J and ⇧⌘J land in the panel on its tab, not in the composer (§1.2, owner 2026-12-20), once per chord:
+  // the panel opened again with the Michi button leaves focus where it is.
   useEffect(() => {
-    if (panel.panelFocusSeq > 0 && panel.tab === 'today') todayRef.current?.focus({ preventScroll: true });
+    if (takeCompanionPanelFocus(panel.panelFocusSeq)) (panel.tab === 'today' ? todayRef : chatRef).current?.focus({ preventScroll: true });
   }, [panel.panelFocusSeq, panel.tab]);
 
   const onOpenItem = useCallback((item: CompanionItemDto) => {
@@ -568,7 +572,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
       <div ref={surfaceRef} className="companion-panel__surface">
         <CompanionHeader snapshot={snapshot} tab={panel.tab} nodeId={nodeId} compact={narrow}
           captionHost={narrow ? null : captionHost} onClose={closeCompanionPanel}
-          onHistory={openHistory} onActivity={openActivity} todayRef={todayRef} moreRef={moreRef} />
+          onHistory={openHistory} onActivity={openActivity} chatRef={chatRef} todayRef={todayRef} moreRef={moreRef} />
         {historyOpen && (
           <div ref={blockRef} className="companion-history" data-escape-layer="" role="dialog" aria-label="History"
             onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeHistory(); } }}>

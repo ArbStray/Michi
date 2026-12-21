@@ -18,7 +18,7 @@ const project = (id: string, name: string, roots: string[], over: Partial<Projec
 describe('useMentionCandidates', () => {
   it('builds the candidates from the store as it is when asked, never on render', () => {
     let nodes: Record<string, ChatNodeState> = { a: node('a') };
-    const store = { getNodes: () => nodes } as unknown as NonNullable<React.ContextType<typeof ChatNodeStoreContext>>;
+    const store = { getNodes: () => nodes, getSettledNodes: () => nodes } as unknown as NonNullable<React.ContextType<typeof ChatNodeStoreContext>>;
     const wrapper = ({ children }: { children: ReactNode }) => <ChatNodeStoreContext.Provider value={store}>{children}</ChatNodeStoreContext.Provider>;
     const build = vi.fn((map: Record<string, ChatNodeState>) => ({ sameTree: Object.values(map), crossTree: [] }));
     const { result, rerender } = renderHook(() => useMentionCandidates(build), { wrapper });

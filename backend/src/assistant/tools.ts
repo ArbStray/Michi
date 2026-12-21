@@ -21,7 +21,7 @@
 
 import { z } from 'zod';
 import type { ShownImage } from 'michi-runtime/internal/core/showImage';
-import { HOME_SECTION_KEYS, HOME_SECTION_SHORT_TITLES, LAYOUT_RULE_SECTION_LIMITS, PAGE_LAYOUT_RULE_LIMITS, PAGE_WRITE_TOOL_NAMES, isSystemWorkspaceSettings, type PageLayoutRule } from 'michi-shared';
+import { HOME_SECTION_KEYS, HOME_SECTION_SHORT_TITLES, LAYOUT_RULE_SECTION_LIMITS, PAGE_LAYOUT_RULE_LIMITS, PAGE_WRITE_TOOL_NAMES, isSystemWorkspaceSettings, michiNodeMarkdownLink, type PageLayoutRule } from 'michi-shared';
 import { BUILTIN_TOOLS, SCHEDULE_TIME_GUIDANCE, SCHEDULE_TIME_UPDATE_NOTE, type BuiltinTool, type ParamField, type ParamObjectShape, type ParamSpec } from '../agents/builtinTools';
 import {
   listPanesTool,
@@ -549,8 +549,8 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
       if (results.length === 0) {
         return text(`No matches for "${input.query}" in ${workspace ? workspace.name : 'any workspace'}.`);
       }
-      const lines = results.map((r) => `- [${r.workspace_name} · ${r.node_title ?? '(untitled)'}] (workspace: ${r.workspace_id}, node: ${r.node_id}, message: ${r.id}) ${r.role}: ${r.snippet}`);
-      return text(`Found ${results.length} match${results.length === 1 ? '' : 'es'}:\n${lines.join('\n')}\n\nUse read_node(nodeId) to read a node's transcript.`);
+      const lines = results.map((r) => `- ${r.workspace_name} · ${michiNodeMarkdownLink(r.node_title, r.node_id)} (workspace: ${r.workspace_id}, node: ${r.node_id}, message: ${r.id}) ${r.role}: ${r.snippet}`);
+      return text(`Found ${results.length} match${results.length === 1 ? '' : 'es'}:\n${lines.join('\n')}\n\nUse read_node(nodeId) to read a node's transcript. Cite a conversation with its [title](michi://node/…) link above.`);
     },
   },
   {

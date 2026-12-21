@@ -87,10 +87,11 @@ test('⌘J and ⇧⌘J open the one panel in every area; ⌘J, ⌘W and Esc in i
   await focusPage(page);
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel).toHaveCount(0);
-  // Closed: ⌘J opens it on Chat with the cursor in the composer.
+  // Closed: ⌘J opens it on Chat with focus on its tab, not in the composer (owner 2026-12-20).
   await page.keyboard.press('ControlOrMeta+j');
   await expect(panel.getByRole('tab', { name: /Chat/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(editor).toBeFocused();
+  await expect(panel.getByRole('tab', { name: /Chat/ })).toBeFocused();
+  await expect(editor).not.toBeFocused();
 
   // ⌘W with focus in the panel closes the panel, not the page under it.
   await page.keyboard.press('ControlOrMeta+w');

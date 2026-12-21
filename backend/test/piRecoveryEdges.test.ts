@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import { getEventListeners } from 'node:events';
 import assert from 'node:assert/strict';
-import { PiSession } from '../src/agents/pi/PiSession';
+import { PI_MCP_IDLE_MS, PiSession } from '../src/agents/pi/PiSession';
 import { streamSimpleWithFallback } from '../src/agents/pi/piStreamFallback';
 import { McpClientManager } from '../src/services/mcpClientManager';
 import { configureRuntimeDeps, __resetRuntimeDeps } from '../src/agents/runtimeDeps';
@@ -492,6 +492,86 @@ test('Pi retries failed MCP server catalogs on later turns and emits setup warni
   assert.deepEqual(calls, ['ready', 'retry', 'retry'], 'successful servers are retained; only failed server retries');
   assert.deepEqual(owners, [{ ownerUserId: null }]);
   assert.deepEqual(agents[0].state.tools.map((tool: any) => tool.name), ['mcp__ready__tool', 'mcp__retry__tool']);
+});
+
+test('Pi closes MCP servers after PI_MCP_IDLE_MS without a turn and connects them again on the next turn', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gate = deferred();
+  let blockPrompt = false;
+  const { session, agents } = sessionFixture(t, async () => { if (blockPrompt) await gate.promise; });
+  t.mock.method(require('../src/services/piMcpConfig'), 'readPiMcpServers', () => [{ serverName: 'tools', command: 'unused' }]);
+  const managers: Array<{ connects: number; disposes: number }> = [];
+  t.mock.method(require('../src/services/mcpClientManager'), 'McpClientManager', function() {
+    const connected = new Set<string>();
+    const stats = { connects: 0, disposes: 0 };
+    managers.push(stats);
+    return {
+      connectedServers: () => [...connected],
+      async connect(config: { serverName: string }) { stats.connects++; connected.add(config.serverName); },
+      async dispose() { stats.disposes++; connected.clear(); },
+    };
+  });
+  t.mock.method(require('../src/agents/pi/mcpToolBridge'), 'buildMcpToolsForPi', ({ mcpManager }: any) =>
+    mcpManager.connectedServers().map((name: string) => ({ name: `mcp__${name}__tool` })));
+
+  await drain(session.send('first'));
+  assert.deepEqual(managers, [{ connects: 1, disposes: 0 }]);
+  t.mock.timers.tick(PI_MCP_IDLE_MS - 1);
+  await tick();
+  assert.equal(managers[0].disposes, 0, 'a recently used session keeps its servers');
+
+  // A turn that runs past the idle time keeps them; the clock restarts when it ends.
+  blockPrompt = true;
+  const running = drain(session.send('long'));
+  await tick();
+  t.mock.timers.tick(PI_MCP_IDLE_MS);
+  await tick();
+  assert.equal(managers[0].disposes, 0, 'a running turn keeps its servers');
+  gate.resolve();
+  await running;
+  blockPrompt = false;
+  t.mock.timers.tick(PI_MCP_IDLE_MS - 1);
+  await tick();
+  assert.equal(managers[0].disposes, 0);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.equal(managers[0].disposes, 1, 'idle servers close');
+  assert.equal(session.describeNativeState().status, 'idle', 'closing idle servers never blocks the next message');
+
+  const next = await drain(session.send('after a break'));
+  assert.ok(next.some((event) => event.kind === 'turn_end'));
+  assert.equal(next.some((event) => event.kind === 'warning'), false);
+  assert.deepEqual(managers.map((m) => m.connects), [1, 1], 'the next turn connects a new manager');
+  assert.deepEqual(agents[0].state.tools.map((tool: any) => tool.name), ['mcp__tools__tool']);
+});
+
+test('Pi starts its MCP servers side by side and lists their tools in configured order', async (t) => {
+  const { session, agents } = sessionFixture(t);
+  t.mock.method(require('../src/services/piMcpConfig'), 'readPiMcpServers', () => [
+    { serverName: 'slow', command: 'unused' }, { serverName: 'fast', command: 'unused' },
+  ]);
+  const connected: string[] = [];
+  const started: string[] = [];
+  const slow = deferred();
+  t.mock.method(require('../src/services/mcpClientManager'), 'McpClientManager', function() {
+    return {
+      connectedServers: () => [...connected],
+      async connect(config: { serverName: string }) {
+        started.push(config.serverName);
+        if (config.serverName === 'slow') await slow.promise;
+        connected.push(config.serverName);
+      },
+      listTools: (name: string) => [{ name: 'tool', inputSchema: { type: 'object' } }].map((tool) => ({ ...tool, description: name })),
+      async dispose() { connected.length = 0; },
+    };
+  });
+  const running = drain(session.send('first'));
+  for (let i = 0; i < 5 && connected.length === 0; i++) await tick();
+  assert.deepEqual(started, ['slow', 'fast'], 'the second server starts before the first one is ready');
+  assert.deepEqual(connected, ['fast']);
+  slow.resolve();
+  await running;
+  assert.deepEqual(agents[0].state.tools.map((tool: any) => tool.name), ['mcp__slow__tool', 'mcp__fast__tool']);
 });
 
 test('Pi invalid MCP config warns without failing the turn and is retried', async (t) => {

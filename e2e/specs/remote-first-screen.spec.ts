@@ -28,9 +28,6 @@ test('a remote first screen opens while its full inventory is slow, then fills o
     }
     if (!url.pathname.startsWith(prefix)) return false;
     const path = url.pathname.slice(prefix.length);
-    if (path.endsWith('/ui-commands/claim')) {
-      await route.fulfill({ json: { request: null } }); return true;
-    }
     if (route.request().method() !== 'GET' && /^\/(workspaces|nodes|node-ids)/.test(path)
       && !path.endsWith('/open-url/claim')) writes.push(path);
     if (path === '/workspaces/all') {

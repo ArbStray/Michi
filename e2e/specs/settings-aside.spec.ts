@@ -26,7 +26,7 @@ test('a wide screen puts On this page and the Appearance preview beside the Sett
   const dialog = await boot(page, 1600, 600);
   await openSettings(page, 'Michi');
   const windowBox = await box(dialog);
-  expect(windowBox.width).toBe(880);
+  expect(windowBox.width).toBe(960);
   const toc = dialog.getByRole('navigation', { name: 'On this page' });
   await expect(toc).toBeVisible();
   expect((await box(toc)).x).toBeGreaterThanOrEqual(windowBox.x + windowBox.width + 16);

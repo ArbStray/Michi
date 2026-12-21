@@ -4,6 +4,7 @@ import type { ChatStreamEvent, DurableTurnSnapshot } from 'michi-shared';
 import { ChatHub } from '../src/agents/chatHub';
 import type { AgentSession, CompactResult, SteerResult } from '../src/agents/types';
 import type { NormalizedEvent } from '../src/services/chatEvents';
+import { clearSessionHandoffReceipt, sessionHandoffReceipt, setSessionHandoffReceipt } from '../src/services/handoffReceipt';
 import { CANCEL_TIMEOUT_MS } from '../src/config/constants';
 
 function iterator(events: NormalizedEvent[]): AsyncIterableIterator<NormalizedEvent> {
@@ -644,4 +645,38 @@ describe('a compaction inside a turn', () => {
       ]);
     });
   }
+});
+
+
+describe('rebuilt context receipt at the durable user-message boundary', () => {
+  it('survives a failed begin and is persisted and broadcast only on the first successful turn', async () => {
+    const session = mockSession({ events: [] });
+    setSessionHandoffReceipt(session, { fromRuntime: 'claude', totalMessages: 2, carriedMessages: 2,
+      headMessages: 2, tailMessages: 0, cutMessages: 0, wasCut: false, charsCut: 0,
+      charsIncluded: 100, tokensIncluded: 25, budget: 112000, budgetTokens: 28000 });
+    const receipt = sessionHandoffReceipt(session)!;
+    const snapshots: DurableTurnSnapshot[] = [];
+    let failBegin = true;
+    const h = new ChatHub({ workspaceIdForNode: () => 'workspace-a', persistence: {
+      begin(snapshot) { if (failBegin) throw new Error('disk full'); snapshots.push(snapshot); },
+      checkpoint() {}, finalize() {},
+    } });
+    const events: ChatStreamEvent[] = [];
+    h.subscribe('node-a', { send: event => events.push(event), close() {} });
+    const args = { nodeId: 'node-a', chatId: 'node-a', session, text: 'next', userMetadata: { quotedText: 'keep this' } };
+    await assert.rejects(h.startTurn(args), /disk full/);
+    assert.equal(sessionHandoffReceipt(session), receipt);
+    assert.equal(events.length, 0);
+    failBegin = false;
+    await (await h.startTurn(args)).done;
+    assert.deepEqual(snapshots[0].userMessage!.metadata!.handoffReceipt, receipt);
+    assert.deepEqual(events.find(e => e.event === 'turn_start')?.data.userMetadata, { quotedText: 'keep this', handoffReceipt: receipt });
+    assert.equal(sessionHandoffReceipt(session), undefined);
+    await (await h.startTurn(args)).done;
+    assert.equal(snapshots[1].userMessage!.metadata!.handoffReceipt, undefined);
+    const other = mockSession({ events: [] });
+    setSessionHandoffReceipt(other, receipt);
+    clearSessionHandoffReceipt(other);
+    assert.equal(sessionHandoffReceipt(other), undefined);
+  });
 });

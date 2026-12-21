@@ -549,6 +549,24 @@ describe('memory_search', () => {
     assert.equal(call('memory_search', { query: 'quillfeather' }).json.count, 0, 'nothing anywhere');
   });
 
+  test('a hit in another workspace cites its files by the folder they are in, and says how a reply links the conversation', () => {
+    getDb().prepare('UPDATE workspaces SET cwd = ? WHERE id = ?').run('/projects/other', 'ws-a2');
+    node('n-a2-past', 'ws-a2');
+    pastTurn('n-a2-past', 'where is the tambourine template?',
+      'Saved it: [card.md](.contexts/card.md). The template is [Templates](https://example.com/docs/templates).');
+    const found = call('memory_search', { query: 'tambourine', scope: 'all' }).json;
+    const hit = found.results.find((result: any) => result.type === 'conversation');
+    assert.equal(hit.text.includes('](/projects/other/.contexts/card.md)'), true,
+      'a relative path from that workspace would be looked up here, where it is not');
+    assert.equal(hit.text.includes('[Templates](https://example.com/docs/templates)'), true, 'an https link stays as it is');
+    assert.match(found.note, /Cite a conversation your reply mentions with its link: \[title\]\(michi:\/\/node\/…\)/);
+    // A hit of this workspace keeps its relative path: the reply looks it up here.
+    node('n-a-past', 'ws-a');
+    pastTurn('n-a-past', 'where is the marimba template?', 'In [card.md](.contexts/card.md).');
+    const local = call('memory_search', { query: 'marimba' }).json.results.find((result: any) => result.type === 'conversation');
+    assert.equal(local.text.includes('](.contexts/card.md)'), true);
+  });
+
   test('a thread in no workspace reads every workspace recall may by default, also when the user scope matches', () => {
     seed('alice', 'Prefer pnpm everywhere.');
     seed('alice', 'This repo pins pnpm 9.', { kind: 'workspace', workspaceId: 'ws-a2' });

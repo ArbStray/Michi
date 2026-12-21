@@ -1,4 +1,4 @@
-import { isReasoningLevel, parsePendingChatModelChange, isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinuePlan, parseAutoContinueSource, parseCrWakeSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, upgradeStoredToolCall, workspaceSystemOf } from 'michi-shared';
+import { isReasoningLevel, parsePendingChatModelChange, isChatPermissionMode, isServiceTierId, parseAgentRunWakeSource, parseAutoContinuePlan, parseAutoContinueSource, parseHandoffReceipt, parseCrWakeSource, parseStartedFromSource, parseTurnEndMark, parseWorkspaceSettings, selectWindowComposerDraft, upgradeStoredToolCall, workspaceSystemOf } from 'michi-shared';
 import { WINDOW_ID } from '../config/windowIdentity';
 import { backendEntityId, mapBackendPayload, serverEntityId } from '../config/backendIdentity';
 import { finalizeAssistantBlocks, migrateAssistantToBlocks, parseAssistantBlocks } from './assistantBlocks';
@@ -668,6 +668,7 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
   const blockAnswer = role === 'user' ? parseBlockAnswer(metadata.blockAnswer) : undefined;
   const narrationOptions = role === 'assistant' ? parseNarrationOptions(metadata.metaAgentNarration) : undefined;
   const turnEnd = role === 'assistant' ? parseTurnEndMark(metadata.turnEnd) : undefined;
+  const handoffReceipt = role === 'user' ? parseHandoffReceipt(metadata.handoffReceipt) : undefined;
   const autoContinue = role === 'user' ? parseAutoContinueSource(metadata.autoContinue) : undefined;
   const agentRunWake = role === 'user' ? parseAgentRunWakeSource(metadata.agentRunWake) : undefined;
   const crWake = role === 'user' ? parseCrWakeSource(metadata.crWake) : undefined;
@@ -686,6 +687,7 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
     ...(narrationOptions ? { narrationOptions } : {}),
     ...(turnEnd ? { turnEnd } : {}),
     ...(autoContinue ? { autoContinue } : {}),
+    ...(handoffReceipt ? { handoffReceipt } : {}),
     ...(agentRunWake ? { agentRunWake } : {}),
     ...(crWake ? { crWake } : {}),
     ...(startedFrom ? { startedFrom } : {}),

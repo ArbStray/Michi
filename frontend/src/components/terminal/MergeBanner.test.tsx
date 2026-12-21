@@ -6,7 +6,7 @@ import MergeBanner from './MergeBanner';
 vi.mock('../../state/chatStore', () => ({
   useChatStore: vi.fn(),
   useChatActions: vi.fn(),
-  useChatNodesSnapshot: vi.fn(),
+  useOptionalNodesSelector: vi.fn(),
 }));
 
 // Mock the estimate so we can control it; the merged node set stays real.
@@ -70,6 +70,10 @@ function makeNodes(overrides: Record<string, unknown> = {}) {
 }
 
 const ensureCompleteHistory = vi.fn();
+/** The banner selects from the nodes; each render selects from these. */
+function showNodes(nodes: unknown) {
+  vi.mocked(chatStoreModule.useOptionalNodesSelector).mockImplementation(((select: (n: unknown) => unknown) => select(nodes)) as never);
+}
 
 describe('MergeBanner', () => {
   beforeEach(() => {
@@ -77,7 +81,7 @@ describe('MergeBanner', () => {
     ensureCompleteHistory.mockResolvedValue({});
     vi.mocked(chatStoreModule.useChatActions).mockReturnValue({ ensureCompleteHistory } as never);
     vi.mocked(chatStoreModule.useChatStore).mockReturnValue(makeStore() as never);
-    vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(makeNodes() as never);
+    showNodes(makeNodes() as never);
     vi.mocked(mergePreambleModule.estimateMergePreambleTokens).mockReturnValue(0);
   });
 
@@ -91,7 +95,7 @@ describe('MergeBanner', () => {
   });
 
   it('renders nothing when node already has messages (first message sent)', () => {
-    vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(
+    showNodes(
       makeNodes({
         'n-merge': {
           id: 'n-merge',
@@ -130,14 +134,14 @@ describe('MergeBanner', () => {
     ensureCompleteHistory.mockReturnValue(new Promise<void>((resolve) => { release = resolve; }));
     vi.mocked(mergePreambleModule.estimateMergePreambleTokens).mockReturnValue(40_000);
     const placeholder = makeNodes({ 'n-2': { id: 'n-2', title: 'Thread B', messages: [], messagesLoaded: false } });
-    vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(placeholder as never);
+    showNodes(placeholder as never);
 
     const { rerender } = render(<MergeBanner nodeId="n-merge" />);
     expect(ensureCompleteHistory).toHaveBeenCalledWith(['n-2']);
     expect(screen.queryByRole('alert')).toBeNull();
 
     // Loaded: the store now holds its whole history.
-    vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(makeNodes() as never);
+    showNodes(makeNodes() as never);
     await act(async () => { release(); });
     rerender(<MergeBanner nodeId="n-merge" />);
     expect(screen.getByRole('alert')).toBeTruthy();
@@ -147,7 +151,7 @@ describe('MergeBanner', () => {
   it('estimates what it has when the history cannot be loaded', async () => {
     ensureCompleteHistory.mockRejectedValue(new Error('offline'));
     vi.mocked(mergePreambleModule.estimateMergePreambleTokens).mockReturnValue(40_000);
-    vi.mocked(chatStoreModule.useChatNodesSnapshot).mockReturnValue(
+    showNodes(
       makeNodes({ 'n-2': { id: 'n-2', title: 'Thread B', messages: [], messagesLoaded: false } }) as never,
     );
     render(<MergeBanner nodeId="n-merge" />);

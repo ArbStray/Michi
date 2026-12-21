@@ -23,6 +23,12 @@ export interface McpToolBridgeOpts {
      * When absent, all discovered tools are included.
      */
     allowedTools?: ReadonlySet<string>;
+    /**
+     * Server order for the tool list (the configured order); servers it does
+     * not name follow in connection order. Keeps tool definitions, and so
+     * the prompt prefix, stable however servers finish connecting.
+     */
+    serverOrder?: readonly string[];
 }
 
 /** Preserve external JSON Schema verbatim. Adding a purpose property changes
@@ -155,10 +161,13 @@ export function renderDeferredMcpSection(tools: readonly any[]): string | undefi
  * servers. Returns an array that can be spread into the buildPiTools result.
  */
 export function buildMcpToolsForPi(opts: McpToolBridgeOpts): any[] {
-    const { mcpManager, Type, allowedTools } = opts;
+    const { mcpManager, Type, allowedTools, serverOrder = [] } = opts;
     const tools: any[] = [];
+    const connected = mcpManager.connectedServers();
+    const servers = [...serverOrder.filter((name) => connected.includes(name)),
+        ...connected.filter((name) => !serverOrder.includes(name))];
 
-    for (const serverName of mcpManager.connectedServers()) {
+    for (const serverName of servers) {
         const mcpTools = mcpManager.listTools(serverName);
         for (const mcpTool of mcpTools) {
             // Pi's regular tool executor cannot own MCP task streams.

@@ -38,9 +38,7 @@
   font: inherit;
   cursor: pointer;
 }
-@media (hover: hover) {
-  .sb-branch-more button:hover { color: var(--term-fg); }
-}
+.sb-branch-more button:hover { color: var(--term-fg); }
 .sb-branch-more button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .sb-inner-state {
   position: absolute;

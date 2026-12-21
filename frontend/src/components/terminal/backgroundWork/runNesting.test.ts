@@ -43,6 +43,14 @@ describe('runsNestedUnderCards', () => {
     expect([...runsNestedUnderCards([{ id: 'agent', kind: 'agent' }, { id: 'grandchild', kind: 'agent' }], index)]).toEqual(['grandchild']);
     expect(runsNestedUnderCards([{ id: 'agent', kind: 'agent' }], null).size).toBe(0);
   });
+
+  it('keeps the row of a Run its card draws itself: none of the card\'s Runs is that one', () => {
+    const compare = startedCompareRun({ id: 'cmp', nodes: [...startedCompareRun().nodes, { id: 'node-synth', kind: 'agent', title: 'synth', status: 'queued', open: { run: 'synth' } }] });
+    const nested = runsNestedUnderCards([
+      { id: 'cmp', kind: 'workflow', draws: workflowCardDraws(compare) }, { id: 'agent', kind: 'agent' }, { id: 'synth', kind: 'agent' },
+    ], index);
+    expect([...nested]).toEqual(['agent']);
+  });
 });
 
 describe('nestedRuns', () => {

@@ -334,8 +334,8 @@ type HighFreqAction = Extract<ChatAction, { type: (typeof HIGH_FREQ_TYPES)[numbe
  * High-frequency action types: streamed tokens, heartbeats, tool progress.
  * Each writes its own node alone, held by the nodes ref (HeldNodeWrites) until
  * something reads the whole map, and none advances the structure version.
- * A node someone subscribes to (an open pane, a work card) renders once per
- * animation frame; the others render together every
+ * A node's own subscribers (an open pane, a work card) render it once per
+ * animation frame; whole-map readers see every streamed write together every
  * UNWATCHED_STREAM_RENDER_MS. Locked by chatReducers.structural.test.ts — if
  * you add a new type here, that test verifies it does not mutate any
  * structural field, and that it writes its own node alone.
@@ -347,9 +347,9 @@ function isHighFreqAction(action: ChatAction): action is HighFreqAction {
 }
 
 /**
- * How long streamed writes to nodes nobody subscribes to wait before they
- * render: whole-map readers (the sidebar, Home) need their turn's start and
- * end, which are not streamed, not each token.
+ * How long streamed writes wait before whole-map readers (the sidebar, Home,
+ * Map) see them: they need a turn's start and end, which are not streamed,
+ * not each token. A node's own subscribers see each write in the next frame.
  */
 export const UNWATCHED_STREAM_RENDER_MS = 250;
 
@@ -385,6 +385,12 @@ const ChatContext = createContext<ExtendedChatContextValue | null>(null);
 interface ChatNodeStoreValue {
   getNode: (nodeId: string) => ChatNodeState | undefined;
   getNodes: () => Record<string, ChatNodeState>;
+  /**
+   * The map whole-map readers last rendered, without the streamed writes held
+   * since (HeldNodeWrites.settled): for render-time selectors, which a
+   * streamed frame may re-render but must not make build the map.
+   */
+  getSettledNodes: () => Record<string, ChatNodeState>;
   subscribeNode: (nodeId: string, listener: () => void) => () => void;
   /** Subscribe to ANY node change. Listener fires once per `nodes` reference flip. */
   subscribe: (listener: () => void) => () => void;
@@ -911,6 +917,7 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     () => ({
       getNode: (nodeId) => heldWritesRef.current!.node(nodeId),
       getNodes: () => nodesRef.current,
+      getSettledNodes: () => heldWritesRef.current!.settled(),
       subscribeNode: (nodeId, listener) => {
         let listeners = nodeSubscribersRef.current.get(nodeId);
         if (!listeners) {
@@ -1150,29 +1157,40 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
     if (unwatchedRenderTimer.current !== null) clearTimeout(unwatchedRenderTimer.current);
   }, []);
 
-  // A streamed write renders in the next animation frame when someone
-  // subscribes to its node, else with the other unwatched ones. Either render
-  // reads nodesRef.current, which puts every held write into one new map.
-  const renderStreamedWrite = useCallback((nodeId: string) => {
-    if (nodeSubscribersRef.current.has(nodeId)) {
-      if (rafPending.current) return;
-      rafPending.current = true;
-      requestAnimationFrame(() => {
-        rafPending.current = false;
-        if (unwatchedRenderTimer.current !== null) {
-          clearTimeout(unwatchedRenderTimer.current);
-          unwatchedRenderTimer.current = null;
-        }
-        setNodes(nodesRef.current);
-      });
-      return;
-    }
+  const frameNodeIds = React.useRef(new Set<string>());
+
+  // Whole-map readers (the sidebar, Home, Map) get streamed writes together
+  // every UNWATCHED_STREAM_RENDER_MS: reading nodesRef.current puts every held
+  // write into one new map, and ChatProvider's render walks all of it.
+  const publishHeldWritesSoon = useCallback(() => {
     if (unwatchedRenderTimer.current !== null) return;
     unwatchedRenderTimer.current = setTimeout(() => {
       unwatchedRenderTimer.current = null;
       setNodes(nodesRef.current);
     }, UNWATCHED_STREAM_RENDER_MS);
   }, []);
+
+  // The subscribers of a streamed node (an open pane, a work card) render it
+  // in the next animation frame, reading the held write (getNode) without
+  // building the map, so a frame costs the same however many nodes the
+  // workspaces hold. A hidden page runs no frames, and publishes nothing
+  // until it shows again.
+  const renderStreamedWrite = useCallback((nodeId: string) => {
+    if (!nodeSubscribersRef.current.has(nodeId)) {
+      publishHeldWritesSoon();
+      return;
+    }
+    frameNodeIds.current.add(nodeId);
+    if (rafPending.current) return;
+    rafPending.current = true;
+    requestAnimationFrame(() => {
+      rafPending.current = false;
+      const ids = [...frameNodeIds.current];
+      frameNodeIds.current.clear();
+      notifyNodeSubscribers(ids);
+      publishHeldWritesSoon();
+    });
+  }, [notifyNodeSubscribers, publishHeldWritesSoon]);
 
   const dispatch = useCallback((a: ChatAction) => {
     // A streamed action writes its own node alone: reduce that node, hold it,
@@ -4938,7 +4956,7 @@ export function useOptionalNodesSelector<T>(
 }
 
 function useNodesSelection<T>(
-  store: Pick<ChatNodeStoreValue, 'getNodes' | 'subscribe'>,
+  store: Pick<ChatNodeStoreValue, 'getSettledNodes' | 'subscribe'>,
   selector: (nodes: Record<string, ChatNodeState>) => T,
   equalityFn: (a: T, b: T) => boolean,
 ): T {
@@ -4960,7 +4978,10 @@ function useNodesSelection<T>(
   equalityRef.current = equalityFn;
 
   const getSnapshot = useCallback(() => {
-    const nodes = store.getNodes();
+    // Its subscribers hear of every published map (the commit effect), and a
+    // published map holds every write so far; between them a render reads the
+    // published map, so a streamed frame that re-renders this builds nothing.
+    const nodes = store.getSettledNodes();
     const last = lastRef.current;
     if (last && last.nodes === nodes) return last.value;
     const value = selectorRef.current(nodes);
@@ -5014,7 +5035,7 @@ export function useOptionalStructuralSelector<T>(
 
 const NO_NODES: Record<string, ChatNodeState> = {};
 const NO_STRUCTURE_CHANGES = () => () => {};
-const EMPTY_NODE_STORE: Pick<ChatNodeStoreValue, 'getNodes' | 'subscribe'> = { getNodes: () => NO_NODES, subscribe: NO_STRUCTURE_CHANGES };
+const EMPTY_NODE_STORE: Pick<ChatNodeStoreValue, 'getSettledNodes' | 'subscribe'> = { getSettledNodes: () => NO_NODES, subscribe: NO_STRUCTURE_CHANGES };
 
 function useStructuralSelection<T>(
   store: ChatNodeStoreValue | null,

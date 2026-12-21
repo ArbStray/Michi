@@ -14,6 +14,7 @@ import type { ThreadMessageSource } from './threadMessage';
 import type { AgentRunWakeSource } from './agentRunWake';
 import type { CrWakeSource } from './crWake';
 import type { StartedFromSource } from './startedFrom';
+import type { HandoffReceipt } from './handoffReceipt';
 import { isFormFieldValue, parseFormField, type FormField, type FormFieldValue } from './formField';
 import type { AutoContinuePlan, AutoContinueSource, TurnEndMark } from './turnEnd';
 import type { SkillMessageMetadata } from './skills';
@@ -41,6 +42,8 @@ export interface RedoneMessageSource {
 }
 
 export interface DurableMessageMetadata {
+  /** On the first user message sent into a rebuilt runtime context. */
+  handoffReceipt?: HandoffReceipt;
   /** This user message answers a block a reply showed; the transcript draws it as one line under that reply, its text a click away. */
   blockAnswer?: BlockAnswerSource;
   /** Server-generated scheduled input; excluded from ordinary conversation increments. */

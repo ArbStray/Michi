@@ -172,6 +172,12 @@ test('SSH commands and remote git clones leave the host key policy to ssh_config
   }
 });
 
+test('the first install keeps its packages in the build cache its updates use', () => {
+  // Updates build under releases/, where scripts/remote-setup.mjs finds $root/build-cache itself.
+  assert.match(buildRemoteInstallScript('ssh://git.example/pkg/Michi', 'dev'),
+    /MICHI_BUILD_CACHE="\$root\/build-cache" npm run remote:setup/);
+});
+
 test('aborting SSH settles promptly, retains output and redacts split protocol and private-key lines', async () => {
   const old = process.env.MICHI_SSH_BIN;
   const file = path.join(dataDir, 'stuck-ssh');

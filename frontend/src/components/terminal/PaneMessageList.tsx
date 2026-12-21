@@ -55,6 +55,7 @@ import { collabFoldWords, planCollabFolds, type CollabFold } from './collabFold'
 import { TranscriptHeaderMessageContext } from './transcriptHeaderMessage';
 import type { PaneCapabilities } from './paneCapabilities';
 import { formatMessageTime, shouldShowMessageTime } from '../../lib/messageTime';
+import { HandoffReceipt } from './HandoffReceipt';
 
 
 const clockTime = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : undefined);
@@ -628,6 +629,7 @@ function PaneMessageListInner({
           <InheritedHistoryDivider inheritedCount={inheritedCount} forkedFromNodeId={node.forkedFromNodeId} />
         )}
         {time !== undefined && <MessageTimeDivider createdAt={time} />}
+        {isUser && m.handoffReceipt && <HandoffReceipt receipt={m.handoffReceipt} />}
         <div
           data-msg-id={ghost ? undefined : m.id}
           data-role={m.role}

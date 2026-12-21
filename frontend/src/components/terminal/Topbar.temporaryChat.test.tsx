@@ -46,7 +46,7 @@ const NODES: Record<string, ChatNodeState> = {
 };
 const STORE = {
   getNode: (id: string) => NODES[id],
-  getNodes: () => NODES,
+  getNodes: () => NODES, getSettledNodes: () => NODES,
   subscribeNode: () => () => {},
   subscribe: () => () => {},
   getStructureVersion: () => 0,

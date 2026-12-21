@@ -1,3 +1,4 @@
+import { clearSessionHandoffReceipt, sessionHandoffReceipt } from '../services/handoffReceipt';
 import { canStartTurn, canSteerTurn, compactionAdmission, type TurnActivity } from 'michi-runtime/internal/core/turnAdmission';
 import { randomUUID } from "node:crypto";
 import {
@@ -665,6 +666,8 @@ export class ChatHub {
       this.cancelRequestedAt.delete(turnId);
       throw new Error(`turn ${turnId} was cancelled before it started`);
     }
+    const handoffReceipt = sessionHandoffReceipt(args.session);
+    const userMetadata = handoffReceipt ? { ...args.userMetadata, handoffReceipt } : args.userMetadata;
     const assistantId = userTurnAssistantId(args.nodeId, turnId);
     const log = createTurnLog(this.core, {
       chatId: args.chatId,
@@ -673,7 +676,7 @@ export class ChatHub {
       nodeId: args.nodeId,
       wireText: args.text,
       displayText: args.displayText ?? args.text,
-      userMetadata: args.userMetadata,
+      userMetadata,
       selfInitiated: false,
       ownerUserId: args.ownerUserId ?? null,
     });
@@ -686,6 +689,7 @@ export class ChatHub {
     // execution and the visible turn_start frame.
     const persistStartedAt = Date.now();
     await this.persistence.begin(log.snapshot);
+    if (handoffReceipt) clearSessionHandoffReceipt(args.session);
     logInfo('turn begin committed', log, {
       durationMs: Date.now() - persistStartedAt,
       runtimeId: args.session.runtimeId,
@@ -702,7 +706,7 @@ export class ChatHub {
         assistantId,
         nodeId: args.nodeId,
         userText: args.displayText ?? args.text,
-        ...(args.userMetadata ? { userMetadata: args.userMetadata } : {}),
+        ...(userMetadata ? { userMetadata } : {}),
         startedAt: log.snapshot.startedAt,
       },
     }, false);

@@ -207,7 +207,7 @@ function runCards(works: readonly BackgroundWork[], backendConnectionId: string)
   const cards: RunCard[] = [];
   for (const work of works) {
     for (const item of work.workflows) {
-      if (item.run.backendConnectionId === backendConnectionId) cards.push({ id: item.run.value.id, kind: 'workflow' });
+      if (item.run.backendConnectionId === backendConnectionId) cards.push({ id: item.run.value.id, kind: 'workflow', draws: workflowCardDraws(item.run.value) });
     }
     for (const item of work.subagents) {
       const id = agentRunIdOf(item, backendConnectionId);

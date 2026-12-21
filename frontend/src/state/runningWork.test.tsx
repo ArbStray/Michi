@@ -46,7 +46,7 @@ function nodeStore(initial: Record<string, ChatNodeState>) {
   let nodeSubscriptions = 0;
   const value = {
     getNode: (id: string) => nodes[id],
-    getNodes: () => nodes,
+    getNodes: () => nodes, getSettledNodes: () => nodes,
     subscribeNode: (id: string, listener: () => void) => {
       let set = nodeListeners.get(id);
       if (!set) nodeListeners.set(id, set = new Set());

@@ -7,14 +7,12 @@ import * as codexText from './hostText/codex';
 
 /**
  * Michi's wording for the Codex adapter (CodexAdapterOptions.hostText): the
- * turn-metadata rules and the title thread's
- * instructions and input. Each member reads hostText/codex.ts (or
+ * title thread's instructions and input. Each member reads hostText/codex.ts (or
  * titleGeneration) through its module object at every call, so test stubs
  * of those exports still apply.
  */
 export function michiCodexHostText(): CodexHostText {
   return {
-    turnMetadataInstruction: (...args) => codexText.buildCodexTurnMetadataInstruction(...args),
     titleInstructions: () => codexText.TITLE_INSTRUCTIONS,
     titleInput: (text, context) => titleGeneration.buildTitleInput(text, context),
   };

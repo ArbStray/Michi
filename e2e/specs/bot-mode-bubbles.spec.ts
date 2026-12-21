@@ -30,11 +30,11 @@ test.describe('desktop', () => {
 
     const reply = await look(chat.locator('.terminal-message-assistant > .prose').first());
     expect(reply.bg).not.toBe(CLEAR);
-    expect(reply.radius).toBe('4px');
+    expect(reply.radius).toBe('12px');
     const mine = await look(chat.locator('.terminal-message-user').first());
     expect(mine.rule).toBe('0px');
-    expect(mine.radius).toBe('4px');
-    expect(mine.radiusEnd).toBe('4px');
+    expect(mine.radius).toBe('12px');
+    expect(mine.radiusEnd).toBe('12px');
     expect(mine.bg).not.toBe(CLEAR);
     expect(mine.bg).not.toBe(reply.bg);
     // What the Bot did and the message's actions stay on the pane.
@@ -52,7 +52,8 @@ test.describe('desktop', () => {
     const pane = page.locator('.terminal-pane[data-node-id="ordinary"]');
     await expect(pane.locator('.terminal-message-assistant > .prose')).toContainText('Ordinary conversation history stays here.');
     expect((await look(pane.locator('.terminal-message-assistant > .prose').first())).bg).toBe(CLEAR);
-    expect((await look(pane.locator('.terminal-message-user').first())).rule).toBe('2px');
+    // An ordinary pane's message keeps Michi's 4px corner (its rule went in 5c921af65).
+    expect((await look(pane.locator('.terminal-message-user').first())).radius).toBe('4px');
   });
 });
 
@@ -91,12 +92,12 @@ for (const palette of ['bone', 'slate', 'white', 'monokai', 'gruvbox', 'black'])
 test.describe('phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the phone rounds both bubbles by 8px', async ({ page }) => {
+  test('the phone rounds both bubbles by 12px, as the desktop does (owner 2026-12-20)', async ({ page }) => {
     await bootBots(page, createBotsMock());
     await openBots(page);
     const chat = page.locator('.bot-mode[data-layout="phone"] .bot-mode__body:visible').first();
     await expect(chat.locator('.terminal-message-assistant > .prose')).toContainText('Builder main chat history stays here.');
-    expect((await look(chat.locator('.terminal-message-assistant > .prose').first())).radius).toBe('8px');
-    expect((await look(chat.locator('.terminal-message-user').first())).radius).toBe('8px');
+    expect((await look(chat.locator('.terminal-message-assistant > .prose').first())).radius).toBe('12px');
+    expect((await look(chat.locator('.terminal-message-user').first())).radius).toBe('12px');
   });
 });

@@ -579,7 +579,8 @@ export default function CommandPalette({
       open
       onClose={onClose}
       aria-label="Command palette"
-      width={620}
+      width={720}
+      maxHeight="min(78vh, 720px)"
       anchor="top"
       motion="enter"
     >

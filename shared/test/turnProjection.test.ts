@@ -227,6 +227,14 @@ test('the branch overview is the last unquoted one-line marker with text', () =>
   assert.equal(extractBranchOverview('Use `[BRANCH-OVERVIEW: example]`.\n[BRANCH-OVERVIEW: real]'), 'real');
   assert.equal(extractBranchOverview('[BRANCH-OVERVIEW: first]\nBody.\n[BRANCH-OVERVIEW: last ]'), 'last');
   assert.equal(extractBranchOverview('[BRANCH-OVERVIEW: kept]\n[BRANCH-OVERVIEW:   ]'), 'kept');
+  // GPT models drop the `]` of the very last line; the visible answer already hides that line.
+  const open = 'Answer.\n[FOLLOW-UP 3/3: Why?]\n[BRANCH-OVERVIEW: Defined a hash map, covering collisions.';
+  assert.equal(extractBranchOverview(open), 'Defined a hash map, covering collisions.');
+  assert.equal(finalizeTurnContent(open), 'Answer.');
+  assert.equal(extractBranchOverview('Answer.\n[BRANCH-OVERVIEW: early]\nMore text.\n[BRANCH-OVERVIEW: last\n'), 'last');
+  assert.equal(extractBranchOverview('[BRANCH-OVERVIEW: closed]\nThen prose.'), 'closed');
+  assert.equal(extractBranchOverview('Body.\n[BRANCH-OVERVIEW: open\nNext line.'), null);
+  assert.equal(extractBranchOverview('Quote `[BRANCH-OVERVIEW: sample'), null);
   assert.deepEqual(extractTurnMetadata('[BRANCH-OVERVIEW: first]\n[BRANCH-OVERVIEW: last]'), { branchOverview: 'last' });
 });
 

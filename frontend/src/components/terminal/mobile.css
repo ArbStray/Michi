@@ -64,10 +64,6 @@
 .mobile-branch-flight { position: fixed; left: -16px; top: -16px; z-index: var(--z-toast); display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ui-radius-pill); background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); box-shadow: var(--term-float-shadow); opacity: 0; pointer-events: none; }
 
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .terminal-composer, .workflow-run-card, .mm-card, .background-workflow-card, .background-subagent-card,
-  .shell-notice, .shell-notice-tab, .t-branch-anchors-list, .interrupted-notice-list {
-    --term-composer-radius: calc(var(--ui-radius) * 2);
-  }
   /* In flow, like the right cluster. Laid over Zone 2's painted background,
      iOS Safari stopped drawing it after the page beneath changed (a send
      from Home, closing Background work) while the in-flow right cluster

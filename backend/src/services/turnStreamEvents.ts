@@ -100,22 +100,57 @@ export function lastTurnStreamEvent(db: DbPrimitives, turnId: string): { seq: nu
 }
 
 /**
- * The retention sweep's step (services/dataRetention.ts): the rows of turns
- * that ended more than TURN_STREAM_EVENTS_KEPT_MS ago, `limit` turns at a
- * time, each turn's rows in one transaction. An active turn keeps its rows.
+ * The most rows one call of pruneTurnStreamEvents deletes, so a batch of the
+ * retention sweep stays short. A turn holds up to 13,265 rows (6 MB, on
+ * 2026-12-21), and deleting one whole held the event loop for up to 6 s on the
+ * owner's data.db.
  */
-export function pruneTurnStreamEvents(db: DbPrimitives, now: number, limit: number): { changed: number; more: boolean } {
-  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit < 1) throw new RangeError('Invalid turn stream events retention batch');
-  const cutoff = now - TURN_STREAM_EVENTS_KEPT_MS;
-  const turns = db.all<{ turn_id: string }>(`SELECT t.turn_id FROM turns t
-    WHERE t.status <> 'active' AND COALESCE(t.completed_at, t.updated_at) <= ?
-      AND EXISTS (SELECT 1 FROM turn_stream_events e WHERE e.turn_id = t.turn_id)
-    ORDER BY COALESCE(t.completed_at, t.updated_at), t.turn_id LIMIT ?`, cutoff, limit + 1);
-  const more = turns.length > limit;
-  let changed = 0;
-  for (const { turn_id } of turns.slice(0, limit)) {
-    changed += db.runInTransaction(() => db.run(`DELETE FROM turn_stream_events WHERE turn_id = ?
-      AND EXISTS (SELECT 1 FROM turns WHERE turn_id = ? AND status <> 'active')`, turn_id, turn_id).changes > 0 ? 1 : 0);
+export const TURN_STREAM_EVENTS_ROWS_PER_BATCH = 200;
+
+// The turns that still hold rows, found from the rows' own key with one index
+// seek per turn instead of a scan of every turn: 57 of 10,697 on 2026-12-21.
+const PRUNABLE_TURNS_SQL = `WITH RECURSIVE held(turn_id) AS (
+    SELECT (SELECT turn_id FROM turn_stream_events ORDER BY turn_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT turn_id FROM turn_stream_events WHERE turn_id > held.turn_id ORDER BY turn_id LIMIT 1)
+    FROM held WHERE held.turn_id IS NOT NULL)
+  SELECT t.turn_id FROM held JOIN turns t ON t.turn_id = held.turn_id
+  WHERE t.status <> 'active' AND COALESCE(t.completed_at, t.updated_at) <= ?
+  ORDER BY COALESCE(t.completed_at, t.updated_at), t.turn_id LIMIT ?`;
+
+/**
+ * The retention sweep's step (services/dataRetention.ts): the rows of turns
+ * that ended more than TURN_STREAM_EVENTS_KEPT_MS ago, oldest turn first, at
+ * most `limit` turns and `rowLimit` rows a call. A turn's rows go newest
+ * first, so the first transaction takes its done or error and its replay is
+ * unavailable (turnStreamReplayState) before the rest go in later calls.
+ * `changed` counts the turns left without rows. An active turn keeps its rows.
+ */
+export function pruneTurnStreamEvents(
+  db: DbPrimitives,
+  now: number,
+  limit: number,
+  rowLimit = TURN_STREAM_EVENTS_ROWS_PER_BATCH,
+): { changed: number; more: boolean } {
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(rowLimit) || rowLimit < 1) {
+    throw new RangeError('Invalid turn stream events retention batch');
   }
-  return { changed, more };
+  const cutoff = now - TURN_STREAM_EVENTS_KEPT_MS;
+  const turns = db.all<{ turn_id: string }>(PRUNABLE_TURNS_SQL, cutoff, limit + 1);
+  let changed = 0;
+  let budget = rowLimit;
+  for (const { turn_id } of turns.slice(0, limit)) {
+    if (budget === 0) return { changed, more: true };
+    const wanted = budget;
+    const deleted = db.runInTransaction(() => db.run(`DELETE FROM turn_stream_events WHERE turn_id = ?
+      AND seq IN (SELECT seq FROM turn_stream_events WHERE turn_id = ? ORDER BY seq DESC LIMIT ?)
+      AND EXISTS (SELECT 1 FROM turns WHERE turn_id = ? AND status <> 'active')`, turn_id, turn_id, wanted, turn_id).changes);
+    budget -= deleted;
+    if (deleted === 0) continue;
+    if (deleted === wanted && db.get('SELECT 1 AS held FROM turn_stream_events WHERE turn_id = ? LIMIT 1', turn_id)) {
+      return { changed, more: true };
+    }
+    changed += 1;
+  }
+  return { changed, more: turns.length > limit };
 }

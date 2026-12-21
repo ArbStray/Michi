@@ -275,6 +275,24 @@ test('retention drops a turn\'s rows a day after it ended; receipts, active turn
   assert.deepEqual(rows().map(row => row.event_id), ['active:0']);
 });
 
+test('retention deletes a long turn a bounded number of rows a call, newest first, so its replay is gone from the first', () => {
+  const frames = Array.from({ length: 6 }, (_, seq) => event(seq, seq % 2 ? 'thought' : 'chunk', `t${seq}`, 'long'));
+  runTurn('long', [...frames, event(6, 'done', '', 'long')]);
+  runTurn('short', [event(0, 'done', '', 'short')]);
+  getDb().prepare("UPDATE turns SET completed_at = 1000 WHERE turn_id = 'long'").run();
+  getDb().prepare("UPDATE turns SET completed_at = 2000 WHERE turn_id = 'short'").run();
+  assert.equal(rows().length, 8);
+  assert.ok(getTurnStreamReplay('one', 'long', 0));
+  const now = 2_000 + TURN_STREAM_EVENTS_KEPT_MS;
+
+  assert.deepEqual(pruneTurnStreamEvents(mainThreadDb, now, 20, 3), { changed: 0, more: true });
+  assert.deepEqual(rows().map(row => row.event_id), ['long:0', 'long:1', 'long:2', 'long:3', 'short:0']);
+  assert.equal(getTurnStreamReplay('one', 'long', 0), null, 'the done went first');
+  assert.deepEqual(pruneTurnStreamEvents(mainThreadDb, now, 20, 3), { changed: 0, more: true });
+  assert.deepEqual(pruneTurnStreamEvents(mainThreadDb, now, 20, 3), { changed: 2, more: false });
+  assert.deepEqual(rows(), []);
+});
+
 test('tree deletion removes only its own event rows across merge, link and digest-source edges', () => {
   // Both trees in one workspace, but their turns are independently owned.
   getDb().prepare('UPDATE trees SET workspace_id = ? WHERE id = ?').run('ws-one', 'tree-two');

@@ -677,7 +677,7 @@
   display: grid;
   flex: none;
   grid-template-columns: 236px minmax(0, 1fr);
-  height: min(740px, calc(100vh - 96px));
+  height: min(820px, calc(100vh - 96px));
   min-height: 0;
 }
 /* The whole window is one sheet of the overlay glass (ModalShell's .term-glass,

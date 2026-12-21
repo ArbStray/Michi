@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { extractBranchOverview, finalizeTurnContent, stripTurnMetadataSentinels } from 'michi-shared';
 import assert from 'node:assert/strict';
 
 import fs from 'node:fs';
@@ -548,11 +549,23 @@ test('Codex disabled follow-ups keep the overview without follow-up output', asy
   await new Promise<void>((resolve) => setImmediate(resolve));
   await callbacks.onSpawnBranches([{ title: 'Child', prompt: 'Continue without follow-ups.' }]);
   assert.equal(branchRequests[0]?.enableFollowUps, false, 'actual child callback inherits disabled follow-ups');
-  callbacks.onSetBranchOverview(' Overview remains required. ');
+  assert.equal(callbacks.onSetBranchOverview, undefined);
+  const answer = 'Visible answer.\n[BRANCH-OVERVIEW: Overview remains required.]';
+  for (const delta of answer) {
+    (client as any)._emit('disabled-metadata', 'item/agentMessage/delta', { itemId: 'answer', delta });
+  }
   (client as any)._emit('disabled-metadata', 'turn/completed', { threadId: 'disabled-metadata', turn: { status: 'completed' } });
   await pending;
   assert.equal(events.some((event) => hostPayload(event, 'follow_ups') || hostPayload(event, 'follow_ups_status')), false);
-  assert.equal(events.map((event) => hostPayload(event, 'branch_overview')).find(Boolean)?.overview, 'Overview remains required.');
+  let raw = '';
+  for (const event of events) {
+    if (event.kind !== 'chunk') continue;
+    raw += event.text;
+    assert.equal(stripTurnMetadataSentinels(raw).trim(), 'Visible answer.'.slice(0, Math.min(raw.length, 15)).trim());
+  }
+  assert.equal(raw, answer);
+  assert.equal(finalizeTurnContent(raw), 'Visible answer.');
+  assert.equal(extractBranchOverview(raw), 'Overview remains required.');
   await session.dispose();
 });
 

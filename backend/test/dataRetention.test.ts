@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { closeDb, initDb } from '../src/services/db';
 import { reclaimFreePagesStep } from '../src/services/dbCompaction';
-import { runRetentionSweep, type RetentionStep } from '../src/services/dataRetention';
+import { RECLAIM_STEP_MS, runRetentionSweep, type RetentionStep } from '../src/services/dataRetention';
 
 const MIB = 1024 * 1024;
 let dataDir: string;
@@ -88,6 +88,29 @@ test('freed pages go back a step at a time until none are left', async () => {
   const result = await runRetentionSweep([], { pause: async () => {} });
   assert.equal(result.reclaimedPages, before - 2048);
   assert.equal(freePages(db), 0);
+});
+
+test('each reclaim step sizes itself to about RECLAIM_STEP_MS, on a slow file as on a fast one', async () => {
+  // 1.5 ms a page is the owner's data.db at its slowest (256 pages took up to 442 ms on 2026-12-21).
+  for (const msPerPage of [1.5, 0.05]) {
+    let clock = 0;
+    let free = 20_000;
+    const steps: number[] = [];
+    const result = await runRetentionSweep([], {
+      pause: async () => {},
+      clock: () => clock,
+      reclaim: (maxPages) => {
+        const freedPages = Math.min(maxPages, free);
+        free -= freedPages;
+        clock += freedPages * msPerPage;
+        steps.push(freedPages * msPerPage);
+        return { freedPages, remainingPages: free };
+      },
+    });
+    assert.equal(result.reclaimedPages, 20_000);
+    assert.ok(Math.max(...steps) <= RECLAIM_STEP_MS * 1.25, `${msPerPage} ms a page: longest step ${Math.max(...steps)} ms`);
+    assert.ok(steps.length < 20_000 / 8, 'steps grow when pages are cheap');
+  }
 });
 
 test('a start reclaims at most 256 MiB of free pages and leaves the rest to the sweep', (t) => {

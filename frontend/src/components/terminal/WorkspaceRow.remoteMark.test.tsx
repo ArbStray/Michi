@@ -80,8 +80,8 @@ describe('WorkspaceRow remote mark', () => {
   });
 
   it('a local workspace has no mark and its row is named by its name alone', () => {
-    mount(project('Demo workspace'));
-    expect(screen.getByRole('button', { name: 'Demo workspace' })).toBeTruthy();
+    mount(project('Project Config'));
+    expect(screen.getByRole('button', { name: 'Project Config' })).toBeTruthy();
     expect(screen.queryByTestId('workspace-remote-mark')).toBeNull();
   });
 });

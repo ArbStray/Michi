@@ -73,7 +73,7 @@ const SELF_SCOPED = new Set([
     'read_conversation_updates', 'list_panes', 'inspect_pane', 'read_pane_output', 'wait_pane',
     'read_home', 'list_pages', 'read_page', 'read_database', 'list_page_components', 'read_page_component', 'list_tasks',
     'list_scheduled_jobs', 'list_agents', 'check_agent', 'wait_agent', 'list_artifacts', 'search_artifacts', 'delete_artifact', 'start_conversation',
-    'set_branch_overview', 'set_follow_ups', 'report_conversation_no_change',
+    'set_follow_ups', 'report_conversation_no_change',
     'ask_user', 'show_blocks', 'show_to_user', 'send_to_thread', 'memory_search', 'memory_save', 'memory_update', 'memory_delete',
     'list_ready_models', 'propose_multi_model_plan', 'propose_delegation_policy',
     'companion_items', 'companion_item', 'companion_check_now', 'companion_triage_item', 'companion_update_item', 'companion_save_notes',

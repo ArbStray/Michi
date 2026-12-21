@@ -101,21 +101,11 @@ for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's His
   await expect(panel.getByText('Saved answer for conversation 5.')).toBeVisible();
   const editor = panel.locator('.terminal-composer [contenteditable="true"]');
   await expect(panel.locator('.terminal-composer')).toHaveCount(1);
-  await expect(panel.getByRole('button', { name: /^Model settings:/ })).toBeEnabled();
-  await expect(panel.getByRole('button', { name: /^Permissions:/ })).toBeVisible();
+  // As a Bot's composer: the model is set in Settings, and no permission chip (owner 2026-12-20).
+  await expect(panel.getByRole('button', { name: /^Model( settings)?:/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: /^Permissions:/ })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Attach file', exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Mention a chat or artifact', exact: true })).toBeVisible();
-  // A model picked in the composer is this conversation's own, not the global settings (fad4308f).
-  await panel.getByRole('button', { name: /^Model settings:/ }).click();
-  const picker = page.getByRole('dialog', { name: 'Model settings', exact: true });
-  await picker.getByRole('button', { name: /^Select model:/ }).click();
-  await picker.getByRole('menuitemradio', { name: 'Model Two', exact: true }).click();
-  await expect.poll(() => modelPatches.at(-1)).toMatchObject({ modelId: 'model-two', nodeId: 'assistant-5' });
-  await expect(panel.getByRole('button', { name: /^Model settings:.*Model Two/ })).toBeVisible();
-  // The picker's Esc is its own (an escape layer): the panel stays.
-  if (await picker.isVisible()) await page.keyboard.press('Escape');
-  await expect(picker).toHaveCount(0);
-  await expect(panel).toBeVisible();
   // The panel is not Pages': it and its draft stay through another area.
   await editor.fill('Keep this draft in conversation 5');
   await page.getByRole('navigation', { name: 'Areas' }).locator('[data-area="conversations"]').click();
@@ -138,6 +128,8 @@ for (const palette of ['bone', 'monokai']) test(`Pages settings, the panel's His
   await expect.poll(async () => (await controlledStreamState(page)).requests.length).toBe(1);
   const request = (await controlledStreamState(page)).requests[0];
   expect(request.url).toContain('assistant-5');
+  // Nothing in the panel changed the conversation's model.
+  expect(modelPatches).toEqual([]);
   expect(request.body.metaAgentContext).toMatchObject({ pageId: 'spaces-home' });
   await expect(panel.getByRole('button', { name: /Stop/ })).toBeVisible();
   await editor.fill('Queue the follow-up');

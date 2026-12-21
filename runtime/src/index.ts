@@ -52,7 +52,7 @@ export {
 // Message metadata and payload types exposed by the runtime event contract.
 export type {
   AgentRunWakeKind, AgentRunWakeSource, ApprovalCall, ArtifactChangePayload, AutoContinueReason, AutoContinueSource,
-  BlockAnswerSource, ChatStreamPayloads, CompanionCheckinKind, CompanionPostChange, CompanionPostChangeAction,
+  BlockAnswerSource, ChatStreamPayloads, HandoffReceipt, CompanionCheckinKind, CompanionPostChange, CompanionPostChangeAction,
   CompanionPostChangeKind, CompanionPostMetadata, CompanionRunKind, CompanionSendSource, CompanionSendVia,
   CompanionTaintDetail, CompanionTurnMetadata, DurableMessageMetadata, RedoneMessageSource, SkillMessageMetadata,
   SkillOrigin, SpawnBranchTopic, StartedFromSource, ThreadMessagePlanSource, ThreadMessageSource, TokenCounts,

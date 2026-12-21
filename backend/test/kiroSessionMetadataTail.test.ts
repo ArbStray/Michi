@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { extractBranchOverview, finalizeTurnContent, stripTurnMetadataSentinels } from 'michi-shared';
 
 import { AcpAgentSession } from 'michi-runtime/internal/adapters/kiro/AcpAgentSession';
 import type { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
@@ -40,6 +41,24 @@ describe('AcpAgentSession metadata completion tail', () => {
             { role: 'user', content: 'hello' },
             { role: 'assistant', content: 'Visible answer.' },
         ]);
+    });
+
+    it('keeps the overview for extraction while every streamed prefix projects without a flash', async () => {
+        const answer = 'Answer.\n[BRANCH-OVERVIEW: Recorded this turn.]';
+        const session = new AcpAgentSession('node-overview', 'session-overview', runtimeWithUpdates([
+            ...[...answer].map(text => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })),
+            { sessionUpdate: 'turn_end', stopReason: 'end_turn' },
+        ]), '/tmp');
+        let raw = '';
+        for await (const event of session.send('hello')) {
+            if (event.kind !== 'chunk') continue;
+            raw += event.text;
+            assert.equal(stripTurnMetadataSentinels(raw).trim(), 'Answer.'.slice(0, Math.min(raw.length, 7)));
+        }
+        assert.equal(raw, answer);
+        assert.equal(finalizeTurnContent(raw), 'Answer.');
+        assert.equal(extractBranchOverview(raw), 'Recorded this turn.');
+        assert.equal(session.getHistory().at(-1)?.content, answer);
     });
 
     it('extracts __tool_use_purpose from object and stringified rawInput', async () => {
