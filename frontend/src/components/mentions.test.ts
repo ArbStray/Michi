@@ -20,4 +20,11 @@ describe('expandMentions', () => {
     expect(expandMentions('@Remote.', [mention])).toBe('@node:remote%3Assh%253Aa%3An-1.');
     expect(mention.refId).toBe('remote:ssh%3Aa:n-1');
   });
+
+  it('turns a selected skill chip into the existing slash invocation', () => {
+    const mention: MentionRecord = {
+      start: 0, end: 7, kind: 'skill', refId: 'skill-review', label: 'review',
+    };
+    expect(expandMentions('@review inspect this', [mention])).toBe('/review inspect this');
+  });
 });

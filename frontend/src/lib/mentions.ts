@@ -9,7 +9,7 @@ import { encodePageMentionToken } from './pageMentionTokens';
  * `link`: a ticket or task a smart link names (its card's New thread), the
  * chip its id and refId its URL, which is what the message carries.
  */
-export type MentionKind = 'context' | 'node' | 'page' | 'link';
+export type MentionKind = 'context' | 'node' | 'page' | 'link' | 'skill';
 
 export interface MentionRecord {
   /** Inclusive: index of the leading '@' in the textarea value. */
@@ -17,7 +17,7 @@ export interface MentionRecord {
   /** Exclusive: index of the first char after the chip body. */
   end: number;
   kind: MentionKind;
-  /** contextId for kind='context'; nodeId for kind='node'; pageId for kind='page'; the URL for kind='link'. */
+  /** contextId for kind='context'; nodeId for kind='node'; pageId for kind='page'; skill id for kind='skill'; the URL for kind='link'. */
   refId: string;
   /** Display label (without leading @). What the chip renders. */
   label: string;
@@ -44,6 +44,10 @@ export function expandMentions(value: string, mentions: MentionRecord[]): string
       out += encodePageMentionToken(m.refId);
     } else if (m.kind === 'link') {
       out += m.refId;
+    } else if (m.kind === 'skill') {
+      // Skills are selected with @ but use the same invocation wire format as
+      // the existing / menu. The following text remains the skill arguments.
+      out += `/${m.label}`;
     } else {
       out += encodeNodeMentionToken(m.refId);
     }

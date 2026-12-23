@@ -92,7 +92,17 @@ function workspaceFolder(
         if (!ownerUserId) throw new NotFoundError(workspace.id);
         return deriveSandboxCwd(ownerUserId, workspace.id);
     }
-    return normalizeWorkspaceCwd(workspace.cwd ?? fallbackCwd);
+    const storedCwd = typeof workspace.cwd === "string" ? workspace.cwd.trim() : "";
+    // Browser directory pickers used to persist only a folder name. It is not
+    // a usable desktop cwd, and resolving it against the backend process cwd
+    // would send the session to an unrelated directory. Treat that legacy
+    // value as missing; an absolute but deleted folder still reaches the
+    // normal WorkspaceFolderError below so users can repair it explicitly.
+    if (storedCwd && !path.isAbsolute(storedCwd)) {
+        log.warn("workspace", "ignoring legacy relative workspace folder", { workspaceId: workspace.id });
+        return normalizeWorkspaceCwd(fallbackCwd);
+    }
+    return normalizeWorkspaceCwd(storedCwd || fallbackCwd);
 }
 
 /**

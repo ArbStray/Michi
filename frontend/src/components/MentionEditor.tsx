@@ -39,7 +39,7 @@ import { MentionEnter, markMentionEnter } from './mentionEnter';
 import { TypedMentionChips } from './typedMentionChips';
 import { mentionMayStartAfter } from '../lib/typedArtifactMentions';
 import { markComposerEscape } from './composerEscape';
-import { ChatIcon } from './terminal/icons';
+import { ChatIcon, SkillIcon } from './terminal/icons';
 import { PageKindGlyph } from './terminal/pageview/PageKindGlyph';
 import { useUnifiedPages } from '../state/unifiedPages';
 import { ensurePageDirectory, pageDirectoryKey, readPageDirectory } from '../state/pages/pageDirectory';
@@ -86,6 +86,7 @@ function adoptPendingDomSelection(view: EditorView): void {
 /** Line glyph for a mention row: chat bubble for nodes, per-kind icon for pages. */
 function MentionGlyph({ item }: { item: AtMentionItem }) {
   if (item.kind === 'node') return <ChatIcon />;
+  if (item.kind === 'skill') return <SkillIcon />;
   return <PageKindGlyph kind={item.pageKind ?? 'page'} />;
 }
 
@@ -604,6 +605,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   const onSwitchAgentRef = useRef(onSwitchAgent);
   const onSlashOpenRef = useRef(onSlashOpen);
   const onSlashPickRef = useRef(onSlashPick);
+  const slashEntriesRef = useRef(slashEntries);
   contextsRef.current = artifacts;
   // Pages, where the backend has them: the directory as held when the menu builds its rows.
   const unifiedPages = useUnifiedPages(pageScope?.backendConnectionId);
@@ -620,6 +622,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   onSwitchAgentRef.current = onSwitchAgent;
   onSlashOpenRef.current = onSlashOpen;
   onSlashPickRef.current = onSlashPick;
+  slashEntriesRef.current = slashEntries;
 
   // The last (value, mentions) WE produced or applied — used to distinguish an
   // echo of our own onChange (skip) from a genuine external change (re-sync).
@@ -689,11 +692,15 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
           items: ({ query }) => {
             mentionQueryRef.current = query;
             const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
-            return buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current());
+            return buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current(), slashEntriesRef.current);
           },
           command: ({ editor: ed, range, props: picked }) => {
             const item = picked as unknown as AtMentionItem;
-            const refId = item.token.replace(/^(?:node|page):/, '');
+            const refId = item.token.replace(/^(?:node|page|skill):/, '');
+            // An @ skill is the visual form of a slash invocation. Keep the
+            // exact row (including its origin/id when names collide) on the
+            // send metadata before the chip replaces the typed query.
+            if (item.kind === 'skill') onSlashPickRef.current?.(item.slashEntry ?? null);
             // The typed `@query` and its on-screen width, read before the
             // insert replaces them, so the chip can grow out of them.
             const typed = ed.state.doc.textBetween(range.from, range.to);
@@ -918,7 +925,7 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
     const query = mentionQueryRef.current;
     if (!pageDirectory || query === null || !popupRef.current) return;
     const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
-    const items = buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current());
+    const items = buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current(), slashEntriesRef.current);
     setSelected(0);
     setPopup((current) => (current ? { ...current, items } : current));
   }, [pageDirectory]);

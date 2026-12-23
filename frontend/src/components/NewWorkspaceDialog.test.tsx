@@ -218,12 +218,14 @@ describe('NewWorkspaceDialog multi-folder', () => {
       configurable: true,
       value: vi.fn().mockResolvedValue({ name: 'browser-project' }),
     });
-    renderDialog();
+    const props = renderDialog();
 
     await act(async () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
 
     expect(screen.getByRole('status').textContent).toContain('cannot link absolute local folders');
+    fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
+    expect(props.onCreate).toHaveBeenCalledWith(undefined, undefined, undefined);
   });
 });

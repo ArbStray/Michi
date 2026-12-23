@@ -159,14 +159,13 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
     const pick = (window as unknown as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
     if (pick) {
       try {
-        const handle = await pick();
-        const entry: FolderEntry = {
-          id: Math.random().toString(36).slice(2, 10),
-          path: handle.name, // Browser can only get the name
-          label: handle.name,
-          addedAt: Date.now(),
-        };
-        setFolders((prev) => [...prev, entry]);
+        await pick();
+        // File System Access deliberately does not expose a host absolute
+        // path. Persisting `handle.name` here creates a workspace that can
+        // never start (the backend rejects non-absolute cwd values). Keep the
+        // selection as a notice only; desktop users can choose the same folder
+        // through Electron's native picker, while browser users can still
+        // create a folder-less workspace instead of poisoning its cwd.
         setFolderNotice(
           'Browsers cannot link absolute local folders. Use the desktop app for full filesystem access.',
         );
@@ -204,13 +203,6 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
     if (relPath) {
       const first = relPath.split('/')[0];
       if (first) {
-        const entry: FolderEntry = {
-          id: Math.random().toString(36).slice(2, 10),
-          path: first,
-          label: first,
-          addedAt: Date.now(),
-        };
-        setFolders((prev) => [...prev, entry]);
         setFolderNotice(
           'Browsers cannot link absolute local folders. Use the desktop app for full filesystem access.',
         );

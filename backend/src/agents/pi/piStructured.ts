@@ -63,8 +63,8 @@ async function completePiText(opts: PiTextOptions): Promise<{ text: string; mode
         credentials.secretAccessKey = creds.secretAccessKey;
       }
     } else {
-      if (!apiKey) throw new Error(`${getProviderInfo(provider)?.name ?? provider} API key not configured`);
-      credentials.apiKey = apiKey;
+      if (!apiKey && !endpoint) throw new Error(`${getProviderInfo(provider)?.name ?? provider} API key not configured`);
+      if (apiKey) credentials.apiKey = apiKey;
       if (endpoint) credentials.fetch = customEndpointFetch(endpoint.baseUrl, 'chat/completions');
     }
     const piMod: any = await abortable(loadPiAi(), controller.signal);

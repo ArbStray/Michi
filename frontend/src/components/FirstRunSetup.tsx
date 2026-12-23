@@ -61,7 +61,7 @@ export default function FirstRunSetup() {
   const activeRuntime = runtimes.find((r) => r.id === status?.runtime);
   const hasModelPicker = status?.capabilities.models === true;
   const provider = status?.providers?.find(item => item.id === status.provider);
-  const needsEndpoint = !!provider?.customEndpoint && (!provider.hasKey || !status?.model);
+  const needsEndpoint = !!provider?.customEndpoint && (!provider.customEndpoint.baseUrl || !status?.model);
   const needsKey = !!status && status.capabilities.apiKeys && (!status.hasRequiredKey || needsEndpoint);
 
   // Hooks must run every render — gate via `enabled`, not early return.

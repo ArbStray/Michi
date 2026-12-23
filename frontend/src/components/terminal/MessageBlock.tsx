@@ -693,8 +693,9 @@ export function highlightMentions(
   contextNames: ReadonlySet<string>,
   nodeMentions?: ReadonlyArray<{ label: string; nodeId: string }>,
   pageMentions?: ReadonlyArray<{ label: string; pageId: string }>,
+  skillMentions?: ReadonlyArray<{ label: string; skillId: string }>,
 ): string {
-  if (contextNames.size === 0 && (!nodeMentions || nodeMentions.length === 0) && (!pageMentions || pageMentions.length === 0)) return text;
+  if (contextNames.size === 0 && (!nodeMentions || nodeMentions.length === 0) && (!pageMentions || pageMentions.length === 0) && (!skillMentions || skillMentions.length === 0)) return text;
   let result = text;
 
   // Pages a message mentioned (unified pages): a chip that opens the page, as a chat's does.
@@ -706,6 +707,18 @@ export function highlightMentions(
         const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const pageIdEsc = pageId.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
         return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="page" data-page-id="${pageIdEsc}">@${htmlEsc}</span>`;
+      });
+    }
+  }
+
+  if (skillMentions && skillMentions.length > 0) {
+    const sorted = [...skillMentions].sort((a, b) => b.label.length - a.label.length);
+    for (const { label, skillId } of sorted) {
+      const re = mentionPattern(label);
+      result = result.replace(re, (_full, matched: string) => {
+        const htmlEsc = matched.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const idEsc = skillId.replace(/"/g, '&quot;');
+        return `<span class="mention-chip" data-mention="${htmlEsc}" data-mention-kind="skill" data-skill-id="${idEsc}">@${htmlEsc}</span>`;
       });
     }
   }
@@ -2635,6 +2648,7 @@ function MessageBlockInner({
       contextNames ?? new Set(),
       m.mentions?.filter(x => x.kind === 'node').map(x => ({ label: x.label, nodeId: x.refId })),
       m.mentions?.filter(x => x.kind === 'page').map(x => ({ label: x.label, pageId: x.refId })),
+      m.mentions?.filter(x => x.kind === 'skill').map(x => ({ label: x.label, skillId: x.refId })),
     ),
   );
   const blockAnswerWords = personMessage && m.blockAnswer ? CHAT_BLOCK_STRINGS : undefined;

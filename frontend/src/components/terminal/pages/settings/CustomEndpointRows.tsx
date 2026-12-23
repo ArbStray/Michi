@@ -16,7 +16,10 @@ export function CustomEndpointRows({ provider, model, onChanged }: { provider: A
   const [saving, setSaving] = useState(false);
   const id = useId();
   const boundKey = baseUrl.trim().replace(/\/+$/, '') === savedUrl && provider.hasKey;
-  const canSave = !!baseUrl.trim() && !!(apiKey.trim() || boundKey);
+  // OpenAI-compatible servers may authenticate by network policy or not at
+  // all (for example a local Ollama/vLLM gateway). The key remains optional;
+  // Base URL + model ID are the portable minimum needed to send a request.
+  const canSave = !!baseUrl.trim() && !!modelId.trim();
   const submit = async (clear = false) => {
     if (saving || !canSave) return;
     if (clear && !await confirmDialog({ title: 'Clear endpoint API key', message: `Clear the saved key for ${savedUrl}?`, confirmLabel: 'Clear' })) return;
@@ -43,7 +46,7 @@ export function CustomEndpointRows({ provider, model, onChanged }: { provider: A
         onChange={e => setModelId(e.target.value)} />
     </SettingsRow>
     <SettingsRow label="Endpoint API key" labelFor={keyFromEnv ? undefined : `${id}-key`}
-      description={keyFromEnv ? 'Set by OPENAI_COMPATIBLE_API_KEY.' : boundKey ? 'Key saved for this URL.' : 'Enter a key for this URL.'}
+      description={keyFromEnv ? 'Set by OPENAI_COMPATIBLE_API_KEY.' : boundKey ? 'Key saved for this URL.' : 'Optional for endpoints that do not require authentication.'}
       control={<>
         {boundKey && !keyFromEnv && <Button variant="ghost" disabled={saving} onClick={() => void submit(true)}>Clear key</Button>}
         <Button type="submit" variant="primary" disabled={!canSave} busy={saving} busyLabel="Saving…">Save endpoint</Button>

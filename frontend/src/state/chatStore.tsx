@@ -2259,7 +2259,14 @@ export function ChatProvider({ children, userId }: { children: React.ReactNode; 
       // typed), a command on the command path. Any other `/word` is a message.
       // A repeated message runs the skill it ran, which a cold or changed
       // catalog would not find by name.
-      const slashText = meta?.displayText ?? text;
+      // @ skill chips are expanded by TPane/queueFlush to `/name`; their
+      // display text intentionally remains `@name` for the bubble. Resolve
+      // slash behavior from the expanded wire text in that case, otherwise a
+      // selected @ skill would be treated as ordinary prose.
+      const displaySlashText = meta?.displayText ?? text;
+      const slashText = meta?.slash?.entry?.skill && !parseSlashInvocation(displaySlashText.trim())
+        ? text
+        : displaySlashText;
       const picked = pickedSlashEntry(meta?.slash, slashRuntimeId);
       const resolveSlash = (node: ChatNodeState) => recordedSlashSkill(meta?.skill, slashText) ?? resolveSlashRun(slashText,
         sendSlashEntries(node, projectsRef.current.find((project) => project.id === node.projectId), slashRuntimeId), picked);

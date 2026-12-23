@@ -37,14 +37,14 @@ test('Pi advertises a selectable OpenAI-compatible endpoint without a built-in m
   assert.ok(!provider.modelLocked);
 });
 
-test('a new URL requires a new key, and environment credentials stay with their environment URL', () => {
+test('a new URL can be imported without a key, and environment credentials stay with their environment URL', () => {
   const saved = { baseUrl: 'https://first.example/v1', modelId: 'manual/one', apiKey: 'fixture-first' };
   writeCustomPiEndpoint(saved);
   const changed = { baseUrl: 'https://second.example/v1', modelId: 'manual/two' };
-  assert.throws(() => writeCustomPiEndpoint(changed), /API key for this Base URL/);
-  assert.equal(readCustomPiEndpoint()?.baseUrl, saved.baseUrl);
+  writeCustomPiEndpoint(changed);
+  assert.equal(readCustomPiEndpoint()?.baseUrl, changed.baseUrl);
+  assert.equal(readCustomPiEndpoint()?.apiKey, '');
   process.env.OPENAI_COMPATIBLE_API_KEY = 'fixture-env';
-  assert.equal(readCustomPiEndpoint()?.apiKey, saved.apiKey);
   process.env.OPENAI_COMPATIBLE_BASE_URL = changed.baseUrl;
   assert.equal(readCustomPiEndpoint()?.apiKey, 'fixture-env');
   assert.throws(() => writeCustomPiEndpoint(saved), /OPENAI_COMPATIBLE_BASE_URL/);

@@ -648,7 +648,7 @@ export class PiSession implements AgentSession {
         if (isAwsCred) {
             bedrock = await abortable(prepareBedrockAuth(), signal);
             if (!bedrock) throw new Error(BEDROCK_NOT_CONFIGURED);
-        } else if (!apiKey) {
+        } else if (!apiKey && !endpoint) {
             const name = getProviderInfo(provider)?.name ?? provider;
             const hint = ownerUserId
                 ? `${name} API key not set for your account — add it in Settings.`

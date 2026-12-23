@@ -16,7 +16,7 @@ interface MdastNode {
 }
 
 // highlightMentions' chip, its attribute values escaped.
-const MENTION_CHIP_OPEN = /^<span class="mention-chip" data-mention="[^"<>]*" data-mention-kind="(?:node|context|page)"(?: data-(?:node|page)-id="[^"<>]*")?>$/;
+const MENTION_CHIP_OPEN = /^<span class="mention-chip" data-mention="[^"<>]*" data-mention-kind="(?:node|context|page|skill)"(?: data-(?:node|page|skill)-id="[^"<>]*")?>$/;
 const SPAN_CLOSE = '</span>';
 // Where an HTML block sits: its text becomes a paragraph there.
 const FLOW_PARENTS = new Set(['root', 'blockquote', 'listItem', 'footnoteDefinition']);

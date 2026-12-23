@@ -92,6 +92,9 @@ describe("workspaceSandbox with injected deps", () => {
       assert.equal(workspaceSessionCwd({ id: "ws1", cwd: folder }, "u1", fallback), fs.realpathSync.native(folder));
       assert.equal(workspaceSessionCwd({ id: "ws1", cwd: null }, null, fallback), fs.realpathSync.native(fallback));
       assert.equal(workspaceSessionCwd({ id: "nope" }, undefined, fallback), fs.realpathSync.native(fallback));
+      // A pre-fix browser picker could leave only a folder name in the row.
+      // It must not be resolved against the backend process directory.
+      assert.equal(workspaceSessionCwd({ id: "ws1", cwd: "Documents" }, null, fallback), fs.realpathSync.native(fallback));
       const gone = path.join(dataDir, "labor");
       assert.throws(() => workspaceSessionCwd({ id: "ws1", cwd: gone }, "u1", fallback), {
         name: "WorkspaceFolderError",

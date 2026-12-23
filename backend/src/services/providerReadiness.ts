@@ -33,6 +33,11 @@ export function evaluateProviderReadiness(
 
   return {
     providers: providersWithStatus,
-    hasRequiredKey: providersWithStatus.some((provider) => provider.hasKey && !providerHasNoChatModels(provider.id)),
+    // A configured OpenAI-compatible URL can be keyless (local gateways and
+    // network-authenticated proxies). It is ready when the endpoint exists,
+    // even though `hasKey` remains false so the UI can accurately say that no
+    // credential is stored.
+    hasRequiredKey: providersWithStatus.some((provider) =>
+      (provider.hasKey || !!provider.customEndpoint?.baseUrl) && !providerHasNoChatModels(provider.id)),
   };
 }

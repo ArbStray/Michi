@@ -2,6 +2,7 @@ import { buildAtMentionItems, PAGE_MENTION_CAP } from './mentionItems';
 import type { PageDirectoryEntry } from 'michi-shared';
 import type { CrossTreeGroup } from './mentionItems';
 import type { ArtifactEntry, ChatNodeState } from '../state/chatTypes';
+import type { SlashEntry } from '../state/slashEntries';
 import { backendEntityId } from '../config/backendIdentity';
 
 const mkCtx = (id: string, name: string, pageId: string | undefined = `pg-ctx-${id}`): ArtifactEntry => ({
@@ -188,5 +189,19 @@ describe('buildAtMentionItems with pages (unified pages)', () => {
     ]);
     const many = Array.from({ length: PAGE_MENTION_CAP + 10 }, (_, index) => page({ id: `p${index}`, title: `Page ${index}` }));
     expect(buildAtMentionItems('', [], [], 'other', undefined, many)).toHaveLength(PAGE_MENTION_CAP);
+  });
+});
+
+describe('buildAtMentionItems skill mode', () => {
+  it('lists skills only and keeps the exact slash entry for duplicate names', () => {
+    const skill: SlashEntry = {
+      name: 'review', source: 'skill', takesArgs: true,
+      skill: { id: 'library-review', name: 'Review', origin: 'library' },
+      sourceLabel: 'Michi',
+    };
+    const command: SlashEntry = { name: 'review', source: 'runtime', takesArgs: true };
+    const items = buildAtMentionItems('rev', [], [], 'current', [], null, [command, skill]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'skill', label: 'review', token: 'skill:library-review', slashEntry: skill });
   });
 });

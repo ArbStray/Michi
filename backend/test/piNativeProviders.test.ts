@@ -72,6 +72,16 @@ test('a classifier-only provider has no chat attempts and cannot become a ready 
   assert.equal((await applyAgentOptions({ provider: id, model: 'classifier' }, 'classifier-user')).status, 400);
 });
 
+test('a configured keyless OpenAI-compatible endpoint is runtime-ready', async () => {
+  const entry = (await runtime.listProviders()).find(p => p.id === 'openai-compatible');
+  assert.ok(entry);
+  const result = evaluateProviderReadiness([{ ...entry, customEndpoint: { baseUrl: 'http://127.0.0.1:11434/v1' }, hasKey: false }], {
+    keyPresence: {}, resolveOperatorKey: () => null, hasAwsCredentials: false,
+  });
+  assert.equal(result.providers[0]?.hasKey, false);
+  assert.equal(result.hasRequiredKey, true);
+});
+
 function bindRuntime() {
   setProviderEnvBindings(getProviderEnvBindings());
   configureRuntimeDeps({

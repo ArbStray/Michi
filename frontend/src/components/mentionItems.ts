@@ -2,6 +2,7 @@ import { fileKindForPath, type PageDirectoryEntry, type PageKind } from 'michi-s
 import type { ArtifactEntry, ChatNodeState } from '../state/chatStore';
 import { PAGE_KIND_LABEL, pageMatchesQuery } from '../state/pages/pageDirectory';
 import { relativeTime } from '../lib/relativeTime';
+import type { SlashEntry } from '../state/slashEntries';
 
 export interface AtMentionItem {
   /** Unique key for dedup / rendering. */
@@ -11,11 +12,13 @@ export interface AtMentionItem {
   /** Short description (e.g. "context · auto" or "3 messages"). */
   description?: string;
   /** What kind of mention this is: a chat, or a page (an Artifact is mentioned as its page). */
-  kind: 'node' | 'page';
+  kind: 'node' | 'page' | 'skill';
   /** What a `page` item is (drives the popup glyph). */
   pageKind?: PageKind;
   /** The token inserted into the input (without the leading @). */
   token: string;
+  /** The exact slash row behind a skill chip, used to preserve duplicate names. */
+  slashEntry?: SlashEntry;
 }
 
 /**
@@ -114,7 +117,26 @@ export function buildAtMentionItems(
   currentNodeId: string,
   crossTreeNodes?: readonly CrossTreeGroup[],
   pages?: readonly PageDirectoryEntry[] | null,
+  slashEntries?: readonly SlashEntry[],
 ): AtMentionItem[] {
+  // In the composer, @ is the skill picker. Keep the old node/page branch
+  // available for legacy callers and stored drafts, but do not expose other
+  // conversations in the live menu: they were easy to select accidentally and
+  // are not executable @ references.
+  if (slashEntries) {
+    const q = query.toLowerCase();
+    return slashEntries
+      .filter((entry) => entry.source === 'skill' && entry.skill && entry.menu !== false)
+      .filter((entry) => !q || entry.name.toLowerCase().includes(q) || (entry.description ?? '').toLowerCase().includes(q))
+      .map((entry): AtMentionItem => ({
+        id: `skill-${entry.skill!.id}`,
+        label: entry.name,
+        description: `Skill${entry.sourceLabel ? ` · ${entry.sourceLabel}` : ''}`,
+        kind: 'skill',
+        token: `skill:${entry.skill!.id}`,
+        slashEntry: entry,
+      }));
+  }
   const q = query.toLowerCase();
   const items: AtMentionItem[] = [];
 

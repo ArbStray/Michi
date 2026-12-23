@@ -9,6 +9,7 @@ import {
   readLocalStorageState,
 } from './workspacePersistence';
 import { STATE_SCHEMA_VERSION } from './chatHydration';
+import { hydrateSavedState } from './chatHydration';
 
 const mkProject = (id: string, chatIds: string[]): any => ({
   id,
@@ -155,5 +156,23 @@ describe('readLocalStorageState (hydrated)', () => {
     expect(hydrated.projects).toEqual([]);
     expect(hydrated.activeProjectId).toBeNull();
     expect(hydrated.nodes).toEqual({});
+  });
+});
+
+describe('workspace path compatibility', () => {
+  it('drops a legacy relative cwd instead of replaying it into runtime startup', () => {
+    const hydrated = hydrateSavedState({
+      version: STATE_SCHEMA_VERSION,
+      projects: [{
+        id: 'p-relative', name: 'Browser pick', cwd: 'Documents',
+        folders: [{ id: 'legacy', path: 'Documents', addedAt: 1 }],
+        chatIds: ['n-relative'], edges: [], createdAt: 1,
+        trees: [{ id: 't-relative', rootNodeId: 'n-relative', createdAt: 1, lastActiveAt: 1 }],
+        activeTreeId: 't-relative',
+      }],
+      activeProjectId: 'p-relative',
+      nodes: { 'n-relative': { nodeId: 'n-relative', projectId: 'p-relative', messages: [] } },
+    });
+    expect(hydrated.projects[0]).toMatchObject({ cwd: undefined, folders: [] });
   });
 });

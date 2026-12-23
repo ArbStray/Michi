@@ -58,7 +58,7 @@ export function writeCustomPiEndpoint(input: CustomPiEndpointInput, userId?: str
   const baseUrl = normalizeBaseUrl(input.baseUrl);
   if (typeof input.modelId !== 'string') throw new Error('Model ID must be text.');
   const modelId = input.modelId.trim();
-  if (input.apiKey != null && (typeof input.apiKey !== 'string' || !input.apiKey.trim())) throw new Error('Enter an API key.');
+  if (input.apiKey != null && typeof input.apiKey !== 'string') throw new Error('API key must be text or null.');
   const envUrl = process.env.OPENAI_COMPATIBLE_BASE_URL?.trim();
   if (envUrl && normalizeBaseUrl(envUrl) !== baseUrl) throw new Error('Base URL is set by OPENAI_COMPATIBLE_BASE_URL.');
   const keyFromEnv = envUrl && process.env.MICHI_CLOUD !== '1' && process.env.OPENAI_COMPATIBLE_API_KEY?.trim();
@@ -69,7 +69,6 @@ export function writeCustomPiEndpoint(input: CustomPiEndpointInput, userId?: str
       return { baseUrl, modelId, apiKey: '' };
     }
     const apiKey = input.apiKey?.trim() || (saved?.baseUrl === baseUrl ? saved.apiKey : '');
-    if (!keyFromEnv && !apiKey) throw new Error('Enter an API key for this Base URL.');
     return { baseUrl, modelId, apiKey };
   };
   if (process.env.MICHI_CLOUD === '1') {

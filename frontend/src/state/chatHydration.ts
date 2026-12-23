@@ -29,6 +29,7 @@ import {
 } from 'michi-shared';
 import type { TreeMessagePageEntry } from '../services/api/persistence';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
+import { isAbsoluteFilePath } from '../lib/workspaceFilePath';
 
 /** `userMetadata.blockAnswer` (a user message that answered a reply's block); nothing when malformed. */
 export function parseBlockAnswer(raw: unknown): import('michi-shared').BlockAnswerSource | undefined {
@@ -123,12 +124,18 @@ function hydrateFolders(workspace: Record<string, unknown>): FolderEntry[] {
   if (raw && typeof raw === 'string') {
     try {
       const arr = JSON.parse(raw);
-      if (Array.isArray(arr) && arr.length > 0) return arr as FolderEntry[];
+      if (Array.isArray(arr) && arr.length > 0) {
+        return arr.filter((folder): folder is FolderEntry =>
+          !!folder && typeof folder === 'object'
+          && typeof (folder as FolderEntry).path === 'string'
+          && isAbsoluteFilePath((folder as FolderEntry).path),
+        ) as FolderEntry[];
+      }
     } catch { /* fall through */ }
   }
   // Legacy fallback: synthesize from cwd
   const cwd = asString(workspace.cwd);
-  if (cwd) {
+  if (cwd && isAbsoluteFilePath(cwd)) {
     return [{ id: 'legacy-cwd', path: cwd, addedAt: asNumber(workspace.created_at, 0) }];
   }
   return [];
@@ -231,7 +238,7 @@ function parseComposerDraft(raw: unknown): ComposerDraft | undefined {
         if (
           typeof m.start !== 'number' ||
           typeof m.end !== 'number' ||
-          (m.kind !== 'context' && m.kind !== 'node') ||
+          (m.kind !== 'context' && m.kind !== 'node' && m.kind !== 'skill') ||
           typeof m.refId !== 'string' ||
           // A link chip's refId is the smart link it names (MentionKind 'link').
           typeof m.label !== 'string'
@@ -716,7 +723,7 @@ export function mapMessageRow(row: Record<string, unknown>, fallbackSeq = 0): Ch
     ...(role === 'user' && Array.isArray(metadata.mentions) ? { mentions: metadata.mentions.flatMap((item) => {
       if (!item || typeof item !== 'object') return [];
       const { kind, refId, label } = item as Record<string, unknown>;
-      return (kind === 'node' || kind === 'context') && typeof refId === 'string' && typeof label === 'string'
+      return (kind === 'node' || kind === 'context' || kind === 'page' || kind === 'skill') && typeof refId === 'string' && typeof label === 'string'
         ? [{ kind, refId, label }] : [];
     }) } : {}),
     plan: Array.isArray(metadata.plan)
@@ -1011,12 +1018,18 @@ export function hydrateBackendWorkspaces(
     const aiGlobalContext = settings?.aiGlobalContext === false ? false : undefined;
     const system = workspaceSystemOf(settings);
 
+    const folders = hydrateFolders(workspace);
+    const storedCwd = asString(workspace.cwd);
+    // Older browser directory pickers persisted only a folder name. Treat it
+    // as missing instead of letting it reach the runtime's absolute-path
+    // validator; retain a valid registered folder when one is available.
+    const cwd = storedCwd && isAbsoluteFilePath(storedCwd) ? storedCwd : folders[0]?.path;
     const project: Project = {
       id: projectId,
       ...(connectionId !== LOCAL_BACKEND_CONNECTION_ID ? { backendConnectionId: connectionId } : {}),
       name: asString(workspace.name) ?? 'Untitled',
-      cwd: asString(workspace.cwd),
-      folders: hydrateFolders(workspace),
+      cwd,
+      folders,
       chatIds,
       edges,
       createdAt: asNumber(workspace.created_at, Date.now()),
@@ -1165,7 +1178,10 @@ export function hydrateSavedState(saved: unknown): HydratedState {
 
   const now = Date.now();
   const projects: Project[] = (s.projects ?? []).flatMap((p) => {
-    const proj = p as Project;
+    const raw = p as Project;
+    const folders = (raw.folders ?? []).filter((folder) => isAbsoluteFilePath(folder.path));
+    const cwd = raw.cwd && isAbsoluteFilePath(raw.cwd) ? raw.cwd : folders[0]?.path;
+    const proj: Project = { ...raw, ...(cwd ? { cwd } : { cwd: undefined }), folders };
     if (Array.isArray(proj.trees) && proj.trees.length > 0) {
       return [proj];
     }

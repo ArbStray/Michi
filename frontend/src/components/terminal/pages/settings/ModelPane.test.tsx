@@ -163,7 +163,9 @@ describe('ModelPane Kiro sidecar title setting', () => {
     fireEvent.change(screen.getByLabelText('Endpoint API key'), { target: { value: 'replacement' } });
     fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://changed.example/v1' } });
     expect(screen.getByLabelText('Endpoint API key')).toHaveProperty('value', '');
-    expect(screen.getByRole('button', { name: 'Save endpoint' })).toHaveProperty('disabled', true);
+    // A key is optional for local/network-authenticated OpenAI-compatible
+    // gateways; changing the URL can be saved with the model alone.
+    expect(screen.getByRole('button', { name: 'Save endpoint' })).toHaveProperty('disabled', false);
     expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
   });
 
