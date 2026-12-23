@@ -796,11 +796,8 @@ export class CodexRuntime implements AgentRuntime {
     // branch prefix replaces the live chain so the cut is honored.
     const ancestorChain: AgentSession[] = [];
     if (!forkFrom && !opts.branchContext && interactive && opts.parentChatId) {
-      this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId);
-      const parent = this.host.sessions.getSession(opts.parentChatId);
-      if (parent) {
-        ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId), parent);
-      }
+      this.host.sessions.ensureAncestorChainLoaded(opts.parentChatId, opts.ownerUserId);
+      ancestorChain.push(...this.host.sessions.getAncestors(opts.parentChatId, true, opts.ownerUserId));
     }
 
     const workspaceInstructions = opts.workspaceId && !this.host.profile.isMaintenance?.(opts.toolProfile)
@@ -1100,7 +1097,7 @@ export class CodexRuntime implements AgentRuntime {
       await this.openThread(session, slotId, session.cwd, (config) => this.client.request('thread/resume', {
         threadId: session.threadId, cwd: session.cwd,
         model: session.currentModelId || undefined,
-        developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, session.owner, session.metaAgentToolProfile),
+        developerInstructions: this.buildDeveloperInstructions(session.enableFollowUps, session.owner, session.toolProfile),
         approvalPolicy: 'on-request', approvalsReviewer: 'user',
         ...codexThreadSandboxParam(session),
         config: codexJsonObject(config),

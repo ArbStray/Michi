@@ -40,6 +40,8 @@ function childContext(context: string, key: string): string {
 
 /** Translate structural references only; prose, paths and native session IDs stay opaque. */
 export function mapBackendPayload<T>(value: T, connectionId: string, direction: 'renderer' | 'server', context = ''): T {
+  // This machine's ids are the renderer's: every reference below would map to itself.
+  if (direction === 'renderer' && connectionId === LOCAL_BACKEND_CONNECTION_ID) return value;
   const mapId = (id: string) => direction === 'renderer'
     ? backendEntityId(connectionId, id) : serverEntityId(id, connectionId);
   const mapPaneId = (id: string) => id.startsWith('node:') ? `node:${mapId(id.slice(5))}` : id;
@@ -50,7 +52,7 @@ export function mapBackendPayload<T>(value: T, connectionId: string, direction: 
   }
   if (!value || typeof value !== 'object') return value;
   const row = value as Record<string, unknown>;
-  const entityRow = ['workspace', 'workspaces', 'node', 'nodes', 'tree', 'trees'].includes(context);
+  const entityRow = ['workspace', 'workspaces', 'node', 'nodes', 'nodeOutlines', 'tree', 'trees'].includes(context);
   return Object.fromEntries(Object.entries(row).map(([key, item]) => {
     const mappedKey = entityKeyedContexts.has(context) ? mapId(key) : key;
     if (typeof item === 'string') {

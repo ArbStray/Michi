@@ -1,11 +1,11 @@
 // Hydration reads: whole-workspace loads, the lean meta payload and tree message pages,
 // with each error node's latest turn receipt.
 import type { StatementSync } from 'node:sqlite';
-import { isSystemWorkspaceSettings, LEAN_NODE_FIELD_COLUMNS } from 'michi-shared';
-import { getDb, runInTransaction } from '../db';
+import { composerDraftIsEmpty, isSystemWorkspaceSettings, LEAN_NODE_FIELD_COLUMNS } from 'michi-shared';
+import { getDb, prepareCached, runInTransaction } from '../db';
 import { getWorkspace, listWorkspaces, type WorkspaceRow } from './workspaces';
 import { listTrees, type TreeRow } from './trees';
-import { listNodes, type NodeRow } from './nodes';
+import { listNodeOutlines, listNodes, listTreeNodes, type NodeOutlineRow, type NodeRow } from './nodes';
 import { listEdges, type EdgeRow } from './edges';
 import type { MessageRow } from './messages';
 import { LATEST_TURN_ORDER } from './turns';
@@ -146,23 +146,61 @@ export function loadWorkspaceMeta(id: string, userId?: string): MetaWorkspaceDat
   const edges = listEdges(id, userId);
   const contexts = listContexts(id, userId);
 
-  // One grouped COUNT for the whole workspace instead of N per-node queries.
+  return {
+    workspace, trees, nodes: withMessageCounts(withLastTurnSummaries(nodes), countMessages(nodes)), edges, messages: [], contexts,
+  };
+}
+
+export interface OutlineWorkspaceData extends MetaWorkspaceData {
+  /** The threads `nodes` leaves out, as outlines (shared/nodeOutline). */
+  nodeOutlines: NodeOutlineRow[];
+}
+
+/**
+ * A structure re-read (shared/nodeOutline): loadWorkspaceMeta, but only the
+ * threads named in `wholeNodeIds` as whole rows, the others as outlines.
+ */
+export function loadWorkspaceOutline(id: string, wholeNodeIds: readonly string[], userId?: string): OutlineWorkspaceData | null {
+  const workspace = getWorkspace(id, userId);
+  if (!workspace) return null;
+  const named = new Set(wholeNodeIds);
+  const outlines = listNodeOutlines(id, userId);
+  const nodes = nodeRowsInOrder(outlines.filter(n => named.has(n.id)).map(n => n.id));
+  const whole = new Set(nodes.map(n => n.id));
+  return {
+    workspace,
+    trees: listTrees(id, userId),
+    nodes: withMessageCounts(withLastTurnSummaries(nodes), countMessages(nodes)),
+    nodeOutlines: outlines.filter(n => !whole.has(n.id)),
+    edges: listEdges(id, userId),
+    messages: [],
+    contexts: listContexts(id, userId),
+  };
+}
+
+/** Messages per node, with a grouped count instead of a query per node. */
+function countMessages(nodes: readonly Pick<NodeRow, 'id'>[]): ReadonlyMap<string, number> {
   const countByNode = new Map<string, number>();
-  const nodeIds = nodes.map(n => n.id);
-  if (nodeIds.length > 0) {
-    const placeholders = nodeIds.map(() => '?').join(',');
+  // SQLite has a variable limit (~999 by default).
+  const CHUNK = 900;
+  for (let i = 0; i < nodes.length; i += CHUNK) {
+    const chunk = nodes.slice(i, i + CHUNK).map(n => n.id);
     const rows = getDb().prepare(
-      `SELECT node_id, COUNT(*) as cnt FROM messages WHERE node_id IN (${placeholders}) GROUP BY node_id`
-    ).all(...nodeIds) as unknown as Array<{ node_id: string; cnt: number }>;
+      `SELECT node_id, COUNT(*) as cnt FROM messages WHERE node_id IN (${chunk.map(() => '?').join(',')}) GROUP BY node_id`
+    ).all(...chunk) as unknown as Array<{ node_id: string; cnt: number }>;
     for (const r of rows) countByNode.set(r.node_id, r.cnt);
   }
+  return countByNode;
+}
 
-  const nodesWithCount: NodeRowWithCount[] = withLastTurnSummaries(nodes).map(n => ({
-    ...n,
-    message_count: countByNode.get(n.id) ?? 0,
-  }));
-
-  return { workspace, trees, nodes: nodesWithCount, edges, messages: [], contexts };
+/**
+ * Sets each row's message count in place: the rows were read for this payload,
+ * and copying one (61 columns) cost more than reading it.
+ */
+function withMessageCounts(nodes: Array<NodeRow & NodeTurnSummary>, countByNode: ReadonlyMap<string, number>): NodeRowWithCount[] {
+  const rows = nodes as NodeRowWithCount[];
+  for (const row of rows) row.message_count = countByNode.get(row.id) ?? 0;
+  return rows;
 }
 
 /**
@@ -185,18 +223,19 @@ function mergeSourceChains(edges: readonly EdgeRow[]): Set<string> {
 }
 
 /**
- * A meta row without the lean fields that hold a value (shared/leanNodeFields).
+ * Takes out of a meta row the lean fields that hold a value (shared/leanNodeFields).
  * A tree page brings them with its bodies. Kept: the overview of a node a
  * merge thread shows from another tree.
  */
-function leanMetaNodeRow(row: NodeRowWithCount, keepOverview: ReadonlySet<string>): NodeRowWithCount {
-  const lean: Partial<NodeRowWithCount> = { ...row };
+function leanMetaNodeRow(row: NodeRowWithCount, keepOverview: ReadonlySet<string>): void {
+  const lean: Partial<NodeRowWithCount> = row;
   if (row.branch_overview != null && !keepOverview.has(row.id)) delete lean.branch_overview;
   if (row.follow_ups != null || row.follow_ups_source_message_id != null) {
     for (const column of LEAN_NODE_FIELD_COLUMNS.follow_ups) delete lean[column as keyof NodeRowWithCount];
   }
-  if (row.composer_draft != null) delete lean.composer_draft;
-  return lean as NodeRowWithCount;
+  // A cleared draft is sent as none: a window takes a deferred one for content, and would list a blank branch.
+  if (composerDraftIsEmpty(row.composer_draft)) lean.composer_draft = null;
+  else delete lean.composer_draft;
 }
 
 export function loadAllWorkspacesMeta(userId?: string, options: { lean?: boolean } = {}): MetaWorkspaceData[] {
@@ -312,21 +351,8 @@ function readAllWorkspacesMeta(
     if (arr) arr.push(c); else contextsByWs.set(c.workspace_id, [c]);
   }
 
-  // Batched message counts — single GROUP BY across ALL nodes
-  const allNodeIds = allNodes.map(n => n.id);
-  const countByNode = new Map<string, number>();
-  if (allNodeIds.length > 0) {
-    // SQLite has a variable limit (~999 by default). Chunk if needed.
-    const CHUNK = 900;
-    for (let i = 0; i < allNodeIds.length; i += CHUNK) {
-      const chunk = allNodeIds.slice(i, i + CHUNK);
-      const placeholders = chunk.map(() => '?').join(',');
-      const rows = db.prepare(
-        `SELECT node_id, COUNT(*) as cnt FROM messages WHERE node_id IN (${placeholders}) GROUP BY node_id`
-      ).all(...chunk) as unknown as Array<{ node_id: string; cnt: number }>;
-      for (const r of rows) countByNode.set(r.node_id, r.cnt);
-    }
-  }
+  // Batched message counts across ALL nodes
+  const countByNode = countMessages(allNodes);
 
   // One receipt lookup for every error node across all workspaces.
   const nodesByWs = new Map<string, Array<NodeRow & NodeTurnSummary>>();
@@ -336,17 +362,16 @@ function readAllWorkspacesMeta(
   }
 
   return { partial, workspaces: workspaces.map(ws => {
-    const nodes = nodesByWs.get(ws.id) ?? [];
+    const nodes = withMessageCounts(nodesByWs.get(ws.id) ?? [], countByNode);
     const edges = edgesByWs.get(ws.id) ?? [];
-    const keepOverview = lean ? mergeSourceChains(edges) : null;
-    const nodesWithCount: NodeRowWithCount[] = nodes.map(n => {
-      const row = { ...n, message_count: countByNode.get(n.id) ?? 0 };
-      return keepOverview ? leanMetaNodeRow(row, keepOverview) : row;
-    });
+    if (lean) {
+      const keepOverview = mergeSourceChains(edges);
+      for (const row of nodes) leanMetaNodeRow(row, keepOverview);
+    }
     return {
       workspace: ws,
       trees: treesByWs.get(ws.id) ?? [],
-      nodes: nodesWithCount,
+      nodes,
       edges,
       messages: [] as never[],
       contexts: contextsByWs.get(ws.id) ?? [],
@@ -436,7 +461,7 @@ function firstScreenTreeIds(
 export function loadTreeMessageSnapshot(workspaceId: string, treeId: string, userId?: string,
 ): { messages: MessageRow[]; turns: LatestTurnRow[] } {
   return runInTransaction(() => {
-    const nodeIds = treeNodeIds(workspaceId, treeId, userId);
+    const nodeIds = listTreeNodes(workspaceId, treeId, userId).map(n => n.id);
     if (nodeIds.length === 0) return { messages: [], turns: [] };
     const placeholders = nodeIds.map(() => '?').join(',');
     const messages = getDb().prepare(
@@ -444,15 +469,6 @@ export function loadTreeMessageSnapshot(workspaceId: string, treeId: string, use
     ).all(...nodeIds) as unknown as MessageRow[];
     return { messages, turns: [...latestTurns(nodeIds).values()] };
   });
-}
-
-// Workspace + user scoped via listNodes.
-function treeNodes(workspaceId: string, treeId: string, userId?: string, nodeId?: string): NodeRow[] {
-  return listNodes(workspaceId, userId).filter(n => n.tree_id === treeId && (!nodeId || n.id === nodeId));
-}
-
-function treeNodeIds(workspaceId: string, treeId: string, userId?: string, nodeId?: string): string[] {
-  return treeNodes(workspaceId, treeId, userId, nodeId).map(n => n.id);
 }
 
 export interface MessagePageCursor { seq: number; id: string }
@@ -497,7 +513,7 @@ export function loadTreeMessagePage(workspaceId: string, treeId: string,
   pages: TreeMessagePageEntry[];
   turns: LatestTurnRow[];
 } {
-  return runInTransaction(() => readTreeMessagePage(treeNodes(workspaceId, treeId, userId, options.nodeId), options));
+  return runInTransaction(() => readTreeMessagePage(listTreeNodes(workspaceId, treeId, userId, options.nodeId), options));
 }
 
 /** The most messages one tool-call read names. */
@@ -510,7 +526,7 @@ export const MAX_TOOL_CALL_MESSAGES = 50;
  */
 export function loadMessageToolCalls(workspaceId: string, treeId: string, nodeId: string, messageIds: readonly string[],
   userId?: string): Array<Pick<MessageRow, 'id' | 'node_id' | 'tool_calls'>> {
-  if (messageIds.length === 0 || treeNodes(workspaceId, treeId, userId, nodeId).length === 0) return [];
+  if (messageIds.length === 0 || listTreeNodes(workspaceId, treeId, userId, nodeId).length === 0) return [];
   return getDb().prepare(
     `SELECT id, node_id, tool_calls FROM messages WHERE node_id = ? AND id IN (${messageIds.map(() => '?').join(',')})`,
   ).all(nodeId, ...messageIds) as unknown as Array<Pick<MessageRow, 'id' | 'node_id' | 'tool_calls'>>;
@@ -601,13 +617,12 @@ function readTurnPage(nodeId: string, statements: PageStatements, options: {
 }
 
 function readTreeMessagePage(nodes: NodeRow[], options: TreeMessagePageOptions) {
-  const db = getDb();
   const messages: MessageRow[] = [];
   const pages: TreeMessagePageEntry[] = [];
-  const count = db.prepare('SELECT COUNT(*) AS total FROM messages WHERE node_id = ?');
-  const recent = db.prepare('SELECT * FROM messages WHERE node_id = ? ORDER BY seq DESC, id DESC LIMIT ?');
-  const older = db.prepare('SELECT * FROM messages WHERE node_id = ? AND (seq < ? OR (seq = ? AND id < ?)) ORDER BY seq DESC, id DESC LIMIT ?');
-  const anyOlder = db.prepare('SELECT 1 AS found FROM messages WHERE node_id = ? AND (seq < ? OR (seq = ? AND id < ?)) LIMIT 1');
+  const count = prepareCached('SELECT COUNT(*) AS total FROM messages WHERE node_id = ?');
+  const recent = prepareCached('SELECT * FROM messages WHERE node_id = ? ORDER BY seq DESC, id DESC LIMIT ?');
+  const older = prepareCached('SELECT * FROM messages WHERE node_id = ? AND (seq < ? OR (seq = ? AND id < ?)) ORDER BY seq DESC, id DESC LIMIT ?');
+  const anyOlder = prepareCached('SELECT 1 AS found FROM messages WHERE node_id = ? AND (seq < ? OR (seq = ? AND id < ?)) LIMIT 1');
   const active = options.project ? activeTurnMessageIds(nodes.map(n => n.id)) : new Set<string>();
   const project = options.project
     ? (row: MessageRow) => options.project!(row, { active: active.has(row.id) })

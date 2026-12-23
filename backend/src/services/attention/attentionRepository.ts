@@ -13,6 +13,7 @@ import {
   type AttentionResolvedV1,
   type AttentionStatus,
   type AttentionTargetV1,
+  storedFinalAnswerText,
 } from 'michi-shared';
 import { getDb, runInTransaction } from '../db';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
@@ -203,19 +204,26 @@ export class AttentionRepository {
    * record is resolved as superseded in the same transaction. Returns null,
    * writing nothing, when this fact was already recorded under the key in any
    * status: an event observed twice (a replay, a redelivered Run watch) is
-   * delivered once.
+   * delivered once. With `restore`, a record of the fact that another one
+   * superseded is made active again instead, its claim kept, so a window that
+   * showed it does not show it twice.
    */
-  insertReplacing(record: NewAttention): { created: StoredAttention; superseded: StoredAttention | null } | null {
+  insertReplacing(record: NewAttention, restore = false): { created: StoredAttention; superseded: StoredAttention | null } | null {
     return runInTransaction(() => {
       const db = getDb();
-      const duplicate = db.prepare('SELECT 1 FROM attention_notifications WHERE owner_user_id = ? AND key = ? AND fact = ?')
-        .get(record.ownerUserId, record.key, record.fact);
-      if (duplicate) return null;
+      const duplicate = db.prepare('SELECT id, resolve_reason FROM attention_notifications WHERE owner_user_id = ? AND key = ? AND fact = ?')
+        .get(record.ownerUserId, record.key, record.fact) as Pick<AttentionRow, 'id' | 'resolve_reason'> | undefined;
+      if (duplicate && !(restore && duplicate.resolve_reason === 'superseded')) return null;
       const previous = db.prepare(`SELECT * FROM attention_notifications
         WHERE owner_user_id = ? AND key = ? AND status = 'active'`).get(record.ownerUserId, record.key) as AttentionRow | undefined;
       if (previous) {
         db.prepare(`UPDATE attention_notifications SET status = 'resolved', resolve_reason = 'superseded', resolved_at = ?
           WHERE id = ? AND status = 'active'`).run(record.createdAt, previous.id);
+      }
+      const superseded = previous ? this.byId(previous.id) : null;
+      if (duplicate) {
+        db.prepare("UPDATE attention_notifications SET status = 'active', resolve_reason = NULL, resolved_at = NULL WHERE id = ?").run(duplicate.id);
+        return { created: this.byId(duplicate.id)!, superseded };
       }
       const id = this.newId();
       const targetId = targetIdOf(record.target);
@@ -225,10 +233,7 @@ export class AttentionRepository {
         id, record.ownerUserId, record.target.workspaceId, record.target.type, targetId, targetDetailOf(record.target), record.key,
         record.fact, record.kind, record.reason, oneLine(record.title, TITLE_MAX), oneLine(record.body, BODY_MAX), record.createdAt,
       );
-      return {
-        created: this.byId(id)!,
-        superseded: previous ? this.byId(previous.id) : null,
-      };
+      return { created: this.byId(id)!, superseded };
     });
   }
 
@@ -350,17 +355,16 @@ export class AttentionRepository {
         w.settings AS workspace_settings, t.archived_at AS tree_archived_at, w.deleted_at AS workspace_deleted_at,
         w.archived_at AS workspace_archived_at, CASE WHEN t.root_node_id = n.id THEN t.name END AS thread_name,
         (SELECT f.content FROM messages f WHERE f.node_id = n.id AND f.role = 'user' ORDER BY f.seq LIMIT 1) AS first_user,
-        CASE WHEN n.last_completed_turn_id = ? THEN (
-          SELECT m.content FROM turns completed JOIN messages m ON m.id = completed.assistant_message_id
-          WHERE completed.turn_id = n.last_completed_turn_id AND completed.node_id = n.id AND m.node_id = n.id
-        ) END AS answer_text
+        m.content AS answer_text, m.blocks AS answer_blocks, m.tool_calls AS answer_tools
       FROM nodes n JOIN workspaces w ON w.id = n.workspace_id LEFT JOIN trees t ON t.id = n.tree_id
+      LEFT JOIN turns completed ON completed.turn_id = n.last_completed_turn_id AND completed.node_id = n.id AND n.last_completed_turn_id = ?
+      LEFT JOIN messages m ON m.id = completed.assistant_message_id AND m.node_id = n.id
       WHERE n.id = ? AND n.purged_at IS NULL AND w.purged_at IS NULL`).get(completedTurnId ?? null, nodeId) as {
         id: string; workspace_id: string; title: string | null; status: string | null; deleted_at: number | null;
         maintenance_job_id: string | null; scheduled_only_job_id: string | null; completion_seq: number; seen_completion_seq: number;
         last_completed_turn_id: string | null; owner_user_id: string | null; workspace_settings: string | null;
         tree_archived_at: number | null; workspace_deleted_at: number | null; workspace_archived_at: number | null; thread_name: string | null;
-        first_user: string | null; answer_text: string | null;
+        first_user: string | null; answer_text: string | null; answer_blocks: string | null; answer_tools: string | null;
       } | undefined;
     if (!row) return null;
     const ownerUserId = attentionOwnerOf(row.owner_user_id);
@@ -380,19 +384,13 @@ export class AttentionRepository {
       completionSeq: row.completion_seq,
       seenCompletionSeq: row.seen_completion_seq,
       lastCompletedTurnId: row.last_completed_turn_id,
-      answerText: row.answer_text,
+      answerText: row.answer_text === null ? null : storedFinalAnswerText(row.answer_text, row.answer_blocks, row.answer_tools),
     };
   }
 
-  /** What the node's latest reply asks through chat blocks, for its owner (pages/chatBlockWait.ts); null when it shows none. */
+  /** What the node asks through chat blocks, for its owner (pages/chatBlockWait.ts). */
   chatBlockAsk(ownerUserId: string, nodeId: string): ChatBlockAsk | null {
     return chatBlockAsk(ownerUserId, nodeId);
-  }
-
-  /** The turn's reply (its assistant message); null for a turn not stored. */
-  turnReplyId(turnId: string): string | null {
-    const row = getDb().prepare('SELECT assistant_message_id AS id FROM turns WHERE turn_id = ?').get(turnId) as { id: string | null } | undefined;
-    return row?.id ?? null;
   }
 
   /** The turn was sent by a Scheduled Job, which reports its own runs. */

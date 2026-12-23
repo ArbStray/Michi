@@ -17,6 +17,8 @@ export interface QuoteSource {
    * character offsets in the source document.
    */
   selector?: import('./textSelector').TextSelector;
+  /** Where in the file, when that is no passage: a page note's HTML element or image point (noteAnchors.ts anchorSpot). */
+  spot?: string;
   snapshot?: FileReadSnapshot;
 }
 

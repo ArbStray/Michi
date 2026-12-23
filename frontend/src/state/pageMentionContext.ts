@@ -6,9 +6,10 @@
  * most PAGE_REFERENCE_WAIT_MS; a page that does not answer in time still goes
  * by its id and the label the user picked, for the agent to read with read_page.
  */
-import { pageBlockName, pageKindOf, savedPageSource, type PageBlock, type PageDto } from 'michi-shared';
+import { isResolvedNote, pageBlockName, pageKindOf, savedPageSource, type PageBlock, type PageDto } from 'michi-shared';
 import { remoteEntityIdentity, LOCAL_BACKEND_CONNECTION_ID } from '../config/backendIdentity';
 import { fetchPage } from '../services/api/pages';
+import { anchorQuote, anchorSpot } from '../lib/noteAnchors';
 import { mentionedPageIds, replacePageMentionTokens } from '../lib/pageMentionTokens';
 import { buildPageReferenceBlock, type PageReference } from './contextBudget';
 import { ensurePageDirectory, readPageDirectory } from './pages/pageDirectory';
@@ -20,10 +21,14 @@ export interface PageMentionScope { workspaceId: string; backendConnectionId: st
 
 const connectionOf = (pageId: string) => remoteEntityIdentity(pageId)?.connectionId ?? LOCAL_BACKEND_CONNECTION_ID;
 
-/** A note's text: a text block as written, anything else by its name. */
+/** A note's text (a text block as written, anything else by its name), after the passage or spot of the file it is pinned to. */
 function noteText(block: PageBlock): string {
-  const text = (block as { text?: unknown }).text;
-  return (typeof text === 'string' && text.trim() ? text : pageBlockName(block, 200)).trim();
+  const written = (block as { text?: unknown }).text;
+  const text = (typeof written === 'string' && written.trim() ? written : pageBlockName(block, 200)).trim();
+  const anchor = block.type === 'markdown' ? block.anchor : undefined;
+  const quote = anchorQuote(anchor).trim();
+  const place = [quote && `“${quote}”`, anchorSpot(anchor)].filter(Boolean).join(', ');
+  return text && place ? `On ${place}: ${text}` : text;
 }
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -64,7 +69,7 @@ export async function resolvePageReferences(
       ...(source?.kind === 'file' ? { path: source.path } : entry?.path ? { path: entry.path } : {}),
       ...(source?.kind === 'link' ? { url: source.url } : entry?.url ? { url: entry.url } : {}),
       ...(entry?.aliases.length ? { aliases: entry.aliases } : {}),
-      notes: page && source ? page.blocks.slice(1).map(noteText).filter(Boolean) : page ? [] : null,
+      notes: page && source ? page.blocks.slice(1).filter((block) => !isResolvedNote(block)).map(noteText).filter(Boolean) : page ? [] : null,
       ...(entry ? { notesCount: entry.notesCount } : {}),
     };
   });

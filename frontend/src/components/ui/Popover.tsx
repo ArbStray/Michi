@@ -759,6 +759,98 @@ export function HoverTip({
   );
 }
 
+/**
+ * One HoverTip for a list whose items are too many to mount one each. The list
+ * finds the item under the pointer or the keyboard focus (`itemOf`), and
+ * `labelOf` says what its tip shows, or null for none. Both must be stable.
+ * Dwell, warm-up and closing follow HoverTip's (TR-14).
+ */
+export function ListHoverTip({ listRef, itemOf, labelOf, side, offset }: {
+  listRef: React.RefObject<HTMLElement | null>;
+  itemOf: (target: EventTarget | null) => HTMLElement | null;
+  labelOf: (item: HTMLElement) => React.ReactNode;
+  side?: HoverTipProps['side'];
+  offset?: number;
+}) {
+  const [label, setLabel] = React.useState<React.ReactNode>(null);
+  /** The item the tip is for. */
+  const itemRef = React.useRef<HTMLElement | null>(null);
+  const tipRef = React.useRef<HTMLDivElement | null>(null);
+  const leaveRef = React.useRef((_to: EventTarget | null) => {});
+
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let open = false;
+    /** The item under the pointer: a press or Esc closes its tip until the pointer leaves it. */
+    let over: HTMLElement | null = null;
+    const hide = () => {
+      clearTimeout(timer);
+      if (open) warmHoverTips();
+      open = false;
+      setLabel(null);
+    };
+    const show = (item: HTMLElement) => {
+      clearTimeout(timer);
+      const next = labelOf(item);
+      open = next !== null;
+      itemRef.current = item;
+      setLabel(next);
+    };
+    const onOver = (event: MouseEvent) => {
+      const item = itemOf(event.target);
+      if (item === over) return;
+      hide();
+      over = item;
+      if (!item || lastInputWasTouch()) return;
+      if (hoverTipsWarm()) show(item);
+      else timer = setTimeout(show, HOVER_TIP_DELAY_MS, item);
+    };
+    // The item, the tip and the gap between them are one hover area.
+    const leave = (to: EventTarget | null) => {
+      if (to instanceof Node && (tipRef.current?.contains(to) || (open && itemRef.current?.contains(to)))) return;
+      hide();
+      over = null;
+    };
+    leaveRef.current = leave;
+    const onLeave = (event: MouseEvent) => leave(event.relatedTarget);
+    const onFocus = (event: FocusEvent) => {
+      const item = itemOf(event.target);
+      if (item && lastInputWasKeyboard()) show(item);
+    };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(); };
+    list.addEventListener('mouseover', onOver);
+    list.addEventListener('mouseleave', onLeave);
+    list.addEventListener('focusin', onFocus);
+    list.addEventListener('focusout', hide);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', hide, true);
+    return () => {
+      clearTimeout(timer);
+      list.removeEventListener('mouseover', onOver);
+      list.removeEventListener('mouseleave', onLeave);
+      list.removeEventListener('focusin', onFocus);
+      list.removeEventListener('focusout', hide);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', hide, true);
+    };
+  }, [listRef, itemOf, labelOf]);
+
+  if (label === null) return null;
+  return (
+    <Tooltip
+      anchorRef={itemRef}
+      tipRef={tipRef}
+      label={label}
+      side={side}
+      offset={offset}
+      animate
+      onMouseLeave={(event) => leaveRef.current(event.relatedTarget)}
+    />
+  );
+}
+
 export interface MenuItemProps {
   /** Currently highlighted by keyboard/selection. Pure visual; click is
    *  driven by onClick. */

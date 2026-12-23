@@ -141,7 +141,7 @@ export interface AgentRunRepositoryPort {
   markWatchDelivery(ownerUserId: string, watchId: string,
     status: 'pending' | 'delivered' | 'undeliverable'): boolean;
   listTtlCandidates(ownerUserId: string, workspaceId: string, now: number, limit?: number): AgentRunDtoV1[];
-  listCheckoutCandidates?(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit?: number): AgentRunDtoV1[];
+  listCheckoutCandidates?(ownerUserId: string, workspaceId: string, endedBefore: number, afterId: string | null, limit?: number): Array<{ id: string; cwd: string }>;
   archiveRun(ownerUserId: string, runId: string, archivedAt?: number): boolean;
   deleteRun(ownerUserId: string, runId: string): boolean;
 }

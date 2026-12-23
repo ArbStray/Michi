@@ -109,10 +109,13 @@ export default function TerminalTopbar({
   onAreaHome,
   navigation,
   phoneBack,
+  companionDocked = false,
 }: {
   navigation: { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void };
   /** A phone's page Back (TerminalShell's phone history), while it has somewhere to go. */
   phoneBack?: () => void;
+  /** The Michi panel is docked beside the page: the right cluster stands on its card's top. */
+  companionDocked?: boolean;
   page: PageId;
   onNav: (p: PageId) => void;
   sidebarCollapsed: boolean;
@@ -897,10 +900,12 @@ export default function TerminalTopbar({
         borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--browser-dock-width, 0px)) solid transparent', backgroundClip: 'padding-box',
       }} />}
       {/* Over the docked Michi panel's column, where its header's name and status stand (CompanionPanel).
-          The column includes the panel's gap from the page, which the caption leaves clear as the panel does. */}
-      <div data-companion-caption-host style={{
+          The column includes the panel's gap from the page, which the caption leaves clear as the panel does.
+          On the card's grounds, as the card is (index.css .ui-raised-grounds); its clip reaches left, for the
+          cast of the card's top beside the page (companion.css .companion-caption-edge). */}
+      <div data-companion-caption-host className="ui-raised-grounds" style={{
         position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
-        width: 'var(--companion-dock-width, 0px)', overflow: 'hidden', boxSizing: 'border-box',
+        width: 'var(--companion-dock-width, 0px)', clipPath: 'inset(0px 0px 0px -64px)', boxSizing: 'border-box',
         paddingLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px))',
         display: 'flex', alignItems: 'stretch',
       }} />
@@ -915,7 +920,8 @@ export default function TerminalTopbar({
           ends before it, so it states nothing of any one pane
           (captionFade.ts); elsewhere it lies over Zone 2's topbarBg. */}
       <div
-        className="terminal-topbar-right"
+        // Over the docked Michi panel's card, its icons take the card's grounds, so a hover or a pressed fill reads on it.
+        className={companionDocked ? 'terminal-topbar-right ui-raised-grounds' : 'terminal-topbar-right'}
         style={{
           position: 'absolute',
           right: 0,

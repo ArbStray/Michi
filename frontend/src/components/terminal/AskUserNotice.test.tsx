@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import AskUserNotice from './AskUserNotice';
 import { NoticeAnnounceContext } from './shellNoticeParts';
 import type { ChatNodeState } from '../../state/chatTypes';
@@ -596,5 +596,155 @@ describe('AskUserNotice', () => {
     render(<AskUserNotice />);
     expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+  });
+});
+
+describe('AskUserNotice on a phone', () => {
+  const width = window.innerWidth;
+  const phoneWidth = (value: number) => act(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+    window.dispatchEvent(new Event('resize'));
+  });
+  const now = Date.now();
+  const five = () => Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id, index) => [id, askingNode(id, id.toUpperCase(), index + 1, now - (10 - index) * MINUTE)]));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
+    vi.mocked(chatStore.useChatProjects).mockReturnValue({ projects: [] } as never);
+    vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
+    focusPane(null);
+    setPanePresenceDashboardVisible(false);
+    resetBotModeShownForTests();
+    phoneWidth(390);
+  });
+  afterEach(() => phoneWidth(width));
+
+  it('shows Home only the longest wait, the rest behind +N more', () => {
+    withNodes(five());
+    render(<AskUserNotice />);
+    expect(within(card()).getByRole('heading').textContent).toBe('A');
+    expect(within(card()).queryAllByRole('button', { name: /waiting/ })).toHaveLength(0);
+    const more = within(card()).getByRole('button', { name: '+4 more' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(within(card()).getAllByRole('button', { name: /waiting/ })).toHaveLength(4);
+    expect(within(card()).getByRole('button', { name: 'Fewer' }).getAttribute('aria-expanded')).toBe('true');
+    expect(actions.revealNode).not.toHaveBeenCalled();
+  });
+
+  it('rests as its tab while a conversation is open: a new wait counts up and is said, a tap opens the card', async () => {
+    const announce = vi.fn();
+    const view = <NoticeAnnounceContext.Provider value={announce}><AskUserNotice /></NoticeAnnounceContext.Provider>;
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open');
+    act(() => setPanePresenceDashboardVisible(true));
+    const { rerender } = render(view);
+    expect(screen.getByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: approvingNode('b', 'B', 2, now - MINUTE) });
+    rerender(view);
+    expect(await screen.findByRole('button', { name: 'Needs you, 2' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull();
+    expect(announce).toHaveBeenCalledWith('Approval: B');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Needs you, 2' }));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+    // The person's own choice: something new no longer puts it away.
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: approvingNode('b', 'B', 2, now - MINUTE), c: askingNode('c', 'C', 3, now) });
+    rerender(view);
+    expect(card()).toBeTruthy();
+    // Shrinking it there puts it back to rest, and is not kept for Home.
+    fireEvent.click(within(card()).getByRole('button', { name: 'Shrink Needs you' }));
+    expect(await screen.findByRole('button', { name: 'Needs you, 3' })).toBeTruthy();
+    act(() => setPanePresenceDashboardVisible(false));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+  });
+
+  it('holds the card opened in a conversation until that conversation is left', async () => {
+    withNodes({ open: askingNode('open', 'Open', 9, now), other: askingNode('other', 'Other', 8, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open', ['open', 'other']);
+    act(() => setPanePresenceDashboardVisible(true));
+    const { rerender } = render(<AskUserNotice />);
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you, / }));
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+    focusPane('other', ['open', 'other']);
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('button', { name: /^Needs you, / })).toBeTruthy();
+    focusPane('open', ['open', 'other']);
+    rerender(<AskUserNotice />);
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Needs you queue' })).toBeNull());
+  });
+
+  it('opens a conversation from Home without remembering a shrink: back on Home the card shows', async () => {
+    withNodes({ a: askingNode('a', 'A', 1, now - 9 * MINUTE), b: askingNode('b', 'B', 2, now) });
+    const { rerender } = render(<AskUserNotice />);
+    fireEvent.click(within(card()).getByRole('button', { name: /answer the agent's question/i }));
+    expect(actions.revealNode).toHaveBeenCalledWith('a', { messageId: 'a-m1' });
+    focusPane('a');
+    act(() => setPanePresenceDashboardVisible(true));
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('button', { name: 'Needs you, 1' })).toBeTruthy();
+    focusPane(null);
+    act(() => setPanePresenceDashboardVisible(false));
+    rerender(<AskUserNotice />);
+    expect(await screen.findByRole('region', { name: 'Needs you queue' })).toBeTruthy();
+  });
+
+  it('keeps the desktop as it was: a conversation open leaves the card up', () => {
+    phoneWidth(1280);
+    withNodes({ open: askingNode('open', 'Open', 9, now), a: askingNode('a', 'A', 1, now - 9 * MINUTE) });
+    focusPane('open');
+    act(() => setPanePresenceDashboardVisible(true));
+    render(<AskUserNotice />);
+    expect(card()).toBeTruthy();
+  });
+});
+
+describe('AskUserNotice question text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.mocked(chatStore.useChatActions).mockReturnValue(actions as never);
+    vi.mocked(chatStore.useChatProjects).mockReturnValue({ projects: [] } as never);
+    vi.mocked(runWaits.useAgentRunPermissionWaits).mockReturnValue([]);
+    vi.mocked(peerApprovals.usePeerApprovals).mockReturnValue([]);
+    focusPane(null);
+    setPanePresenceDashboardVisible(false);
+  });
+  const asking = (questions: string[]) => {
+    const node = askingNode('q', 'Flaky test', 1);
+    return { ...node, pendingUserInput: { ...node.pendingUserInput!, questions: questions.map((question) => ({ question, options: [], multiSelect: false })) } } as ChatNodeState;
+  };
+  const line = () => card().querySelector('.ask-notice-question')?.textContent;
+  const LONG = 'The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race takes longer. Which should I do?';
+
+  it('leads a long question with what it asks, its context after', () => {
+    withNodes({ q: asking([LONG]) });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Which should I do? The chat-blocks e2e test fails about one run in twenty. Rerunning it in CI hides the failure; fixing the race takes longer.');
+  });
+
+  it('shows a question with nothing around its ask as written', () => {
+    withNodes({ q: asking(['Rerun the chat-blocks e2e test in CI, or fix the race in its answer hook first?']) });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Rerun the chat-blocks e2e test in CI, or fix the race in its answer hook first?');
+  });
+
+  it('leads with the first question’s ask when one card asks several', () => {
+    withNodes({ q: asking([LONG, 'Which branch?']) });
+    render(<AskUserNotice />);
+    expect(line()?.startsWith('Which should I do? ')).toBe(true);
+    expect(line()).not.toContain('Which branch?');
+  });
+
+  it('keeps an approval’s action line whole', () => {
+    const node = approvingNode('push', 'Push dev', 3);
+    withNodes({ push: { ...node, pendingPermission: { ...node.pendingPermission!, title: 'Push the release branch to origin now. It has three commits that are not on dev yet. Go ahead?' } } as ChatNodeState });
+    render(<AskUserNotice />);
+    expect(line()).toBe('Push the release branch to origin now. It has three commits that are not on dev yet. Go ahead?');
   });
 });

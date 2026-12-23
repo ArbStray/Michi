@@ -953,10 +953,12 @@ describe('restart recovery', () => {
   });
 
   test('a graceful shutdown interruption is handed off only at the next boot', async () => {
-    script('r1', { stop: 'cancelled', gate: Promise.resolve() });
-    hub.prepareForShutdown();
+    let release!: () => void;
+    script('r1', { stop: 'cancelled', gate: new Promise<void>((resolve) => { release = resolve; }) });
     const turnId = `user-${++turnCount}`;
     const started = await hub.startTurn({ chatId: 'r1', nodeId: 'r1', turnId, text: 'Do the task', session: sessionFor('r1'), humanOrigin: true });
+    hub.prepareForShutdown();
+    release();
     await started.done;
     assert.equal(getDb().prepare('SELECT error FROM turns WHERE turn_id = ?').get(turnId)!.error, BACKEND_RESTARTED_ERROR);
     assert.equal(auto.pending().length, 0, 'the process going away schedules nothing');

@@ -12,3 +12,11 @@ export type UiCommandRequest = { id: string; expiresAt: number } & (
   | ManageThreadsCommand
 );
 export type UiCommandAck = { status: 'applied' } | { status: 'failed'; reason: string };
+
+/**
+ * Background feed frame (POST /chats/background/subscribe): a UiCommandRequest may be waiting, so a window
+ * claims (POST /workspaces/:id/ui-commands/claim). Sent once as the feed opens and again for each new
+ * request, to its owner's windows. It carries nothing: the claim alone says for which workspace and tree a
+ * window asks. A backend that never sends it is older, and its windows poll.
+ */
+export const UI_COMMAND_WAITING_EVENT = 'ui_command_waiting';

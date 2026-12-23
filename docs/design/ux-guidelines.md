@@ -31,7 +31,7 @@
 |---|---|---|
 | 开新研究 | Home composer 或 ⌘N → 选 workspace（最近优先）→ 发送 | 一个动作一个名字（UX-CT-04）；各选单排序一致（UX-IA-06） |
 | 分支探索 | composer ⌘↩ / follow-up 行 B / 选中文本 Branch / agent 扇出 / Map | 新分支在侧栏与 Map 同步出现（UX-IA-02） |
-| 对比多模型 | `/compare` → 计划卡 → Start → 并排 → 原对话里综合 | 先复述再执行（UX-AG-05）；并排同尺度（UX-VS-05） |
+| 对比多模型 | `/compare` → 直接开跑 → 并排 → 原对话里综合 | 要批准时才出计划卡（UX-AG-05）；并排同尺度（UX-VS-05） |
 | 合并结论 | Merge / Digest / 存 Artifact / Page | 按 §2.5 选路；结论回链来源（UX-AG-08） |
 | 找回旧内容 | ⌘K 全文 / Recent / Map Timeline / Trash | 结果带路径（UX-IA-05）；Trash、Archived 直达（UX-IA-01） |
 | 处理审批与提问 | pane 槽位 / 回复内的 Ask 卡 / Today / 角落卡 / 通知 | 一个队列（UX-AT-07）；答一处、处处收起（UX-AG-04） |
@@ -227,6 +227,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 - 检查：新的后台能力在 PR 描述里写明属于哪一档。
 
 **UX-AG-02** 审批少而准：卡上是真实动作；所有入口一套按钮。[KRUG][NIE]
+- 已定（owner 2026-12-21）：Today 开的 CR Review、Self-review 对话开在委派策略里 `review` 规则指定的模型上，没有这条规则时用全局设置。`propose_delegation_policy` 一次只改一条规则，默认存在当前生效的那一层，卡片列出会被遮住的规则。
 - Michi：权限卡第一行写会发生什么（`Run npm install`、`Write 3 files in src/`），高代价操作显示命令和路径（detail 区）；"只显示 purpose"只用于工具调用行，权限卡先写动作、再写命令和目录（§4，`ef6e8a178`）；默认焦点不在 Allow；选 Always allow this tool / Never allow 后，toast 只写结果和 Undo。审批入口（pane 槽位、workflow 卡、多模型卡、Background work、角落卡）用同一套按钮文案和顺序，个别入口只给子集（Michi 发起的 turn 只有 Deny 和 Allow once，`backend/src/docs/permissions.md`）。
 - 不要：一天里在同一位置批几十次同样的请求；"输入 DELETE 以确认"；看不到命令就批 rm、git push。
 - 检查：不展开任何东西，权限卡上能读出命令或目标路径；五处入口的按钮文案来自同一组常量。
@@ -239,13 +240,15 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-AG-04** 提问一次一个、好答、可忽略；答一处，处处收起。[HALL][AF] [OWNER 2026-11-16 c:1ru]
 - Michi：每次回复最多一个交互块，表单最多 `CHAT_BLOCK_LIMITS.formFields` 个字段，字段默认可不填、不严肃标必填；优先 2–5 个选项加 Other…，默认安全项；长任务开始前一次问完再自主跑；`show_blocks` 卡在本人发出别的消息后收成 "Answered in chat"。
+- 已定（owner 2026-12-23）：`show_blocks` 卡只在等回答时存在，不写 Needs you、不加亮条，只用橙点标出还没答的字段；选项直接摊开，不用下拉框；答完卡片消失，回答就是本人的一条消息，点开看明细、能改（`frontend/src/components/terminal/chatBlocks/AnswerBubble.tsx`）；跳过收成一行灰字。
 - 已定：`ask_user` 卡也收成 Answered in chat：提问等待时发消息，提问跳过，支持 steer 的 runtime 让消息立刻进本轮（§4，`5c18de352`）。
 - 不要：开放大文本框问"你想怎么做"；后台 turn 跑了很久才问第一个问题；问 agent 读文件就能知道的事。
 - 检查：同一个 Ask 在 pane、角落卡、Today 任一处回答，另外两处同帧收起；`shared/src/pages/chatBlocks.ts` 的上限有测试；工具说明写明这些约束。
 
 **UX-AG-05** 计划常驻为清单，随执行打勾，完成后折叠；代价高的先复述再执行。[ID][LAWS]
 - 已定（owner 2026-11-26）：不做从某一步重跑。
-- Michi：计划随执行打勾，完成后折成一行 `5/5`；每一步可点开只看它的工具行；非 Kiro runtime 的 todo/plan 也派生 Step N/M；多模型扇出、批量改文件先用计划卡复述，再执行。
+- 已定（owner 2026-12-21）：agent 生成的 workflow（临时脚本、内置模板、个人模板）直接开跑，不出计划卡；取代 2026-11-15「计划卡 → 跑完再存」和 2026-11-24「没保存的脚本、内置模板出卡」里出卡的部分。仍出计划卡：不是用户自己发的回合（后台、别的对话、读过外部内容）、没信任的 repo 模板、Ask 模式、有模型用不了、配方这次要得比存的多、Settings › Experimental 的「Workflows need approval」打开。不补默认 tokens 上限。保存要批准：`save_workflow` 出批准卡，可以只存不跑；内置模板跑完的 run 也给 Save。
+- Michi：计划随执行打勾，完成后折成一行 `5/5`；每一步可点开只看它的工具行；非 Kiro runtime 的 todo/plan 也派生 Step N/M；批量改文件先复述再执行；多模型扇出只在上一条列出的情况下用计划卡复述。
 - 目标（据 [NOE] NOE-05，作者书外文章）：从某一步分支重跑；生成新 chat、不覆盖原分支是 P1 的要求，不来自 NOE。
 - 不要：计划只出现在可折叠的推理里；turn 结束后清空计划状态。
 - 检查：Claude、Codex 的计划同样出现 Step N/M。
@@ -743,6 +746,8 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | 桌面停靠布局里区域之间、pane 之间的分隔线 | 六个配色都不画：侧栏、顶栏、阅读区之间只靠色调区分；pane 之间（含浏览器停靠栏、停靠的 Michi 面板）留 4px 间隙，露出边框色；底色和图层颜色不变。Settings › Appearance 的 Pane dividers 开关删除，存着的 `paneRules` 值读到即丢 | UX-VS-02 | 已定（owner 2026-12-21）、已实现 |
+| 停靠的 Michi 面板（⌘J）浮起成卡片 | 浮起、占位：外框宽度不变（pane 让出的空间不变），里面是一张卡片，四周（含顶栏里卡片顶边的上方）留 pane 那 4px 间隙；不画边框，靠弹窗的底色（`.ui-raised-grounds`）、4px 圆角和 `--term-float-shadow` 区分。只有 Black 抬亮底色（沿用 2026-12-08 的 `DIALOG_LIFT`），Monokai、Gruvbox 等配色的卡片和页面同色，不另抬；卡片阴影把 4px 间隙压暗一点（Black 约 #181818 → #0f0f0f），owner 接受 | UX-VS-02 | 已定（owner 2026-12-21）、已实现 · `3843d17ec` |
+| 侧栏 Recent 行第二行的 summary | 去掉：第二行只留 workspace 名、远程的云和 `Needs you` / `Turn failed`，不显示 branch overview 的第一句，行上也不再带它的 aria-description；不做成可选项，也不做两行、三行（owner 在 `mocks/sidebar-summary-ba/` 看了现在、去掉、两行、三行四种：两行、三行每行高 73 / 90px，一屏 8 个对话只看得到 6 / 4 个，内容仍是过程）。Home 的 Jump back in 卡片照旧显示整条 overview | UX-PD-03、UX-CT-01 | 已定（owner 2026-12-21）、已实现 · `d2ca554f5` |
 
 2026-12-08 owner 看完 Black 弹窗边界的 B/A（`mocks/black-modal-edge/`）后定了下表：
 
@@ -877,6 +882,26 @@ Voice chart（写作时逐行自查）[SWUX]：
 | 待定项 | 决定 | 涉及 | 状态 |
 |---|---|---|---|
 | pane 条右边缘的 New branch 列表 | B：和右上角通知卡同一张边缘卡（`.shell-notice` 的底色、细线、右侧不画边、左侧两个角圆、同样的阴影），卡头是分支图标、句首大写的 New branch(es) 和数量；去掉 2px 强调竖条和全大写标题；宽度仍是 264，位置、动效和消失方式不变。它是通知，不是 Popover：没有锚点，点别处不关 | UX-VS-07 | 已定、已实现 · `166432caa` |
+
+2026-12-22 owner 看完模型选单的三个方案（`mocks/model-picker-v4/`，A 左侧竖栏、B 顶部图标、C 按 runtime 分列，另看了 11 个 runtime 时的样子）后选 A，取代 2026-12-21「一条竖向列表、顶部图标索引、宽约 420px」：
+
+| 问题 | 决定 | 准则 | 状态 |
+|---|---|---|---|
+| 换 runtime 要点两下，排版挤 | 左侧竖栏：★ 常用、各 runtime、一条细线、Pi 的各 provider，点一下只显示那一组；放不下时竖栏自己滚，边缘淡出。搜索横跨列表和思考档两列，搜全部模型。右列顶上写所指模型的名字，Ultracode、Ultrafast 在列底。区域和上下文后缀（US、Global、1M）写成灰色小字。宽 456px、高 404px 不随内容变，行高 34px，手机 44px | UX-VS-02、UX-PD-03 | 已定、已实现 |
+| 打开时停在哪一组 | 正在用的模型在常用里就停在常用，否则停在它的 runtime；↑↓ 到头接着进下一组 | UX-IA-11 | 已实现 |
+| 沿用 2026-12-21 | ★ 在最前、⌘1–5、实心 ★ 表示钉住、常用里只画彩色图标不写 runtime 名；点模型行不关，点思考档才关（只在桌面） | UX-IA-06 | 已定 |
+| 手机用哪一版 | 桌面才用竖栏。手机回到 2026-12-21 之前那一版：Runtime、Provider、Model 三行摘要，各点进自己的列表，下面是思考档滑杆和 Ultracode、速度开关；没有常用、⌘1–5 和搜索模型（`PhoneModelPicker.tsx`）。取代上面「行高手机 44px」和 2026-12-21 的手机抽屉 | UX-PD-03 | 已定（owner 2026-12-22）、已实现 · `40883a395` |
+
+2026-12-22 owner 看完整个界面和交互的 Review（`mocks/ui-review-1222/`，34 处 Before / After）后逐项定了下表，其余 28 处照 After 改：
+
+| 待定项 | 决定 | 涉及 | 状态 |
+|---|---|---|---|
+| 从提醒卡点 Answer 打开对话后，按 1–4 选答案 | 不改：焦点不移到第一个选项 | UX-IN-06、UX-AG-02 | 已定（owner 2026-12-22）、保持现状 |
+| 提醒卡盖住打开着的 Michi 面板 | 不改：卡片位置照旧 | UX-AT-07 | 已定（owner 2026-12-22）、保持现状 |
+| 表单里长的选项怎么显示 | 最长的选项放不下时，这个下拉框占整行；不改成 chip | UX-VS-04 | 已定（owner 2026-12-22）、已实现 · `549170372` |
+| 手机上读对话时提醒卡占多大 | 收成标签，来了新的只加数字，点开才展开；Home 照常展开（取代 2026-11-11「手机上提问照常展开」） | UX-PH-01、UX-AT-03 | 已定（owner 2026-12-22）、已实现 · `14ad74e60` |
+| 改了哪些文件放哪 | 答案下面、时间行上面；顺序是答案、± N files changed、Subagents、时间行、Explore further 的问题 | UX-VS-02 | 已定（owner 2026-12-22）、已实现 · `e3487e241` |
+| 打开对话后光标放哪 | 直接进输入框；有问题或审批在等时、键盘走到侧栏行时、手机上和 Michi 面板里都不动焦点 | UX-IN-04 | 已定（owner 2026-12-22）、已实现 · `5d2fc5806` |
 
 ## 5. 设计评审清单
 

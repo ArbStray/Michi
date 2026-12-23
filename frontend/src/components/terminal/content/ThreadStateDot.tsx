@@ -53,7 +53,7 @@ export function ThreadStateDot({
 }) {
   const kind = kindOverride ?? michiDotKind(state as MichiThreadState, doneBy);
   const px = typeof size === 'number' ? size : NAMED_SIZE[size];
-  return (
+  const glyph = (
     <svg
       role="img"
       aria-label={kindLabel(kind)}
@@ -65,7 +65,7 @@ export function ThreadStateDot({
       viewBox="0 0 10 10"
       // The live halo reaches past the box so the dot itself lines up with every other state.
       overflow={kind === 'live' ? 'visible' : undefined}
-      style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle' }}
+      style={{ flexShrink: 0, display: kind === 'running' ? 'block' : 'inline-block', verticalAlign: 'middle' }}
     >
       {title && <title>{title}</title>}
       {kind === 'waiting' && <circle cx="5" cy="5" r="3.5" fill={TONE.waiting} />}
@@ -104,7 +104,6 @@ export function ThreadStateDot({
       {kind === 'running' && (
         // Three quarters of a ring (circumference ≈ 22), turning.
         <circle
-          className="michi-state-dot__spin"
           cx="5"
           cy="5"
           r="3.5"
@@ -124,4 +123,6 @@ export function ThreadStateDot({
       {kind === 'read-failed' && <circle cx="5" cy="5" r="3.5" fill="var(--term-danger)" />}
     </svg>
   );
+  // The turn goes on an HTML box: Electron does not composite a transform animation inside an SVG.
+  return kind === 'running' ? <span className="michi-state-dot__spin">{glyph}</span> : glyph;
 }

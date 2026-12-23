@@ -23,12 +23,6 @@ import type { ChatMessage } from '../chatTypes';
 
 export type BotTaskStatus = ReturnType<typeof taskStatusForBotState>;
 
-/** D18d: the newest running step, or null. */
-export const currentBotStep = (task: Pick<BotTaskDto, 'steps'>): BotStep | null => selectCurrentStep(task.steps);
-
-/** D18d: the one line a row, a receipt and a board card show for a task. */
-export const botTaskLineOf = (task: Pick<BotTaskDto, 'state' | 'steps' | 'request' | 'result' | 'error'>): string => botTaskLine(task);
-
 /**
  * The message that delivered the task's goal into its session (backend
  * botTaskDelivery.ts: a thread message whose text is the goal). The task's

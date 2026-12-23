@@ -208,7 +208,7 @@ async function openChat(page: Page, opts: { runs?: RunSummaryV1[] } = {}) {
     if (path === '/agent-runs/subscribe') { await route.fulfill({ contentType: 'text/event-stream', body: ': keepalive\n\n' }); return true; }
     return false;
   };
-  await installMockApi(page, { workspaces: [workspace], custom, runs: opts.runs });
+  await installMockApi(page, { workspaces: [workspace], custom, runs: opts.runs, prefs: { workflowsNeedApproval: true } });
   await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false })));
   await page.goto('/');
   await openThreadFromSidebar(page, 'Memory extraction timing');

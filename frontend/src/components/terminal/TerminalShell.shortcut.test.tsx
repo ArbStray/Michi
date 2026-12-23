@@ -349,6 +349,27 @@ describe('TerminalShell page picker', () => {
   });
 });
 
+describe('TerminalShell pane cycling', () => {
+  // jsdom has no CSS.escape.
+  if (typeof CSS === 'undefined') vi.stubGlobal('CSS', { escape: (value: string) => value });
+
+  it.each([false, true])('moves the caret with the pane (backwards=%s)', async (backwards) => {
+    storeState.openPanes = ['n1', 'n2'];
+    storeState.focusedPane = 'n1';
+    renderShell();
+    fireEvent.keyDown(window, { key: '1', metaKey: true });
+    const grid = document.createElement('div');
+    grid.className = 'terminal-dashboard';
+    grid.innerHTML = '<div data-node-id="n2"><div class="terminal-pane"><div class="terminal-pane__transcript"></div><div class="terminal-composer"><div role="textbox" contenteditable="true"></div></div></div></div>';
+    document.body.append(grid);
+    try {
+      fireEvent.keyDown(window, { key: 'Tab', ctrlKey: true, shiftKey: backwards });
+      await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+      expect(document.activeElement).toBe(grid.querySelector('[contenteditable]'));
+    } finally { grid.remove(); }
+  });
+});
+
 describe('TerminalShell shortcuts', () => {
   it('hides native browser surfaces and blocks workspace shortcuts while remote sign-in is open', async () => {
     storeState.focusedPane = 'L';

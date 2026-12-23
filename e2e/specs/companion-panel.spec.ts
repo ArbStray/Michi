@@ -408,6 +408,43 @@ test('a source Michi can’t check is named in the header, and its words open To
   expect(errors).toEqual([]);
 });
 
+test('on a touch phone the header’s ⋯ and × take a finger, and Today’s refresh a 40px row, drawn as before', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    const companion = createCompanionMock({ conversation, items: [companionItem('cmi-cr', 'CR-123456 needs attention', { facts: { cr: 'CR-123456', threadsAwaitingYou: 2 } })] });
+    await boot(page, companion, seeded, { openedBefore: true });
+    await page.keyboard.press('ControlOrMeta+j');
+    const panel = page.getByRole('complementary', { name: 'Michi', exact: true });
+    const head = panel.locator('.companion-head');
+    const more = head.getByRole('button', { name: 'Michi menu' });
+    const close = head.getByRole('button', { name: 'Close Michi' });
+    await expect(close).toBeVisible();
+    const boxes = [(await more.boundingBox())!, (await close.boundingBox())!];
+    for (const box of boxes) expect(Math.round(box.height)).toBe(26);
+    // Down each one's middle, a finger lands on it over 40px; the two targets meet without overlapping.
+    const hit = (x: number, y: number) => page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label') ?? null, [x, y]);
+    const reach = (x: number, from: number, name: string) => page.evaluate(([x, from, name]) => {
+      let rows = 0;
+      for (let y = from - 20; y < from + 46; y += 1) if (document.elementFromPoint(x as number, y)?.closest('button')?.getAttribute('aria-label') === name) rows += 1;
+      return rows;
+    }, [x, from, name] as const);
+    for (const [box, name] of [[boxes[0], 'Michi menu'], [boxes[1], 'Close Michi']] as const) {
+      expect(await reach(box.x + box.width / 2, box.y, name)).toBeGreaterThanOrEqual(39);
+    }
+    const between = (boxes[0].x + boxes[0].width + boxes[1].x) / 2;
+    expect(await hit(between - 1, boxes[0].y + 13)).toBe('Michi menu');
+    expect(await hit(between + 1, boxes[0].y + 13)).toBe('Close Michi');
+
+    await panel.getByRole('tab', { name: /Today/ }).tap();
+    const refresh = panel.locator('.companion-refresh');
+    await expect(refresh).toBeVisible();
+    expect(Math.round((await refresh.boundingBox())!.height)).toBe(40);
+  } finally {
+    await context.close();
+  }
+});
+
 test('on a phone a source Michi can’t check takes the place of Needs you, and opens Today', async ({ browser, baseURL }, info) => {
   const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
@@ -746,7 +783,7 @@ test('docked on Home, the page takes the room in the frame the panel closes, wit
   await expect(panel).toHaveCount(0);
 });
 
-test("docked on Home, the panel's gap from the page runs on up through the topbar: in place as it opens, and gone with the panel and its caption in the frame it closes", async ({ page }) => {
+test("docked on Home, the panel is a raised card, its gap from the page running on up through the topbar and over its top: in place as it opens, and gone with the panel and its caption in the frame it closes", async ({ page }) => {
   const companion = createCompanionMock({ conversation });
   await boot(page, companion, seeded, { openedBefore: true });
   // Frame by frame: whether the panel stands whole in the row and the x of its left side, its gap from the page and the
@@ -755,6 +792,7 @@ test("docked on Home, the panel's gap from the page runs on up through the topba
   type Frame = {
     panel: boolean; whole: boolean; line: number; topbar: number; gap: number; captionGap: number;
     panelWidth: number; room: number; caption: boolean; captionClip: string | null; zoneClip: string;
+    edge: { x: number; y: number; w: number; h: number } | null;
   };
   const record = (count: number) => page.evaluate((count) => new Promise<Frame[]>((resolve) => {
     const frames: Frame[] = [];
@@ -774,6 +812,10 @@ test("docked on Home, the panel's gap from the page runs on up through the topba
         room: host.getBoundingClientRect().width,
         caption: !!caption, captionClip: caption ? getComputedStyle(caption).clipPath : null,
         zoneClip: getComputedStyle(zone).clipPath,
+        edge: (() => {
+          const top = document.querySelector('.terminal-topbar .companion-caption-edge')?.getBoundingClientRect();
+          return top ? { x: top.x, y: top.y, w: top.width, h: top.height } : null;
+        })(),
       });
       if (frames.length < count) requestAnimationFrame(tick);
       else resolve(frames);
@@ -789,12 +831,19 @@ test("docked on Home, the panel's gap from the page runs on up through the topba
   expect(shown.every(({ gap, captionGap }) => gap === 4 && captionGap === 4)).toBe(true);
   // Its caption stands on the panel's room, the gap included, from that frame too, whole.
   expect(shown.every((frame) => frame.whole && frame.caption && frame.captionClip === 'none' && frame.room === frame.panelWidth)).toBe(true);
-  // The gap shows the frame, the same in the topbar as below it, and neither Home's topbar surface nor the panel's.
+  // The card's top stands in the topbar from that frame: the gap left, right and above it, down to the topbar's foot.
+  expect(shown.every(({ edge, line, topbar, panelWidth }) => edge !== null && edge.x === line + 4 && edge.y === 4 && edge.w === panelWidth - 8 && edge.h === topbar - 4)).toBe(true);
+  // The gap shows the frame, under the card's cast, in the topbar as below it: neither Home's topbar surface nor the card's.
   const { line, topbar } = shown.at(-1)!;
   const pixel = (x: number, y: number) => page.screenshot({ clip: { x, y, width: 1, height: 1 }, animations: 'disabled' });
-  expect((await pixel(line + 2, topbar / 2)).equals(await pixel(line + 2, topbar + 24))).toBe(true);
+  expect((await pixel(line + 2, topbar / 2)).equals(await pixel(line + 12, topbar / 2))).toBe(false);
   expect((await pixel(line + 2, topbar / 2)).equals(await pixel(line - 4, topbar / 2))).toBe(false);
   expect((await pixel(line + 2, topbar + 24)).equals(await pixel(line + 12, topbar + 24))).toBe(false);
+  // The card is one piece, its top in the topbar on the same ground as below, and the gap shows above it.
+  const { panelWidth } = shown.at(-1)!;
+  const middle = line + Math.round(panelWidth / 2);
+  expect((await pixel(middle, topbar / 2 + 4)).equals(await pixel(middle, topbar + 24))).toBe(true);
+  expect((await pixel(middle, 1)).equals(await pixel(middle, topbar + 24))).toBe(false);
 
   const closing = record(30);
   await page.getByRole('complementary', { name: 'Michi', exact: true }).getByRole('button', { name: 'Close Michi' }).click();

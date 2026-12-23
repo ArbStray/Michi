@@ -8,7 +8,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
-  CloudIcon,
   MoreIcon,
   PinIcon,
   PlusIcon,
@@ -31,7 +30,7 @@ import {
   type WorkspaceRowActions,
 } from '../../../lib/workspaceRowContextMenu';
 import ContextMenu, { MenuPresence, menuOpenKey, type MenuSection } from '../../ContextMenu';
-import { remoteMachineName } from '../../WorkspaceLocation';
+import { BaselineCloud, remoteMachineName } from '../../WorkspaceLocation';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { Button } from '../../ui/controls';
 import { Dot } from '../primitives';
@@ -214,7 +213,7 @@ function MetaLine({ card, query, machine }: { card: WorkspaceCardData; query: st
         <>
           <span className="ws-phone__sep" aria-hidden="true">·</span>
           <span className="ws-phone__machine">
-            <CloudIcon size="sm" aria-hidden="true" />
+            <BaselineCloud />
             <Highlight text={machine} q={query} />
           </span>
         </>

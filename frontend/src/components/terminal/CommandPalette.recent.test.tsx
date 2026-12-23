@@ -6,6 +6,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CommandPalette from './CommandPalette';
+import type { Command } from '../../state/commands';
 import { paletteRow } from '../../test/paletteRow';
 
 const store = vi.hoisted(() => {
@@ -50,6 +51,11 @@ const store = vi.hoisted(() => {
   };
 });
 
+const ranked = vi.hoisted(() => vi.fn());
+vi.mock('../../state/commands', async (original) => {
+  const commands = await original<typeof import('../../state/commands')>();
+  return { ...commands, rankCommands: (rows: Command[], query: string) => { ranked(rows.length); return commands.rankCommands(rows, query); } };
+});
 vi.mock('../../state/chatStore', () => ({
   useChatStore: () => ({
     activeProject: store.a,
@@ -161,6 +167,24 @@ describe('CommandPalette — Recent', () => {
     // Shaped as its Recent row was: the name, then its workspace at the row's end.
     const row = screen.getByText(paletteRow('Small talk')).closest('li')!;
     expect(row.querySelector('.michi-menu-where')?.textContent).toBe('Michi');
+  });
+
+  it('ranks as many rows for a letter in a workspace of hundreds of threads as in one of four', () => {
+    const { trees } = store.a;
+    const rowsRanked = (threads: typeof trees) => {
+      store.a.trees = threads;
+      const palette = render(<CommandPalette activePage="home" setPage={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.change(input(), { target: { value: 'f' } });
+      palette.unmount();
+      return ranked.mock.lastCall![0] as number;
+    };
+    try {
+      const few = rowsRanked(trees);
+      expect(few).toBeGreaterThan(5);
+      expect(rowsRanked([...trees, ...Array.from({ length: 300 }, (_, i) => ({ ...trees[1], id: `t-more-${i}`, lastActiveAt: 1, ...(i % 2 ? { archivedAt: 5 } : {}) }))])).toBe(few);
+    } finally {
+      store.a.trees = trees;
+    }
   });
 
   it('shows a mouse that has not moved no highlight: the palette opening under it keeps the first row', () => {

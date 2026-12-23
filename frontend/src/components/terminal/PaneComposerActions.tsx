@@ -1,3 +1,4 @@
+import { focusPaneComposer } from './paneFocus';
 import { DictationButton, type DictationButtonState } from './composerDictation';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { kbd } from '../../lib/platform';
@@ -99,7 +100,10 @@ export function PaneComposerActions({
       {steer && (
         <Button className="composer-steer" busy={steer.busy}
           busyLabel="Steering…" aria-label={steer.busy ? 'Steering…' : 'Steer'}
-          aria-keyshortcuts="Alt+Enter" onClick={steer.onSteer}>
+          aria-keyshortcuts="Alt+Enter" onClick={(event) => {
+            if (!phone && event.currentTarget.closest('.terminal-composer')?.contains(document.activeElement)) focusPaneComposer(event.currentTarget);
+            steer.onSteer();
+          }}>
           <CornerDownRightIcon size={composerGlyphPx('steer', phone)} />
           Steer <span className="composer-steer-key" aria-hidden="true">{kbd('alt', 'enter')}</span>
         </Button>

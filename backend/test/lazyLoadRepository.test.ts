@@ -17,6 +17,7 @@ import {
   saveMessage,
   loadAllWorkspacesMeta,
   loadWorkspaceMeta,
+  loadMessageToolCalls,
   loadTreeMessagePage,
   loadTreeMessageSnapshot,
 } from '../src/services/dbRepository';
@@ -98,6 +99,21 @@ describe('lazy-load repository', () => {
 
   test('loadTreeMessageSnapshot for an unknown tree is empty, not an error', () => {
     assert.deepEqual(loadTreeMessageSnapshot('ws-1', 'tree-nope'), { messages: [], turns: [] });
+  });
+
+  // Opening a thread read every node of its workspace, whole, to pick the thread's own.
+  test('reading one tree\'s messages reads no other tree\'s nodes', (t) => {
+    const read = new Set<string>();
+    const all = StatementSync.prototype.all as (...args: unknown[]) => Array<Record<string, unknown>>;
+    t.mock.method(StatementSync.prototype, 'all', function (this: StatementSync, ...args: unknown[]) {
+      const rows = all.apply(this, args);
+      if (/FROM nodes/.test(this.sourceSQL)) for (const row of rows) read.add(String(row.id));
+      return rows;
+    });
+    assert.equal(loadTreeMessageSnapshot('ws-1', 'tree-B').messages.length, 2);
+    assert.equal(loadTreeMessagePage('ws-1', 'tree-B', { limit: 10 }).messages.length, 2);
+    assert.deepEqual([...read], ['n-b1']);
+    assert.deepEqual(loadTreeMessageSnapshot('ws-2', 'tree-B').messages, [], 'a tree is read only through its own workspace');
   });
 
   test('pages each node from its newest messages and continues without duplicates after new output', () => {
@@ -200,6 +216,29 @@ describe('lazy-load repository', () => {
       assert.equal(whole.messages.length, 120);
       assert.equal(whole.pages[0].before, null);
       assert.equal(rowsRead, 120);
+    } finally {
+      StatementSync.prototype.all = all;
+    }
+  });
+
+  test('a tree read and its tool calls read only that tree\'s node rows', () => {
+    const all = StatementSync.prototype.all;
+    let nodesRead = 0;
+    StatementSync.prototype.all = function (this: StatementSync, ...args: unknown[]) {
+      const rows = (all as (...params: unknown[]) => unknown[]).apply(this, args);
+      if (/FROM nodes\b/.test(this.sourceSQL)) nodesRead += rows.length;
+      return rows;
+    } as StatementSync['all'];
+    try {
+      assert.deepEqual(loadTreeMessagePage('ws-1', 'tree-A', { limit: 50 }).pages.map(page => page.nodeId), ['n-a1', 'n-a2']);
+      assert.equal(nodesRead, 2);
+      nodesRead = 0;
+      assert.equal(loadTreeMessagePage('ws-1', 'tree-A', { limit: 50, nodeId: 'n-a2' }).pages.length, 1);
+      assert.equal(nodesRead, 1);
+      nodesRead = 0;
+      assert.deepEqual(loadMessageToolCalls('ws-1', 'tree-B', 'n-b1', ['m-b1-1']).map(row => row.id), ['m-b1-1']);
+      assert.deepEqual(loadMessageToolCalls('ws-1', 'tree-A', 'n-b1', ['m-b1-1']), []);
+      assert.equal(nodesRead, 1);
     } finally {
       StatementSync.prototype.all = all;
     }

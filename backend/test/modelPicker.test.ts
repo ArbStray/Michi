@@ -48,16 +48,16 @@ test('usage counts only this owner’s person turns in 60 days, retaining snapsh
   turn('alice', 'scheduled', 1, { scheduledJobId: 'job' });
   turn('alice', 'relayed', 1, { threadMessage: { fromNodeId: 'other' } });
   turn('bob', 'b1', 1, { modelSelection: selection });
-  assert.deepEqual(modelPickerUsage(getDb(), 'alice', now), [{ ...selection, count: 2 }]);
-  assert.deepEqual(modelPickerUsage(getDb(), 'bob', now), [{ ...selection, count: 1 }]);
+  assert.deepEqual(modelPickerUsage('alice', now), [{ ...selection, count: 2 }]);
+  assert.deepEqual(modelPickerUsage('bob', now), [{ ...selection, count: 1 }]);
 });
 
 test('pins, shortcut slots and individual effort writes survive rereads and stay owner-scoped', () => {
   const model = { runtime: 'pi', provider: 'google', model: 'gemini' };
-  writeModelPickerPreferences(getDb(), { pins: [model], slots: [null, model] }, 'alice');
-  writeModelPickerPreferences(getDb(), { effort: { model, level: 'high' } }, 'alice');
-  assert.deepEqual(readModelPickerPreferences(getDb(), 'alice'), { pins: [model], slots: [null, model], efforts: { [modelPickerKey(model)]: 'high' } });
-  assert.deepEqual(readModelPickerPreferences(getDb(), 'bob'), { pins: [], slots: [], efforts: {} });
+  writeModelPickerPreferences({ pins: [model], slots: [null, model] }, 'alice');
+  writeModelPickerPreferences({ effort: { model, level: 'high' } }, 'alice');
+  assert.deepEqual(readModelPickerPreferences('alice'), { pins: [model], slots: [null, model], efforts: { [modelPickerKey(model)]: 'high' } });
+  assert.deepEqual(readModelPickerPreferences('bob'), { pins: [], slots: [], efforts: {} });
 });
 
 test('HTTP authentication, owner isolation, preference validation, and no owner override', async () => {
@@ -78,7 +78,7 @@ test('HTTP authentication, owner isolation, preference validation, and no owner 
     assert.equal((await put({ owner: 'bob', pins: [] })).status, 400);
     assert.equal((await put({ effort: { model, level: 'infinite' } })).status, 400);
     assert.equal((await put({ slots: Array(6).fill(null) })).status, 400);
-    assert.deepEqual(readModelPickerPreferences(getDb(), 'bob').pins, []);
+    assert.deepEqual(readModelPickerPreferences('bob').pins, []);
   } finally { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve())); }
 });
 
@@ -89,7 +89,7 @@ test('turn admission snapshots its model and checkpoints do not rewrite its attr
   beginTurn(snapshot);
   getDb().prepare("UPDATE nodes SET model_id = 'later-model', provider_id = 'deepseek' WHERE id = 'alice'").run();
   checkpointTurn(snapshot);
-  assert.deepEqual(modelPickerUsage(getDb(), 'alice', now), [{ runtime: 'pi', provider: 'google', model: 'new-model', count: 1 }]);
+  assert.deepEqual(modelPickerUsage('alice', now), [{ runtime: 'pi', provider: 'google', model: 'new-model', count: 1 }]);
 });
 
 test('cached runtime catalogs report provider readiness for the requesting owner only', async () => {

@@ -1,5 +1,5 @@
 import { useSidebarRowMotion } from './sidebar/sidebarRowMotion';
-import React, { useCallback, useId, useMemo, useState } from 'react';
+import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
 import { shallowArrayEqual, useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects, useStructuralSnapshot } from '../../state/chatStore';
 import { usePrefs } from '../../state/prefs';
@@ -217,21 +217,35 @@ export default function WorkspaceTree({
 
   // Liveness and pins are structural fields, so these keep their identity
   // while tokens stream (and the memoized rows they go to stay put).
+  // Every closure here reads the maps through a ref: one that captured a map
+  // would keep it, with the messages then loaded, for as long as any callback
+  // memoized in the same render lasts (see chatStore useDeletedNodeIdsKey).
+  const nodesRef = useRef(nodesSnapshot);
+  nodesRef.current = nodesSnapshot;
   const structuralNodes = useStructuralSnapshot(nodesSnapshot);
+  const structuralNodesRef = useRef(structuralNodes);
+  structuralNodesRef.current = structuralNodes;
   const isAlive = useCallback(
-    (id: string) => !structuralNodes[id]?.deletedAt && isSidebarConversationNode(structuralNodes[id]),
+    (id: string) => {
+      const node = structuralNodesRef.current[id];
+      return !node?.deletedAt && isSidebarConversationNode(node);
+    },
+    // Listed for what the ref reads: its answers change with the structure.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [structuralNodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
-    (id) => structuralNodes[id]?.pinnedAt,
+    (id) => structuralNodesRef.current[id]?.pinnedAt,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [structuralNodes],
   );
 
   const branchIdsForProject = useCallback(
     (project: Project) => flattenBranchIds(project.trees, project.edges, isAlive, nodePinnedAt, phoneDrawer ? undefined : {
-      nodes: structuralNodes, focusedNodeId, questions,
-      getOpenState: (id) => structuralNodes[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
+      nodes: structuralNodesRef.current, focusedNodeId, questions,
+      getOpenState: (id) => structuralNodesRef.current[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [isAlive, nodePinnedAt, phoneDrawer, structuralNodes, focusedNodeId, questions, workRunning],
   );
   const {
@@ -353,11 +367,11 @@ export default function WorkspaceTree({
       project.id,
       activeProjectId,
     );
-    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isSidebarListedThread(t, nodesSnapshot[t.rootNodeId]));
+    const mergeTrees = project.trees.filter((t) => t.kind === 'merge' && isSidebarListedThread(t, nodesRef.current[t.rootNodeId]));
     const isActive = project.id === activeProjectId;
     const mergeGroups = isActive
       ? sortTrees(mergeTrees, project.activeTreeId).map((t) => {
-          const sources = (nodesSnapshot[t.rootNodeId]?.mergeSources ?? []) as string[];
+          const sources = (nodesRef.current[t.rootNodeId]?.mergeSources ?? []) as string[];
           return { mergeNodeId: t.rootNodeId, sources, mergeTreeId: t.id };
         })
       : [];
@@ -392,7 +406,7 @@ export default function WorkspaceTree({
             key={`merged-${project.id}`}
             project={project}
             mergeGroups={mergeGroups}
-            nodesSnapshot={nodesSnapshot}
+            nodesSnapshot={nodesRef.current}
             focusedNodeId={focusedNodeId}
             collapsedMergeGroups={collapsedMergeGroups}
             toggleMergeGroup={toggleMergeGroup}
@@ -479,7 +493,7 @@ export default function WorkspaceTree({
         const { recent, earlier } = unreadFilterOn
           ? { recent: unpinned, earlier: [] }
           : splitEarlierWorkspaces(unpinned, {
-              activeProjectId, now: Date.now(), nodes: nodesSnapshot, openPaneIds: openPanes, workRunning,
+              activeProjectId, now: Date.now(), nodes: nodesRef.current, openPaneIds: openPanes, workRunning,
             });
         const earlierOpen = prefs.sidebarExpanded.groups?.[EARLIER_GROUP_KEY] === true;
         // "All N ›" rides the top header, Pinned's when there is one, so it is

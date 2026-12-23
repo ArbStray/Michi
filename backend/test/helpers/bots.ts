@@ -1,5 +1,5 @@
 import type { BotCaller, BotServices } from '../../src/services/bots/contract';
-import { unimplemented } from '../../src/services/bots/contract';
+import { unimplemented } from './unimplemented';
 import type { BotDto, BotTaskDto } from 'michi-shared';
 
 export function botFixture() {

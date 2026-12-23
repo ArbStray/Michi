@@ -1,21 +1,21 @@
-import type { DatabaseSync } from 'node:sqlite';
 import { emptyModelPickerPreferences, isModelPickerIdentity, isModelPickerPreferences, isPersonChatMessage, modelPickerKey,
   type ModelPickerPreferences, type ModelPickerPreferencePatch, type ModelPickerUsage } from 'michi-shared';
+import { getDb } from './db';
 
 // Same owner-scoped SQLite settings store as chatServiceTierPreferences.
 function settingsKey(owner: string | undefined) {
   if (process.env.MICHI_CLOUD === '1' && !owner) throw new Error('Model preferences require an authenticated owner');
   return `model_picker:${owner ? `user:${owner}` : 'desktop'}`;
 }
-export function readModelPickerPreferences(db: DatabaseSync, owner?: string): ModelPickerPreferences {
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(settingsKey(owner)) as { value: string } | undefined;
+export function readModelPickerPreferences(owner?: string): ModelPickerPreferences {
+  const row = getDb().prepare('SELECT value FROM meta WHERE key = ?').get(settingsKey(owner)) as { value: string } | undefined;
   if (row) {
     try { const value: unknown = JSON.parse(row.value); if (isModelPickerPreferences(value)) return value; } catch { /* Unreadable preferences start empty. */ }
   }
   return emptyModelPickerPreferences();
 }
-export function writeModelPickerPreferences(db: DatabaseSync, patch: ModelPickerPreferencePatch, owner?: string): ModelPickerPreferences {
-  const current = readModelPickerPreferences(db, owner);
+export function writeModelPickerPreferences(patch: ModelPickerPreferencePatch, owner?: string): ModelPickerPreferences {
+  const current = readModelPickerPreferences(owner);
   const unique = <T extends { runtime: string; provider?: string; model: string }>(items: T[]) =>
     items.filter((item, i) => items.findIndex(other => modelPickerKey(item) === modelPickerKey(other)) === i);
   const next: ModelPickerPreferences = {
@@ -23,14 +23,14 @@ export function writeModelPickerPreferences(db: DatabaseSync, patch: ModelPicker
     slots: patch.slots ?? current.slots,
     efforts: patch.effort ? { ...current.efforts, [modelPickerKey(patch.effort.model)]: patch.effort.level } : current.efforts,
   };
-  db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(settingsKey(owner), JSON.stringify(next));
+  getDb().prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(settingsKey(owner), JSON.stringify(next));
   return next;
 }
 
 /** Count person-initiated durable turns, not assistant/self turns or message copies in branches. */
-export function modelPickerUsage(db: DatabaseSync, owner?: string, now = Date.now()): ModelPickerUsage[] {
+export function modelPickerUsage(owner?: string, now = Date.now()): ModelPickerUsage[] {
   if (process.env.MICHI_CLOUD === '1' && !owner) throw new Error('Model usage requires an authenticated owner');
-  const rows = db.prepare(`SELECT u.metadata, n.runtime_id AS runtime, n.provider_id AS provider, n.model_id AS model
+  const rows = getDb().prepare(`SELECT u.metadata, n.runtime_id AS runtime, n.provider_id AS provider, n.model_id AS model
     FROM turns t JOIN messages u ON u.id = t.user_message_id AND u.node_id = t.node_id AND u.role = 'user'
     JOIN nodes n ON n.id = t.node_id JOIN workspaces w ON w.id = n.workspace_id
     WHERE t.started_at >= ? AND t.started_at <= ? AND w.purged_at IS NULL

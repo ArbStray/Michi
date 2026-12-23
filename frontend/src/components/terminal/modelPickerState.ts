@@ -32,3 +32,13 @@ export function favoriteSlots(pins: readonly ModelPickerIdentity[], ranked: read
   }
   return result.map(m => m ? { runtime: m.runtime, ...(m.provider ? { provider: m.provider } : {}), model: m.model } : null);
 }
+
+/**
+ * A label's last parentheses, apart from the name: the region or context size
+ * that tells two rows of one model apart ("GPT-6.2 Sol (US cross-region)").
+ */
+export function splitModelLabel(label: string): { name: string; note?: string } {
+  const match = /^(.*\S)\s*\(([^()]+)\)$/.exec(label);
+  if (!match) return { name: label };
+  return { name: match[1], note: match[2].replace(/ (?:cross-region|context)$/i, '') };
+}

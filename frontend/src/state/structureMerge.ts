@@ -3,6 +3,7 @@ import { projectConnectionId } from '../config/backendConnections';
 import type { ChatNodeState, Project, ProjectEdge, Tree } from './chatTypes';
 import { isSystemWorkspace } from './assistant/systemWorkspace';
 import { isSidebarListedThread, pickLandingTreeId } from './conversationVisibility';
+import { cachedBranchChildrenOf } from './branchChildrenCache';
 import { descendants, isBranchEdge } from './tree';
 import { serializedEdgeId } from './edgeIds';
 import {
@@ -38,6 +39,9 @@ import type { PendingBackendDeletes } from './workspacePersistence';
  *   and archived entities are still read; only purged and deleted ones go.
  * - The active tree and every live field (messages, drafts, streams, queues)
  *   stay as they are; an active tree that is gone falls back.
+ * - An outline read (shared/nodeOutline) brings some threads without their
+ *   whole row: enough to compare one the store holds, not to add one. When
+ *   one would arrive, `needsWholeRead` says so and nothing may be applied.
  *
  * The assistant's system workspace is left to its own flows.
  */
@@ -97,6 +101,8 @@ export interface StructureMergeResult {
   adoptions: StructureAdoption[];
   removedProjectIds: string[];
   removedNodeIds: string[];
+  /** A thread that would arrive came as an outline: apply nothing, read the workspaces whole. */
+  needsWholeRead: boolean;
 }
 
 const ALL_TREE_FIELDS: readonly AdoptedTreeField[] = TREE_ADOPTED_FIELDS.map(([field]) => field);
@@ -106,6 +112,11 @@ function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a && b && typeof a === 'object' && typeof b === 'object') return JSON.stringify(a) === JSON.stringify(b);
   return false;
+}
+
+/** The tree's root and every thread under it. */
+function treeNodeIds(tree: Pick<Tree, 'rootNodeId'>, edges: readonly ProjectEdge[]): string[] {
+  return [tree.rootNodeId, ...descendants(tree.rootNodeId, edges, undefined, cachedBranchChildrenOf(edges))];
 }
 
 class AdoptionBuilder {
@@ -142,6 +153,8 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
   const goneFromCompleteRead = (entity: 'workspace' | 'tree' | 'node', id: string) =>
     complete && guards.heldByBackendBefore(entity, id, readStartedAt);
   const serverNodes = hydrated.nodes;
+  const outlines = hydrated.outlines ?? {};
+  let needsWholeRead = false;
   // Where the backend now holds what it was asked about.
   const serverTreeHome = new Map<string, string>();
   const serverNodeHome = new Map<string, string>();
@@ -149,7 +162,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
   for (const server of servers.values()) {
     for (const tree of server.trees) {
       serverTreeHome.set(tree.id, server.id);
-      for (const nodeId of [tree.rootNodeId, ...descendants(tree.rootNodeId, server.edges)]) {
+      for (const nodeId of treeNodeIds(tree, server.edges)) {
         if (!serverNodeTree.has(nodeId)) serverNodeTree.set(nodeId, tree.id);
       }
     }
@@ -206,7 +219,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
     const owner = currentProjects.find((project) => project.trees.some((tree) => tree.id === treeId));
     const tree = owner?.trees.find((candidate) => candidate.id === treeId);
     if (!owner || !tree) continue;
-    for (const nodeId of [tree.rootNodeId, ...descendants(tree.rootNodeId, owner.edges)]) {
+    for (const nodeId of treeNodeIds(tree, owner.edges)) {
       if (serverNodeHome.get(nodeId) === home) movedNodes.set(nodeId, home);
     }
   }
@@ -251,7 +264,10 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
         ? server.activeTreeId
         : pickLandingTreeId(trees, serverNodes),
     };
-    for (const nodeId of chatIds) if (serverNodes[nodeId] && !currentNodes[nodeId]) writeNode(serverNodes[nodeId]);
+    for (const nodeId of chatIds) {
+      if (outlines[nodeId]) needsWholeRead = true;
+      else if (serverNodes[nodeId] && !currentNodes[nodeId]) writeNode(serverNodes[nodeId]);
+    }
     builder.for(server.id).newProject = true;
     projects.push(fresh);
   }
@@ -259,8 +275,8 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
   const adoptions = builder.all();
   const projectsChanged = projects.length !== currentProjects.length
     || projects.some((project, index) => project !== currentProjects[index]);
-  if (!projectsChanged && nodes === currentNodes) return null;
-  return { projects, nodes, adoptions, removedProjectIds, removedNodeIds: [...removedNodeIds] };
+  if (!projectsChanged && nodes === currentNodes && !needsWholeRead) return null;
+  return { projects, nodes, adoptions, removedProjectIds, removedNodeIds: [...removedNodeIds], needsWholeRead };
 
   function mergeProject(local: Project, server: Project): Project {
     const pending = pendingDeletes(local);
@@ -328,7 +344,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
     const doomedNodes = new Set<string>();
     for (const tree of local.trees) {
       if (!removedTrees.has(tree.id) || movedTrees.has(tree.id)) continue;
-      for (const nodeId of [tree.rootNodeId, ...descendants(tree.rootNodeId, local.edges)]) {
+      for (const nodeId of treeNodeIds(tree, local.edges)) {
         if (!serverNodeHome.has(nodeId)) doomedNodes.add(nodeId);
       }
     }
@@ -351,7 +367,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
       }
       chatIds.push(nodeId);
       const held = nodes[nodeId];
-      const serverNode = serverNodes[nodeId];
+      const serverNode = serverNodes[nodeId] ?? outlines[nodeId];
       if (!held || !serverNode || !serverNodeIds.has(nodeId)) continue;
       const patch: Partial<ChatNodeState> = {};
       const fields: AdoptedNodeField[] = [];
@@ -366,7 +382,8 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
       // and so does a run or Michi's conversation the person claimed.
       let serverOwned = false;
       for (const field of SERVER_OWNED_NODE_FIELDS) {
-        if ((held[field] ?? null) === (serverNode[field] ?? null)) continue;
+        // By value: nextModelSelection is an object each read builds anew.
+        if (sameValue(held[field] ?? null, serverNode[field] ?? null)) continue;
         (patch as Record<string, unknown>)[field] = serverNode[field] ?? null;
         serverOwned = true;
       }
@@ -380,10 +397,11 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
       writeNode(updated);
       builder.push(local.id, 'nodes', { node: updated, fields });
     }
+    const members = new Set(chatIds);
     for (const nodeId of server.chatIds) {
-      if (chatIds.includes(nodeId)) continue;
+      if (members.has(nodeId)) continue;
       const held = currentNodes[nodeId];
-      const serverNode = serverNodes[nodeId];
+      const serverNode = serverNodes[nodeId] ?? outlines[nodeId];
       if (!serverNode) continue;
       if (held && held.projectId !== local.id) {
         if (movedNodes.get(nodeId) !== local.id) continue;
@@ -397,6 +415,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
         }
         const moved = { ...held, ...patch };
         writeNode(moved);
+        members.add(nodeId);
         chatIds.push(nodeId);
         builder.push(local.id, 'chatIds', nodeId);
         builder.push(local.id, 'nodes', { node: moved, fields });
@@ -405,12 +424,17 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
       if (held) continue; // Still settling locally (e.g. restored from trash before its write landed).
       const treeId = serverNodeTree.get(nodeId);
       if (treeId && (pending.treeIds.has(treeId) || !trees.some((candidate) => candidate.id === treeId))) continue;
-      writeNode(serverNode);
+      const whole = serverNodes[nodeId];
+      if (!whole) {
+        needsWholeRead = true;
+        continue;
+      }
+      writeNode(whole);
+      members.add(nodeId);
       chatIds.push(nodeId);
       builder.push(local.id, 'chatIds', nodeId);
-      builder.push(local.id, 'nodes', { node: serverNode, fields: ALL_NODE_FIELDS, isNew: true });
+      builder.push(local.id, 'nodes', { node: whole, fields: ALL_NODE_FIELDS, isNew: true });
     }
-    const members = new Set(chatIds);
 
     // Edges: drop what lost an endpoint or a branch the backend re-parented;
     // add what the backend holds and this window did not just remove.
@@ -421,7 +445,7 @@ export function reconcileWorkspaceStructure(input: StructureMergeInput): Structu
       const id = serializedEdgeId(edge);
       // An edge cannot outlive an endpoint that left; a pending write of it is dropped with it.
       const endpointLeft = leaving.has(edge.source) || leaving.has(edge.target);
-      const target = serverNodes[edge.target];
+      const target = serverNodes[edge.target] ?? outlines[edge.target];
       const reparented = isBranchEdge(edge)
         && !serverEdges.has(id)
         && !!target && serverNodeIds.has(edge.target)

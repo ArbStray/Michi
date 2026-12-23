@@ -1,3 +1,4 @@
+import { PaneReadingContext } from './PaneReadingContext';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionGlobalConfig, PresenceContext, motion, useIsPresent, usePresenceData, useReducedMotionConfig, type TargetAndTransition, type Transition } from 'motion/react';
 import { DUR, EASE, LINE_MOTION, SPRING, cssBezier } from '../../motion/tokens';
@@ -665,11 +666,22 @@ export interface LineDrawer {
  * composited, so a toggle mid-way reverses from where things are). Under
  * reduced motion an open and a close are both instant. Opening
  * scrolls the body into view (revealOpened); closing scrolls nothing back.
+ * With a `foldKey` the pane remembers it open; `startOpen` opens it as it
+ * first shows.
  */
-export function useLineDrawer(): LineDrawer {
+export function useLineDrawer(foldKey?: string, startOpen?: () => boolean): LineDrawer {
+  const openFolds = useContext(PaneReadingContext)?.openFolds;
   const reduce = !!useReducedMotionConfig();
   /** `quiet`: find opened it (reveal), and find scrolls to its match. */
-  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>({ open: false, ghostTop: null });
+  const [state, setState] = useState<{ open: boolean; ghostTop: number | null; quiet?: boolean }>(() => ({
+    open: (!!foldKey && !!openFolds?.has(foldKey)) || !!startOpen?.(),
+    ghostTop: null,
+  }));
+  useEffect(() => {
+    if (!foldKey || !openFolds) return;
+    if (state.open) openFolds.add(foldKey);
+    else openFolds.delete(foldKey);
+  }, [foldKey, openFolds, state.open]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const snapRef = useRef<DrawerSnapshot | null>(null);
   const animsRef = useRef<Animation[]>([]);

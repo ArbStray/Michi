@@ -93,6 +93,20 @@ export function resolveTextAnchor(text: string, anchor: TextAnchor): TextFit | n
 
 // ── The rendered text of a container ─────────────────────────────────────
 
+/** What an anchor quotes of its file: the passage, or the element's words; empty for a point, a wordless element or no anchor. */
+export function anchorQuote(anchor: NoteAnchor | undefined): string {
+  if (anchor?.kind === 'text') return anchor.exact;
+  return anchor?.kind === 'element' ? anchor.text ?? '' : '';
+}
+
+const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
+
+/** Where an anchor other than a passage sits, for an agent to find it: the element by its selector, a point by its share of the image. */
+export function anchorSpot(anchor: NoteAnchor | undefined): string | undefined {
+  if (anchor?.kind === 'element') return `<${anchor.tag}> at selector \`${anchor.selector}\``;
+  return anchor?.kind === 'point' ? `point ${percent(anchor.x)} across, ${percent(anchor.y)} down` : undefined;
+}
+
 /** The text anchors are described in: every text node under `root`, joined as they are. */
 export function containerText(root: Node): string {
   return root.textContent ?? '';

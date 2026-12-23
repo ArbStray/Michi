@@ -12,6 +12,7 @@ export interface MetaAgentMetricsSnapshot { dayStart: number; today: MetaAgentTo
 const FRESH_MS = 30_000;
 const MAX_STALE_MS = 5 * 60_000;
 const DEADLINE_MS = 10_000;
+const KEEP_FRESH_MS = 5 * 60_000;
 
 /** Bounded, owner/day-scoped read cache. Never falls back to a main-thread scan. */
 export class MetaAgentMetricsReader {
@@ -100,6 +101,11 @@ export class MetaAgentMetricsReader {
     return entry.result && age < MAX_STALE_MS ? Promise.resolve(entry.result) : entry.flight!;
   }
 
+  /** The next read waits for its own scan instead of getting an answer nobody kept fresh. */
+  forget(): void {
+    for (const entry of this.cache.values()) entry.result = undefined;
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     const worker = this.worker;
@@ -112,18 +118,31 @@ export class MetaAgentMetricsReader {
 let reader: MetaAgentMetricsReader | null = null;
 let readerPath: string | null = null;
 let timer: NodeJS.Timeout | null = null;
-export function readMetaAgentMetrics(ownerUserId: string, now = Date.now()): Promise<MetaAgentMetricsSnapshot> {
+/** When someone last asked for the statistics; starting the server counts. */
+let askedAt = 0;
+function currentReader(): MetaAgentMetricsReader {
   const dbPath = getDbPath();
   if (!reader || readerPath !== dbPath) {
     void reader?.close(); reader = new MetaAgentMetricsReader(dbPath); readerPath = dbPath;
   }
-  return reader.read(ownerUserId, now);
+  return reader;
+}
+export function readMetaAgentMetrics(ownerUserId: string, now = Date.now()): Promise<MetaAgentMetricsSnapshot> {
+  askedAt = Date.now();
+  return currentReader().read(ownerUserId, now);
 }
 
-/** Warm independently of HTTP reads and continue refreshing while the server runs. */
+/**
+ * Warm independently of HTTP reads, and refreshed while someone keeps asking. After KEEP_FRESH_MS without a
+ * read the scans stop, and the next reader waits for its own (about 50 ms).
+ */
 export function startMetaAgentMetrics(): void {
   if (timer) return;
-  const refresh = () => { void withPerformanceContext('job:metrics', () => readMetaAgentMetrics(LOCAL_AGENT_OWNER_ID)).catch(() => {}); };
+  askedAt = Date.now();
+  const refresh = () => {
+    if (Date.now() - askedAt >= KEEP_FRESH_MS) { reader?.forget(); return; }
+    void withPerformanceContext('job:metrics', () => currentReader().read(LOCAL_AGENT_OWNER_ID)).catch(() => {});
+  };
   refresh(); timer = setInterval(refresh, FRESH_MS); timer.unref();
 }
 

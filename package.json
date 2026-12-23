@@ -53,7 +53,7 @@
     "perf:conversation": "node benchmarks/conversation-loading/run.mjs",
     "perf:compare": "node scripts/compare-pane-perf.mjs",
     "test:electron-setup": "node --test scripts/prepare-electron-binary.test.mjs scripts/rebuild-electron-natives.test.mjs",
-    "test:remote-setup": "node --test scripts/remote-setup.test.mjs",
+    "test:remote-setup": "node --test scripts/remote-setup.test.mjs scripts/node-glibc.test.mjs",
     "test:review": "npm test -w michi-review",
     "test:runtime": "npm test -w michi-runtime && npm run test:file -w backend -- test/runtimeBoundary.test.ts",
     "test:worktree": "node --require ./scripts/loopbackNoProxy.cjs --test scripts/worktree-setup.test.mjs scripts/loopbackNoProxy.test.mjs scripts/preflight.test.mjs scripts/testGuards.test.mjs scripts/loopback-preload.test.mjs scripts/test-integrity.test.mjs",

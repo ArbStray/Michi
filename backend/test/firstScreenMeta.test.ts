@@ -172,6 +172,18 @@ describe('first-screen workspace metadata', () => {
     });
   });
 
+  test('a lean row says a cleared draft is none, and defers one that holds text', async () => {
+    // What a window writes for an emptied draft; deferred, the window would take the blank branch for one with content.
+    saveNode(node('a1-child', 'ws', 't-a1', { parent_node_id: 'a1', composer_draft: '{"__michiWindowDrafts":{"win-0":null}}' }));
+    saveNode(node('pane-child', 'ws', 't-pane', { parent_node_id: 'pane', composer_draft: '{"__michiWindowDrafts":{"win-0":"{\\"text\\":\\"hi\\"}"}}' }));
+    await withServer(async (base) => {
+      const body = await (await fetch(`${base}/workspaces/all?meta=1&lean=1`)).json() as Body;
+      const nodes = body.workspaces.find(w => w.workspace.id === 'ws')!.nodes;
+      assert.equal(nodes.find(n => n.id === 'a1-child')!.composer_draft, null);
+      assert.equal('composer_draft' in nodes.find(n => n.id === 'pane-child')!, false);
+    });
+  });
+
   test('refuses malformed first-screen parameters', async () => {
     await withServer(async (base) => {
       const long = 'x'.repeat(257);

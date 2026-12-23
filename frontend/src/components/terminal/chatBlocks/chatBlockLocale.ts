@@ -1,5 +1,3 @@
-import { relativeTime } from '../../../lib/relativeTime';
-
 /**
  * A chat card's own words (its chrome: Send, Skip, Submitted…). They are
  * English like the rest of Michi's UI, whatever language the agent wrote the
@@ -12,22 +10,22 @@ export interface ChatBlockStrings {
   skip: string;
   sending: string;
   skipping: string;
-  /** "Submitted", before the time: "Submitted · 5m ago". */
+  /** What a card says to assistive tech once its answer is the message below it. */
   submitted: string;
-  ago: (at: number, now: number) => string;
+  /** Under an answer that waits for the running turn to end. */
+  queued: string;
   skipped: string;
   answeredInChat: string;
   /** The link a card answered by a message in the chat shows; it scrolls to that message. */
   answeredInChatLink: string;
-  /** The waiting chip, at the header's right. */
+  /** The waiting chip of the ask card and a workflow's plan card (NeedsYouChip). */
   needsYou: string;
-  /** An actions card's kicker (it has no title of its own), and the question its receipt answers. */
+  /** An actions card's title: its buttons have none of their own. */
   nextStep: string;
-  /** What kind of card it is, in its kicker: a poll of one pick, of several, a choice, a form and its fields. */
-  pollKicker: string;
-  pollAnyKicker: string;
-  choiceKicker: string;
-  formKicker: (fields: number) => string;
+  /** Under a question that takes several picks, and beside such a field's label. */
+  pickAny: string;
+  /** The control that shows the options a long list folds. */
+  showMore: (count: number) => string;
   /** The tag on an option the agent marked "(Recommended)". */
   recommended: string;
   /** Under a card shown where it cannot be answered (a preview). */
@@ -47,30 +45,22 @@ export interface ChatBlockStrings {
   pickSentence: (question: string, picks: readonly string[]) => string;
   yes: string;
   no: string;
-  choose: string;
-  /** A select's last entry, which opens a box for the person's own answer. */
-  ownEntry: string;
   /** The own answer's box: its name for assistive tech, and what it says while empty. */
   ownLabel: string;
   ownPlaceholder: string;
-  /** What a select's own box says while empty: its entry already says Other. */
-  ownBoxPlaceholder: string;
-  /** What a multiselect's own chip says while empty. */
-  ownChipPlaceholder: string;
+  /** An empty text field: nothing in a reply is required. */
+  optional: string;
+  /** A stepper's two buttons, by its field's label. */
+  less: (label: string) => string;
+  more: (label: string) => string;
+  edit: string;
+  cancel: string;
+  /** An answer that filled nothing in. */
+  noAnswers: string;
   datePlaceholder: string;
   timePlaceholder: string;
   badNumber: string;
   badTime: string;
-  /** An actions card's name for assistive tech: it has no title of its own. */
-  actions: string;
-  /** The transcript line of a message that answered a card. */
-  answered: (title: string) => string;
-  answeredUntitled: string;
-}
-
-function agoEn(at: number, now: number): string {
-  const text = relativeTime(at, now);
-  return text === 'now' ? 'just now' : text === 'yesterday' ? text : `${text} ago`;
 }
 
 export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
@@ -80,16 +70,14 @@ export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
   sending: 'Sending…',
   skipping: 'Skipping…',
   submitted: 'Submitted',
-  ago: agoEn,
+  queued: 'Queued',
   skipped: 'Skipped',
   answeredInChat: 'Answered in chat',
   answeredInChatLink: 'Answered in chat ↓',
   needsYou: 'Needs you',
   nextStep: 'Next step',
-  pollKicker: 'Poll',
-  pollAnyKicker: 'Poll · pick any',
-  choiceKicker: 'Choice',
-  formKicker: (n) => `Form · ${n} field${n === 1 ? '' : 's'}`,
+  pickAny: 'Pick any',
+  showMore: (count) => `Show ${count} more`,
   recommended: 'Recommended',
   cantAnswer: 'Can’t answer here',
   sendFailed: 'Couldn’t send. Your answer is saved.',
@@ -102,17 +90,16 @@ export const CHAT_BLOCK_STRINGS: ChatBlockStrings = {
   pickSentence: (question, picks) => `For “${question}” I pick: ${picks.join(', ')}`,
   yes: 'Yes',
   no: 'No',
-  choose: 'Choose',
-  ownEntry: 'Other…',
   ownLabel: 'Other',
-  ownPlaceholder: 'Other — type your own…',
-  ownBoxPlaceholder: 'Type your own…',
-  ownChipPlaceholder: 'Other…',
+  ownPlaceholder: 'Other…',
+  optional: 'Optional',
+  less: (label) => `Decrease ${label}`,
+  more: (label) => `Increase ${label}`,
+  edit: 'Edit',
+  cancel: 'Cancel',
+  noAnswers: 'No answers',
   datePlaceholder: 'YYYY-MM-DD',
   timePlaceholder: 'HH:mm',
   badNumber: 'Enter a number',
   badTime: 'Use HH:mm, such as 09:30',
-  actions: 'Actions',
-  answered: (title) => `Answered “${title}”`,
-  answeredUntitled: 'Answered a block',
 };

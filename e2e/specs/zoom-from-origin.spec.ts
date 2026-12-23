@@ -84,6 +84,64 @@ test('a transcript image grows out of its thumbnail and goes back into it', asyn
   expect(await thumb.evaluate((img) => img.style.visibility)).toBe('');
 });
 
+test('an attached picture fills its square, cropped about the centre, and the viewer grows out of the square', async ({ page }) => {
+  await installMockApi(page, { streamEvents: [
+    { event: 'chunk', data: { text: 'It is a chart.' } },
+    { event: 'done', data: { stopReason: 'end_turn' } },
+  ], custom: async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
+    if (path === '/uploads/web-cwd') { await route.fulfill({ json: { cwd: '/mock' } }); return true; }
+    if (path === '/workspaces/import-file') {
+      const name = route.request().postDataJSON().originalName;
+      await route.fulfill({ json: { name, displayName: name, filePath: `.attachments/${name}`, size: 1 } });
+      return true;
+    }
+    if (!path.startsWith('/files/')) return false;
+    await route.fulfill({ contentType: 'image/svg+xml', body: PICTURE });
+    return true;
+  } });
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1 })));
+  await bootWithWorkspace(page, 'Zoom');
+  const editor = page.locator(COMPOSER_EDITOR).first();
+  await editor.evaluate((el) => {
+    (el as HTMLElement).focus();
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  /** The picture's box, once it has loaded (640 by 400). */
+  const pictureIn = async (crop: string) => {
+    await expect.poll(() => page.locator(`${crop} img`).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(640);
+    return boxOf(page, `${crop} img`);
+  };
+  const pending = '.t-att-pending-item .cover-crop';
+  const small = await pictureIn(pending);
+  const tray = await boxOf(page, pending);
+  expect([tray.width, tray.height]).toEqual([64, 64]);
+  expectSameBox(small, { x: tray.x - 19.2, y: tray.y, width: 102.4, height: 64 });
+
+  await editor.pressSequentially('What is this?');
+  await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+  await expect(page.getByText('It is a chart.')).toBeVisible();
+  const crop = '[data-testid="attachment-thumb"] .cover-crop';
+  const picture = await pictureIn(crop);
+  const square = await boxOf(page, crop);
+  expect([square.width, square.height]).toEqual([160, 160]);
+  expectSameBox(picture, { x: square.x - 48, y: square.y, width: 256, height: 160 });
+
+  await page.getByTestId('attachment-thumb').click();
+  await page.waitForFunction(() => {
+    const travel = document.querySelector('[role="dialog"] .lightbox-image')?.getAnimations() ?? [];
+    for (const a of travel) { a.pause(); a.currentTime = 0; }
+    return travel.length > 0;
+  });
+  // The viewer's picture starts at the size of the thumbnail's, clipped to the square.
+  const start = await boxOf(page, '[role="dialog"] .lightbox-image');
+  expectSameBox(start, { ...picture, y: start.y });
+  expect(await page.locator('[role="dialog"] .lightbox-image').evaluate((el) => getComputedStyle(el).clipPath)).toBe('inset(0px 120px)');
+  expect(await page.locator(crop).evaluate((el: HTMLElement) => el.style.visibility)).toBe('hidden');
+});
+
 test('closed half way in, the image turns back from where it is', async ({ page }) => {
   const thumb = await showImage(page);
   const from = (await thumb.boundingBox())!;

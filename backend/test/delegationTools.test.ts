@@ -20,6 +20,7 @@ const POLICY: DelegationPolicyBodyV1 = {
   ],
 };
 
+const CHANGE = { upsert: { ...POLICY.rules[0], profile: POLICY.profiles['codex-quick'] } };
 const HASH = 'a'.repeat(64);
 /** A snapshot that names the runtime and access it was asked for. */
 const SNAPSHOT = (runtimeId: string, writes: boolean) => ({ version: 1 as const, entries: [{
@@ -27,7 +28,7 @@ const SNAPSHOT = (runtimeId: string, writes: boolean) => ({ version: 1 as const,
   configHash: HASH, publicConfig: {}, credentialBindingIds: [],
 }] });
 
-function bridge(caller: AgentRunCaller = CHAT, activeRuns: Array<Partial<AgentRunDtoV1>> = []) {
+function bridge(caller: AgentRunCaller = CHAT, activeRuns: Array<Partial<AgentRunDtoV1>> = [], modelIds?: string[]) {
   const spawned: any[] = [];
   const invoker = createAgentRunToolBridge({
     caller,
@@ -45,6 +46,10 @@ function bridge(caller: AgentRunCaller = CHAT, activeRuns: Array<Partial<AgentRu
     watches: { watchSpawnedRun: () => null } as never,
     delegation: {
       runtimeIds: () => ['claude', 'codex'],
+      modelCatalogs: async () => modelIds === undefined ? [] : [{
+        option: { runtimeId: 'codex', label: 'Codex', defaultModelId: null, defaultProviderId: null, models: [] },
+        catalogs: new Map([['', modelIds.map(modelId => ({ modelId, label: modelId }))]]), providerDefaults: new Map(),
+      }],
       effective: effectiveDelegationPolicyForChat,
       propose: proposeDelegationPolicy,
     },
@@ -67,7 +72,7 @@ after(() => closeDb());
 
 describe('propose_delegation_policy', () => {
   test('returns the card\'s draft for the workspace and writes no policy', async () => {
-    const result = await bridge().invoke('propose_delegation_policy', { policy: POLICY });
+    const result = await bridge().invoke('propose_delegation_policy', { change: CHANGE });
     assert.equal(result.status, 'delegation_policy_proposed');
     assert.equal(result.scope, 'workspace');
     assert.equal(result.scopeId, 'ws-a');
@@ -77,16 +82,38 @@ describe('propose_delegation_policy', () => {
   });
 
   test('refuses a policy with every problem and its fix, and a runtime that runs no Agent Runs here', async () => {
-    await assert.rejects(() => bridge().invoke('propose_delegation_policy', { policy: { ...POLICY, rules: [{ taskClass: 'Simple', profile: 'x', access: 'write' }] } }),
-      (error: Error) => /rules\[0\]\.taskClass: .*Fix: Use lowercase snake_case/.test(error.message) && /rules\[0\]\.profile: .*Fix: Use one of: codex-quick/.test(error.message));
-    await assert.rejects(() => bridge().invoke('propose_delegation_policy', { policy: { ...POLICY, profiles: { 'codex-quick': { runtimeId: 'gemini' } } } }),
-      /profiles\.codex-quick\.runtimeId: Runtime "gemini" cannot run Agent Runs here\. Fix: Use one of: claude, codex/);
+    await assert.rejects(() => bridge().invoke('propose_delegation_policy', { change: { upsert: { taskClass: 'Simple', profile: 'x', access: 'read' } } }),
+      (error: Error) => /rules\[0\]\.taskClass: .*Fix: Use lowercase snake_case/.test(error.message) && /rules\[0\]\.profile: .*Fix:/.test(error.message));
+    await assert.rejects(() => bridge().invoke('propose_delegation_policy', { change: { upsert: { ...CHANGE.upsert, profile: { runtimeId: 'gemini', modelId: 'model' } } } }),
+      /runtimeId: Runtime "gemini" cannot run Agent Runs here\. Fix: Use one of: claude, codex/);
     assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM delegation_policy_drafts').get()!.n, 0);
+  });
+
+  test('defaults to the effective user layer and reports a narrower layer hiding it', async () => {
+    assert.ok(writeDelegationPolicy(LOCAL, { scope: 'user' }, POLICY, null).ok);
+    const defaulted = await bridge().invoke('propose_delegation_policy', { change: CHANGE });
+    assert.equal(defaulted.scope, 'user');
+    assert.deepEqual((defaulted.policy as DelegationPolicyBodyV1).rules, POLICY.rules);
+    const narrow = await bridge().invoke('propose_delegation_policy', { scope: 'workspace', change: CHANGE });
+    assert.equal((narrow.inherited as { scope: string }).scope, 'user');
+    assert.deepEqual(narrow.hiddenRules, ['simple_exec']);
+  });
+
+  test('refuses unknown model ids before storing a draft; full, empty and unknown catalogs work', async () => {
+    const listed = ['valid-model', 'second-model'];
+    await assert.rejects(() => bridge(CHAT, [], listed).invoke('propose_delegation_policy', { change: CHANGE }),
+      /modelId: Model "openai.gpt-6.1-sol" is not available on codex\. Fix: Use one of: valid-model, second-model/);
+    assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM delegation_policy_drafts').get()!.n, 0);
+    const many = [...Array.from({ length: 50 }, (_, i) => `model-${i}`), 'openai.gpt-6.1-sol'];
+    for (const catalog of [many, [], undefined]) {
+      const result = await bridge(CHAT, [], catalog).invoke('propose_delegation_policy', { change: CHANGE });
+      assert.equal(result.status, 'delegation_policy_proposed');
+    }
   });
 
   test('is a chat\'s only: an Agent Run has no user to confirm it', async () => {
     await assert.rejects(() => bridge({ kind: 'agent_run', ownerUserId: LOCAL, workspaceId: 'ws-a', parentRunId: 'run-a', parentAttemptId: 'attempt-a' })
-      .invoke('propose_delegation_policy', { policy: POLICY }), /is for a chat/);
+      .invoke('propose_delegation_policy', { change: CHANGE }), /is for a chat/);
   });
 });
 

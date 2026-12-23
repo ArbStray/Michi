@@ -20,7 +20,7 @@ import { AgentDefinitionService } from "./agentDefinitionService";
 import { getDb } from "./db";
 import { acquireSessionRestoreLock, loadNativeSession, nativeResumeIdFor } from './nativeResume';
 import { buildCompatibleResumeContextWithReceipt, buildMessageReplayReceipt, chooseResumeStrategy, normalizeResumeSignature, signaturesEqual } from './resumeStrategy';
-import { rebuildInheritance } from './sessionRestore';
+import { rebuildInheritance, restoreSessionMode } from './sessionRestore';
 import { chatHub } from '../agents/chatHub';
 import { ParentSessionBusyError } from '../agents/requestedTurnStart';
 import { AssistantBindingError, resolveAssistantBindingForSession, type AssistantSessionBinding } from '../assistant/binding';
@@ -904,7 +904,7 @@ export class ChatManager {
             const replaysMessages = descriptorOf(runtime).topology.historyReplay === 'messages';
             // What ensure-session's rebuild inherits; here it precedes the node's own transcript.
             const inherited = rebuildInheritance({
-                nodeId: input.nodeId, row: node, parentChatId: node.parent_node_id ?? undefined, hasBranchContext: false, userId,
+                nodeId: input.nodeId, row: node, parentChatId: node.parent_node_id ?? undefined, hasBranchContext: false, userId, ignoreUnavailableBoundary: true,
             });
             const replay = replaysMessages ? null : buildCompatibleResumeContextWithReceipt(replayHistory, { nodeId: input.nodeId, title: node.title });
             const receipt = replaysMessages ? buildMessageReplayReceipt(replayHistory) : replay?.receipt;
@@ -930,6 +930,7 @@ export class ChatManager {
         }
         sessionRegistry.registerSession(session, input.ownerUserId, owner);
         try {
+            if (!input.maintenance) await restoreSessionMode(session, node);
             await persistResumeBinding(input.nodeId, session, {
                 runtimeId: session.runtimeId, runtimeEngine: session.nativeEngine,
                 providerId: provider, modelId: input.nativeOnly || primaryProfile ? model : session.currentModelId ?? model, reasoning,

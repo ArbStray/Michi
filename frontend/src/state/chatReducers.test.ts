@@ -55,6 +55,15 @@ describe('deferred model selection', () => {
   });
 });
 
+describe('reduceNodes bind-chat mode', () => {
+  it("keeps the chat's mode when its session reports none, and drops another runtime's", () => {
+    const planning = { n1: makeNode({ runtimeId: 'claude', currentModeId: 'plan' }) };
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'claude', currentModeId: null }).n1.currentModeId).toBe('plan');
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'codex', currentModeId: null }).n1.currentModeId).toBeNull();
+    expect(reduceNodes(planning, { type: 'bind-chat', nodeId: 'n1', runtimeId: 'kiro', currentModeId: 'vibe' }).n1.currentModeId).toBe('vibe');
+  });
+});
+
 describe('reduceNodes main-response titles', () => {
   function firstTurn() {
     return reduceNodes({ n1: makeNode({ runtimeId: 'claude', messages: [], status: 'idle' }) }, {

@@ -540,10 +540,7 @@ function ChatRow({
           }}
         >
           {(() => {
-            const msgs = node.messages;
-            const lastTs = msgs.length > 0
-              ? msgs.reduce((max, m) => Math.max(max, m.createdAt ?? 0), 0)
-              : 0;
+            const lastTs = node.messages.reduce((max, m) => Math.max(max, m.createdAt ?? 0), node.releasedLastMessageAt ?? 0);
             return lastTs > 0 ? relativeTime(lastTs) : '—';
           })()}
         </span>

@@ -146,6 +146,7 @@ function readListQuery(req: Request): AgentRunListQueryV1 {
   const rawStatuses = req.query.status;
   const statuses = rawStatuses === undefined ? undefined : Array.isArray(rawStatuses) ? rawStatuses : [rawStatuses];
   const limit = typeof req.query.limit === 'string' && req.query.limit ? Number(req.query.limit) : undefined;
+  const changedSince = typeof req.query.changedSince === 'string' && req.query.changedSince ? Number(req.query.changedSince) : undefined;
   const includeArchived = req.query.includeArchived === undefined ? undefined
     : req.query.includeArchived === 'true' ? true
       : req.query.includeArchived === 'false' ? false : req.query.includeArchived;
@@ -156,6 +157,8 @@ function readListQuery(req: Request): AgentRunListQueryV1 {
     ...(includeArchived === undefined ? {} : { includeArchived }),
     ...(limit === undefined ? {} : { limit }),
     ...(typeof req.query.cursor === 'string' ? { cursor: req.query.cursor } : {}),
+    ...(changedSince === undefined ? {} : { changedSince }),
+    ...(req.query.lean === '1' ? { lean: true } : {}),
   });
 }
 
@@ -191,7 +194,11 @@ export function setupAgentRunRoutes(deps: AgentRunRouteDeps): express.Router {
   };
 
   router.get('/agent-runs/subscribe', createAgentRunSseHandler(deps.sse));
-  router.get('/agent-runs', handle((req, res) => { res.json({ runs: deps.service.list(owner(req), readListQuery(req)) }); }));
+  router.get('/agent-runs', handle((req, res) => {
+    // Taken before the read, so what a later list asks for by it (changedSince) misses nothing.
+    const listedAt = Date.now();
+    res.json({ runs: deps.service.list(owner(req), readListQuery(req)), listedAt });
+  }));
   router.post('/agent-runs', handle(async (req, res) => {
     const run = await deps.service.spawn(owner(req), parseSpawnAgentRunRequestV1(req.body), operationId(req));
     res.status(201).json({ run });

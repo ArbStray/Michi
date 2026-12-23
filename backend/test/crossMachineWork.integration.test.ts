@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -21,7 +22,8 @@ let proxy: http.Server;
 let targetUrl: string;
 let connection: string;
 let stderr = '';
-const mode = { dropAfterApproval: false, lacksRun: false };
+const mode = { dropAfterApproval: false, lacksRun: false, legacyAccess: false };
+let writeRequests = 0;
 const savedDir = process.env.MICHI_DATA_DIR;
 const caller = { ownerUserId: null, workspaceId: 'ws-caller', nodeId: 'n-caller', isAgentRun: false };
 const ref = (id: string) => backendEntityId(connection, id);
@@ -74,16 +76,21 @@ before(async () => {
   });
   targetUrl = `http://127.0.0.1:${port}`;
   proxy = http.createServer((req, res) => {
+    if (req.url?.endsWith('/peer/v1/write')) writeRequests++;
     const drop = mode.dropAfterApproval && req.url?.endsWith('/peer/v1/write');
     if (drop) mode.dropAfterApproval = false;
     const upstream = http.request(`${targetUrl}${req.url}`, { method: req.method, headers: req.headers }, response => {
-      if (drop || (mode.lacksRun && req.url?.endsWith('/capabilities'))) {
+      if (drop || ((mode.lacksRun || mode.legacyAccess) && req.url?.endsWith('/capabilities'))) {
         let text = '';
         response.on('data', chunk => { text += String(chunk); });
         response.on('end', () => { void (async () => {
           const value = JSON.parse(text);
           if (drop) { await decide(value.requestId, 'allow'); req.socket.destroy(); }
-          else { value.operations = value.operations.filter((op: string) => op !== 'start_run'); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(value)); }
+          else {
+            if (mode.lacksRun) value.operations = value.operations.filter((op: string) => op !== 'start_run');
+            if (mode.legacyAccess) delete value.runAccessTiers;
+            res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(value));
+          }
         })().catch(error => res.destroy(error)); });
       } else { res.writeHead(response.statusCode ?? 500, response.headers); response.pipe(res); }
     });
@@ -108,6 +115,35 @@ after(async () => {
   if (proxy) { proxy.closeAllConnections(); await new Promise<void>(resolve => proxy.close(() => resolve())); }
   if (savedDir === undefined) delete process.env.MICHI_DATA_DIR; else process.env.MICHI_DATA_DIR = savedDir;
   if (root) fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('the target can opt out of approval: Run and job start once and their results return', async () => {
+  const settings = `${targetUrl}/api/cross-machine-settings`;
+  const save = (requireApproval: unknown, headers = {}) => fetch(settings, {
+    method: 'PATCH', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ requireApproval }),
+  });
+  assert.equal((await save(false, { 'x-michi-via': 'desktop-peer' })).status, 403);
+  assert.equal((await save('false')).status, 400);
+  assert.deepEqual(await (await fetch(settings)).json(), { requireApproval: true });
+  assert.deepEqual(await (await save(false)).json(), { requireApproval: false });
+  try {
+    const result = body(await startRunElsewhere(caller, { workspaceId: ref('ws-target'), task: 'Research without a card', title: 'Direct Run', taskClass: 'research' }));
+    assert.equal(result.status, 'started');
+    assert.equal((await remote('/peer-approvals')).approvals.length, 0);
+    const runId = result.run.runId.split(':').at(-1);
+    await finish(runId);
+    const job = body(await createJobElsewhere(caller, { workspaceId: ref('ws-target'), name: 'Direct job', prompt: 'Read only', schedule: { kind: 'every', everySeconds: 3600 }, enabled: false }));
+    assert.equal(job.status, 'started');
+    assert.ok(job.job.jobId);
+    assert.equal((await remote('/peer-approvals')).approvals.length, 0);
+    const request = JSON.parse(String(getDb().prepare('SELECT request FROM peer_outbound_requests WHERE request_id = ?').get(result.requestId)!.request));
+    assert.equal((await remote('/peer/v1/write', { ...request, callerConnectionId: connection, machineId: (await remote('/peer/v1/capabilities')).machineId })).run.runId, result.run.runId);
+    assert.equal(targetDb(db => db.prepare("SELECT COUNT(*) n FROM agent_runs WHERE title = 'Direct Run'").get())!.n, 1);
+    const wakes = await pollPeerConnection(connection);
+    assert.ok(wakes.includes(peerReplyWakeId(result.requestId)));
+    assert.ok(wakes.includes(peerReplyWakeId(job.requestId)));
+    assert.deepEqual(await pollPeerConnection(connection), []);
+  } finally { await save(true); }
 });
 
 test('Run ends while caller sleeps; restart sweep returns one wake with a readable remote Run reference', async () => {
@@ -249,4 +285,104 @@ test('target rejects unresolved selectors before any card; unnamed detached Run 
   await finish(String(row!.entity_id));
   assert.deepEqual(await pollPeerConnection(connection), []);
   assert.equal(targetDb(db => db.prepare('SELECT count(*) AS n FROM peer_reply_events WHERE request_id = ?').get(result.requestId))?.n, 0);
+});
+
+for (const workspaceId of ['ws-git', 'ws-folder']) {
+  for (const [access, expected] of [
+    ['read', 'read'], ['worktree', 'worktree'], ['folder', 'folder'], ['full', 'full'],
+    ['read_only', 'read'], ['git_worktree', workspaceId === 'ws-git' ? 'worktree' : 'folder'],
+    ['scoped_write', workspaceId === 'ws-git' ? 'worktree' : 'folder'],
+    ['write', workspaceId === 'ws-git' ? 'worktree' : 'folder'],
+  ]) {
+    test(`peer Run access ${access} reaches the target policy unchanged in ${workspaceId}`, async () => {
+      const result = body(await startRunElsewhere(caller, {
+        workspaceId: ref(workspaceId), task: 'Check access', taskClass: 'work', access, completionMode: 'detach',
+      }));
+      if (access === 'worktree' && workspaceId === 'ws-folder') {
+        assert.equal(result.status, 'invalid');
+        assert.match(result.error, /worktree access requires a Git workspace/);
+        return;
+      }
+      assert.equal(result.status, 'awaiting_approval', JSON.stringify(result));
+      const sent = JSON.parse(String(getDb().prepare('SELECT request FROM peer_outbound_requests WHERE request_id = ?').get(result.requestId)!.request));
+      assert.equal(sent.args.run.access, access);
+      const row = targetDb(db => db.prepare('SELECT payload FROM peer_inbound_requests WHERE request_id = ?').get(result.requestId))!;
+      const payload = JSON.parse(String(row.payload));
+      assert.equal(payload.run.access, access);
+      assert.equal(payload.input.delegation.access, expected);
+      const environment = expected === 'worktree' ? { version: 1, kind: 'git_worktree' }
+        : { version: 1, kind: 'shared_workspace', access: expected === 'read' ? 'read_only' : 'read_write',
+          ...(expected === 'full' ? { reach: 'machine' } : {}) };
+      assert.deepEqual(payload.input.environment, environment);
+      assert.equal((await decide(result.requestId, 'allow')).state, 'started');
+      // The receiver's fixed id is the one the coordinator persisted, including after approval.
+      const stored = targetDb(db => db.prepare('SELECT id, delegation FROM agent_runs WHERE id = (SELECT entity_id FROM peer_inbound_requests WHERE request_id = ?)').get(result.requestId))!;
+      assert.equal(JSON.parse(String(stored.delegation)).access, expected);
+      await finish(String(stored.id));
+    });
+  }
+}
+
+test('peer Run access and writable stay within the target policy', async () => {
+  for (const access of ['worktree', 'folder', 'full']) {
+    const result = body(await startRunElsewhere(caller, { workspaceId: ref('ws-git'), task: 'Exceeds target policy', taskClass: 'review', access }));
+    assert.equal(result.status, 'invalid');
+    assert.match(result.error, /delegation policy allows at most read/);
+  }
+  for (const access of ['worktree', 'folder', 'scoped_write']) {
+    const result = body(await startRunElsewhere(caller, {
+      workspaceId: ref('ws-git'), task: 'Scoped work', taskClass: 'scoped', access, writable: ['./docs/'], completionMode: 'detach',
+    }));
+    assert.equal(result.status, 'awaiting_approval', JSON.stringify(result));
+    const row = targetDb(db => db.prepare('SELECT payload FROM peer_inbound_requests WHERE request_id = ?').get(result.requestId))!;
+    const payload = JSON.parse(String(row.payload));
+    assert.deepEqual(payload.run.writable, ['./docs/']);
+    assert.deepEqual(payload.input.environment.writable, ['docs']);
+    await decide(result.requestId, 'deny');
+    const refused = body(await startRunElsewhere(caller, {
+      workspaceId: ref('ws-git'), task: 'Outside scoped policy', taskClass: 'scoped', access, writable: ['src'],
+    }));
+    assert.equal(refused.status, 'invalid');
+    assert.match(refused.error, /delegation policy allows at most folder in docs/);
+  }
+});
+
+test('peer Run rejects unknown access at sender and receiver before recording', async () => {
+  const caps = await remote('/peer/v1/capabilities');
+  const sent = writeRequests;
+  const count = targetDb(db => db.prepare('SELECT count(*) AS n FROM peer_inbound_requests').get())!.n;
+  for (const access of ['unknown', 'toString', 42, null]) {
+    const result = await startRunElsewhere(caller, { workspaceId: ref('ws-git'), task: 'Invalid access', taskClass: 'work', access });
+    assert.match(result.content[0].text, /^INVALID_ARGUMENT:/);
+    const received = await remote('/peer/v1/write', {
+      op: 'start_run', machineId: caps.machineId, callerConnectionId: connection, requestId: randomUUID(),
+      from: { machineId: randomUUID(), machineName: 'Caller', nodeId: 'n-caller', title: 'Invalid access', hop: 1 },
+      args: { workspaceId: 'ws-git', text: 'Invalid access', replyReturns: false, run: { taskClass: 'work', access } },
+    });
+    assert.equal(received.status, 'invalid');
+    assert.match(received.text, /args.run.access/);
+  }
+  assert.equal(writeRequests, sent);
+  assert.equal(targetDb(db => db.prepare('SELECT count(*) AS n FROM peer_inbound_requests').get())!.n, count);
+});
+
+test('old target refuses unsupported Run access before sending and keeps its legacy values', async () => {
+  mode.legacyAccess = true; configurePeerClient();
+  try {
+    const sent = writeRequests;
+    const count = getDb().prepare('SELECT count(*) AS n FROM peer_outbound_requests').get()!.n;
+    for (const access of ['worktree', 'folder', 'full', 'read_only', 'git_worktree']) {
+      const result = await startRunElsewhere(caller, { workspaceId: ref('ws-git'), task: 'Needs new access', taskClass: 'work', access });
+      assert.match(result.content[0].text, /^UNSUPPORTED:/);
+      assert.match(result.content[0].text, new RegExp(`does not accept access "${access}"`));
+      assert.match(result.content[0].text, /[Uu]pdat.*Michi/);
+    }
+    assert.equal(writeRequests, sent);
+    assert.equal(getDb().prepare('SELECT count(*) AS n FROM peer_outbound_requests').get()!.n, count);
+    for (const access of [undefined, 'read', 'scoped_write', 'write']) {
+      const result = body(await startRunElsewhere(caller, { workspaceId: ref('ws-git'), task: 'Legacy access', taskClass: 'work', access, completionMode: 'detach' }));
+      assert.equal(result.status, 'awaiting_approval', JSON.stringify(result));
+      await decide(result.requestId, 'deny');
+    }
+  } finally { mode.legacyAccess = false; configurePeerClient(); }
 });

@@ -166,6 +166,8 @@ export interface BrowserPaneItem extends PaneItemBase {
  * that hosts it. The inherited projectId/treeId always describe that host slot. */
 export interface PagePaneItem extends PaneItemBase {
   kind: 'page';
+  /** The chat it was opened from: where its notes go first (pageview/notesToChat.ts). */
+  originChatNodeId?: string;
   backendConnectionId: string;
   workspaceId: string;
   pageId: string;
@@ -238,6 +240,7 @@ export function isPaneItem(value: unknown): value is PaneItem {
   if (item.kind === 'browser') return typeof item.surfaceId === 'string' && typeof item.url === 'string';
   if (item.kind === 'page') {
     return typeof item.backendConnectionId === 'string'
+      && (item.originChatNodeId === undefined || typeof item.originChatNodeId === 'string')
       && typeof item.workspaceId === 'string'
       && typeof item.pageId === 'string'
       && item.id === pagePaneId(item.backendConnectionId, item.workspaceId, item.pageId);

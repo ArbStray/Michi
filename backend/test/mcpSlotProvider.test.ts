@@ -90,9 +90,9 @@ for (const port of [3000, 43117]) {
         // Codex builds its entry from endpoint(), keeping the empty headers, its approval mode and the initial tool list.
         const codex = (buildCodexMcpConfig(endpoint).mcp_servers as Record<string, unknown>).__michi_internal__;
         assert.deepEqual(codex, { url: `http://127.0.0.1:${port}/api/mcp/${slotId}`, headers: [], default_tools_approval_mode: 'approve', omit_tools_from: ['deferred'] });
-        // Claude's entry is the endpoint's URL alone: no headers.
+        // Claude's entry is the endpoint's URL and the time a call may wait: no headers.
         const claude = JSON.parse(buildClaudeMcpConfig(endpoint)).mcpServers[MICHI_INTERNAL_MCP_NAME];
-        assert.deepEqual(claude, { type: endpoint.type, url: endpoint.url });
+        assert.deepEqual(claude, { type: endpoint.type, url: endpoint.url, timeout: 2_147_483_647 });
         // Crew's relay validates the URL and refuses headers.
         assert.equal(validateMichiEndpoint(endpoint.url), endpoint.url);
         assert.deepEqual(endpoint.headers, []);

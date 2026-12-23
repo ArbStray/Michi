@@ -25,7 +25,6 @@ import type { AgentToolBridgeDeps } from '../agents/toolBridge';
 import type { AgentRuntime, AgentSession } from '../agents/types';
 import { getRuntime } from '../agents/registry';
 import { LOCAL_AGENT_OWNER_ID } from './agentOwner';
-import { resolveModel, resolveProvider, resolveReasoning } from './agentConfig';
 import { writeNodeServiceTier } from './chatServiceTier';
 import { effectiveDelegationPolicyForChat } from './delegationPolicies';
 import { readNodePermissionSetting, writeNodePermissionMode } from './chatPermissions';
@@ -39,7 +38,7 @@ import { isDbOpen } from './db';
 import { resolveExecutorProfile } from './runs/callerContext';
 import { syncRunHeader } from './runs/runDualWrite';
 import { chatBranchRunId } from './runs/runSources';
-import { resolveNewThreadProfile } from './threadProfile';
+import { resolveDelegationThreadProfile } from './threadProfile';
 
 export type SpawnChildArgs = Parameters<AgentToolBridgeDeps['createChild']>[0];
 
@@ -118,11 +117,7 @@ export async function createSpawnChild(
   if (role && 'error' in role) throw new CodedToolError(role.error.code, role.error.message);
   const chosen = role?.profile;
   const runtime = chosen ? getRuntime(chosen.runtimeId) ?? parentRuntime : parentRuntime;
-  const profile = await resolveNewThreadProfile(runtime, {
-    providerId: chosen?.providerId ?? (resolveProvider(runtime.id, userId) || null),
-    modelId: chosen?.modelId ?? (resolveModel(runtime.id, userId) || null),
-    reasoning: chosen?.reasoning ?? resolveReasoning(runtime.id, userId) ?? null,
-  });
+  const profile = await resolveDelegationThreadProfile(runtime, chosen, userId);
   const nodeId = `n-${randomUUID()}`;
   // The child copies the parent's own setting, not its effective mode, as a
   // multi-model branch does: it follows the global setting while the parent does.
@@ -133,7 +128,7 @@ export async function createSpawnChild(
     seed: () => {
       writeNodePermissionMode(nodeId, permission.mode, userId, false, permission.approveForMe);
       // The rule's speed tier (Codex: Ultrafast); the runtime sends it only while the model lists it.
-      if (chosen?.serviceTier) writeNodeServiceTier(nodeId, chosen.serviceTier, userId);
+      if (profile.serviceTier) writeNodeServiceTier(nodeId, profile.serviceTier, userId);
     },
     open: async () => {
       const sessionOptions = {

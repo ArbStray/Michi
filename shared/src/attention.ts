@@ -1,3 +1,4 @@
+import { finalizeTurnContent } from './turnProjection';
 import type { CompanionTarget } from './companion';
 
 /**
@@ -349,7 +350,7 @@ function plainLine(line: string): string {
 export function completionAttentionCopy(threadTitle: string | null | undefined, answerText?: string | null): AttentionCopy {
   const title = threadTitle || 'Branch complete';
   let fence: string | null = null;
-  for (const raw of (answerText ?? '').split('\n')) {
+  for (const raw of finalizeTurnContent(answerText ?? '').split('\n')) {
     const marker = raw.trim().match(/^(`{3,}|~{3,})/)?.[1];
     if (marker && (!fence || marker.startsWith(fence))) { fence = fence ? null : marker; continue; }
     if (!fence && /^\s*([-*_]\s*){3,}$|^\s*\|?\s*:?-{3,}/.test(raw)) continue;

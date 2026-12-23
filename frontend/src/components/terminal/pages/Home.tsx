@@ -28,7 +28,7 @@ import { useCompanionName } from '../../../state/companion/companionName';
 import { openCompanionPanel } from '../../../state/companion/companionPanel';
 import { homeGreetingText } from '../../../state/home/homeGreeting';
 import { selectHomeRecent, type HomeRecentThread } from '../../../state/home/homeRecent';
-import { homeWorkCounts } from '../../../state/home/homeWork';
+import { homeConversationCounts, homeWorkCounts } from '../../../state/home/homeWork';
 import { workspacesByRecentUse } from '../../../state/home/homeWorkspaceOrder';
 import { useTemporaryChatDraft } from '../../../state/temporaryChatDraft';
 import { loadChatHomeDocument, loadedChatHomeDocument } from '../home/useHomePreload';
@@ -118,6 +118,11 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
     [liveProjects, michiStarted, waitingNodes],
   );
   const recent = useStructuralSelector(recentSelector, sameRecent);
+  const workSelector = useCallback(
+    (nodes: Record<string, ChatNodeState>) => homeConversationCounts(liveProjects, nodes, clock, waitingNodes),
+    [liveProjects, clock, waitingNodes],
+  );
+  const work = useStructuralSelector(workSelector, (a, b) => a.running === b.running && a.doneToday === b.doneToday);
   const openThread = useCallback((thread: HomeRecentThread) => {
     if (thread.projectId !== homeProject?.id) selectProject(thread.projectId);
     activateTree(thread.treeId, thread.projectId);
@@ -244,7 +249,7 @@ export default function TerminalHome({ onSubmitted }: HomeProps) {
     grid = (
       <div className="home-default">
         {michiOn && companion.snapshot && (
-          <HomeWorkStrip name={name} counts={homeWorkCounts(companion.snapshot, clock)} onOpenToday={() => openCompanionPanel({ tab: 'today' })} />
+          <HomeWorkStrip name={name} counts={homeWorkCounts(companion.snapshot, clock, work)} onOpenToday={() => openCompanionPanel({ tab: 'today' })} />
         )}
         {recent.length > 0 && <HomeRecent threads={recent} now={clock} name={name} onOpen={openThread} />}
       </div>

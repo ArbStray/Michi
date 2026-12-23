@@ -1,6 +1,21 @@
-import type { BackendConnectionSummary, BackendConnectionTransport, PeerReachability, RemoteConnectionDiagnostic } from 'michi-shared';
+import type { BackendConnectionSummary, BackendConnectionTransport, CrossMachineSettings, PeerReachability, RemoteConnectionDiagnostic } from 'michi-shared';
 import { API_BASE_URL } from '../../config/env';
 import { streamRemoteOperation } from './remoteOperation';
+import { sendWithUiToken } from './uiToken';
+
+export async function getCrossMachineSettings(): Promise<CrossMachineSettings> {
+  const response = await fetch(`${API_BASE_URL}/cross-machine-settings`);
+  if (!response.ok) throw new Error('Couldn’t read cross-machine request settings.');
+  return response.json();
+}
+
+export async function updateCrossMachineSettings(settings: CrossMachineSettings): Promise<CrossMachineSettings> {
+  const response = await sendWithUiToken(headers => fetch(`${API_BASE_URL}/cross-machine-settings`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(settings),
+  }));
+  if (!response.ok) throw new Error('Couldn’t save cross-machine request settings.');
+  return response.json();
+}
 
 export interface BackendConnectionInput {
   id?: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { favoriteSlots, nearestModelEffort } from './modelPickerState';
+import { favoriteSlots, nearestModelEffort, splitModelLabel } from './modelPickerState';
 import { modelPickerKey, type ModelPickerIdentity } from 'michi-shared';
 const m = (model: string, provider?: string): ModelPickerIdentity => ({ runtime: 'pi', provider, model });
 const available = (...models: ModelPickerIdentity[]) => new Set(models.map(modelPickerKey));
@@ -25,5 +25,14 @@ describe('model picker choices', () => {
   it('leaves unconfigured or removed models out without assigning their slot twice', () => {
     const a = m('a'), gone = m('gone'), b = m('b');
     expect(favoriteSlots([gone], [gone, b, a], [a, gone], available(a, b))).toEqual([a, b, null, null, null]);
+  });
+  it.each([
+    ['GPT-6.2 Sol (US cross-region)', 'GPT-6.2 Sol', 'US'],
+    ['Claude Opus 5.6 (Global)', 'Claude Opus 5.6', 'Global'],
+    ['Claude Sonnet 5.6 (1M context)', 'Claude Sonnet 5.6', '1M'],
+    ['Claude Fable 5.2', 'Claude Fable 5.2', undefined],
+    ['(preview)', '(preview)', undefined],
+  ])('sets the region or context size of %s apart from its name', (label, name, note) => {
+    expect(splitModelLabel(label)).toEqual(note ? { name, note } : { name });
   });
 });

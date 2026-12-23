@@ -153,8 +153,7 @@ describe('TPane — the assistant runs on its conversation\'s own settings', () 
     // A pick in the composer is saved for this conversation, never as the global or Meta agent settings.
     const saved = { ...INFO, conversation: { ...INFO.conversation, reasoning: 'high' as const }, conversationFollowsGlobal: false };
     vi.mocked(updateAssistantSettings).mockResolvedValue(saved);
-    const effort = await screen.findByRole('slider', { name: 'Thinking effort' });
-    fireEvent.change(effort, { target: { value: '2' } });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'High' }));
     await waitFor(() => expect(updateAssistantSettings).toHaveBeenCalledWith({ reasoning: 'high', nodeId: 'n-sys' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /^Model settings: / }).getAttribute('aria-label')).toMatch(/High effort/));
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });

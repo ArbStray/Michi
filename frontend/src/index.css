@@ -605,7 +605,7 @@
   pointer-events: auto;
 }
 @media (hover: hover) {
-  .terminal-message-frame:hover .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
+  .terminal-message-frame:hover .t-msg-actions:not(.terminal-message-frame:not(:hover) .t-msg-actions) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -616,7 +616,7 @@
    actions themselves keeps them shown. */
 @media (hover: none) {
   .terminal-message-frame:hover:not(:has(:is(a[href], button, input, select, textarea, summary, [role='button'], [data-mention], [data-tap-target]):not(.t-msg-actions *):hover))
-    .t-msg-actions:not(.terminal-message-frame:not(:hover) *) {
+    .t-msg-actions:not(.terminal-message-frame:not(:hover) .t-msg-actions) {
     opacity: 1;
     pointer-events: auto;
   }
@@ -624,11 +624,11 @@
 
 /* Replies with no user message between them read as one message, its actions
    under the last part (PaneMessageList marks the run). Hovering an earlier
-   part shows them too: the first run end after the hovered part is its own. */
+   part shows them too: PaneMessageList marks the run end it belongs to. A
+   `:hover ~` rule here made Chromium restyle every message of the thread for
+   each one added, so opening a long thread restyled it once per batch. */
 @media (hover: hover) {
-  .terminal-message-frame[data-run-part]:hover
-    ~ .terminal-message-frame[data-run-end]:not(.terminal-message-frame[data-run-part]:hover ~ [data-run-end] ~ [data-run-end])
-    .t-msg-actions {
+  .terminal-message-frame[data-run-end][data-run-hovered] .t-msg-actions {
     opacity: 1;
     pointer-events: auto;
   }
@@ -681,6 +681,15 @@
 .t-answer-meta__part + .t-answer-meta__part::before {
   content: '·';
   margin-inline: 6px;
+}
+/* A phone never cuts a part to "3…": the parts wrap, and the one line shown
+   drops a part that does not fit whole (and every part after it). The number
+   of tokens stands alone; "tokens" stays for screen readers and the title. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .t-answer-meta__text { display: flex; flex-wrap: wrap; height: 1.4em; }
+  .t-answer-meta__part { white-space: nowrap; }
+  .t-answer-meta__part + .t-answer-meta__part::before { margin-inline: 4px; }
+  .t-answer-meta__unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* The inline roster once all its agents are Done (MessageSubagentsMeta):
    "◇ 3 agents" in the meta text's own type and colour, opening Background
@@ -1088,11 +1097,21 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
    column hides past the edge. Copy, download and fullscreen still use the table.
    MarkdownContent wraps each cell's content in .michi-table-cell, so the grid
    holds exactly the label and one value item; bare text, code and <br> would
-   otherwise each become a grid item and wrap into the label column. */
+   otherwise each become a grid item and wrap into the label column. The label
+   column is one width for the whole table, its longest label's up to 32%, so
+   the values line up and a short label leaves them the rest (subgrid). */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
   .michi-table-scroll:has(> table[data-cards]) { overflow: visible; }
-  .prose table[data-cards],
-  .prose table[data-cards] :is(tbody, tr) { display: block; }
+  .prose table[data-cards] {
+    display: grid;
+    grid-template-columns: fit-content(32%) minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .prose table[data-cards] :is(tbody, tr) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
   .prose table[data-cards] thead,
   .prose table[data-cards] tr[data-cards-head] { display: none; }
   .prose table[data-cards] tr {
@@ -1103,19 +1122,22 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
   .terminal-message-assistant .prose table[data-cards] tr { border-bottom-color: var(--term-line); }
   .prose table[data-cards] td {
     display: grid;
-    grid-template-columns: minmax(5em, 32%) minmax(0, 1fr);
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
     gap: 10px;
     padding: 3px 0;
     border: 0;
   }
+  /* The value takes the rest of the row, unless the cell's trigger has the last column. */
+  .prose table[data-cards] td:not(:has(> .michi-table-trigger-slot)) > .michi-table-cell { grid-column: 2 / -1; }
   .prose table[data-cards] td::before {
     content: attr(data-label);
+    overflow-wrap: anywhere; /* a long name without a space stays within its 32% */
     color: var(--term-muted);
     font-size: max(12px, 0.92em);
   }
   .prose table[data-cards] td:first-child { font-weight: 600; }
   .michi-table-scroll table[data-cards] td:has(> .michi-table-trigger-slot) {
-    grid-template-columns: minmax(5em, 32%) minmax(0, 1fr) auto;
     align-items: center;
     height: auto;
     padding-inline-end: 0;
@@ -1379,8 +1401,8 @@ button.t-answer-meta__agents:focus-visible { outline: var(--focus-ring); outline
 .t-user-text-toggle { color: var(--term-muted); }
 .t-user-text-toggle:is(:hover, :focus-visible) { color: var(--term-fg); }
 
-/* A one-line note whose text folds open under it (FoldLine.tsx): an
-   Answered line, a plan's results, a scheduled or automatic prompt. The
+/* A one-line note whose text folds open under it (FoldLine.tsx): a
+   plan's results, a scheduled or automatic prompt. The
    whole line toggles and its › turns 90° (UX-PD-02): the › is the line's
    button, its ::after covers the line, and a link in the caption sits above
    it (ST-20). Hovering the line lights it; the focus ring goes round it. */
@@ -2032,9 +2054,18 @@ html[data-vibrancy="on"],
 /* Themed text selection across the terminal shell — replaces the OS-default
    blue with the active palette's accent so a selection reads as part of the
    UI. Translucent wash only (no color override) so themed foreground text
-   stays legible in both light and dark. */
-.terminal-shell ::selection {
+   stays legible in both light and dark. Set on the shell and inherited: a rule
+   for each element in it (`.terminal-shell ::selection`) makes Chromium also
+   work out this and every ::highlight() for each element it styles, seven in ten
+   of the styles a thread takes to open. */
+.terminal-shell::selection {
   background: color-mix(in srgb, var(--term-accent) 26%, transparent);
+}
+/* WebKit does not inherit ::selection; an engine that knows ::search-text does. */
+@supports not selector(::search-text) {
+  .terminal-shell ::selection {
+    background: color-mix(in srgb, var(--term-accent) 26%, transparent);
+  }
 }
 
 /* Static position variant — used by Home where the composer is centered
@@ -2099,7 +2130,10 @@ html[data-vibrancy="on"],
   40%           { transform: translateY(-4px); }
 }
 
+/* Sixty steps a second: a spinner turning at a faster display's own rate has
+   the whole window composited for every one of its frames. */
 @keyframes tspin {
+  from { animation-timing-function: steps(60); }
   to { transform: rotate(360deg); }
 }
 @keyframes t-stream-token-reveal {
@@ -2108,6 +2142,13 @@ html[data-vibrancy="on"],
 }
 .stream-token-reveal {
   animation: t-stream-token-reveal var(--stream-token-reveal-duration, var(--t-decay)) ease-out both;
+}
+/* Text still flowing (MarkdownStreamingTail): the newest character waits at
+   the animation's first frame, in colour. Each animation it started would ask
+   for a layer and a frame of its own, only to be replaced by the next. */
+.stream-token-reveal[data-flowing] {
+  animation: none;
+  color: color-mix(in srgb, currentcolor 28%, transparent);
 }
 /* ── Background pane entrance indicators ─────────────────────────
    Layer 1: the caption's dot lands once (no wash behind the caption).
@@ -2656,10 +2697,13 @@ html[data-vibrancy="on"],
 /* Straight after the meta line, the pull takes back the message's 10px bottom
    margin, so the rows start 2px under the line. After anything else (a diff
    receipt, a roster) the plain 2px stays. Touch keeps clear of the meta
-   buttons' 7px overhang. */
-.terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -8px; }
+   buttons' 7px overhang. The pull is on the message, right before the rows
+   that end the thread, and collapses with their own 2px: a rule from the
+   message to the rows (`+ .t-followups`) restyles the thread for each message
+   added. */
+.terminal-message-frame[data-followups='meta']:nth-last-child(2):has(> :last-child > .t-answer-meta:last-child) { margin-bottom: -10px; }
 @media (hover: none) and (pointer: coarse) {
-  .terminal-message-frame:has(> :last-child > .t-answer-meta:last-child) + .t-followups[data-heading='meta'] { margin-top: -2px; }
+  .terminal-message-frame[data-followups='meta']:nth-last-child(2):has(> :last-child > .t-answer-meta:last-child) { margin-bottom: -4px; }
 }
 .t-followups-heading {
   margin: 0 0 2px;
@@ -4295,6 +4339,31 @@ ol.t-ctx-list,
   border-radius: 0;
 }
 
+/* A picture that fills its box, cropped about its centre, for pictures much
+   larger than the box. It looks like object-fit: cover, but Chromium keeps a
+   picture cropped that way at its full size (~35 MB for a screenshot, in the
+   page and again in the GPU process), and one drawn whole and clipped by its
+   box only near the size it is drawn at. The zoom makes the picture's own size
+   smaller than the box; the minimums then scale it up, ratio kept, until it covers. */
+.cover-crop,
+.pg-card__shot > .pv-image[data-mode='thumb'] {
+  position: relative;
+  display: block;
+  overflow: clip;
+}
+.cover-crop > img,
+.pg-card__shot > .pv-image[data-mode='thumb'] > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  zoom: .01;
+  width: auto;
+  min-width: 100%;
+  min-height: 100%;
+  max-width: none;
+}
+
 /* Pending attachments start at the field's inset, so a thumbnail clears the
    frame and lines up with the text below it. Composers that change the
    field's padding set --composer-att-row-padding to match (mobile.css).
@@ -4363,7 +4432,6 @@ ol.t-ctx-list,
 }
 /* An attachment the next send's model can't read: dimmed, marked ⚠, its
    reason on the line under the row (PendingAttachmentRow). */
-.t-att-pending-item[data-blocked] > img,
 .t-att-pending-item[data-blocked] > span:not(.t-att-pending-warn) { opacity: .45; }
 .t-att-pending-warn { display: inline-flex; color: var(--term-select); }
 .t-att-pending-item[data-blocked] > .t-att-pending-warn {
@@ -5376,6 +5444,26 @@ ol.t-ctx-list,
   font-size: var(--fs-sm);
   line-height: 1.45;
 }
+/* The same command in the conversation's permission slot (PermissionBanner). */
+.t-permission-detail { max-height: 96px; }
+/* A command is read whole before it is allowed: a phone gives it up to 40% of the screen. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .t-permission-detail, .shell-notices .ask-notice-detail { max-height: 40vh; }
+}
+/* Its bottom edge fades into its ground while more of it is below (CommandDetail.tsx), and not at the
+   end or when it fits: a 36px layer that sticks to the box's bottom and takes no room. */
+.t-permission-detail::after, .ask-notice-detail::after {
+  content: '';
+  display: block;
+  position: sticky;
+  bottom: 0;
+  height: 36px;
+  margin-top: -36px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--term-bg));
+  opacity: 0;
+}
+.t-permission-detail[data-more]::after, .ask-notice-detail[data-more]::after { opacity: 1; }
 /* Another machine's request (peerApprovals.ts): who asked, then its first message, which is prose. */
 .ask-notice-from { margin: 2px 0 0; }
 .ask-notice-from svg { display: inline-block; vertical-align: -2px; }
@@ -6174,8 +6262,10 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
    shadows only the cast, the same with live, frozen or solid glass. What sets
    it apart is its surface against the dimmed page, so inside it the grounds
    and lines are the dialog's own (tokens.ts dialogVarsFor: Black's are lifted
-   a step, every other palette's are its own). */
-.ui-modal-panel {
+   a step, every other palette's are its own). The docked Michi panel's card
+   (companion.css) stands on the chrome by the same grounds: .ui-raised-grounds. */
+.ui-modal-panel,
+.ui-raised-grounds {
   --term-surface: var(--term-dialog-surface);
   --term-alt: var(--term-dialog-alt);
   --term-hover-bg: var(--term-dialog-alt);
@@ -6186,6 +6276,8 @@ select.ui-select option { background: var(--term-surface); color: var(--term-fg)
   --term-mauve-f: var(--term-dialog-mauve-f);
   /* Declared on :root, so it read the page's surface: read the dialog's. */
   --term-surface-glass: color-mix(in srgb, color-mix(in srgb, var(--term-accent) 6%, var(--term-surface)) 46%, transparent);
+}
+.ui-modal-panel {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -6718,6 +6810,13 @@ html[data-page-hidden] .typing-dot {
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
+}
+/* The pane strip takes its columns from script (usePaneLayout) and scrolls to the shown pane in the
+   same commit. Cut to 0.01ms above, its columns would still ease in from 0 over the first frames, so a
+   conversation opened from Home would show an empty strip before it showed itself. */
+:root[data-reduce-motion='on'] .terminal-dashboard { transition-property: none; }
+@media (prefers-reduced-motion: reduce) {
+  .terminal-dashboard { transition-property: none; }
 }
 
 .michi-mermaid-frame { margin: var(--message-paragraph-spacing, 1em) 0; position: relative; display: grid; min-width: 0; }

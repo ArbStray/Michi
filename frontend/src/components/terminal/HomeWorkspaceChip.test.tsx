@@ -25,7 +25,7 @@ describe('HomeWorkspaceChip', () => {
 
   it('shows an outage on workspaces on the affected machine and clears it on recovery', () => {
     const remote = { id: 'remote-a', name: 'c-', transport: 'ssh' as const, hasToken: true, createdAt: 0, updatedAt: 0 };
-    setKnownBackendConnections([remote, { ...remote, id: 'remote-b', name: 'c+' }]);
+    setKnownBackendConnections([remote, { ...remote, id: 'remote-b', name: 'build+' }]);
     const selected = proj('a', 'Michi-Remote', remote.id);
     const local = proj('local-workspace', 'Local notes');
     const props = {
@@ -41,7 +41,7 @@ describe('HomeWorkspaceChip', () => {
     expect(within(chip).getByRole('status').textContent).toBe('Offline');
     fireEvent.click(chip);
     expect(screen.getAllByText('Remote · c- · Offline')).toHaveLength(2);
-    expect(screen.getByText('Remote · c+')).toBeTruthy();
+    expect(screen.getByText('Remote · build+')).toBeTruthy();
 
     act(() => markRemoteRecoveryRetrying(remote.id));
     expect(within(chip).getByRole('status').textContent).toBe('Offline');

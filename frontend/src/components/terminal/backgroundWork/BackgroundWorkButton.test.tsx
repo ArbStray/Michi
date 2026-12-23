@@ -38,6 +38,6 @@ describe('Background work on a phone', () => {
     expect(button.textContent).toBe(text);
     const icons = button.querySelectorAll('svg');
     expect(icons).toHaveLength(1);
-    expect(icons[0].isEqualNode(render(glyph).container.firstElementChild)).toBe(true);
+    expect(icons[0].isEqualNode(render(glyph).container.querySelector('svg'))).toBe(true);
   });
 });

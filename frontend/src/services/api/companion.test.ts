@@ -11,6 +11,8 @@ import {
   parseCompanionSnapshot,
   parseCompanionWatch,
   postCompanionPresence,
+  postCompanionItemAction,
+  postCompanionItemsSeen,
   subscribeCompanionEvents,
 } from './companion';
 
@@ -20,6 +22,21 @@ vi.mock('./streamTransport', () => ({ fetchStream: stream.fetchStream }));
 afterEach(() => {
   vi.unstubAllGlobals();
   stream.fetchStream.mockReset();
+});
+
+describe('versioned Today requests', () => {
+  it('sends versions and parses the current single and bulk results, including a legacy 204', async () => {
+    const item = companionItem('a', { version: 'r2' });
+    const fetch = vi.fn().mockResolvedValueOnce(jsonResponse(item))
+      .mockResolvedValueOnce(jsonResponse({ items: [item] })).mockResolvedValueOnce(jsonResponse(null, 204));
+    vi.stubGlobal('fetch', fetch);
+    expect(await postCompanionItemAction('a', { action: 'dismiss', version: 'r1' })).toEqual(item);
+    expect(await postCompanionItemsSeen(['a'], { a: 'r1' })).toEqual([item]);
+    expect(await postCompanionItemsSeen(['a'])).toBeNull();
+    expect(fetch.mock.calls.map((call) => JSON.parse(call[1].body))).toEqual([
+      { action: 'dismiss', version: 'r1' }, { ids: ['a'], versions: { a: 'r1' } }, { ids: ['a'] },
+    ]);
+  });
 });
 
 describe('Companion snapshot shape', () => {
@@ -231,13 +248,14 @@ describe('v2 snapshot fields (DESIGN-v2 §8.1)', () => {
     const snapshot = parseCompanionSnapshot({
       ...base,
       checkinChanges: [
-        { ...change, id: 'c1', action: 'snooze', standing: true, snoozedUntil: 99 },
+        { ...change, id: 'c1', action: 'snooze', version: 'r1', standing: true, snoozedUntil: 99 },
         { ...change, id: 'c2', action: 'dismiss', standing: false, snoozedUntil: null },
         // A backend that does not say: nothing stands.
         { ...change, id: 'c3', action: 'dismiss' },
         { ...change, id: 'c4', action: 'dismiss', standing: 'yes', snoozedUntil: 'soon' },
       ],
     });
+    expect(snapshot?.checkinChanges?.[0].version).toBe('r1');
     expect(snapshot?.checkinChanges?.map(({ id, standing, snoozedUntil }) => [id, standing, snoozedUntil])).toEqual([
       ['c1', true, 99], ['c2', false, null], ['c3', false, null], ['c4', false, null],
     ]);

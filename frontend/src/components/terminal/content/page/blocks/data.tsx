@@ -6,7 +6,7 @@ import { Button } from '../../../../ui/controls';
 import { useBlockSend } from '../vendor-blocks/src/desk/blocks/catalog/interactive/useBlockSend';
 import { SubmitFailedNote, SubmittedNote } from '../vendor-blocks/src/desk/blocks/catalog/interactive/SubmittedNote';
 import type { PageBlockWithSources } from '../vendor-blocks/shared/desk-blocks';
-import { BlockTitle } from './text';
+import { BlockTitle, InlineMarkdownParagraphs } from './text';
 import { PageViewEntry } from '../PageViewContext';
 import { useCompanionName } from '../../../../../state/companion/companionName';
 
@@ -463,13 +463,13 @@ export function ChecklistBlock({ block, ctx }: BlockProps) {
         )}
         {/* The words tick the item too, as a checkbox's label does; the mark stays the one focus stop. A drag
             that selects some of the words is a selection, not a tick. */}
-        <span
+        <div
           className="michi-doc-checklist__text"
           data-live={toggle ? 'true' : undefined}
-          onClick={toggle ? () => { if (!window.getSelection()?.toString()) onToggle(it, index); } : undefined}
+          onClick={toggle ? (event) => { if (!(event.target instanceof Element && event.target.closest('a')) && !window.getSelection()?.toString()) onToggle(it, index); } : undefined}
         >
-          {str(it.text)}
-        </span>
+          <InlineMarkdownParagraphs text={str(it.text)} />
+        </div>
         {ask && (
           <button
             type="button"
@@ -525,10 +525,10 @@ export function NextStepsBlock({ block, ctx }: BlockProps) {
           return (
             <li key={i} className="michi-doc-steps__item">
               <span className="michi-doc-steps__who" data-who={user ? 'user' : 'agent'}>{user ? 'You' : 'Agent'}</span>
-              <span className="michi-doc-steps__what">
-                {str(it.text)}
+              <div className="michi-doc-steps__what">
+                <InlineMarkdownParagraphs text={str(it.text)} />
                 {unblocks && <span className="michi-doc-steps__unblocks">Unblocks {unblocks}</span>}
-              </span>
+              </div>
               {start && (
                 <span className="michi-doc-steps__bar">
                   <Button size="sm" className="michi-doc-steps__start" onClick={() => start(str(it.text))}>

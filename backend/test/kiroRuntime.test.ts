@@ -321,7 +321,12 @@ describe('AcpAgentRuntime host sessions port', () => {
     const sessions: SessionRegistryPort = {
       ensureAncestorChainLoaded: (chatId) => { calls.push(`ensureAncestorChainLoaded ${chatId}`); },
       getSession: (chatId) => { calls.push(`getSession ${chatId}`); return live.get(chatId); },
-      getAncestors: (chatId) => { calls.push(`getAncestors ${chatId}`); return []; },
+      getAncestors: (chatId, includeSelf) => {
+        assert.equal(includeSelf, true);
+        calls.push(`getAncestors ${chatId}`);
+        const parent = live.get(chatId);
+        return parent ? [parent] : [];
+      },
       registerSession: (session) => { calls.push(`registerSession ${session.id}`); live.set(session.id, session); },
       dropSession: (chatId) => { calls.push(`dropSession ${chatId}`); live.delete(chatId); },
     };
@@ -360,7 +365,6 @@ describe('AcpAgentRuntime host sessions port', () => {
     for (const id of ['port-parent', 'port-child']) assert.equal(sessionRegistry.getSession(id), undefined, id);
     assert.deepEqual(calls, [
       'ensureAncestorChainLoaded port-parent',
-      'getSession port-parent',
       'getAncestors port-parent',
       'getSession port-child',
       'dropSession port-parent',

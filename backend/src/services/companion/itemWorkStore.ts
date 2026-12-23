@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { finalizeTurnContent, type CompanionItemDto, type CompanionItemWorkDto, type CompanionItemWorkOrigin, type CompanionItemWorkState } from 'michi-shared';
+import { storedFinalAnswerText, type CompanionItemDto, type CompanionItemWorkDto, type CompanionItemWorkOrigin, type CompanionItemWorkState } from 'michi-shared';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { getDb } from '../db';
 import { serverLiveWait, type HomeLiveWaitReader } from '../pages/homeSections';
@@ -45,6 +45,7 @@ interface TurnRow {
   updated_at: number | null;
   reply: string | null;
   blocks: string | null;
+  tool_calls: string | null;
 }
 
 interface CompanionItemWorkRecord {
@@ -130,36 +131,6 @@ function clip(value: string, max = SUMMARY_MAX): string {
   return glyphs.length <= max ? value : `${glyphs.slice(0, max - 1).join('').trimEnd()}…`;
 }
 
-/**
- * A reply's first line as the row shows it: the first line with words, its
- * Markdown marks (a heading's #, a list's bullet, bold and code) taken off.
- */
-/**
- * What the reply concluded: its text after the last tool call. A reply's
- * stored content runs together everything it said, so its first line is
- * what it said before it started ("I'll look for the checklist…"), not its
- * result; the blocks keep the turns of speech apart (`answer` text, `tool`
- * calls). The title and follow-up lines the preamble asks for are taken off
- * as the stored content's are. Null when the blocks cannot be read or hold
- * no text after the last tool call.
- */
-function finalAnswer(blocks: string | null): string | null {
-  if (!blocks) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(blocks);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed)) return null;
-  const list = parsed.filter((block): block is { kind?: unknown; rawText?: unknown } => !!block && typeof block === 'object');
-  let start = 0;
-  list.forEach((block, index) => { if (block.kind === 'tool') start = index + 1; });
-  const text = list.slice(start).filter((block) => block.kind === 'answer' && typeof block.rawText === 'string').map((block) => block.rawText as string).join('');
-  const visible = finalizeTurnContent(text);
-  return visible.trim() ? visible : null;
-}
-
 function itemWorkResultLine(reply: string | null): string | null {
   for (const raw of (reply ?? '').split('\n')) {
     const line = oneLine(raw.replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '').replace(/\*\*|__|`/g, ''));
@@ -172,7 +143,8 @@ function turnRows(nodeIds: readonly string[]): Map<string, TurnRow> {
   const rows = new Map<string, TurnRow>();
   if (nodeIds.length === 0) return rows;
   const found = getDb().prepare(`SELECT n.id AS node_id, n.deleted_at, t.status, t.stop_reason, substr(t.error, 1, 300) AS error,
-        t.completed_at, t.updated_at, substr(a.content, 1, 600) AS reply, a.blocks
+        t.completed_at, t.updated_at, substr(a.content, 1, 600) AS reply,
+        CASE WHEN t.status = 'completed' THEN a.blocks END AS blocks, CASE WHEN t.status = 'completed' THEN a.tool_calls END AS tool_calls
       FROM nodes n
       LEFT JOIN turns t ON t.turn_id = (SELECT l.turn_id FROM turns l WHERE l.node_id = n.id ORDER BY l.started_at DESC, l.rowid DESC LIMIT 1)
       LEFT JOIN messages a ON a.id = t.assistant_message_id AND a.node_id = n.id
@@ -190,7 +162,7 @@ function stateOf(row: TurnRow | undefined, live: HomeLiveWaitReader): { state: C
     return { state: 'running', summary: null, endedAt: null };
   }
   const endedAt = row.completed_at ?? row.updated_at;
-  if (row.status === 'completed') return { state: 'done', summary: itemWorkResultLine(finalAnswer(row.blocks) ?? row.reply), endedAt };
+  if (row.status === 'completed') return { state: 'done', summary: itemWorkResultLine(storedFinalAnswerText(row.reply, row.blocks, row.tool_calls)), endedAt };
   if (row.status === 'cancelled') return { state: 'failed', summary: 'Stopped', endedAt };
   return { state: 'failed', summary: row.error === 'backend_restarted' ? 'Interrupted when Michi stopped' : 'Couldn’t finish', endedAt };
 }

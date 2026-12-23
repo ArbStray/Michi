@@ -58,13 +58,3 @@ export function latestTreeTurn(
   }
   return latest;
 }
-
-/** Sentence punctuation stays with the sentence; layout supplies the ellipsis. */
-export function firstOverviewSentence(text: string | null): string | null {
-  if (!text?.trim()) return null;
-  const trimmed = text.trim();
-  // An ASCII stop ends a sentence only before a space or the end, not inside `a.ts` or v1.2.
-  const end = trimmed.search(/[。；;\r\n]|\.(?=\s|$)/u);
-  if (end < 0) return trimmed;
-  return trimmed.slice(0, end + (/[\r\n]/u.test(trimmed[end]) ? 0 : 1)).trim();
-}

@@ -1,3 +1,4 @@
+import { focusPaneComposer } from './paneFocus';
 import { markPaneEntrance } from './paneMotion';
 import TerminalSettingsArea, { prefetchSettings } from './rail/SettingsMain';
 import { deferredComponent } from '../deferredComponent';
@@ -633,7 +634,11 @@ export default function TerminalShell() {
         if (slotPanes.length < 2) return;
         e.preventDefault();
         const cur = focusedPane ? slotPanes.indexOf(focusedPane) : 0;
-        focusPane(slotPanes[(cur + (backwards ? -1 : 1) + slotPanes.length) % slotPanes.length]);
+        const next = slotPanes[(cur + (backwards ? -1 : 1) + slotPanes.length) % slotPanes.length];
+        focusPane(next);
+        requestAnimationFrame(() => {
+          focusPaneComposer(document.querySelector(`.terminal-dashboard > [data-node-id="${CSS.escape(next)}"] .terminal-pane__transcript`));
+        });
       };
       const handlers: Partial<Record<KeymapCommandId, () => void>> = {
         'pane.next': () => cyclePane(false),
@@ -821,7 +826,15 @@ export default function TerminalShell() {
   const [companionShown, setCompanionShown] = useState(false);
   const pageUnderPanel = narrowMode && companionShown;
   // Under the phone drawer, which is modal, the page takes no focus either.
-  const pageUnderDrawer = narrowMode && narrowOverlayOpen;
+  // It goes inert once the drawer has slid in and comes back once it has slid
+  // out: inert (and pointer-events) restyles the whole page, which in the
+  // frame a slide starts holds the slide back. Until then the scrim takes
+  // every tap. A choice inside the drawer hides it at once and the page is
+  // live in that same commit, so what the choice opens can take the focus.
+  const [drawerCovers, setDrawerCovers] = useState(false);
+  const drawerChoiceRef = React.useRef(false);
+  if (drawerCovers && (!narrowMode || (!narrowOverlayOpen && drawerChoiceRef.current))) setDrawerCovers(false);
+  const pageUnderDrawer = narrowMode && drawerCovers;
   // What the panes show is in front of the user (a failure there counts as seen, useFailureSeen),
   // and so is what another page shows, Bot mode's conversations among it.
   React.useLayoutEffect(() => {
@@ -843,7 +856,12 @@ export default function TerminalShell() {
   // always one, however it was reached (the topbar's +, a deleted thread).
   const overlayOpenRef = React.useRef(narrowOverlayOpen);
   const overlayChoiceAtRef = React.useRef(-Infinity);
-  const noteOverlayChoice = React.useCallback(() => { overlayChoiceAtRef.current = performance.now(); }, []);
+  const noteOverlayChoice = React.useCallback(() => {
+    overlayChoiceAtRef.current = performance.now();
+    // The shell closes the drawer within the choosing click or key (Sidebar's choseInDrawerRef).
+    drawerChoiceRef.current = true;
+    window.setTimeout(() => { drawerChoiceRef.current = false; }, 0);
+  }, []);
   const isRootNavigation = React.useCallback((to: ShellLocation) => {
     const root = to.page === 'home' || overlayOpenRef.current || performance.now() - overlayChoiceAtRef.current < ROOT_CHOICE_MS;
     overlayChoiceAtRef.current = -Infinity;
@@ -1065,6 +1083,7 @@ export default function TerminalShell() {
         sidebarRail={!profileFullscreen && !narrowMode && sidebarCollapsedEffective}
         onToggleSidebar={handleToggleSidebarEffective}
         phoneBack={narrowMode ? phonePageBack : undefined}
+        companionDocked={!narrowMode && companionShown}
         onNewThread={newThread}
         onOpenPalette={() => { if (hydrated) setPaletteOpen(true); }}
         artifactsOpen={artifactsOpen}
@@ -1110,6 +1129,8 @@ export default function TerminalShell() {
             onCloseOverlay={() => setNarrowOverlayOpen(false)}
             overlayDrag={sidebarDrag}
             onOverlayChoice={noteOverlayChoice}
+            onOverlaySettled={setDrawerCovers}
+            onOverlayLeave={leaveForNarrowChoice}
             overlayHeader={<ShellAreaTabs area={area} settingsOpen={settingsOpen} botMode={botModeEnabled} onSelect={(next) => {
               selectArea(next);
               // Settings opens its own drawer; other areas swap this drawer's

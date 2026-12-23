@@ -102,7 +102,7 @@ function MovedOffRow({ change, name, settings }: { change: CompanionCheckinChang
   const undo = async () => {
     setBusy(true);
     try {
-      const answer = await restoreCompanionRow(change.targetId);
+      const answer = await restoreCompanionRow(change.targetId, change.version);
       if (companionItemShowsOnToday(answer, settings)) toast(`Put “${title}” back on Today`);
       else if (!isOpenCompanionItem(answer, Date.now())) toast(`“${title}” is no longer open, so it can’t go back on Today`);
       else toast(`Put “${title}” back, but its source is off in Settings, so Today doesn’t show it`);
@@ -124,7 +124,7 @@ function MovedOffRow({ change, name, settings }: { change: CompanionCheckinChang
         <button type="button" className="companion-link-btn" disabled={busy} aria-label={`Undo: ${title}`}
           onClick={() => { void undo(); }}>Undo</button>
         {change.action === 'dismiss' && <button type="button" className="companion-link-btn" disabled={busy}
-          onClick={() => { setBusy(true); void actOnCompanionItem(change.targetId, { action: 'feedback', feedback: 'down', reason: 'should_have_told_me' })
+          onClick={() => { setBusy(true); void actOnCompanionItem(change.targetId, { action: 'feedback', feedback: 'down', reason: 'should_have_told_me', version: change.version })
             .then(() => toast('Feedback recorded'), () => toast.error('Couldn’t record feedback')).finally(() => setBusy(false)); }}>Should have told me</button>}
       </span>
     </div>
@@ -336,10 +336,10 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
   // New when the user first had it on screen: keeps its dot after it is marked seen.
   const newAtSight = useRef(new Set<string>());
   for (const id of newIds) newAtSight.current.add(id);
-  const newKey = newIds.join('\n');
+  const newKey = JSON.stringify(newIds.map((id) => ({ id, version: snapshot.items.find((item) => item.id === id)!.version })));
   useEffect(() => {
-    if (!newKey || !document.hasFocus()) return;
-    markCompanionItemsSeen(newKey.split('\n'));
+    if (newKey === '[]' || !document.hasFocus()) return;
+    markCompanionItemsSeen(JSON.parse(newKey));
   }, [newKey]);
 
   // A notice's target named an item: show it (opening the folds it sits in), bring it into view and

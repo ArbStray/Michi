@@ -69,19 +69,20 @@ export class AgentRunRetention {
     const released: string[] = [];
     let attempts = 0;
     let last: string | null = null;
-    for (const run of page) {
-      if (this.keptCheckouts.has(run.id)) { last = run.id; continue; }
-      const present = await lstat(run.executionEnvironment.cwd).then(() => true, () => false);
-      if (!present) { last = run.id; continue; }
+    for (const { id, cwd } of page) {
+      if (this.keptCheckouts.has(id)) { last = id; continue; }
+      const present = await lstat(cwd).then(() => true, () => false);
+      if (!present) { last = id; continue; }
       if (attempts === CHECKOUT_RELEASES_PER_PASS) break;
       attempts += 1;
-      last = run.id;
+      last = id;
       try {
-        if (await release(run)) released.push(run.id);
-        else this.keptCheckouts.add(run.id);
+        const run = this.repository.getRun(ownerUserId, id);
+        if (run && await release(run)) released.push(id);
+        else this.keptCheckouts.add(id);
       } catch (error) {
-        this.keptCheckouts.add(run.id);
-        log.warn('chat', 'Agent Run checkout release failed', { runId: run.id, error: error instanceof Error ? error.message : String(error) });
+        this.keptCheckouts.add(id);
+        log.warn('chat', 'Agent Run checkout release failed', { runId: id, error: error instanceof Error ? error.message : String(error) });
       }
     }
     // The next pass goes on after the last Run this one looked at, and starts over after the end of the list.

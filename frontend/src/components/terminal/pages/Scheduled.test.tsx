@@ -248,6 +248,19 @@ describe('Scheduled page', () => {
     expect(state.getRun.mock.calls[1][1]?.aborted).toBe(true);
   });
 
+  it('the sidebar explains sign-in failures while ordinary failures stay red', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [job({ id: 'signed-out', name: 'Signed out job', lastStatus: 'failed', lastError: 'Authentication failed' }),
+      job({ id: 'failed', name: 'Failed job', lastStatus: 'failed', lastError: 'Script exited 1' })];
+    render(<ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} />);
+    const signedOut = await screen.findByRole('button', { name: 'Signed out job' });
+    expect(signedOut.querySelector('.scheduled-side__failed')?.textContent).toBe('Signed out');
+    expect(signedOut.querySelector('.scheduled-side__failed')?.hasAttribute('data-sign-in')).toBe(true);
+    const failed = screen.getByRole('button', { name: 'Failed job' }).querySelector<HTMLElement>('.scheduled-side__failed');
+    expect(failed?.textContent).toBe('Failed');
+    expect(failed?.hasAttribute('data-sign-in')).toBe(false);
+  });
+
   it('sorts jobs by name within each workspace like the sidebar', async () => {
     resetScheduledJobsStore();
     state.jobs = [

@@ -98,6 +98,22 @@ describe('CommandPalette and the assistant', () => {
     expect(screen.getByText(paletteRow('Workspace A'))).toBeTruthy();
   });
 
+  it('does not list the conversations of a workspace in Trash', async () => {
+    const trashed = { id: 'w-trash', name: 'Workspace B', trees: [], chatIds: ['n-trash'], edges: [], createdAt: 3, activeTreeId: null, deletedAt: 9 };
+    projects.push(trashed);
+    Object.assign(nodes, { 'n-trash': { nodeId: 'n-trash', projectId: 'w-trash', title: 'Plan in the bin', messages: [] } });
+    try {
+      render(<CommandPalette activePage="dashboard" setPage={vi.fn()} onClose={vi.fn()} />);
+      search('plan');
+      await screen.findByText(/Messages · 1 chat$/);
+      expect(document.body.textContent).toContain('Plan the launch');
+      expect(document.body.textContent).not.toContain('Plan in the bin');
+    } finally {
+      projects.pop();
+      Reflect.deleteProperty(nodes, 'n-trash');
+    }
+  });
+
   it('hides the assistant conversation from search before its workspace is loaded', async () => {
     const [sys] = projects.splice(1, 1);
     resetCompanionStoreForTests({ assistant: ready() });

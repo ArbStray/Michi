@@ -566,7 +566,6 @@ export class CodexSession implements AgentSession {
       const skillTurn = input?.skill ? await this.buildSkillTurn(input.skill, text, controller.signal) : null;
       const turnPrefix = this.firstTurnPrefixConsumed || !this.firstTurnPrefix ? '' : `${this.firstTurnPrefix}\n\n---\n\n`;
       const outgoingText = turnPrefix + (skillTurn?.text ?? text);
-      this.firstTurnPrefixConsumed = true;
 
       // Append follow-up reminder for the model only — history stays clean.
       const userTurnCount = this.history.filter(m => m.role === 'user').length + 1;
@@ -653,6 +652,8 @@ export class CodexSession implements AgentSession {
         this.settleNativeTurn = () => resolve({ ok: true });
       });
       if (this.interactive) this.permissionModeForTurn = this.host.permissions.mode(this.owner, this.ownerUserId);
+      // Used up only by a turn the app-server may have started: one that failed before this, or that it refused, leaves the prefix to the next message.
+      this.firstTurnPrefixConsumed = true;
       const mainTurnStart = this.client.request('turn/start', codexTurnStartParams({
         // The Michi assistant runs read-only and offline whatever the chat's mode.
         policy: this.isAssistant ? CODEX_RESTRICTED_TURN_POLICY
@@ -678,7 +679,10 @@ export class CodexSession implements AgentSession {
           }
           return { ok: true as const };
         },
-        (error: unknown) => ({ ok: false as const, error }),
+        (error: unknown) => {
+          if (turnPrefix && error instanceof CodexRpcError) this.firstTurnPrefixConsumed = false;
+          return { ok: false as const, error };
+        },
       );
 
       const mainStartResult = await abortable(

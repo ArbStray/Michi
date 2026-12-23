@@ -127,7 +127,6 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line__sentence { position: relative; display: flex; min-width: 0; max-width: 100%; }
 .agent-line__fit { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-line__plus { flex: none; white-space: nowrap; }
-.agent-line__measure { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; pointer-events: none; }
 .agent-line[aria-expanded='true'] .agent-line__lead.is-sentence { color: var(--term-fg); }
 @media (hover: hover) {
   button.agent-line:hover .agent-line__lead.is-sentence { color: var(--term-mid); }
@@ -166,6 +165,8 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
   color: var(--term-muted);
   white-space: nowrap;
 }
+/* With nothing to say (the Subagents line on a phone drops "Details") it holds no room. */
+.agent-line__meta:empty { min-width: 0; }
 .agent-line[aria-expanded='true'] .agent-line__meta { color: var(--term-mid); }
 @media (hover: hover) { button.agent-line:hover .agent-line__meta { color: var(--term-mid); } }
 
@@ -177,9 +178,7 @@ button.agent-line:active { background: var(--agent-line-hover); color: var(--ter
 .agent-line--step .agent-line__chev { opacity: 0; transition: opacity var(--t-soft) ease-out; }
 .agent-line--step:is(:hover, :focus-visible, [aria-expanded='true']) .agent-line__chev { opacity: 1; }
 
-/* Rotate the outer SVG: transforming its inner geometry relayouts the document every frame. */
-.agent-line-spin { transform-origin: center; animation: agentLineSpin var(--t-loop-fast) linear infinite; }
-@keyframes agentLineSpin { to { transform: rotate(360deg); } }
+.agent-line-spin { animation: tspin var(--t-loop-fast) linear infinite; }
 
 /* ── Body: step rows, thought prose, payload wells ── */
 .agent-line-body { position: relative; }

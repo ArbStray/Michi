@@ -70,6 +70,32 @@ describe('whether a check-in’s Today and goal changes still stand', () => {
   }
   const change = (id: string) => listCheckinChanges().find((entry) => entry.id === id)!;
 
+  test('Undo does not restore an old state over a newer item with the same status', () => {
+    const input = draft('cr:undo-version');
+    const item = upsertItem(input, T0).item;
+    applyItemAction(item.id, { action: 'snooze', until: T0 + HOUR }, T0 + 1);
+    const runId = run();
+    const id = checkinItemChange(runId, item.id, 'restore', T0 + 2);
+    upsertItem({ ...input, version: 'v2' }, T0 + 3);
+    applyItemAction(item.id, { action: 'seen' }, T0 + 4);
+    assert.equal(change(id).standing, false);
+    assert.deepEqual(undoRunChanges(runId, T0 + 5), {
+      reverted: [], conflicts: [{ changeId: id, message: 'This item changed since' }], remaining: 1,
+    });
+    assert.deepEqual({ ...state(item.id) }, { status: 'seen', snoozed_until: null });
+  });
+
+  test('a change recorded before versions existed still stands and can be undone', () => {
+    const item = upsertItem(draft('cr:undo-legacy'), T0).item;
+    const runId = run();
+    const id = checkinItemChange(runId, item.id, 'dismiss', T0 + 1);
+    getDb().prepare('UPDATE companion_run_changes SET before_json = ?, after_json = ? WHERE id = ?').run(
+      JSON.stringify({ status: 'new', snoozedUntil: null }), JSON.stringify({ status: 'dismissed', snoozedUntil: null }), id);
+    assert.equal(change(id).standing, true);
+    assert.deepEqual(undoRunChanges(runId, T0 + 2).reverted, [id]);
+    assert.equal(state(item.id).status, 'new');
+  });
+
   test('a snooze stands until it runs out, and says when it ends; the user’s Done after that is not the check-in’s', () => {
     const item = upsertItem(draft('cr:CR-1:mine'), T0).item;
     const id = checkinItemChange(run(), item.id, 'snooze', T0 + 1, T0 + 2 * HOUR);

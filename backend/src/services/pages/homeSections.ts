@@ -4,7 +4,7 @@ import {
   HOME_CONVERSATION_LIST_LIMITS, HOME_SECTION_LIMIT, isSystemWorkspaceSettings,
   type HomeReminderAction, type HomeConversationItem, type HomeConversationsDto, type HomeSection, type HomeSectionItem, type HomeSectionKey,
   type HomeWorkspaceCounts, type PageBlock, type SpacesHomeLookDto, type SpacesHomeSectionsDto, type TargetSnapshot, type ThreadCardItem,
-  conversationEnding, oneLine as oneLineText, pageBlockText, pageBlockTitle,
+  conversationEnding, oneLine as oneLineText, pageBlockText, pageBlockTitle, storedFinalAnswerText,
 } from 'michi-shared';
 import type { ChatHub } from '../../agents/chatHub';
 import { chatHubAwaitingUser } from '../chatAwaitingUser';
@@ -12,7 +12,8 @@ import { ownerMatchParams, ownerMatchSql } from '../agentOwner';
 import { getDb } from '../db';
 import { silentCollaborationTurnSql } from '../collaborationTurnSql';
 import { archiveGroupSql, liveConversationSql } from '../nodeLifecycleSql';
-import { CHAT_BLOCK_WAIT_MAX_AGE_MS, chatBlockAsk, chatBlockWaitSummary, replyShowsCardSql } from './chatBlockWait';
+import { CHAT_BLOCK_WAIT_MAX_AGE_MS, PERSON_MESSAGE_SQL, chatBlockAsk, chatBlockWaitSummary, conversationShowsCardSql, type ChatBlockAsk } from './chatBlockWait';
+import { getAssistantMessage } from '../repository/messages';
 import { pendingWakeSql } from '../wakes/wakeStore';
 import { homeHiddenJoin, pageShownOnHome } from './homeVisibility';
 import { spacesHomeSectionLimits, type EffectiveSectionLimit } from './layoutRules';
@@ -113,10 +114,10 @@ const CONVERSATION_COLUMNS = `t.turn_id,n.id AS node_id,n.workspace_id,n.title,n
         AND trim(f.content)<>'' ORDER BY f.seq LIMIT 1) END AS first_user,
       w.name AS workspace_name,w.owner_user_id AS workspace_owner,w.settings AS workspace_settings,
       t.status AS turn_status,t.stop_reason,t.error,t.started_at,t.updated_at,t.completed_at,
-      a.id AS reply_id,a.content AS reply,${replyShowsCardSql('a')} AS shows_card,
+      a.id AS reply_id,a.content AS reply,${conversationShowsCardSql('n')} AS shows_card,
       ${silentCollaborationTurnSql({ turn: 't', input: 'um', node: 'n' })} AS silent,
       EXISTS(SELECT 1 FROM messages r WHERE r.node_id=n.id AND r.role='user' AND r.id IS NOT t.user_message_id
-        AND r.created_at>COALESCE(t.completed_at,t.updated_at)) AS replied,
+        AND r.created_at>COALESCE(t.completed_at,t.updated_at) AND ${PERSON_MESSAGE_SQL.replaceAll('metadata', 'r.metadata')}) AS replied,
       (SELECT MAX(m.created_at) FROM messages m WHERE m.node_id=n.id) AS last_message_at,
       ${pendingWakeSql('n')} AS wake_pending`;
 
@@ -168,7 +169,7 @@ const ownerParams = (ownerUserId: string): string[] => [ownerUserId, ...ownerMat
 function conversationRows(ownerUserId: string, candidatesSince: number | null, now: number): ConversationRow[] {
   const candidates = candidatesSince === null ? '' : `AND (t.status IN ('active','error')
       OR (t.status='completed' AND (t.completed_at>?
-        OR (COALESCE(t.completed_at,t.updated_at,t.started_at)>=? AND ${replyShowsCardSql('a')}) OR ${TRAILING_QUESTION_SQL})))`;
+        OR (COALESCE(t.completed_at,t.updated_at,t.started_at)>=? AND ${conversationShowsCardSql('n')}) OR ${TRAILING_QUESTION_SQL})))`;
   const sql = `SELECT ${CONVERSATION_COLUMNS}
     ${conversationsFrom(true)} ${candidates}`;
   const params: Array<string | number> = ownerParams(ownerUserId);
@@ -207,36 +208,49 @@ function stoppedNote(row: ConversationRow): string | undefined {
 }
 
 /** Why a conversation waits on you, and since when; null when it does not. */
-function waitingFor(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: string, now: number): { summary: string; at: number } | null {
+function waitingFor(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: string, now: number): { summary: string; at: number; ask?: ChatBlockAsk } | null {
   if (row.turn_status === 'active') {
     const wait = live(row.node_id);
-    if (!wait) return null;
-    const at = row.updated_at ?? row.started_at ?? row.node_created_at;
-    if (wait.kind === 'approval') return { summary: wait.text ? `Waiting for your approval: ${oneLine(wait.text)}` : 'Waiting for your approval', at };
-    return { summary: wait.text ? `Asked: ${oneLine(wait.text)}` : 'Waiting for your answer', at };
+    if (wait) {
+      const at = row.updated_at ?? row.started_at ?? row.node_created_at;
+      if (wait.kind === 'approval') return { summary: wait.text ? `Waiting for your approval: ${oneLine(wait.text)}` : 'Waiting for your approval', at };
+      return { summary: wait.text ? `Asked: ${oneLine(wait.text)}` : 'Waiting for your answer', at };
+    }
   }
   if (row.replied) return null;
   const at = row.completed_at ?? row.updated_at ?? row.started_at ?? row.node_created_at;
+  // A reply with a form, poll, choice or buttons asks through them: it waits
+  // while one of them does, until the card is abandoned, as Today lets it go.
+  // Its stored text ends with their plain text, so a question mark there
+  // says nothing (a skipped card ends the wait).
+  // One still running or that failed asks nothing yet; a card of an earlier reply still does.
+  const ask = row.shows_card ? chatBlockAsk(ownerUserId, row.node_id) : null;
+  const own = ask?.messageId === row.reply_id;
+  if (ask?.waiting && (!own || row.turn_status === 'completed')) {
+    const askedAt = own ? at : ask.at;
+    if (now - askedAt <= CHAT_BLOCK_WAIT_MAX_AGE_MS) return { summary: chatBlockWaitSummary(ask.waiting), at: askedAt, ask };
+  }
+  if (ask && own && row.turn_status === 'completed') return null;
   if (row.turn_status === 'error') {
     const ending = rowEnding(row);
     if (ending?.outcome === 'interrupted') return { summary: ending.note!, at };
     return { summary: ending?.note ? `Failed: ${oneLine(ending.note)}` : 'Failed', at };
   }
   if (row.turn_status !== 'completed') return null;
-  // A reply with a form, poll, choice or buttons asks through them: it waits
-  // while one of them does, until the card is abandoned, as Today lets it go.
-  // Its stored text ends with their plain text, so a question mark there
-  // says nothing (a skipped card ends the wait).
-  if (row.shows_card) {
-    if (now - at > CHAT_BLOCK_WAIT_MAX_AGE_MS) return null;
-    const ask = chatBlockAsk(ownerUserId, row.node_id);
-    if (ask) return ask.waiting ? { summary: chatBlockWaitSummary(ask.waiting), at } : null;
-  }
   // A silent collaboration turn's reply went to another thread: its question is not the user's.
   if (row.silent) return null;
   const reply = row.reply ?? '';
   if (/[?？]$/.test(reply.trimEnd())) return { summary: `Asked: ${lastQuestion(reply)}`, at };
   return null;
+}
+
+/** The row as the reply whose card waits: a card dismissed or snoozed stays so when a later turn runs. */
+const askedBy = (row: ConversationRow, ask: ChatBlockAsk | undefined): ConversationRow => (ask ? { ...row, turn_id: ask.turnId ?? row.turn_id, reply_id: ask.messageId } : row);
+
+/** What the row's reply concluded. */
+function resultText(row: ConversationRow): string {
+  const message = row.reply_id ? getAssistantMessage(row.node_id, row.reply_id) : null;
+  return message ? storedFinalAnswerText(message.content, message.blocks ?? null, message.tool_calls ?? null) : '';
 }
 
 function conversationItem(row: ConversationRow, at: number | null, summary: string): HomeSectionItem {
@@ -253,23 +267,24 @@ function conversationItem(row: ConversationRow, at: number | null, summary: stri
  * conversation on screen after it ended (`nodes.viewed_at`), or after
  * FAILED_WAIT_MS: the rule the sidebar's Failed mark follows, so Home, the
  * Companion's feed (companion/sources/michi.ts) and the sidebar agree.
- * Dismiss and Snooze still act on one before that. Thread cards keep saying
+ * Dismiss and Snooze still act on one before that. A card still waiting
+ * (`wait.ask`) is no failure, whatever became of a later turn. Thread cards keep saying
  * it failed: they ignore what the person has seen.
  */
-export function failureSettled(row: { turn_status: string | null; viewed_at: number | null }, at: number, now: number): boolean {
-  if (row.turn_status !== 'error') return false;
-  return (row.viewed_at !== null && row.viewed_at >= at) || now - at > FAILED_WAIT_MS;
+export function failureSettled(row: { turn_status: string | null; viewed_at: number | null }, wait: { at: number; ask?: ChatBlockAsk }, now: number): boolean {
+  if (row.turn_status !== 'error' || wait.ask) return false;
+  return (row.viewed_at !== null && row.viewed_at >= wait.at) || now - wait.at > FAILED_WAIT_MS;
 }
 
 /** Which section a conversation is in, if any, and the row it shows there. */
 function classify(row: ConversationRow, live: HomeLiveWaitReader, ownerUserId: string, since: number, now: number): { state: HomeSectionKey | null; item: HomeSectionItem } {
   const wait = waitingFor(row, live, ownerUserId, now);
-  if (wait && !failureSettled(row, wait.at, now)) return { state: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', item: conversationItem(row, wait.at, wait.summary) };
+  if (wait && !failureSettled(row, wait, now)) return { state: now - wait.at >= STALLED_AFTER_MS ? 'stalled' : 'waiting', item: conversationItem(askedBy(row, wait.ask), wait.at, wait.summary) };
   // A message written after it completed, or having it on screen since, means the user was there since.
   // A silent collaboration turn is no news (collaborationTurnSql.ts), and a chat still owed a wake is not done yet.
   if (row.turn_status === 'completed' && !row.replied && !row.silent && !row.wake_pending && row.completed_at !== null && row.completed_at > since
     && !(row.viewed_at !== null && row.viewed_at >= row.completed_at)) {
-    return { state: 'done', item: conversationItem(row, row.completed_at, stoppedNote(row) ?? firstLine(row.reply ?? '')) };
+    return { state: 'done', item: conversationItem(row, row.completed_at, stoppedNote(row) ?? firstLine(resultText(row))) };
   }
   const at = Math.max(row.completed_at ?? 0, row.updated_at ?? 0, row.last_message_at ?? 0) || row.node_created_at;
   return { state: null, item: conversationItem(row, at, '') };
@@ -547,7 +562,7 @@ function conversationCards(nodeIds: readonly string[], ownerUserId: string, work
     const at = Math.max(row.completed_at ?? 0, row.updated_at ?? 0, row.last_message_at ?? 0) || row.node_created_at;
     if (!row.turn_status) return { ...card, state: 'idle', summary: '', at };
     if (row.turn_status === 'active') return { ...card, state: 'running', summary: firstLine(row.reply ?? ''), at };
-    return { ...card, state: 'done', summary: stoppedNote(row) ?? firstLine(row.reply ?? ''), at };
+    return { ...card, state: 'done', summary: stoppedNote(row) ?? firstLine(resultText(row)), at };
   });
 }
 

@@ -48,6 +48,8 @@ export interface Command {
   label: string;
   keys?: string;
   meta?: string;
+  /** Last activity of the conversation's thread. */
+  at?: number;
   /** The workspace a thread or chat lives in: shown at the row's end, and searched with the label. */
   where?: string;
   /** A conversation the row opens, prefetched while the row is highlighted. */
@@ -126,7 +128,7 @@ export interface CommandContext {
   cancelStream?: (nodeId: string) => void;
   selection: ReadonlySet<string>;
   /** Cross-project chat enumeration. Sourced from `selectAllChats` in chatStore. */
-  allChats: Array<{ id: string; title: string; projectId: string; projectName: string }>;
+  allChats: Array<{ id: string; title: string; projectId: string; projectName: string; lastActiveAt?: number }>;
   hasActiveProject: boolean;
   setPage: (p: PageId) => void;
   fanoutFromSelection: () => void;
@@ -157,12 +159,8 @@ export interface CommandContext {
   recentThreads?: readonly RecentThread[];
   /** Open a thread in its workspace, switching workspace when needed. */
   openThread?: (projectId: string, treeId: string) => void;
-  activateTree: (treeId: string) => void;
   archiveTree: (treeId: string) => void;
-  unarchiveTree: (treeId: string) => void;
   activeTreeId: string | null;
-  liveTrees: Array<{ id: string; name: string }>;
-  archivedTrees: Array<{ id: string; name: string }>;
   /** Settings › Experimental › Bots. Off (or absent) drops the Bots nav command. */
   botModeEnabled?: boolean;
   /**
@@ -272,12 +270,6 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
       label: 'Permission settings',
       run: () => ctx.setPage('settings'),
     });
-    for (const t of ctx.liveTrees) {
-      out.push({ id: `thread.switch.${t.id}`, group: 'nav', icon: 'thread', label: `Thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
-    }
-    for (const t of ctx.archivedTrees) {
-      out.push({ id: `thread.switch.archived.${t.id}`, group: 'nav', icon: 'archive', label: `Archived thread ▸ ${t.name}`, run: () => ctx.activateTree(t.id) });
-    }
     if (ctx.activeTreeId) {
       out.push({ id: 'thread.archive', group: 'action', icon: 'archive', label: 'Archive current thread', run: () => ctx.archiveTree(ctx.activeTreeId!) });
     }
@@ -303,14 +295,14 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
       run: () => ctx.switchWorkspace(w.id),
     });
   }
-  const chatsToShow = ctx.allChats.slice(0, 50);
-  for (const c of chatsToShow) {
+  for (const c of ctx.allChats) {
     out.push({
       id: `chat.${c.id}`,
       group: 'chat',
       icon: 'chat',
       label: c.title,
       where: c.projectName,
+      at: c.lastActiveAt,
       run: () => {
         if (ctx.openBotConversation?.(c.id)) return;
         ctx.switchProject(c.projectId);
@@ -402,13 +394,25 @@ export function commandScore(c: Command, query: string): number | null {
   return total;
 }
 
-/** The rows that match `query`, best first; rows that match as well keep their order. */
+/** Matching commands keep score order; conversations use exact title, activity, then id. */
 export function rankCommands(cmds: Command[], query: string): Command[] {
   if (queryWords(query).length === 0) return cmds;
+  const exact = query.trim().toLowerCase();
   return cmds
     .map((command, order) => ({ command, order, score: commandScore(command, query) }))
     .filter((row): row is { command: Command; order: number; score: number } => row.score !== null)
-    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .sort((a, b) => {
+      const aChat = a.command.group === 'chat';
+      const bChat = b.command.group === 'chat';
+      if (aChat && bChat) {
+        return Number(b.command.label.toLowerCase() === exact) - Number(a.command.label.toLowerCase() === exact)
+          || (b.command.at ?? 0) - (a.command.at ?? 0)
+          || (a.command.id < b.command.id ? -1 : a.command.id > b.command.id ? 1 : 0);
+      }
+      // Sections render separately; keep the conversation comparator independent of command scores.
+      if (aChat !== bChat) return aChat ? 1 : -1;
+      return b.score - a.score || a.order - b.order;
+    })
     .map((row) => row.command);
 }
 

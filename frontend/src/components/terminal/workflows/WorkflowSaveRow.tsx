@@ -29,7 +29,7 @@ export function WorkflowSaveRow({ save, repoAvailable = true, pending, error, on
     return (
       <div className="wf-save" data-testid="workflow-save" data-state="saved">
         <span className="wf-save-done">
-          Saved {save.saved.source === 'repo' ? 'in this repo' : 'for you'}. Run it with <span className="wf-save-name">/{save.name}</span> · it starts without a plan card next time
+          Saved {save.saved.source === 'repo' ? 'in this repo' : 'for you'}. Run it with <span className="wf-save-name">/{save.name}</span>
         </span>
       </div>
     );
@@ -54,6 +54,7 @@ export function WorkflowSaveRow({ save, repoAvailable = true, pending, error, on
       <button type="button" className="workflow-card-btn" data-variant="go" disabled={pending} aria-busy={pending || undefined} onClick={() => onSave(choice)}>
         <BusyLabel busy={!!pending} label="Saving…">Save</BusyLabel>
       </button>
+      {save.hides === 'builtin' && <span className="wf-save-hides">Hides built-in /{save.name}</span>}
       {error && <span role="alert" className="wf-save-error">{error}</span>}
     </div>
   );

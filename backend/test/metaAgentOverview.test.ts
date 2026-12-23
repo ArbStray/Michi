@@ -18,7 +18,7 @@ import { ScheduledJobScheduler, type ScheduledJobExecutor } from '../src/service
 import { metaAgentOverview, setMetaAgentPaused, startOfLocalDay } from '../src/services/metaAgent/overview';
 import { metaAgentUsageToday } from '../src/services/metaAgent/todayUsage';
 import { setFirstRunWindowDays } from '../src/services/metaAgent/firstRunHistory';
-import { createHomeRun, finishedSummaryRun, finishHomeRun } from '../src/services/metaAgent/firstRunStore';
+import { createHomeRun, finishedSummaryRun, finishHomeRun, liveHomeRun } from '../src/services/metaAgent/firstRunStore';
 import { setupMetaAgentOverviewRoutes } from '../src/routes/metaAgentOverview';
 import { recordMetaAgentGuardCheck } from '../src/services/metaAgent/guardStatus';
 import { resolveBackgroundRuntime } from '../src/services/metaAgent/settings';
@@ -353,6 +353,18 @@ describe('Meta agent overview', () => {
     t.mock.restoreAll();
     const plan = (prepare(`EXPLAIN QUERY PLAN ${seen[0]}`).all(LOCAL) as Array<{ detail: string }>).map((row) => row.detail).join('\n');
     assert.match(plan, /USING COVERING INDEX/);
+  });
+
+  test('a live run is found from the scheduler runs going now, not by reading every finished run', (t) => {
+    const db = getDb();
+    const prepare = db.prepare.bind(db);
+    const seen: string[] = [];
+    t.mock.method(db, 'prepare', (sql: string) => { seen.push(sql); return prepare(sql); });
+    assert.equal(liveHomeRun('home-summary', LOCAL), null);
+    t.mock.restoreAll();
+    const plan = (prepare(`EXPLAIN QUERY PLAN ${seen[0]}`).all('home-summary', LOCAL) as Array<{ detail: string }>).map((row) => row.detail);
+    assert.match(plan[0]!, /SEARCH r USING INDEX idx_scheduled_job_runs_status/);
+    assert.match(plan[1]!, /SEARCH h USING INDEX .*job_id=\? AND run_id=\?/);
   });
 
   test('legacy display backfill is bounded to recent owner receipts and is reused across polls', () => {

@@ -10,7 +10,7 @@ const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../in
 const TAP_CONTROLS = "a[href], button, input, select, textarea, summary, [role='button'], [data-mention], [data-tap-target]";
 // A message steered into a turn shows inside its reply (steerPlacement): its
 // actions wait until its own frame is hovered, not just the reply around it.
-const EVERY_FRAME_HOVERED = ':not(.terminal-message-frame:not(:hover) *)';
+const EVERY_FRAME_HOVERED = ':not(.terminal-message-frame:not(:hover) .t-msg-actions)';
 
 describe('message actions', () => {
   it('rest hidden and show while their message is hovered, and under the latest answer', () => {

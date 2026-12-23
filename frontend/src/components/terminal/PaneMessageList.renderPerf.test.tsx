@@ -126,4 +126,33 @@ describe('PaneMessageList render performance', () => {
     expect(renderedTexts).toContain('stream one');
     expect(renderedTexts).toContain('stream two');
   });
+
+  it('does not render while the draft gains words, and does for its quote or another field', () => {
+    const node: ChatNodeState = {
+      ...makeNode([makeMsg('u1', 'user', 'question'), makeMsg('a1', 'assistant', 'A long stable answer.')]), status: 'idle',
+    };
+    window.__MICHI_RENDER_COUNTERS__ = { enabled: true, counts: {}, componentCounts: {} };
+    const renders = () => window.__MICHI_RENDER_COUNTERS__!.componentCounts.PaneMessageList;
+    const props = { prefs, contentStyle: {}, streaming: false, ...handlers };
+    const show = (next: ChatNodeState) => <PaneMessageList node={next} {...props} />;
+    try {
+      const { rerender, container } = render(show(node));
+      const mounted = renders();
+      const typed: ChatNodeState = { ...node, composerDraft: { value: 'h', mentions: [] } };
+      rerender(show(typed));
+      rerender(show({ ...typed, composerDraft: { value: 'hi', mentions: [] } }));
+      rerender(show({ ...node }));
+      expect(renders()).toBe(mounted);
+
+      const quoted: ChatNodeState = { ...node, composerDraft: { value: 'hi', mentions: [], quotedText: 'stable answer' } };
+      rerender(show(quoted));
+      expect(renders()).toBeGreaterThan(mounted);
+      const withQuote = renders();
+      rerender(show({ ...quoted, composerDraft: { value: 'hi there', mentions: [], quotedText: 'stable answer' }, status: 'error', error: 'Connection lost' }));
+      expect(renders()).toBeGreaterThan(withQuote);
+      expect(container.textContent).toContain('Connection lost');
+    } finally {
+      delete window.__MICHI_RENDER_COUNTERS__;
+    }
+  });
 });

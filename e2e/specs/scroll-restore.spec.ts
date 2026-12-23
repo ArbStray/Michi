@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { installMockApi, type MockOverrides } from '../fixtures/mockApi';
+import { installMockApi, sseBody, type SseEvent, type MockOverrides } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR, openThreadFromSidebar } from '../fixtures/shell';
 
 const STATE_SCHEMA_VERSION = 5;
@@ -361,3 +361,152 @@ test.describe('pane scroll restore with server unread', () => {
     expect(p.distFromBottom).toBeGreaterThan(200);
   });
 });
+
+
+// The held stream uses the same fetch fixture as agent-line-swap-motion: each
+// event is delivered separately, so the test can read a live answer before done.
+declare global {
+  interface Window { readingTestStream?: ReadableStreamDefaultController<Uint8Array> }
+}
+
+async function heldReadingStream(page: Page) {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url, location.href);
+      if (/\/chats\/[^/]+\/message$/.test(url.pathname) && init?.method === 'POST') {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { window.readingTestStream = controller; } }),
+          { headers: { 'content-type': 'text/event-stream' } });
+      }
+      return original(input, init);
+    };
+  });
+}
+
+async function sendReadingEvents(page: Page, events: SseEvent[]) {
+  await page.evaluate(body => window.readingTestStream!.enqueue(new TextEncoder().encode(body)), sseBody(events));
+}
+
+function passage(page: Page, text: string) {
+  return page.locator('[data-node-id="nA"] .prose p').filter({ hasText: text }).first();
+}
+
+async function passageTop(page: Page, text: string) {
+  return passage(page, text).evaluate(el => el.getBoundingClientRect().top
+    - el.closest('.term-scrollbar')!.getBoundingClientRect().top);
+}
+
+async function readPassage(page: Page, text: string) {
+  await passage(page, text).evaluate(el => {
+    const scroller = el.closest<HTMLElement>('.term-scrollbar')!;
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -500, bubbles: true }));
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 12;
+  });
+  await page.waitForTimeout(600);
+  expect(Math.abs(await passageTop(page, text) + 12)).toBeLessThan(1);
+}
+
+for (const width of [1280, 390]) {
+  test.describe(`reading a long answer at ${width}px`, () => {
+    test.use({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
+
+    test('reopens at the same passage and holds it when an image loads after restore', async ({ page }) => {
+      const workspace = unreadWorkspace({ completionSeq: TURNS, seenCompletionSeq: TURNS });
+      const row = workspace.messages.find(message => message.id === 'a-nA-5')!;
+      const marker = 'The reading marker stays here.';
+      row.content = `An introduction.\n\n![A neutral diagram](https://example.test/reading-diagram.svg)\n\n${marker} ${'More explanation. '.repeat(35)}\n\n${longAnswer('A', 5)}`;
+      if ('blocks' in row) row.blocks = JSON.stringify([{ id: 'image-answer', kind: 'answer', rawText: row.content }]);
+      await page.addInitScript(() => {
+        localStorage.clear(); sessionStorage.clear();
+        localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarCollapsed: false }));
+      });
+      let enlarged = false;
+      let releaseImage: (() => void) | undefined;
+      await page.route('https://example.test/reading-diagram.svg', async route => {
+        if (enlarged) await new Promise<void>(resolve => { releaseImage = resolve; });
+        await route.fulfill({ contentType: 'image/svg+xml', body:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="${enlarged ? 700 : 80}"><rect width="400" height="100%" fill="gray"/></svg>` });
+      });
+      await installMockApi(page, { workspaces: [workspace] });
+      await page.goto('/');
+      await openThreadFromSidebar(page, 'Chat A');
+      await passage(page, marker).waitFor();
+      await expect(page.locator('[data-node-id="nA"] img')).toHaveCount(1);
+      await expect.poll(() => page.locator('[data-node-id="nA"] img').evaluate((el: HTMLImageElement) => el.complete)).toBe(true);
+      await page.evaluate(() => document.fonts.ready);
+      await readPassage(page, marker);
+      const before = await passageTop(page, marker);
+      await openThreadFromSidebar(page, 'Chat B');
+      await expect(page.locator('[data-node-id="nA"]')).toHaveCount(0);
+      enlarged = true;
+      await openThreadFromSidebar(page, 'Chat A');
+      await expect.poll(() => !!releaseImage).toBe(true);
+      // Past RESTORE_QUIET_MS: the regular reading anchor must take over.
+      await page.waitForTimeout(1200);
+      expect(Math.abs(await passageTop(page, marker) - before)).toBeLessThan(3);
+      releaseImage!();
+      await expect.poll(() => page.locator('[data-node-id="nA"] img').evaluate((el: HTMLImageElement) => el.naturalHeight)).toBe(700);
+      await page.waitForTimeout(300);
+      expect(Math.abs(await passageTop(page, marker) - before)).toBeLessThan(3);
+    });
+
+    for (const reading of ['work', 'answer', 'bottom'] as const) {
+      test(`the end of a turn leaves the reader in place: ${reading}`, async ({ page }) => {
+        await seedUnread(page, { completionSeq: TURNS, seenCompletionSeq: TURNS });
+        await heldReadingStream(page);
+        await page.goto('/');
+        await openThreadFromSidebar(page, 'Chat A');
+        await page.locator('[data-node-id="nA"]').getByRole('textbox', { name: 'Message' }).fill('Explain the sample');
+        await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+        await page.waitForFunction(() => !!window.readingTestStream);
+        const work = 'Working passage marker.';
+        const answer = 'Final passage marker.';
+        const lines = (name: string) => Array.from({ length: 30 }, (_, i) => `${name} ${i}.`).join('\n\n');
+        await sendReadingEvents(page, [
+          { event: 'chunk', data: { text: `Looking.\n\n${work}\n\n${lines('W')}\n\n` } },
+          { event: 'tool_call', data: { toolCallId: 'read-sample', title: 'Read', kind: 'read', status: 'running', inputJson: '{"file_path":"sample.txt"}' } },
+          { event: 'tool_call_update', data: { toolCallId: 'read-sample', title: 'Read', kind: 'read', status: 'completed' } },
+          { event: 'chunk', data: { text: `Done.\n\n${answer}\n\n${lines('A')}` } },
+        ]);
+        // The whole answer is typed out, so the reader can scroll to any line of it, and the
+        // send's own scrolling is over (PROGRAMMATIC_SCROLL_WINDOW_MS).
+        await passage(page, 'A 29.').waitFor();
+        await page.waitForTimeout(1800);
+        const marker = reading === 'work' ? work : answer;
+        if (reading !== 'bottom') await readPassage(page, marker);
+        await sendReadingEvents(page, [{ event: 'done', data: { stopReason: 'end_turn' } }]);
+        const fold = page.locator('[data-node-id="nA"]').getByRole('button', { name: /^Worked/ });
+        await expect(fold).toHaveAttribute('aria-expanded', reading === 'work' ? 'true' : 'false');
+        await page.waitForTimeout(500);
+        if (reading === 'bottom') expect((await probe(page, 'nA')).distFromBottom).toBeLessThan(24);
+        else expect(Math.abs(await passageTop(page, marker) + 12)).toBeLessThan(3);
+      });
+    }
+
+    test('find starts at the reader and Escape returns to the desktop composer only', async ({ page }) => {
+      await seedUnread(page, { completionSeq: TURNS, seenCompletionSeq: TURNS });
+      await page.goto('/');
+      await openThreadFromSidebar(page, 'Chat A');
+      await page.locator('[data-msg-id="a-nA-5"] p').first().evaluate(el => {
+        const scroller = el.closest<HTMLElement>('.term-scrollbar')!;
+        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 12;
+      });
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('michi:open-pane-find', { detail: { nodeId: 'nA' } })));
+      const input = page.getByPlaceholder('find in pane…');
+      await input.fill('paragraph');
+      await expect(page.locator('.t-pane-find-counter')).not.toHaveText('0 / 0');
+      await input.press('Enter');
+      const matchMessage = await page.evaluate(() => {
+        const highlights = (CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights;
+        const range = [...highlights.get('pane-find-active')!][0];
+        return range.startContainer.parentElement?.closest<HTMLElement>('[data-msg-id]')?.dataset.msgId;
+      });
+      expect(matchMessage).toBe('a-nA-5');
+      await input.press('Escape');
+      await expect(input).toHaveCount(0);
+      const composer = page.locator('[data-node-id="nA"]').getByRole('textbox', { name: 'Message' });
+      if (width > 700) await expect(composer).toBeFocused();
+      else await expect(composer).not.toBeFocused();
+    });
+  });
+}

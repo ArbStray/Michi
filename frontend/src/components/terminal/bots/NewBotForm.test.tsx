@@ -5,6 +5,7 @@ import { NewBotForm, type NewBotFormProps } from './NewBotForm';
 import { BOT_AGENT_STATUS, BUILDER, MICHI, NEW_BOT_RUNTIME, REVIEWER, WORKSPACES } from './botTestFixtures';
 import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
 import type { AgentModelInfo, AgentStatus } from '../../../services/api';
+import { pickModel } from '../modelPickerTestUtils';
 
 const projects = vi.hoisted(() => ({ status: null as AgentStatus | null, connectionId: 'local' }));
 const catalogState = vi.hoisted(() => ({ loading: false, models: null as AgentModelInfo[] | null }));
@@ -19,6 +20,11 @@ vi.mock('../../../hooks/useRuntimeCatalog', async () => {
     return { ...value, models: catalogState.models ?? value.models, loading: catalogState.loading, waiting: false, error: null, retry: vi.fn() };
   }) };
 });
+vi.mock('../../../services/api/agentRuntime', async (original) => {
+  const { botCatalog } = await import('./botTestFixtures');
+  return { ...(await original<object>()), fetchRuntimeCatalog: vi.fn(async (runtime: string, provider?: string) => botCatalog(runtime, provider)) };
+});
+vi.mock('../../../services/api/modelPicker', async () => (await import('../modelPickerTestUtils')).modelPickerApiMock());
 
 beforeEach(() => {
   projects.status = BOT_AGENT_STATUS;
@@ -118,15 +124,15 @@ describe('NewBotForm', () => {
     type(role(), ' Plans the week. ');
     fireEvent.click(screen.getByRole('radio', { name: 'Hexagon' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Color 1' }));
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Codex' }));
+    openPicker();
+    await pickModel('Codex', 'GPT 6.1 Sol');
+    await screen.findByRole('button', { name: /^Model Codex GPT 6\.1 Sol/ });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'ws-remote' } });
     fireEvent.click(create());
     await waitFor(() => expect(props.onCreate).toHaveBeenCalledExactlyOnceWith({
       name: 'Planner', role: 'Plans the week.', shape: 'hex', color: 'c1',
-      runtime: { runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-6.1-sol', reasoning: null }, permissionTier: 'trust',
+      runtime: { runtimeId: 'codex', providerId: 'openai', modelId: 'gpt-6.1-sol', reasoning: 'medium' }, permissionTier: 'trust',
       memoryMode: 'shared', defaultWorkspaceId: 'ws-remote', readExclusions: [],
     }));
   });

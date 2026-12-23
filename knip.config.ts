@@ -22,6 +22,8 @@ const config: KnipConfig = {
         // Stubs and fixtures that only tests import.
         '!src/test/**!',
         '!src/**/*TestData.ts!',
+        '!src/**/*Fixtures.ts!',
+        '!src/**/*TestUtils.ts!',
       ],
       ignoreDependencies: [
         // fonts.css loads their files by url('../../node_modules/…'), and vite.config.mts
@@ -81,6 +83,8 @@ const config: KnipConfig = {
         'electron/preload.ts!',
         'e2e/**/*.spec.ts',
         'e2e/playwright.config.ts',
+        // playwright.config.ts names it as a string (globalSetup).
+        'e2e/globalSetup.ts',
         'scripts/**/*.test.mjs',
         // scripts/run-electron-smoke.mjs starts electron-<name>-smoke.cjs by name.
         'scripts/electron-*-smoke.cjs',

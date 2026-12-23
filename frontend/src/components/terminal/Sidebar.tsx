@@ -1,6 +1,6 @@
 import { SkeletonList } from '../ui/Loading';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useIsPresent, type MotionValue } from 'motion/react';
+import { motion, type MotionValue } from 'motion/react';
 import { SidebarContentPrefsProvider, usePrefs } from '../../state/prefs';
 import { DUR, EASE, TRANSITION } from '../../motion/tokens';
 import { PROFILE_PAGE_ENABLED } from '../../state/featureFlags';
@@ -19,8 +19,10 @@ import {
   SidebarViewTabs,
   useSidebarViewTabsId,
 } from './sidebar/SidebarChrome';
+import { SidebarTitleTip } from './sidebar/SidebarTitleTip';
 import type { PageId } from '../../state/commands';
 import { AREA_RAIL_WIDTH } from './rail/AreaRail';
+import { PhoneDrawerCloseContext, PhoneDrawerOpensContext } from './sidebar/phoneDrawer';
 
 // Rail + sidebar must cover the Topbar Zone 1 button cluster so drag-resizing
 // can't push the left chrome narrower than its header icons (Topbar.tsx
@@ -60,6 +62,10 @@ const SIDEBAR_SETTLE_FALLBACK_MS = 260;
  *  clears just before the panel is gone. */
 const OVERLAY_PANEL_EXIT = TRANSITION.collapse;
 const OVERLAY_SCRIM_EXIT = { duration: DUR.scrimExit, ease: EASE.out };
+/** A choice inside the drawer hides it at once (choseInDrawerRef). */
+const OVERLAY_GONE = { duration: 0 };
+/** Parks a closed drawer if its slide never reports its end. */
+const OVERLAY_PARK_FALLBACK_MS = 400;
 
 /** Sidebar row density → the `--sb-*` CSS vars consumed by WorkspaceRow /
  *  ThreadRow / BranchRow / merge rows / BottomNav. `compact` reproduces the
@@ -86,6 +92,8 @@ export default function TerminalSidebar({
   overlayHeader,
   overlayDrag,
   onOverlayChoice,
+  onOverlaySettled,
+  onOverlayLeave,
 }: {
   activePage: PageId;
   workspaceReady?: boolean;
@@ -103,6 +111,10 @@ export default function TerminalSidebar({
   overlayDrag?: NarrowOverlayDrag;
   /** A click or Enter/Space inside the phone drawer: what it opens is a root (TerminalShell). */
   onOverlayChoice?: () => void;
+  /** The phone drawer finished sliding in (true) or out (false), or was hidden at once (false). */
+  onOverlaySettled?: (open: boolean) => void;
+  /** A choice in the phone drawer opens its target only after closing it: close the drawer and what lies over the page. */
+  onOverlayLeave?: () => void;
 }) {
   const { prefs, setPref } = usePrefs();
   const asideRef = useRef<HTMLElement>(null);
@@ -117,6 +129,9 @@ export default function TerminalSidebar({
   // Only the drawer shows this Search, and it closes itself first.
   const openPalette = useCallback(() => { closeOverlayRef.current?.(); openPaletteRef.current?.(); }, []);
   const startThread = useCallback(() => { closeOverlayRef.current?.(); onNewThread?.(); }, [onNewThread]);
+  const overlayLeaveRef = useRef(onOverlayLeave);
+  overlayLeaveRef.current = onOverlayLeave;
+  const closeOverlayForChoice = useCallback(() => { (overlayLeaveRef.current ?? closeOverlayRef.current)?.(); }, []);
   const contents = useMemo(
     () => <>
       {areaContent ?? (
@@ -210,6 +225,19 @@ export default function TerminalSidebar({
   // can actually play. Suppress border + interactivity while collapsed so it
   // behaves like the previous unmounted state visually.
   const collapsed = !narrowMode && prefs.sidebarCollapsed;
+
+  // The phone drawer mounts on its first open and then stays: opening it
+  // again slides in the list that is already laid out, instead of building
+  // the whole tree (and restyling it) in the frame the slide starts.
+  const [overlayKept, setOverlayKept] = useState(false);
+  if (overlayMode && narrowOverlayOpen && !overlayKept) setOverlayKept(true);
+  if (!overlayMode && overlayKept) setOverlayKept(false);
+  const [overlayOpens, setOverlayOpens] = useState(0);
+  const [overlayWasOpen, setOverlayWasOpen] = useState(narrowOverlayOpen);
+  if (overlayWasOpen !== narrowOverlayOpen) {
+    setOverlayWasOpen(narrowOverlayOpen);
+    if (narrowOverlayOpen) setOverlayOpens((n) => n + 1);
+  }
 
   const d = SIDEBAR_DENSITY[prefs.sidebarDensity];
   const geom = SIDEBAR_ROW_GEOM;
@@ -313,28 +341,31 @@ export default function TerminalSidebar({
     >
       {overlayMode && overlayHeader}
       <SidebarContentPrefsProvider>{contents}</SidebarContentPrefsProvider>
+      <SidebarTitleTip sidebarRef={asideRef} />
     </div>
   );
 
   if (overlayMode) {
-    // Closed by a choice inside it: unmount now, with no exit (see choseInDrawerRef).
-    if (!narrowOverlayOpen && choseInDrawerRef.current) return null;
+    if (!overlayKept) return null;
     return (
-      <AnimatePresence>
-        {narrowOverlayOpen && (
-          <NarrowSidebarOverlay
-            key="overlay"
-            asideRef={asideRef}
-            rowStyle={geom.style}
-            style={asideStyle}
-            handlers={{ onClickCapture: noteChoice, onKeyDownCapture: noteKeyChoice }}
-            onClose={onCloseOverlay}
-            drag={overlayDrag}
-          >
-            {body}
-          </NarrowSidebarOverlay>
-        )}
-      </AnimatePresence>
+      <PhoneDrawerOpensContext.Provider value={overlayOpens}>
+      <PhoneDrawerCloseContext.Provider value={closeOverlayForChoice}>
+        <NarrowSidebarOverlay
+          open={narrowOverlayOpen}
+          // Closed by a choice inside it: gone at once, with no exit (see choseInDrawerRef).
+          gone={!narrowOverlayOpen && choseInDrawerRef.current}
+          asideRef={asideRef}
+          rowStyle={geom.style}
+          style={asideStyle}
+          handlers={{ onClickCapture: noteChoice, onKeyDownCapture: noteKeyChoice }}
+          onClose={onCloseOverlay}
+          onSettled={onOverlaySettled}
+          drag={overlayDrag}
+        >
+          {body}
+        </NarrowSidebarOverlay>
+      </PhoneDrawerCloseContext.Provider>
+      </PhoneDrawerOpensContext.Provider>
     );
   }
 
@@ -415,35 +446,86 @@ function adjustsSelection(target: EventTarget | null): boolean {
 /**
  * The phone drawer and its scrim. Opening slides the panel in from the left
  * edge; a dismissal slides it back out while the scrim clears (a destination
- * chosen inside it unmounts it at once, TerminalSidebar). A drawer on its
+ * chosen inside it hides it at once, TerminalSidebar). A drawer on its
  * way out is no longer a layer: it drops `data-escape-layer` (Esc routing,
- * escapeLayers.ts), leaves the accessibility tree, takes no focus or taps, and
+ * escapeLayers.ts), leaves the accessibility tree, takes no taps, and
  * its scrim no longer closes anything. Reopening mid-exit turns it around.
+ * Once out it is parked, not unmounted: `content-visibility: hidden` stops
+ * rendering it and keeps its contents out of focus, find and hit testing,
+ * and keeps their style and layout for the next open. Nothing on the way in
+ * or out restyles its whole subtree (no inert or pointer-events on it):
+ * those would cost a style pass over every row in the frame a slide starts.
  * It is modal (the shell makes the page inert): open, it holds the focus and
  * Tab; a dismissal gives the focus back to where it was, the ≡ that opened
  * it. A choice that opens another surface (Settings, a dialog) leaves the
  * focus there, so only focus left on the drawer or on <body> comes back.
  */
 function NarrowSidebarOverlay({
+  open,
+  gone,
   asideRef,
   rowStyle,
   style,
   handlers,
   onClose,
+  onSettled,
   drag,
   children,
 }: {
+  open: boolean;
+  /** Closed by a choice inside it: hidden in this frame, with no slide. */
+  gone: boolean;
   asideRef: React.RefObject<HTMLElement | null>;
   rowStyle: string;
   style: React.CSSProperties;
   handlers: Pick<React.HTMLAttributes<HTMLElement>, 'onClickCapture' | 'onKeyDownCapture'>;
   onClose?: () => void;
+  onSettled?: (open: boolean) => void;
   drag?: NarrowOverlayDrag;
   children: React.ReactNode;
 }) {
-  const present = useIsPresent();
+  const present = open;
   const dragging = !!drag?.active;
+  // A drag moves the panel and the scrim through their motion values, and the
+  // animate targets hold what they were before it. A target dropped from
+  // animate slides back to `initial` (motion's removed-key fallback) on the
+  // last slide's transition, pulling the drawer off the finger for as long.
+  // Mounted by a drag (the first open an edge swipe), it rests closed.
+  const [rest, setRest] = useState(() => ({ open: open && !dragging, gone }));
+  if (!dragging && (rest.open !== open || rest.gone !== gone)) setRest({ open, gone });
   useOverlayFocus({ open: present, panelRef: asideRef, initialFocus: 'panel' });
+  // Settled: in (open) or out and parked. Reported once per state; a slide
+  // that never reports its end (a drag that left it in place, an interrupted
+  // animation) settles on the fallback.
+  const [parked, setParked] = useState(!open);
+  if (open && parked) setParked(false);
+  const hidden = !open && (parked || gone);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
+  const reportedRef = useRef<boolean | null>(null);
+  const settle = useCallback(() => {
+    const now = openRef.current;
+    if (!now) setParked(true);
+    if (reportedRef.current === now) return;
+    reportedRef.current = now;
+    onSettledRef.current?.(now);
+  }, []);
+  useEffect(() => {
+    if (dragging) return undefined;
+    const fallback = window.setTimeout(settle, OVERLAY_PARK_FALLBACK_MS);
+    return () => window.clearTimeout(fallback);
+  }, [open, dragging, settle]);
+  // A drawer on its way out takes no taps (it is not inert: see above).
+  const onClickCapture = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    if (!openRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    handlers.onClickCapture?.(event);
+  }, [handlers]);
   // A drag in the drawer layer scrolls only a drawer list with more than it
   // shows. One anywhere else (the scrim, the area tabs, the bottom rows, a
   // list too short to scroll) is cancelled, so nothing behind it moves; iOS
@@ -489,15 +571,16 @@ function NarrowSidebarOverlay({
         // Without its default the press keeps the focus the close hands back.
         onMouseDown={present ? (event) => { event.preventDefault(); onClose?.(); } : undefined}
         initial={{ opacity: 0 }}
-        animate={dragging ? undefined : { opacity: 1 }}
-        exit={{ opacity: 0, transition: OVERLAY_SCRIM_EXIT }}
-        transition={TRANSITION.enter}
+        animate={rest.open
+          ? { opacity: 1, transition: TRANSITION.enter }
+          : { opacity: 0, transition: rest.gone ? OVERLAY_GONE : OVERLAY_SCRIM_EXIT }}
         style={{
           position: 'absolute',
           inset: 0,
           background: 'var(--scrim-drawer)',
           zIndex: 'var(--z-sidebar-scrim)',
           pointerEvents: present ? undefined : 'none',
+          visibility: hidden ? 'hidden' : undefined,
           opacity: drag?.scrim,
         }}
       />
@@ -508,15 +591,23 @@ function NarrowSidebarOverlay({
         // The narrow overlay closes on any Esc: a layer under the ⌘J panel
         // ("shell"), which its Esc yields to when the page has focus.
         data-escape-layer={present ? 'shell' : undefined}
+        data-parked={hidden || undefined}
         aria-hidden={present ? undefined : true}
-        inert={!present}
         tabIndex={-1}
         initial={{ x: '-100%' }}
-        animate={dragging ? undefined : { x: 0 }}
-        exit={{ x: '-100%', transition: OVERLAY_PANEL_EXIT }}
-        transition={TRANSITION.enter}
-        style={{ ...style, pointerEvents: present ? undefined : 'none', x: drag?.x }}
+        animate={rest.open
+          ? { x: 0, transition: TRANSITION.enter }
+          : { x: '-100%', transition: rest.gone ? OVERLAY_GONE : OVERLAY_PANEL_EXIT }}
+        onAnimationComplete={settle}
+        style={{
+          ...style,
+          // Parked: not rendered, its shadow off the screen's left edge too.
+          contentVisibility: hidden ? 'hidden' : undefined,
+          boxShadow: hidden ? 'none' : style.boxShadow,
+          x: drag?.x,
+        }}
         {...handlers}
+        onClickCapture={onClickCapture}
       >
         {children}
       </motion.aside>

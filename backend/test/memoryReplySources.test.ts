@@ -16,7 +16,7 @@ import type { MemoryPack, MemoryPackItem } from '../src/services/memory/contextB
 import { installMemoryExtractionHooks } from '../src/services/memory/extractionService';
 import { conversationRef, memoryRef } from '../src/services/memory/memoryRefs';
 import { createMemory, setConversationMemoryMode, setMemorySettings, type CreateMemoryInput } from '../src/services/memory/memoryService';
-import { hideConversationTurns, indexTurn, recallTurnMatch, recallTurnsMatching } from '../src/services/memory/recallIndex';
+import { createRecallMemo, docTerms, hideConversationTurns, indexTurn, recallTurnMatch, recallTurnsMatching } from '../src/services/memory/recallIndex';
 import {
   attributeTurn, attributeTurnInBackground, noteDelivered, noteSearched, resetReplySources, type AttributionTurn,
 } from '../src/services/memory/replySources';
@@ -124,6 +124,30 @@ describe('recall\'s gate', () => {
       }
     }
     assert.ok(recallTurnMatch({ ownerUserId: ME, workspaceId: 'ws', query: 'kestrel-9', docId: docs[4]! })!.length > 0, 'the matched parts');
+  });
+
+  test('given the document\'s own terms, recallTurnMatch matches the same and reads no other term\'s documents', () => {
+    // 90 more turns, so that "report" and "weekly" are common enough to be looked up one by one, and "build" is not.
+    const turns = [
+      past('n-1', 'The kestrel-9 build failed in us-east-1', 'Rebuilding kestrel-9 for the weekly report.'),
+      past('n-1', '我家的狗叫 Biscuit', '好的，记住了 Biscuit。'),
+      ...Array.from({ length: 90 }, (_, i) => past(`n-${i % 7}`, `Weekly report ${i}`, i % 3 ? 'The report is ready.' : 'The build is ready.')),
+    ];
+    const queries = ['kestrel-9 build report weekly', 'kestrel-9 osprey-3 narita', '用户的狗叫 Biscuit\nkestrel-9', 'weekly report build ready', 'osprey-3'];
+    let skipped = 0;
+    for (const turn of turns.slice(0, 5)) {
+      const docId = docOf(turn);
+      const terms = docTerms(getDb().prepare(`SELECT title, snippet, keys, content FROM memory_recall_docs WHERE id = ?`).get(docId) as unknown as Parameters<typeof docTerms>[0]);
+      for (const query of queries) for (const excludeSelf of [false, true]) {
+        const input = { ownerUserId: ME, workspaceId: 'ws', query, docId, now, excludeSelf };
+        const all = createRecallMemo(), own = createRecallMemo();
+        assert.deepEqual(recallTurnMatch({ ...input, memo: own, terms }), recallTurnMatch({ ...input, memo: all }), `${query} on ${turn}`);
+        const lists = (memo: typeof all) => [...memo.values.keys()].filter((key) => /^(docs|rowids):/.test(key));
+        for (const key of lists(own)) assert.ok(terms.has(key.split(':')[2]!), key);
+        skipped += lists(all).length - lists(own).length;
+      }
+    }
+    assert.ok(skipped > 0, 'some document lists were left out');
   });
 });
 

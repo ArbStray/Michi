@@ -7,6 +7,8 @@ import { Reveal } from './agentBlockMotion';
 import { TurningChevronRightIcon } from './icons';
 import { DiffModal } from './DiffModal';
 import { ReviewChatContext, useBoundReviewOpener } from './review/reviewChat';
+import { ToolPathRootsContext } from './AgentLineBlocks';
+import { shortPath } from './toolCallGrouping/toolStep';
 
 export interface DiffReceiptProps {
   /** The turn's final assistant message (tool calls live here). */
@@ -47,6 +49,8 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
   // In a chat on the strip a file opens in the chat's Review, on this turn; elsewhere in the diff dialog.
   const chatNodeId = useContext(ReviewChatContext);
   const openReview = useBoundReviewOpener();
+  // A file is named as the tool lines name it, from its workspace folder; the whole path is in its tooltip.
+  const pathRoots = useContext(ToolPathRootsContext);
   const openFile = (path: string) => {
     if (chatNodeId && openReview?.({ kind: 'turn', workspaceId, nodeId: chatNodeId, turnId: message.id }, { file: path })) return;
     setDiffPath(path);
@@ -56,6 +60,12 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
 
   const { files, totalAdded, totalRemoved } = receipt;
   const fileWord = files.length === 1 ? 'file' : 'files';
+  // The same place in two roots (a project and its worktree) reads alike: those say their whole path.
+  const short = files.map((f) => shortPath(f.path, pathRoots));
+  const labelOf = (path: string) => {
+    const label = shortPath(path, pathRoots);
+    return short.indexOf(label) === short.lastIndexOf(label) ? label : path;
+  };
   // Subagent-relayed / Codex edits recover the path but not the line deltas,
   // so their counts are 0 and would render a misleading "+0 −0". Only show
   // the totals when every file's counts are locally derivable; otherwise the
@@ -110,7 +120,7 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
 
       {/* The file list opens and closes as a height disclosure (260/160ms). */}
       <Reveal show={expanded} scrollOnOpen={openedByClickRef}
-        find={{ probe: (query) => files.some((f) => query.text(f.path)), reveal: () => setExpanded(true) }}>
+        find={{ probe: (query) => files.some((f) => query.text(labelOf(f.path))), reveal: () => setExpanded(true) }}>
         <div style={{ marginTop: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
           {files.map((f) => (
             <button
@@ -134,7 +144,7 @@ export function DiffReceipt({ message, workspaceId, enter = false }: DiffReceipt
             >
               <span style={{ opacity: 0.7, flexShrink: 0 }}>·</span>
               <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
-                {f.path}
+                {labelOf(f.path)}
               </span>
               {f.countsKnown && (
                 <span style={{ flexShrink: 0, marginLeft: 8 }}>

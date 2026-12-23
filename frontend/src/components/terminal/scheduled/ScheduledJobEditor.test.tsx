@@ -5,10 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeFieldCatalog } from '../agents/AgentRuntimeProfileFields';
 import { catalogKey } from '../agents/AgentRuntimeProfileFields';
 import { createScheduledJob } from '../../../services/api/scheduledJobs';
+import { pickModel } from '../modelPickerTestUtils';
 import { ScheduledJobEditor, formValueFromJob, type JobFormValue } from './ScheduledJobEditor';
 
 const state = vi.hoisted(() => ({ catalog: null as RuntimeFieldCatalog | null }));
 vi.mock('../agents/useRuntimeFieldCatalog', () => ({ useRuntimeFieldCatalog: () => state.catalog }));
+vi.mock('../../../services/api/agentRuntime', async (original) => ({ ...(await original<object>()),
+  fetchRuntimeCatalog: vi.fn(async () => ({ models: [{ id: 'sonnet', label: 'Sonnet' }], providers: [], capabilities: { models: true } })) }));
 vi.mock('../../../services/api/scheduledJobs', () => ({
   previewScheduledJobSchedule: vi.fn(() => new Promise(() => {})),
   createScheduledJob: vi.fn(),
@@ -78,7 +81,7 @@ describe('Scheduled job agent fields', () => {
 
   it('shows a saved provider the runtime no longer lists, rather than Runtime default', () => {
     editor({ runtimeId: 'pi', providerId: 'retired' });
-    expect(within(openPicker()).getByRole('button', { name: 'Select provider: retired' })).toBeTruthy();
+    expect(within(openPicker()).getByRole('button', { name: 'retired · Pi' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('shows the saved agent while the runtime list is unavailable', () => {
@@ -88,20 +91,19 @@ describe('Scheduled job agent fields', () => {
     expect(runsOn()!.textContent).toContain('Claude');
   });
 
-  it('clears provider, model and reasoning when the agent changes in the picker', async () => {
+  it('drops the old agent\'s provider and reasoning when a model of another agent is picked', async () => {
     editor({ runtimeId: 'pi', providerId: 'anthropic', modelId: 'opus', reasoning: 'high' });
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Claude Code' }));
-    expect(await savedAgent()).toEqual({ runtimeId: 'claude', providerId: null, modelId: null, reasoning: null });
+    openPicker();
+    await pickModel('Claude Code', 'Sonnet');
+    await waitFor(() => expect(runsOn()!.textContent).toContain('Sonnet'));
+    expect(await savedAgent()).toEqual({ runtimeId: 'claude', providerId: null, modelId: 'sonnet', reasoning: null });
   });
 
   it('keeps a model picked in the picker', async () => {
     editor({ runtimeId: 'pi', providerId: 'anthropic' });
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: /^Opus/ }));
-    expect(runsOn()!.textContent).toContain('Opus');
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Opus' }));
+    await waitFor(() => expect(runsOn()!.textContent).toContain('Opus'));
     expect(await savedAgent()).toEqual({ runtimeId: 'pi', providerId: 'anthropic', modelId: 'opus', reasoning: null });
   });
 });

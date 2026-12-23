@@ -41,6 +41,7 @@ import { describeConnectionProblem, plainConnectionLog } from './connectionProbl
 import { SettingsFormFooter, SettingsSection } from './SettingsSection';
 import { useSettingsPhone } from './settingsPhone';
 import { useFocusAfterChange } from './useFocusAfterChange';
+import { CrossMachineSettings } from './CrossMachineSettings';
 
 type ConnectionDraft = {
   id?: string;
@@ -323,6 +324,7 @@ export function ConnectionsPane({ projects, onOpenWorkspace }: { projects: Proje
       {!draft && notice}
     </SettingsSection>
 
+    <CrossMachineSettings />
     <MobileAccessPanel connections={connections} localStopsOnQuit={!phone && stopsOnQuit(service)} />
   </>);
 }

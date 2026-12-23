@@ -1,11 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { motionValue } from 'motion/react';
 import TerminalSidebar from './Sidebar';
 import { ChatProvider } from '../../state/chatStore';
 import { PrefsProvider } from '../../state/prefs';
 import { clearRemoteRecoveryIssue, reportRemoteRecoveryFailure, REMOTE_RECOVERY_GRACE_MS } from '../../state/remoteRecovery';
 import { OPEN_SETTINGS_SECTION_EVENT } from './scheduled/metaAgent/metaAgentNav';
+import { usePhoneDrawerClose } from './sidebar/phoneDrawer';
 
 // Profile is the drawer's bottom-nav destination these tests choose.
 vi.mock('../../state/featureFlags', async (importOriginal) => ({ ...await importOriginal<typeof import('../../state/featureFlags')>(), PROFILE_PAGE_ENABLED: true }));
@@ -38,6 +40,31 @@ describe('TerminalSidebar narrow drawer entry points', () => {
     expect(calls).toEqual(['close', 'palette']);
   });
 
+  it('leaves for a choice that opens after the drawer is gone the way the shell leaves for any choice', () => {
+    // A conversation row closes the drawer itself before it opens (useSidebarTreeController):
+    // the shell's leave also closes what lies over the page, which a plain close keeps.
+    const calls: string[] = [];
+    function Row() {
+      const close = usePhoneDrawerClose();
+      return <button type="button" onClick={() => close?.()}>A conversation</button>;
+    }
+    render(
+      wrap(
+        <TerminalSidebar
+          activePage="dashboard"
+          onNav={() => {}}
+          narrowMode
+          narrowOverlayOpen
+          areaContent={<Row />}
+          onCloseOverlay={() => calls.push('close')}
+          onOverlayLeave={() => calls.push('leave')}
+        />,
+      ),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'A conversation' }));
+    expect(calls).toEqual(['leave']);
+  });
+
   it('shows New thread only in the phone drawer and closes it before starting the thread', () => {
     const calls: string[] = [];
     function Shell({ narrow, ready }: { narrow: boolean; ready: boolean }) {
@@ -66,7 +93,7 @@ describe('TerminalSidebar narrow drawer entry points', () => {
     rerender(wrap(<Shell narrow ready />));
     fireEvent.click(screen.getByRole('button', { name: 'New thread' }));
     expect(calls).toEqual(['close', 'new thread']);
-    expect(container.querySelector('aside')).toBeNull();
+    expect((container.querySelector('aside') as HTMLElement).dataset.parked).toBe('true');
   });
 });
 
@@ -109,7 +136,7 @@ describe('TerminalSidebar BottomNav', () => {
 
       act(() => {
         reportRemoteRecoveryFailure(
-          { id: 'cplus', name: 'c+', transport: 'ssh', sshHost: 'c-plus.example', hasToken: false, createdAt: 0, updatedAt: 0 },
+          { id: 'cplus', name: 'build+', transport: 'ssh', sshHost: 'c-plus.example', hasToken: false, createdAt: 0, updatedAt: 0 },
           new Error('ssh: connect timed out'),
         );
       });
@@ -117,8 +144,8 @@ describe('TerminalSidebar BottomNav', () => {
       expect(screen.queryByRole('button', { name: /offline/ })).toBeNull();
 
       act(() => { vi.advanceTimersByTime(REMOTE_RECOVERY_GRACE_MS + 1); });
-      const chip = screen.getByRole('button', { name: 'c+ offline, open Machines settings' });
-      expect(chip.textContent).toBe('c+ offline');
+      const chip = screen.getByRole('button', { name: 'build+ offline, open Machines settings' });
+      expect(chip.textContent).toBe('build+ offline');
       expect(chip.querySelector('.sidebar-conn-chip__dot')).not.toBeNull();
       fireEvent.click(chip);
       expect(opened).toHaveBeenCalledWith('machines');
@@ -132,10 +159,50 @@ describe('TerminalSidebar BottomNav', () => {
     }
   });
 
-  it('slides the narrow drawer out as a ghost that is no longer a layer', async () => {
+  it('leaves the drawer and its scrim where a drag puts them, opening or closing', async () => {
+    // The drag moves them through these motion values. A target dropped from
+    // animate would slide back to initial instead (motion's removed-key fallback).
+    const x = motionValue<number | string>('-100%');
+    const scrim = motionValue(0);
+    const settled = vi.fn();
+    const ui = (open: boolean, active: boolean) => wrap(
+      <TerminalSidebar activePage="dashboard" onNav={() => {}} narrowMode narrowOverlayOpen={open} onCloseOverlay={() => {}} onOverlaySettled={settled} overlayDrag={{ x, scrim, active }} />,
+    );
+    const frames = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const { rerender } = render(ui(true, false));
+    await waitFor(() => expect(settled).toHaveBeenLastCalledWith(true));
+    rerender(ui(false, false));
+    await waitFor(() => expect(settled).toHaveBeenLastCalledWith(false));
+    await frames();
+
+    // An edge swipe opens the parked drawer and moves it with the finger.
+    x.set(-200);
+    scrim.set(0.4);
+    rerender(ui(true, true));
+    await frames();
+    expect(x.get()).toBe(-200);
+    expect(scrim.get()).toBe(0.4);
+
+    // Released open, then dragged to close.
+    x.set(0);
+    scrim.set(1);
+    rerender(ui(true, false));
+    await waitFor(() => expect(settled).toHaveBeenLastCalledWith(true));
+    await frames();
+    x.set(-50);
+    scrim.set(0.8);
+    rerender(ui(true, true));
+    await frames();
+    expect(x.get()).toBe(-50);
+    expect(scrim.get()).toBe(0.8);
+  });
+
+  it('slides the narrow drawer out as a ghost that is no longer a layer, then parks it for the next open', async () => {
     const onClose = vi.fn();
+    const onNav = vi.fn();
+    const settled = vi.fn();
     const ui = (open: boolean) => wrap(
-      <TerminalSidebar activePage="dashboard" onNav={() => {}} narrowMode narrowOverlayOpen={open} onCloseOverlay={onClose} />,
+      <TerminalSidebar activePage="dashboard" onNav={onNav} narrowMode narrowOverlayOpen={open} onCloseOverlay={onClose} onOverlaySettled={settled} />,
     );
     const { container, rerender } = render(ui(false));
     expect(container.querySelector('aside')).toBeNull();
@@ -147,21 +214,37 @@ describe('TerminalSidebar BottomNav', () => {
     const scrim = aside.previousElementSibling as HTMLElement;
     fireEvent.mouseDown(scrim);
     expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(settled).toHaveBeenLastCalledWith(true));
 
     rerender(ui(false));
-    // While it leaves: no Esc layer, out of the accessibility tree, inert, and
-    // its scrim no longer closes anything.
+    // While it leaves: no Esc layer, out of the accessibility tree, no taps,
+    // and its scrim no longer closes anything. Not inert: that would restyle
+    // every row in the frame the slide starts.
     // (Exits resolve a frame later even with skipAnimations, setupTests.ts.)
     const ghost = container.querySelector('aside') as HTMLElement;
     expect(ghost).toBe(aside);
     expect(ghost.dataset.escapeLayer).toBeUndefined();
     expect(ghost.getAttribute('aria-hidden')).toBe('true');
-    expect(ghost.hasAttribute('inert')).toBe(true);
+    expect(ghost.hasAttribute('inert')).toBe(false);
     expect(document.querySelector('[data-escape-layer]')).toBeNull();
     fireEvent.mouseDown(ghost.previousElementSibling as HTMLElement);
     expect(onClose).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(container.querySelector('aside')).toBeNull());
-    expect(container.childElementCount).toBe(0);
+    fireEvent.click(within(ghost).getByText('Profile'));
+    expect(onNav).not.toHaveBeenCalled();
+
+    // Out: parked, not unmounted. Nothing renders, its contents keep their
+    // layout, and the shell hears it is out.
+    await waitFor(() => expect(ghost.dataset.parked).toBe('true'));
+    expect(ghost.style.contentVisibility).toBe('hidden');
+    expect((ghost.previousElementSibling as HTMLElement).style.visibility).toBe('hidden');
+    expect(settled).toHaveBeenLastCalledWith(false);
+
+    // The next open slides in the same drawer instead of building a new one.
+    rerender(ui(true));
+    expect(container.querySelector('aside')).toBe(aside);
+    expect(aside.dataset.parked).toBeUndefined();
+    expect(aside.style.contentVisibility).toBe('');
+    expect(aside.dataset.escapeLayer).toBe('shell');
   });
 
   it('closes the narrow drawer at once when a destination inside it is chosen', async () => {
@@ -184,19 +267,24 @@ describe('TerminalSidebar BottomNav', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'By workspace' }));
 
     // A tap on a destination: no ghost, so the page it opens is the only copy.
+    const aside = container.querySelector('aside') as HTMLElement;
     fireEvent.click(screen.getByText('Profile'));
-    expect(container.querySelector('aside')).toBeNull();
+    expect(aside.dataset.parked).toBe('true');
+    expect(aside.getAttribute('aria-hidden')).toBe('true');
 
     // Reopen, then choose with the keyboard.
     fireEvent.click(screen.getByRole('button', { name: 'Toggle drawer' }));
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Profile' }), { key: 'Enter' });
-    expect(container.querySelector('aside')).toBeNull();
+    expect(aside.dataset.parked).toBeUndefined();
+    fireEvent.keyDown(within(aside).getByRole('button', { name: 'Profile' }), { key: 'Enter' });
+    expect(aside.dataset.parked).toBe('true');
 
     // A dismissal from outside the drawer still slides it out.
     fireEvent.click(screen.getByRole('button', { name: 'Toggle drawer' }));
     await new Promise((resolve) => setTimeout(resolve, 0));
     fireEvent.click(screen.getByRole('button', { name: 'Toggle drawer' }));
-    expect(container.querySelector('aside')?.getAttribute('aria-hidden')).toBe('true');
-    await waitFor(() => expect(container.querySelector('aside')).toBeNull());
+    expect(aside.getAttribute('aria-hidden')).toBe('true');
+    expect(aside.dataset.parked).toBeUndefined();
+    await waitFor(() => expect(aside.dataset.parked).toBe('true'));
+    expect(container.querySelector('aside')).toBe(aside);
   });
 });

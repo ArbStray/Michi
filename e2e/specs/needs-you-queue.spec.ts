@@ -26,12 +26,12 @@ const conversations: readonly Waiting[] = [
 const finished = { id: 'notes', title: 'Release notes' };
 
 /** Home, with each conversation's stream replaying its wait, and `finished`'s turn ending. Returns the page errors. */
-async function boot(page: Page, waiting: readonly Waiting[], answered: string[] = []): Promise<string[]> {
+async function boot(page: Page, waiting: readonly Waiting[], answered: string[] = [], viewport = { width: 1440, height: 900 }): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const streaming = [...waiting, finished];
   await page.clock.install({ time: NOW });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(viewport);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => {
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1 }));
@@ -194,5 +194,126 @@ test('an approval at the head shows its command, Deny before Allow once, and ans
   await expect(corner).toHaveCount(0);
   expect(answered).toEqual(['push:allow']);
   await expect(composer).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+const PHONE = { width: 390, height: 844 };
+const later = (minutes: number): Waiting => ({
+  id: `later-${minutes}`, title: `Waited ${minutes}m`, waited: minutes * MINUTE, event: 'user_input_request',
+  data: { requestId: 10 + minutes, questions: [{ question: 'Go on?', options: [], multiSelect: false }] },
+});
+
+for (const count of [1, 5]) test(`on a phone the card holds the longest wait alone and keeps clear of Home's composer (${count} waiting)`, async ({ page }) => {
+  const waiting = [...conversations, later(5), later(4)].slice(0, count);
+  const errors = await boot(page, waiting, [], PHONE);
+  const corner = page.getByRole('region', { name: 'Needs you queue', exact: true });
+  await expect(corner.getByRole('heading', { name: 'Weekly report' })).toBeVisible();
+  await expect(corner.getByRole('button', { name: /, (question|approval), waiting/ })).toHaveCount(0);
+  const clear = async () => {
+    const card = (await corner.boundingBox())!;
+    // Inset 8px from both edges.
+    expect(Math.round(card.x)).toBe(8);
+    expect(Math.round(card.x + card.width)).toBe(PHONE.width - 8);
+    const first = (await page.locator('.home-page > *').first().boundingBox())!;
+    const composer = (await page.locator('.home-page .terminal-composer').first().boundingBox())!;
+    expect(first.y).toBeGreaterThanOrEqual(card.y + card.height);
+    expect(composer.y).toBeGreaterThanOrEqual(card.y + card.height);
+  };
+  await expect.poll(async () => (await corner.boundingBox())?.x).toBe(8);
+  await clear();
+  if (count === 1) {
+    await expect(corner.getByRole('button', { name: /more$/ })).toHaveCount(0);
+  } else {
+    const more = corner.getByRole('button', { name: `+${count - 1} more` });
+    await expectDecisionSize(more);
+    await more.click();
+    const rows = corner.getByRole('button', { name: /, (question|approval), waiting/ });
+    await expect(rows).toHaveCount(count - 1);
+    for (const row of await rows.all()) expect((await row.boundingBox())!.height).toBe(48);
+    await clear();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on a phone an open conversation keeps the card as its tab, with its count, and a tap opens it', async ({ page }) => {
+  const errors = await boot(page, [...conversations, later(5)], [], PHONE);
+  const corner = page.getByRole('region', { name: 'Needs you queue', exact: true });
+  await corner.getByRole('button', { name: /answer the agent's question/ }).click();
+  await expect(page.locator('.terminal-pane[data-node-id="report"]')).toBeVisible();
+  const tab = page.getByRole('button', { name: 'Needs you, 3' });
+  await expect(tab).toBeVisible();
+  await expect(corner).toHaveCount(0);
+  expect((await tab.boundingBox())!.height).toBe(44);
+  await tab.click();
+  await expect(corner.getByRole('heading', { name: 'Bug triage' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('on a phone a long command reads in up to 40% of the screen, its edge fading only while more is below', async ({ page }) => {
+  const long = Array.from({ length: 24 }, (_, i) => `echo "step ${i + 1}: check every link in the release notes"`).join(' && \\\n  ');
+  const errors = await boot(page, [{ id: 'push', title: 'Push dev', waited: 8 * MINUTE, event: 'permission_request', data: {
+    requestId: 3, title: 'Approve Bash?', detail: long, options: [
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+    ],
+  } }], [], PHONE);
+  const detail = page.getByRole('region', { name: 'Needs you queue', exact: true }).locator('.ask-notice-detail');
+  const fade = () => detail.evaluate((el) => getComputedStyle(el, '::after').opacity);
+  expect(Math.round((await detail.boundingBox())!.height)).toBe(Math.round(PHONE.height * 0.4));
+  await expect.poll(fade).toBe('1');
+  const height = (await detail.boundingBox())!.height;
+  await detail.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(fade).toBe('0');
+  expect((await detail.boundingBox())!.height).toBe(height);
+  // In the conversation's own permission slot, the same.
+  await page.getByRole('button', { name: 'Open Push dev' }).click();
+  const slot = page.locator('.terminal-pane[data-node-id="push"] .t-permission-detail');
+  await expect(slot).toBeVisible();
+  expect(Math.round((await slot.boundingBox())!.height)).toBe(Math.round(PHONE.height * 0.4));
+  await expect.poll(() => slot.evaluate((el) => getComputedStyle(el, '::after').opacity)).toBe('1');
+  expect(errors).toEqual([]);
+});
+
+test.describe('a phone on its side', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test('a long request and what waits after it stay within the screen', async ({ page }) => {
+    const long = Array.from({ length: 24 }, (_, i) => `echo "step ${i + 1}: check every link in the release notes"`).join(' && \\\n  ');
+    const errors = await boot(page, [{ id: 'push', title: 'Push dev', waited: 8 * MINUTE, event: 'permission_request', data: {
+      requestId: 3, title: 'Approve Bash?', detail: long, options: [
+        { optionId: 'deny', name: 'Deny', kind: 'reject_once' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+      ],
+    } }, later(4), later(5), later(6), later(7)], [], { width: 844, height: 390 });
+    const card = page.locator('.shell-notice--ask');
+    await expect(card).toBeVisible();
+    await card.locator('button[aria-expanded="false"]').click();
+    await expect(card.getByRole('button', { name: /^Waited 5m/ })).toBeAttached();
+    const box = (await card.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(390);
+    for (const name of [/^Waited 4m/, /Allow once/]) {
+      const button = card.getByRole('button', { name });
+      await button.scrollIntoViewIfNeeded();
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
+test('a command that fits shows no fade, and on a desktop its box stays 96px at most', async ({ page }) => {
+  const long = Array.from({ length: 12 }, (_, i) => `echo step ${i + 1}`).join('\n');
+  const errors = await boot(page, [
+    { id: 'push', title: 'Push dev', waited: 8 * MINUTE, event: 'permission_request', data: { requestId: 3, title: 'Approve Bash?', detail: 'git push origin dev', options: [
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' } ] } },
+    { id: 'tag', title: 'Tag release', waited: 4 * MINUTE, event: 'permission_request', data: { requestId: 4, title: 'Approve Bash?', detail: long, options: [
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' }, { optionId: 'once', name: 'Allow once', kind: 'allow_once' } ] } },
+  ]);
+  const detail = page.getByRole('region', { name: 'Needs you queue', exact: true }).locator('.ask-notice-detail');
+  await expect(detail).toHaveText('git push origin dev');
+  expect(await detail.evaluate((el) => getComputedStyle(el, '::after').opacity)).toBe('0');
+  // The fade takes no room: the box is its text's height.
+  expect(await detail.evaluate((el) => el.scrollHeight === el.clientHeight)).toBe(true);
+  await page.getByRole('button', { name: 'Open Push dev' }).click();
+  await page.getByRole('button', { name: 'Open Tag release' }).click();
+  const slot = page.locator('.terminal-pane[data-node-id="tag"] .t-permission-detail');
+  await expect(slot).toBeVisible();
+  expect((await slot.boundingBox())!.height).toBeLessThanOrEqual(96);
   expect(errors).toEqual([]);
 });

@@ -75,6 +75,14 @@ function resolveLanguage(raw: string): string {
 
 let highlighterPromise: Promise<HighlighterCore> | null = null;
 const loadedLangs = new Set<string>();
+/**
+ * How long the highlighter stays with nothing to colour. Its grammars hold several MB of compiled
+ * patterns; compiling one again blocks the main thread for 20-160 ms, so it outlasts the usual
+ * pause between two answers.
+ */
+const HIGHLIGHTER_IDLE_MS = 10 * 60_000;
+let highlighterRuns = 0;
+let highlighterIdleTimer: ReturnType<typeof setTimeout> | undefined;
 const inflightLangs = new Map<string, Promise<void>>();
 
 function getHighlighter(): Promise<HighlighterCore> {
@@ -86,6 +94,24 @@ function getHighlighter(): Promise<HighlighterCore> {
   });
   highlighterPromise = created;
   return created;
+}
+
+/** Lends the highlighter to `run`. It goes once no run has needed it for a while; results stay cached. */
+async function withHighlighter<T>(run: (hl: HighlighterCore) => Promise<T>): Promise<T> {
+  clearTimeout(highlighterIdleTimer);
+  highlighterRuns += 1;
+  try {
+    return await run(await getHighlighter());
+  } finally {
+    highlighterRuns -= 1;
+    if (highlighterRuns === 0) highlighterIdleTimer = setTimeout(releaseHighlighter, HIGHLIGHTER_IDLE_MS);
+  }
+}
+
+function releaseHighlighter(): void {
+  highlighterPromise?.then(hl => hl.dispose(), () => {});
+  highlighterPromise = null;
+  loadedLangs.clear();
 }
 
 async function ensureLang(lang: string): Promise<void> {
@@ -217,12 +243,13 @@ export function createCodePlugin(options: { themes?: ThemePair } = {}): CodeHigh
       queuedKeys.add(key);
       enqueueHighlight(async () => {
         try {
-          const hl = await getHighlighter();
-          if (lang !== 'text') await ensureLang(lang);
-          const effectiveLang = lang !== 'text' && hl.getLoadedLanguages().includes(lang) ? lang : 'text';
-          const tokens = hl.codeToTokens(opts.code, {
-            lang: effectiveLang,
-            themes: { light: themes[0], dark: themes[1] },
+          const tokens = await withHighlighter(async (hl) => {
+            if (lang !== 'text') await ensureLang(lang);
+            const effectiveLang = lang !== 'text' && hl.getLoadedLanguages().includes(lang) ? lang : 'text';
+            return hl.codeToTokens(opts.code, {
+              lang: effectiveLang,
+              themes: { light: themes[0], dark: themes[1] },
+            });
           });
           cacheResult(key, tokens, opts.code.length);
           const cbs = pendingCallbacks.get(key);
@@ -268,8 +295,7 @@ export function highlightInSlices(
   const lang = resolveLanguage(language);
   let cancelled = false;
   if (lang === 'text') return () => {};
-  void (async () => {
-    const hl = await getHighlighter();
+  void withHighlighter(async (hl) => {
     await ensureLang(lang);
     if (!hl.getLoadedLanguages().includes(lang)) return;
     const lines = code.split('\n');
@@ -296,6 +322,6 @@ export function highlightInSlices(
       onLines(run);
     }
     cacheResult(cacheKey(code, lang, themes), { tokens: all }, code.length);
-  })().catch(err => console.error('[shikiCodePlugin] highlight failed:', err));
+  }).catch(err => console.error('[shikiCodePlugin] highlight failed:', err));
   return () => { cancelled = true; };
 }

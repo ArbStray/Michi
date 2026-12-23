@@ -131,7 +131,7 @@ export async function proposeMultiModelPlanTool(
 
 /** propose_multi_model_plan's result for a compare.js run; its card is the workflow's (shape 'script', as propose_workflow's). */
 interface CompareWorkflowProposalResult {
-  status: 'proposed';
+  status: 'proposed' | 'started';
   engine: 'workflow';
   shape: 'script';
   /** The workflow run id ("wfr_…"); inspect_pane takes it as workflowRunId. */
@@ -146,6 +146,9 @@ interface CompareBranch {
   choice: MultiModelModelChoice;
   context: MultiModelContext;
 }
+
+const COMPARE_STARTED_HINT = 'The branches are answering now; the workflow card is under this reply. End your turn with one short sentence. '
+  + 'The synthesis comes to this chat as it is for the user to read: do not rewrite, summarize or repeat it.';
 
 const COMPARE_NEXT_HINT = 'The plan card is shown to the user. End your turn now with one short sentence; do not repeat the plan. '
   + 'Once the user presses Start and your turn finishes, the branches answer on their own; they can write files, run commands and publish under this chat’s permission mode. A read-only model synthesizes their answers. Its synthesis comes to this chat as it is '
@@ -288,10 +291,10 @@ async function proposeCompareWorkflow(caller: MultiModelToolCaller, args: unknow
     try {
       const proposal = await workflows.run(workflowCaller, input);
       return {
-        status: 'proposed', engine: 'workflow', shape: 'script', runId: proposal.runId,
+        status: proposal.status === 'workflow_started' ? 'started' : 'proposed', engine: 'workflow', shape: 'script', runId: proposal.runId,
         planRevision: proposal.status === 'proposed' ? proposal.planRevision : proposal.revision,
         threads: plan.branches.map(({ key, choice, context }) => ({ key, label: labelOf(choice), context })),
-        next: COMPARE_NEXT_HINT,
+        next: proposal.status === 'workflow_started' ? COMPARE_STARTED_HINT : COMPARE_NEXT_HINT,
       };
     } catch (error) {
       const refusal = workflows.refusal(error);

@@ -94,7 +94,8 @@ describe('SshTunnelManager', () => {
       assert.equal(settled, false, 'keep waiting while SSH is within its handshake budget');
       assert.equal(manager.status('remote-1').phase, 'connecting');
       await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
-      t.mock.timers.tick(100);
+      // The refused probe's next try is timed only once its socket has reported back.
+      for (let i = 0; !settled && i < 100; i++) { t.mock.timers.tick(100); await flushIo(); }
       assert.equal(await ready, `http://127.0.0.1:${port}/api`);
       assert.equal(manager.status('remote-1').phase, 'connected');
     } finally {

@@ -21,6 +21,36 @@
   border-left: var(--term-dashboard-gap, 0px) solid transparent;
   background-clip: padding-box;
 }
+/* Docked, the panel is a raised card in its room: the panes' gap shows the
+   frame round it, left (the border above), right, below and, in the topbar,
+   above (.companion-caption-edge). The frame keeps its width, so the room it
+   takes from the panes is the same (paneMotion dockedPanelRoom). The card is
+   the frame's ::before, there at once as the frame is. It stands apart by
+   tone, a dialog's grounds (index.css .ui-raised-grounds), and a floating
+   card's cast: no rule (owner 2026-12-21). */
+.companion-panel[data-layout='docked'] {
+  /* Declared on :root, so it read the page's surface: read the card's, for the Chat tab's pane. */
+  --term-pane-bg: var(--term-surface);
+  background: transparent;
+  padding: 0 var(--term-dashboard-gap, 0px) var(--term-dashboard-gap, 0px) 0;
+  /* The card lies under what the panel holds and over the page its cast falls on. */
+  isolation: isolate;
+}
+.companion-panel[data-layout='docked']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: var(--term-dashboard-gap, 0px);
+  bottom: var(--term-dashboard-gap, 0px);
+  left: 0;
+  z-index: -1;
+  border-radius: 0 0 var(--ui-radius) var(--ui-radius);
+  background: var(--term-surface);
+  box-shadow: var(--term-float-shadow);
+  /* Its top joins the topbar's part: no cast above it. */
+  clip-path: inset(0 -64px -64px -64px);
+  pointer-events: none;
+}
 /* What the frame holds: it fades in as a docked panel opens (paneEntrance) while the frame, opaque, is there at once. */
 .companion-panel__surface {
   flex: 1;
@@ -126,8 +156,24 @@
   margin-left: auto;
 }
 .companion-needs-pill + .companion-head__actions { margin-left: 0; }
+/* The card's top (.companion-panel::before) in the topbar, on the card's grounds (the caption host is
+   .ui-raised-grounds), from the gap's depth down: its icons, 26px in 44, stand clear of its edge. */
+.companion-caption-edge {
+  position: absolute;
+  top: var(--term-dashboard-gap, 0px);
+  right: var(--term-dashboard-gap, 0px);
+  bottom: 0;
+  left: var(--term-dashboard-gap, 0px);
+  border-radius: var(--ui-radius) var(--ui-radius) 0 0;
+  background: var(--term-surface);
+  box-shadow: var(--term-float-shadow);
+  /* Its foot joins the card below: no cast under it. */
+  clip-path: inset(-64px -64px 0 -64px);
+  pointer-events: none;
+}
 /* In the topbar over the docked panel (Topbar's data-companion-caption-host), left of its icons. */
 .companion-caption {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -476,7 +522,13 @@
 .companion-today__count { font-size: var(--fs-4xl); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
 .companion-fold-all { flex-shrink: 0; }
 @media (hover: none) and (pointer: coarse) {
-  .companion-fold-all, .companion-refresh { min-height: 40px; margin-block: -8px; }
+  /* Inside the panel, so .t-text-btn's own 26px (index.css, loaded later) does not win the tie. */
+  .companion-panel .companion-fold-all, .companion-panel .companion-refresh { min-height: 40px; margin-block: -8px; }
+  /* The header's ⋯ and × take a finger, 40px high, and draw what they drew: 26px buttons 8px apart,
+     each target 34px wide, so the two meet without overlapping. The row sits 4px under the topbar,
+     so the target reaches 4px up and 10px down, over the empty top of what is under the header. */
+  .companion-head .t-icon-btn { position: relative; }
+  .companion-head .t-icon-btn::after { content: ''; position: absolute; z-index: 1; inset: -4px -4px -10px; }
 }
 
 /* Today's refresh (CompanionCheck.tsx, owner 2026-12-01): the ⟳ in the
@@ -1336,8 +1388,8 @@ label.companion-settings-sub { cursor: pointer; }
 .companion-source-options { margin-inline: 0; padding-inline: 0; border: 0; min-width: 0; }
 .companion-source-options:disabled { opacity: .5; }
 .companion-source-problem { color: var(--term-waiting-text); }
-.terminal-settings[data-stacked] :is(.companion-goals li, li:has(.companion-watch-who)) { flex-wrap: wrap; }
-.terminal-settings[data-stacked] :is(.companion-goals li, li:has(.companion-watch-who)) > span:first-child { flex: 1 1 100%; min-width: 0; }
+.terminal-settings[data-stacked] .companion-goals li { flex-wrap: wrap; }
+.terminal-settings[data-stacked] .companion-goals li > span:first-child { flex: 1 1 100%; min-width: 0; }
 
 
 :is(.companion-work-slot, .companion-card, .companion-stale, .companion-health, .meta-chat-panel__target, .notes-editor .settings-section__status)[data-fade-in] { animation: fadeIn var(--t-brief) var(--t-ease); }

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { closeDb, getDb, initDb, runAfterCommit, runInTransaction } from '../src/services/db';
 import { pagesTransaction } from '../src/services/pages/core';
 import { memoryTransaction } from '../src/services/memory/memoryRepository';
@@ -53,6 +54,38 @@ for (const [label, transaction] of [['pagesTransaction', pagesTransaction], ['me
     assert.equal(name(), 'Attempt 2');
   });
 }
+
+test('a write that another connection overtook runs again under the write lock, without sleeping first', (t) => {
+  const other = new DatabaseSync(path.join(dir, 'data.db'));
+  other.exec('PRAGMA busy_timeout = 0');
+  const slept = t.mock.method(Atomics, 'wait');
+  const overtake = (value: string) => other.prepare("UPDATE workspaces SET name=? WHERE id='ws'").run(value);
+  const seen: string[] = [];
+  try {
+    runInTransaction(() => {
+      seen.push(name());
+      // As the db worker commits a checkpoint between this body's read and its write.
+      if (seen.length === 1) overtake('Checkpoint');
+      else assert.throws(() => overtake('Too late'), /database is locked/);
+      rename(`${name()} seen`);
+    });
+  } finally {
+    other.close();
+  }
+  assert.deepEqual(seen, ['Workspace', 'Checkpoint']);
+  assert.equal(name(), 'Checkpoint seen');
+  assert.equal(slept.mock.callCount(), 0);
+});
+
+test('a transaction that only reads does not wait for a writer', () => {
+  const other = new DatabaseSync(path.join(dir, 'data.db'));
+  try {
+    other.exec("BEGIN IMMEDIATE; UPDATE workspaces SET name='Uncommitted' WHERE id='ws'");
+    assert.equal(runInTransaction(name), 'Workspace');
+  } finally {
+    other.close();
+  }
+});
 
 test('a nested transaction that rolls back drops its after-commit work, and the outer one keeps its own', () => {
   const ran: string[] = [];

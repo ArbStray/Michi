@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { AcpAgentSession } from 'michi-runtime/internal/adapters/kiro/AcpAgentSession';
 import type { AcpAgentRuntime } from 'michi-runtime/internal/adapters/kiro/AcpAgentRuntime';
-import { ACPError, ACPProcessExitedError } from 'michi-runtime/internal/adapters/kiro/acpClient';
+import { ACPError, ACPProcessExitedError, ACPRequestNotSentError } from 'michi-runtime/internal/adapters/kiro/acpClient';
 import { michiTestHost } from './helpers/michiTestHost';
 import { runOwner } from './helpers/owners';
 
@@ -149,6 +149,47 @@ describe('AcpAgentSession prompt the agent already took', () => {
     assert.equal(events.some((ev) => ev.kind === 'retry_start'), false);
     assert.equal((thrown as { acpErrorKind?: string }).acpErrorKind, 'connection');
     assert.equal((thrown as Error).message, 'ThrottlingException');
+  });
+});
+
+describe('AcpAgentSession first-message preamble', () => {
+  /** Sends one message per script and says which prompts carried the preamble; an `ensure` error fails before any prompt. */
+  async function preambles(scripts: Array<{ ensure?: Error; prompt?: Error; stop?: boolean }>): Promise<boolean[]> {
+    const prompts: string[] = [];
+    let script: { ensure?: Error; prompt?: Error; stop?: boolean } = {};
+    const client = {
+      async *prompt(_sid: string, text: string) {
+        prompts.push(text);
+        if (script.prompt) throw script.prompt;
+        yield { sessionUpdate: 'turn_end', stopReason: 'end_turn' };
+      },
+    };
+    const runtime = {
+      host: michiTestHost(),
+      ensureClient: async () => { if (script.ensure) throw script.ensure; return client; },
+      refreshAgentRunTools: async () => { if (script.stop) void session.cancel(); },
+      getCurrentMode: () => null,
+      getCurrentModel: () => null,
+      recoverSession: async () => false,
+    } as unknown as AcpAgentRuntime;
+    const session: AcpAgentSession = new AcpAgentSession('node-first', 'sid-first', runtime, '/tmp');
+    session.primeFirstMessage('FIRST-TURN-ONLY');
+    for (script of scripts) {
+      const sent = (async () => { for await (const _event of session.send('hi')) { /* drain */ } })();
+      if (script.ensure || script.prompt) await assert.rejects(sent);
+      else await sent;
+    }
+    return prompts.map((text) => text.includes('FIRST-TURN-ONLY'));
+  }
+
+  it('waits for the first message that reaches the agent', async () => {
+    assert.deepEqual(await preambles([{ ensure: new Error('spawn kiro-cli ENOENT') }, {}, {}]), [true, false]);
+    assert.deepEqual(await preambles([{ stop: true }, {}, {}]), [true, false]);
+    assert.deepEqual(await preambles([{ prompt: new ACPRequestNotSentError('ACP process is not running') }, {}, {}]), [true, true, false]);
+  });
+
+  it('is not sent again after a prompt the agent may have taken', async () => {
+    assert.deepEqual(await preambles([{ prompt: new ACPProcessExitedError('ACP process exited with code 1') }, {}]), [true, false]);
   });
 });
 

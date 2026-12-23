@@ -195,6 +195,7 @@ function paramToTypebox(spec: ParamSpec, Type: any): any {
     if (spec === "number") return Type.Number();
     if (spec === "integer") return Type.Integer();
     if (spec === "boolean") return Type.Boolean();
+    if ("anyOf" in spec) return Type.Union(spec.anyOf.map(item => paramToTypebox(item, Type)));
     if ("array" in spec) return Type.Array(spec.array === "string" && spec.itemMinLength !== undefined ? Type.String({ minLength: spec.itemMinLength }) : paramToTypebox(spec.array, Type));
     const shape: Record<string, any> = {};
     for (const [k, v] of Object.entries(spec.object)) shape[k] = fieldToTypebox(v, Type);
@@ -363,6 +364,7 @@ export function buildPiTools(opts: BuildPiToolsOpts): any[] {
             }
             case 'update_user_instructions':
             case 'edit_skill':
+            case 'save_workflow':
             case 'edit_custom_agent': {
                 if (chatNodeOf(opts.owner) === undefined || isMaintenanceProfile(opts.toolProfile)) return null;
                 const { tool, header, label } = CHAT_EDIT_TOOLS[t.name];

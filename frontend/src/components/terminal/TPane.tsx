@@ -93,15 +93,16 @@ import { TranscriptScrubber } from './TranscriptScrubber';
 import { PaneComposerPreBlocks, queueSteer, type PanePendingAttachment } from './PaneComposerPreBlocks';
 import { useDictationControls } from './composerDictation';
 import { PaneComposerActions, type PaneComposerSendMode } from './PaneComposerActions';
-import { PaneComposerToolbarLeft, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
-import { ATTACHMENT_BLOCK_SEND_TIP, attachmentModelBlock, isImageAttachment } from './attachmentModelBlock';
+import { PaneComposerToolbarLeft, switchModelAnchor, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
+import { ATTACHMENT_BLOCK_SEND_TIP, composerAttachmentBlock, isImageAttachment } from './attachmentModelBlock';
 import { ComposerModelTrigger } from './ComposerModelTrigger';
 import { resolveComposerModel, resolveComposerReasoning } from './composerReasoning';
 import { PaneAgentMenus } from './PaneAgentMenus';
 import type { PaneCapabilities } from './paneCapabilities';
 import { FileDropOverlay, PaneDropIndicator } from './PaneDragOverlays';
 import { nextFollowScrollTop } from './scrollPinning';
-import { readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
+import { PaneReadingContext } from './PaneReadingContext';
+import { readingBlockAt, readingBlockRedrawn, readingBlocks, readingPagesAdded, readReadingPosition, readingPositionShift, readingPositionStale, type ReadingPosition } from './readingPosition';
 import { glideToTail } from './sendScroll';
 import { interruptDisclosureReveal } from './agentBlockMotion';
 import { holdForDisclosure } from './disclosureHold';
@@ -200,6 +201,10 @@ export interface PaneScrollEntry {
   offset: number;
   /** Pane was left pinned within 24px of the bottom (and not mid-stream). */
   atBottom: boolean;
+  /** The passage at the top edge, counted from its message's end (what is above it may change), and its top. */
+  block?: { fromEnd: number; top: number };
+  /** The "Worked for" folds left open. */
+  folds?: string[];
   /** Newest timestamp at save, retained for older clients reading the cache. */
   lastSeen: number;
 }
@@ -208,9 +213,12 @@ type OpenUnread = ChatNodeState['unreadOnOpen'];
 
 export interface PaneRestoreTarget {
   kind: 'unseen' | 'anchor' | 'bottom';
+  block?: PaneScrollEntry['block'];
   anchorId?: string;
   offset: number;
   unread?: { firstId: string; pastPage?: boolean };
+  /** The saved place is on an older page: where to land once it is read. */
+  past?: PaneRestoreTarget;
 }
 
 export interface UnreadTurn {
@@ -249,15 +257,22 @@ export function firstUnreadTurn(
   return { openerId: messages[opener].id, replyId: messages[reply].id };
 }
 
-/** Restore the saved reading position when the opening has no unread boundary. */
+/**
+ * Restore the saved reading position when the opening has no unread boundary.
+ * One older than the loaded page opens on that page's first message until it
+ * is read (`past`).
+ */
 export function resolvePaneRestore(
   saved: PaneScrollEntry | undefined,
   messages: readonly Pick<ChatMessage, 'id' | 'createdAt'>[],
+  olderToLoad = false,
 ): PaneRestoreTarget | null {
   if (messages.length === 0) return null;
   if (saved && !saved.atBottom && saved.anchorId) {
     const { anchorId, offset } = saved;
-    if (messages.some((m) => m.id === anchorId)) return { kind: 'anchor', anchorId, offset };
+    const place: PaneRestoreTarget = { kind: 'anchor', anchorId, offset, ...(saved.block ? { block: saved.block } : {}) };
+    if (messages.some((m) => m.id === anchorId)) return place;
+    if (olderToLoad) return { kind: 'anchor', anchorId: messages[0].id, offset: PANE_TOP_FADE, past: place };
   }
   return { kind: 'bottom', offset: 0 };
 }
@@ -340,8 +355,13 @@ export function unreadBoundary(node: ChatNodeState, unread: OpenUnread): PaneRes
   if (since !== undefined) {
     const newer = messages.filter(message => (message.createdAt ?? 0) > since);
     if (newer.length) {
-      const first = drawnFrom(messages.indexOf(newer[0]));
-      return first ? { firstId: first.id, pastPage: !!historyBefore && newer.length === messages.length } : undefined;
+      // A reply asked for before the visit and finished after it comes first.
+      const counted = unread.replies > 0 ? firstUnreadTurn(messages, unread.replies, !!historyBefore) : null;
+      const newerAt = messages.indexOf(newer[0]);
+      const replyAt = counted ? messages.findIndex(message => message.id === counted.replyId) : -1;
+      const first = drawnFrom(replyAt < 0 ? newerAt : Math.min(replyAt, newerAt));
+      const pastPage = !!counted?.pastPage || (!!historyBefore && newer.length === messages.length);
+      return first ? { firstId: first.id, pastPage } : undefined;
     }
   }
   // A reply can finish in a placeholder created before the reader left.
@@ -356,7 +376,7 @@ export function unreadBoundary(node: ChatNodeState, unread: OpenUnread): PaneRes
 function paneRestoreFor(nodeId: string, node: ChatNodeState, unread: OpenUnread, live: boolean): PaneRestoreTarget | null {
   const boundary = unreadBoundary(node, unread);
   if (boundary) return { kind: 'unseen', anchorId: boundary.firstId, offset: PANE_TOP_FADE, unread: boundary };
-  return live ? null : resolvePaneRestore(paneScrollCache.get(nodeId), node.messages);
+  return live ? null : resolvePaneRestore(paneScrollCache.get(nodeId), node.messages, !!node.historyBefore);
 }
 const PANE_PERF_SLOW_COMMIT_MS = 16;
 // The floating composer card is pinned this far above the pane's bottom edge
@@ -730,6 +750,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const assistantFollowsGlobal = currentAssistant && assistantInfo.conversationFollowsGlobal !== false;
   const assistantNodeStatus = n?.status;
   const modelMenuOpen = !!modelMenu;
+  const modelMenuOpenRef = useRef(modelMenuOpen);
+  useLayoutEffect(() => { modelMenuOpenRef.current = modelMenuOpen; }, [modelMenuOpen]);
   useEffect(() => {
     if (!assistantFollowsGlobal) return undefined;
     let live = true;
@@ -754,7 +776,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     attachFiles,
     handlePaste,
     pickFiles: onPickFile,
-  } = useComposerAttachments(activeProject, { restricted: attachmentRestricted });
+  } = useComposerAttachments(activeProject, { restricted: attachmentRestricted, nodeId });
   // An attached image is checked against the model's catalog before the send (attachmentModelBlock).
   const pendingImage = pendingAttachments.some(isImageAttachment);
 
@@ -814,10 +836,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       dispatch({ type: 'model-selection-saved', nodeId, runtimeId: resolvedBinding.runtime, selection });
       setPendingBindingOverride(null);
     } catch (error) {
-      if (version === modelSaveVersion.current) {
-        setPendingBindingOverride(null);
-        toast.error((error as Error).message);
-      }
+      const latest = version === modelSaveVersion.current;
+      if (latest) setPendingBindingOverride(null);
+      // An open picker shows the error, and saves no effort after a model that was not saved.
+      if (modelMenuOpenRef.current) throw error;
+      if (latest) toast.error((error as Error).message);
     }
   };
   // The runtime this chat runs on: the live session's, else the node's, else the default's.
@@ -1157,12 +1180,19 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // transcript's width (a branch opening beside the pane) leaves it in place
   // (readingPosition.ts). A pass that owns the scroll keeps it instead.
   const readingPositionRef = useRef<ReadingPosition | null>(null);
+  const paneReading = useMemo(() => ({
+    openFolds: new Set(paneScrollCache.get(nodeId)?.folds),
+    position: readingPositionRef,
+  }), [nodeId]);
   const releaseMountHold = mount.release;
   const keepReadingPosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const position = readingPositionRef.current;
-    if (position && readingPositionStale(el, position)
+    // A click on a fold and the glide of a send move the view themselves. Pages that Find or a jump
+    // reads land above the line; Load older makes up for its own.
+    const redrawn = (readingBlockRedrawn(position) || readingPagesAdded(el, position)) && !userClickLayoutRef.current && performance.now() >= userMsgPinUntilRef.current;
+    if (position && (redrawn || readingPositionStale(el, position))
       && !restoreInFlightRef.current && !loadingOlderRef.current && olderAnchorRef.current === null) {
       const shift = readingPositionShift(el, position);
       if (Math.abs(shift) >= 0.5) {
@@ -1217,6 +1247,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       el.scrollTop >= el.scrollHeight - el.clientHeight - 24;
     let anchorId: string | null = null;
     let offset = 0;
+    let block: PaneScrollEntry['block'];
     if (!atBottom) {
       const viewTop = el.getBoundingClientRect().top;
       for (const f of Array.from(el.querySelectorAll<HTMLElement>('[data-msg-id]'))) {
@@ -1224,12 +1255,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         if (r.bottom > viewTop + 1) { // topmost message still (partly) visible
           anchorId = f.getAttribute('data-msg-id');
           offset = r.top - viewTop;
+          const passage = readingBlockAt(f, viewTop + 1);
+          if (passage) {
+            const blocks = readingBlocks(f);
+            block = { fromEnd: blocks.length - blocks.indexOf(passage), top: passage.getBoundingClientRect().top - viewTop };
+          }
           break;
         }
       }
     }
-    paneScrollCache.set(nodeId, { anchorId, offset, atBottom, lastSeen });
-  }, [nodeId]);
+    paneScrollCache.set(nodeId, { anchorId, offset, atBottom, lastSeen, block, folds: [...paneReading.openFolds] });
+  }, [nodeId, paneReading]);
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const schedulePaneScrollSave = useCallback(() => {
     if (scrollSaveTimerRef.current != null) clearTimeout(scrollSaveTimerRef.current);
@@ -1266,6 +1302,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         // A first unread message inside a collapsed fold is not mounted: land on the fold.
         const fold = restore.kind === 'unseen' ? el.querySelector<HTMLElement>('[data-unread-from]') : null;
         const delta = fold && fold.dataset.unreadFrom === restore.anchorId ? fold.getBoundingClientRect().top - el.getBoundingClientRect().top : topOf(restore.anchorId);
+        const frame = restore.block && el.querySelector<HTMLElement>(`[data-msg-id="${restore.anchorId}"]`);
+        const passage = frame ? readingBlocks(frame).at(-restore.block!.fromEnd) : undefined;
+        if (passage) return Math.max(0, el.scrollTop + passage.getBoundingClientRect().top - el.getBoundingClientRect().top - restore.block!.top);
         if (delta !== null) return Math.max(0, el.scrollTop + delta - restore.offset);
         // Anchor message gone (deleted/trimmed) — fall through to bottom.
       }
@@ -1293,7 +1332,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     let waiting = !!until;
     const armQuiet = () => {
       if (quietTimer != null) clearTimeout(quietTimer);
-      quietTimer = waiting ? null : setTimeout(finish, RESTORE_QUIET_MS);
+      // An image still loading above the place moves it once it shows.
+      const loading = () => Array.from(el.querySelectorAll('img')).some((img) => !img.complete);
+      quietTimer = waiting ? null : setTimeout(() => (loading() ? armQuiet() : finish()), RESTORE_QUIET_MS);
     };
     const settled = () => {
       waiting = false;
@@ -1326,9 +1367,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   }, []);
 
   // Land an opening pane on `restore`. When its unread replies reach past
-  // the loaded page (pastPage), the view holds on the oldest loaded message
-  // while older pages are read, UNREAD_HISTORY_PAGES at most, until the
-  // first unread message is there, then it lands on its divider.
+  // the loaded page (pastPage), or the saved place is older than it (past),
+  // the view holds on the oldest loaded message while older pages are read,
+  // UNREAD_HISTORY_PAGES at most, until the first unread message or the place
+  // is there, then it lands on its divider or that line. A place that is not
+  // found (its message is gone, or further back) opens at the end.
   // Whatever else moves the view first ends the read and keeps its place:
   // the reader's input on the transcript, or anything that cancels the
   // restore (a jump, a scrub, Load older, another landing).
@@ -1337,8 +1380,9 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const landPane = useCallback((el: HTMLDivElement, restore: PaneRestoreTarget, unread: OpenUnread) => {
     const node = nLatestRef.current;
     setUnreadStart(restore.unread);
-    const pastPage = (current: ChatNodeState) => unreadBoundary(current, unread)?.pastPage;
-    if (restore.kind !== 'unseen' || !node || !restore.unread?.pastPage) {
+    const { past } = restore;
+    const pastPage = (current: ChatNodeState) => (past ? !current.messages.some((m) => m.id === past.anchorId) : unreadBoundary(current, unread)?.pastPage);
+    if (!node || !(past || (restore.kind === 'unseen' && restore.unread?.pastPage))) {
       holdPaneRestore(el, restore);
       return;
     }
@@ -1362,10 +1406,16 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     cancelScrollRestoreRef.current = () => { reading.abort(); finishHold?.(); };
     // `reading` is aborted however the landing ends, which detaches its listeners.
     read.then(({ pages }) => {
-      const next = !reading.signal.aborted && pages > 0
+      if (past && !reading.signal.aborted && pastPage(latest)) {
+        reading.abort();
+        finishHold?.();
+        holdPaneRestore(el, { kind: 'bottom', offset: 0 });
+        return;
+      }
+      const next = past ?? (!reading.signal.aborted && pages > 0
         ? paneRestoreFor(nodeId, latest, unread, latest.status === 'streaming' || !!latest.followUpsGenerating)
-        : null;
-      if (next?.kind !== 'unseen' || !next.anchorId) { reading.abort(); return; }
+        : null);
+      if (reading.signal.aborted || !next?.anchorId || next.kind !== (past ? 'anchor' : 'unseen')) { reading.abort(); return; }
       const anchorId = next.anchorId;
       setUnreadStart(next.unread);
       ensureMountedFor(anchorId);
@@ -2146,7 +2196,11 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     takeAssistantSends(nodeId).forEach((send, i) => sendBesideComposerRef.current(send.prompt, null, i > 0));
   }, [nodeId, requestedSends]);
 
-  const prevFocusedRef = useRef(isFocused);
+  const waitingForAnswer = !!n?.pendingPermission || !!runPermission || !!(n?.pendingUserInput && !n.pendingUserInput.resolved);
+  // A pane that opens focused becomes focused then, so its composer takes the
+  // keyboard. The assistant's Chat opens without it (owner 2026-12-20), and so
+  // does a conversation whose question or approval waits.
+  const prevFocusedRef = useRef(isFocused && (embedded || waitingForAnswer));
   const wasStreamingRef = useRef(streaming);
   const lastQuoteRef = useRef(quotedText);
   const phone = usePhoneLayout();
@@ -2158,9 +2212,12 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   const ensureMountedForUnread = mount.ensure;
   useLayoutEffect(() => {
     const was = wasFocusedRef.current;
+    const node = nLatestRef.current;
+    // A hidden phone pane's node held still (useChatNode): what finished out of
+    // sight comes with the next render, and the pane lands with it.
+    if (isFocused && !was && readNode && readNode(nodeId) !== node) return;
     wasFocusedRef.current = isFocused;
     const el = scrollRef.current;
-    const node = nLatestRef.current;
     if (!isFocused || was || !el || !node) return;
     const live = node.status === 'streaming' || !!node.followUpsGenerating;
     const unread = unreadToShow(node);
@@ -2173,7 +2230,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     ensureMountedForUnread(restore.anchorId);
     cancelScrollRestoreRef.current?.();
     landPane(el, restore, unread);
-  }, [isFocused, nodeId, landPane, ensureMountedForUnread]);
+  }, [isFocused, n, nodeId, readNode, landPane, ensureMountedForUnread]);
   // A pane on screen shows what is marked seen as it lands: nothing is left
   // for its next opening to land on.
   const unreadOnOpen = n?.unreadOnOpen;
@@ -2184,6 +2241,15 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
   // A focus pull that lands while the permission banner still holds the slot
   // (a turn that ends as its request is withdrawn) waits for the composer.
   const composerFocusPendingRef = useRef(false);
+  // An approval answered from its own card gives the keyboard back to the
+  // composer that takes its place.
+  const returnFromPermission = () => {
+    const slot = scrollRef.current?.closest('.terminal-pane')?.querySelector('[data-permission-slot]');
+    if (!phone && isFocused && slot?.contains(document.activeElement)) composerFocusPendingRef.current = true;
+  };
+  // A sidebar row the keyboard is on keeps it too: the arrows go on from there.
+  const composerFocusIsTaken = useCallback(() => focusIsTaken(scrollRef.current)
+    || !!document.activeElement?.matches('.terminal-sidebar :focus-visible'), []);
   const composerMountedRef = useRef(composerMounted);
   composerMountedRef.current = composerMounted;
   useEffect(() => {
@@ -2202,24 +2268,29 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
     if (phone && !quoteJustAdded) return;
 
     // Don't steal focus from a control or an open dialog (our composer counts).
-    if (focusIsTaken(scrollRef.current)) return;
+    if (composerFocusIsTaken()) return;
     if (!composerMountedRef.current) {
       composerFocusPendingRef.current = true;
       return;
     }
     // Dashboard owns horizontal reveal; focus fallback must not scroll it again.
-    const frame = requestAnimationFrame(() => inputRef.current?.editor?.commands.focus(undefined, { scrollIntoView: false }));
-    return () => cancelAnimationFrame(frame);
-  }, [isFocused, streaming, quotedText, phone]);
+    // Not cancelled by the next run: a pane still loading as it opens runs this
+    // again within the frame, and would lose the caret it just asked for.
+    requestAnimationFrame(() => {
+      if (wasFocusedRef.current && !composerFocusIsTaken()) inputRef.current?.editor?.commands.focus(undefined, { scrollIntoView: false });
+    });
+  }, [isFocused, streaming, quotedText, phone, composerFocusIsTaken]);
   useEffect(() => {
     if (!composerFocusPendingRef.current) return;
     if (!isFocused) { composerFocusPendingRef.current = false; return; }
-    if (!composerMounted) return;
+    if (!composerMounted || n?.pendingPermission || runPermission) return;
     composerFocusPendingRef.current = false;
-    if (focusIsTaken(scrollRef.current)) return;
-    const frame = requestAnimationFrame(() => inputRef.current?.editor?.commands.focus(undefined, { scrollIntoView: false }));
+    if (composerFocusIsTaken()) return;
+    const frame = requestAnimationFrame(() => {
+      if (!composerFocusIsTaken()) inputRef.current?.editor?.commands.focus(undefined, { scrollIntoView: false });
+    });
     return () => cancelAnimationFrame(frame);
-  }, [composerMounted, isFocused]);
+  }, [composerMounted, isFocused, n?.pendingPermission, runPermission, composerFocusIsTaken]);
 
   const ensureMounted = mount.ensure;
   const releaseMount = mount.release;
@@ -2849,14 +2920,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
 
   const canAttach = !attachmentRestricted && (!!getElectron()?.chooseFiles || !!activeProject);
   // Held before the send: images the next send's model can't read (its catalog says so).
-  const composerModel = resolveComposerModel(resolvedBinding, agentStatus, providerModels, catalogProviders);
-  const attachmentBlock = attachmentModelBlock(composerModel,
-    composerModel ? modelDisplayLabel(resolvedBinding.runtime, composerModel.id, [composerModel]) : '', pendingAttachments);
-  const switchModelFrom = (trigger: HTMLButtonElement, keyboard: boolean) => {
-    const rect = trigger.getBoundingClientRect();
-    openModelMenu({ x: rect.left, y: composerMenuBelowEdge(trigger), anchorBottom: rect.top - 6,
-      preferBelow: composerMenusOpenBelow(trigger), align: 'start', trigger, keyboard });
-  };
+  const attachmentBlock = composerAttachmentBlock(resolvedBinding, agentStatus, providerModels, catalogProviders, pendingAttachments);
+  const switchModelFrom = (trigger: HTMLButtonElement, keyboard: boolean) => openModelMenu(switchModelAnchor(trigger, keyboard));
   const sendDisabledBase = !draftHasText
     && pendingAttachments.length === 0
     && (n.pendingComments?.length ?? 0) === 0;
@@ -3062,7 +3127,8 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
             prevScrollTopRef.current = el.scrollTop;
             return;
           }
-          readingPositionRef.current = readReadingPosition(el) ?? readingPositionRef.current;
+          if (readingBlockRedrawn(readingPositionRef.current)) keepReadingPosition();
+          else readingPositionRef.current = readReadingPosition(el) ?? readingPositionRef.current;
           const prev = prevScrollTopRef.current;
           const cur = el.scrollTop;
           const distFromBottom = el.scrollHeight - cur - el.clientHeight;
@@ -3114,14 +3180,17 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           // opened under the composer scrolls clear of it (agentBlockMotion).
           scrollPaddingTop: PANE_TOP_FADE,
           scrollPaddingBottom: bottomRoom,
+          // What a card's footer covers the card with while it stays in view (ChatBlocksView.css).
+          '--pane-surface': paneSurface,
           fontSize: 'var(--pane-font-size)',
           lineHeight: 'var(--pane-leading)',
           color: 'var(--term-fg)',
-        }}
+        } as React.CSSProperties}
       >
         <ChatBlocksHostContext.Provider value={chatBlocksHost}>
         <ReplyQuoteEditContext.Provider value={replyQuoteEdit}>
         <ToolPathRootsContext.Provider value={toolPathRoots}>
+        <PaneReadingContext.Provider value={paneReading}>
         <FindQueryContext.Provider value={findFolds.query}>
         <CommandOutputQuoteContext.Provider value={quoteCommandOutput}>
         {transcriptHeader != null && <div data-pane-transcript-header style={innerWrap}>{transcriptHeader}</div>}
@@ -3162,6 +3231,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         />
         </CommandOutputQuoteContext.Provider>
         </FindQueryContext.Provider>
+        </PaneReadingContext.Provider>
         </ToolPathRootsContext.Provider>
         </ReplyQuoteEditContext.Provider>
         </ChatBlocksHostContext.Provider>
@@ -3183,14 +3253,14 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
           <PermissionBanner
             permission={n.pendingPermission}
             copy={permissionCopy(n.pendingPermission, permissionTool(n.messages, n.pendingPermission.toolCallId), activeProject?.cwd)}
-            onRespond={(optionId) => resolvePermission(nodeId, optionId)}
+            onRespond={(optionId) => { returnFromPermission(); resolvePermission(nodeId, optionId); }}
             contentStyle={innerWrap}
             note={permissionNote}
           />
         </PermissionSlot>
       ) : runPermission ? (
         <PermissionSlot key="permission" room={composerHeight + 12} onLeave={recordSlotSwap}>
-          <PermissionBanner key={runPermission.key} permission={runPermission.permission} onRespond={runPermission.respond} contentStyle={innerWrap} />
+          <PermissionBanner key={runPermission.key} permission={runPermission.permission} onRespond={(optionId) => { returnFromPermission(); runPermission.respond(optionId); }} contentStyle={innerWrap} />
           {runPermission.error && <div data-pane-notice-arrived={permissionErrorFade || undefined} role="alert" className="agent-run-changes__note agent-run-changes__note--error" style={{ padding: '0 var(--pane-gutter) 12px', background: 'var(--term-alt)' }}><div style={innerWrap}>{runPermission.error}</div></div>}
         </PermissionSlot>
       ) : readOnly ? null : (
@@ -3406,7 +3476,10 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         open={findOpen}
         rootRef={scrollRef}
         focusNonce={findFocusNonce}
-        onClose={() => setFindOpen(false)}
+        onClose={() => {
+          setFindOpen(false);
+          if (!phone) focusPaneComposer(scrollRef.current);
+        }}
         olderHistory={findOlder}
         onLoadOlder={readOlderForFind}
         onSearch={findFolds.onSearch}
@@ -3516,6 +3589,7 @@ function PermissionSlot({ room, onLeave, children }: { room: number; onLeave: ()
   useLayoutEffect(() => () => onLeave(), [onLeave]);
   return (
     <motion.div
+      data-permission-slot=""
       initial={{ height: room, opacity: 0 }}
       animate={{
         height: 'auto',

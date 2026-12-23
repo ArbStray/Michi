@@ -195,6 +195,51 @@ describe('Companion repository', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  test('versioned actions discard stale clicks and apply current clicks', () => {
+    const actions = [
+      { action: 'dismiss' }, { action: 'seen' }, { action: 'snooze', until: T0 + HOUR },
+      { action: 'feedback', feedback: 'down', reason: 'already_handled' },
+      { action: 'raise', reason: 'Needs an answer' }, { action: 'lower' }, { action: 'restore' },
+    ] as const;
+    for (const action of actions) {
+      const input = draft({ itemKey: `cr:version:${action.action}`, version: 'r1' });
+      const first = upsertItem(input, T0).item;
+      const current = upsertItem({ ...input, version: 'r2' }, T0 + 1).item;
+      const revision = currentRevision();
+      assert.deepEqual(applyItemAction(first.id, { ...action, version: 'r1' }, T0 + 2), current, action.action);
+      assert.equal(currentRevision(), revision, 'discarded clicks make no write');
+      const updated = applyItemAction(first.id, { ...action, version: 'r2' }, T0 + 3);
+      assert.equal(updated.version, 'r2');
+      const expected = { dismiss: 'dismissed', seen: 'seen', snooze: 'snoozed', feedback: 'dismissed', raise: 'new', lower: 'new', restore: 'new' };
+      assert.equal(updated.status, expected[action.action]);
+      if (action.action === 'raise') assert.equal(updated.raised?.reason, 'Needs an answer');
+    }
+  });
+
+  test('restore and lower cannot alter a newer version; mute and unversioned actions still work', () => {
+    const input = draft({ version: 'r1' });
+    const first = upsertItem(input, T0).item;
+    upsertItem({ ...input, version: 'r2' }, T0 + 1);
+    applyItemAction(first.id, { action: 'snooze', until: T0 + HOUR }, T0 + 2);
+    assert.equal(applyItemAction(first.id, { action: 'restore', version: 'r1' }, T0 + 3).status, 'snoozed');
+    assert.equal(applyItemAction(first.id, { action: 'restore', version: 'r2' }, T0 + 4).status, 'seen');
+    applyItemAction(first.id, { action: 'raise', reason: 'New reason' }, T0 + 5);
+    assert.equal(applyItemAction(first.id, { action: 'lower', version: 'r1' }, T0 + 6).raised?.reason, 'New reason');
+    assert.equal(applyItemAction(first.id, { action: 'lower', version: 'r2' }, T0 + 7).raised, null);
+    assert.equal(applyItemAction(first.id, { action: 'mute', version: 'r1' }, T0 + 8).status, 'muted');
+  });
+
+  test('bulk seen checks each shown version and keeps legacy ids working', () => {
+    const input = draft({ version: 'r1' });
+    const first = upsertItem(input, T0).item;
+    const current = upsertItem({ ...input, version: 'r2' }, T0 + 1).item;
+    assert.deepEqual(markItemsSeen([first.id], T0 + 2, { [first.id]: 'r1' }), []);
+    assert.deepEqual(getItem(first.id), current);
+    assert.deepEqual(markItemsSeen([first.id], T0 + 3, { [first.id]: 'r2' }), [first.id]);
+    upsertItem({ ...input, version: 'r3' }, T0 + 4);
+    assert.deepEqual(markItemsSeen([first.id], T0 + 5), [first.id]);
+  });
+
   test('the migration creates every Companion table, owned by the local agent owner', () => {
     const tables = (getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'companion_%' ORDER BY name").all() as Array<{ name: string }>)
       .map((row) => row.name);
@@ -993,7 +1038,7 @@ describe('Companion repository', () => {
       assert.equal(full.revision, 1);
       assert.equal(full.status.lastCheckAt, T0 + 24);
       assert.deepEqual(full.checkinChanges, [{ id: change, runId: spoke.id, targetKind: 'item', targetId: item.id, action: 'snooze',
-        reason: 'CR-1 waits on its author', title: item.title, at: T0 + 31, undoneAt: null,
+        reason: 'CR-1 waits on its author', title: item.title, at: T0 + 31, undoneAt: null, version: item.version,
         // The test recorded the snooze without snoozing the item: it is still new, so the change does not stand.
         standing: false, snoozedUntil: T0 + HOUR }], 'what check-ins changed, with the title to show');
     });

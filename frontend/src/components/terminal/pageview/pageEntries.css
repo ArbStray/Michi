@@ -171,8 +171,7 @@
 /* ResourceBody's words do not fit here: the glyph stands while the file loads, and the second line says when it is missing. */
 .pg-card__shot > .pv-thumb-state,
 .pg-card__shot > .pv-state { display: none; }
-.pg-card__shot > .pv-image[data-mode='thumb'] { display: block; }
-.pg-card__shot > .pv-image[data-mode='thumb'] img { display: block; height: 100%; object-fit: cover; }
+/* An image fills the shape: .cover-crop's rule in index.css. */
 .pg-card__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pg-card__title {
   display: -webkit-box;

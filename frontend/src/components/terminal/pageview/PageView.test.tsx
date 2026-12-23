@@ -8,6 +8,10 @@ const H = vi.hoisted(() => ({
   electron: null as object | null,
   phone: false,
   pins: true,
+  addPendingComment: vi.fn(() => true),
+  focusPane: vi.fn(),
+  openPanes: [] as string[],
+  chat: {} as Record<string, unknown>,
 }));
 
 vi.mock('../../../services/api/artifacts', async () => ({
@@ -18,7 +22,12 @@ vi.mock('../../../services/api/artifacts', async () => ({
 }));
 vi.mock('../../../services/openUrl', () => ({ openPreferredUrl: vi.fn() }));
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { terminalPalette: 'graphite' } }) }));
-vi.mock('../../../state/chatStore', () => ({ useChatNodesSnapshot: () => ({ 'node-review': { title: 'Design review' } }) }));
+vi.mock('../../../state/chatStore', () => ({
+  useChatNodesSnapshot: () => ({ 'node-review': { title: 'Design review', nodeId: 'node-review', projectId: 'ws', kind: 'chat', messages: [], ...H.chat } }),
+  useChatProjects: () => ({ projects: [{ id: 'ws', backendConnectionId: 'backend-a', chatIds: ['node-review'], trees: [{ id: 'tree', rootNodeId: 'node-review' }], edges: [] }] }),
+  useChatPanes: () => ({ openPanes: H.openPanes }),
+  useChatActions: () => ({ addPendingComment: H.addPendingComment, focusPane: H.focusPane }),
+}));
 vi.mock('../../../lib/electronBridge', () => ({ getElectron: () => H.electron }));
 vi.mock('../../../hooks/usePhoneLayout', () => ({ usePhoneLayout: () => H.phone }));
 vi.mock('../../../state/unifiedPages', () => ({ usePinnedNotes: () => H.pins }));
@@ -58,6 +67,10 @@ describe('PageView', () => {
     H.electron = null;
     H.phone = false;
     H.pins = true;
+    H.addPendingComment.mockClear();
+    H.focusPane.mockClear();
+    H.openPanes = ['node-review'];
+    H.chat = {};
   });
 
   it('runs an HTML page in the whole pane, under a bar with its kind and path', async () => {
@@ -150,6 +163,41 @@ describe('PageView', () => {
     // The list floats over the file; nothing docks beside or under it.
     expect(document.querySelector('.pv-body')?.contains(screen.getByRole('dialog', { name: 'Notes' }))).toBe(false);
     await waitFor(() => expect(apply).toHaveBeenCalledWith([{ op: 'insert', block: { type: 'markdown', text: 'Second' }, after: 'n1' }], 3));
+  });
+
+  it("hands the person's open notes to the conversation beside the page, and goes there", () => {
+    H.fetch.mockResolvedValue(read('# Plan'));
+    const page = savedPage({ type: 'file', path: 'docs/plan.md' }, [
+      note('n1', 'Too early', { anchor: { kind: 'text', exact: 'ship on Friday' } } as never),
+      note('n2', 'Looks right', { sources: [{ nodeId: 'node-review', turnId: 't', assistantId: 'a' }] } as never),
+      note('n3', 'Shorter overall'),
+    ]);
+    renderView(page);
+    fireEvent.click(within(bar()).getByRole('button', { name: /^Notes/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 to chat: Design review' }));
+    const target = { backendConnectionId: 'backend-a', projectId: 'ws', treeId: 'tree', nodeId: 'node-review' };
+    const file = { type: 'artifact', name: 'Launch plan', filePath: 'docs/plan.md' };
+    expect(H.addPendingComment.mock.calls).toEqual([
+      ['node-review', 'ship on Friday', 'Too early', { ...file, selector: { exact: 'ship on Friday' } }, target],
+      ['node-review', '', 'Shorter overall', file, target],
+    ]);
+    expect(H.focusPane).toHaveBeenCalledWith('node-review');
+    expect(screen.queryByRole('dialog', { name: 'Notes' })).toBeNull();
+  });
+
+  it('offers no Add to chat once the conversation has every note, or when it is gone', () => {
+    H.fetch.mockResolvedValue(read('# Plan'));
+    H.chat = { messages: [{ comments: [{ quotedText: '', body: 'Shorter overall', source: { type: 'artifact', filePath: 'docs/plan.md' } }] }] };
+    const page = savedPage({ type: 'file', path: 'docs/plan.md' }, [note('n1', 'Shorter overall')]);
+    const view = renderView(page);
+    fireEvent.click(within(bar()).getByRole('button', { name: /^Notes/ }));
+    expect(screen.queryByRole('button', { name: /to chat/ })).toBeNull();
+    view.unmount();
+
+    H.chat = { deletedAt: 1 };
+    renderView(page);
+    fireEvent.click(within(bar()).getByRole('button', { name: /^Notes/ }));
+    expect(screen.queryByRole('button', { name: /to chat/ })).toBeNull();
   });
 
   it('shows why a page is read-only, as PagePane does, and offers no add field', () => {

@@ -142,7 +142,8 @@ test('a phone lists workspaces as rows, acts on them from a menu beside the row 
     await page.getByLabel('Open sidebar', { exact: true }).click();
     // Workspaces is the "All N ›" link on the drawer's Projects header.
     await page.getByRole('button', { name: /^All \d+ workspaces$/ }).click();
-    const row = page.getByTestId('workspace-row-design');
+    // The Workspaces page's row, not the parked drawer's.
+    const row = page.locator('.terminal-content-col').getByTestId('workspace-row-design');
     await expect(row).toBeVisible();
     await expect(page.getByRole('table')).toHaveCount(0);
     // Search reaches thread titles and marks the hit.
@@ -207,11 +208,11 @@ test('resizing to desktop restores its original design without losing the draft'
   await expect(page.locator('.home-greeting__text')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();
-  await expect(page.locator('.home-page h1')).toHaveText(/^_ Good (morning|afternoon|evening)$/);
+  await expect(page.locator('.home-page h1')).toHaveText(/^Good (morning|afternoon|evening)$/);
   await expect(page.getByRole('region', { name: 'Jump back in' }).getByTestId('home-recent')).toHaveText(/A quieter way to work/);
   await expect(editor).toHaveText('Keep this draft through resize');
-  await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '10px 12px 4px');
-  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 8px 8px 3.25px');
+  await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '16px 21px 4px');
+  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 14px 14px 12px');
   await expect(page.locator('.mention-editor-placeholder')).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();

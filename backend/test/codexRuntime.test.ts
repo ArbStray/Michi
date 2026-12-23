@@ -802,7 +802,12 @@ test('new, child, resumed and released sessions reach the host sessions port, no
   const sessions: SessionRegistryPort = {
     ensureAncestorChainLoaded: (chatId) => { calls.push(`ensureAncestorChainLoaded ${chatId}`); },
     getSession: (chatId) => { calls.push(`getSession ${chatId}`); return live.get(chatId); },
-    getAncestors: (chatId) => { calls.push(`getAncestors ${chatId}`); return []; },
+    getAncestors: (chatId, includeSelf) => {
+      assert.equal(includeSelf, true);
+      calls.push(`getAncestors ${chatId}`);
+      const parent = live.get(chatId);
+      return parent ? [parent] : [];
+    },
     registerSession: (session) => { calls.push(`registerSession ${session.id}`); live.set(session.id, session); },
     dropSession: (chatId) => { calls.push(`dropSession ${chatId}`); live.delete(chatId); },
   };
@@ -825,7 +830,6 @@ test('new, child, resumed and released sessions reach the host sessions port, no
   assert.deepEqual(calls, [
     'registerSession port-parent',
     'ensureAncestorChainLoaded port-parent',
-    'getSession port-parent',
     'getAncestors port-parent',
     'registerSession port-child',
     'registerSession port-attempt',

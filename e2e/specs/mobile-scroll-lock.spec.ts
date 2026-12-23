@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
-import { openThreadFromSidebar } from '../fixtures/shell';
+import { openThreadFromSidebar, shownPhoneDrawer } from '../fixtures/shell';
 
 // On a phone the page is an application shell: it never scrolls or bounces as
 // a whole. Only the transcript, the sidebar's list and Settings' content
@@ -200,7 +200,12 @@ test('an open drawer holds the transcript under it still: drags on the scrim or 
   const cdp = await page.context().newCDPSession(page);
   await drag(cdp, transcript, 300);
   await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(200);
-  await page.waitForTimeout(500);
+  // The fling has run out: half a second passes without a scroll.
+  await expect.poll(() => transcript.evaluate(async el => {
+    const from = el.scrollTop;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return el.scrollTop - from;
+  }), { intervals: [0] }).toBe(0);
   const held = await transcript.evaluate(el => el.scrollTop);
 
   await page.getByRole('button', { name: 'Open sidebar', exact: true }).click();
@@ -256,7 +261,7 @@ test('an open drawer holds the transcript under it still: drags on the scrim or 
 
   // Closed, the transcript takes a finger again.
   await page.keyboard.press('Escape');
-  await expect(sidebar).toHaveCount(0);
+  await expect(shownPhoneDrawer(page)).toHaveCount(0);
   await drag(cdp, transcript, 300);
   await expect.poll(() => transcript.evaluate(el => el.scrollTop)).toBeLessThan(held - 100);
 });

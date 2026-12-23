@@ -226,7 +226,7 @@ describe('first-screen metadata', () => {
   });
 });
 
-describe('lean remote metadata', () => {
+describe('lean metadata', () => {
   afterEach(() => vi.unstubAllGlobals());
   const leanBody = {
     structureCursor: null,
@@ -234,7 +234,7 @@ describe('lean remote metadata', () => {
     workspaces: [{ workspace: { id: 'ws', name: 'W' }, nodes: [{ id: 'n1', tree_id: 'tree', message_count: 2 }], trees: [], edges: [] }],
   };
 
-  it('asks a remote connection for lean rows and stamps each workspace with the fields they left out', async () => {
+  it('asks for lean rows, a local first screen apart, and stamps each workspace with the fields they left out', async () => {
     const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify(leanBody)));
     vi.stubGlobal('fetch', fetch);
     const [remote] = await fetchAllWorkspacesMeta('r') as Array<{ leanNodeFields: string[]; nodes: Array<{ id: string }> }>;
@@ -244,10 +244,16 @@ describe('lean remote metadata', () => {
     expect(url.searchParams.get('lean')).toBe('1');
     expect(remote.leanNodeFields).toEqual(['branch_overview', 'follow_ups', 'composer_draft']);
     expect(remote.nodes[0].id).toBe(backendEntityId('r', 'n1'));
+    const firstScreen = { nodeIds: [] };
+    const lean = async (connectionId?: string, options?: { firstScreen: typeof firstScreen }) => {
+      await fetchAllWorkspacesMeta(connectionId, undefined, options);
+      return new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams.get('lean');
+    };
     for (const local of [undefined, 'local']) {
-      await fetchAllWorkspacesMeta(local);
-      expect(new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams.has('lean')).toBe(false);
+      expect(await lean(local)).toBe('1');
+      expect(await lean(local, { firstScreen })).toBeNull();
     }
+    expect(await lean('r', { firstScreen })).toBe('1');
   });
 
   it('leaves an older backend\'s workspaces as they are (no marker, nothing deferred)', () => {

@@ -28,16 +28,18 @@ function docBlocks(count: number): PageBlock[] {
     : { id: `section-${i}`, rev: 1, type: 'markdown', text: `The review compares **adoption**, feedback and readiness.\n\n- First point ${i}\n- Second point ${i}` });
 }
 
+/** A thread that ends on a run of three replies, with follow-ups under the last. */
 function thread(count: number) {
   const id = liveWorkspace.workspace.id;
   return {
     ...liveWorkspace,
     workspace: { ...liveWorkspace.workspace, active_tree_id: 'tree-hover' },
     trees: [{ id: 'tree-hover', workspace_id: id, root_node_id: 'hover-root', name: 'Hover thread', created_at: 1, last_active_at: 1 }],
-    nodes: [{ id: 'hover-root', kind: 'chat', acp_session_id: 'hover-root', runtime_id: 'mock', workspace_id: id, tree_id: 'tree-hover', title: 'Hover thread', status: 'idle', created_at: 1 }],
-    messages: Array.from({ length: count }, (_, i) => ({
-      id: `m${i}`, node_id: 'hover-root', role: i % 2 ? 'assistant' : 'user', seq: i, created_at: 2 + i,
-      content: i % 2 ? `#### Answer ${i}\n\nThe change keeps **state** where code knows it.\n\n- One\n- Two\n\n\`\`\`ts\nconst x = ${i};\n\`\`\`` : `Question ${i}?`,
+    nodes: [{ id: 'hover-root', kind: 'chat', acp_session_id: 'hover-root', runtime_id: 'mock', workspace_id: id, tree_id: 'tree-hover', title: 'Hover thread', status: 'idle', created_at: 1,
+      follow_ups: JSON.stringify(['What changed?', 'What is next?']), follow_ups_source_message_id: `m${count - 1}` }],
+    messages: Array.from({ length: count }, (_, i) => ({ i, reply: i % 2 === 1 || i === count - 2 })).map(({ i, reply }) => ({
+      id: `m${i}`, node_id: 'hover-root', role: reply ? 'assistant' : 'user', seq: i, created_at: 2 + i,
+      content: reply ? `#### Answer ${i}\n\nThe change keeps **state** where code knows it.\n\n- One\n- Two\n\n\`\`\`ts\nconst x = ${i};\n\`\`\`` : `Question ${i}?`,
     })),
   };
 }
@@ -83,19 +85,14 @@ async function nextFrame(page: Page) {
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-/** Sweeps the pointer down and up the visible part of the region; the elements each style recalc restyled, sorted. */
-async function sweep(page: Page, region: Locator): Promise<number[]> {
-  const box = (await region.boundingBox())!;
-  const x = box.x + box.width * 0.4;
-  const top = Math.max(box.y + 8, 8), bottom = Math.min(box.y + box.height, page.viewportSize()!.height) - 8;
+/** The elements each style recalc restyled while `act` ran, sorted. */
+async function restyledBy(page: Page, act: () => Promise<void>): Promise<number[]> {
   const cdp = await page.context().newCDPSession(page);
   const events: Array<{ name: string; ph: string; args?: { elementCount?: number } }> = [];
   cdp.on('Tracing.dataCollected', ({ value }) => events.push(...(value as unknown as typeof events)));
-  await page.mouse.move(box.x + 4, top);
   await nextFrame(page);
   await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
-  for (let y = top; y <= bottom; y += 12) { await page.mouse.move(x, y); await nextFrame(page); }
-  for (let y = bottom; y >= top; y -= 12) { await page.mouse.move(x, y); await nextFrame(page); }
+  await act();
   const done = new Promise<void>(resolve => cdp.once('Tracing.tracingComplete', () => resolve()));
   await cdp.send('Tracing.end');
   await done;
@@ -104,6 +101,18 @@ async function sweep(page: Page, region: Locator): Promise<number[]> {
     .filter(event => event.name === 'UpdateLayoutTree' && event.ph === 'X' && (event.args?.elementCount ?? 0) > 0)
     .map(event => event.args!.elementCount!)
     .sort((a, b) => a - b);
+}
+
+/** Sweeps the pointer down and up the visible part of the region. */
+async function sweep(page: Page, region: Locator): Promise<number[]> {
+  const box = (await region.boundingBox())!;
+  const x = box.x + box.width * 0.4;
+  const top = Math.max(box.y + 8, 8), bottom = Math.min(box.y + box.height, page.viewportSize()!.height) - 8;
+  await page.mouse.move(box.x + 4, top);
+  return restyledBy(page, async () => {
+    for (let y = top; y <= bottom; y += 12) { await page.mouse.move(x, y); await nextFrame(page); }
+    for (let y = bottom; y >= top; y -= 12) { await page.mouse.move(x, y); await nextFrame(page); }
+  });
 }
 
 const p90 = (counts: number[]) => counts[Math.floor(counts.length * 0.9)] ?? 0;
@@ -146,5 +155,57 @@ test.describe('hover restyle cost', () => {
     const { ratio } = await growth(browser, 'page',
       '.terminal-message-frame[data-run-part]:hover ~ .terminal-message-frame[data-run-end]:not(.terminal-message-frame[data-run-part]:hover ~ [data-run-end] ~ *) .t-msg-actions { opacity: 1; }');
     expect(ratio).toBeGreaterThan(GROWTH);
+  });
+});
+
+/** The elements restyled by one message put above a thread of `size`, as an older batch is, and how many it holds. */
+async function addAbove(browser: Browser, size: number, css?: string): Promise<{ restyled: number; held: number }> {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const pane = await open(page, 'thread', { size, css });
+    await expect(pane.locator('.t-followups[data-heading="meta"]')).toBeVisible();
+    await expect(pane.locator('[data-run-end]')).toHaveCount(1);
+    const row = pane.locator('[data-msg-id="m1"]');
+    const held = await row.evaluate((element) => 1 + element.getElementsByTagName('*').length);
+    const counts = await restyledBy(page, async () => {
+      await row.evaluate((element) => { element.parentElement!.prepend(element.cloneNode(true)); });
+      await nextFrame(page);
+    });
+    const restyled = counts.reduce((sum, count) => sum + count, 0);
+    console.log(`[message-restyle] ${JSON.stringify({ size, restyled, held })}`);
+    return { restyled, held };
+  } finally {
+    await context.close();
+  }
+}
+
+// A thread mounts in batches and grows as it is used. A rule that goes from
+// one message to a sibling (`.message:hover ~ .message`, `.message + .rows`)
+// marks the list, and Chromium then restyles all of it for each row added.
+test.describe('added message restyle cost', () => {
+  test.describe.configure({ timeout: 180_000 });
+
+  test('a message added to a thread costs the same in a longer one', async ({ browser }) => {
+    const { restyled: short } = await addAbove(browser, SHORT);
+    const { restyled: long } = await addAbove(browser, LONG);
+    expect(short, 'the added message restyled nothing').toBeGreaterThan(5);
+    expect(long, `elements restyled: ${short} with ${SHORT}, ${long} with ${LONG}`).toBeLessThanOrEqual(short * GROWTH);
+  });
+
+  // The selection colour is the shell's and inherited. Chromium counts each ::selection and ::highlight() style it
+  // works out as one more restyle, so a rule for every element in the shell costs four more for each.
+  test('a message added takes its selection colour from the shell', async ({ browser }) => {
+    const { restyled, held } = await addAbove(browser, SHORT);
+    expect(restyled, `elements restyled for a message of ${held}`).toBeLessThan(held * 2);
+    const page = await browser.newPage();
+    const pane = await open(page, 'thread', { size: SHORT });
+    const colour = (target: Locator) => target.evaluate((element) => getComputedStyle(element, '::selection').backgroundColor);
+    const shell = await colour(page.locator('.terminal-shell'));
+    expect(shell).toMatch(/ \/ 0\.26\)$/);
+    for (const target of [pane.locator('[data-msg-id="m1"] strong').first(), pane.locator('[data-msg-id="m1"] code').first(), pane.getByRole('textbox').first()]) {
+      expect(await colour(target)).toBe(shell);
+    }
+    await page.close();
   });
 });

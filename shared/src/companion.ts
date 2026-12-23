@@ -280,7 +280,22 @@ export function companionItemRaise(item: Pick<CompanionItemDto, 'raised'>, now: 
   return raised !== null && now < raised.until ? raised : null;
 }
 
-export type CompanionItemAction =
+/** A version from the item shown to the caller; omitted by older clients. */
+export interface CompanionItemVersion {
+  id: string;
+  version?: string;
+}
+
+export interface CompanionItemsSeenInput {
+  ids: string[];
+  versions?: Record<string, string>;
+}
+
+export interface CompanionItemsSeenResult {
+  items: CompanionItemDto[];
+}
+
+export type CompanionItemAction = { version?: string } & (
   | { action: 'seen' }
   | { action: 'snooze'; until: number }
   | { action: 'dismiss' }
@@ -290,7 +305,7 @@ export type CompanionItemAction =
   | { action: 'raise'; reason: string }
   /** Michi's: it no longer waits on you today. */
   | { action: 'lower' }
-  | { action: 'feedback'; feedback: CompanionFeedback | null; reason?: CompanionFeedbackReason | null };
+  | { action: 'feedback'; feedback: CompanionFeedback | null; reason?: CompanionFeedbackReason | null });
 
 export type CompanionTab = 'chat' | 'today';
 
@@ -1267,6 +1282,8 @@ export interface CompanionCheckinChangeDto {
   targetKind: 'item' | 'goal';
   /** The Today item's or the goal's id. */
   targetId: string;
+  /** The item's version when this change was made; absent on older records and goals. */
+  version?: string;
   action: CompanionPostChangeAction;
   /** The check-in's reason (required for Today changes); check-in material, as CompanionPostChange.reason. */
   reason: string | null;

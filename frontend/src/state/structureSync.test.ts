@@ -144,6 +144,7 @@ describe('planStructureRead', () => {
       { entity: 'workspace', op: 'purged', workspaceId: 'ws-4' },
     ]);
     expect([...plan.workspaceIds].sort()).toEqual(['ws-1', 'ws-2', 'ws-3', 'ws-4']);
+    expect([...plan.nodeIds]).toEqual(['n8']);
     expect([...plan.removals.nodeIds]).toEqual(['n9']);
     expect([...plan.removals.treeIds]).toEqual(['t7']);
     expect([...plan.removals.workspaceIds]).toEqual(['ws-4']);

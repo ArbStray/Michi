@@ -61,7 +61,7 @@ test('a script run keeps its runtimes, limit, starter, overrides, changes and sa
       moreFiles: { count: 11, added: 181, removed: 160 },
       conflicts: [{ agentRunId: 'ar_9', nodeId: 'n9', files: ['src/c.ts'] }, { files: ['x'] }],
     },
-    save: { name: 'review-loop', saved: { source: 'repo' } },
+    save: { name: 'review-loop', hides: 'builtin', saved: { source: 'repo' } },
   });
   assert.deepEqual(run.runtimes, ['claude', 'codex']);
   assert.deepEqual(run.limits, { tokens: 3_000_000 });
@@ -71,7 +71,7 @@ test('a script run keeps its runtimes, limit, starter, overrides, changes and sa
     status: 'pending', worktrees: 14, files: [{ path: 'src/a.ts', added: 14, removed: 11 }],
     moreFiles: { count: 11, added: 181, removed: 160 }, conflicts: [{ agentRunId: 'ar_9', nodeId: 'n9', files: ['src/c.ts'] }],
   });
-  assert.deepEqual(run.save, { name: 'review-loop', saved: { source: 'repo' } });
+  assert.deepEqual(run.save, { name: 'review-loop', hides: 'builtin', saved: { source: 'repo' } });
 
   const bad = parsed({
     nodes: [], limits: { tokens: 0 }, startedBy: { by: 'someone' }, changes: { status: 'merged', worktrees: 1, files: [] }, save: { saved: { source: 'repo' } },
@@ -178,4 +178,13 @@ test("propose_workflow's own answer (WorkflowScriptProposalV1) reads as the plan
   assert.equal(parseWorkflowScriptToolResult({ ...proposal, planRevision: 0 }), null);
   assert.equal(parseWorkflowScriptToolResult({ ...proposal, runId: 'mm_1' }), null);
   assert.equal(parseWorkflowScriptToolResult({ ...proposal, shape: 'parallel' }), null);
+});
+
+
+test('an already started Compare names its workflow for the receipt, while malformed results do not', () => {
+  const result = { status: 'started', engine: 'workflow', shape: 'script', runId: 'wfr_compare', planRevision: 1 };
+  assert.deepEqual(parseWorkflowScriptToolResult(result), { status: 'workflow_started', runId: 'wfr_compare', revision: 1 });
+  assert.equal(parseWorkflowScriptToolResult({ ...result, planRevision: 0 }), null);
+  assert.equal(parseWorkflowScriptToolResult({ ...result, runId: 'mm_compare' }), null);
+  assert.equal(parseWorkflowScriptToolResult({ ...result, shape: 'graph' }), null);
 });

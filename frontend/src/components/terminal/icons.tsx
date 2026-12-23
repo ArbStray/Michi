@@ -7,9 +7,9 @@ import {
   CircleAlert, Code, Columns2, CornerDownRight, CornerLeftUp, CornerUpLeft, Cpu, Diff, Eye, EyeOff, FileCode, FilePlus, Flag, FolderInput, Gauge, Ghost,
   GitMerge, GitPullRequest, GripVertical, Hand, HardDriveDownload, Hash, History, ImageOff, Info, Kanban, KeyRound, Laptop,
   Keyboard, LayoutGrid, Lightbulb, List, ListFilter, LockKeyhole, Mail, Maximize2, Ellipsis, Minimize2,
-  Mic, Minus, Monitor, MoveRight, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
+  Mic, Minus, Monitor, MoveRight, Network, Palette, Pause, Pilcrow, Pin, PinOff, Play, Quote, RefreshCw, Repeat, Rows3, Ruler, Scissors, Server, ServerOff,
   Settings, SlidersHorizontal, Space, Split, SquareCheck, SquarePen, SquarePlus, SquareX, Star, StarOff, StickyNote, Table2, Tag, Tags,
-  TriangleAlert, Type, Undo2, Workflow, WrapText,
+  TriangleAlert, Type, Undo2, Waves, Workflow, WrapText,
   CalendarClock, FileSearch, ListChecks, MessageSquarePlus, MessageSquareText, NotebookPen, PanelRight, PanelRightOpen, PenLine,
   SearchCode, ThumbsDown, ThumbsUp, ZoomIn, ZoomOut,
   Users,
@@ -754,25 +754,31 @@ export function ForkIcon({ size = 'sm', ...rest }: IconProps) {
 const SPINNER_RADIUS = 5.25;
 const SPINNER_ARC = 'M8 2.75a5.25 5.25 0 0 1 5.25 5.25';
 
-/** The caller animates the spinner with its own spin class. */
-export function SpinnerIcon({ size, style, variant, ...rest }: IconProps & { variant?: 'line' }) {
-  if (variant === 'line') {
-    const strokeWidth = strokeFor(iconPx(size));
-    return (
-      <svg {...box(size, '0 0 16 16', rest)} style={style}>
-        <g>
-          <circle cx="8" cy="8" r={SPINNER_RADIUS} fill="none" stroke="var(--term-line-s)" strokeWidth={strokeWidth} opacity={0.6} />
-          <path d={SPINNER_ARC} fill="none" stroke="var(--term-run)" strokeWidth={strokeWidth} strokeLinecap="round" />
-        </g>
-      </svg>
-    );
-  }
-  return (
-    <svg {...base(size, rest)} viewBox="0 0 16 16" strokeWidth={strokeFor(iconPx(size))} style={{ transformOrigin: 'center', ...style }}>
+// As wide as its drawing, which the caller's CSS may size.
+const SPINNER_TURN: React.CSSProperties = { display: 'block', width: 'fit-content', flexShrink: 0 };
+
+/**
+ * The caller animates the spinner with its own spin class, which goes on an
+ * HTML wrapper: Electron 45 does not composite a transform animation on an
+ * SVG, so one turning by itself runs the main thread's style, layerize and
+ * commit for every display frame of a turn.
+ */
+export function SpinnerIcon({ size, variant, className, ...rest }: IconProps & { variant?: 'line' }) {
+  const strokeWidth = strokeFor(iconPx(size));
+  const drawing = variant === 'line' ? (
+    <svg {...box(size, '0 0 16 16', rest)}>
+      <g>
+        <circle cx="8" cy="8" r={SPINNER_RADIUS} fill="none" stroke="var(--term-line-s)" strokeWidth={strokeWidth} opacity={0.6} />
+        <path d={SPINNER_ARC} fill="none" stroke="var(--term-run)" strokeWidth={strokeWidth} strokeLinecap="round" />
+      </g>
+    </svg>
+  ) : (
+    <svg {...base(size, rest)} viewBox="0 0 16 16" strokeWidth={strokeWidth}>
       <circle cx="8" cy="8" r={SPINNER_RADIUS} opacity={0.3} />
       <path d={SPINNER_ARC} />
     </svg>
   );
+  return className ? <span className={className} style={SPINNER_TURN}>{drawing}</span> : drawing;
 }
 
 export function ChevronDownIcon({ size, ...rest }: IconProps) {
@@ -872,6 +878,7 @@ export function KeyboardHideIcon({ size, ...rest }: IconProps) {
  * one more character the way the square server glyph did (owner 2026-12-15,
  * mocks/remote-ws-mark-v2 M2). Three circles, left to right: (6,17.5) r3,
  * (11.5,14) r5, (18,16.5) r4; the bottom edge sits on a 2x device pixel.
+ * Beside text, WorkspaceLocation's BaselineCloud seats it on the baseline.
  */
 export function CloudIcon({ size, ...rest }: IconProps) {
   return (
@@ -1068,6 +1075,8 @@ export const MoveRightIcon = fromLucide(MoveRight, 'MoveRightIcon');
 export const NoteIcon = fromLucide(StickyNote, 'NoteIcon');
 export const PaletteIcon = fromLucide(Palette, 'PaletteIcon');
 export const PauseIcon = fromLucide(Pause, 'PauseIcon');
+/** OpenRouter in the model picker: one address in front of many providers. */
+export const NetworkIcon = fromLucide(Network, 'NetworkIcon');
 export const PilcrowIcon = fromLucide(Pilcrow, 'PilcrowIcon');
 export const PinIcon = fromLucide(Pin, 'PinIcon');
 export const PinOffIcon = fromLucide(PinOff, 'PinOffIcon');
@@ -1091,6 +1100,8 @@ export const TypeIcon = fromLucide(Type, 'TypeIcon');
 export const UndoIcon = fromLucide(Undo2, 'UndoIcon');
 export const WarningIcon = fromLucide(TriangleAlert, 'WarningIcon');
 export const AlertCircleIcon = fromLucide(CircleAlert, 'AlertCircleIcon');
+/** DeepSeek in the model picker. */
+export const WavesIcon = fromLucide(Waves, 'WavesIcon');
 export const WhitespaceIcon = fromLucide(Space, 'WhitespaceIcon');
 export const WorkflowIcon = fromLucide(Workflow, 'WorkflowIcon');
 export const RepeatIcon = fromLucide(Repeat, 'RepeatIcon');

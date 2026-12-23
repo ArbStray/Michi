@@ -25,6 +25,11 @@
 @container home-scroll (max-width: 560px) {
   .home-page { padding: 28px 20px 56px; }
 }
+/* On a phone the corner's notices span the width (mobile.css): the page starts under them
+   (--shell-notices-height, ShellNotices), so they never cover its composer or first row. */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .home-page.home-page { padding-top: max(28px, calc(var(--shell-notices-height, 0px) + 12px)); }
+}
 
 /* What sits above the composer, set on its bottom edge. Only a greeting
    longer than two lines makes it taller. */

@@ -1,5 +1,5 @@
 import { isSystemWorkspaceSettings, mergeServerOwnedSettings } from 'michi-shared';
-import { getDb, runInTransaction } from '../db';
+import { getDb, prepareCached, runInTransaction } from '../db';
 import { purgeWorkspacePages } from '../pages/repository';
 import { LOCAL_AGENT_OWNER_ID } from '../agentOwner';
 import { purgeScheduledJobsForWorkspace } from '../scheduledJobs/workspacePurge';
@@ -66,7 +66,7 @@ export function listWorkspaces(userId?: string): WorkspaceRow[] {
 
 export function getWorkspace(id: string, userId?: string): WorkspaceRow | null {
   const row =
-    (getDb().prepare('SELECT * FROM workspaces WHERE id = ? AND purged_at IS NULL').get(id) as unknown as WorkspaceRow)
+    (prepareCached('SELECT * FROM workspaces WHERE id = ? AND purged_at IS NULL').get(id) as unknown as WorkspaceRow)
     ?? null;
   if (process.env.MICHI_CLOUD === '1' && userId !== undefined && row) {
     if (row.owner_user_id !== userId) return null;

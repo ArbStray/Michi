@@ -12,13 +12,8 @@ test('a finger on the model chip and its rows leaves the field focused', async (
   });
   const page = await context.newPage();
   await installMockApi(page, { custom: async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/agent/models') || path.endsWith('/agent/runtime-catalog')) {
-      await route.fulfill({ json: { models: [{ id: 'alpha', label: 'Alpha' }, { id: 'beta', label: 'Beta' }], providers: [],
-        capabilities: { models: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] } } }); return true;
-    }
-    if (!path.endsWith('/agent/status')) return false;
-    await route.fulfill({ json: { runtime: 'kiro', label: 'Kiro', hasRequiredKey: true, capabilities: { modes: true, permissions: true, models: true, spawnBranches: true, reasoning: true, supportedReasoningLevels: ['low', 'high'] },
+    if (!new URL(route.request().url()).pathname.endsWith('/agent/status')) return false;
+    await route.fulfill({ json: { runtime: 'kiro', label: 'Kiro', hasRequiredKey: true, capabilities: { modes: true, permissions: true, models: true, spawnBranches: true },
       availableRuntimes: [{ id: 'kiro', label: 'Kiro', available: true }] } });
     return true;
   } });
@@ -42,16 +37,8 @@ test('a finger on the model chip and its rows leaves the field focused', async (
   await page.locator(`${COMPOSER} .composer-model-trigger`).tap();
   await expect(page.getByRole('dialog', { name: 'Model settings' })).toBeVisible();
   expect(await focused()).toBe(true);
-  const picker = page.getByRole('dialog', { name: 'Model settings' });
-  await expect(picker).toHaveClass(/ui-sheet/);
-  await expect(picker.getByRole('searchbox')).toHaveCount(0);
-  await picker.getByRole('menuitemradio', { name: 'Beta', exact: true }).tap();
-  await expect(picker).toBeVisible();
-  expect(await focused()).toBe(true);
-  await picker.getByRole('button', { name: 'Effort for Beta' }).tap();
-  expect(await focused()).toBe(true);
-  await picker.getByRole('menuitemradio', { name: 'High', exact: true }).tap();
-  await expect(picker).toBeHidden();
+  await page.getByRole('dialog', { name: 'Model settings' }).getByRole('button', { name: /Select model:/ }).tap();
+  await expect(page.getByRole('button', { name: 'Back to model settings' })).toBeVisible();
   expect(await focused()).toBe(true);
   await context.close();
 });

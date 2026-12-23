@@ -15,6 +15,38 @@ declare global {
 }
 
 test.describe('chat stream', () => {
+  test('a shutdown refusal keeps the message and only an explicit Retry sends it again', async ({ page }) => {
+    const requests: Array<{ text: string; turnId: string }> = [];
+    await installMockApi(page, { custom: async (route) => {
+      if (!/\/chats\/[^/]+\/message$/.test(new URL(route.request().url()).pathname)) return false;
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) {
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({
+          code: 'turn_begin_failed', error: 'Message not started: the backend is restarting. Please try again.',
+        }) });
+      } else {
+        await route.fulfill({ contentType: 'text/event-stream', body: sseBody([
+          { event: 'chunk', data: { text: 'The retried message arrived.' } },
+          { event: 'done', data: { stopReason: 'end_turn', persisted: true } },
+        ]) });
+      }
+      return true;
+    } });
+    await bootWithWorkspace(page);
+    const composer = page.locator(COMPOSER_EDITOR).first();
+    await composer.fill('Keep my question through the restart');
+    await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
+    await expect(page.getByText('Message not started: the backend is restarting. Please try again.', { exact: true })).toBeVisible();
+    await expect(page.locator('.terminal-message-user').getByText('Keep my question through the restart', { exact: true })).toHaveCount(1);
+    expect(requests).toHaveLength(1);
+    await page.getByTestId('error-tail-retry').click();
+    await expect(page.getByText('The retried message arrived.', { exact: true })).toBeVisible();
+    expect(requests).toHaveLength(2);
+    expect(requests[1].text).toBe(requests[0].text);
+    expect(requests[1].turnId).not.toBe(requests[0].turnId);
+    await expect(page.locator('.terminal-message-user').getByText('Keep my question through the restart', { exact: true })).toHaveCount(1);
+  });
+
   for (const boundary of ['visible-answer', 'done'] as const) {
     test(`sending after ${boundary} silently continues while the runtime finishes`, async ({ page }) => {
       let ready = false;

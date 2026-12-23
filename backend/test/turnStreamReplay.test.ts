@@ -98,6 +98,22 @@ test('duplicate and overlapping checkpoint batches preserve every cursor inside 
     [['chunk', 2, 'B'], ['chunk', 3, 'C'], ['done', 4, 'text']]);
 });
 
+test('a thought is stored once per write, and every cursor replays the blocks the live stream showed', () => {
+  const frames = [event(0, 'turn_start'), event(1, 'thought', 'First '), event(2, 'thought', '想😀'), event(3, 'thought', ' last.'),
+    event(4, 'chunk', 'An '), event(5, 'chunk', 'answer.'), event(6, 'thought', 'More'), event(7, 'thought', ' thought'), event(8, 'done', '')];
+  const live = runTurn('turn', frames);
+  assert.deepEqual(rows().map(row => [row.first_seq, row.seq]), [[0, 0], [1, 3], [4, 5], [6, 7], [8, 8]]);
+  assert.deepEqual(live.assistantMessage.blocks.map(block => 'startedAt' in block ? [block.kind, block.startedAt, block.endedAt] : [block.kind]),
+    [['thinking', 101, 104], ['answer', 104, 106], ['thinking', 106, 200]]);
+  for (let cursor = 0; cursor < frames.length; cursor++) {
+    // What a client applied before it lost the stream, then what the replay sends it.
+    let resumed = turn();
+    for (const frame of [...frames.slice(0, cursor), ...getTurnStreamReplay('one', 'turn', cursor)!.events]) resumed = applyTurnEvent(resumed, frame);
+    assert.deepEqual(resumed.assistantMessage.blocks, live.assistantMessage.blocks, `from ${cursor}`);
+    assert.equal(resumed.lastAppliedSeq, live.lastAppliedSeq);
+  }
+});
+
 test('a failed event batch rolls back the receipt and snapshot, and retries the unflushed tail', () => {
   let snapshot = turn();
   beginTurn(snapshot);

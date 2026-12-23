@@ -20,17 +20,27 @@ function makeCtx(overrides: Partial<CommandContext> = {}): CommandContext {
     workspaces: [],
     switchWorkspace: vi.fn(),
     createThread: vi.fn(),
-    activateTree: vi.fn(),
     archiveTree: vi.fn(),
-    unarchiveTree: vi.fn(),
     activeTreeId: null,
-    liveTrees: [],
-    archivedTrees: [],
     ...overrides,
   };
 }
 
 describe('buildCommands', () => {
+  it('makes every conversation searchable, with exact titles first and stable recent matches', () => {
+    const allChats = Array.from({ length: 3000 }, (_, i) => ({
+      id: `n-${i}`, title: `Quarterly plan ${i}`, projectId: 'p1', projectName: 'Work', lastActiveAt: i,
+    }));
+    allChats.push({ id: 'exact', title: 'Quarterly plan', projectId: 'p2', projectName: 'Archive', lastActiveAt: 1 });
+    allChats.push({ id: 'a-tie', title: 'Quarterly plan A', projectId: 'p2', projectName: 'Archive', lastActiveAt: 2999 });
+    const commands = buildCommands(makeCtx({ allChats }));
+    expect(commands.filter(c => c.group === 'chat')).toHaveLength(3002);
+    const ranked = rankCommands(commands, ' quarterly PLAN ').filter(c => c.group === 'chat');
+    expect(ranked.slice(0, 5).map(c => c.id)).toEqual(['chat.exact', 'chat.a-tie', 'chat.n-2999', 'chat.n-2998', 'chat.n-2997']);
+    expect(ranked[1].at).toBe(2999);
+    const reversed = rankCommands([...commands].reverse(), 'quarterly plan').filter(c => c.group === 'chat');
+    expect(reversed.map(c => c.id)).toEqual(ranked.map(c => c.id));
+  });
   it('displays overrides on offered rows and hides key caps for unbound commands', () => {
     const keymap = resolveKeymap({ 'nav.map': 'Mod+G', 'thread.new': null, 'chat.stop': 'Mod+Q' });
     const rows = buildCommands(makeCtx({ hasActiveProject: true, cancelStream: vi.fn(), focusedChat: { nodeId: 'n', title: 'Chat', status: 'streaming' } }), keymap);
@@ -57,8 +67,7 @@ describe('buildCommands', () => {
   });
 
   it('names navigation rows by their place, without Open, keeping command ids and shortcuts', () => {
-    const commands = buildCommands(makeCtx({ hasActiveProject: true, openAllTasks: vi.fn(),
-      liveTrees: [{ id: 'live', name: 'Research' }], archivedTrees: [{ id: 'old', name: 'Archive' }] }));
+    const commands = buildCommands(makeCtx({ hasActiveProject: true, openAllTasks: vi.fn() }));
     expect(commands.filter((c) => c.group === 'nav').some((c) => /^open\b/i.test(c.label))).toBe(false);
     expect(commands.find((c) => c.id === 'nav.home')).toMatchObject({ label: 'Home', keys: expect.stringMatching(/H$/) });
     expect(commands.find((c) => c.id === 'nav.branches')?.label).toBe('Map as doc');
@@ -207,23 +216,6 @@ describe('the agent’s commands (DESIGN-v2 §1.2)', () => {
     expect(ids).toEqual(expect.arrayContaining(['companion.ask', 'companion.today', 'companion.new', 'companion.settings']));
     expect(ids).not.toContain('companion.check');
     expect(ids).not.toContain('companion.pause');
-  });
-});
-
-describe('thread commands', () => {
-  const base = makeCtx({
-    hasActiveProject: true,
-    activeTreeId: 't1',
-    liveTrees: [{ id: 't1', name: 'Research' }, { id: 't2', name: 'Planning' }],
-    archivedTrees: [{ id: 't3', name: 'Old' }],
-  });
-
-  it('includes archived switches that do not unarchive', () => {
-    const cmds = buildCommands(base);
-    const archived = cmds.find((c) => c.label === 'Archived thread ▸ Old')!;
-    archived.run();
-    expect(base.activateTree).toHaveBeenCalledWith('t3');
-    expect(base.unarchiveTree).not.toHaveBeenCalled();
   });
 });
 

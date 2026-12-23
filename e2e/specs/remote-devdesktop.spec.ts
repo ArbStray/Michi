@@ -82,7 +82,8 @@ for (const runtimes of [['codex', 'claude'], []]) {
       await page.getByRole('button', { name: /^Model settings:/ }).click();
       const picker = page.getByRole('dialog', { name: 'Model settings' });
       await expect(picker.getByRole('menuitemradio', { name: 'Codex', exact: true })).toBeVisible();
-      await page.getByRole('menuitemradio', { name: 'Claude Code', exact: true }).click();
+      await picker.getByRole('button', { name: 'Claude Code', exact: true }).click();
+      await picker.getByRole('menuitemradio', { name: 'Claude Code', exact: true }).click();
       await expect(picker.getByRole('menuitemradio', { name: 'Claude Code', exact: true })).toBeVisible();
       expect(runtimeChanges).toEqual(['claude']);
       await expect(editor).toHaveText('Draft for the remote workspace');

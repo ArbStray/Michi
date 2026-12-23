@@ -261,6 +261,35 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     assert.equal(asked.length, 0);
   });
 
+  test('a card a tool puts up gets the call\'s signal, so it closes when the call ends', async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const target = slot({ onAskUser: async (_questions: Question[], signal?: AbortSignal) => { signals.push(signal); return null; } });
+    const tools = (buildMcpServerForSlot(target) as any)._registeredTools as Registered;
+    const signal = new AbortController().signal;
+    const cards: Array<[string, unknown]> = [
+      ['ask_user', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] }],
+      ['update_user_instructions', { instructions: 'Reply in short sentences.' }],
+      ['spawn_branches', BRANCH],
+    ];
+    for (const [name, args] of cards) {
+      if (name === 'spawn_branches') michiWork();
+      const result = await tools[name]!.handler(args, { signal });
+      assert.equal(signals.length, 1, `${name} asks: ${result.content[0]?.text}`);
+      assert.equal(signals.pop(), signal, name);
+    }
+    const source = fs.readFileSync(path.join(__dirname, '../src/services/mcpServer.ts'), 'utf8');
+    assert.equal(source.match(/\(slot\.onAskUser[,)]/g), null, 'a tool asks through callAskUser, never the slot\'s channel itself');
+  });
+
+  test('an answer that arrives with the end of its call does not run the tool', async () => {
+    michiWork();
+    const stop = new AbortController();
+    const target = slot({ onAskUser: async (questions: Question[]) => { stop.abort(); return { [questions[0]!.question]: 'Run it' }; } });
+    const tools = (buildMcpServerForSlot(target) as any)._registeredTools as Registered;
+    await tools.spawn_branches!.handler(BRANCH, { signal: stop.signal });
+    assert.equal(spawned, 0);
+  });
+
   test('send_to_thread is not gated: its message carries the turn\'s outside content to the turn it starts', async () => {
     const started: StartRequestedSelfTurnArgs[] = [];
     threadMessaging(started);

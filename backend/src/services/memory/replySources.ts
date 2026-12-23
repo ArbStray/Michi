@@ -417,7 +417,7 @@ function* attribute(turn: AttributionTurn, snapshot?: NodeLedger | null): Genera
     if (deferred) yield;
     evaluated += 1;
     // The reply's own turn does not make what it repeats look common (it holds every term it repeats).
-    const matched = doc.workspace_id ? recallTurnMatch({ ownerUserId, workspaceId: doc.workspace_id, query, docId: doc.id, memo, excludeSelf: true }) : null;
+    const matched = doc.workspace_id ? recallTurnMatch({ ownerUserId, workspaceId: doc.workspace_id, query, docId: doc.id, memo, excludeSelf: true, terms }) : null;
     if (!matched || !replyAdds(matched, query, keys, replyTerms, userTerms)) continue;
     used.push(item);
   }

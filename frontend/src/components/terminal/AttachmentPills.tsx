@@ -54,7 +54,7 @@ export function AttachmentPills({ items, workspaceId }: Props) {
                 data-testid="attachment-thumb"
                 className="t-att-thumb-btn"
                 title={a.name}
-                onClick={(e) => setZoom({ src, filename: a.name, origin: e.currentTarget.querySelector('img') })}
+                onClick={(e) => setZoom({ src, filename: a.name, origin: e.currentTarget.querySelector<HTMLElement>('.cover-crop') })}
                 style={{
                   border: 'none',
                   padding: 0,
@@ -65,18 +65,9 @@ export function AttachmentPills({ items, workspaceId }: Props) {
                   lineHeight: 0,
                 }}
               >
-                <img
-                  src={src}
-                  alt={a.name}
-                  loading="lazy"
-                  onError={() => setBroken(prev => new Set(prev).add(src))}
-                  style={{
-                    width: 'var(--att-thumb-size, 160px)',
-                    height: 'var(--att-thumb-size, 160px)',
-                    objectFit: 'cover',
-                    display: 'block',
-                  }}
-                />
+                <span className="cover-crop" style={{ width: 'var(--att-thumb-size, 160px)', height: 'var(--att-thumb-size, 160px)' }}>
+                  <img src={src} alt={a.name} loading="lazy" onError={() => setBroken(prev => new Set(prev).add(src))} />
+                </span>
               </button>
             );
           })}

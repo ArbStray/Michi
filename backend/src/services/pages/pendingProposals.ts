@@ -9,6 +9,7 @@ export function pendingProposalCounts(pageIds: readonly string[]): Map<string, n
   const counts = new Map(ids.map((id) => [id, 0]));
   for (let offset = 0; offset < ids.length; offset += PAGE_BATCH_SIZE) {
     const batch = ids.slice(offset, offset + PAGE_BATCH_SIZE);
+    // INDEXED BY: on its own the planner reads every page change to index the pending ones, a few of thousands.
     const rows = getDb().prepare(`WITH requested(page_id) AS (VALUES ${batch.map(() => '(?)').join(',')}),
       pending(page_id,change_id) AS (
         SELECT r.page_id,c.id FROM requested r JOIN page_changes c ON c.page_id=r.page_id
@@ -16,7 +17,7 @@ export function pendingProposalCounts(pageIds: readonly string[]): Map<string, n
         UNION
         SELECT r.page_id,c.id FROM requested r
           JOIN page_database_refs ref ON ref.page_id=r.page_id
-          JOIN page_changes c ON c.database_id=ref.database_id
+          JOIN page_changes c INDEXED BY idx_page_changes_database_pending ON c.database_id=ref.database_id
           WHERE c.proposal_state='pending'
       )
       SELECT page_id,COUNT(*) AS count FROM pending GROUP BY page_id`).all(...batch) as Array<{ page_id: string; count: number }>;

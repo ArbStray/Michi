@@ -177,6 +177,55 @@ describe('ending the wait', () => {
   });
 });
 
+describe('two cards, or a card and a turn after it', () => {
+  const background = { autoContinue: { n: 1 } } as never;
+  const fact = (replyId: string) => `blocks:${encodeURIComponent(replyId)}`;
+  /** A turn Michi started, observed from its start; its reply shows `blocks`. */
+  const later = (service: AttentionService, turnId: string, blocks: unknown[]) => {
+    service.observeChatEvent(turnStart('n-1', turnId, background));
+    const replyId = completeTurnShowingBlocks('n-1', 'ws-a', turnId, blocks, background);
+    service.observeChatEvent(done('n-1', turnId));
+    return replyId;
+  };
+
+  test('once the newer card is skipped the older one asks again, by its own record, with the window that showed it', () => {
+    const { clock, feed, service } = setup();
+    const older = cardTurn(service, 'n-1', 'ws-a', 't1', [FORM]);
+    clock.advance(1_000);
+    const window = collect(feed, LOCAL);
+    const shown = service.snapshot(LOCAL)[0];
+    assert.equal(service.claim(LOCAL, shown.id, 'w-1')?.claimed, true);
+    const newer = later(service, 't2', [POLL]);
+    clock.advance(1_000);
+    assert.deepEqual(rows().map((row) => [row[1], row[4], row[5]]), [[fact(older), 'resolved', 'superseded'], [fact(newer), 'active', null]]);
+    answer('n-1', newer, 'cb-poll', { skip: true });
+    clock.advance(1_000);
+    assert.deepEqual(rows().map((row) => [row[1], row[4], row[5]]), [[fact(older), 'active', null], [fact(newer), 'resolved', 'answered']]);
+    const again = window.of('attention_notification').at(-1);
+    assert.deepEqual([again.id, again.claimedByWindowId], [shown.id, 'w-1'], 'its window does not show it twice');
+    answer('n-1', older, 'cb-form', { skip: true });
+    assert.deepEqual(service.snapshot(LOCAL), []);
+  });
+
+  test('a later turn that fails leaves the card its record; a turn that fails after showing a card is a failure', () => {
+    const { clock, service } = setup();
+    const waiting = cardTurn(service, 'n-1', 'ws-a', 't1', [FORM]);
+    clock.advance(1_000);
+    const fails = (nodeId: string, turnId: string) => service.observeChatEvent(ev('error', { nodeId, chatId: nodeId, turnId, message: 'boom' }));
+    service.observeChatEvent(turnStart('n-1', 't2', background));
+    fails('n-1', 't2');
+    clock.advance(1_000);
+    assert.deepEqual(rows(), [['node:n-1', fact(waiting), 'needs_input', 'question', 'active', null]]);
+
+    service.observeChatEvent(turnStart('n-2', 't3'));
+    completeTurnShowingBlocks('n-2', 'ws-a', 't3', [POLL]);
+    getDb().prepare("UPDATE turns SET status='error' WHERE turn_id='t3'").run();
+    fails('n-2', 't3');
+    clock.advance(1_000);
+    assert.deepEqual(rows().at(-1), ['node:n-2', 'failed:t3', 'failed', 'error', 'active', null]);
+  });
+});
+
 describe('a day and a month on', () => {
   test('it outlives the day other records expire after, while its card waits; the sweep checks it against the card', () => {
     const { clock, feed, service } = setup();
@@ -241,12 +290,12 @@ describe('a send_to_thread exchange', () => {
     assert.deepEqual(rows(), [['node:n-1', `blocks:${encodeURIComponent(replyId)}`, 'needs_input', 'question', 'active', null]]);
     const facts = getDb().prepare("SELECT completion_seq FROM nodes WHERE id = 'n-1'").get() as { completion_seq: number };
     assert.equal(facts.completion_seq, 0, 'a silent collaboration turn: not unread');
-    // A later silent turn's done does not raise the earlier reply's card again.
+    // A later silent reply without a card leaves the original question active.
     service.observeChatEvent(turnStart('n-1', 't2', message));
     completeTurn('n-1', 'ws-a', 't2', message);
     service.observeChatEvent(done('n-1', 't2'));
     clock.advance(1_000);
-    assert.deepEqual(rows().map((row) => [row[1], row[4], row[5]]), [[`blocks:${encodeURIComponent(replyId)}`, 'resolved', 'stale']]);
+    assert.deepEqual(rows().map((row) => [row[1], row[4], row[5]]), [[`blocks:${encodeURIComponent(replyId)}`, 'active', null]]);
   });
 });
 

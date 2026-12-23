@@ -10,6 +10,8 @@ export function agentRunNeedsYou(run: AgentRunDtoV1): boolean {
     && !(run.waitingReason === AgentRunWaitingReason.Permission && isDelegatedSubagentRun(run));
 }
 
+type Runs = Readonly<Record<string, LocatedAgentResource<AgentRunDtoV1>>>;
+
 interface ParentNodeIdLists {
   running: string[];
   needsYou: string[];
@@ -23,13 +25,11 @@ interface ParentNodeIdLists {
  * Background work drawer lists them (selectConversationAgentRuns): a Run
  * that a Run started speaks through that Run.
  */
-function agentRunParentNodeIds(
-  runs: Readonly<Record<string, LocatedAgentResource<AgentRunDtoV1>>> | undefined,
-): ParentNodeIdLists {
+function agentRunParentNodeIds(runs: Runs): ParentNodeIdLists {
   const running = new Set<string>();
   const needsYou = new Set<string>();
   const asksYou = new Set<string>();
-  for (const resource of Object.values(runs ?? {})) {
+  for (const resource of Object.values(runs)) {
     const run = resource.value;
     if (run.parentRunId || !run.parentNodeId || isAgentRunTerminal(run.status)) continue;
     // The remote API scopes parentNodeId for the renderer; a backend's own id is scoped here.
@@ -40,6 +40,17 @@ function agentRunParentNodeIds(
     if (run.waitingReason !== AgentRunWaitingReason.Permission) asksYou.add(nodeId);
   }
   return { running: [...running].sort(), needsYou: [...needsYou].sort(), asksYou: [...asksYou].sort() };
+}
+
+const NO_LISTS: ParentNodeIdLists = { running: [], needsYou: [], asksYou: [] };
+/** The lists of a store's Runs: every sidebar row and pane that reads them shares the one pass over all Runs. */
+const listsByRuns = new WeakMap<Runs, ParentNodeIdLists>();
+
+function parentNodeIdLists(runs: Runs | undefined): ParentNodeIdLists {
+  if (!runs) return NO_LISTS;
+  let lists = listsByRuns.get(runs);
+  if (!lists) listsByRuns.set(runs, lists = agentRunParentNodeIds(runs));
+  return lists;
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -64,7 +75,7 @@ interface AgentRunParentNodeIds {
  */
 export function useAgentRunParentNodeIds(): AgentRunParentNodeIds {
   const runs = useOptionalAgentDomain()?.state.runs;
-  const lists = useMemo(() => agentRunParentNodeIds(runs), [runs]);
+  const lists = parentNodeIdLists(runs);
   const runningKey = lists.running.join(SEPARATOR);
   const needsYouKey = lists.needsYou.join(SEPARATOR);
   const asksYouKey = lists.asksYou.join(SEPARATOR);

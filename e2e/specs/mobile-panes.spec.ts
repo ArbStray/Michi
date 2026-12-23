@@ -3,7 +3,7 @@ import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
 import { openSettings } from '../fixtures/shell';
 
-async function boot(page: Page, enterThread = true, fullRuntime = false) {
+async function boot(page: Page, enterThread = true, fullRuntime = false, reduceMotion = true) {
   await installMockApi(page, { custom: async route => {
     if (!fullRuntime || !new URL(route.request().url()).pathname.endsWith('/agent/status')) return false;
     await route.fulfill({ json: { runtime: 'kiro', label: 'Kiro', hasRequiredKey: true,
@@ -11,7 +11,7 @@ async function boot(page: Page, enterThread = true, fullRuntime = false) {
       availableRuntimes: [{ id: 'kiro', label: 'Kiro', available: true }] } });
     return true;
   } });
-  await page.addInitScript((fullRuntime) => {
+  await page.addInitScript(({ fullRuntime, reduceMotion }) => {
     localStorage.clear(); sessionStorage.clear();
     const ids = ['root', 'branch', 'nested', 'other'];
     const titles = ['Root note', 'Alternative plan', 'Implementation details', 'Separate tree'];
@@ -29,10 +29,10 @@ async function boot(page: Page, enterThread = true, fullRuntime = false) {
       edges: [{ source: 'root', target: 'branch' }, { source: 'branch', target: 'nested' }, { source: 'root', target: 'other', kind: 'link' }],
     }] }));
     localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1, sidebarView: 'structure', sidebarCollapsed: true,
-      sidebarExpanded: { workspaces: { phone: true }, threads: {}, branches: {} }, paneWidthMode: 'half', reduceMotion: true }));
+      sidebarExpanded: { workspaces: { phone: true }, threads: {}, branches: {} }, paneWidthMode: 'half', reduceMotion }));
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'phone::tree': ['root', 'branch'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'phone::tree': 'root' }));
-  }, fullRuntime);
+  }, { fullRuntime, reduceMotion });
   await page.goto('/');
   if (enterThread) {
     await openThreadFromSidebar(page, 'Root note');
@@ -103,6 +103,31 @@ test('phone uses the title menu and keeps pane drafts and scroll through switchi
   await page.setViewportSize({ width: 390, height: 844 });
   await assertOnePane(page, 'nested');
   expect(errors).toEqual([]);
+});
+
+for (const via of ['setting', 'system'] as const) test(`with reduced motion (${via}) a phone shows the conversation it opens at once`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (via === 'system') await page.emulateMedia({ reducedMotion: 'reduce' });
+  await boot(page, false, false, via === 'setting');
+  // Every frame from the tap on: the strip's one column already spans the screen, never easing in from 0.
+  await page.evaluate(() => {
+    const frames: number[][] = [];
+    (window as unknown as { stripFrames: number[][] }).stripFrames = frames;
+    const look = () => {
+      const strip = document.querySelector<HTMLElement>('.terminal-dashboard');
+      const pane = strip?.querySelector<HTMLElement>(':scope > [data-node-id="root"]');
+      if (strip && pane) frames.push([pane.getBoundingClientRect().width, strip.getBoundingClientRect().width, pane.getBoundingClientRect().left - strip.getBoundingClientRect().left]);
+      if (frames.length < 20) requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await openThreadFromSidebar(page, 'Root note');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stripFrames: number[][] }).stripFrames.length)).toBe(20);
+  const frames = await page.evaluate(() => (window as unknown as { stripFrames: number[][] }).stripFrames);
+  for (const [width, strip, left] of frames) {
+    expect(Math.abs(width - strip)).toBeLessThan(2);
+    expect(Math.abs(left)).toBeLessThan(2);
+  }
 });
 
 test('phone list supports Escape, outside dismissal, and active-tree isolation', async ({ page }) => {

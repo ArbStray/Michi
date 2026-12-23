@@ -137,7 +137,7 @@ export default function BranchRow({
       durable: !!(n?.title?.trim()),
       unread: !!n && isNodeUnread(n, focusedNodeId),
       pinnedAt: n?.pinnedAt,
-      updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? 0,
+      updatedAt: n?.lastAssistantAt ?? n?.messages[n.messages.length - 1]?.createdAt ?? n?.releasedLastMessageAt ?? 0,
     };
   }, [nodeId, focusedNodeId]);
   const { title, provisional, durable, unread, pinnedAt, updatedAt: nodeUpdatedAt } = useStructuralSelector(fieldsSelector, sameRowFields);

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
-import { areaButton, COMPOSER_EDITOR } from '../fixtures/shell';
+import { areaButton, COMPOSER_EDITOR, shownPhoneDrawer } from '../fixtures/shell';
 
 for (const view of ['activity', 'structure'] as const) {
   test(`${view}: content width stays fixed throughout sidebar toggles`, async ({ page }, info) => {
@@ -53,6 +53,6 @@ for (const view of ['activity', 'structure'] as const) {
     await expect(areaButton(page, 'settings')).toBeVisible();
     await page.screenshot({ path: info.outputPath(`${view}-narrow.png`) });
     await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-    await expect(inner).toHaveCount(0);
+    await expect(shownPhoneDrawer(page)).toHaveCount(0);
   });
 }

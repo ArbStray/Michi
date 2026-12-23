@@ -5,6 +5,7 @@ import { BotSettings, type BotSettingsProps } from './BotSettings';
 import { botDto, BOT_AGENT_STATUS, MICHI, RUNTIME_PROFILES, REVIEWER, SCOUT, WORKSPACES } from './botTestFixtures';
 import { useRuntimeCatalog } from '../../../hooks/useRuntimeCatalog';
 import type { AgentModelInfo, AgentStatus } from '../../../services/api';
+import { pickModel } from '../modelPickerTestUtils';
 
 const projects = vi.hoisted(() => ({ status: null as AgentStatus | null, connectionId: 'local' }));
 const catalogState = vi.hoisted(() => ({ loading: false, models: null as AgentModelInfo[] | null }));
@@ -19,6 +20,11 @@ vi.mock('../../../hooks/useRuntimeCatalog', async () => {
     return { ...value, models: catalogState.models ?? value.models, loading: catalogState.loading, waiting: false, error: null, retry: vi.fn() };
   }) };
 });
+vi.mock('../../../services/api/agentRuntime', async (original) => {
+  const { botCatalog } = await import('./botTestFixtures');
+  return { ...(await original<object>()), fetchRuntimeCatalog: vi.fn(async (runtime: string, provider?: string) => botCatalog(runtime, provider)) };
+});
+vi.mock('../../../services/api/modelPicker', async () => (await import('../modelPickerTestUtils')).modelPickerApiMock());
 
 beforeEach(() => {
   projects.status = BOT_AGENT_STATUS;
@@ -97,9 +103,9 @@ describe('BotSettings', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Diamond' }));
     fireEvent.click(screen.getByRole('radio', { name: 'Color 4' }));
     type(role(), 'Builds and tests.');
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Codex' }));
+    openPicker();
+    await pickModel('Codex', 'GPT 6.1 Sol');
+    await screen.findByRole('button', { name: /^Model Codex GPT 6\.1 Sol/ });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Workspace' }), { target: { value: 'ws-notes' } });
     expect(props.onSave).not.toHaveBeenCalled();
@@ -111,20 +117,17 @@ describe('BotSettings', () => {
       shape: 'diamond',
       color: 'c4',
       role: 'Builds and tests.',
-      runtime: RUNTIME_PROFILES[1],
+      runtime: { ...RUNTIME_PROFILES[1], reasoning: 'high' },
       defaultWorkspaceId: 'ws-notes',
     });
     expect(props.onClose).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])('refuses Save until the switched runtime catalog arrives (marked default: %s)', async (markedDefault) => {
+  it.each([true, false])('refuses Save without a model until the runtime catalog arrives (marked default: %s)', async (markedDefault) => {
     catalogState.loading = true;
     catalogState.models = [];
-    const { props, rerender } = settings();
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Pi' }));
-    fireEvent.keyDown(window, { key: 'Escape' });
+    const { props, rerender } = settings({ bot: botDto({ runtime: { runtimeId: 'pi', providerId: null, modelId: '', reasoning: null } }) });
+    type(role(), 'Plans.');
     fireEvent.click(save());
     expect(screen.getByRole('alert').textContent).toBe('Pick a model');
     const chip = screen.getByRole('button', { name: /^Model / });
@@ -143,7 +146,7 @@ describe('BotSettings', () => {
     expect(props.onSave).not.toHaveBeenCalled();
     fireEvent.click(save());
     await waitFor(() => expect(props.onSave).toHaveBeenCalledExactlyOnceWith({
-      expectRevision: 7,
+      expectRevision: 7, role: 'Plans.',
       runtime: { runtimeId: 'pi', providerId: null, modelId: markedDefault ? 'preferred' : 'first', reasoning: null },
     }));
   });
@@ -153,15 +156,14 @@ describe('BotSettings', () => {
       runtime: { runtimeId: 'pi', providerId: 'openai', modelId: 'openai-default', reasoning: 'high' },
     }) });
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select provider:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Anthropic' }));
+    await pickModel('Anthropic · Pi', 'Default model');
+    await waitFor(() => expect(within(picker).getByRole('menuitemradio', { name: 'Default model' }).getAttribute('aria-checked')).toBe('true'));
     expect(useRuntimeCatalog).toHaveBeenLastCalledWith(expect.objectContaining({
       connectionId: 'local', runtime: 'pi', provider: 'anthropic', pickerOpen: true,
     }));
-    const slider = within(picker).getByRole('slider', { name: 'Thinking effort' });
-    expect(slider.getAttribute('aria-valuetext')).toBe('Medium');
-    fireEvent.change(slider, { target: { value: '0' } });
-    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(within(picker).getByRole('menuitemradio', { name: 'High' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Low' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Model settings' })).toBeNull());
     expect(props.onSave).not.toHaveBeenCalled();
     fireEvent.click(save());
     await waitFor(() => expect(props.onSave).toHaveBeenCalledExactlyOnceWith({
@@ -172,16 +174,16 @@ describe('BotSettings', () => {
 
   it.each([
     { levels: ['low', 'high'] as const, reasoning: 'high' },
-    { levels: ['low', 'medium'] as const, reasoning: null },
-  ])('keeps the current reasoning only when the selected model offers it ($reasoning)', async ({ levels, reasoning }) => {
+    { levels: ['low', 'medium'] as const, reasoning: 'medium' },
+  ])('keeps the current reasoning, or the nearest the selected model offers ($reasoning)', async ({ levels, reasoning }) => {
     catalogState.models = [
       { id: 'opus-5.5', label: 'Opus 5.5', supportsReasoning: true, supportedReasoningLevels: ['low', 'high'] },
       { id: 'next', label: 'Next model', supportsReasoning: true, supportedReasoningLevels: [...levels] },
     ];
     const { props } = settings();
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: /^Next model/ }));
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Next model' }));
+    await screen.findByRole('button', { name: /^Model Claude Next model/ });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(props.onSave).not.toHaveBeenCalled();
     fireEvent.click(save());
@@ -193,8 +195,8 @@ describe('BotSettings', () => {
   it('clears reasoning when the selected model does not support it', async () => {
     const { props } = settings();
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: /^Haiku/ }));
+    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Haiku' }));
+    await screen.findByRole('button', { name: /^Model Claude Haiku/ });
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(save());
     await waitFor(() => expect(props.onSave).toHaveBeenCalledExactlyOnceWith({
@@ -276,8 +278,7 @@ describe('BotSettings', () => {
   it('keeps a model that is no longer on offer until another is picked', () => {
     settings({ bot: botDto({ runtime: { runtimeId: 'pi', providerId: 'openai', modelId: 'gpt-old' } }) });
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    expect(within(picker).getByRole('menuitemradio', { name: /gpt-old.*Current model/ })).toBeTruthy();
+    expect(within(picker).getByRole('menuitemradio', { name: 'gpt-old' }).getAttribute('aria-checked')).toBe('true');
     expect(save().hasAttribute('disabled')).toBe(true);
   });
 

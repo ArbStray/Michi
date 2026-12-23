@@ -23,7 +23,6 @@ import {
   type WatchConditionV1,
   isTerminalRunStatus as isTerminalUnifiedRunStatus,
   type RunSummaryV1,
-  validateDelegationPolicyBody,
   michiNodeLink,
 } from 'michi-shared';
 import { lastDeniedRunPermission, withPermissionDenial } from './runs/agentRunPermissionReview';
@@ -42,11 +41,12 @@ import {
   type AgentRunCaller,
 } from './agentRunInvocation';
 import type { AgentRunToolCallMeta, AgentRunToolInvoker, BridgeSpawnBranchesArgs, BranchResult, SpawnedBranch } from 'michi-runtime/internal/contract/tools';
-import type { ProposeDelegationPolicyResult } from '../services/delegationPolicies';
+import type { proposeDelegationPolicy } from '../services/delegationPolicies';
 import { callerWorkspaceCwd, resolveCaller } from '../services/runs/callerContext';
 import { scheduledSubagentRefusal, scheduledTurnAgentRuns, type ScheduledTurnAgentRuns } from '../services/scheduledJobs/agentRuns';
 import { chatBranchRunId } from '../services/runs/runSources';
 import { startRunElsewhere } from '../services/crossMachine/crossMachineWrites';
+import type { ReadyPickEntry } from '../services/multiModel/readyModels';
 import { MAX_BRANCHES_PER_CALL } from './toolBridge';
 
 // The Agent Run tool names and invoker live in michi-runtime
@@ -108,7 +108,9 @@ export interface DelegationPolicyPort {
   /** The runtimes a profile may name: those that run Agent Runs here. */
   runtimeIds(): readonly string[];
   effective(ownerUserId: string, nodeId: string): DelegationPolicyV1 | null;
-  propose(ownerUserId: string, nodeId: string, scope: DelegationScope, body: unknown): ProposeDelegationPolicyResult;
+  propose: typeof proposeDelegationPolicy;
+  /** Full catalogs behind list_ready_models, before its display limits. */
+  modelCatalogs?(ownerUserId: string): Promise<readonly ReadyPickEntry[]>;
 }
 
 export interface AgentRunToolBridgeDeps {
@@ -701,27 +703,34 @@ async function updateWatch(deps: AgentRunToolBridgeDeps, args: Record<string, un
   return { version: 1, watch: deps.repository.getWatch(deps.caller.ownerUserId, watchId) };
 }
 
-const PROPOSAL_NOTE = 'The user confirms or discards this policy on its card; nothing applies until they confirm. End your turn now.';
+const PROPOSAL_NOTE = 'The user confirms or discards this one-rule change on its card; other rules stay and nothing applies until they confirm. End your turn now.';
 
 function policyProblems(problems: readonly DelegationPolicyProblem[]): Error {
   return new Error(`The policy was not proposed:\n${problems.map((problem) => `- ${problem.path || 'policy'}: ${problem.message}. Fix: ${problem.fix}`).join('\n')}`);
 }
 
 /** Stores the chat's proposal as a draft for the user's card; it writes no policy. */
-function proposeDelegation(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>) {
-  if (deps.caller.kind !== 'conversation' || !deps.delegation) throw new Error('propose_delegation_policy is for a chat, whose user confirms the policy');
-  const scope = (args.scope ?? 'workspace') as DelegationScope;
-  if (!DELEGATION_SCOPES.includes(scope)) throw new Error(`scope must be one of: ${DELEGATION_SCOPES.join(', ')}`);
-  const validated = validateDelegationPolicyBody(args.policy);
-  if (!validated.ok) throw policyProblems(validated.problems);
+async function proposeDelegation(deps: AgentRunToolBridgeDeps, args: Record<string, unknown>) {
+  if (deps.caller.kind !== 'conversation' || !deps.delegation) throw new Error('propose_delegation_policy is for a chat, whose user confirms the rule change');
+  const scope = args.scope as DelegationScope | undefined;
+  if (scope !== undefined && !DELEGATION_SCOPES.includes(scope)) throw new Error(`scope must be one of: ${DELEGATION_SCOPES.join(', ')}`);
   const runtimeIds = deps.delegation.runtimeIds();
-  const unknown = Object.entries(validated.policy.profiles).filter(([, profile]) => !runtimeIds.includes(profile.runtimeId));
-  if (unknown.length) {
-    throw policyProblems(unknown.map(([name, profile]) => ({
-      path: `profiles.${name}.runtimeId`, message: `Runtime "${profile.runtimeId}" cannot run Agent Runs here`, fix: `Use one of: ${runtimeIds.join(', ')}`,
-    })));
-  }
-  const proposed = deps.delegation.propose(deps.caller.ownerUserId, deps.caller.parentNodeId, scope, validated.policy);
+  const catalogs = await deps.delegation.modelCatalogs?.(deps.caller.ownerUserId) ?? [];
+  const proposed = deps.delegation.propose(deps.caller.ownerUserId, deps.caller.parentNodeId, scope, args.change, undefined, (body) => {
+    const problems: DelegationPolicyProblem[] = [];
+    for (const [name, profile] of Object.entries(body.profiles)) {
+      if (!runtimeIds.includes(profile.runtimeId)) {
+        problems.push({ path: `profiles.${name}.runtimeId`, message: `Runtime "${profile.runtimeId}" cannot run Agent Runs here`, fix: `Use one of: ${runtimeIds.join(', ')}` });
+        continue;
+      }
+      const entry = catalogs.find(candidate => candidate.option.runtimeId === profile.runtimeId);
+      const models = entry ? [...entry.catalogs.values()].flat() : [];
+      if (profile.modelId && models.length && !models.some(model => model.modelId === profile.modelId)) {
+        problems.push({ path: `profiles.${name}.modelId`, message: `Model "${profile.modelId}" is not available on ${profile.runtimeId}`, fix: `Use one of: ${models.slice(0, 6).map(model => model.modelId).join(', ')}` });
+      }
+    }
+    return problems;
+  });
   if (proposed.ok) return { ...proposed.result, note: PROPOSAL_NOTE };
   if (proposed.code === 'invalid_policy') throw policyProblems(proposed.problems);
   throw new Error(proposed.code === 'assistant_chat'

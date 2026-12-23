@@ -13,7 +13,8 @@ test('scopes Workflows to the selected runtime and hides unavailable runtimes in
   await expect(page.getByRole('switch', { name: 'Workflows for Kiro' })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('button', { name: /^New chats/ }).click();
   const defaults = page.getByRole('dialog', { name: 'Model settings' });
-  await expect(defaults.getByRole('menuitemradio', { name: /Kiro Crew/ })).toHaveCount(0);
+  await expect(defaults.getByRole('button', { name: /Kiro Crew/ })).toHaveCount(0);
+  await defaults.getByRole('button', { name: 'Claude', exact: true }).click();
   await defaults.getByRole('menuitemradio', { name: 'Claude Sonnet 4.6', exact: true }).click();
   await expect(page.getByRole('switch', { name: /Workflows/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -21,5 +22,6 @@ test('scopes Workflows to the selected runtime and hides unavailable runtimes in
   await page.getByRole('button', { name: /^Model settings:/ }).click();
   const picker = page.getByRole('dialog', { name: 'Model settings' });
   await expect(picker.getByRole('menuitemradio', { name: 'Claude Sonnet 4.6', exact: true })).toBeVisible();
-  await expect(picker.getByRole('menuitemradio', { name: /Kiro Crew/ })).toHaveCount(0);
+  await expect(picker.getByRole('button', { name: 'Codex', exact: true })).toBeVisible();
+  await expect(picker.getByRole('button', { name: /Kiro Crew/ })).toHaveCount(0);
 });

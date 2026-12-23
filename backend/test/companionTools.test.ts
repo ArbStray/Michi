@@ -568,9 +568,9 @@ describe('the Companion\'s own tools', () => {
         { text: 'Done: snoozed "CR-1 needs attention" until 2026-11-05 10:42 (Thursday).', isError: false });
 
       assert.deepEqual(runChanges(checkin.runId), [
-        { target: `item:${item.id}`, action: 'snooze', before: { status: 'new', snoozedUntil: null, raised: null }, after: { status: 'snoozed', snoozedUntil: tomorrowNine, raised: null }, reason: 'Waiting on the reviewer' },
-        { target: `item:${item.id}`, action: 'restore', before: { status: 'snoozed', snoozedUntil: tomorrowNine, raised: null }, after: { status: 'seen', snoozedUntil: null, raised: null }, reason: 'The reviewer answered' },
-        { target: `item:${item.id}`, action: 'snooze', before: { status: 'seen', snoozedUntil: null, raised: null }, after: { status: 'snoozed', snoozedUntil: T0 + 90 * 60_000, raised: null }, reason: 'After the standup' },
+        { target: `item:${item.id}`, action: 'snooze', before: { version: 'v1', status: 'new', snoozedUntil: null, raised: null }, after: { version: 'v1', status: 'snoozed', snoozedUntil: tomorrowNine, raised: null }, reason: 'Waiting on the reviewer' },
+        { target: `item:${item.id}`, action: 'restore', before: { version: 'v1', status: 'snoozed', snoozedUntil: tomorrowNine, raised: null }, after: { version: 'v1', status: 'seen', snoozedUntil: null, raised: null }, reason: 'The reviewer answered' },
+        { target: `item:${item.id}`, action: 'snooze', before: { version: 'v1', status: 'seen', snoozedUntil: null, raised: null }, after: { version: 'v1', status: 'snoozed', snoozedUntil: T0 + 90 * 60_000, raised: null }, reason: 'After the standup' },
       ]);
       assert.deepEqual(checkinWritesOf(checkin.turnId), [{ kind: 'item', id: item.id, applied: 3, proposed: 0, action: 'snooze', reason: 'After the standup' }]);
       assert.deepEqual(emitted, ['items', 'items', 'items']);
@@ -601,7 +601,7 @@ describe('the Companion\'s own tools', () => {
       assert.deepEqual(await call('companion_update_item', note, { itemId: item.id, action: 'lower', reason: 'Again' }),
         { text: 'Nothing changed: "CR-1 needs attention" is not raised.', isError: false });
 
-      const raised = { status: 'new' as const, snoozedUntil: null, raised: 'Its reviewer is waiting on you' };
+      const raised = { version: 'v1', status: 'new' as const, snoozedUntil: null, raised: 'Its reviewer is waiting on you' };
       assert.deepEqual(runChanges(checkin.runId), [
         { target: `item:${item.id}`, action: 'raise', before: { ...raised, raised: null }, after: raised, reason: 'Its reviewer is waiting on you' },
         { target: `item:${item.id}`, action: 'lower', before: raised, after: { ...raised, raised: null }, reason: 'They answered it' },
@@ -667,26 +667,26 @@ describe('the Companion\'s own tools', () => {
       assert.equal(getItem(item.id)?.status, 'seen');
     });
 
-    test('a check-in changes at most ten Today items; one it changed may change again; another check-in has its own ten; Undo all reverses them', async () => {
-      assert.match(toolNamed('companion_update_item').description, /at most 10 items/);
-      const items = Array.from({ length: 12 }, (_, index) => upsertItem(draft(`cr:CR-${index}`, { title: `CR-${index}` }), T0).item);
+    test('a check-in changes at most fifty Today items; one it changed may change again; another check-in has its own fifty; Undo all reverses them', async () => {
+      assert.match(toolNamed('companion_update_item').description, /at most 50 items/);
+      const items = Array.from({ length: 52 }, (_, index) => upsertItem(draft(`cr:CR-${index}`, { title: `CR-${index}` }), T0).item);
       const checkin = hiddenTurn();
-      for (const item of items.slice(0, 10)) {
+      for (const item of items.slice(0, 50)) {
         assert.equal((await call('companion_update_item', ctx(checkin), { itemId: item.id, action: 'dismiss', reason: 'Merged' })).isError, false, item.id);
       }
-      assert.deepEqual(await call('companion_update_item', ctx(checkin), { itemId: items[10]!.id, action: 'dismiss', reason: 'Merged' }),
-        { text: 'REFUSED: a check-in changes at most 10 Today items; mention the rest in your message.', isError: true });
-      assert.equal(getItem(items[10]!.id)?.status, 'new');
+      assert.deepEqual(await call('companion_update_item', ctx(checkin), { itemId: items[50]!.id, action: 'dismiss', reason: 'Merged' }),
+        { text: 'REFUSED: a check-in changes at most 50 Today items; mention the rest in your message.', isError: true });
+      assert.equal(getItem(items[50]!.id)?.status, 'new');
       assert.equal((await call('companion_update_item', ctx(checkin), { itemId: items[0]!.id, action: 'restore', reason: 'Reopened' })).isError, false,
         'an item it already changed may change again');
-      assert.equal(checkinWritesOf(checkin.turnId).length, 10);
-      assert.equal((await call('companion_update_item', ctx(hiddenTurn()), { itemId: items[11]!.id, action: 'dismiss', reason: 'Merged' })).isError, false);
+      assert.equal(checkinWritesOf(checkin.turnId).length, 50);
+      assert.equal((await call('companion_update_item', ctx(hiddenTurn()), { itemId: items[51]!.id, action: 'dismiss', reason: 'Merged' })).isError, false);
       // The user's own turn has no such limit.
-      assert.equal((await call('companion_update_item', ctx(userTurn('turn-user-1')), { itemId: items[10]!.id, action: 'dismiss' })).isError, false);
+      assert.equal((await call('companion_update_item', ctx(userTurn('turn-user-1')), { itemId: items[50]!.id, action: 'dismiss' })).isError, false);
 
       const undone = undoCompanionRun(checkin.runId, T0 + HOUR)!;
       assert.deepEqual([undone.undone, undone.conflicts], [true, []]);
-      for (const item of items.slice(0, 10)) assert.equal(getItem(item.id)?.status, 'new', item.id);
+      for (const item of items.slice(0, 50)) assert.equal(getItem(item.id)?.status, 'new', item.id);
     });
   });
 

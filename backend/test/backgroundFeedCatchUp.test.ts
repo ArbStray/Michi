@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { StatementSync } from 'node:sqlite';
 import { after, before, describe, test } from 'node:test';
 import express from 'express';
 import { NO_APPLIED_TURN_CURSOR } from 'michi-shared';
@@ -169,6 +170,44 @@ describe('durable cursors over HTTP', () => {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatIds: 'n-ran' }),
     });
     assert.equal(invalid.status, 400);
+  });
+
+  // A window sends every chat of the workspace it shows, thousands, each time it
+  // comes to the front: five statements a chat held the event loop ~200 ms.
+  test('one cursor read runs a fixed number of statements, however many chats it names', async (t) => {
+    const base = await listen(t);
+    let statements = 0;
+    for (const method of ['get', 'all'] as const) {
+      const original = StatementSync.prototype[method] as (...args: unknown[]) => unknown;
+      t.mock.method(StatementSync.prototype, method, function (this: StatementSync, ...args: unknown[]) {
+        statements += 1;
+        return original.apply(this, args);
+      });
+    }
+    const ask = async (chatIds: string[]) => {
+      statements = 0;
+      const response = await fetch(`${base}/chats/background/cursors`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatIds }),
+      });
+      const { cursors } = await response.json() as { cursors: Record<string, unknown> };
+      return { ids: Object.keys(cursors), statements };
+    };
+    const one = await ask(['n-ran']);
+    const many = await ask(['n-ran', 'n-new', 'n-heavy']);
+    assert.deepEqual(one.ids, ['n-ran']);
+    assert.deepEqual(many.ids, ['n-ran', 'n-heavy']);
+    assert.equal(many.statements, one.statements);
+  });
+
+  test('a check-in is left out of the cursors by its id or its recorded purpose', async (t) => {
+    const base = await listen(t);
+    getDb().prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('assistant:purpose:n-heavy', 'companion');
+    t.after(() => { getDb().prepare('DELETE FROM meta WHERE key = ?').run('assistant:purpose:n-heavy'); });
+    const response = await fetch(`${base}/chats/background/cursors`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatIds: ['n-ran', 'n-heavy', 'acp-heavy', 'n-cmph-1'] }),
+    });
+    assert.deepEqual(await response.json(), { cursors: { 'n-ran': { turnId: 'turn-9', seq: 12, nodeId: 'n-ran' } } });
   });
 
   test('cloud mode answers only an authenticated owner', async (t) => {

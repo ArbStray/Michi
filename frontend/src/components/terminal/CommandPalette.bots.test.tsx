@@ -25,7 +25,7 @@ vi.mock('../../state/chatStore', () => ({
     activeProject: { id: 'workspace-1', name: 'Workspace A', trees: [], activeTreeId: null },
     projects: [
       { id: 'workspace-1', name: 'Workspace A', trees: [] },
-      { id: 'workspace-2', name: 'Workspace B', chatIds: ['task-session'], createdAt: 1, activeTreeId: 't1',
+      { id: 'workspace-2', name: 'Workspace B', chatIds: ['task-session'], edges: [], createdAt: 1, activeTreeId: 't1',
         trees: [{ id: 't1', rootNodeId: 'task-session', name: 'Fix phone keyboard', createdAt: 1, lastActiveAt: 9 }] },
     ],
     selection: new Set<string>(),

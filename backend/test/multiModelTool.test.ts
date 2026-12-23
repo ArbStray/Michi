@@ -33,6 +33,7 @@ import { buildPiTools } from '../src/agents/pi/piTools';
 import { loadPiTypebox } from '../src/agents/pi/piAi';
 import { McpSlotRegistry, buildMcpServerForSlot } from '../src/services/mcpServer';
 import { classifyToolTrust, MICHI_TOOL_NAMES } from '../src/services/turnTrust';
+import { caller, FakeSteps, makeService, runOf, setupDb, until } from './helpers/scriptWorkflows';
 import { ensureAssistant } from '../src/assistant/store';
 import { chatOwner, runOwner } from './helpers/owners';
 
@@ -167,23 +168,24 @@ describe('catalog entries', () => {
     assert.deepEqual(Object.keys(propose.parameters.object).sort(), ['reviewRounds', 'sharedContext', 'sharedPrompt', 'threads', 'title']);
   });
 
-  test('the tool is today\'s, byte for byte (workflow plans, which changed it, were retired); the kill switch removes it', () => {
+  test('the tool catalog changes deliberately; the kill switch removes it', () => {
     const propose = () => listEnabledBuiltinTools().find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL);
     const today = BUILTIN_TOOLS.find((tool) => tool.name === PROPOSE_MULTI_MODEL_PLAN_TOOL)!;
     // Pinned so a change to what an agent sees of the tool is deliberate (2026-11-26: branches answer independently, a synthesis compares them;
-    // 2026-12-10: answering branches inherit chat permissions and the synthesis reads only).
-    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), '452da7211da78c0f3e9173b00fc52c2f4ef362c4dfce3a5c75007162b0037e95');
+    // 2026-12-10: answering branches inherit chat permissions and the synthesis reads only;
+    // owner 2026-12-21: workflows start at once unless approval is needed).
+    assert.equal(createHash('sha256').update(JSON.stringify(today)).digest('hex'), '1345e76a0553c4822b08696690ebd35e02cde45c6edac5f77430835593be6efc');
     assert.equal(propose(), today);
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     assert.equal(propose(), undefined);
   });
 
   test('the kill switch removes both tools, with every other gate on too', () => {
-    // Web search (Railway), scheduling, skills and Agent Runs all on: every built-in but the Workflows toggle's list_workflows.
+    // Web search (Railway), scheduling, skills and Agent Runs all on: every built-in but the Workflows toggle's list_workflows and save_workflow.
     for (const key of ['MICHI_CLOUD', 'MICHI_SCHEDULED_JOBS', 'MICHI_WEB_SEARCH_ENABLED', 'MICHI_DISABLE_MULTI_MODEL']) setEnv(key, undefined);
     setEnv('RAILWAY_PROJECT_ID', 'test-project');
     customAgentsFeature.apply({ enableAgentRuns: true });
-    assert.deepEqual(listEnabledBuiltinTools(), BUILTIN_TOOLS.filter((tool) => tool.name !== 'list_workflows'));
+    assert.deepEqual(listEnabledBuiltinTools(), BUILTIN_TOOLS.filter((tool) => tool.name !== 'list_workflows' && tool.name !== 'save_workflow'));
     setEnv('MICHI_DISABLE_MULTI_MODEL', '1');
     const fast = listEnabledBuiltinTools().map((tool) => tool.name as string);
     for (const name of NAMES) assert.ok(!fast.includes(name), name);
@@ -365,6 +367,35 @@ describe('tool surfaces', () => {
     assert.ok(catalogs.assistant.length > 0, 'the assistant profile gets its own catalog');
     for (const [kind, tools] of Object.entries(catalogs)) {
       for (const name of NAMES) assert.ok(!tools.some((tool: any) => tool.name === name), `${kind}: ${name}`);
+    }
+  });
+});
+
+
+describe('Compare automatic workflow start', () => {
+  before(() => setupDb());
+  test('returns started after the builtin actually starts, without an added-role escalation', async () => {
+    process.env.MICHI_COMPARE_ON_WORKFLOW = '1';
+    const { service, hub } = makeService(new FakeSteps(() => 'answer'), { turnOrigin: () => ({ kind: 'user', typed: null }) });
+    try {
+      const from = caller();
+      const result = await proposeMultiModelPlanTool({ ...CALLER, ...from, runtimeSessionId: from.nodeId }, {
+        threads: [{ runtime: 'codex', model: 'gpt', prompt: 'Which approach?' }],
+      }, {}, recordingPort(), {
+        propose: service.propose.bind(service), run: service.runTemplate.bind(service), refusal: () => null,
+      });
+      const started = JSON.parse(text(result));
+      assert.equal(started.status, 'started');
+      assert.equal(started.engine, 'workflow');
+      assert.match(started.next, /branches are answering now/);
+      assert.match(started.next, /End your turn/);
+      assert.match(started.next, /do not rewrite/);
+      assert.doesNotMatch(started.next, /presses Start/);
+      await until(() => runOf(hub, started.runId).status === 'completed', 'Compare to complete');
+      assert.equal(runOf(hub, started.runId).startedBy?.by, 'agent');
+    } finally {
+      await service.close();
+      process.env.MICHI_COMPARE_ON_WORKFLOW = '0';
     }
   });
 });

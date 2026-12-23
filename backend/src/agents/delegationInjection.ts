@@ -86,6 +86,7 @@ export function delegationBlock(policy: DelegationPolicyV1, options: { workspace
   return [
     `Delegation policy (the ${policy.scope} setting the user confirmed; it replaces any given earlier in this conversation):`,
     ...rules,
+    'To change a route, propose_delegation_policy takes one change: {upsert: {taskClass, profile, access}} or {remove: taskClass}. Other rules stay. The default scope is this policy’s layer. The review taskClass also routes conversations Today opens to review a CR. Built-in subagent mode and limits are Settings-only. Use runtime and model ids from list_ready_models.',
     ...(options.workspaceIsGit === false ? ['This workspace is not a Git repository: Runs that write here work in place in the workspace folder, one at a time per folder, with no worktree to review.'] : []),
     'Runs are for work of these classes that is long, splits into parallel parts, or would crowd this conversation. Do quick work yourself, and work that needs this session’s own access (credentials, tickets, the user’s approvals). When you hand work off, use these Runs'
       + (policy.nativeSubagents === 'redirect' ? '; never use your own subagent tool for it.' : ', not your own subagent tool.')

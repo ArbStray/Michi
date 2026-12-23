@@ -9,7 +9,7 @@
  */
 import { isSystemWorkspaceSettings, type ManageThreadsCommand, type ThreadOperation } from 'michi-shared';
 import { anyCheckinNode } from '../assistant/identity';
-import { deletionGroupNodes, getNode, getWorkspace, listNodes, listTrees } from '../services/dbRepository';
+import { deletionGroupNodes, getNode, getWorkspace, listTreeNodes, listTrees } from '../services/dbRepository';
 import { isTemporaryChat } from '../services/memory/temporaryChat';
 import { userSentRunningTurn } from '../services/turnGuard';
 import { urlOpenRequests } from '../services/urlOpenRequests';
@@ -58,7 +58,7 @@ function resolve(caller: ManageThreadsCaller, input: Record<string, unknown>): M
   if (!tree || !root || root.workspace_id !== workspace.id || root.kind !== 'chat') {
     throw new Error('Use a thread id (not a node id) from list_threads in this workspace.');
   }
-  const members = listNodes(workspace.id, caller.ownerUserId ?? undefined).filter(n => n.tree_id === tree.id);
+  const members = listTreeNodes(workspace.id, tree.id, caller.ownerUserId ?? undefined);
   if (anyCheckinNode(members.map(n => n.id)) || members.some(n => isTemporaryChat(n.id))) {
     throw new Error('Check-in, assistant and temporary threads cannot be managed.');
   }

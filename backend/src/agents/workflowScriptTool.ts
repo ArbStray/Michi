@@ -1,11 +1,11 @@
 /**
  * `propose_workflow` (Settings › Experimental › Workflows): a chat agent
  * proposes a workflow script; Michi checks it (services/workflows/scriptMeta.ts)
- * and shows a plan card in the chat, which the user starts. A script with
- * problems is answered with each one's path and fix, and nothing is created.
- * `run_workflow` runs a saved template by name (and `/name` has the agent
- * call it): a trusted recipe starts at once, any other shows its plan card
- * (design §9, services/workflows/directRun.ts).
+ * and starts it, or shows a plan card the user starts when approval is
+ * needed. A script with problems is answered with each one's path and fix,
+ * and nothing is created. `run_workflow` runs a saved template by name (and
+ * `/name` has the agent call it). Both decide in one place (design §9,
+ * services/workflows/directRun.ts), and their result says which happened.
  *
  * This module imports no database and no service: the script workflow
  * service reaches it through WorkflowScriptToolPort, configured once at boot
@@ -32,8 +32,8 @@ export interface WorkflowScriptToolError {
 }
 
 export interface WorkflowScriptToolPort {
-  propose(caller: WorkflowScriptToolCaller, args: unknown): Promise<WorkflowScriptProposalV1>;
-  /** run_workflow: the saved template `args.name` of the chat's library, started when trusted, else on its plan card. */
+  propose(caller: WorkflowScriptToolCaller, args: unknown): Promise<WorkflowScriptProposalV1 | WorkflowScriptStartedV1>;
+  /** run_workflow: the saved template `args.name` of the chat's library. */
   run(caller: WorkflowScriptToolCaller, args: unknown): Promise<WorkflowScriptProposalV1 | WorkflowScriptStartedV1>;
   /** The refusal an error is, or null for a backend fault. */
   refusal(error: unknown): WorkflowScriptToolError | null;
@@ -72,7 +72,7 @@ async function answer(port: WorkflowScriptToolPort | null, call: (port: Workflow
   }
 }
 
-/** Handler of propose_workflow: creates (or revises) the proposed run and returns at once; the user starts it. */
+/** Handler of propose_workflow: starts the run or revises its waiting plan and returns at once. */
 export function proposeWorkflowTool(
   caller: WorkflowScriptToolCaller,
   args: unknown,
@@ -81,7 +81,7 @@ export function proposeWorkflowTool(
   return answer(port, (configured) => configured.propose(caller, args));
 }
 
-/** Handler of run_workflow: a saved template by name, started at once when trusted, else on its plan card. */
+/** Handler of run_workflow: a saved template by name, subject to the shared approval decision. */
 export function runWorkflowTool(
   caller: WorkflowScriptToolCaller,
   args: unknown,

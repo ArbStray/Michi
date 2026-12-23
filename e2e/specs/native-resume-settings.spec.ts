@@ -53,6 +53,7 @@ test('Model settings retain Native Resume and Native Fork independently for each
   const pickRuntime = async (name: string) => {
     await chip.click();
     const defaults = page.getByRole('dialog', { name: 'Model settings' });
+    await defaults.getByRole('button', { name, exact: true }).click();
     await defaults.getByRole('menuitemradio', { name, exact: true }).click();
     // The chosen runtime stays in this list until Esc closes it.
     await expect(defaults.getByRole('menuitemradio', { name, exact: true })).toBeVisible();

@@ -12,7 +12,7 @@
 
 | 能力 | 实现 | 验证及环境 | 证据 |
 |---|---|---|---|
-| 开关：Settings › Experimental › Claude Code Mode，本机设置（`claudeCodeMode`，只有 Michi 应用能改）；改动后 warm pool 立即换成新模式的进程 | 已实现 | 单元 + 隔离实例 | `ExperimentalPane.test.tsx`、[验证记录](../validation/2026-12-06-claude-code-mode.md) |
+| 开关：Settings › Experimental › Claude Code Mode，本机设置（`claudeCodeMode`，只有 Michi 应用能改）；改动后 warm pool 立即换成新模式的进程 | 已实现 | 单元 + 隔离实例 | `ExperimentalPane.test.tsx` |
 | 开启方式：flag settings 的 `env` 块（`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`），CLI 不读进程环境；Michi 每次 spawn 显式写 `1` 或 `0`，并从子进程环境里去掉同名变量 | 已实现 | 单元 + 真实 CLI 探针 + 隔离实例（进程 argv） | `claudeSdkTransport.test.ts` |
 | 恢复：resume 和 fork 时读源 transcript 的 `repl-mode` 记录，按源会话的模式启动（CLI 拒绝不开 Code Mode 去恢复 Code Mode 会话）；非 Code Mode 会话在开关打开后仍按原模式恢复 | 已实现 | 单元 + 隔离实例（关开关后恢复、开开关后恢复、重启后端） | `claudeCodeMode.test.ts` |
 | 历史 fork（Branch from here）：子 transcript 带上源会话最后的 `repl-mode` 和 `api-request-route` 记录（Bedrock 上缺后者 CLI 会拒绝） | 已实现 | 单元（真实 SDK fork）+ 隔离实例 | 同上 |
@@ -28,7 +28,7 @@
 
 ## 调查与验证
 
-- 2026-12-06 验证：[validation/2026-12-06-claude-code-mode.md](../validation/2026-12-06-claude-code-mode.md)（CLI 2.1.337、SDK 0.3.306、Bedrock；探针、自动化、隔离实例端到端）。
+- 2026-12-06 验证（CLI 2.1.337、SDK 0.3.306、Bedrock；探针、自动化、隔离实例端到端）。
 - 已知与本功能无关的失败：`backend/test/mcpCatalogParity.test.ts`（`external_list_tools missing in real MCP listTools`）在未修改的 dev 上同样失败。
 
 下一步：在真实使用中观察脚本行的可读性，以及哪些模型被静默跳过；需要时在 picker 里标出不支持的模型。

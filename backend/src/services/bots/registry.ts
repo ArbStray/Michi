@@ -12,6 +12,7 @@ import { BOT_OPEN_WORK_STATES, queueBotProfileChange, writeBotPermission } from 
 import { validateBotInput, validateBotRuntime, botNameKey } from './registry/validation';
 import { BotError, type BotCaller, type BotNodeResolver, type BotRegistry } from './contract';
 import { botEvents } from './events';
+import { refreshBotOption } from './tasks';
 
 interface BotRow {
   id: string; owner_user_id: string; name: string; role_text: string;
@@ -213,6 +214,7 @@ export const botRegistry: BotRegistry = {
           previous.builtin ? null : valid.color, valid.defaultWorkspaceId, JSON.stringify(valid.runtime),
           valid.permissionTier, valid.memoryMode, memory, JSON.stringify(valid.readExclusions), Date.now(), id, owner, input.expectRevision);
       if (changed.changes !== 1) throw new BotError('conflict', 'Bot settings changed; reload them');
+      if (valid.name !== previous.name) refreshBotOption(owner, id, valid.name);
       // D1: every conversation of the Bot follows its settings from its next
       // message. A task with open work finishes on what it started with and
       // follows when that episode ends (tasks.ts, followBotSettings).

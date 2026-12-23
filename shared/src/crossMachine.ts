@@ -1,3 +1,5 @@
+import type { DelegationAccessInput } from './delegationPolicy';
+
 /**
  * Cross-machine reads and writes (docs/features/cross-machine-collaboration.md,
  * P0 and P1): what one Michi backend asks another over the saved connection,
@@ -9,6 +11,11 @@
 
 /** Bumped only by a change an older target cannot answer. */
 export const PEER_PROTOCOL_VERSION = 1;
+
+/** Machine-local policy for new incoming chats, Agent Runs and scheduled jobs. */
+export interface CrossMachineSettings {
+  requireApproval: boolean;
+}
 
 /** The read operations, named after the tools they serve. */
 export const PEER_READ_OPERATIONS = [
@@ -23,8 +30,8 @@ export function isPeerReadOperation(value: unknown): value is PeerReadOperation 
 /**
  * Writes. P1: a message to a thread that already has a conversation, and a new
  * thread with its first message. P2: an Agent Run, and a scheduled job, in one
- * of the target's workspaces. Everything new asks the target's user first
- * (Deny / Allow once). A target that lists any also answers /request (a write
+ * of the target's workspaces. New work asks the target's user first only when
+ * that machine enables requireApproval. A target that lists any also answers /request (a write
  * by its request id) and /replies (the caller's reply queue); a caller sends
  * an operation only to a target whose handshake lists it.
  */
@@ -51,6 +58,8 @@ export interface PeerCapabilitiesV1 {
   /** The target's host name, for display. */
   machineName: string;
   operations: PeerOperation[];
+  /** Accepts every delegationAccessOf input. Absent: the old read/scoped_write/write Run schema. */
+  runAccessTiers?: true;
 }
 
 export interface PeerReadRequestV1 {
@@ -102,7 +111,7 @@ export interface PeerReadResponseV1 {
  * answering as a different machine than the one recorded (machine_changed).
  */
 export type PeerReachability =
-  | { status: 'ready'; connectionId: string; name: string; machineId: string; machineName: string; operations: PeerOperation[] }
+  | { status: 'ready'; connectionId: string; name: string; machineId: string; machineName: string; operations: PeerOperation[]; runAccessTiers?: true }
   | { status: 'unsupported' | 'unreachable' | 'machine_changed'; connectionId: string; name: string; reason: string };
 
 // ── P1: writes, their records and the reply queue ──────────────────────────
@@ -138,7 +147,7 @@ export interface PeerRunArgsV1 {
    * As spawn_agent takes it (read, worktree, folder, full; an older write
    * value too): the target checks it against its own rule.
    */
-  access?: string;
+  access?: DelegationAccessInput;
   /** With worktree or folder: folders relative to the target workspace. */
   writable?: string[];
 }

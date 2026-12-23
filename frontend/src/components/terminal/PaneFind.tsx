@@ -1,3 +1,4 @@
+import { readingBlockAt } from './readingPosition';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { usePaneVisibilityTransition } from './paneStatusMotion';
 import { smoothScrollBehavior } from '../../hooks/useReducedMotion';
@@ -44,12 +45,18 @@ export interface PaneFindProps {
 // One highlight name for every pane: find closes when its pane loses focus,
 // so two panes rarely paint at once, and then the latest wins.
 const HIGHLIGHT_NAME = 'pane-find';
+/** The match the counter names. */
+const ACTIVE_NAME = 'pane-find-active';
 
 export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNonce, olderHistory, onLoadOlder, onSearch, searched }: PaneFindProps) {
   const animateOpen = usePaneVisibilityTransition(open);
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
   const [currentIdx, setCurrentIdx] = useState(0);
+  /** The query whose first match is still to be picked, and the matches of the one before it. */
+  const startRef = useRef<{ query: string; stale: Range[] | null }>({ query: '', stale: null });
+  /** Whether the reader went to a match of this query yet: the first step goes to the current one. */
+  const visitedRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelVisitRef = useRef<(() => void) | null>(null);
   const searchedQuery = onSearch ? searched ?? '' : debounced;
@@ -105,15 +112,41 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
     highlights.set(HIGHLIGHT_NAME, new Highlight(...matches));
     return () => { highlights.delete(HIGHLIGHT_NAME); };
   }, [matches]);
+  useEffect(() => {
+    const highlights = typeof CSS === 'undefined' ? undefined : (CSS as unknown as { highlights?: Map<string, Highlight> }).highlights;
+    const range = matches[Math.min(currentIdx, matches.length - 1)];
+    if (!highlights || typeof Highlight === 'undefined' || !range) return;
+    highlights.set(ACTIVE_NAME, Object.assign(new Highlight(range), { priority: 1 }));
+    return () => { highlights.delete(ACTIVE_NAME); };
+  }, [matches, currentIdx]);
 
   useEffect(() => () => cancelVisitRef.current?.(), []);
 
-  // A new query starts from its first match. Typing only updates the
-  // highlight and counter; scrolling waits for Enter or the
-  // prev/next buttons. A transcript change (a streaming reply) keeps the place.
+  // A new query starts from the first match at or below the top of the view, so
+  // the first Enter goes on from where the reader is. Typing only updates the
+  // highlight and counter; scrolling waits for Enter or the prev/next
+  // buttons. A transcript change (a streaming reply) keeps the place.
   useEffect(() => {
-    setCurrentIdx(0);
-  }, [searchedQuery]);
+    const start = startRef.current;
+    if (start.query !== searchedQuery) {
+      startRef.current = { query: searchedQuery, stale: matches };
+      visitedRef.current = false;
+      return;
+    }
+    const root = rootRef.current;
+    if (!root || !start.stale || matches === start.stale || matches.length === 0) return;
+    start.stale = null;
+    const edge = root.getBoundingClientRect().top;
+    const passage = readingBlockAt(root, edge);
+    const at = matches.findIndex((range) => {
+      const { startContainer } = range;
+      // Its own line: a long paragraph across the edge has matches above it.
+      if (startContainer.parentElement?.offsetHeight) return range.getBoundingClientRect().bottom > edge;
+      // In a shut fold: by its place in the transcript.
+      return !!passage && !!(passage.compareDocumentPosition(startContainer) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    setCurrentIdx(Math.max(at, 0));
+  }, [searchedQuery, matches, rootRef]);
 
   if (!open) return null;
 
@@ -121,7 +154,8 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
 
   function go(delta: number) {
     if (matches.length === 0) return;
-    const next = (current + delta + matches.length) % matches.length;
+    const next = delta > 0 && !visitedRef.current ? current : (current + delta + matches.length) % matches.length;
+    visitedRef.current = true;
     setCurrentIdx(next);
     let range = matches[next];
     // A match in a shut block opens it and the blocks around it first, in
@@ -152,6 +186,8 @@ export default function PaneFind({ open, rootRef, onClose, onVisitMatch, focusNo
           if (isImeComposing(e)) return;
           if (e.key === 'Escape') {
             e.preventDefault();
+            // The composer has the keyboard once this closes: its Esc is another key press.
+            e.stopPropagation();
             onClose();
           } else if (e.key === 'Enter') {
             e.preventDefault();
@@ -184,7 +220,11 @@ const FIND_CSS = `
 /* CSS Custom Highlight API rule for ⌘F per-pane find. Keep this runtime-injected
    so Lightning CSS does not warn on the valid ::highlight() pseudo-element. */
 ::highlight(pane-find) {
-  background-color: color-mix(in srgb, var(--term-select) 38%, transparent);
+  background-color: color-mix(in srgb, var(--term-select) 26%, transparent);
+}
+::highlight(pane-find-active) {
+  background-color: var(--term-select);
+  color: var(--term-bg);
 }
 .t-pane-find {
   position: absolute; top: 8px; right: 8px;

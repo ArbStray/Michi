@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatNodeState } from './chatTypes';
 import { buildBranchChildrenOf } from './tree';
-import { firstOverviewSentence, latestTreeOverview, latestTreeTurn } from './treeOverview';
+import { latestTreeOverview, latestTreeTurn } from './treeOverview';
 
 const node = (entries: Array<{ at: number; text: string }>, extra: Partial<ChatNodeState> = {}): ChatNodeState => ({
   nodeId: 'n', projectId: 'p', chatId: null, kind: 'chat', status: 'idle',
@@ -72,22 +72,5 @@ describe('latestTreeOverview', () => {
       deep: node([{ at: 100, text: 'Unreachable' }]),
       helper: node([{ at: 101, text: 'Helper' }], { pageId: 'page' }),
     })).toBeNull();
-  });
-});
-
-describe('firstOverviewSentence', () => {
-  it.each([
-    ['  Fixed it. More details.', 'Fixed it.'],
-    ['检查通过。下一步', '检查通过。'],
-    ['检查通过；下一步', '检查通过；'],
-    ['Checked; next', 'Checked;'],
-    ['First line\nsecond line', 'First line'],
-    ['First line\r\nsecond line', 'First line'],
-    ['No punctuation', 'No punctuation'],
-    ['Edited `treeOverview.ts` for v1.2. Then tests', 'Edited `treeOverview.ts` for v1.2.'],
-    ['  ', null],
-    [null, null],
-  ])('cuts %j to %j without adding an ellipsis', (text, expected) => {
-    expect(firstOverviewSentence(text)).toBe(expected);
   });
 });

@@ -23,6 +23,11 @@ test('remote setup installs web, backend, shared and runtime workspaces without 
   assert.match(command, /--include-workspace-root=false/);
 });
 
+test('remote setup moves Node off the sysroot glibc before it builds', async () => {
+  const source = await readFile(new URL('./remote-setup.mjs', import.meta.url), 'utf8');
+  assert.match(source, /export async function remoteSetup\([^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*await usePrivateGlibc\(/);
+});
+
 test('backend links the runtime workspace by path, not by registry version', () => {
   assert.ok(rootPackage.workspaces?.includes('runtime'));
   assert.equal(backendPackage.dependencies?.['michi-runtime'], 'file:../runtime');

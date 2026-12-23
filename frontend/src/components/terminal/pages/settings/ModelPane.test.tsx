@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PREFS } from '../../../../state/prefs';
+import { pickerGroups, pickModel } from '../../modelPickerTestUtils';
 import { ModelPane } from './ModelPane';
 
 const setPref = vi.fn();
@@ -41,7 +42,10 @@ vi.mock('../../../../services/api', () => ({
 vi.mock('../../../../services/api/agentRuntime', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../../services/api/agentRuntime')>(),
   peekRuntimeCatalog,
+  // The picker's own reads of the other runtimes and providers.
+  fetchRuntimeCatalog: (runtime: string, provider?: string) => fetchRuntimeCatalog(runtime, provider),
 }));
+vi.mock('../../../../services/api/modelPicker', async () => (await import('../../modelPickerTestUtils')).modelPickerApiMock());
 
 vi.mock('../../../ui/ConfirmDialog', () => ({ confirmDialog }));
 
@@ -170,11 +174,11 @@ describe('ModelPane Kiro sidecar title setting', () => {
   it('picks the runtime of new chats in the composer picker, which leaves out unavailable runtimes', async () => {
     agentStatus = { runtime: 'claude', label: 'Claude', capabilities: {}, hasRequiredKey: true,
       availableRuntimes: [{ id: 'crew', label: 'Kiro Crew', available: false }, { id: 'kiro', label: 'Kiro', available: true }] };
+    fetchRuntimeCatalog.mockResolvedValue({ models: [], providers: [], capabilities: { models: false, providerModels: false } });
     render(<ModelPane activeProjectId={null} />);
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-    expect(within(picker).queryByRole('menuitemradio', { name: /Kiro Crew/ })).toBeNull();
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'Kiro' }));
+    openPicker();
+    expect(pickerGroups()).toEqual(['Kiro', 'claude']);
+    await pickModel('Kiro', 'Kiro');
     await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'kiro' }));
     // The pick shows before status reports it.
     expect(screen.getByRole('button', { name: /^New chats Kiro/ })).toBeTruthy();
@@ -191,17 +195,16 @@ describe('ModelPane Kiro sidecar title setting', () => {
       providers: [provider('p1'), provider('p2')], capabilities });
     render(<ModelPane activeProjectId={null} />);
     await waitFor(() => expect(screen.getByRole('button', { name: /^New chats Pi Opus 5\.5 · Low$/ })).toBeTruthy());
-    const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(await within(picker).findByRole('menuitemradio', { name: /^Sonnet 5\.5/ }));
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ model: 'sonnet-5.5', expectedRuntime: 'pi' }));
-    // Named as the composer names it.
-    fireEvent.change(await within(picker).findByRole('slider', { name: 'Thinking effort' }), { target: { value: '1' } });
+    fireEvent.click(await within(openPicker()).findByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    await waitFor(() => expect(saveAgentOptions.mock.calls).toEqual([[{ model: 'sonnet-5.5', expectedRuntime: 'pi' }], [{ reasoning: 'low', expectedRuntime: 'pi' }]]));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
     await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'pi' }));
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select provider:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: 'P2' }));
-    // The backend switches the model to the provider's default.
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ provider: 'p2', expectedRuntime: 'pi' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Model settings' })).toBeNull());
+    saveAgentOptions.mockClear();
+    openPicker();
+    await pickModel('P2 · Pi', 'Sonnet 5.5');
+    // The provider first: the backend switches the model to that provider's default, then the one picked replaces it.
+    await waitFor(() => expect(saveAgentOptions.mock.calls.slice(0, 2)).toEqual([[{ provider: 'p2', expectedRuntime: 'pi' }], [{ model: 'sonnet-5.5', expectedRuntime: 'pi' }]]));
   });
 
   it('announces a verification failure and flashes its visible note once', async () => {

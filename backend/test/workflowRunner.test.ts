@@ -849,7 +849,9 @@ return refused`;
     const { service, hub } = makeService(steps);
     try {
       const first = await service.propose(caller(), { script: SCRIPT, args: ARGS });
+      assert.equal(first.status, 'proposed');
       const second = await service.propose(caller(), { script: SCRIPT.replace("'drafts the design'", "'drafts it'"), args: ARGS });
+      assert.equal(second.status, 'proposed');
       assert.equal(second.runId, first.runId);
       assert.equal(second.planRevision, first.planRevision + 1);
       assert.equal(second.phases[0].detail, 'drafts it');
@@ -892,6 +894,7 @@ return refused`;
       assert.equal(runOf(hub, runId).scriptPlan?.proposedScript, undefined, 'swapped back, nothing differs');
       await service.edit(OWNER, runId, { script: edited });
       const revised = await service.propose(caller(), { script: SCRIPT.replace("'drafts the design'", "'drafts it'"), args: ARGS });
+      assert.equal(revised.status, 'proposed');
       plan = runOf(hub, runId).scriptPlan!;
       assert.equal(revised.planRevision, 2);
       assert.equal(plan.planRevision, 2);
@@ -934,6 +937,7 @@ return refused`;
       await assert.rejects(service.runTemplate({ ...caller(), isAgentRun: true }, { name: 'review-loop' }), { code: 'refused' });
 
       const revised = await service.propose(caller(), { script: SCRIPT.replace("'drafts the design'", "'drafts it'"), args: ARGS });
+      assert.equal(revised.status, 'proposed');
       assert.deepEqual([revised.runId, revised.planRevision], [proposal.runId, 2]);
       plan = runOf(hub, proposal.runId).scriptPlan!;
       assert.equal(plan.template, undefined, 'the agent\'s own script is not the recipe');
@@ -942,6 +946,32 @@ return refused`;
       await service.cancel(OWNER, proposal.runId);
     } finally {
       await service.close();
+    }
+  });
+
+  test('only built-in recipes offer Save, using this run’s script and meta name', async () => {
+    for (const source of ['builtin', 'repo', 'personal'] as const) {
+      const script = tiny('return 1', { name: 'review-loop' });
+      const { service, hub } = makeService(new FakeSteps(answer), {
+        recipes: () => ({ name: 'review-loop', source, script, trusted: true }),
+      });
+      try {
+        const { runId } = await service.runTemplate(caller(), { name: 'review-loop' });
+        assert.equal(service.savableScript(OWNER, runId), null);
+        await service.start(OWNER, runId);
+        await until(() => runOf(hub, runId).status === 'completed', 'the recipe to end');
+        if (source === 'builtin') {
+          assert.deepEqual(service.savableScript(OWNER, runId), { name: 'review-loop', script });
+          assert.deepEqual(parseWorkflowRunDto(runOf(hub, runId))?.save, { name: 'review-loop', hides: 'builtin' });
+          service.markSaved(OWNER, runId, 'repo');
+          assert.deepEqual(runOf(hub, runId).save, { name: 'review-loop', hides: 'builtin', saved: { source: 'repo' } });
+        } else {
+          assert.equal(service.savableScript(OWNER, runId), null);
+          assert.equal(runOf(hub, runId).save, undefined);
+        }
+      } finally {
+        await service.close();
+      }
     }
   });
 

@@ -6,6 +6,7 @@ import type { AgentCapabilities, AgentModelInfo } from '../../../../services/api
 import { MetaAgentApiError } from '../../../../services/api/metaAgent';
 import { resetMetaAgentStore } from '../../../../state/metaAgent/useMetaAgent';
 import { resetMetaAgentOverviewStore } from '../../../../state/metaAgent/useMetaAgentOverview';
+import { pickerGroups, pickModel } from '../../modelPickerTestUtils';
 import { BackgroundWorkSettings, PagesUpkeepSettings } from './MetaAgentSettings';
 
 const api = vi.hoisted(() => ({
@@ -39,7 +40,10 @@ vi.mock('../../../../services/api/metaAgent', async (importOriginal) => ({
 vi.mock('../../../../services/api/agentRuntime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../services/api/agentRuntime')>()),
   fetchAgentStatus: api.fetchAgentStatus,
+  // The other runtimes list no models: each is one row under its own name.
+  fetchRuntimeCatalog: vi.fn(async () => ({ models: [], providers: [], capabilities: { ...CAPS, models: false, reasoning: false } })),
 }));
+vi.mock('../../../../services/api/modelPicker', async () => (await import('../../modelPickerTestUtils')).modelPickerApiMock());
 vi.mock('../../../../services/api/metaAgentOverview', () => ({
   fetchMetaAgentOverview: api.fetchOverview,
   setMetaAgentPaused: api.setPaused,
@@ -114,11 +118,6 @@ const openPicker = () => {
   fireEvent.click(runsOn());
   return screen.getByRole('dialog', { name: 'Model settings' });
 };
-const openRuntimes = () => {
-  const picker = openPicker();
-  fireEvent.click(within(picker).getByRole('button', { name: /^Select runtime:/ }));
-  return within(picker).getAllByRole('menuitemradio');
-};
 const lastPatch = () => api.updateMetaAgentSettings.mock.calls.at(-1)?.[0];
 /** A row by its name, as Settings shows it. */
 const row = (label: string) => {
@@ -189,10 +188,10 @@ describe('Settings › <name> › Model › Background work', () => {
     expect(runsOn().textContent).toContain('Claude');
     // One row with the global chip, not a select each.
     expect(screen.queryByRole('combobox', { name: /^Background work/ })).toBeNull();
-    const runtimes = openRuntimes();
+    const picker = openPicker();
     // Crew is available but background work does not run on it.
-    expect(runtimes.map((option) => option.textContent)).toEqual(['claude', 'codex', 'kiro', 'pi']);
-    expect(runtimes[0].getAttribute('aria-checked')).toBe('true');
+    expect(pickerGroups()).toEqual(['claude', 'codex', 'kiro', 'pi']);
+    expect(within(picker).getByRole('button', { name: 'claude' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('switches the custom runtime with the new runtime’s defaults', async () => {
@@ -201,7 +200,8 @@ describe('Settings › <name> › Model › Background work', () => {
       ...CUSTOM_CODEX, settings: { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null },
       resolved: { runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null, followsGlobal: false },
     });
-    fireEvent.click(openRuntimes().find((option) => option.textContent === 'kiro')!);
+    openPicker();
+    await pickModel('kiro', 'kiro');
     await flush();
     expect(lastPatch()).toEqual({ runtimeId: 'kiro', providerId: null, modelId: null, reasoning: null });
     expect(runsOn().textContent).toContain('Kiro');
@@ -244,8 +244,9 @@ describe('Settings › <name> › Model › Background work', () => {
     expect(screen.queryByText('Kiro isn’t installed on this computer.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'How to install' }));
     expect(screen.getByText('npm install -g @anthropic-ai/claude-code', { selector: 'code' })).toBeTruthy();
-    // The picker offers only the runtimes that can run.
-    expect(openRuntimes().map((option) => option.textContent)).toEqual(['codex', 'pi']);
+    // The picker offers only the runtimes that can run, beside the one saved.
+    openPicker();
+    expect(pickerGroups()).toEqual(['codex', 'claude', 'pi']);
     // With nothing unavailable to explain, no note under Runs on.
     cleanup();
     await mount(CUSTOM_CODEX);
@@ -266,13 +267,11 @@ describe('Settings › <name> › Model › Background work', () => {
     await mount(CUSTOM_CODEX);
     expect(catalog.calls.at(-1)).toMatchObject({ runtime: 'codex', connectionId: 'local' });
     api.updateMetaAgentSettings.mockResolvedValue(CUSTOM_CODEX);
-    const picker = openPicker();
-    fireEvent.change(within(picker).getByRole('slider', { name: 'Thinking effort' }), { target: { value: '0' } });
+    fireEvent.click(within(openPicker()).getByRole('menuitemradio', { name: 'Low' }));
     await flush();
     expect(lastPatch()).toEqual({ reasoning: 'low' });
     // A model without reasoning drops the explicit level.
-    fireEvent.click(within(picker).getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(within(picker).getByRole('menuitemradio', { name: /^GPT mini/ }));
+    fireEvent.click(within(openPicker()).getByRole('menuitemradio', { name: 'GPT mini' }));
     await flush();
     expect(lastPatch()).toEqual({ modelId: 'gpt-mini', reasoning: null });
   });

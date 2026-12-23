@@ -366,6 +366,8 @@ function CommentTrayChip({ comment, afterMount, open, cardId, onOpen, onRemove }
 }) {
   const fresh = useFresh(afterMount ? comment.createdAt : undefined);
   const note = oneLine(comment.body);
+  // A note about a whole page quotes nothing: its chip names the page.
+  const file = sourceMeta(comment.source, false);
   const named = commentName(comment);
   return (
     <TrayChip
@@ -375,10 +377,12 @@ function CommentTrayChip({ comment, afterMount, open, cardId, onOpen, onRemove }
       open={open}
       cardId={cardId}
       label={`Comment: ${named}`}
-      title={`Edit comment\n"${comment.quotedText}"\n\n${comment.body}`}
+      title={`Edit comment\n${comment.quotedText ? `"${comment.quotedText}"` : file ?? ''}\n\n${comment.body}`}
       mark={<ChatIcon size="md" />}
       head={<>
-        <span className="t-ctx-chip-excerpt">{oneLine(comment.quotedText)}</span>
+        {comment.quotedText || !file
+          ? <span className="t-ctx-chip-excerpt">{oneLine(comment.quotedText)}</span>
+          : <span className="t-ctx-chip-label">{file}</span>}
         <span className="t-reply-card-pencil t-reveal" aria-hidden><EditIcon size="sm" /></span>
       </>}
       text={note}

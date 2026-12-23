@@ -182,12 +182,9 @@ export function PendingAttachmentRow({ items, workspaceId, onRemove, block, onSw
             <span ref={arrival} key={p.id} title={p.name} className="t-att-pending-item t-reveal-host" style={{ display: 'inline-block' }}
               data-blocked={blocked(p.id)}>
               {blocked(p.id) && mark}
-              <img
-                src={thumbSrc}
-                alt={p.name}
-                onError={() => setBroken((prev) => new Set(prev).add(thumbSrc))}
-                style={{ width: 64, height: 64, objectFit: 'cover', display: 'block' }}
-              />
+              <span className="cover-crop" style={{ width: 64, height: 64 }}>
+                <img src={thumbSrc} alt={p.name} onError={() => setBroken((prev) => new Set(prev).add(thumbSrc))} />
+              </span>
               <button
                 type="button"
                 className="t-att-pending-x t-reveal"

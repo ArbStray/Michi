@@ -23,7 +23,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { noteAnchorKey, pageKindOf, savedPageSource, type NoteAnchor, type PageDto, type PageKind } from 'michi-shared';
 import type { PagePaneItem } from '../../../state/paneItems';
 import type { UsePageResult } from '../../../state/pages/usePage';
-import { useChatNodesSnapshot } from '../../../state/chatStore';
+import { useChatActions, useChatNodesSnapshot, useChatPanes, useChatProjects } from '../../../state/chatStore';
 import { leaveOverlaysEvent } from '../../../state/appEvents';
 import { usePinnedNotes } from '../../../state/unifiedPages';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
@@ -40,6 +40,7 @@ import { ResourceBody } from './ResourceBody';
 import { PageNotes } from './PageNotes';
 import { NotePins, type PinDraft } from './NotePins';
 import { isDone, moveNotes, openSpots, savedPageNotes } from './noteModel';
+import { notesChatTarget, notesForChat } from './notesToChat';
 import { useNoteSpots, type PinnableKind } from './useNoteSpots';
 import { useNoteWriter } from './useNoteWriter';
 import './pageview.css';
@@ -71,6 +72,9 @@ export default function PageView({ item, page, state, readOnlyReason }: {
   readOnlyReason: string | null;
 }) {
   const nodes = useChatNodesSnapshot();
+  const { projects } = useChatProjects();
+  const { openPanes } = useChatPanes();
+  const { addPendingComment, focusPane } = useChatActions();
   const phone = usePhoneLayout();
   const viewRef = useRef<HTMLElement>(null);
   const notesButtonRef = useRef<HTMLButtonElement>(null);
@@ -262,6 +266,21 @@ export default function PageView({ item, page, state, readOnlyReason }: {
     setPicking(true);
   }, [closeList]);
 
+  // The person's open notes, for the composer of the conversation beside the page.
+  const chat = listOpen && source ? notesChatTarget(item, openPanes, projects, nodes) : null;
+  const chatNode = chat ? nodes[chat.nodeId] : undefined;
+  const forChat = chatNode && source ? notesForChat(notes, { name: title, filePath: source.kind === 'file' ? source.path : source.url }, chatNode) : [];
+  const toChat = chat && chatNode && forChat.length > 0 ? {
+    count: forChat.length,
+    title: chatNode.title || 'Untitled thread',
+    add: () => {
+      for (const note of forChat) addPendingComment(chat.nodeId, note.quotedText, note.body, note.source, chat);
+      closeList(false);
+      setFullscreen(false);
+      focusPane(chat.nodeId);
+    },
+  } : undefined;
+
   return (
     <section
       ref={viewRef}
@@ -332,13 +351,13 @@ export default function PageView({ item, page, state, readOnlyReason }: {
       {phone ? (
         <BottomSheet open={listOpen} onClose={() => closeList(false)} aria-label="Notes">
           <PageNotes id={notesId} notes={notes} readOnly={readOnly} pinnable={canPin} places={pinKind ? places : null} sheet
-            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} onClose={() => closeList(false)} />
+            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} onClose={() => closeList(false)} />
         </BottomSheet>
       ) : listAt && (
         <PopoverSurface ref={listRef} top={listAt.top} right={listAt.right} width={LIST_WIDTH}
           maxHeight={`min(560px, calc(100vh - ${listAt.top + 12}px))`} escapeLayer="over" className="pv-listpop">
           <PageNotes id={notesId} notes={notes} readOnly={readOnly} pinnable={canPin} places={pinKind ? places : null}
-            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} onClose={() => closeList()} />
+            conversationTitle={conversationTitle} write={write} onReveal={showSpot} onRepin={canPin ? repinSpot : undefined} toChat={toChat} onClose={() => closeList()} />
         </PopoverSurface>
       )}
     </section>

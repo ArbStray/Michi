@@ -9,13 +9,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sb-row-result {
-  font-weight: 400;
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .sb-branch-group { margin-bottom: 8px; }
 .terminal-sidebar .sb-branch-row {
   min-height: 27px;

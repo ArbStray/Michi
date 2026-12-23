@@ -96,6 +96,9 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Connected machines', description: 'Work locally or connect a remote machine.', keywords: ['remote', 'ssh', 'server', 'connect remote', 'tunnel'] },
       { label: KEEP_RUNNING_LABEL, description: 'Scheduled jobs, phone access and notifications go on after you quit.', keywords: ['background', 'service', 'login', 'launchagent', 'scheduled', 'quit', 'local'] },
     ]),
+    ...entries('machines', 'Requests from other machines', [
+      { label: 'Ask before other machines start tasks', description: 'Approve new chats, Agent Runs and scheduled jobs on this machine.', keywords: ['cross-machine', 'approval', 'remote requests', '跨机器', '审批'] },
+    ]),
     ...entries('machines', 'Phone access', [
       { label: 'Phone access', keywords: ['phone access', 'web access', 'open in a browser', 'open on your phone', 'mobile', 'qr', 'tunnel', 'tailscale', 'sign-in link', 'connect phone'] },
     ]),

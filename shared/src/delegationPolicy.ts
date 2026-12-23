@@ -35,7 +35,7 @@ import { WRITABLE_FOLDER_LIMITS, foldersWithin, readWritableFolders } from './wr
  * stores a pending draft and returns DelegationPolicyProposalResultV1 (the
  * chat renders it as a card from the tool result); only the user's confirm
  * applies it:
- *   GET    /delegation-policy-drafts/:draftId          -> { draft: DelegationPolicyDraftV1, current: DelegationPolicyV1 | null }
+ *   GET    /delegation-policy-drafts/:draftId          -> DelegationPolicyDraftResponseV1
  *   POST   /delegation-policy-drafts/:draftId/confirm  -> 200 { draft, policy }
  *          | 409 { error: 'policy_changed', current } (the scope changed since the proposal)
  *          | 409 { error: 'draft_not_pending', draft }
@@ -80,15 +80,18 @@ export type DelegationAccess = typeof DELEGATION_ACCESS[number];
  * write and scoped_write wrote in a worktree with Git and in place without:
  * as a ceiling that is folder, whose default is that same placement.
  */
-const LEGACY_DELEGATION_ACCESS: Readonly<Record<string, DelegationAccess>> = {
+const LEGACY_DELEGATION_ACCESS = {
   read_only: 'read', git_worktree: 'folder', scoped_write: 'folder', write: 'folder',
-};
+} as const satisfies Readonly<Record<string, DelegationAccess>>;
+
+/** An access as supplied, before legacy placement is resolved for the workspace. */
+export type DelegationAccessInput = DelegationAccess | keyof typeof LEGACY_DELEGATION_ACCESS;
 
 /** An access as written, a legacy value read as its tier; null when it is neither. */
 export function delegationAccessOf(value: unknown): DelegationAccess | null {
   if (typeof value !== 'string') return null;
   if ((DELEGATION_ACCESS as readonly string[]).includes(value)) return value as DelegationAccess;
-  return Object.prototype.hasOwnProperty.call(LEGACY_DELEGATION_ACCESS, value) ? LEGACY_DELEGATION_ACCESS[value] : null;
+  return Object.prototype.hasOwnProperty.call(LEGACY_DELEGATION_ACCESS, value) ? LEGACY_DELEGATION_ACCESS[value as keyof typeof LEGACY_DELEGATION_ACCESS] : null;
 }
 
 /**
@@ -193,7 +196,7 @@ export interface DelegationLimitsV1 {
   maxTokens?: number;
 }
 
-/** What a user or agent writes. */
+/** The whole layer Settings writes and a proposal draft stores. */
 export interface DelegationPolicyBodyV1 {
   /** false: turned off, routes kept; absent means on. */
   enabled?: boolean;
@@ -220,6 +223,22 @@ export interface PutDelegationPolicyRequestV1 {
   expectedRevision: number | null;
 }
 
+/** A chat changes one rule; all other layer settings stay as saved. */
+export type DelegationPolicyChangeV1 =
+  | { upsert: Omit<DelegationRuleV1, 'profile'> & { profile: string | (Pick<DelegationProfileV1, 'runtimeId' | 'reasoning' | 'serviceTier'> & { modelId: string }) }; remove?: never }
+  | { remove: string; upsert?: never };
+
+export interface DelegationPolicyInheritanceV1 {
+  inherited: { scope: DelegationScope; policy: DelegationPolicyV1 } | null;
+  /** Inherited task classes absent from the proposed layer. */
+  hiddenRules: string[];
+}
+
+export interface DelegationPolicyDraftResponseV1 extends Partial<DelegationPolicyInheritanceV1> {
+  draft: DelegationPolicyDraftV1;
+  current: DelegationPolicyV1 | null;
+}
+
 export type DelegationPolicyDraftStatus = 'pending' | 'confirmed' | 'discarded' | 'superseded';
 
 export interface DelegationPolicyDraftV1 {
@@ -238,7 +257,7 @@ export interface DelegationPolicyDraftV1 {
 }
 
 /** propose_delegation_policy's result, which the chat renders as the confirmation card. */
-export interface DelegationPolicyProposalResultV1 {
+export interface DelegationPolicyProposalResultV1 extends Partial<DelegationPolicyInheritanceV1> {
   version: 1;
   status: 'delegation_policy_proposed';
   draftId: string;

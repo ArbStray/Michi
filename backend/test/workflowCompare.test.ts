@@ -128,6 +128,11 @@ describe('compare.js (fake thread steps, both switches off)', () => {
       await until(() => ended.length === 1, 'the compare run');
       const run = runOf(hub, proposal.runId);
       assert.equal(run.status, 'completed', run.statusDetail);
+      assert.deepEqual(parseWorkflowRunDto(run)?.save, { name: 'compare', hides: 'builtin' });
+      const saved = service.savableScript(OWNER, proposal.runId)!;
+      assert.equal(saved.script, service.store.get(OWNER, proposal.runId)!.plan.script);
+      assert.match(saved.script, /codex/);
+      assert.ok(!saved.script.includes('t5:'), 'Save keeps only this run’s chosen roles');
       // Each branch got only the question: no other answer.
       const branchCalls = steps.calls.filter((call) => call.role !== 'synth');
       assert.deepEqual(branchCalls.map((call) => call.role).sort(), ['t1', 't2', 't3']);

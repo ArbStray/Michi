@@ -246,7 +246,7 @@ describe('frontend parser contract', () => {
 
   test('the input keys a window reads whole travel whole', () => {
     const grouping = fs.readFileSync(path.join(frontendSrc, 'components', 'terminal', 'toolCallGrouping', 'toolInput.ts'), 'utf8');
-    const command = /export function toolCommand\([\s\S]*?\n}/.exec(grouping)?.[0] ?? '';
+    const command = /export const toolCommand = memoByTool\([\s\S]*?\n}\);/.exec(grouping)?.[0] ?? '';
     const keys = [...command.matchAll(/obj\?\.(\w+)/g)].map((m) => m[1]);
     assert.ok(keys.length >= 2, `toolCommand keys: ${keys.join(', ')}`);
     for (const key of keys) assert.ok(WHOLE_INPUT_KEYS.has(key), `toolCommand reads ${key}; add it to WHOLE_INPUT_KEYS`);

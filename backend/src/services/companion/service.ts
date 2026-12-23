@@ -92,12 +92,12 @@ export async function startCompanionDelegation(input: { workspaceId: string; tit
  * conversation exists: `begun` settles when its session opened and its
  * first turn began, or rejects with why not (owner, 2026-12-11).
  */
-export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource }): Promise<CompanionStartedConversation & { begun: Promise<void> }> {
+export async function startCompanionItemConversation(input: { workspaceId: string; title: string; text: string; startedFrom?: StartedFromSource; taskClass?: 'review' }): Promise<CompanionStartedConversation & { begun: Promise<void> }> {
   const agent = ensureAssistant();
   return startConversationInBackground(
     { ownerUserId: null, workspaceId: agent.workspaceId, nodeId: agent.nodeId },
     { workspaceId: input.workspaceId, title: input.title, text: input.text },
     async () => ({ approved: true }),
-    input.startedFrom ? { startedFrom: input.startedFrom } : {},
+    { startedFrom: input.startedFrom, taskClass: input.taskClass },
   );
 }

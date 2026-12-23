@@ -24,7 +24,6 @@
     "types\tfrontend/src/services/api/stream.ts\tChatStreamErrorPayload"
   ],
   "default": [
-    "binaries\tpackage.json\ttsc",
     "unlisted\tscripts/prepare-electron-binary.mjs\t@electron/get",
     "unlisted\tscripts/test-stream-transport.mjs\texpress",
     "unlisted\tscripts/test-stream-transport.mjs\tplaywright",

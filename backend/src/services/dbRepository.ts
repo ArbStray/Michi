@@ -53,9 +53,9 @@ export const isTreeArchived = trees.isTreeArchived;
 
 export type { NodeRow } from './repository/nodes';
 export const listNodes = nodes.listNodes;
+export const listTreeNodes = nodes.listTreeNodes;
 export const getNode = nodes.getNode;
 export const getNodeLiveness = nodes.getNodeLiveness;
-export const getNodeAppliedCursor = nodes.getNodeAppliedCursor;
 export const saveNode = nodes.saveNode;
 export const markNodeViewed = nodes.markNodeViewed;
 export const markNodeCompletionSeen = nodes.markNodeCompletionSeen;
@@ -68,7 +68,6 @@ export const restoreNodeMemoryMode = nodes.restoreNodeMemoryMode;
 export type { TrimSnapshot } from './repository/nodeTrash';
 /** @testonly */
 export const deletionGroupNodes = nodeTrash.deletionGroupNodes;
-export const softDeleteNode = nodeTrash.softDeleteNode;
 export const emptyWorkspaceTrash = nodeTrash.emptyWorkspaceTrash;
 export const purgeWorkspaceNodes = nodeTrash.purgeWorkspaceNodes;
 export const discardBlankBranches = nodeTrash.discardBlankBranches;
@@ -117,6 +116,7 @@ export type {
 export const loadFullWorkspace = loaders.loadFullWorkspace;
 export const loadAllWorkspaces = loaders.loadAllWorkspaces;
 export const loadWorkspaceMeta = loaders.loadWorkspaceMeta;
+export const loadWorkspaceOutline = loaders.loadWorkspaceOutline;
 export const loadAllWorkspacesMeta = loaders.loadAllWorkspacesMeta;
 export const loadFirstScreenWorkspacesMeta = loaders.loadFirstScreenWorkspacesMeta;
 export const loadTreeMessageSnapshot = loaders.loadTreeMessageSnapshot;
@@ -137,5 +137,6 @@ export const upsertUserAgentConfig = userAgentConfigs.upsertUserAgentConfig;
 export type { NodeSessionBinding } from './repository/ownership';
 export const getNodeWorkspaceId = ownership.getNodeWorkspaceId;
 export const getNodeSessionBinding = ownership.getNodeSessionBinding;
+export const readNodeReplayCursors = ownership.readNodeReplayCursors;
 
 export { deleteContextAtomically, isContextTombstoned, contextTombstoneWorkspace, contextPageId } from "./repository/contexts";

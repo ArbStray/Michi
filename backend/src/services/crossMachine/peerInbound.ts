@@ -8,8 +8,8 @@
  *  - only workspaces that are live, not a system one and let AI navigate them; no temporary
  *    chat; an archived thread or workspace is read-only, so it takes no message;
  *  - a message goes to a thread that already has a conversation, at once;
- *  - a new thread waits for this machine's user (a card in the Needs you queue and Today,
- *    GET /api/peer-approvals); Allow once checks the workspace again before it starts.
+ *  - new work starts immediately unless this machine enables approval (a card in the
+ *    Needs you queue and Today); Allow once checks the workspace again before it starts.
  *
  * Every write is a row (peer_inbound_requests), keyed by the caller's machine id and the
  * request id the caller made and saved before sending. The row is written before anything is
@@ -32,7 +32,8 @@ import { z } from 'zod';
 import {
   AGENT_RUN_LIMITS, isAgentRunTerminal, applyTurnEvent, createDurableTurn, formatPeerRunRequest, userTurnAssistantId,
   THREAD_MESSAGE_MAX_CHARS, backendEntityId, chatPermissionChoice, formatThreadMessage, isPeerWriteOperation,
-  runtimeShortLabel, sanitizeThreadTitle,
+  runtimeShortLabel, sanitizeThreadTitle, delegationAccessOf,
+  type DelegationAccessInput,
   type ChatPermissionChoice, type DurableMessageMetadata, type ParentInvocationAnchorV1, type PeerApprovalDto, type PeerReplyEventV1,
   type PeerReplyOutcome, type PeerThreadRefV1, type PeerWriteOperation, type PeerWriteResponseV1, type PeerWriteState,
 } from 'michi-shared';
@@ -65,6 +66,7 @@ import { peerRuns, resolvePeerRun } from './peerWork';
 import { scheduledJobScheduler, describeJobSchedule, pickJobFields } from '../../agents/scheduledJobTools';
 import { systemTimeZone } from '../scheduledJobs/schedule';
 import { localMachineName } from './machineIdentity';
+import { crossMachineRequestsNeedApproval } from './settings';
 
 type Deps = Pick<ThreadMessagingDeps, 'ensureSession' | 'startTurn' | 'acquireRestoreLock' | 'isLiveSession' | 'startWaitMs'>;
 
@@ -169,7 +171,8 @@ const writeSchema = z.object({
     text: z.string().trim().min(1).max(Math.max(THREAD_MESSAGE_MAX_CHARS, AGENT_RUN_LIMITS.task)),
     run: z.object({
       taskClass: id.optional(), profile: id.optional(), agentId: id.optional(),
-      access: z.enum(['read', 'scoped_write', 'write']).optional(), writable: z.array(z.string()).optional(),
+      access: z.custom<DelegationAccessInput>(value => delegationAccessOf(value) !== null, 'Unknown delegation access').optional(),
+      writable: z.array(z.string()).optional(),
     }).strict().optional(),
     job: z.record(z.string(), z.unknown()).optional(),
     title: z.string().max(400).optional(),
@@ -235,7 +238,7 @@ function newThreadProfile(): { runtimeId: string; permission: ChatPermissionChoi
 
 /**
  * Handles one write: answers an id it has from its row (after comparing the write), or records
- * the new one and acts on it. A message starts its turn now; a new thread waits for the user.
+ * the new one and acts on it. The target's settings decide whether new work waits for the user.
  */
 export async function runPeerWrite(callerConnectionId: string, raw: unknown): Promise<PeerWriteResponseV1> {
   const parsed = writeSchema.safeParse(raw);
@@ -284,7 +287,8 @@ export async function runPeerWrite(callerConnectionId: string, raw: unknown): Pr
     const title = clipTitle(request.args.title?.trim() || request.args.text.split('\n').find((line) => line.trim()) || request.args.text);
     row = base(request, callerConnectionId, hash, now, {
       workspace_id: workspace.id, node_id: `n-${randomUUID()}`, tree_id: `t-${now}-${randomUUID().slice(0, 8)}`, title,
-      runtime_id: profile.runtimeId, permission_choice: profile.permission, state: 'awaiting_approval',
+      runtime_id: profile.runtimeId, permission_choice: profile.permission,
+      state: crossMachineRequestsNeedApproval() ? 'awaiting_approval' : 'approved',
     });
     if (request.op === 'start_run' || request.op === 'create_scheduled_job') {
       row.entity_id = `${request.op === 'start_run' ? 'run' : 'job'}-${randomUUID()}`;

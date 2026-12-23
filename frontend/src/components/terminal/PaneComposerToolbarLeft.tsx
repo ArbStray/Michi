@@ -76,6 +76,14 @@ export interface PaneMenuAnchor {
   keyboard?: boolean;
 }
 
+/** Where the model picker opens from a button in the composer's blocks (the
+ *  held attachments' Switch model): from that button's start edge. */
+export const switchModelAnchor = (trigger: HTMLButtonElement, keyboard: boolean): PaneMenuAnchor => {
+  const rect = trigger.getBoundingClientRect();
+  return { x: rect.left, y: composerMenuBelowEdge(trigger), anchorBottom: rect.top - 6,
+    preferBelow: composerMenusOpenBelow(trigger), align: 'start', trigger, keyboard };
+};
+
 interface PaneComposerToolbarLeftProps {
   canAttach: boolean;
   /** Show + (attach) and @ (mention). Off where neither does anything (the Michi assistant). */

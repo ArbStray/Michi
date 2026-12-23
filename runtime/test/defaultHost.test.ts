@@ -298,6 +298,7 @@ describe('createDefaultHost', () => {
     for (const session of [root, middle, leaf]) sessions.registerSession(session);
     sessions.ensureAncestorChainLoaded('leaf');
     assert.deepEqual(sessions.getAncestors('leaf'), [root, middle]);
+    assert.deepEqual(sessions.getAncestors('middle', true), [root, middle]);
     assert.deepEqual(sessions.getAncestors('root'), []);
     assert.deepEqual(sessions.getAncestors('missing'), []);
 

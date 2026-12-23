@@ -13,7 +13,13 @@ type Pending = {
 /** Ephemeral UI commands: one consumer, bounded lifetime, never durable turn replay. */
 export class UrlOpenRequests {
   private requests = new Map<string, Pending>();
+  private readonly listeners = new Map<() => void, string | null>();
   constructor(private readonly lifetime = 30_000) {}
+  /** Calls `waiting` for every request added for this owner (null: the desktop's one user), whatever its workspace. */
+  subscribe(ownerUserId: string | null, waiting: () => void): () => void {
+    this.listeners.set(waiting, ownerUserId);
+    return () => { this.listeners.delete(waiting); };
+  }
   private finish(id: string, result: Outcome) {
     const pending = this.requests.get(id);
     if (!pending) return;
@@ -35,6 +41,10 @@ export class UrlOpenRequests {
     }
     const pending = { scope: key(scope), request, claimed: false };
     this.requests.set(request.id, pending);
+    for (const [waiting, owner] of [...this.listeners]) {
+      if (owner !== scope.ownerUserId) continue;
+      try { waiting(); } catch { /* One broken feed must not stop the others; its window still polls. */ }
+    }
     return pending;
   }
   enqueue(scope: UrlOpenScope, value: unknown, now = Date.now()): UrlOpenRequest {

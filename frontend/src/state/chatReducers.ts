@@ -8,6 +8,7 @@ import { classifiedErrorKind } from './turnInterruption';
 import { retryTrimmedMessages } from './branchAnchors';
 import { completionAfterDone, hasUnseenCompletion, initialCompletionFacts, lastAssistantAtAfterDone, seenAllCompletions } from './completionFacts';
 import { pickLandingTreeId } from './conversationVisibility';
+import { nodeMessageCount } from './nodeMessageCount';
 import { findTreeIdForNode } from './tree';
 import { appendComposerLine, composerDraftEqual, mergeComposerDraft, normalizeComposerDraft } from './composerDraft';
 import {
@@ -411,8 +412,9 @@ export function reduceNodes(
           // Preserve the persisted agent across re-bind: a resumed kiro session
           // reports no mode (currentModeId null), so `?? n.currentModeId` keeps
           // the restored value instead of wiping it back to the generic chip.
-          // A non-null value (explicit switch) still overwrites.
-          currentModeId: action.currentModeId ?? n.currentModeId,
+          // A non-null value (explicit switch) still overwrites, and another
+          // runtime's agent is not kept.
+          currentModeId: action.currentModeId ?? (action.runtimeId && n.runtimeId && action.runtimeId !== n.runtimeId ? null : n.currentModeId),
         },
       };
     }
@@ -578,6 +580,11 @@ export function reduceNodes(
             ? { lastAppliedTurnId: action.turnId, lastAppliedSeq: 0 }
             : { lastAppliedBackgroundTurnId: action.turnId, lastAppliedBackgroundSeq: 0 }),
           messages: [...n.messages, ...newMessages],
+          // Messages this window let go (messages-released) are the turn's older
+          // history: they page in above it, also while it still runs.
+          ...(n.releasedLastMessageAt !== undefined && n.messagesLoaded === false && n.messages.length === 0
+            ? { historyBefore: { seq: Number.MAX_SAFE_INTEGER, id: action.assistantId }, olderMessageCount: n.messageCount }
+            : {}),
         },
       };
     }
@@ -1010,6 +1017,26 @@ export function reduceNodes(
       // lastActiveAt, and the persistence layer treats messagesLoaded/messages
       // as memory-only (never written back — messages are backend-authored).
       return applyTreeMessages(nodes, action.messagesByNode, action.pages, action.turns);
+    }
+    case 'messages-released': {
+      // The placeholder meta hydration makes, which the next opening reads
+      // again (useLazyTreeMessages). Everything beside the messages stays:
+      // replay cursors, unread marks, the draft. Memory-only, like messages-loaded.
+      const next = { ...nodes };
+      for (const nodeId of action.nodeIds) {
+        const node = next[nodeId];
+        if (!node || node.messages.length === 0) continue;
+        next[nodeId] = {
+          ...node,
+          messages: [],
+          messagesLoaded: false,
+          historyBefore: undefined,
+          olderMessageCount: undefined,
+          messageCount: nodeMessageCount(node),
+          releasedLastMessageAt: node.messages.reduce((at, message) => Math.max(at, message.createdAt ?? 0), node.releasedLastMessageAt ?? 0),
+        };
+      }
+      return next;
     }
     case 'history-page-loaded': {
       const node = nodes[action.nodeId];

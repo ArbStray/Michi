@@ -35,7 +35,7 @@ import { appendAttachmentsSentinel } from '../../../lib/composerAttachments';
 import { toast } from 'sonner';
 import { ComposerShell } from '../ComposerShell';
 import './ManageComposer.css';
-import { PaneComposerToolbarLeft, type PaneMenuAnchor } from '../PaneComposerToolbarLeft';
+import { PaneComposerToolbarLeft, switchModelAnchor, type PaneMenuAnchor } from '../PaneComposerToolbarLeft';
 import { ComposerModelTrigger } from '../ComposerModelTrigger';
 import { resolveComposerModel, resolveComposerReasoning } from '../composerReasoning';
 import { PaneAgentMenus } from '../PaneAgentMenus';
@@ -60,6 +60,7 @@ import {
 import UploadProgressBar from '../../UploadProgressBar';
 import { PendingAttachmentRow, type PanePendingAttachment } from '../PaneComposerPreBlocks';
 import { useComposerAttachments } from '../useComposerAttachments';
+import { ATTACHMENT_BLOCK_SEND_TIP, composerAttachmentBlock, isImageAttachment } from '../attachmentModelBlock';
 import { isFileDrag, useFileDropZone } from '../useFileDropZone';
 import { focusIsTaken } from '../escapeLayers';
 
@@ -376,8 +377,20 @@ function ScopedManageComposer({
       .finally(() => { if (!controller.signal.aborted) setPrimaryAgentsLoading(false); });
     return () => controller.abort();
   }, [enableAgentSelect, workspaceId, usesActiveBackend, customAgentsEnabled]);
+  const {
+    pending: pendingAttachments,
+    setPending: setPendingAttachments,
+    removePending: removePendingAttachment,
+    uploadProgress,
+    attachFiles,
+    handlePaste,
+    pickFiles: onPickFile,
+    resolveCwd: resolveAttachCwd,
+  } = useComposerAttachments(project);
+  // An attached image is checked against the model's catalog before the send (attachmentModelBlock).
+  const pendingImage = pendingAttachments.some(isImageAttachment);
   // The tray writes the model and its effort out, which takes the catalog's names and levels.
-  const shouldLoadModels = (!!modelMenu || !!serviceTier || agentStatus?.runtime === 'claude' || tray) && !!(
+  const shouldLoadModels = (!!modelMenu || !!serviceTier || agentStatus?.runtime === 'claude' || tray || pendingImage) && !!(
     agentStatus?.capabilities.providerModels || agentStatus?.capabilities.models === true
   );
   const {
@@ -416,17 +429,24 @@ function ScopedManageComposer({
   const composerEffort = resolveComposerReasoning(picker.binding, agentStatus, picker.capabilities, picker.models, picker.providers);
   const shownCapabilities = picker.capabilities
     ?? (picker.binding.runtime === agentStatus?.runtime ? agentStatus.capabilities : null);
+  // Held before the send, as in a chat: images the new thread's model can't
+  // read (its catalog says so). The thread runs what the picker shows, or a
+  // picked custom agent's own profile, which the picker does not change.
+  const agentProfile = pendingPrimaryAgent?.definition.runtimeProfile;
+  const agentCatalog = useRuntimeCatalog({
+    enabled: !!agentProfile && pendingImage,
+    pickerOpen: false,
+    connectionId: pendingPrimaryAgent?.backendConnectionId,
+    runtime: agentProfile?.runtimeId,
+    provider: agentProfile?.providerId ?? undefined,
+  });
+  const attachmentBlock = agentProfile
+    ? composerAttachmentBlock({
+      runtime: agentProfile.runtimeId, provider: agentProfile.providerId ?? undefined, model: agentProfile.modelId ?? undefined,
+      reasoning: undefined, source: 'node',
+    }, agentStatus, agentCatalog.models, agentCatalog.providers, pendingAttachments)
+    : composerAttachmentBlock(picker.binding, agentStatus, picker.models, picker.providers, pendingAttachments);
 
-  const {
-    pending: pendingAttachments,
-    setPending: setPendingAttachments,
-    removePending: removePendingAttachment,
-    uploadProgress,
-    attachFiles,
-    handlePaste,
-    pickFiles: onPickFile,
-    resolveCwd: resolveAttachCwd,
-  } = useComposerAttachments(project);
   // Stops propagation so WorkspaceManage's own drop zone (artifact import)
   // does not also take a file dropped on this composer.
   const {
@@ -562,6 +582,8 @@ function ScopedManageComposer({
 
   const submit = async () => {
     if (submittingRef.current || uploadProgress) return;
+    // An image the model can't read holds the send, Enter included (UX-RV-02).
+    if (attachmentBlock) return;
     const submitDraft = draftRef.current;
     const raw = expandMentions(submitDraft.value, submitDraft.mentions).trim();
     if (!raw && pendingAttachments.length === 0) return;
@@ -784,7 +806,9 @@ function ScopedManageComposer({
           <>
             {dictation.notice}
             <UploadProgressBar progress={uploadProgress} />
-            <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={removePendingAttachment} />
+            <PendingAttachmentRow items={pendingAttachments} workspaceId={workspaceId} onRemove={removePendingAttachment}
+              block={attachmentBlock}
+              onSwitchModel={submitting || agentProfile ? undefined : (trigger, keyboard) => openModelMenu(switchModelAnchor(trigger, keyboard))} />
           </>
         }
         input={
@@ -832,6 +856,7 @@ function ScopedManageComposer({
             sendMode="send"
             streaming={false}
             sendDisabled={sendDisabled && !dictation.active}
+            sendBlockedReason={attachmentBlock ? ATTACHMENT_BLOCK_SEND_TIP : undefined}
             dictation={dictation.button}
             onBranch={() => { /* manage page has no thread to branch from */ }}
             onSend={dictation.submitOr(() => void submit())}

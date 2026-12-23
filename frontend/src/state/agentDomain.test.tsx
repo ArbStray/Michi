@@ -106,6 +106,48 @@ describe('AgentDomainProvider subscriptions', () => {
     expect(result.current.state.runs[key].value.status).toBe(AgentRunStatus.Completed);
   });
 
+  it('after one whole list asks a reconnect only for the Runs changed since, by the time of that list\'s first page', async () => {
+    let clock = 100;
+    let fail = false;
+    let feed!: AgentRunSubscriptionOptions;
+    const stamped = (runs: Array<ReturnType<typeof runFixture>>, listedAt?: number) => Object.assign(runs, listedAt === undefined ? {} : { listedAt });
+    const listRuns = vi.fn<AgentDomainApi['listRuns']>(async (query) => {
+      if (query.changedSince !== undefined) return stamped([runFixture('local', { id: 'late' })], clock++);
+      if (query.cursor && fail) throw new Error('Connection lost');
+      return stamped(query.cursor ? [runFixture('local', { id: 'tail' })] : Array.from({ length: 100 }, (_, i) => runFixture('local', { id: `r${i}` })), clock++);
+    });
+    const api: AgentDomainApi = {
+      listRuns, getDetail: vi.fn(), getEvents: vi.fn(), cancelRun: vi.fn(),
+      subscribe: (_workspaceId, options) => { feed = options; return () => {}; },
+    };
+    const wrapper = ({ children }: { children: React.ReactNode }) => <AgentDomainProvider api={api}>{children}</AgentDomainProvider>;
+    const { result } = renderHook(() => useAgentDomain(), { wrapper });
+    act(() => { result.current.subscribeWorkspace('workspace-local'); });
+    const asked = async () => {
+      listRuns.mockClear();
+      await act(async () => feed.onOpen?.());
+      return listRuns.mock.calls.map(([query]) => [query.cursor, query.changedSince]);
+    };
+    // A list that broke off names no time: the next one is whole again.
+    fail = true;
+    expect(await asked()).toEqual([[undefined, undefined], ['r99', undefined]]);
+    fail = false;
+    expect(await asked()).toEqual([[undefined, undefined], ['r99', undefined]]);
+    expect(await asked()).toEqual([[undefined, 101]]);
+    expect(listRuns.mock.calls[0][0]).toMatchObject({ includeArchived: true, lean: true });
+    expect(await asked()).toEqual([[undefined, 103]]);
+    expect(Object.keys(result.current.state.runs)).toHaveLength(102);
+    // Nothing changed: no reader of the Runs is woken.
+    const before = result.current.state;
+    listRuns.mockImplementation(async () => stamped([], clock++));
+    expect(await asked()).toEqual([[undefined, 104]]);
+    expect(result.current.state).toBe(before);
+    // An older backend sends no time, so the last one known stays.
+    listRuns.mockImplementation(async () => []);
+    expect(await asked()).toEqual([[undefined, 105]]);
+    expect(await asked()).toEqual([[undefined, 105]]);
+  });
+
   it('reconciles a sequence gap authoritatively and reports malformed frames without corrupting state', async () => {
     let subscription: AgentRunSubscriptionOptions | null = null;
     const authoritative = runFixture('local', { latestEventSeq: 2 });

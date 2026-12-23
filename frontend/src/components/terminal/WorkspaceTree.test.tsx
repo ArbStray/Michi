@@ -7,6 +7,8 @@ import { ChatProvider, useChatActions, useChatProjects } from '../../state/chatS
 import { PrefsProvider } from '../../state/prefs';
 import type { ChatNodeState, Project } from '../../state/chatTypes';
 import * as api from '../../services/api';
+import { receiveServerAttentionFrame, resetServerAttentionStore } from '../../services/serverAttentionStore';
+import { PhoneDrawerCloseContext, PhoneDrawerOpensContext } from './sidebar/phoneDrawer';
 
 // Stub the API surface so workspacePersistence falls back to localStorage seed
 // instead of populating from a real backend (which the dev machine would hit).
@@ -270,6 +272,48 @@ describe('WorkspaceTree', () => {
     expect(await screen.findByText('Thread 6')).toBeTruthy();
   });
 
+  it.each([false, true])('keeps a thread that runs, waits, failed or answered you out of "Show more" (phone drawer: %s)', async (phoneDrawer) => {
+    const now = Date.now();
+    const unread = { completion_seq: 1, seen_completion_seq: 0 };
+    const columns: Record<string, Record<string, unknown>> = {
+      'cap-6': { status: 'streaming' },
+      'cap-7': { status: 'error', last_turn_id: 'turn-7', last_turn_status: 'error', last_turn_error: 'Agent exited', last_turn_completed_at: now },
+      'cap-8': unread,
+      'cap-9': { ...unread, origin: 'michi' },
+      'cap-10': { ...unread, origin: 'scheduled', origin_job_id: 'job' },
+      'cap-11': { ...unread, origin: 'michi', claimed_at: now },
+      branch: { status: 'streaming' },
+    };
+    const ids = Array.from({ length: 20 }, (_, i) => `cap-${i}`);
+    vi.mocked(api.fetchAllWorkspacesMeta).mockResolvedValueOnce([{
+      workspace: { id: 'p1', name: 'Capped workspace', created_at: 1, updated_at: 1, settings: null, active_tree_id: 't-cap-1', deleted_at: null, archived_at: null, pinned_at: null },
+      trees: ids.map((id, i) => ({ id: `t-${id}`, workspace_id: 'p1', root_node_id: id, name: null, last_active_at: now - i, created_at: 1, archived_at: null, pinned_at: null })),
+      nodes: [...ids, 'branch'].map((id, i) => ({
+        id, workspace_id: 'p1', tree_id: id === 'branch' ? 't-cap-19' : `t-${id}`, parent_node_id: id === 'branch' ? 'cap-19' : null,
+        kind: 'chat', status: 'idle', title: id, minimized: 0, spawned_by_agent: 0, created_at: i + 1, message_count: 0, ...columns[id],
+      })),
+      edges: [{ id: 'branch-cap-19-branch', workspace_id: 'p1', source_node_id: 'cap-19', target_node_id: 'branch', kind: 'branch' }],
+      messages: [],
+      contexts: [],
+    }] as never);
+    renderTreeWith({ nodes: {}, projects: [] }, { phoneDrawer });
+    try {
+      await screen.findByText('cap-0');
+      act(() => receiveServerAttentionFrame('local', 'attention_snapshot', JSON.stringify({ protocol: 'v1', notifications: [{
+        id: 'attn-1', key: 'node:cap-12', kind: 'needs_input', reason: 'question', title: 'Agent needs your input', body: 'Trip',
+        target: { type: 'node', nodeId: 'cap-12', workspaceId: 'p1' }, createdAt: now, claimedByWindowId: 'another-window', claimedAt: now,
+      }] })));
+      const rows = () => [...document.querySelectorAll('[data-sidebar-row]')].map((row) => row.getAttribute('data-sidebar-row'));
+      const first = ['cap-0', 'cap-1', 'cap-2', 'cap-3', 'cap-4'];
+      await waitFor(() => expect(rows()).toEqual([...first, 'cap-6', 'cap-7', 'cap-8', 'cap-11', 'cap-12', 'cap-19']));
+      // 9 threads are left; the click brings them all.
+      fireEvent.click(screen.getByRole('button', { name: 'Show 9 more' }));
+      expect(rows()).toHaveLength(20);
+      expect(screen.queryByRole('button', { name: /^Show \d+ more$/ })).toBeNull();
+    } finally {
+      resetServerAttentionStore();
+    }
+  });
 
   it('lists no Bot conversation, and a Bot thread takes no place among the five shown', async () => {
     // As the backend lists them: Bot rows carry bot_id (a Bot's main chat, a task session and its branch), newer than every thread.
@@ -722,5 +766,60 @@ describe('WorkspaceTree in the phone drawer (ST-36)', () => {
     fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
     expect(row('childA')).toBeNull();
     expect(row('rootA')!.getAttribute('aria-current')).toBe('true');
+  });
+
+  // The drawer hides in the tap's own frame; the conversation, a whole
+  // transcript to render, opens once that frame is on screen.
+  it('closes the drawer on a tap and opens the conversation after the drawer is gone', async () => {
+    const { nodes, projects } = branching();
+    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
+    localStorage.setItem('michi:migrated', '1');
+    const order: string[] = [];
+    const close = vi.fn(() => { order.push('close'); });
+    const onActivate = vi.fn(() => { order.push('open'); });
+    render(
+      <PrefsProvider>
+        <ChatProvider>
+          <PhoneDrawerCloseContext.Provider value={close}>
+            <WorkspaceTree phoneDrawer onActivate={onActivate} />
+          </PhoneDrawerCloseContext.Provider>
+        </ChatProvider>
+      </PrefsProvider>,
+    );
+    fireEvent.click(await screen.findByText('Other thread'));
+    expect(order).toEqual(['close']);
+    expect(row('rootB')!.hasAttribute('aria-current')).toBe(false);
+    await waitFor(() => expect(order).toEqual(['close', 'open']));
+    await waitFor(() => expect(row('rootB')!.getAttribute('aria-current')).toBe('true'));
+
+    fireEvent.click(await screen.findByText('Child of B'));
+    expect(order).toEqual(['close', 'open', 'close']);
+    await waitFor(() => expect(row('childB')!.getAttribute('aria-current')).toBe('true'));
+    expect(order).toEqual(['close', 'open', 'close', 'open']);
+  });
+
+  // The drawer stays mounted between opens: a new open, not a mount, puts the
+  // current conversation back open after its caret folded it.
+  it('opens the current conversation again on the next drawer open after its caret folded it', async () => {
+    const { nodes, projects } = branching();
+    localStorage.setItem('michi:v1:state', JSON.stringify({ version: 2, projects, nodes, activeProjectId: 'p1' }));
+    localStorage.setItem('michi:migrated', '1');
+    const tree = (opens: number) => (
+      <PrefsProvider>
+        <ChatProvider>
+          <PhoneDrawerOpensContext.Provider value={opens}>
+            <WorkspaceTree phoneDrawer />
+          </PhoneDrawerOpensContext.Provider>
+        </ChatProvider>
+      </PrefsProvider>
+    );
+    const { rerender } = render(tree(1));
+    await screen.findByText('Child of A');
+    fireEvent.click(row('rootA')!.querySelector('[data-card-caret]')!);
+    expect(row('childA')).toBeNull();
+    rerender(tree(1));
+    expect(row('childA')).toBeNull();
+    rerender(tree(2));
+    expect(await screen.findByText('Child of A')).toBeTruthy();
   });
 });

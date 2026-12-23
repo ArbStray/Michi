@@ -14,16 +14,6 @@ export function deletionGroupNodes(groupId: string): Array<{ id: string; workspa
     .all(groupId) as Array<{ id: string; workspace_id: string; tree_id: string | null }>;
 }
 
-export function softDeleteNode(id: string, deletedAt: number, groupId: string, userId?: string): void {
-  if (process.env.MICHI_CLOUD === '1' && userId !== undefined) {
-    getDb().prepare(
-      'UPDATE nodes SET deleted_at = ?, deletion_group_id = ? WHERE id = ? AND EXISTS (SELECT 1 FROM workspaces WHERE id = (SELECT workspace_id FROM nodes WHERE id = ?) AND owner_user_id = ?)'
-    ).run(deletedAt, groupId, id, id, userId);
-    return;
-  }
-  getDb().prepare('UPDATE nodes SET deleted_at = ?, deletion_group_id = ? WHERE id = ?').run(deletedAt, groupId, id);
-}
-
 /**
  * Empty a workspace's trash by tombstoning every soft-deleted node. Returns
  * the count of rows newly tombstoned (already-tombstoned rows are skipped).

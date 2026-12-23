@@ -1,5 +1,5 @@
-import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, render } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MarkdownStreamingTail,
   MarkdownStreamingTailProvider,
@@ -28,6 +28,35 @@ describe('MarkdownStreamingTail', () => {
     expect(tail?.textContent).toBe('hello!');
     expect(tail?.querySelectorAll('.stream-token-reveal')).toHaveLength(1);
     expect(tail?.querySelector('.stream-token-reveal')?.textContent).toBe('!');
+  });
+
+  it('holds the newest character still while text flows, and lets it fade in once the text pauses', () => {
+    vi.useFakeTimers();
+    try {
+      const tail = (text: string) => (
+        <MarkdownStreamingTailProvider text={text} revealTailChars={1} inlineState={computeTailRemend('').endState}>
+          <MarkdownStreamingTail />
+        </MarkdownStreamingTailProvider>
+      );
+      const { container, rerender } = render(tail('h'));
+      const newest = () => container.querySelector('.stream-token-reveal');
+      for (const text of ['he', 'hel', 'hell', 'hello']) {
+        act(() => { vi.advanceTimersByTime(16); });
+        rerender(tail(text));
+        expect(newest()?.textContent).toBe(text.at(-1));
+        expect(newest()?.hasAttribute('data-flowing')).toBe(true);
+      }
+      act(() => { vi.advanceTimersByTime(100); });
+      expect(newest()?.textContent).toBe('o');
+      expect(newest()?.hasAttribute('data-flowing')).toBe(false);
+
+      document.documentElement.dataset.reduceMotion = 'on';
+      rerender(tail('hello!'));
+      expect(newest()?.hasAttribute('data-flowing')).toBe(false);
+    } finally {
+      delete document.documentElement.dataset.reduceMotion;
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -1,4 +1,8 @@
 import { artifactHasImagePreview, type AgentModelInfo } from 'michi-shared';
+import type { AgentProviderInfo, AgentStatus } from '../../services/api';
+import { modelDisplayLabel } from '../../lib/modelLabel';
+import type { ResolvedNodeBinding } from '../../state/nodeBindingResolution';
+import { resolveComposerModel } from './composerReasoning';
 
 /**
  * The pending attachments the next send's model cannot read, and why: held
@@ -33,4 +37,16 @@ export function attachmentModelBlock(model: AgentModelInfo | undefined, modelLab
     reason: `${modelLabel || model.id} can’t read images`,
     removeLabel: images.length === 1 ? 'Remove image' : 'Remove images',
   };
+}
+
+/**
+ * The block for the binding a composer's next send runs on, from that
+ * binding's catalog: the model it resolves to there, under the name its row
+ * in the picker has. A chat's composer and Home's hold the same way.
+ */
+export function composerAttachmentBlock(binding: ResolvedNodeBinding, status: AgentStatus | null,
+  models: readonly AgentModelInfo[], providers: readonly AgentProviderInfo[] | undefined,
+  attachments: ReadonlyArray<{ id: string; name: string; absPath?: string }>): AttachmentModelBlock | null {
+  const model = resolveComposerModel(binding, status, models, providers);
+  return attachmentModelBlock(model, model ? modelDisplayLabel(binding.runtime, model.id, [model]) : '', attachments);
 }

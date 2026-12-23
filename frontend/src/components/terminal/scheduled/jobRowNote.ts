@@ -41,7 +41,7 @@ function lateWords(note: string): string {
 }
 
 /** Why the last run stopped when it was not the job's doing: an expired or refused sign-in. */
-function signInWords(job: ScheduledJobDto, machine: string | null): string | null {
+export function signInWords(job: ScheduledJobDto, machine: string | null): string | null {
   const error = job.lastError;
   if (!error || (job.lastStatus !== 'failed' && job.lastStatus !== 'timed_out')) return null;
   const where = machine ? ` on ${machine}` : '';

@@ -1,12 +1,11 @@
 import { useRef } from 'react';
-import { Clock } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { touchTypingField } from '../../hooks/useKeyboardInset';
 import { useWidthSettle } from '../../motion/useWidthSettle';
 import type { AgentCapabilities, AgentModelInfo, AgentProviderInfo, AgentStatus } from '../../services/api';
 import type { ResolvedNodeBinding } from '../../state/nodeBindingResolution';
-import { BoltIcon, ClaudeMarkIcon, CpuIcon, GeminiMarkIcon, KiroMarkIcon, OpenAIMarkIcon, type IconComponent } from './icons';
+import { BoltIcon, ClaudeMarkIcon, ClockIcon, CpuIcon, GeminiMarkIcon, KiroMarkIcon, OpenAIMarkIcon, type IconComponent } from './icons';
 import { EffortGauge } from './EffortGauge';
 import { GlyphSlot, GlyphSwap, LabelSwap } from './agentBlockMotion';
 import { REASONING_LABELS, composerGlyphPx, composerMenuBelowEdge, composerMenusOpenBelow, type PaneMenuAnchor } from './PaneComposerToolbarLeft';
@@ -119,7 +118,7 @@ export function ComposerModelTrigger({ toolbarTier, agentStatus, resolvedBinding
           icon-only button and a narrow toolbar's chip; the label (aria-label
           and title) names them. */}
       {/* 02A: a queued pick keeps its runtime mark; the clock in front says it waits for the next message. */}
-      {pending && <Clock className="composer-model-trigger-pending" size={composerGlyphPx('gauge', phone)} aria-hidden="true" />}
+      {pending && <ClockIcon className="composer-model-trigger-pending" size={composerGlyphPx('gauge', phone)} aria-hidden="true" />}
       <ModelMark kind={mark} phone={phone} ultracode={ultracodeOn ? ultracode?.available === false ? 'unavailable' : 'on' : undefined} tier={(icon || compact) && !!tier} />
       {!icon && <>
         <LabelSwap k={name}><span className="t-chip-label">{name}</span></LabelSwap>

@@ -5,8 +5,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { toast } from 'sonner';
 import * as api from '../../services/api';
+import * as sessions from '../../services/api/sessions';
 import TPane from './TPane';
 import type { ChatNodeState } from '../../state/chatTypes';
 
@@ -36,6 +38,7 @@ const boundNode: ChatNodeState = {
 };
 let node = failedNode;
 
+let menus: { modelMenu: unknown; onSaveModel: (id: string) => unknown; onCloseModelMenu: () => void };
 const retryLastTurn = vi.fn();
 const sendMessage = vi.fn();
 const createChildChat = vi.fn(() => Promise.resolve('child'));
@@ -130,6 +133,7 @@ vi.mock('../MentionEditor', () => ({
   default: React.forwardRef((_props: any, _ref: any) => <div role="textbox" aria-label="Message" contentEditable suppressContentEditableWarning tabIndex={0} />),
 }));
 vi.mock('./PaneFind', () => ({ default: () => null }));
+vi.mock('sonner', async (original) => ({ ...await original<typeof import('sonner')>(), toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 vi.mock('./PermissionBanner', () => ({ default: () => null }));
 vi.mock('../ContextMenu', () => ({ default: () => null }));
 vi.mock('../MarkdownContent', () => ({ default: ({ text }: { text: string }) => <span>{text}</span> }));
@@ -174,6 +178,26 @@ describe('TPane retry binding', () => {
     expect(retryLastTurn).toHaveBeenCalledExactlyOnceWith('n1', 0, {
       manualModelSelection: false, runtimeId: 'kiro', providerId: undefined, modelId: 'claude-opus-5.5', reasoning: 'high',
     });
+  });
+});
+
+describe('TPane saving a model', () => {
+  it('fails in the open picker, which then saves no effort, and in a toast once it is closed', async () => {
+    node = boundNode;
+    let fail!: (error: Error) => void;
+    vi.spyOn(sessions, 'saveChatModelSelection').mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const error = new Error('Could not save the model');
+    render(<TPane nodeId="n1" />);
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings: / }));
+    expect(menus.modelMenu).toBeTruthy();
+    let saved: unknown;
+    act(() => { saved = menus.onSaveModel('gpt-y'); });
+    await act(async () => { fail(error); await expect(saved).rejects.toBe(error); });
+    expect(toast.error).not.toHaveBeenCalled();
+    act(() => { saved = menus.onSaveModel('gpt-y'); });
+    act(() => menus.onCloseModelMenu());
+    await act(async () => { fail(error); await saved; });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Could not save the model');
   });
 });
 
@@ -231,8 +255,10 @@ describe('TPane sends beside the composer with its binding', () => {
   });
 });
 
-vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: ({ availableModes, onRetryAgentModes }: { availableModes: api.SessionMode[]; onRetryAgentModes?: () => void }) =>
-  <>{onRetryAgentModes && <button>Retry loading agents</button>}{availableModes.map(mode => <span key={mode.id}>{mode.name}</span>)}</> }));
+vi.mock('./PaneAgentMenus', () => ({ PaneAgentMenus: (props: typeof menus & { availableModes: api.SessionMode[]; onRetryAgentModes?: () => void }) => {
+  menus = props;
+  return <>{props.onRetryAgentModes && <button>Retry loading agents</button>}{props.availableModes.map(mode => <span key={mode.id}>{mode.name}</span>)}</>;
+} }));
 
 it('loads agents for a non-default Kiro pane with a transient empty snapshot', async () => {
   node = { ...boundNode, runtimeId: 'kiro', sessionState: { runtimeId: 'kiro', availableModes: [] } };

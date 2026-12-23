@@ -57,6 +57,15 @@ describe('AttachmentPills', () => {
       .toBe(`${API_BASE_URL}/files/ws-assistant/.attachments/diagram.png`);
   });
 
+  it('clips the whole picture instead of cropping it, so the browser keeps it near the drawn size', () => {
+    const { getByTestId } = render(
+      <AttachmentPills workspaceId="ws-1" items={[{ name: 'shot.png', absPath: '/p/.attachments/shot.png', relPath: '.attachments/shot.png' }]} />,
+    );
+    const img = getByTestId('attachment-thumb').querySelector('img')!;
+    expect(img.parentElement!.className).toBe('cover-crop');
+    expect(img.getAttribute('style')).toBeNull();
+  });
+
   it('treats a name without an extension as a file, not an image', () => {
     const { getByTestId, queryAllByTestId } = render(
       <AttachmentPills workspaceId="ws-1" items={[{ name: 'png', absPath: '/p/.attachments/png', relPath: '.attachments/png' }]} />,

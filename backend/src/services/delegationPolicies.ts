@@ -8,9 +8,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   effectiveDelegationPolicy,
+  DELEGATION_POLICY_LIMITS,
   validateDelegationPolicyBody,
   type DelegationPolicyBodyV1,
   type DelegationPolicyDraftV1,
+  type DelegationPolicyDraftResponseV1,
+  type DelegationPolicyInheritanceV1,
   type DelegationPolicyProblem,
   type DelegationPolicyProposalResultV1,
   type DelegationPolicyV1,
@@ -194,6 +197,15 @@ export function effectiveDelegationPolicyForChat(ownerUserId: string, nodeId: st
   });
 }
 
+/** The target workspace's policy, else the user's; none for another owner's workspace, the assistant, or a disabled policy. */
+export function effectiveDelegationPolicyForWorkspace(ownerUserId: string, workspaceId: string): DelegationPolicyV1 | null {
+  if (isAssistantWorkspace(workspaceId) || !targetKey(ownerUserId, { scope: 'workspace', workspaceId })) return null;
+  return effectiveDelegationPolicy({
+    workspace: readRow(ownerUserId, 'workspace', { workspaceId, nodeId: null }),
+    user: readRow(ownerUserId, 'user', { workspaceId: null, nodeId: null }),
+  });
+}
+
 function writeValidated(ownerUserId: string, scope: DelegationScope, key: { workspaceId: string | null; nodeId: string | null },
   body: DelegationPolicyBodyV1, expectedRevision: number | null, now: number): WriteDelegationPolicyResult {
   const db = getDb();
@@ -250,31 +262,102 @@ function toDraft(row: DraftRow): DelegationPolicyDraftV1 | null {
   };
 }
 
+/** Patch validation stays here, so every proposal stores the same complete layer snapshot. */
+function applyRuleChange(current: DelegationPolicyV1 | null, change: unknown): ReturnType<typeof validateDelegationPolicyBody> {
+  const problem = (path: string, message: string, fix: string) => ({ ok: false as const, problems: [{ path, message, fix }] });
+  const record = (value: unknown): Record<string, unknown> | null =>
+    value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  const raw = record(change);
+  if (!raw || Object.keys(raw).length !== 1 || !('upsert' in raw || 'remove' in raw)) {
+    return problem('change', 'Expected exactly one rule change', 'Pass {upsert: {taskClass, profile, access}} or {remove: taskClass}');
+  }
+  const body: DelegationPolicyBodyV1 = current
+    ? (({ version, scope, scopeId, revision, updatedAt, ...body }) => body)(current)
+    : { nativeSubagents: 'prompt', profiles: {}, rules: [] };
+  body.profiles = { ...body.profiles };
+  body.rules = [...body.rules];
+  if ('remove' in raw) {
+    if (typeof raw.remove !== 'string' || !body.rules.some(rule => rule.taskClass === raw.remove)) {
+      return problem('change.remove', 'No rule has that taskClass', 'Name an existing taskClass in the target layer');
+    }
+    if (body.rules.length === 1) return problem('change.remove', 'The last rule cannot be removed from a chat', 'Turn delegation off in Settings › Delegation');
+    body.rules = body.rules.filter(rule => rule.taskClass !== raw.remove);
+  } else {
+    const rule = record(raw.upsert);
+    if (!rule || Object.keys(rule).some(key => !['taskClass', 'profile', 'access', 'when', 'writable', 'worktreeBase'].includes(key))) {
+      return problem('change.upsert', 'Expected a rule', 'Set taskClass, profile and access, with optional when, writable and worktreeBase; change other settings in Settings › Delegation');
+    }
+    let profileName: string;
+    if (typeof rule.profile === 'string') {
+      profileName = rule.profile;
+    } else {
+      const inline = record(rule.profile);
+      if (!inline || Object.keys(inline).some(key => !['runtimeId', 'modelId', 'reasoning', 'serviceTier'].includes(key)) || typeof inline.modelId !== 'string' || !inline.modelId.trim()) {
+        return problem('change.upsert.profile', 'Expected a profile name or an inline profile with modelId', 'Name a profile in the target layer, or give runtimeId and modelId from list_ready_models');
+      }
+      const checked = validateDelegationPolicyBody({ nativeSubagents: 'prompt', profiles: { inline }, rules: [{ ...rule, profile: 'inline' }] });
+      if (!checked.ok) return checked;
+      const profile = checked.policy.profiles.inline;
+      const existing = Object.keys(body.profiles).find(name => {
+        const saved = body.profiles[name];
+        return ['runtimeId', 'modelId', 'providerId', 'reasoning', 'serviceTier'].every(key => saved[key as keyof typeof saved] === profile[key as keyof typeof profile]);
+      });
+      if (existing) {
+        profileName = existing;
+      } else {
+        const stem = `${profile.runtimeId}-${profile.modelId!.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'model'}`;
+        profileName = stem.slice(0, DELEGATION_POLICY_LIMITS.name);
+        for (let index = 2; Object.hasOwn(body.profiles, profileName); index++) {
+          const suffix = `-${index}`;
+          profileName = stem.slice(0, DELEGATION_POLICY_LIMITS.name - suffix.length) + suffix;
+        }
+        body.profiles[profileName] = profile;
+      }
+    }
+    const replacement = { ...rule, profile: profileName } as unknown as DelegationPolicyBodyV1['rules'][number];
+    const index = body.rules.findIndex(saved => saved.taskClass === rule.taskClass);
+    if (index < 0) body.rules.push(replacement);
+    else body.rules[index] = replacement;
+  }
+  return validateDelegationPolicyBody(body);
+}
+
+function draftInheritance(ownerUserId: string, target: DelegationTarget, body: DelegationPolicyBodyV1): DelegationPolicyInheritanceV1 {
+  const followed = readDelegationPolicyView(ownerUserId, target)?.inherited;
+  const inherited = followed ? { scope: followed.scope, policy: followed.policy } : null;
+  const taskClasses = new Set(body.rules.map(rule => rule.taskClass));
+  return { inherited, hiddenRules: inherited?.policy.rules.filter(rule => !taskClasses.has(rule.taskClass)).map(rule => rule.taskClass) ?? [] };
+}
+
 /**
  * Stores what the agent of a chat proposed for a scope as a pending draft,
  * superseding the chat's earlier pending ones, and returns the card's
  * result. Writes no policy: only confirmDelegationDraft does.
  */
-export function proposeDelegationPolicy(ownerUserId: string, nodeId: string, scope: DelegationScope, body: unknown,
-  now = Date.now()): ProposeDelegationPolicyResult {
-  const validated = validateDelegationPolicyBody(body);
-  if (!validated.ok) return { ok: false, code: 'invalid_policy', problems: validated.problems };
+export function proposeDelegationPolicy(ownerUserId: string, nodeId: string, scope: DelegationScope | undefined, change: unknown,
+  now = Date.now(), validateProfiles?: (body: DelegationPolicyBodyV1) => DelegationPolicyProblem[]): ProposeDelegationPolicyResult {
   return runInTransaction(() => {
     const workspaceId = chatWorkspace(ownerUserId, nodeId);
     if (!workspaceId) return { ok: false, code: 'not_found' };
     // The assistant's conversations follow no policy, and may not show the card.
     if (isAssistantWorkspace(workspaceId)) return { ok: false, code: 'assistant_chat' };
-    const target = draftTarget({ scope, workspace_id: workspaceId, node_id: nodeId });
+    const targetScope = scope ?? effectiveDelegationPolicyForChat(ownerUserId, nodeId)?.scope ?? 'workspace';
+    const target = draftTarget({ scope: targetScope, workspace_id: workspaceId, node_id: nodeId });
     const current = readDelegationPolicy(ownerUserId, target) ?? null;
+    const validated = applyRuleChange(current, change);
+    if (!validated.ok) return { ok: false, code: 'invalid_policy', problems: validated.problems };
+    const problems = validateProfiles?.(validated.policy) ?? [];
+    if (problems.length) return { ok: false, code: 'invalid_policy', problems };
+    const inheritance = draftInheritance(ownerUserId, target, validated.policy);
     const db = getDb();
     db.prepare(`UPDATE delegation_policy_drafts SET status = 'superseded', resolved_at = ?
       WHERE node_id = ? AND owner_user_id = ? AND status = 'pending'`).run(now, nodeId, ownerUserId);
     const draftId = `dpd_${randomUUID()}`;
     db.prepare(`INSERT INTO delegation_policy_drafts (id, owner_user_id, node_id, workspace_id, scope, json, base_revision, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(draftId, ownerUserId, nodeId, workspaceId, scope, bodyJson(validated.policy), current?.revision ?? null, now);
-    const scopeId = scope === 'user' ? ownerUserId : scope === 'workspace' ? workspaceId : nodeId;
-    return { ok: true, result: { version: 1, status: 'delegation_policy_proposed', draftId, scope, scopeId, policy: validated.policy, current } };
+      .run(draftId, ownerUserId, nodeId, workspaceId, targetScope, bodyJson(validated.policy), current?.revision ?? null, now);
+    const scopeId = targetScope === 'user' ? ownerUserId : targetScope === 'workspace' ? workspaceId : nodeId;
+    return { ok: true, result: { version: 1, status: 'delegation_policy_proposed', draftId, scope: targetScope, scopeId, policy: validated.policy, current, ...inheritance } };
   });
 }
 
@@ -285,10 +368,10 @@ function readDraftRow(ownerUserId: string, draftId: string): DraftRow | null {
 }
 
 /** A draft and what its scope holds now, or null. */
-export function readDelegationDraft(ownerUserId: string, draftId: string): { draft: DelegationPolicyDraftV1; current: DelegationPolicyV1 | null } | null {
+export function readDelegationDraft(ownerUserId: string, draftId: string): DelegationPolicyDraftResponseV1 | null {
   const row = readDraftRow(ownerUserId, draftId);
   const draft = row && toDraft(row);
-  return draft ? { draft, current: readDelegationPolicy(ownerUserId, draftTarget(row)) ?? null } : null;
+  return draft ? { draft, current: readDelegationPolicy(ownerUserId, draftTarget(row)) ?? null, ...draftInheritance(ownerUserId, draftTarget(row), draft.policy) } : null;
 }
 
 function resolveDraft(row: DraftRow, status: 'confirmed' | 'discarded', now: number): DelegationPolicyDraftV1 {

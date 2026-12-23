@@ -150,3 +150,37 @@ describe('Bot message times', () => {
     expect(times(container)).toEqual(['12/17 09:00', '12/17 09:16']);
   });
 });
+
+describe("an answer's time", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 18, 12));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const took = (minutes: number) => ({ usageSummary: { source: 'native', totalTokens: 100, turnDurationMs: minutes * 60_000 } as ChatMessage['usageSummary'] });
+  const metaTime = (container: HTMLElement, id: string) =>
+    frame(container, id).querySelector('.t-answer-meta__text .t-answer-meta__part')?.textContent;
+
+  it('says when the reply finished: its start plus its own duration', () => {
+    const { container } = render(list(node([message('u1', 'user', 0), message('a1', 'assistant', 1, took(4))]), false));
+    expect(metaTime(container, 'a1')).toBe('12/17 09:05');
+  });
+
+  it("ends a run of replies at its last part's own end, not its start plus the run's summed duration", () => {
+    const { container } = render(list(node([
+      message('u1', 'user', 0), message('a1', 'assistant', 1, took(10)), message('a2', 'assistant', 30, took(5)),
+    ]), false));
+    expect(frame(container, 'a1').querySelector('.t-answer-meta')).toBeNull();
+    expect(metaTime(container, 'a2')).toBe('12/17 09:35');
+    // The tooltip gives the run's duration and counts; it names no time to disagree with.
+    expect(frame(container, 'a2').querySelector('.t-answer-meta__text')?.getAttribute('title')).toBe('Duration 900.0 seconds, 200 total tokens');
+  });
+
+  it('keeps the time a stored reply without a duration started, and shows none while a reply streams', () => {
+    const { container } = render(list(node([message('u1', 'user', 0), message('a1', 'assistant', 17)]), false));
+    expect(metaTime(container, 'a1')).toBe('12/17 09:17');
+    const streaming = render(list(node([message('u1', 'user', 0), message('a1', 'assistant', 1, { ...took(4), streaming: true })], 'streaming'), false));
+    expect(frame(streaming.container, 'a1').querySelector('.t-answer-meta')).toBeNull();
+  });
+});

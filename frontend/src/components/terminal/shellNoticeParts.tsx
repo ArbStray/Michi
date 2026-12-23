@@ -69,11 +69,17 @@ function writeShrunk(storageKey: string, keys: readonly string[] | null): void {
  * the user already has in front of them) arrives without opening it, and
  * counts as shown from then on. `focus` says where the keyboard goes after
  * the user shrank or opened it.
+ *
+ * `restIn` names a place where the notice rests as its tab whatever arrives
+ * (a conversation open on a phone), null where it does not. Opening it there
+ * holds until the place changes or the user shrinks it again; that shrink is
+ * not remembered, so back where it does not rest the notice is a card again.
  */
-export function useNoticeMinimized(keys: readonly string[], { storageKey, startShrunk = false, quiet }: {
+export function useNoticeMinimized(keys: readonly string[], { storageKey, startShrunk = false, quiet, restIn = null }: {
   storageKey: string;
   startShrunk?: boolean;
   quiet?: (key: string) => boolean;
+  restIn?: string | null;
 }): {
   minimized: boolean;
   /** `moveFocus: false` when the notice gets out of the way of something the user opened. */
@@ -87,7 +93,11 @@ export function useNoticeMinimized(keys: readonly string[], { storageKey, startS
   const [focus, setFocus] = useState<'tab' | 'card' | null>(null);
   const shrunk = shrunkWith !== null && shrunkWith !== 'until-opened' ? shrunkWith : null;
   const quietNew = shrunk && quiet ? keys.filter((item) => !shrunk.has(item) && quiet(item)) : [];
-  const minimized = shrunkWith === 'until-opened' || (shrunk !== null && keys.every((item) => shrunk.has(item) || quietNew.includes(item)));
+  // Where the user opened it while it rests; any other place it rests in finds it a tab again.
+  const [openedIn, setOpenedIn] = useState<string | null>(null);
+  const resting = restIn !== null && openedIn !== restIn;
+  useEffect(() => { if (openedIn !== null && openedIn !== restIn) setOpenedIn(null); }, [openedIn, restIn]);
+  const minimized = resting || shrunkWith === 'until-opened' || (shrunk !== null && keys.every((item) => shrunk.has(item) || quietNew.includes(item)));
   const quietKey = quietNew.join('\n');
   useEffect(() => {
     if (!quietKey || !shrunk) return;
@@ -100,11 +110,15 @@ export function useNoticeMinimized(keys: readonly string[], { storageKey, startS
   return {
     minimized,
     minimize: (moveFocus = true) => {
-      setShrunkWith(new Set(keys));
-      writeShrunk(key, keys);
+      if (restIn !== null) setOpenedIn(null);
+      else {
+        setShrunkWith(new Set(keys));
+        writeShrunk(key, keys);
+      }
       setFocus(moveFocus ? 'tab' : null);
     },
     expand: () => {
+      if (restIn !== null) setOpenedIn(restIn);
       setShrunkWith(null);
       writeShrunk(key, null);
       setFocus('card');

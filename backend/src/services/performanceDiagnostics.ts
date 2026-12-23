@@ -16,8 +16,11 @@ function reportSafely(report: Sink, event: string, details: Record<string, unkno
 export function nextPerformanceContext(): string { return `request-${++nextContext}`; }
 export function withPerformanceContext<T>(id: string, action: () => T): T { return contexts.run(id, action); }
 
-/** Time actual synchronous work, without recording SQL parameters or credential commands. */
-export function timedSync<T>(operation: string, action: () => T, report: Sink = sink, thresholdMs = 100): T {
+/**
+ * Time actual synchronous work, without recording SQL parameters or credential commands. An
+ * operation whose name costs something to make is given as a function, called only for a slow one.
+ */
+export function timedSync<T>(operation: string | (() => string), action: () => T, report: Sink = sink, thresholdMs = 100): T {
   const start = performance.now();
   let failed = false;
   try { return action(); }
@@ -25,7 +28,7 @@ export function timedSync<T>(operation: string, action: () => T, report: Sink = 
   finally {
     const durationMs = performance.now() - start;
     if (durationMs >= thresholdMs) {
-      const detail = { operation, durationMs: Math.round(durationMs), context: contexts.getStore(), endedAt: Date.now() };
+      const detail = { operation: typeof operation === 'string' ? operation : operation(), durationMs: Math.round(durationMs), context: contexts.getStore(), endedAt: Date.now() };
       recent.push(detail); if (recent.length > 16) recent.shift();
       // Stack identifies the owning code; SQL strings and their values stay private.
       const stack = new Error().stack?.split('\n').slice(2, 7).join('\n');
@@ -41,16 +44,16 @@ export function instrumentDatabase(database: DatabaseSync, name: string, report:
   const prepare = database.prepare.bind(database);
   const exec = database.exec.bind(database);
   const label = (sql: string) => createHash('sha256').update(sql).digest('hex').slice(0, 12);
-  database.exec = sql => timedSync(`${name}.exec:${label(sql)}`, () => exec(sql), report, thresholdMs);
+  database.exec = sql => timedSync(() => `${name}.exec:${label(sql)}`, () => exec(sql), report, thresholdMs);
   database.prepare = sql => {
-    const query = label(sql);
-    const statement = timedSync(`${name}.prepare:${query}`, () => prepare(sql), report, thresholdMs);
+    const statement = timedSync(() => `${name}.prepare:${label(sql)}`, () => prepare(sql), report, thresholdMs);
     for (const method of ['get', 'all', 'run'] as const) {
       const original = statement[method].bind(statement);
       // Native SQLite methods require the native receiver. Preserve overloads
       // while timing both direct prepares and the application's statement cache.
+      const operation = () => `${name}.${method}:${label(sql)}`;
       Object.defineProperty(statement, method, { value: (...args: unknown[]) => timedSync(
-        `${name}.${method}:${query}`, () => Reflect.apply(original, statement, args), report, thresholdMs,
+        operation, () => Reflect.apply(original, statement, args), report, thresholdMs,
       ), configurable: true });
     }
     return statement;
@@ -89,7 +92,10 @@ function readThreadCpu(): NodeJS.CpuUsage | undefined {
 
 /** Logs long event-loop stalls alongside recent synchronous operations, including idle stalls. */
 export function startEventLoopDiagnostics(report: Sink = sink, intervalMs = 1000, thresholdMs = 250): () => void {
-  const histogram = monitorEventLoopDelay({ resolution: 20 });
+  // Each sample wakes the process, also when nothing runs: every 20 ms was a third of an idle backend's CPU.
+  // A sample reads a stall up to one resolution long, so half of it is taken off below.
+  const resolution = Math.round(thresholdMs * 0.4);
+  const histogram = monitorEventLoopDelay({ resolution });
   histogram.enable();
   let previous = performance.now();
   let previousUtilization = performance.eventLoopUtilization();
@@ -98,7 +104,7 @@ export function startEventLoopDiagnostics(report: Sink = sink, intervalMs = 1000
   monitorDueAt = Date.now() + intervalMs; monitorThresholdMs = thresholdMs;
   const timer = setInterval(() => {
     const now = performance.now();
-    const delayMs = Math.max(histogram.max / 1e6, now - previous - intervalMs);
+    const delayMs = Math.max(histogram.max / 1e6 - resolution / 2, now - previous - intervalMs);
     const utilization = performance.eventLoopUtilization(previousUtilization);
     previousUtilization = performance.eventLoopUtilization();
     const wallMs = now - previous;

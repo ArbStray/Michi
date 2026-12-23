@@ -5,7 +5,6 @@ import {
   botStepsLayout,
   botTaskGroups,
   botTaskView,
-  currentBotStep,
   doneBotTaskPage,
   isBotTaskGoalMessage,
   nextDoneShown,
@@ -32,12 +31,6 @@ function task(rowId: string, patch: Partial<BotTaskDto> = {}): BotTaskDto {
 }
 
 describe('Bot task selectors', () => {
-  it('reads the current step as the newest running one', () => {
-    const steps = [step({ text: 'a', status: 'running' }), step({ text: 'b', status: 'done' }), step({ text: 'c', status: 'running' })];
-    expect(currentBotStep({ steps })?.text).toBe('c');
-    expect(currentBotStep({ steps: [step({ text: 'x' })] })).toBeNull();
-  });
-
   it('places each state’s line where the row shows it', () => {
     const running = task('r', { steps: [step({ text: '改 Composer', status: 'running' })] });
     expect(botTaskView(running)).toMatchObject({ line: '改 Composer', linePlace: 'end', since: null });

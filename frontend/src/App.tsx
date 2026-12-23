@@ -20,6 +20,7 @@ import { RunsDomainProvider } from './state/runsDomain';
 import { WorkflowDomainProvider, type EndedBackgroundSubagentsOfWorkspace } from './state/workflowDomain';
 import { WorkflowScriptProviders } from './components/terminal/workflows/WorkflowScriptProviders';
 import { useHoldBackgroundSubagentFeeds } from './state/runningWork';
+import { useConversationRetention } from './state/conversationRetention';
 import { DARK_PALETTES } from './components/terminal/tokens';
 import {
   runTranscript,
@@ -320,6 +321,7 @@ function ChatWorkflowDomainProvider({ children }: { children: React.ReactNode })
   return (
     <WorkflowDomainProvider onBackgroundSubagentsEnded={onBackgroundSubagentsEnded}>
       <BackgroundSubagentFeeds />
+      <ConversationRetention />
       <WorkflowScriptProviders>{children}</WorkflowScriptProviders>
     </WorkflowDomainProvider>
   );
@@ -328,6 +330,12 @@ function ChatWorkflowDomainProvider({ children }: { children: React.ReactNode })
 /** Keeps the feeds of workspaces with pending background agents live (useHoldBackgroundSubagentFeeds). */
 function BackgroundSubagentFeeds() {
   useHoldBackgroundSubagentFeeds();
+  return null;
+}
+
+/** Lets go of the messages of conversations opened a while ago (useConversationRetention). */
+function ConversationRetention() {
+  useConversationRetention();
   return null;
 }
 

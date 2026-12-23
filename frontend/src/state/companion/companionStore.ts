@@ -6,6 +6,7 @@ import {
   type CompanionChangedEvent,
   type CompanionItemAction,
   type CompanionItemDto,
+  type CompanionItemVersion,
   type CompanionItemWorkDto,
   type CompanionItemWorkInput,
   type CompanionSettings,
@@ -307,6 +308,7 @@ export function updateCompanionSnapshot(recipe: (snapshot: CompanionSnapshot) =>
 }
 
 function applyAction(item: CompanionItemDto, action: CompanionItemAction, now: number): CompanionItemDto {
+  if (action.action !== 'mute' && action.version !== undefined && item.version !== action.version) return item;
   switch (action.action) {
     case 'seen': return item.status === 'new' ? { ...item, status: 'seen' } : item;
     case 'snooze': return { ...item, status: 'snoozed', snoozedUntil: action.until, updatedAt: now };
@@ -358,6 +360,8 @@ export function companionItemShowsOnToday(
  * refusal rolls it back and rejects so the caller can say so.
  */
 export async function actOnCompanionItem(id: string, action: CompanionItemAction): Promise<CompanionItemDto> {
+  const version = action.version ?? state.snapshot?.items.find((item) => item.id === id)?.version;
+  action = { ...action, ...(version === undefined ? {} : { version }) };
   const seq = ++actionSeq;
   const now = Date.now();
   // A restore must also bring back an item the window no longer lists (Undo), when Today would show
@@ -399,10 +403,12 @@ export async function startCompanionItemWork(id: string, input: CompanionItemWor
 }
 
 /** The confirmed snapshot shows these items seen (until a read says otherwise). */
-function keepSeen(ids: readonly string[]): void {
+function keepSeen(items: readonly CompanionItemVersion[]): void {
   if (!confirmed) return;
-  const marked = new Set(ids);
-  confirmed = { ...confirmed, items: confirmed.items.map((item) => (marked.has(item.id) && item.status === 'new' ? { ...item, status: 'seen' } : item)) };
+  const versions = new Map(items.map((item) => [item.id, item.version]));
+  confirmed = { ...confirmed, items: confirmed.items.map((item) =>
+    versions.has(item.id) && (versions.get(item.id) === undefined || versions.get(item.id) === item.version) && item.status === 'new'
+      ? { ...item, status: 'seen' } : item) };
 }
 
 /**
@@ -413,10 +419,13 @@ function keepSeen(ids: readonly string[]): void {
  * backend that is down or refuses is never asked in a loop. (Reverting the
  * mark would re-trigger whoever made it: Today marks what it shows.)
  */
-export function markCompanionItemsSeen(ids: readonly string[], now = Date.now()): void {
-  const fresh = ids.filter((id) => {
-    const item = state.snapshot?.items.find((entry) => entry.id === id);
-    return item?.status === 'new' && !pending.has(id);
+export function markCompanionItemsSeen(items: readonly (string | CompanionItemVersion)[], now = Date.now()): void {
+  const fresh = items.flatMap((entry) => {
+    const id = typeof entry === 'string' ? entry : entry.id;
+    const item = state.snapshot?.items.find((candidate) => candidate.id === id);
+    const version = typeof entry === 'string' ? item?.version : entry.version;
+    return item?.status === 'new' && !pending.has(id) && (version === undefined || version === item.version)
+      ? [{ id, version }] : [];
   }).slice(0, SEEN_BATCH);
   if (fresh.length === 0) return;
   if (now < seenRetryAt) {
@@ -425,13 +434,21 @@ export function markCompanionItemsSeen(ids: readonly string[], now = Date.now())
     return;
   }
   const seq = ++actionSeq;
-  for (const id of fresh) pending.set(id, { seq, apply: (item) => (item.status === 'new' ? { ...item, status: 'seen' } : item) });
+  for (const { id, version } of fresh) pending.set(id, { seq, apply: (item) => applyAction(item, { action: 'seen', version }, now) });
   publish();
-  postCompanionItemsSeen(fresh)
-    .then(() => {
+  const versions = Object.fromEntries(fresh.flatMap(({ id, version }) => version === undefined ? [] : [[id, version]]));
+  postCompanionItemsSeen(fresh.map((item) => item.id), versions)
+    .then((answer) => {
       seenFailures = 0;
       seenRetryAt = 0;
-      keepSeen(fresh);
+      if (answer === null) keepSeen(fresh);
+      else if (confirmed) {
+        const returned = new Map(answer.map((item) => [item.id, item]));
+        confirmed = { ...confirmed, items: confirmed.items.map((item) => {
+          const current = returned.get(item.id);
+          return current ? { ...current, work: current.work ?? item.work } : item;
+        }) };
+      }
       // Only an answer that changed the backend outdates a read on its way.
       actionEpoch += 1;
     }, () => {
@@ -440,7 +457,7 @@ export function markCompanionItemsSeen(ids: readonly string[], now = Date.now())
       keepSeen(fresh);
     })
     .finally(() => {
-      for (const id of fresh) if (pending.get(id)?.seq === seq) pending.delete(id);
+      for (const { id } of fresh) if (pending.get(id)?.seq === seq) pending.delete(id);
       publish();
     });
 }

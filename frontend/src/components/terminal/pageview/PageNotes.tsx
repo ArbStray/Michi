@@ -39,7 +39,7 @@ export function noteActions(write: (change: NoteWrite) => Promise<PageApplyResul
   };
 }
 
-export function PageNotes({ id, notes, readOnly, pinnable, places, conversationTitle, write, onReveal, onRepin, onClose, sheet = false }: {
+export function PageNotes({ id, notes, readOnly, pinnable, places, conversationTitle, write, onReveal, onRepin, toChat, onClose, sheet = false }: {
   /** The list's id, which the viewer's Notes button controls. */
   id: string;
   notes: readonly PageBlock[];
@@ -52,6 +52,8 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
   onReveal: (key: string) => void;
   /** Pins the notes of a spot the file lost to a new one; absent where notes cannot be pinned. */
   onRepin?: (key: string) => void;
+  /** Hands the person's open notes to a conversation's composer; absent with none to hand over, or nowhere to. */
+  toChat?: { count: number; title: string; add: () => void };
   onClose: () => void;
   /** Inside a phone's bottom sheet, which is the dialog itself. */
   sheet?: boolean;
@@ -94,6 +96,13 @@ export function PageNotes({ id, notes, readOnly, pinnable, places, conversationT
       <header className="pv-list__head">
         <h2 className="pv-list__title">Notes</h2>
         <span className="pv-count" data-zero={open.length + lost.length === 0 || undefined}>{open.length + lost.length}</span>
+        {toChat && (
+          <HoverTip label={`To “${toChat.title}”`}>
+            <button type="button" className="t-text-btn pv-list__chat" aria-label={`Add ${toChat.count} to chat: ${toChat.title}`} onClick={toChat.add}>
+              Add {toChat.count} to chat
+            </button>
+          </HoverTip>
+        )}
         <HoverTip label="Close notes">
           <button type="button" className="t-icon-btn pv-list__close" aria-label="Close notes" onClick={onClose}><CloseIcon size="sm" /></button>
         </HoverTip>

@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { CloudIcon, MonitorIcon, ServerIcon } from './terminal/icons';
 import { LOCAL_BACKEND_CONNECTION_ID, type BackendConnectionSummary } from '../config/backendConnections';
 import { useBackendConnections } from '../state/useBackendConnections';
@@ -41,12 +42,24 @@ export function useWorkspaceRemoteLabel(connectionId: string | undefined): strin
   return remoteMachineName(connectionId, connections) === null ? null : workspaceMachineLabel(connectionId, connections);
 }
 
+/**
+ * The remote cloud, its flat bottom on the baseline of the text it follows at
+ * any size or face. The rows centre their items, and where the baseline falls
+ * in a centred line moves with the font size: a centred 12px box put the
+ * bottom on a 14px name's baseline but 1px under a 12px one's. So the icon
+ * hangs from a zero-height anchor on the line's own baseline instead
+ * (WorkspaceLocation.css). It takes its font size from its parent, so it must
+ * sit beside text of that same size.
+ */
+export function BaselineCloud(props: ComponentProps<'span'>) {
+  return <span aria-hidden="true" className="baseline-cloud" {...props}>
+    <span className="baseline-cloud__anchor"><CloudIcon size="sm" /></span>
+  </span>;
+}
+
 /** The faint cloud a remote workspace's row shows after its name, the machine in its tip. The row's name carries the label. */
 export function RemoteWorkspaceMark({ label }: { label: string }) {
   return <HoverTip label={label}>
-    <span aria-hidden="true" data-testid="workspace-remote-mark"
-      style={{ display: 'inline-flex', flexShrink: 0, color: 'var(--term-faint)' }}>
-      <CloudIcon size="sm" />
-    </span>
+    <BaselineCloud data-testid="workspace-remote-mark" style={{ color: 'var(--term-faint)' }} />
   </HoverTip>;
 }

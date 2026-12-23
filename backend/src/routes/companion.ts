@@ -1,5 +1,6 @@
 import { disbandTodayGroup } from '../services/companion/dismissMemory';
 import { assertPublicCompanionSettingsPatch, assertPublicCompanionCheckSources, assertPublicCompanionWatch } from '../services/companion/publicAvailability';
+import { isDeepStrictEqual } from 'node:util';
 import { PageWriteError } from '../services/pages/core';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import {
@@ -16,6 +17,8 @@ import {
   type CompanionEmailRuleDraftDto,
   type CompanionFeedbackReason,
   type CompanionItemAction,
+  type CompanionItemsSeenInput,
+  type CompanionItemsSeenResult,
   type CompanionRunUndoResult,
   type CompanionSnapshotDto,
   type CompanionTrayDto,
@@ -45,6 +48,7 @@ import {
   companionWelcomeState,
   createReminder,
   getReminder,
+  getItem,
   isCompanionItemSubtype,
   markCompanionOffNotice,
   markItemsSeen,
@@ -118,29 +122,36 @@ function bool(value: unknown, field: string): boolean {
   return value;
 }
 
+function itemVersion(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length === 0) throw invalidRequest('version must be a nonempty string');
+  return value;
+}
+
 /** One item action, each with exactly its own fields. */
 function itemAction(req: Request): CompanionItemAction {
   const raw: unknown = req.body;
   if (!isRecord(raw)) throw invalidRequest('Request body must be a JSON object');
+  const version = itemVersion(raw.version);
   switch (raw.action) {
     case 'seen':
     case 'dismiss':
     case 'mute':
     case 'restore':
-      body(req, ['action']);
-      return { action: raw.action };
+      body(req, ['action', 'version']);
+      return { action: raw.action, ...(version === undefined ? {} : { version }) };
     case 'snooze':
-      body(req, ['action', 'until']);
+      body(req, ['action', 'until', 'version']);
       if (typeof raw.until !== 'number' || !Number.isSafeInteger(raw.until)) throw invalidRequest('until must be a time in epoch ms');
-      return { action: 'snooze', until: raw.until };
+      return { action: 'snooze', until: raw.until, ...(version === undefined ? {} : { version }) };
     case 'feedback': {
-      body(req, ['action', 'feedback', 'reason']);
+      body(req, ['action', 'feedback', 'reason', 'version']);
       const { feedback, reason } = raw;
       if (feedback !== null && feedback !== 'up' && feedback !== 'down') throw invalidRequest('feedback must be up, down or null');
       if (reason !== undefined && reason !== null && !FEEDBACK_REASONS.includes(reason as CompanionFeedbackReason)) {
         throw invalidRequest(`reason must be one of: ${FEEDBACK_REASONS.join(', ')}`);
       }
-      return { action: 'feedback', feedback, ...(reason === undefined ? {} : { reason: reason as CompanionFeedbackReason | null }) };
+      return { action: 'feedback', feedback, ...(version === undefined ? {} : { version }), ...(reason === undefined ? {} : { reason: reason as CompanionFeedbackReason | null }) };
     }
     default:
       throw invalidRequest('action must be one of: seen, snooze, dismiss, mute, restore, feedback');
@@ -237,7 +248,7 @@ export interface CompanionRouterDeps {
  *   GET    /companion/watches/teams             → {teams: CompanionWatchTeamDto[]}: the teams the rules name, as last looked up
  *   GET    /companion/watches/reads             → {reads: CompanionRuleReadDto[]}: each channel's and script's last read
  *   POST   /companion/check                     {sources?} → 202 {queued: true}; 409 not_owner in a process without the scheduler lease
- *   POST   /companion/items/seen                {ids ≤ 100} → 204
+ *   POST   /companion/items/seen                {ids ≤ 100, versions?} → {items}; legacy ids → 204
  *   POST   /companion/items/:id                 CompanionItemAction → CompanionItemDto
  *   POST   /companion/items/:id/work            CompanionItemWorkInput → 201 CompanionItemWorkDto (Michi starts the item's intent); 409 start_failed
  *   POST   /companion/presence                  CompanionPresenceInput (a window's), or {systemIdleSeconds} (Electron main's) → 204
@@ -370,18 +381,30 @@ export function createCompanionRouter(deps: CompanionRouterDeps): Router {
 
   // Before /companion/items/:id, which would take "seen" for an id.
   router.post('/companion/items/seen', handle((req, res) => {
-    const input = body(req, ['ids']);
+    const input = body(req, ['ids', 'versions']);
     if (!Array.isArray(input.ids) || input.ids.length > MAX_SEEN_IDS || !input.ids.every(isId)) {
       throw invalidRequest(`ids must be a list of at most ${MAX_SEEN_IDS} item ids`);
     }
-    if (markItemsSeen([...new Set(input.ids as string[])], clock.now()).length > 0) events.emitChanged('items');
-    res.status(204).end();
+    const ids = [...new Set(input.ids as string[])];
+    let versions: CompanionItemsSeenInput['versions'];
+    if (input.versions !== undefined) {
+      if (!isRecord(input.versions)) throw invalidRequest('versions must map item ids to versions');
+      versions = Object.create(null) as Record<string, string>;
+      for (const [id, value] of Object.entries(input.versions)) {
+        if (!ids.includes(id)) throw invalidRequest('versions must name ids in this request');
+        versions[id] = itemVersion(value)!;
+      }
+    }
+    if (markItemsSeen(ids, clock.now(), versions).length > 0) events.emitChanged('items');
+    if (versions) res.json({ items: ids.flatMap((id) => { const item = getItem(id); return item ? [item] : []; }) } satisfies CompanionItemsSeenResult);
+    else res.status(204).end();
   }));
 
   router.post('/companion/items/:id', handle((req, res) => {
     const id = idParam(req);
+    const before = getItem(id);
     const item = applyItemAction(id, itemAction(req), clock.now());
-    events.emitChanged('items');
+    if (!isDeepStrictEqual(item, before)) events.emitChanged('items');
     res.json(item);
   }));
 

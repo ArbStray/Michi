@@ -290,11 +290,14 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
     return (
       <>
         {createPortal(
-          <div className="companion-caption" data-companion-caption="">
-            <CompanionAvatar tone={line?.tone} />
-            <span className="companion-head__name" title={name}>{name}</span>
-            {status}
-          </div>,
+          <>
+            <span className="companion-caption-edge" aria-hidden="true" />
+            <div className="companion-caption" data-companion-caption="">
+              <CompanionAvatar tone={line?.tone} />
+              <span className="companion-head__name" title={name}>{name}</span>
+              {status}
+            </div>
+          </>,
           captionHost,
         )}
         <header className="companion-head" data-captioned="">
@@ -422,7 +425,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   }, [panel.panelFocusSeq, panel.tab]);
 
   const onOpenItem = useCallback((item: CompanionItemDto) => {
-    if (item.status === 'new') markCompanionItemsSeen([item.id]);
+    if (item.status === 'new') markCompanionItemsSeen([{ id: item.id, version: item.version }]);
     // A new thread another machine asks to start: no conversation yet, so the corner card that answers it comes up.
     if (typeof item.facts.peerApproval === 'string') {
       if (narrow) closeCompanionPanel();
@@ -547,7 +550,7 @@ function CompanionPanel({ narrow, page, covered, settled }: {
   return (
     <motion.aside
       ref={rootRef}
-      className="companion-panel"
+      className={narrow ? 'companion-panel' : 'companion-panel ui-raised-grounds'}
       aria-label={name}
       data-companion-panel=""
       data-assistant-panel=""

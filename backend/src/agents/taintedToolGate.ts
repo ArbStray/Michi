@@ -8,8 +8,9 @@
  * open_url) is not a dangerous kind there and runs in ordinary chats. Bot
  * nodes ask for every classified egress. A check-in's own turn refuses both.
  *
- * The runtime gate asks for such a call on Pi (in process: every call goes
- * through resolveChatPolicy) and on Claude (Michi's PreToolUse hook, D4), and
+ * The runtime gate asks for such a call on Pi (in process, with no MCP
+ * dispatch: permissionPolicy.forcedChatDecision asks by the same rule,
+ * startsUncarriedWork) and on Claude (Michi's PreToolUse hook, D4), and
  * on Kiro when kiro-cli sends session/request_permission. It does not on
  * Codex (MCP calls never reach Michi's approval) or on Kiro when the user's
  * agent pre-allows `@michi` tools. So the MCP dispatch (services/mcpServer.ts
@@ -80,6 +81,17 @@ function gatedName(toolName: string): string | null {
   if (!bare || SELF_ASKING.has(bare)) return null;
   const effect = michiToolEffect(bare);
   return effect === 'egress' || (effect === 'indirect' && !MARK_CARRYING.has(bare)) ? bare : null;
+}
+
+/**
+ * Whether a call of this tool starts other work that would not carry the
+ * turn's mark, so a turn Michi drove asks for it: here at the MCP dispatch,
+ * and in permissionPolicy.forcedChatDecision for Pi, which runs Michi's
+ * tools in process.
+ */
+export function startsUncarriedWork(toolName: string): boolean {
+  const bare = gatedName(toolName);
+  return bare !== null && michiToolEffect(bare) === 'indirect';
 }
 
 /** Whether the dispatch checks calls of this tool (the gate below applies to it). */
@@ -235,7 +247,7 @@ export function taintedMichiToolGate(nodeId: string | null | undefined, toolName
   if (!isGuarded(guard)) return RUN;
   if (guard.background) return { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL };
   if (bare === 'send_agent_input' && hasRunInteractionId(input)) return { kind: 'refuse', reason: 'A Run tool permission cannot be answered by another agent.' };
-  if (michiToolEffect(bare) === 'egress') return RUN;
+  if (!startsUncarriedWork(bare)) return RUN;
   if (takeRuntimeToolApproval(nodeId, bare)) return RUN;
   return { kind: 'ask', reason: TAINTED_TOOL_ASK_REASON };
 }

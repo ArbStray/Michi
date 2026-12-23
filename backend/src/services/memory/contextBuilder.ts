@@ -476,13 +476,17 @@ function storedLine(stored: StoredMemory, section: MemoryPackItem['section'], bo
   };
 }
 
-/** Lines in order within budget; one that does not fit is skipped so a smaller later one can still be shown. */
-function within(lines: readonly Line[], budget: number): { kept: Line[]; left: number } {
+/**
+ * Lines in order within budget; one that does not fit is skipped so a smaller later one can still be shown. `usable`
+ * (given a line's index) leaves lines out, and is asked only about those that fit.
+ */
+function within(lines: readonly Line[], budget: number, usable?: (index: number) => boolean): { kept: Line[]; left: number } {
   const kept: Line[] = [];
   let remaining = budget;
   let left = 0;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (line.tokens > remaining) { left += 1; continue; }
+    if (usable && !usable(index)) continue;
     kept.push(line);
     remaining -= line.tokens;
   }
@@ -549,17 +553,18 @@ function pinnedSections(ownerUserId: string, scopeWorkspaceId: string | null, co
   const profile = checkin ? null : readUserProfile(ownerUserId);
   const shownProfile = profile ? currentProfileLines(ownerUserId, profile, now) : null;
   const about = shownProfile && shownProfile.lines.length > 0 ? aboutSection(shownProfile.lines, shownProfile.cited) : null;
-  const candidates = packMemoryRows(ownerUserId, scopeWorkspaceId, PINNED_CANDIDATES, now)
-    .filter((stored) => (checkin ? stored.record.sourceRisk === null : vouched(stored)));
-  const savedPick = within(candidates.filter((stored) => stored.record.origin === 'explicit').map((stored) => storedLine(stored, 'saved')), SAVED_TOKENS);
+  const candidates = packMemoryRows(ownerUserId, scopeWorkspaceId, PINNED_CANDIDATES, now);
+  const usable = (stored: StoredMemory) => (checkin ? stored.record.sourceRisk === null : vouched(stored));
+  const savedPick = within(candidates.filter((stored) => stored.record.origin === 'explicit' && usable(stored)).map((stored) => storedLine(stored, 'saved')), SAVED_TOKENS);
   // About the user carries the gist of the preferences it cites: those go last, in what its lines leave of the budget,
-  // and Michi's stale workspace notes after them.
+  // and Michi's stale workspace notes after them. Whether a note is vouched for reads the turn it came from, so only the
+  // notes that fit are asked, not all PINNED_CANDIDATES.
   const citedIds = about?.citedIds ?? new Set<string>();
   const others = candidates.filter((stored) => stored.record.origin !== 'explicit');
   const ordered = freshFirst([...others.filter((stored) => !citedIds.has(stored.record.id)), ...others.filter((stored) => citedIds.has(stored.record.id))],
     (stored) => isStale(stored.idleSince, now));
   const preferencePick = within(ordered.map((stored) => storedLine(stored, 'preferences')),
-    Math.max(PREFERENCE_MIN_TOKENS, PREFERENCE_TOKENS - (about?.tokens ?? 0)));
+    Math.max(PREFERENCE_MIN_TOKENS, PREFERENCE_TOKENS - (about?.tokens ?? 0)), (index) => usable(ordered[index]!));
   const companion = consumer === 'assistant' || checkin
     ? companionMemoryRows(ownerUserId, now, { material: false }).map((stored) => storedLine(stored, 'companion')) : [];
   return { companion, saved: savedPick.kept, savedLeft: savedPick.left, about: about && about.lines.length > 0 ? about : null, preferences: preferencePick.kept };

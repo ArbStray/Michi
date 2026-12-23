@@ -394,26 +394,32 @@ html[data-reduce-motion='on'] [data-glyph-slot][data-leaving]:has(> .composer-co
 
 /* The notice corner (ShellNotices, index.css) in the phone layout: inset from
    both edges like sonner's phone toasts, and touch-sized controls, the
-   topbar's 44px rows and 40px buttons, with room between Resume and ×. */
+   topbar's 44px rows and 40px buttons, with room between Resume and ×.
+   Each rule starts at .shell-notices: index.css loads after this file, and its
+   own rules for the same classes would win a tie. */
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .shell-notices { right: 8px; width: calc(100vw - 16px); }
-  .shell-notice,
-  .shell-notice-tab {
+  .shell-notices.shell-notices { right: 8px; width: calc(100vw - 16px); }
+  .shell-notices .shell-notice,
+  .shell-notices .shell-notice-tab {
     border-right-width: 1px;
     border-radius: var(--term-composer-radius);
   }
-  .shell-notice { width: 100%; }
-  .shell-notice .ui-btn { min-height: 40px; padding-inline: 14px; }
-  .shell-notice .shell-notice-icon { min-width: 40px; min-height: 40px; }
-  .shell-notice-head .shell-notice-icon { margin: -8px -10px -8px 0; }
-  .shell-notice-tab { height: 44px; padding: 0 14px; }
-  .interrupted-notice-item { min-height: 44px; gap: 12px; padding-block: 6px; }
-  .interrupted-notice-item-title { min-height: 24px; }
-  .interrupted-notice-item-meta { white-space: normal; }
-  .ask-notice-row { min-height: 44px; align-items: center; }
+  /* The stack's width, whatever its words: the stack lines its notices up on the right. */
+  .shell-notices .shell-notice { width: calc(100vw - 16px); }
+  /* A phone on its side is lower than a card with a command: the card scrolls, its buttons stay in reach. */
+  .shell-notices .shell-notice { max-height: calc(100dvh - 72px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain; }
+  .shell-notices .shell-notice .ui-btn { min-height: 40px; padding-inline: 14px; }
+  .shell-notices .shell-notice .shell-notice-icon { min-width: 40px; min-height: 40px; }
+  .shell-notices .shell-notice-head .shell-notice-icon { margin: -8px -10px -8px 0; }
+  .shell-notices .shell-notice-tab { height: 44px; padding: 0 14px; }
+  .shell-notices .interrupted-notice-item { min-height: 44px; gap: 12px; padding-block: 6px; }
+  .shell-notices .interrupted-notice-item-title { min-height: 24px; }
+  .shell-notices .interrupted-notice-item-meta { white-space: normal; }
+  /* 48px rows: 44px inside the row's own 2px padding (content-box). */
+  .shell-notices .ask-notice-row { min-height: 44px; align-items: center; }
   /* An approval's title opens its conversation: a 40px target, the line keeps its height
      (its heading lets it out, index.css). */
-  .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
+  .shell-notices .shell-notice-title-btn { min-height: 40px; margin-block: -8px; }
 }
 
 .mobile-pane-item { transition: background-color var(--t-quick) var(--t-ease), color var(--t-quick) var(--t-ease); }

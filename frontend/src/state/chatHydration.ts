@@ -25,7 +25,7 @@ import {
   appendBranchOverviewEntry, LEAN_NODE_FIELD_COLUMNS, parseBranchOverviewEntries, parseCompanionPostMetadata,
   parseCompanionSendSource, parseCompanionTurnMetadata, parseCompanionTurnRefs, parseLeanNodeFields, parseSteeringReports,
   parseSubagentRoster, parseThreadMessageSource, threadMessageBody, type BranchOverviewEntry, type CompanionTurnRef,
-  type LeanNodeField,
+  type LeanNodeField, type NodeOutlineColumn,
 } from 'michi-shared';
 import type { TreeMessagePageEntry } from '../services/api/persistence';
 import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
@@ -76,6 +76,12 @@ export interface HydratedState {
   projects: Project[];
   activeProjectId: string | null;
   nodes: Record<string, ChatNodeState>;
+  /**
+   * An outline read's other threads (shared/nodeOutline): listed in their
+   * workspace's chatIds, but only their placement is known. To compare with
+   * a thread the store holds, never to add one.
+   */
+  outlines?: Record<string, NodePlacement>;
 }
 
 function emptyHydrated(): HydratedState {
@@ -88,6 +94,7 @@ interface BackendFullWorkspace {
   workspace?: Record<string, unknown>;
   trees?: Array<Record<string, unknown>>;
   nodes?: Array<Record<string, unknown>>;
+  nodeOutlines?: Array<Record<string, unknown>>;
   edges?: Array<Record<string, unknown>>;
   messages?: Array<Record<string, unknown>>;
   // Backend bulk loaders (`loadFullWorkspace`/`loadWorkspaceMeta`) emit artifact
@@ -788,6 +795,38 @@ function completionFactsOf(row: Record<string, unknown>): Pick<ChatNodeState, 'c
   };
 }
 
+/** Where a thread is and what the user's lists read of it: what an outline row holds (shared/nodeOutline). */
+export type NodePlacement = Pick<ChatNodeState, 'nodeId' | 'pageId' | 'maintenanceJobId' | 'scheduledOnlyJobId' | 'origin' | 'originJobId'
+  | 'botId' | 'claimedAt' | 'nextModelSelection' | 'parentNodeId' | 'title' | 'deletedAt' | 'deletionGroupId' | 'trimSnapshot' | 'pinnedAt'>;
+
+/** The placement fields of one `nodes` row, whole or outline (NODE_OUTLINE_COLUMNS). */
+function mapNodePlacement(row: Partial<Record<NodeOutlineColumn, unknown>>): NodePlacement {
+  return {
+    nodeId: asString(row.id)!,
+    // Native page helper binding is authoritative backend metadata. It is
+    // intentionally read-only in the renderer and omitted from sync writes.
+    pageId: asString(row.page_id) ?? null,
+    maintenanceJobId: asString(row.maintenance_job_id) ?? null,
+    scheduledOnlyJobId: asString(row.scheduled_only_job_id) ?? null,
+    // Who started it, read-only like pageId; a row without the columns (an
+    // older backend) is the person's conversation.
+    origin: row.origin === 'scheduled' || row.origin === 'michi' ? row.origin : null,
+    originJobId: asString(row.origin_job_id) ?? null,
+    botId: asString(row.bot_id) ?? null,
+    claimedAt: asOptionalNumber(row.claimed_at) ?? null,
+    nextModelSelection: parsePendingChatModelChange(row.pending_model_change) ?? (asString(row.runtime_id) ? {
+      runtimeId: asString(row.runtime_id)!, modelId: asString(row.model_id) ?? null,
+      reasoning: isReasoningLevel(row.reasoning) ? row.reasoning : null,
+    } : null),
+    parentNodeId: asString(row.parent_node_id),
+    title: asString(row.title),
+    deletedAt: asOptionalNumber(row.deleted_at),
+    deletionGroupId: asString(row.deletion_group_id),
+    trimSnapshot: parseTrimSnapshot(row.trim_snapshot),
+    pinnedAt: asOptionalNumber(row.pinned_at),
+  };
+}
+
 /**
  * Map the row-owned scalar fields of one `nodes` row → a partial ChatNodeState.
  * Excludes cross-row derived fields (`messages`, `mergeSources`, `digest`)
@@ -802,19 +841,8 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
   const posX = asOptionalNumber(row.position_x);
   const posY = asOptionalNumber(row.position_y);
   return {
-    nodeId,
+    ...mapNodePlacement(row),
     kind,
-    // Native page helper binding is authoritative backend metadata. It is
-    // intentionally read-only in the renderer and omitted from sync writes.
-    pageId: asString(row.page_id) ?? null,
-    maintenanceJobId: asString(row.maintenance_job_id) ?? null,
-    scheduledOnlyJobId: asString(row.scheduled_only_job_id) ?? null,
-    // Who started it, read-only like pageId; a row without the columns (an
-    // older backend) is the person's conversation.
-    origin: row.origin === 'scheduled' || row.origin === 'michi' ? row.origin : null,
-    originJobId: asString(row.origin_job_id) ?? null,
-    botId: asString(row.bot_id) ?? null,
-    claimedAt: asOptionalNumber(row.claimed_at) ?? null,
     // A temporary chat: memory off, set once when its first session was made.
     // Read-only here like pageId; serializeNodeRow never writes it back.
     temporary: row.memory_mode === 'off' ? true : undefined,
@@ -824,18 +852,12 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
     runtimeId: inferRuntimeId(row, nodeId),
     providerId: asString(row.provider_id) ?? null,
     modelId: asString(row.model_id) ?? null,
-    nextModelSelection: parsePendingChatModelChange(row.pending_model_change) ?? (asString(row.runtime_id) ? {
-      runtimeId: asString(row.runtime_id)!, modelId: asString(row.model_id) ?? null,
-      reasoning: isReasoningLevel(row.reasoning) ? row.reasoning : null,
-    } : null),
     reasoning: asString(row.reasoning) as ChatNodeState['reasoning'] ?? null,
     resumeFingerprint: asString(row.resume_fingerprint) ?? null,
-    parentNodeId: asString(row.parent_node_id),
     forkedFromNodeId: asString(row.forked_from_node_id),
     forkBoundaryMessageId: asString(row.fork_boundary_message_id),
     inheritedMessageCount: asOptionalNumber(row.inherited_message_count),
     ...leanFieldState('follow_ups', row),
-    title: asString(row.title),
     ...leanFieldState('branch_overview', row),
     status: row.status === 'streaming' ? 'streaming' : row.status === 'error' ? 'error' : 'idle',
     ...(row.status === 'error' ? persistedErrorState(row) : {}),
@@ -850,10 +872,6 @@ export function mapNodeRowScalars(row: Record<string, unknown>): Partial<ChatNod
     multiModelRunId: asString(row.multi_model_run_id),
     freshContext: row.fresh_context === 1 || row.fresh_context === true ? true : undefined,
     ...leanFieldState('composer_draft', row),
-    deletedAt: asOptionalNumber(row.deleted_at),
-    deletionGroupId: asString(row.deletion_group_id),
-    trimSnapshot: parseTrimSnapshot(row.trim_snapshot),
-    pinnedAt: asOptionalNumber(row.pinned_at),
     viewedAt: asOptionalNumber(row.viewed_at),
     ...completionFactsOf(row),
     currentModeId: asString(row.current_mode_id) ?? null,
@@ -879,6 +897,7 @@ export function hydrateBackendWorkspaces(
 
   const projects: Project[] = [];
   const nodes: Record<string, ChatNodeState> = {};
+  let outlines: Record<string, NodePlacement> | undefined;
 
   for (const raw of rawWorkspaces) {
     if (!raw || typeof raw !== 'object') continue;
@@ -924,10 +943,13 @@ export function hydrateBackendWorkspaces(
       messagesByNode.set(nodeId, rows.map((row, i) => mapMessageRow(row, i)));
     });
 
-    const nodeRows = (Array.isArray(full.nodes) ? full.nodes : [])
+    const inOrder = (rows: Array<Record<string, unknown>>) => rows
       .filter((row) => !!asString(row.id))
       .sort((a, b) => asNumber(a.created_at, 0) - asNumber(b.created_at, 0));
-    const chatIds = nodeRows.map((row) => asString(row.id)!).filter(Boolean);
+    const nodeRows = inOrder(Array.isArray(full.nodes) ? full.nodes : []);
+    const outlineRows = Array.isArray(full.nodeOutlines) ? full.nodeOutlines.filter((row) => !!asString(row.id)) : [];
+    const chatIds = (outlineRows.length > 0 ? inOrder([...nodeRows, ...outlineRows]) : nodeRows).map((row) => asString(row.id)!);
+    for (const row of outlineRows) (outlines ??= {})[asString(row.id)!] = mapNodePlacement(row);
 
     const treeRows = Array.isArray(full.trees) ? full.trees : [];
     let trees: Tree[] = treeRows.flatMap((row) => {
@@ -987,10 +1009,11 @@ export function hydrateBackendWorkspaces(
     // Nor is one in Trash, or a Bot's (it opens in Bot mode). An archived thread stays open: the archive opens one.
     const requestedActiveTreeId = asString(workspace.active_tree_id);
     const requestedTree = requestedActiveTreeId ? trees.find((t) => t.id === requestedActiveTreeId) : undefined;
-    const requestedRoot = requestedTree && nodes[requestedTree.rootNodeId];
+    const placed: Record<string, NodePlacement> = outlines ? { ...outlines, ...nodes } : nodes;
+    const requestedRoot = requestedTree && placed[requestedTree.rootNodeId];
     const activeTreeId = requestedTree && requestedRoot && !requestedRoot.deletedAt && isSidebarConversationNode(requestedRoot)
       ? requestedTree.id
-      : pickLandingTreeId(trees, nodes);
+      : pickLandingTreeId(trees, placed);
 
     // Backend bulk loaders return artifact rows under the `contexts` wire key;
     // accept `artifacts` too so a later key alignment can't silently drop them.
@@ -1041,7 +1064,7 @@ export function hydrateBackendWorkspaces(
     ? preferredActiveProjectId!
     : firstLiveUserWorkspaceId(projects);
 
-  return { projects, activeProjectId, nodes };
+  return { projects, activeProjectId, nodes, ...(outlines ? { outlines } : {}) };
 }
 
 /**

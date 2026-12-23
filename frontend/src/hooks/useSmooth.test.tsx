@@ -347,6 +347,37 @@ describe('useSmooth', () => {
     expect(result.current.displayed.length).toBeGreaterThan(burst3.length);
   });
 
+  it.each([
+    ['whole', [336]],
+    ['in two frames', [63, 273]],
+  ])('keeps text moving until the next burst when one arrives %s', (_name, parts) => {
+    // Bedrock's pattern: 336 characters every 950 ms.
+    const { result, rerender } = renderHook(
+      ({ text }) => useSmooth(text, true, 'claude'),
+      { initialProps: { text: '' } },
+    );
+    const arrivals = [336, 336, 336, 336, 336, 336].flatMap((size, burst) => (
+      (burst === 1 ? parts : [size]).map((length, part) => ({ at: 10_000 + burst * 950 + part * 16, length }))
+    ));
+    let text = '';
+    let longestStand = 0;
+    let movedAt = 0;
+    for (let at = 10_000; at < 10_000 + 6 * 950; at += 16) {
+      now = at;
+      while (arrivals.length > 0 && arrivals[0].at <= at) {
+        text += 'a'.repeat(arrivals.shift()!.length);
+        act(() => { rerender({ text }); });
+      }
+      const before = result.current.displayed.length;
+      if (frames.length > 0) runNextFrame(at);
+      if (result.current.displayed.length > before) {
+        if (movedAt > 0) longestStand = Math.max(longestStand, at - movedAt);
+        movedAt = at;
+      }
+    }
+    expect(longestStand).toBeLessThan(50);
+  });
+
   it('Claude leaky controller finishes gradually instead of explosive drain', () => {
     // Build up enough bursts to activate leaky controller, then stop streaming
     // with backlog remaining. CPS should be capped at ~2× throughputEma, NOT

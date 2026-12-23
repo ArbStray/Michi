@@ -290,10 +290,20 @@ const first = (label: string, items: readonly CompanionItemDto[]): CompanionToda
   const target = items.find(opens);
   return target ? { kind: 'open', label, item: target } : null;
 };
-const threadsOf = (item: CompanionItemDto): number => factNumber(item, 'threadsAwaitingYou') ?? 1;
 
 /** A review CR's own title (cr.ts keeps it in the facts), else the summary's last clause. */
-const crTitle = (item: CompanionItemDto): string | null => factText(item, 'title') ?? lastClause(item);
+const crTitle = (item: CompanionItemDto): string | null => 'title' in item.facts
+  ? factText(item, 'title') : item.summary?.includes(' · ') ? lastClause(item) : null;
+
+/** The summary without the title cr.ts ends it with. */
+function crReason(item: CompanionItemDto, title: string | null): string | null {
+  return title && item.summary?.endsWith(` · ${title}`) ? item.summary.slice(0, -title.length - 3) : item.summary;
+}
+
+/** The row of one of the user's CRs before its title is known. */
+const crReplyTitle = (item: CompanionItemDto): string => ((factNumber(item, 'unresolvedCritical') ?? 0) > 0 || item.facts.analyzerFailed === true
+  ? `${crOf(item)} can’t merge yet`
+  : `${crOf(item)} has ${plural(factNumber(item, 'threadsAwaitingYou') ?? 1, 'comment')} waiting for your reply`);
 
 /**
  * What a conversation waits for, as a tag, and the rest of its summary
@@ -432,13 +442,13 @@ const WAITING_ROWS: Readonly<Record<string, RowSpec>> = {
     many: (items) => ({ title: `${items.length} reminders came due`, summary: list(items.map((item) => item.title)), action: null }),
   },
   'cr-reply': {
-    one: (item) => ({
-      title: item.facts.unresolvedCritical !== null && (factNumber(item, 'unresolvedCritical') ?? 0) > 0 || item.facts.analyzerFailed === true
-        ? `${crOf(item)} can’t merge yet`
-        : `${crOf(item)} has ${plural(threadsOf(item), 'comment')} waiting for your reply`,
-      summary: item.summary,
-      action: open('Open the CR', item),
-    }),
+    one: (item) => {
+      const title = crTitle(item);
+      const reason = crReason(item, title);
+      return title
+        ? { title: title.replace(/^\[[^\]]+\]\s*(?=\S)/, ''), summary: reason ? `${crOf(item)} · ${reason}` : crOf(item), action: open('Open the CR', item) }
+        : { title: crReplyTitle(item), summary: item.summary, action: open('Open the CR', item) };
+    },
     many: (items) => ({ title: `${items.length} of your CRs need an answer`, summary: list(items.map(crOf)), action: first('Start with the oldest', items) }),
   },
   // What a check-in raised from elsewhere, in the words its kind already has (waitingEntry puts the reason underneath).
@@ -758,8 +768,9 @@ export function companionTodayView(input: CompanionTodayInput, now: number): Com
     .map(([kind, value]) => ({ kind, ...value }))
     .sort((a, b) => Number(interrupts(b.items)) - Number(interrupts(a.items)) || oldestWait(a.items) - oldestWait(b.items) || a.rank - b.rank);
   const waitingRows = waitingKinds.map((kind) => waitingEntry(kind.kind, kind.items, now, name)).filter((entry): entry is CompanionTodayEntry => entry !== null);
-  const rows = waitingRows.slice(0, COMPANION_TODAY_ROWS);
-  const spill = waitingRows.slice(COMPANION_TODAY_ROWS);
+  const shown = waitingRows.length === COMPANION_TODAY_ROWS + 1 ? waitingRows.length : COMPANION_TODAY_ROWS;
+  const rows = waitingRows.slice(0, shown);
+  const spill = waitingRows.slice(shown);
   const count = (entries: readonly CompanionTodayEntry[]) => entries.reduce((total, entry) => total + entry.items.length, 0);
 
   const mineKinds = [...(places.get(MINE)?.entries() ?? [])]

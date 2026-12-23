@@ -138,6 +138,7 @@ export async function reachMachine(connectionId: string): Promise<PeerReachabili
   const reach: Extract<PeerReachability, { status: 'ready' }> = {
     status: 'ready', connectionId: connection.id, name: connection.name, machineId: body.machineId,
     machineName: body.machineName, operations: body.operations.filter(isPeerOperation),
+    ...(body.runAccessTiers === true ? { runAccessTiers: true as const } : {}),
   };
   ready.set(connection.id, { at: Date.now(), revision: connection.updatedAt, apiUrl, reach });
   return reach;

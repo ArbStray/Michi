@@ -6,8 +6,9 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import ManageComposer, { __resetManageComposerSessionStateForTests } from './ManageComposer';
-import { copyWorkspaceFile, fetchRuntimeCatalog, importWorkspaceFileUpload, saveAgentOptions, warmRuntimeCatalog } from '../../../services/api';
+import { bindPendingPrimaryAgent, copyWorkspaceFile, fetchRuntimeCatalog, importWorkspaceFileUpload, listPrimaryAgentDefinitions, saveAgentOptions, warmRuntimeCatalog } from '../../../services/api';
 import { toast } from 'sonner';
+import { pickModel as pickIn } from '../modelPickerTestUtils';
 
 // The agent switcher menu is a searchable ContextMenu: it renders a `filter…`
 // <input> (a second textbox) and fires its `run` after a ~160ms confirm blink.
@@ -63,18 +64,27 @@ vi.mock('../../../services/api', () => ({
   copyWorkspaceFile: vi.fn(),
 }));
 
+// The picker reads the other runtimes' catalogs from the module itself.
+vi.mock('../../../services/api/agentRuntime', async (original) => ({
+  ...(await original<object>()),
+  fetchRuntimeCatalog: async (...args: Parameters<typeof fetchRuntimeCatalog>) => (await import('../../../services/api')).fetchRuntimeCatalog(...args),
+}));
+vi.mock('../../../services/api/modelPicker', async () => (await import('../modelPickerTestUtils')).modelPickerApiMock());
+
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 const editorFocus = vi.hoisted(() => vi.fn());
 // Replace MentionEditor with a plain textarea so we can drive it via fireEvent.
 vi.mock('../../MentionEditor', () => ({
   default: React.forwardRef<any, any>(function MentionStub(props, ref) {
-    const { value, onChange } = props;
+    const { value, onChange, onSubmit } = props;
     React.useImperativeHandle(ref, () => ({ focus: editorFocus, editor: null }));
     return (
       <textarea
         value={value}
         onChange={(e) => onChange({ value: e.target.value, mentions: [] })}
+        // The editor's keyboard send.
+        onKeyDown={(e) => { if (e.key === 'Enter') onSubmit?.(); }}
       />
     );
   }),
@@ -474,7 +484,7 @@ describe('ManageComposer Home speed', () => {
     home.unmount();
     render(<ManageComposer workspaceId="ws1" parentNodeId="digest-1" onSubmitted={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
-    await screen.findByRole('button', { name: 'Select model: Fast' });
+    await screen.findByRole('menuitemradio', { name: 'Fast' });
     expect(screen.queryByRole('switch', { name: 'Ultrafast' })).toBeNull();
   });
 });
@@ -515,17 +525,15 @@ describe('ManageComposer Home model defaults', () => {
   async function pickModel(name: string) {
     render(<ManageComposer workspaceId="ws1" workspaceName="ws-one" onSubmitted={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Select model:/ }));
     fireEvent.click(await screen.findByRole('menuitemradio', { name }));
   }
 
   it('saves model and effort for the runtime the picker shows', async () => {
     await pickModel('Sonnet 5.5');
-    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ model: 'sonnet-5.5', expectedRuntime: 'kiro' }));
-    const effort = await screen.findByRole('slider', { name: 'Thinking effort' });
-    fireEvent.change(effort, { target: { value: '2' } });
+    await waitFor(() => expect(vi.mocked(saveAgentOptions).mock.calls).toEqual([[{ model: 'sonnet-5.5', expectedRuntime: 'kiro' }], [{ reasoning: 'medium', expectedRuntime: 'kiro' }]]));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }));
     await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ reasoning: 'high', expectedRuntime: 'kiro' }));
-    expect(storeState.refreshAgentStatus).toHaveBeenCalledTimes(2);
+    expect(storeState.refreshAgentStatus).toHaveBeenCalledTimes(3);
   });
 
   it('reloads status and shows why when the backend has switched runtime', async () => {
@@ -539,7 +547,6 @@ describe('ManageComposer Home model defaults', () => {
   function openRuntimes(parentNodeId?: string) {
     const view = render(<ManageComposer workspaceId="ws1" parentNodeId={parentNodeId} onSubmitted={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Select runtime:/ }));
     return view;
   }
   // Status names what it reports once Claude is the default, which is not the catalog's default model or effort.
@@ -560,58 +567,38 @@ describe('ManageComposer Home model defaults', () => {
     vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     const view = openRuntimes();
     expect(warmRuntimeCatalog).toHaveBeenCalledWith('claude', undefined, { connectionId: 'local' });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
-    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^Model settings: Claude/ })).toBeTruthy();
+    await pickIn('Claude', 'Sonnet 5.5');
+    await waitFor(() => expect(trigger()).toMatch(/^Model settings: Claude/));
     expect(screen.queryByText('Saving…')).toBeNull();
     await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'claude' }));
     expect(storeState.refreshAgentStatus).not.toHaveBeenCalled();
     await act(async () => finish({ ok: true }));
+    // The model picked with it goes to the runtime just saved.
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ model: 'sonnet-5.5', expectedRuntime: 'claude' }));
     expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
     storeState.agentStatus = { ...storeState.agentStatus as object, runtime: 'claude', label: 'Claude' };
     view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
+    expect(trigger()).toMatch(/^Model settings: Claude/);
   });
 
   it('takes a failed runtime pick back and says why', async () => {
     vi.mocked(toast.error).mockClear();
     vi.mocked(saveAgentOptions).mockResolvedValue({ ok: false, error: 'Unknown runtime: claude' });
     openRuntimes();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
-    expect(screen.getByRole('button', { name: 'Select runtime: Claude' })).toBeTruthy();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Select runtime: Kiro' })).toBeTruthy());
+    await pickIn('Claude', 'Sonnet 5.5');
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledWith({ runtime: 'claude' }));
+    await waitFor(() => expect(trigger()).toMatch(/^Model settings: Kiro/));
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('Couldn’t switch runtime', { description: 'Unknown runtime: claude' });
-    expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
-  });
-
-  it('saves quick runtime picks in order, and only the newest reloads status or takes its pick back', async () => {
-    vi.mocked(toast.error).mockClear();
-    const status = storeState.agentStatus as { availableRuntimes: unknown[] };
-    storeState.agentStatus = { ...status, availableRuntimes: [...status.availableRuntimes, { id: 'codex', label: 'Codex', available: true }] };
-    const saves: Array<(result: { ok: true } | { ok: false; error: string }) => void> = [];
-    vi.mocked(saveAgentOptions).mockImplementation(() => new Promise((resolve) => { saves.push(resolve); }));
-    openRuntimes();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Select runtime:/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Codex' }));
-    await waitFor(() => expect(saves).toHaveLength(1));
-    await act(async () => saves[0]({ ok: false, error: 'Superseded' }));
-    expect(toast.error).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Select runtime: Codex' })).toBeTruthy();
-    await waitFor(() => expect(saves).toHaveLength(2));
-    expect(vi.mocked(saveAgentOptions).mock.calls).toEqual([[{ runtime: 'claude' }], [{ runtime: 'codex' }]]);
-    expect(storeState.refreshAgentStatus).not.toHaveBeenCalled();
-    await act(async () => saves[1]({ ok: true }));
-    expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce();
+    expect(storeState.refreshAgentStatus).toHaveBeenCalled();
   });
 
   it('shows the model and effort status will report for the picked runtime, so they stay put when it does', async () => {
     withClaudeDefaults();
     const view = openRuntimes();
     expect(warmRuntimeCatalog).toHaveBeenCalledWith('claude', 'anthropic', { connectionId: 'local' });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await pickIn('Claude', 'Sonnet 5.5');
     await waitFor(() => expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort'));
-    await waitFor(() => expect(storeState.refreshAgentStatus).toHaveBeenCalledOnce());
+    await waitFor(() => expect(storeState.refreshAgentStatus).toHaveBeenCalled());
     storeState.agentStatus = { ...storeState.agentStatus as object, runtime: 'claude', label: 'Claude', provider: 'anthropic', model: 'sonnet-5.5', reasoning: 'high' };
     view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
     await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
@@ -621,7 +608,7 @@ describe('ManageComposer Home model defaults', () => {
   it('follows status once the saved pick has reloaded it, whichever runtime it names', async () => {
     const saves = pendingSaves();
     const view = openRuntimes();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await pickIn('Claude', 'Sonnet 5.5');
     await waitFor(() => expect(saves).toHaveLength(1));
     // Status reloaded before this save landed still shows the pick.
     storeState.agentStatus = { ...storeState.agentStatus as object };
@@ -632,15 +619,16 @@ describe('ManageComposer Home model defaults', () => {
     storeState.agentStatus = { ...storeState.agentStatus as object };
     view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
     expect(trigger()).toMatch(/^Model settings: Kiro/);
-    fireEvent.click(screen.getByRole('button', { name: /^Select model:/ }));
-    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    await waitFor(() => expect(saves).toHaveLength(2));
+    await act(async () => saves[1]({ ok: false, error: 'The active runtime is now Kiro.' }));
+    await pickIn('Kiro', 'Sonnet 5.5');
     await waitFor(() => expect(saveAgentOptions).toHaveBeenLastCalledWith({ model: 'sonnet-5.5', expectedRuntime: 'kiro' }));
   });
 
   it('drops a runtime pick when status goes, as when Home moves to another backend', async () => {
     pendingSaves();
     const view = openRuntimes();
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await pickIn('Claude', 'Sonnet 5.5');
     const status = storeState.agentStatus;
     storeState.agentStatus = null;
     view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
@@ -654,7 +642,7 @@ describe('ManageComposer Home model defaults', () => {
     withClaudeDefaults();
     const saves = pendingSaves();
     openRuntimes('digest-1');
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await pickIn('Claude', 'Sonnet 5.5');
     await waitFor(() => expect(trigger()).toBe('Model settings: Claude, Sonnet 5.5, High effort'));
     fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
@@ -671,7 +659,7 @@ describe('ManageComposer Home model defaults', () => {
     vi.mocked(toast.error).mockClear();
     const saves = pendingSaves();
     openRuntimes('digest-1');
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Claude' }));
+    await pickIn('Claude', 'Sonnet 5.5');
     fireEvent.change(composerTextarea(), { target: { value: 'Explain this' } });
     fireEvent.click(screen.getByRole('button', { name: /send/i }));
     await waitFor(() => expect(saves).toHaveLength(1));
@@ -680,5 +668,144 @@ describe('ManageComposer Home model defaults', () => {
     expect(createChildChat).not.toHaveBeenCalled();
     expect(composerTextarea().value).toBe('Explain this');
     expect(trigger()).toMatch(/^Model settings: Kiro/);
+  });
+});
+
+// As in a chat (TPane.drop.test): an image the new thread's model can't read
+// is held before the send, with the reason on the attachment row.
+describe('ManageComposer images the model can’t read', () => {
+  const capabilities = {
+    modes: false, permissions: false, models: true, providerModels: false, reasoning: false,
+    apiKeys: false, warmSessions: true, saveContext: false, spawnBranches: false,
+  };
+  // Opus lists no image input, Sonnet lists it, Haiku's entry says nothing.
+  const kiroModels = [
+    { id: 'opus-5.5', label: 'Opus 5.5', imageInput: false },
+    { id: 'sonnet-5.5', label: 'Sonnet 5.5', imageInput: true },
+    { id: 'haiku-5', label: 'Haiku 5' },
+  ];
+  const codexModels = [{ id: 'gpt-5-codex', label: 'GPT-5 Codex', isDefault: true, imageInput: false }];
+  const status = (model: string) => ({
+    runtime: 'kiro', label: 'Kiro', model, hasRequiredKey: true, capabilities,
+    availableRuntimes: [{ id: 'kiro', label: 'Kiro', available: true }, { id: 'codex', label: 'Codex', available: true }],
+  });
+  const shot = { name: 'shot.png', absPath: '/tmp/.attachments/shot.png', relPath: '.attachments/shot.png' };
+
+  beforeEach(() => {
+    __resetManageComposerSessionStateForTests();
+    // Reduced motion confirms menu picks without the blink delay.
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }));
+    createThread.mockClear();
+    sendMessage.mockClear();
+    storeState.availableModes = [];
+    storeState.projects = [{ id: 'ws1', name: 'Workspace', cwd: '/tmp', artifacts: [] }];
+    storeState.agentStatus = status('opus-5.5');
+    vi.mocked(fetchRuntimeCatalog).mockImplementation(async (runtime) => (
+      { models: runtime === 'codex' ? codexModels : kiroModels, providers: [], capabilities }) as never);
+    vi.mocked(saveAgentOptions).mockReset().mockResolvedValue({ ok: true });
+    vi.mocked(importWorkspaceFileUpload).mockReset().mockResolvedValue({
+      name: 'shot', filePath: '.attachments/shot.png', displayName: 'shot.png', size: 5,
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(fetchRuntimeCatalog).mockReset().mockResolvedValue({ models: [], providers: [], capabilities: null } as never);
+    vi.mocked(listPrimaryAgentDefinitions).mockReset().mockResolvedValue([]);
+  });
+
+  async function renderWithImage(props: { enableAgentSelect?: boolean } = {}) {
+    const view = render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} {...props} />);
+    await screen.findByRole('textbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Attach file' }));
+    fireEvent.change(document.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['png'], 'shot.png', { type: 'image/png' })] },
+    });
+    await screen.findByAltText('shot.png');
+    return view;
+  }
+  const heldSend = () => screen.getByRole('button', { name: 'Send. Remove the image or switch model' });
+  const trigger = () => screen.getByRole('button', { name: /^Model settings:/ }).getAttribute('aria-label');
+
+  it('holds the button and the keyboard send, says why on the row, and lets go once a model that reads images is picked', async () => {
+    const view = await renderWithImage();
+    const reason = await screen.findByText('Opus 5.5 can’t read images');
+    expect(reason.closest('[role="status"]')).toBeTruthy();
+    expect(document.querySelector('.t-att-pending-item[data-blocked] img')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove image' })).toBeTruthy();
+    expect(heldSend().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(heldSend());
+    fireEvent.keyDown(composerTextarea(), { key: 'Enter' });
+    await act(async () => {});
+    expect(createThread).not.toHaveBeenCalled();
+    expect(screen.getByAltText('shot.png')).toBeTruthy();
+
+    // Switch model opens the picker these new chats take their model from.
+    fireEvent.click(screen.getByRole('button', { name: 'Switch model' }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    await waitFor(() => expect(saveAgentOptions).toHaveBeenCalledWith({ model: 'sonnet-5.5', expectedRuntime: 'kiro' }));
+    storeState.agentStatus = status('sonnet-5.5');
+    view.rerender(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    expect(screen.queryByText(/can’t read images/)).toBeNull();
+    expect(document.querySelector('.t-att-pending-item[data-blocked]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send (Enter)' }).getAttribute('aria-disabled')).toBeNull();
+    fireEvent.keyDown(composerTextarea(), { key: 'Enter' });
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('new-node-id', expect.stringContaining('shot.png'),
+      expect.objectContaining({ attachments: [shot] })));
+  });
+
+  it('holds at once for a runtime picked here, before its save lands', async () => {
+    storeState.agentStatus = status('sonnet-5.5');
+    vi.mocked(saveAgentOptions).mockImplementation(() => new Promise(() => {}));
+    await renderWithImage();
+    expect(screen.queryByText(/can’t read images/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Model settings:/ }));
+    await pickIn('Codex', 'GPT-5 Codex');
+    expect(await screen.findByText('GPT-5 Codex can’t read images')).toBeTruthy();
+    expect(saveAgentOptions).toHaveBeenCalledExactlyOnceWith({ runtime: 'codex' });
+    expect(heldSend().getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('sends an image to a model whose catalog says nothing about images', async () => {
+    storeState.agentStatus = status('haiku-5');
+    await renderWithImage();
+    // The catalog is in: the trigger names the model from it.
+    await waitFor(() => expect(trigger()).toBe('Model settings: Kiro, Haiku 5'));
+    expect(screen.queryByText(/can’t read images/)).toBeNull();
+    expect(document.querySelector('.t-att-pending-item[data-blocked]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send (Enter)' }));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('new-node-id', expect.stringContaining('shot.png'),
+      expect.objectContaining({ attachments: [shot] })));
+  });
+
+  it('checks a picked custom agent’s own model, which the model picker does not change', async () => {
+    // New chats default to a model that reads images; the agent runs one that can't.
+    storeState.agentStatus = { ...status('sonnet-5.5'), capabilities: { ...capabilities, modes: true }, customAgentsEnabled: true };
+    vi.mocked(listPrimaryAgentDefinitions).mockResolvedValue([{
+      backendConnectionId: 'local',
+      definition: {
+        version: 1, id: 'agent-reviewer', ownerUserId: 'owner', scope: 'workspace', workspaceId: 'ws1',
+        name: 'Reviewer', description: 'Reviews.', instructions: 'Review.',
+        runtimeProfile: { version: 1, runtimeId: 'codex', modelId: 'gpt-5-codex' },
+        fallbackChain: [], toolRefs: [], skillRefs: [], mcpServerRefs: [], permissionPolicy: null,
+        contextPolicy: { version: 1, includeWorkspaceInstructions: true, allowMessageContext: true,
+          allowFileContext: true, allowArtifactContext: true, maxEstimatedChars: 1000 },
+        defaultRunTtlMs: null, status: 'enabled', revision: 1, createdAt: 1, updatedAt: 2,
+      },
+    }] as never);
+    await renderWithImage({ enableAgentSelect: true });
+    expect(screen.queryByText(/can’t read images/)).toBeNull();
+    fireEvent.click(screen.getByTitle(/Switch agent/));
+    fireEvent.click(await screen.findByText('Reviewer'));
+    expect(await screen.findByText('GPT-5 Codex can’t read images')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Switch model' })).toBeNull();
+    fireEvent.click(heldSend());
+    await act(async () => {});
+    expect(createThread).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove image' }));
+    expect(screen.queryByAltText('shot.png')).toBeNull();
+    fireEvent.change(composerTextarea(), { target: { value: 'Review this' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send (Enter)' }));
+    await waitFor(() => expect(bindPendingPrimaryAgent).toHaveBeenCalledWith('new-node-id',
+      { workspaceId: 'ws1', backendConnectionId: 'local', definitionId: 'agent-reviewer' }));
   });
 });

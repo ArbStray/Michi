@@ -195,6 +195,8 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 /* A paused job's title steps back; a failed last run is named at the start of the row's second line. */
 .scheduled-side .area-side__row[data-paused] .area-side__label { color: var(--term-muted); }
 .scheduled-side__failed { color: var(--term-danger-text); }
+/* A sign-in the user can redo waits for them; the job itself did not fail. */
+.scheduled-side__failed[data-sign-in] { color: var(--term-waiting-text); }
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[aria-current],
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[data-menu-open] { background: var(--sb-card-fill); }
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[aria-current]::before { display: none; }

@@ -116,6 +116,7 @@ export interface AgentRunAssemblyDeps {
   retention?: AgentRunRetention;
   executor?: AgentRunExecutor;
   registry?: RuntimeRunAdapterRegistry;
+  modelCatalogs?: DelegationPolicyPort['modelCatalogs'];
   contexts?: RunContextSnapshotStore;
   notifier?: AgentRunNotifier;
   parentSink?: ParentContinuationSink;
@@ -375,6 +376,7 @@ export class AgentRunAssembly {
       runtimeIds: () => registry.supportedRuntimeIds().filter((id) => !!getRuntime(id)),
       effective: effectiveDelegationPolicyForChat,
       propose: proposeDelegationPolicy,
+      modelCatalogs: deps.modelCatalogs,
     };
     // An allowlist runtime (Claude, Pi) runs only the tools a definition names; the others keep their own.
     this.defaultCapabilities = (ownerUserId, workspaceId, runtimeId, writes) => {

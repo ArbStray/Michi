@@ -93,6 +93,8 @@ test('importing main registers every desktop contract channel once and starts no
   // Chromium switches are set before ready (MICHI_NO_VIBRANCY=1 in the harness).
   const features = michiDisabledFeatures(process.platform, { MICHI_NO_VIBRANCY: '1' });
   assert.equal(main.switches.get('disable-features'), features.length > 0 ? features.join(',') : undefined);
+  assert.equal(main.switches.get('force-gpu-mem-discardable-limit-mb'), '64');
+  assert.equal(main.switches.get('js-flags'), '--max-semi-space-size=4');
   // The login-shell PATH patch runs at import.
   await waitFor(() => main.log.includes('shell-path'), 'shell-path');
   assert.equal(main.windows.length, 0);
@@ -130,6 +132,7 @@ test('a packaged launch forks a loopback backend and shows a skeleton until /api
   const backend = await waitFor(() => main.forks[0], 'the backend fork');
   assert.equal(backend.entry, path.join(main.appPath, 'backend', 'dist', 'server.js'));
   assert.deepEqual(backend.args, []);
+  assert.deepEqual(backend.options.execArgv, ['--max-semi-space-size=8']);
   assert.equal(backend.options.silent, false);
   assert.equal(backend.options.stdio, 'inherit');
   const env = backend.options.env;
@@ -187,8 +190,9 @@ test('a packaged launch forks a loopback backend and shows a skeleton until /api
     ? { supported: true, enabled: false, running: false, port }
     : { supported: false, reason: 'The background service is available on macOS.', enabled: false, running: false, port });
 
-  // Cmd+W must reach the renderer (close pane); New Window stays on CmdOrCtrl+N.
-  assert.equal(menuItem(main.menu, 'New Window').accelerator, 'CmdOrCtrl+N');
+  // Cmd+W (close pane) and Cmd+N (new thread) must reach the renderer; New Window takes Shift+Cmd+N.
+  assert.equal(menuItem(main.menu, 'New Window').accelerator, 'Shift+CmdOrCtrl+N');
+  assert.equal(JSON.stringify(main.menu).includes('"CmdOrCtrl+N"'), false);
   assert.equal(JSON.stringify(main.menu).includes('"CmdOrCtrl+W"'), false);
 
   main.powerMonitor.emit('resume');

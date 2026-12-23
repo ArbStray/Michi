@@ -4,10 +4,10 @@ import { CheckMeta } from './CompanionCheck';
 
 afterEach(cleanup);
 
-it('keeps the reading animation on the outer SVG, outside its geometry', () => {
+it('turns the reading spinner on an HTML element, which Electron composites, not on its SVG', () => {
   render(<CheckMeta meta="Now" mark="reading" className="test-meta" />);
   const indicator = screen.getByRole('img', { name: 'Reading' });
   const animated = indicator.querySelector('.companion-check__spin');
-  expect(animated?.tagName.toLowerCase()).toBe('svg');
-  expect(indicator.querySelector('g')?.getAttribute('class')).toBeNull();
+  expect(animated).toBeInstanceOf(HTMLElement);
+  expect(animated?.querySelector('svg')?.getAttribute('class')).toBeNull();
 });

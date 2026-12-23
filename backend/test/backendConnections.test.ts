@@ -475,6 +475,7 @@ test('the proxy asks for this desktop\'s UI token before a remote route only its
   // An agent's request, with no token: refused here, so the remote's bearer token is never added to it.
   for (const [method, path] of [
     ['POST', 'profile-bundle/export'], ['POST', 'profile-bundle/import'], ['GET', 'profile-bundle/anything'],
+    ['PATCH', 'cross-machine-settings'],
     ['PUT', 'delegation-policies/user'], ['DELETE', 'delegation-policies/workspace/ws-1'],
     ['PUT', 'delegation-policies/run-aws-profiles'], ['POST', 'delegation-policy-drafts/d-1/confirm'],
     ['POST', 'workflows/save'], ['POST', 'workflows/trust'], ['DELETE', 'workflows/trust/t-1'],

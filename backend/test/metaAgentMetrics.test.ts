@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { EventEmitter } from 'node:events';
-import { MetaAgentMetricsReader } from '../src/services/metaAgentMetrics';
+import { MetaAgentMetricsReader, readMetaAgentMetrics, startMetaAgentMetrics, stopMetaAgentMetrics } from '../src/services/metaAgentMetrics';
 import { initDb, closeDb, getDbPath } from '../src/services/db';
 import { metaAgentMetricsSnapshot } from '../src/services/metaAgent/todayUsage';
 
@@ -49,7 +49,10 @@ test('heavy statistics are isolated from HTTP, coalesced, cached, and scoped by 
     clock += 31_000;
     assert.equal(await reader.read('owner-a', clock), initial, 'stale snapshot is returned while refreshing');
     await new Promise(resolve => setTimeout(resolve, 300));
-    assert.ok((await reader.read('owner-a', clock)).today.checks > initial.today.checks);
+    const refreshed = await reader.read('owner-a', clock);
+    assert.ok(refreshed.today.checks > initial.today.checks);
+    reader.forget();
+    assert.ok((await reader.read('owner-a', clock)).today.checks > refreshed.today.checks, 'a forgotten answer is not served, even a recent one');
   } finally {
     release();
     await reader.close();
@@ -119,4 +122,28 @@ test('deadline does not start a replacement while a native worker is still termi
     await assert.rejects(reader.read('owner', clock), /recovering/);
     assert.equal(starts, 1, 'cooldown alone must not allow overlapping native queries');
   } finally { finishTermination(); await reader.close(); }
+});
+
+test('the background refresh stops once nobody has asked for five minutes, and goes on after the next read', async () => {
+  mock.timers.enable({ apis: ['setInterval', 'Date'] });
+  const scans = mock.method(MetaAgentMetricsReader.prototype, 'read', async () => ({}) as never);
+  const forgotten = mock.method(MetaAgentMetricsReader.prototype, 'forget');
+  const minutes = (count: number) => { for (let i = 0; i < count * 2; i++) mock.timers.tick(30_000); };
+  try {
+    startMetaAgentMetrics();
+    assert.equal(scans.mock.callCount(), 1, 'warm from the start');
+    minutes(4);
+    assert.equal(scans.mock.callCount(), 9, 'refreshed for the first readers');
+    assert.equal(forgotten.mock.callCount(), 0);
+    minutes(60);
+    const idle = scans.mock.callCount();
+    assert.ok(idle <= 10, `${idle} scans in an hour nobody asked`);
+    assert.ok(forgotten.mock.callCount() > 0, 'the last answer is dropped with the refresh, not served minutes old');
+    await readMetaAgentMetrics('local-user');
+    minutes(4);
+    assert.equal(scans.mock.callCount(), idle + 9, 'kept fresh while someone reads');
+  } finally {
+    mock.timers.reset(); scans.mock.restore();
+    await stopMetaAgentMetrics();
+  }
 });

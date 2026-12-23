@@ -1066,7 +1066,7 @@ a.michi-doc-link-card:active { background: color-mix(in srgb, var(--term-alt) 70
 /* While blocks are selected every block shows its box, so more can be picked. */
 .michi-doc-blocks[data-selecting] > .michi-doc-block > .michi-doc-block__margin { opacity: 1; pointer-events: auto; }
 .michi-doc-blocks[data-selecting] > .michi-doc-block > .michi-doc-block__margin > :not(.michi-doc-block__check) { opacity: 0; }
-.michi-doc-blocks[data-selecting] > .michi-doc-block:hover > .michi-doc-block__margin > * { opacity: 1; }
+.michi-doc-blocks[data-selecting] > .michi-doc-block:hover > .michi-doc-block__margin > :is(.michi-doc-block__check, .michi-doc-block__add, .michi-doc-block__handle) { opacity: 1; }
 
 .michi-doc-toolbar__sep { width: 1px; height: 14px; margin: 0 2px; background: var(--term-line); }
 /* Over a block inside a container only the nearer toolbar shows: the

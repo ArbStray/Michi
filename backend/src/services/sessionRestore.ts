@@ -3,54 +3,97 @@
  * ensure-session and load routes (routes/michi.ts) and the backend's own
  * restore (ChatManager.ensureParentSession).
  */
-import * as sessionRegistry from '../agents/sessionRegistry';
+import { NativeResumeFailedError } from 'michi-runtime/internal/contract/errors';
+import type { AgentSession } from '../agents/types';
 import { sessionReplayTranscript } from '../agents/sessionReplayView';
 import { BranchBoundaryError, renderBranchBoundary, resolveBranchBoundary, type BranchBoundary } from './branchBoundary';
-import { getNode, getNodeSessionBinding, listMessages, type NodeRow } from './dbRepository';
+import { getDb } from './db';
+import { getNode, getNodeSessionBinding, getWorkspace, listMessages, type NodeRow } from './dbRepository';
 import { log } from './logger';
 import { buildCompatibleResumeContext } from './resumeStrategy';
 import { getCompanionSettings } from './companion/settings';
 
-/**
- * What a session rebuilt from its own transcript inherits from above it.
- * A fresh multi-model branch inherits nothing, and a session seeded with a
- * branch context only its parent. A multi-model fork branch gets its cut
- * of the caller instead of a parent session. Any other branch gets its
- * parent, plus the parent's stored transcript when no live parent session
- * can supply that history.
- */
+/** The durable ancestor prefixes of a text rebuild, oldest first. */
 export function rebuildInheritance(input: {
     nodeId: string;
     row: NodeRow | null | undefined;
     parentChatId: string | undefined;
     hasBranchContext: boolean;
     userId: string | undefined;
+    /** Background restores omit an unavailable cut, just like multi-model forks. */
+    ignoreUnavailableBoundary?: boolean;
 }): { parentChatId: string | undefined; context: string | null } {
-    const { nodeId, row, parentChatId, userId } = input;
-    if (row?.fresh_context === 1) return { parentChatId: undefined, context: null };
-    if (input.hasBranchContext) return { parentChatId, context: null };
-    if (row?.multi_model_run_id) {
-        return { parentChatId: undefined, context: multiModelForkContext(nodeId, row.parent_node_id ?? undefined, userId) };
+    if (input.row?.fresh_context === 1) return { parentChatId: undefined, context: null };
+    const contexts: string[] = [];
+    const visited = new Set<string>();
+    let childId = input.nodeId;
+    let row = input.row;
+    let parentId = row?.parent_node_id ?? (input.parentChatId
+        ? getNodeSessionBinding(input.parentChatId, input.userId)?.nodeId ?? input.parentChatId : undefined);
+    let hasBranchContext = input.hasBranchContext;
+    while (parentId && !visited.has(childId) && row?.fresh_context !== 1) {
+        visited.add(childId);
+        if (visited.has(parentId)) break;
+        const parent = getNode(parentId);
+        if (parent && input.userId && !getWorkspace(parent.workspace_id, input.userId)) break;
+        try {
+            const boundary = row?.multi_model_run_id
+                ? multiModelForkBoundary(childId, parentId, input.userId)
+                : resolveBranchBoundary({ childNodeId: childId, parentNodeId: parentId, userId: input.userId });
+            if (!parent || (row?.multi_model_run_id && !boundary)) break;
+            if (!hasBranchContext) {
+                const context = boundary ? renderBranchBoundary(boundary, parent.title)
+                    : buildCompatibleResumeContext(
+                        sessionReplayTranscript(listMessages(parentId, input.userId), { name: () => getCompanionSettings().displayName }),
+                        { nodeId: parentId, title: parent.title });
+                if (context) contexts.unshift(context);
+            }
+        } catch (error) {
+            // Only the node's own cut can refuse the restore; a lost cut further up ends the chain there.
+            const refuses = childId === input.nodeId && !input.ignoreUnavailableBoundary && !row?.multi_model_run_id;
+            if (!(error instanceof BranchBoundaryError) || refuses) throw error;
+            log.warn('chat', 'branch cut unavailable; rebuilt without it', { nodeId: childId, code: error.code });
+            break;
+        }
+        childId = parentId;
+        row = parent;
+        parentId = parent?.parent_node_id ?? undefined;
+        hasBranchContext = false;
     }
-    const parentNodeId = !parentChatId ? row?.parent_node_id ?? null
-        : sessionRegistry.getSession(parentChatId) ? null
-            : getNodeSessionBinding(parentChatId, userId)?.nodeId ?? parentChatId;
-    const parent = parentNodeId ? getNode(parentNodeId) : null;
-    if (!parent) return { parentChatId, context: null };
-    // Posted check-ins replay as one-line facts, never their text (DESIGN-v2 §2.8 T2): a branch of V too.
-    const messages = sessionReplayTranscript(listMessages(parent.id, userId), { name: () => getCompanionSettings().displayName });
-    return { parentChatId, context: buildCompatibleResumeContext(messages, { nodeId: parent.id, title: parent.title ?? null }) };
+    // branchContext suppresses live stitching while keeping first-turn parent settings.
+    // Without it, the complete inherited text replaces the runtime's live chain.
+    return {
+        parentChatId: input.hasBranchContext ? input.parentChatId ?? input.row?.parent_node_id ?? undefined : undefined,
+        context: contexts.length ? contexts.join('\n\n') : null,
+    };
 }
 
 /**
- * A multi-model fork branch's cut of its caller, rendered as a merge
- * context for a rebuild from its own transcript. Null when the cut is gone
- * (logged; the rebuild goes on without it rather than inheriting the
- * caller's current tail).
+ * Puts a session a restore opened in the chat's own mode (Plan, a Kiro agent)
+ * before the binding is stored. A rebuilt session starts in the runtime's
+ * default mode, and Claude and Pi do so on a native resume too: a chat in Plan
+ * would come back able to write.
+ *
+ * `row` is the node as read before the session opened, because registering a
+ * session stores the mode it starts in (persistSessionState). `requested`, a
+ * new chat's pick or the mode its Agent names, comes before the stored one.
  */
-function multiModelForkContext(nodeId: string, parentNodeId: string | undefined, userId: string | undefined): string | null {
-    const boundary = multiModelForkBoundary(nodeId, parentNodeId, userId);
-    return boundary ? renderBranchBoundary(boundary, getNode(boundary.parentNodeId)?.title ?? null) : null;
+export async function restoreSessionMode(session: AgentSession, row: NodeRow | null | undefined, requested?: string | null): Promise<void> {
+    const sameRuntime = !!row && !!(row.acp_session_id || row.external_session_id) && row.runtime_id === session.runtimeId
+        && (row.runtime_engine ?? 'v2') === (session.nativeEngine ?? 'v2');
+    const mode = requested ?? (sameRuntime ? row.current_mode_id : null);
+    if (!mode || !session.setMode || session.currentModeId === mode) return;
+    try {
+        await session.setMode(mode);
+    } catch (error) {
+        // An agent that is gone or a mode this session does not have must not
+        // close the chat. A chat in Plan stays closed until Plan is back.
+        if (row && !requested && mode === 'plan' && session.getSessionState?.().availableModes?.some((entry) => entry.id === 'plan')) {
+            getDb().prepare('UPDATE nodes SET current_mode_id = ? WHERE id = ?').run(mode, row.id);
+            throw new NativeResumeFailedError(error, 'This conversation is in Plan mode, and the agent could not return to it. Please retry.');
+        }
+        log.warn('chat', 'session mode not restored', { nodeId: session.id, mode, error: error instanceof Error ? error.message : String(error) });
+    }
 }
 
 export function multiModelForkBoundary(nodeId: string, parentNodeId: string | undefined, userId: string | undefined): BranchBoundary | null {

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentCapabilities, AgentModelInfo } from '../../../../services/api/agentRuntime';
 import type { DelegationPolicyV1 } from '../../../../services/api/delegationPolicies';
+import { pickModel } from '../../modelPickerTestUtils';
 import { DelegationPane } from './DelegationPane';
 import { forgetDelegationViews } from './delegationViewCache';
 import { SettingsHeaderActionContext, type SettingsHeaderAction } from './settingsPhone';
@@ -27,6 +28,12 @@ vi.mock('../../../../hooks/useRuntimeCatalog', () => ({
     models: runtime === 'codex' ? [SOL] : [], providers: [], capabilities: runtime ? CAPS : null, loading: false, error: null,
   }),
 }));
+vi.mock('../../../../services/api/agentRuntime', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../../services/api/agentRuntime')>(),
+  // The picker's own reads of the runtimes the route is not on.
+  fetchRuntimeCatalog: async (runtime: string) => ({ models: runtime === 'codex' ? [SOL] : [], providers: [], capabilities: CAPS }),
+}));
+vi.mock('../../../../services/api/modelPicker', async () => (await import('../../modelPickerTestUtils')).modelPickerApiMock());
 const store = vi.hoisted(() => ({
   nodes: { 'n-1': { nodeId: 'n-1', projectId: 'ws-1', title: 'Retry design' } } as Record<string, unknown>,
 }));
@@ -134,10 +141,11 @@ describe('Settings › Delegation', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     fireEvent.pointerDown(screen.getByRole('button', { name: /Runs on/ }));
     openTarget();
-    fireEvent.change(screen.getByRole('slider', { name: 'Thinking effort' }), { target: { value: '2' } });
-    const footer = screen.getByRole('button', { name: 'Save' }).closest<HTMLElement>('.settings-form-footer')!;
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Extra high' }));
+    const footer = (await screen.findByRole('button', { name: 'Save' })).closest<HTMLElement>('.settings-form-footer')!;
     expect(footer.style.opacity).not.toBe('');
     expect(footer.style.transform).toBe('');
+    openTarget();
     fireEvent.click(screen.getByRole('switch', { name: 'Ultrafast' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' })).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Extra high · Ultrafast' }).querySelector('svg[data-effort]')?.getAttribute('data-effort')).toBe('1');
@@ -380,11 +388,9 @@ describe('Settings › Delegation', () => {
     rename('Small change');
     expect(screen.getByRole('heading', { level: 1, name: 'Small change' })).toBeTruthy();
     openTarget();
-    fireEvent.click(screen.getByRole('button', { name: /^Select runtime/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Codex' }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Select model/ }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'GPT-6.1 Sol' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol' })).toBeTruthy());
+    await pickModel('Codex', 'GPT-6.1 Sol');
+    // The picker saves the effort it shows with the model.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Runs on Codex GPT-6.1 Sol · Medium' })).toBeTruthy());
     fireEvent.click(screen.getByRole('radio', { name: 'Full access' }));
     click('Add route');
     await waitFor(() => expect(footerProblems()).toEqual(['Speed tier "turbo" is not valid. Use the tier\'s id']));
@@ -393,7 +399,7 @@ describe('Settings › Delegation', () => {
     expect(await screen.findByRole('button', { name: 'Small change' })).toBeTruthy();
     expect(api.save).toHaveBeenLastCalledWith('local', USER, {
       nativeSubagents: 'prompt',
-      profiles: { 'codex-gpt-6-1-sol': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol' } },
+      profiles: { 'codex-gpt-6-1-sol': { runtimeId: 'codex', modelId: 'openai.gpt-6.1-sol', reasoning: 'medium' } },
       rules: [{ taskClass: 'small_change', profile: 'codex-gpt-6-1-sol', access: 'full' }],
     }, null);
     // Without the backend's usage, the rows show none.

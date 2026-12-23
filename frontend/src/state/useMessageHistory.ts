@@ -40,7 +40,10 @@ const PLACEHOLDER_READ_ATTEMPTS = 2;
 export function useMessageHistory(nodesRef: MutableRefObject<Record<string, ChatNodeState>>,
   projectsRef: MutableRefObject<Project[]>, dispatch: (action: ChatAction) => void,
   reconnectStreamingRef?: MutableRefObject<(nodeId: string) => void>,
-): MessageHistoryActions {
+): MessageHistoryActions & { completing: () => boolean } {
+  /** Calls of ensureCompleteHistory under way: each reads the nodes it named once the last of them is complete. */
+  const completions = useRef(0);
+  const completing = useCallback(() => completions.current > 0, []);
   const reads = useRef(new Map<string, { controller: AbortController; promise: Promise<void> }>());
   useEffect(() => () => { for (const read of reads.current.values()) read.controller.abort(); reads.current.clear(); }, []);
   const read = useCallback((key: string, work: (signal: AbortSignal) => Promise<void>) => {
@@ -94,7 +97,7 @@ export function useMessageHistory(nodesRef: MutableRefObject<Record<string, Chat
     }
   }, [loadOlderMessages, nodesRef]);
 
-  const ensureCompleteHistory = useCallback(async (nodeIds: readonly string[]) => {
+  const completeHistories = useCallback(async (nodeIds: readonly string[]) => {
     // One node at a time, one bounded page at a time: completing a context
     // node never reads its thread's other nodes, and opening many sources on a
     // high-latency link must not flood the shared forward or starve the active
@@ -174,5 +177,10 @@ export function useMessageHistory(nodesRef: MutableRefObject<Record<string, Chat
     }
     return nodesRef.current;
   }, [dispatch, nodesRef, projectsRef, read, reconnectStreamingRef]);
-  return { loadOlderMessages, loadOlderUntil, ensureCompleteHistory };
+  const ensureCompleteHistory = useCallback(async (nodeIds: readonly string[]) => {
+    completions.current += 1;
+    try { return await completeHistories(nodeIds); }
+    finally { completions.current -= 1; }
+  }, [completeHistories]);
+  return { loadOlderMessages, loadOlderUntil, ensureCompleteHistory, completing };
 }

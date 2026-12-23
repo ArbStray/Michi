@@ -1584,7 +1584,7 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message; approval follows that machine’s settings (off by default). There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1671,7 +1671,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. It starts at once unless approval is required; then the user can change models and press Start. Each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1857,7 +1857,7 @@
             },
             "workspaceId": {
               "type": "string",
-              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
+              "description": "A remote workspace reference from list_threads with machine: approval follows that machine’s settings (off by default); the creation result returns here."
             }
           },
           "required": [
@@ -2539,7 +2539,7 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
+              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there; approval follows that machine’s settings (off by default). Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
             },
             "surface": {
               "type": "string",
@@ -5136,7 +5136,7 @@
       },
       {
         "name": "companion_update_item",
-        "description": "Snooze, dismiss or mute one Today item, restore it, or raise it on the user's Today tab. In the user's own turn: only the change they just asked for in their own words, and never raise or lower (say it in your message instead). In a check-in: snooze, dismiss, restore, raise or lower, when Michi's data clearly shows it, with reason (one line the user sees beside the change on Today, with an Undo; Michi does not post it), at most 10 items; never mute, and never restore an item the user muted. until (snooze only): a local time \"YYYY-MM-DD HH:MM\" or a time from now such as \"+90m\", \"+3h\" or \"+2d\", at most 30 days ahead; the answer gives the local time it set: check it against what was asked and fix it at once when it differs. dismiss means done with this version (a new change brings the item back); mute means never show this object again; restore undoes a dismiss or a snooze, and in the user's own turn a mute. raise puts the item with your reason at the top of Today, where the user sees what waits on them: for the few things that really wait on them today, never for a whole kind and never for something they already handled; lower takes a raise of yours back when it no longer waits on them. Raise only an item on Today (new or seen; restore a snoozed or dismissed one first). A raise does not change the item's status; it lasts until the end of the local day, until the item changes again or until the user puts it away, and a note from Michi marks the items you raised today.",
+        "description": "Snooze, dismiss or mute one Today item, restore it, or raise it on the user's Today tab. In the user's own turn: only the change they just asked for in their own words, and never raise or lower (say it in your message instead). In a check-in: snooze, dismiss, restore, raise or lower, when Michi's data clearly shows it, with reason (one line the user sees beside the change on Today, with an Undo; Michi does not post it), at most 50 items; never mute, and never restore an item the user muted. until (snooze only): a local time \"YYYY-MM-DD HH:MM\" or a time from now such as \"+90m\", \"+3h\" or \"+2d\", at most 30 days ahead; the answer gives the local time it set: check it against what was asked and fix it at once when it differs. dismiss means done with this version (a new change brings the item back); mute means never show this object again; restore undoes a dismiss or a snooze, and in the user's own turn a mute. raise puts the item with your reason at the top of Today, where the user sees what waits on them: for the few things that really wait on them today, never for a whole kind and never for something they already handled; lower takes a raise of yours back when it no longer waits on them. Raise only an item on Today (new or seen; restore a snoozed or dismissed one first). A raise does not change the item's status; it lasts until the end of the local day, until the item changes again or until the user puts it away, and a note from Michi marks the items you raised today.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -6975,7 +6975,7 @@
           "properties": {
             "workspaceId": {
               "type": "string",
-              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there after its user approves. Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
+              "description": "A remote workspace reference from list_threads with machine. Starts a top-level Run there; approval follows that machine’s settings (off by default). Target settings resolve taskClass/profile/agentId; omit for its default. Only task, title, selectors, access, writable and completionMode wake (default) or detach apply."
             },
             "surface": {
               "type": "string",
@@ -7308,7 +7308,7 @@
       },
       {
         "name": "propose_delegation_policy",
-        "description": "When the user says which work to keep handing to another agent (for example \"send simple research to Codex\"), propose it as a delegation policy. This only shows a card: nothing applies until the user confirms it there, and from then on spawn_agent takes {taskClass, task} for each rule. End your turn after proposing; to change it, propose the whole policy again. Use runtime and model ids from list_ready_models.",
+        "description": "When the user says which work to keep handing to another agent, propose one rule change at a time; the other rules stay. Nothing applies until the user confirms the card. After confirmation, spawn_agent takes {taskClass, task} for each rule. The taskClass review is also used by conversations Today opens to review a CR: \"from now on use model X for reviews\" means upsert the review rule. End your turn after proposing. Built-in subagent mode and limits are set only in Settings › Delegation. Use runtime and model ids from list_ready_models.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -7319,110 +7319,110 @@
                 "user",
                 "chat"
               ],
-              "description": "workspace (default): this workspace; user: every workspace; chat: only this chat."
+              "description": "default: the layer this chat's policy comes from; workspace: this workspace; user: every workspace; chat: only this chat."
             },
-            "policy": {
-              "type": "object",
-              "properties": {
-                "profiles": {
-                  "type": "object",
-                  "properties": {},
-                  "additionalProperties": {},
-                  "description": "By name, e.g. {\"codex-quick\": {\"runtimeId\": \"codex\", \"modelId\": \"...\", \"reasoning\": \"xhigh\", \"serviceTier\": \"ultrafast\"}}; omitted fields take the runtime's defaults."
-                },
-                "rules": {
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "taskClass": {
-                        "type": "string",
-                        "description": "lowercase snake_case, e.g. simple_research."
-                      },
-                      "profile": {
-                        "type": "string",
-                        "description": "A name in profiles."
-                      },
-                      "access": {
-                        "type": "string",
-                        "enum": [
-                          "read",
-                          "worktree",
-                          "folder",
-                          "full"
-                        ],
-                        "description": "The access ceiling: read reads only; worktree writes in a Git worktree for review; folder writes in place, ignored files too; full may also write the home and temp folders. Without access a Run uses a worktree with Git, in place without Git (a worktree ceiling reads only without Git)."
-                      },
-                      "writable": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "With worktree or folder: the folders relative to the workspace this rule may write; omitted, the whole folder."
-                      },
-                      "worktreeBase": {
-                        "type": "string",
-                        "enum": [
-                          "checkout",
-                          "head"
-                        ],
-                        "description": "For Runs placed in a worktree: checkout includes uncommitted changes (default) and head starts from the last commit."
-                      },
-                      "when": {
-                        "type": "string",
-                        "description": "When work belongs to this class, in the user's words."
-                      }
-                    },
-                    "required": [
-                      "taskClass",
-                      "profile",
-                      "access"
-                    ]
-                  }
-                },
-                "nativeSubagents": {
-                  "type": "string",
-                  "enum": [
-                    "prompt",
-                    "redirect"
-                  ],
-                  "description": "With redirect, Claude blocks Agent and Task calls and directs you to spawn_agent. Other runtimes receive instructions to use spawn_agent. Default prompt."
-                },
-                "limits": {
+            "change": {
+              "anyOf": [
+                {
                   "type": "object",
                   "properties": {
-                    "maxConcurrentPerChat": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 9007199254740991
-                    },
-                    "maxWallTimeMs": {
-                      "type": "integer",
-                      "minimum": 60000,
-                      "maximum": 9007199254740991
-                    },
-                    "maxAttempts": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 9007199254740991
-                    },
-                    "maxTokens": {
-                      "type": "integer",
-                      "minimum": 1000,
-                      "maximum": 9007199254740991
+                    "upsert": {
+                      "type": "object",
+                      "properties": {
+                        "taskClass": {
+                          "type": "string",
+                          "description": "lowercase snake_case, e.g. review or simple_research."
+                        },
+                        "profile": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "runtimeId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "modelId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "reasoning": {
+                                  "type": "string"
+                                },
+                                "serviceTier": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "runtimeId",
+                                "modelId"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ],
+                          "description": "A profile name in the target layer, or an inline runtimeId/modelId with optional reasoning and serviceTier. Identical profiles are reused."
+                        },
+                        "access": {
+                          "type": "string",
+                          "enum": [
+                            "read",
+                            "worktree",
+                            "folder",
+                            "full"
+                          ],
+                          "description": "Access ceiling: read reads only; worktree writes in a Git worktree; folder writes in place, ignored files too; full may also write home and temp folders."
+                        },
+                        "writable": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "With worktree or folder: writable folders relative to the workspace; omitted, the whole folder."
+                        },
+                        "worktreeBase": {
+                          "type": "string",
+                          "enum": [
+                            "checkout",
+                            "head"
+                          ],
+                          "description": "checkout includes uncommitted changes (default); head starts from the last commit."
+                        },
+                        "when": {
+                          "type": "string",
+                          "description": "When work belongs to this class, in the user's words."
+                        }
+                      },
+                      "required": [
+                        "taskClass",
+                        "profile",
+                        "access"
+                      ],
+                      "additionalProperties": false
                     }
-                  }
+                  },
+                  "required": [
+                    "upsert"
+                  ],
+                  "additionalProperties": false
                 },
-                "guidance": {
-                  "type": "string",
-                  "description": "Anything else the user said about delegating."
+                {
+                  "type": "object",
+                  "properties": {
+                    "remove": {
+                      "type": "string",
+                      "description": "An existing taskClass. To remove the last rule, turn delegation off in Settings › Delegation."
+                    }
+                  },
+                  "required": [
+                    "remove"
+                  ],
+                  "additionalProperties": false
                 }
-              },
-              "required": [
-                "profiles",
-                "rules"
-              ]
+              ],
+              "description": "Exactly one upsert or remove. An upsert replaces the matching taskClass or adds it; other rules and layer settings stay."
             },
             "session_id": {
               "type": "string",
@@ -7431,7 +7431,7 @@
             }
           },
           "required": [
-            "policy",
+            "change",
             "session_id"
           ],
           "$schema": "http://json-schema.org/draft-07/schema#"
@@ -7975,7 +7975,7 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message; approval follows that machine’s settings (off by default). There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8082,7 +8082,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. It starts at once unless approval is required; then the user can change models and press Start. Each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -8282,7 +8282,7 @@
             },
             "workspaceId": {
               "type": "string",
-              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
+              "description": "A remote workspace reference from list_threads with machine: approval follows that machine’s settings (off by default); the creation result returns here."
             },
             "session_id": {
               "type": "string",
@@ -10515,7 +10515,7 @@
       },
       {
         "name": "send_to_thread",
-        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message, once the user on that machine allows it. There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
+        "description": "Send another chat thread in this workspace what it needs to continue its work, such as an answer it asked for, or what the user asked you to pass on. It sends directly by default; do not ask again for already-authorized collaboration. Set requestApproval=true only when the user's intent is unclear or they asked to review messages first; if they decline, do not retry unless they ask. The target thread answers in its own turn and sees the message as coming from your thread, so it can reply with send_to_thread too. To get its reply, choose one: by default the call returns immediately with waitPaneArgs and readPaneOutputArgs, to pass unchanged to wait_pane and then read_pane_output; wait=true waits (timeoutMs) and returns the reply as status 'replied', or on timeout the same follow-up arguments; wake=true returns immediately and, when the target's turn for this message ends, its reply starts a new turn in this thread as a \"[Thread reply]\" message, so end your turn instead of waiting. wake is refused (WAKE_LIMIT) after two automatic reply round trips without the user. Status 'queued' means the target is busy and the result says how to wait for the turn to start first. targetAwaiting ('approval' or 'question') means the target is waiting on the user, so your message, or its reply, comes only after the user answers there. Only for threads that already have a conversation; never the current thread. Find nodeIds with list_threads or list_panes. Another machine: a nodeId from a result read there (\"remote:...\") sends to that thread; workspaceId instead (a \"remote:...\" workspace from list_threads with machine) starts a new thread there with text as its first message; approval follows that machine’s settings (off by default). There, wait is not available: use wake (a new thread always replies by wake); an offline machine gets nothing, now or later; status 'unknown' means no answer came back, and Michi checks by itself: do not send again.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10602,7 +10602,7 @@
       },
       {
         "name": "propose_multi_model_plan",
-        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. This only shows a plan card: the user may change models and presses Start; then each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
+        "description": "Propose asking other models in parallel branches when the user asks for other models' views (\"also ask Codex and Gemini\"). Call list_ready_models with purpose \"compare\" first and use only its runtime/model ids. Each thread becomes a real branch of this chat: context \"fork\" inherits this conversation up to the user's request; \"fresh\" gets only your prompt, so make it self-contained. 1-5 threads, all answering the same prompt. It starts at once unless approval is required; then the user can change models and press Start. Each branch answers with this chat’s permissions to write files, run commands and publish. A read-only synthesis step compares the answers, and Michi posts that synthesis in this thread: present it as it is, without rewriting it. End your turn after calling it. Not available inside a branch of a multi-model plan.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -10788,7 +10788,7 @@
             },
             "workspaceId": {
               "type": "string",
-              "description": "A remote workspace reference from list_threads with machine: the user there always approves; the creation result returns here."
+              "description": "A remote workspace reference from list_threads with machine: approval follows that machine’s settings (off by default); the creation result returns here."
             }
           },
           "required": [

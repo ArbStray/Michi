@@ -171,6 +171,7 @@ describe('cross-machine writes between two backends (P1)', { timeout: 300_000 },
     workspace('ws-dev-archived', 'Old');
     getDb().prepare('UPDATE workspaces SET archived_at = 1 WHERE id = ?').run('ws-dev-archived');
     devboxMachineId = localMachineId();
+    fs.writeFileSync(path.join(devboxData, 'config.json'), JSON.stringify({ crossMachine: { requireApproval: true } }));
     closeDb();
 
     const port = await freePort();

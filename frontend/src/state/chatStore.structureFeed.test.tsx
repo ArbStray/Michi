@@ -106,7 +106,7 @@ describe('ChatProvider and the structure feed', () => {
     });
 
     await waitFor(() => expect(result.current.activeProject?.trees.map((tree) => tree.id)).toEqual(['t1', 't2']));
-    expect(api.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1');
+    expect(api.fetchWorkspaceStructure).toHaveBeenCalledWith('ws-1', undefined, []);
     expect(result.current.activeProject?.name).toBe('Renamed elsewhere');
     expect(result.current.activeProject?.activeTreeId).toBe('t1');
     expect(result.current.activeProject?.chatIds).toEqual(['n1', 'n2']);

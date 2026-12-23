@@ -31,10 +31,14 @@ interface PreloadTarget {
 
 const targetKey = (target: PreloadTarget) => `${target.projectId}::${target.treeId}`;
 
-/** The thread's root has not been read: opening it would show a skeleton. */
+/**
+ * The thread's root has not been read: opening it would show a skeleton. Not
+ * one this window opened and let go (conversationRetention.ts): opening it
+ * again reads its whole first page, where the reader left off.
+ */
 function waiting(tree: Tree, nodes: Readonly<Record<string, ChatNodeState | undefined>>): boolean {
   const root = nodes[tree.rootNodeId];
-  return !!root && root.messagesLoaded === false && !root.historyBefore && !root.deletedAt;
+  return !!root && root.messagesLoaded === false && !root.historyBefore && !root.deletedAt && root.releasedLastMessageAt === undefined;
 }
 
 /**

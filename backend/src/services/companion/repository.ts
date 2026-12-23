@@ -476,7 +476,7 @@ export function saveCompanionTriage(id: string, version: string, judgement: Comp
         judgement.choice === 'notify' && notifiedVersionOf(id) !== version ? null : 'held', now, OWNER, id, version);
     if (!written.changes) return false;
     if (item.source === 'email' && judgement.choice === 'dismiss') {
-      const after = applyItemAction(id, { action: 'dismiss' }, now);
+      const after = applyItemAction(id, { action: 'dismiss' }, now, version);
       recordRunChange({ runId, targetKind: 'item', targetId: id, action: 'dismiss', reason: judgement.reason,
         before: { status: item.status, snoozedUntil: item.snoozedUntil }, after: { status: after.status, snoozedUntil: after.snoozedUntil }, now });
     }
@@ -749,12 +749,17 @@ export function wakeSnoozedItems(now: number): string[] {
 }
 
 /** The user saw these: only `new` ones become `seen`. Returns the ids that changed. */
-export function markItemsSeen(ids: readonly string[], now: number): string[] {
-  if (ids.length === 0) return [];
-  const rows = getDb().prepare(`UPDATE companion_items SET status = 'seen', updated_at = ?
-      WHERE owner_user_id = ? AND status = 'new' AND id IN (${placeholders(ids.length)}) RETURNING id`)
-    .all(now, OWNER, ...ids) as Array<{ id: string }>;
-  return rows.map((row) => row.id);
+export function markItemsSeen(ids: readonly string[], now: number, versions?: Readonly<Record<string, string>>): string[] {
+  return companionTransaction(() => {
+    const changed: string[] = [];
+    for (const id of new Set(ids)) {
+      const before = getItem(id);
+      if (before?.status !== 'new') continue;
+      const after = applyItemAction(id, { action: 'seen' }, now, versions?.[id]);
+      if (after.status === 'seen') changed.push(id);
+    }
+    return changed;
+  });
 }
 
 /**
@@ -790,10 +795,12 @@ function tooNoisyCount(subtype: CompanionItemSubtype): number {
  * on an open one), so a retried or late click is harmless. A thumbs-down
  * with a reason also has its effect (feedbackEffect).
  */
-export function applyItemAction(id: string, action: CompanionItemAction, now: number): CompanionItemDto {
+export function applyItemAction(id: string, action: CompanionItemAction, now: number, expectedVersion = action.version): CompanionItemDto {
   return companionTransaction(() => {
     const row = itemRow(id);
     if (!row) throw notFound('Companion item not found');
+    // Mute belongs to the object; every other action describes the version the caller saw (Today sync R3).
+    if (action.action !== 'mute' && expectedVersion !== undefined && row.version !== expectedVersion) return toItemDto(row);
     const status = row.status as CompanionItemStatus;
     const db = getDb();
     const setStatus = (next: CompanionItemStatus, snoozedUntil: number | null) => {
@@ -1769,6 +1776,7 @@ export function removeGoal(id: string, now: number): CompanionGoalDto {
  * whole CompanionItemDto is read as one too.
  */
 export interface CompanionItemChangeState {
+  version?: string;
   status: CompanionItemStatus;
   snoozedUntil: number | null;
   /** Why Michi raised it, or null (absent in changes written before raising existed). */
@@ -1816,7 +1824,7 @@ function itemStateOf(value: unknown): CompanionItemChangeState | null {
   // A CompanionItemDto is read as a state too, so `raised` arrives as the DTO's object or as the state's text.
   const raw = value.raised;
   const raised = typeof raw === 'string' ? raw : isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : null;
-  return { status: status as CompanionItemStatus, snoozedUntil: until as number | null, raised };
+  return { ...(typeof value.version === 'string' ? { version: value.version } : {}), status: status as CompanionItemStatus, snoozedUntil: until as number | null, raised };
 }
 
 function goalStateOf(value: unknown): CompanionGoalChangeState | null {
@@ -1837,7 +1845,11 @@ export function recordRunChange(input: CompanionRunChangeInput): string {
   }
   const reason = typeof input.reason === 'string' ? clip(oneLine(input.reason), COMPANION_LIMITS.maxChangeReasonChars) || null : null;
   if (input.targetKind === 'item' && !reason) throw invalidRequest('A change to a Today item needs a reason');
-  const json = (value: unknown) => (value === undefined || value === null ? null : JSON.stringify(value));
+  const version = input.targetKind === 'item' ? getItem(input.targetId)?.version : undefined;
+  const json = (value: unknown) => {
+    if (value === undefined || value === null) return null;
+    return JSON.stringify(version !== undefined && isRecord(value) ? { version, ...value } : value);
+  };
   const id = newId('cmx');
   getDb().prepare(`INSERT INTO companion_run_changes (id, owner_user_id, run_id, target_kind, target_id, action, before_json, after_json, reason, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -1898,7 +1910,7 @@ export function listCheckinChanges(limit: number = COMPANION_LIMITS.maxSnapshotC
     if (row.undone_at !== null) return false;
     if (row.target_kind === 'item') {
       const current = itemRow(row.target_id);
-      return !!current && sameItemState({ status: current.status as CompanionItemStatus, snoozedUntil: current.snoozed_until }, itemStateOf(after));
+      return !!current && sameItemState({ version: current.version, status: current.status as CompanionItemStatus, snoozedUntil: current.snoozed_until }, itemStateOf(after));
     }
     const goal = db.prepare('SELECT text, removed_at FROM companion_goals WHERE owner_user_id = ? AND id = ?')
       .get(OWNER, row.target_id) as Pick<GoalRow, 'text' | 'removed_at'> | undefined;
@@ -1915,6 +1927,7 @@ export function listCheckinChanges(limit: number = COMPANION_LIMITS.maxSnapshotC
       runId: row.run_id,
       targetKind: row.target_kind === 'goal' ? 'goal' : 'item',
       targetId: row.target_id,
+      ...(row.target_kind === 'item' && itemStateOf(after)?.version !== undefined ? { version: itemStateOf(after)!.version } : {}),
       action: row.action as CompanionPostChangeAction,
       reason: row.reason,
       title: changeTitle(row),
@@ -1935,8 +1948,9 @@ export interface CompanionRunChangesUndo {
   remaining: number;
 }
 
+/** Two known versions must match; a change recorded before versions existed is compared by its state alone. */
 const sameItemState = (a: CompanionItemChangeState | null, b: CompanionItemChangeState | null) =>
-  !!a && !!b && a.status === b.status && (a.snoozedUntil ?? null) === (b.snoozedUntil ?? null)
+  !!a && !!b && (a.version === undefined || b.version === undefined || a.version === b.version) && a.status === b.status && (a.snoozedUntil ?? null) === (b.snoozedUntil ?? null)
   && (a.raised ?? null) === (b.raised ?? null);
 
 /** Puts one change back when its target is still as the change left it; a message for the user otherwise. */
@@ -1948,7 +1962,7 @@ function undoOne(row: RunChangeRow, now: number): string | null {
     const current = itemRow(row.target_id);
     if (!current) return 'This item is gone';
     if (!before) return 'This change cannot be undone';
-    const state = { status: current.status as CompanionItemStatus, snoozedUntil: current.snoozed_until, raised: companionItemRaise(raiseOf(current), now)?.reason ?? null };
+    const state = { version: current.version, status: current.status as CompanionItemStatus, snoozedUntil: current.snoozed_until, raised: companionItemRaise(raiseOf(current), now)?.reason ?? null };
     if (!sameItemState(state, after) && !sameItemState(state, before)) return 'This item changed since';
     const raised = before.raised ?? null;
     db.prepare(`UPDATE companion_items SET status = ?, snoozed_until = ?, raised_reason = ?, raised_version = ?, raised_at = ?, updated_at = ?

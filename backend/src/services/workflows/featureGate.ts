@@ -12,6 +12,11 @@ export interface WorkflowRequirements {
 export class ScriptWorkflowsFeatureGate {
   private scripts = false;
   private agentRuns = false;
+  private approval = false;
+
+  needsApproval(): boolean {
+    return this.approval;
+  }
 
   /** The existing agent tool catalog needs both features. */
   isEnabled(): boolean {
@@ -24,6 +29,7 @@ export class ScriptWorkflowsFeatureGate {
 
   /** Either switch can change which live runs are allowed. */
   apply(prefs: Record<string, unknown> | null): boolean {
+    this.approval = prefs?.workflowsNeedApproval === true;
     const scripts = prefs?.[SCRIPT_WORKFLOWS_PREF] === true;
     const agentRuns = prefs?.[AGENT_RUNS_PREF] === true;
     const changed = scripts !== this.scripts || agentRuns !== this.agentRuns;

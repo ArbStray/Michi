@@ -1,4 +1,5 @@
 import { useOverlaySwap } from '../ui/useOverlaySwap';
+import { askOf } from './chatBlocks/questionText';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { toast } from 'sonner';
@@ -22,7 +23,9 @@ import { permissionChoices, permissionCopy, permissionOptionLabel, permissionToo
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
 import { HelpIcon, LaptopIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
+import { CommandDetail } from './CommandDetail';
 import { useNodeShownInWindow } from '../../state/attention/targetVisibility';
+import { usePanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { answerPeerApproval, onShowPeerApproval, usePeerApprovals, type PeerApprovalWait } from '../../state/peerApprovals';
 import { LOCAL_BACKEND_CONNECTION_ID, remoteConnectionIdsOf } from '../../config/backendConnections';
 
@@ -205,7 +208,10 @@ export default function AskUserNotice() {
   ].sort(byWaitStart), [waits, runWaits, runTitles, peerWaits]);
   // Every item counts as seen, so going in and out of a conversation never reads as new.
   const keys = useMemo(() => queue.map((item) => item.key), [queue]);
-  const { openPanes } = useChatPanes();
+  const { openPanes, focusedPane } = useChatPanes();
+  // A phone has no room beside the chat it opens: while one is open the notice rests as its tab.
+  const phone = usePhoneLayout();
+  const restIn = useConversationOnPhone(phone, openPanes, focusedPane);
   // What the window shows, on any of its surfaces: a Dashboard pane, the agent's panel, Bot mode.
   const shownInWindow = useNodeShownInWindow(openPanes);
   // A peer approval has no conversation to show it: only this card asks.
@@ -213,7 +219,7 @@ export default function AskUserNotice() {
   const pendingKeys = useMemo(() => new Set(pending.map((item) => item.key)), [pending]);
   // What arrives in the conversation the user is in shows there already: it neither reopens nor speaks.
   const inView = (key: string) => !pendingKeys.has(key);
-  const { minimized, minimize, expand, focus, focusDone } = useNoticeMinimized(keys, { storageKey: 'ask', quiet: inView });
+  const { minimized, minimize, expand, focus, focusDone } = useNoticeMinimized(keys, { storageKey: 'ask', quiet: inView, restIn });
   const name = useCompanionName();
   const labelFor = useCallback((target: QueueItem) => (
     target.peer ? target.title : isAssistantConversation(projects, target.nodeId) ? name : target.title || 'Untitled thread'
@@ -222,8 +228,6 @@ export default function AskUserNotice() {
     const newest = pending.filter((item) => fresh.includes(item.key)).at(-1);
     return newest ? `${isApproval(newest) ? 'Approval' : 'Question'}: ${labelFor(newest)}` : '';
   }, inView);
-  // A phone has no room beside the chat it opens: the notice gets out of the way.
-  const phone = usePhoneLayout();
 
   // The item last opened from here: the head moves on past it. Gone with the item.
   const cursor = useRef<string | null>(null);
@@ -249,9 +253,10 @@ export default function AskUserNotice() {
     // A peer approval has no conversation to open: its row brings it to the head, where it is answered.
     if (target.peer) { setWanted(target.key); return; }
     cursor.current = target.key;
-    if (phone) minimize(false);
+    // Opened inside a conversation, the card goes back to its tab; elsewhere the conversation it opens rests it.
+    if (restIn !== null) minimize(false);
     revealNode(target.nodeId, { messageId: target.anchorMessageId ?? undefined });
-  }, [revealNode, phone, minimize]);
+  }, [revealNode, restIn, minimize]);
   // Today's row for one (CompanionPanel): the card opens with it at the head.
   const peerKeys = useMemo(() => new Map(peerWaits.map((wait) => [wait.approval.id, wait.key])), [peerWaits]);
   useEffect(() => onShowPeerApproval((approvalId) => {
@@ -330,6 +335,17 @@ export default function AskUserNotice() {
   );
 }
 
+/**
+ * The conversation a phone has open, where the notice rests (useNoticeMinimized's
+ * `restIn`): the Dashboard's pane on screen. Null on a desktop, on Home and on
+ * every other page; Bot mode keeps its card under its caption (BotModeArea).
+ */
+function useConversationOnPhone(phone: boolean, openPanes: readonly string[], focusedPane: string | null): string | null {
+  const dashboard = usePanePresenceDashboardVisible();
+  if (!phone || !dashboard || openPanes.length === 0) return null;
+  return focusedPane && openPanes.includes(focusedPane) ? focusedPane : openPanes[0];
+}
+
 /** An answer on its way: the item and the choice. */
 interface Sending { key: string; optionId: string }
 
@@ -365,7 +381,9 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   const listId = useId();
   const now = useNow(AGE_TICK_MS, present);
   const [showAll, setShowAll] = useState(false);
-  const rows = showAll ? rest : rest.slice(0, REST_ROWS);
+  // A phone shows the head alone, so the page under the card keeps its room; +N more lists the rest.
+  const shown = usePhoneLayout() ? 0 : REST_ROWS;
+  const rows = showAll ? rest : rest.slice(0, shown);
   const label = labelFor(head);
 
   // While the pointer or the keyboard is on the card, it holds its head.
@@ -407,7 +425,10 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   const asked = head.approval?.approval;
   const askedChoices = asked ? [asked.decline, asked.approve] : [];
   const askedRisks = asked?.facts?.filter((fact) => fact.tone) ?? [];
-  const text = approval ? approval.headline : head.text;
+  // A long question leads with what it asks, as its card in the conversation does; its context follows.
+  // An approval's line is an action, never split.
+  const asks = approval || head.approval ? null : askOf(head.text);
+  const text = approval ? approval.headline : asks ? `${asks.ask} ${asks.context}` : head.text;
   return (
     <section
       ref={cardRef}
@@ -464,10 +485,10 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
             From <LaptopIcon size="sm" /> {head.peer.approval.fromMachine || 'another machine'}{head.peer.approval.fromTitle ? ` · “${head.peer.approval.fromTitle}”` : ''}
           </p>
         ) : null}
-        {approval?.detail ? <pre className={`ask-notice-detail${head.peer ? ' ask-notice-detail--prose' : ''}`}>{approval.detail}</pre> : null}
+        {approval?.detail ? <CommandDetail className={`ask-notice-detail${head.peer ? ' ask-notice-detail--prose' : ''}`}>{approval.detail}</CommandDetail> : null}
         {head.peer ? <div className="ask-approval-facts ask-notice-facts"><ApprovalFact fact={peerPermissionFact(head.peer)} /></div> : null}
         {askedRisks.length > 0 && <div className="ask-approval-facts ask-notice-facts">{askedRisks.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}</div>}
-        {asked?.body?.code ? <pre className="ask-notice-detail">{asked.body.text}</pre> : null}
+        {asked?.body?.code ? <CommandDetail className="ask-notice-detail">{asked.body.text}</CommandDetail> : null}
         <div className="shell-notice-foot">
           {asked ? askedChoices.map((choice) => (
             <Button
@@ -519,17 +540,17 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
               {permissionOptionLabel(head, option)}
             </Button>
           ))}
-          {rest.length > 0 && <span className="shell-notice-muted">+{rest.length} more</span>}
-          {rest.length > REST_ROWS && (
+          {rest.length > 0 && shown > 0 && <span className="shell-notice-muted">+{rest.length} more</span>}
+          {rest.length > shown && (
             <Button
               variant="ghost"
               size="decision"
-              className="shell-notice-end"
+              className={shown > 0 ? 'shell-notice-end' : undefined}
               aria-expanded={showAll}
-              aria-controls={listId}
+              aria-controls={rows.length > 0 ? listId : undefined}
               onClick={(e) => { e.stopPropagation(); setShowAll((value) => !value); }}
             >
-              {showAll ? 'Fewer' : `All ${rest.length}`}
+              {showAll ? 'Fewer' : shown > 0 ? `All ${rest.length}` : `+${rest.length} more`}
             </Button>
           )}
         </div>

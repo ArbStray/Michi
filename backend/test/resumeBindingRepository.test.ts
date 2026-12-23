@@ -91,6 +91,20 @@ describe('updateNodeResumeBinding — current_mode_id preservation', () => {
     assert.equal(modeOf('n1'), 'security-reviewer');
   });
 
+  test('a session that reports no mode keeps the stored one on its own runtime, and not another runtime\'s', () => {
+    insertNode('ws1', 'n1', 'gpu-dev');
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_id: 'claude', current_mode_id: 'plan' });
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_id: 'claude' });
+    assert.equal(modeOf('n1'), 'plan');
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_id: 'codex' });
+    assert.equal(modeOf('n1'), null);
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_engine: 'v2', current_mode_id: 'gpu-dev' });
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_engine: 'v2' });
+    assert.equal(modeOf('n1'), 'gpu-dev');
+    updateNodeResumeBinding('n1', { ...BINDING, runtime_engine: 'v3' });
+    assert.equal(modeOf('n1'), null);
+  });
+
   test('a delayed graph snapshot cannot overwrite the signature of a native session', () => {
     const stale = insertNode('ws1', 'n1', 'gpu-dev');
     updateNodeResumeBinding('n1', {

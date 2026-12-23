@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import TPane from './TPane';
 import { glideToTail } from './sendScroll';
 import type { ChatNodeState, PermissionRequest } from '../../state/chatTypes';
@@ -83,7 +83,7 @@ vi.mock('../../state/chatStore', async () => {
     fanoutBranches: () => Promise.resolve(),
     setFocusedNodeId: () => {},
     switchAgent: () => Promise.resolve(),
-    resolvePermission: () => {},
+    resolvePermission: () => store.set({ ...store.get(), pendingPermission: null }),
     addPendingComment: () => {},
     removePendingComment: () => {},
     clearPendingComments: () => {},
@@ -363,5 +363,65 @@ describe('TPane send scroll', () => {
     }));
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(glide).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('conversation composer focus', () => {
+  const frames = () => act(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+  it('focuses a conversation that mounts already selected', async () => {
+    store.set({ ...baseNode, status: 'idle' });
+    render(<TPane nodeId="n1" />);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('composer')));
+  });
+
+  it.each(['embedded', 'phone', 'question', 'sidebar', 'typing'])('leaves focus alone when opening with %s', async (kind) => {
+    const oldWidth = window.innerWidth;
+    if (kind === 'phone') Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    const holder = document.createElement(kind === 'typing' ? 'input' : 'button');
+    const parent = document.createElement('div');
+    if (kind === 'sidebar') parent.className = 'terminal-sidebar';
+    parent.append(holder); document.body.append(parent); holder.focus();
+    if (kind === 'sidebar') {
+      const matches = holder.matches.bind(holder);
+      vi.spyOn(holder, 'matches').mockImplementation(selector => selector === '.terminal-sidebar :focus-visible' || matches(selector));
+    }
+    store.set({ ...baseNode, status: 'idle', ...(kind === 'question' ? { pendingUserInput: { requestId: 1, questions: [], answers: [] } } : {}) });
+    const view = render(<TPane nodeId="n1" embedded={kind === 'embedded'} />);
+    try {
+      await screen.findByTestId('composer');
+      await frames();
+      expect(document.activeElement).toBe(holder);
+    } finally {
+      view.unmount(); parent.remove();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: oldWidth });
+    }
+  });
+
+  it('does not focus a composer or an approval when opening a waiting pane', async () => {
+    const holder = document.createElement('button'); document.body.append(holder); holder.focus();
+    store.set({ ...baseNode, pendingPermission: permission });
+    render(<TPane nodeId="n1" />);
+    await frames();
+    expect(document.activeElement).toBe(holder);
+    holder.remove();
+  });
+
+  it.each(['Allow once', 'Deny'])('returns focus through the slot handoff after %s', async (name) => {
+    store.set({ ...baseNode, pendingPermission: permission });
+    render(<TPane nodeId="n1" />);
+    const button = screen.getByRole('button', { name });
+    button.focus(); fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('composer')));
+  });
+
+  it('leaves another field focused during an approval handoff', async () => {
+    store.set({ ...baseNode, pendingPermission: permission });
+    render(<TPane nodeId="n1" />);
+    const holder = document.createElement('input'); document.body.append(holder); holder.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    await screen.findByTestId('composer'); await frames();
+    expect(document.activeElement).toBe(holder); holder.remove();
   });
 });

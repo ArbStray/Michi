@@ -137,6 +137,15 @@ export async function leaveSettings(page: Page): Promise<void> {
  * recent threads. A collapsed wide sidebar opens for the click and collapses
  * again; the narrow overlay closes by itself once a thread opens.
  */
+/**
+ * The phone drawer while it is open or on its way out. Closed, it stays
+ * mounted off screen, parked (data-parked, aria-hidden, content-visibility:
+ * hidden), so "closed" is none of these.
+ */
+export function shownPhoneDrawer(page: Page): Locator {
+  return page.locator('aside.terminal-sidebar:not([data-parked])');
+}
+
 export async function openThreadFromSidebar(page: Page, name: string): Promise<void> {
   const row = page.locator('.terminal-sidebar').getByText(name, { exact: true }).first();
   const open = page.getByRole('button', { name: 'Open sidebar', exact: true });

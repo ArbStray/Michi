@@ -1,3 +1,4 @@
+import { isAgentPlumbingTool } from 'michi-shared';
 import type { ToolCallState } from '../../../state/chatTypes';
 import { michiToolName } from '../michiToolCopy';
 import type { PhraseVerb } from './phraseText';
@@ -6,18 +7,19 @@ import { inputField, toolCommand, toolPath, toolPattern, toolPurpose, toolRowDet
 import { bareToolName, toolDisplayTitle } from './toolTitle';
 import { subagentToolInfo } from './subagentTools';
 import type { PhraseKind } from './toolKind';
-import { isTaskListCall, michiCopy, toolKind } from './toolKind';
+import { michiCopy, toolKind } from './toolKind';
 import { commandHead, commandPhrase, isSimpleCommand, readablePattern } from './commandPhrase';
+import { memoByTool } from './toolMemo';
 
 /** Verbs that only looked: a look says why in the agent's words, when it has them. */
 const LOOK_VERBS = new Set<PhraseVerb>(['read', 'search', 'list', 'view', 'check', 'fetch', 'review']);
 
 /** The agent's stated purpose: `__tool_use_purpose`, or a Bash call's `description`. */
-export function toolIntent(tool: ToolCallState): string | undefined {
+export const toolIntent = memoByTool((tool: ToolCallState): string | undefined => {
   const purpose = toolPurpose(tool);
   if (purpose) return purpose;
   return toolKind(tool) === 'bash' ? inputField(tool, ['description']) : undefined;
-}
+});
 
 /** The agent's stated purpose as written: one line, without its closing period. */
 export function intentText(tool: ToolCallState): string | null {
@@ -51,8 +53,7 @@ export function saysNothing(tool: ToolCallState): boolean {
 
 /** Calls that only manage the agent's own work (loading tool schemas, its plan): left out of a run's sentence. */
 export function isPlumbing(tool: ToolCallState): boolean {
-  // Claude's ToolSearch and Codex's tool_search both load deferred tools' schemas.
-  return tool.title === 'ToolSearch' || tool.title === 'tool_search' || tool.title === 'TodoWrite' || isTaskListCall(tool);
+  return isAgentPlumbingTool(tool);
 }
 
 export function objectOf(tool: ToolCallState, kind: PhraseKind): string {
@@ -96,7 +97,7 @@ const BUCKET_COUNT: Record<PhraseKind, [verb: string, noun: string]> = {
  * agent's words, and a compound line (heredocs, chains, loops) would be a guess,
  * so the agent's words say it too. A step row names a call with stepName.
  */
-export function toolPhrase(tool: ToolCallState): ToolPhrase {
+export const toolPhrase = memoByTool((tool: ToolCallState): ToolPhrase => {
   const kind = toolKind(tool);
   if (kind === 'subagent') return phrase(kind, BUCKET_PAST[kind], objectOf(tool, kind));
   const intent = intentText(tool);
@@ -116,7 +117,7 @@ export function toolPhrase(tool: ToolCallState): ToolPhrase {
     if (intent) return saidPhrase(kind, intent);
   }
   return phrase(kind, BUCKET_PAST[kind], objectOf(tool, kind));
-}
+});
 
 /**
  * Phrases in first-seen order; one verb folds its objects: two are named

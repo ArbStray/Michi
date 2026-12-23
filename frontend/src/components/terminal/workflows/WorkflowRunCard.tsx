@@ -1,6 +1,6 @@
 import { RunChip } from './RunChip';
 import React from 'react';
-import { isWorkflowRunTerminal, isWorkflowWorkNode, workflowProgress, type WorkflowAction, type WorkflowRunDtoV1 } from 'michi-shared';
+import { isWorkflowRunTerminal, workflowProgress, type WorkflowAction, type WorkflowRunDtoV1 } from 'michi-shared';
 import {
   ACTION_LABEL,
   NODE_STATUS_COLOR,
@@ -27,14 +27,14 @@ import { HoverTip } from '../../ui/Popover';
 import { WorkflowIcon } from '../icons';
 import { SEGMENT_COLOR } from '../backgroundWork/workCardParts';
 import { waitingNodeIds, workflowDisplayName } from '../backgroundWork/workflowCardModel';
-import { cardStages, defaultStage, nodeTree } from '../backgroundWork/workflowStages';
+import { cardStages, defaultStage, nodeTree, type StageState } from '../backgroundWork/workflowStages';
 import './WorkflowRunCard.css';
 
 /**
  * A workflow launched by this message, under the chip that launched it.
  * The shared card shell and the drawer's status chip: the workflow's icon, its
  * name and the status with the elapsed time on one row, a
- * progress strip of the run's agents/steps, the live "now" strip, and a
+ * progress strip of the run's stages, the live "now" strip, and a
  * footer. The card carries no run controls (they live in the run's detail);
  * a click anywhere on it opens the run, and its › is the keyboard target.
  */
@@ -72,9 +72,14 @@ export function WorkflowActions({ run, pending, onAction, focusFallback }: {
   );
 }
 
-/** One cell per agent/step, colored by status (a change eases in); hover names it. */
+/** A stage's cell, in the hue its agents' cells had: done green, at work or watching run, waiting on you select. */
+const STAGE_COLOR: Record<StageState, string> = {
+  done: SEGMENT_COLOR.completed, running: NODE_STATUS_COLOR.running, watch: NODE_STATUS_COLOR.running,
+  waiting: NODE_STATUS_COLOR.paused, failed: NODE_STATUS_COLOR.failed, stopped: NODE_STATUS_COLOR.cancelled, queued: SEGMENT_COLOR.queued,
+};
+
+/** One cell per stage, the same stages its count says, colored by state (a change eases in); hover names it. */
 function ProgressRow({ run }: { run: WorkflowRunDtoV1 }) {
-  const leaves = run.nodes.filter(isWorkflowWorkNode);
   const stages = cardStages(run, nodeTree(run.nodes), waitingNodeIds(run), runNounTitle(run.runtime));
   const current = defaultStage(stages);
   if (!current) return null;
@@ -83,16 +88,8 @@ function ProgressRow({ run }: { run: WorkflowRunDtoV1 }) {
   return (
     <div className="workflow-run-card__progress">
       <div aria-hidden className="workflow-run-card__segments">
-        {leaves.slice(0, 48).map((node) => (
-          <span
-            key={node.id}
-            title={`${node.title} · ${node.status}`}
-            className="workflow-run-card__segment"
-            style={{
-              background: node.status === 'completed' ? SEGMENT_COLOR.completed
-                : node.status === 'queued' || node.status === 'skipped' ? 'var(--term-line)' : NODE_STATUS_COLOR[node.status],
-            }}
-          />
+        {stages.map((stage) => (
+          <span key={stage.key} title={stage.title} className="workflow-run-card__segment" style={{ background: STAGE_COLOR[stage.state] }} />
         ))}
       </div>
       <span className="workflow-run-card__count">

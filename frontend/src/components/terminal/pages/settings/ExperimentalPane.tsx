@@ -8,7 +8,7 @@ import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SettingsErrorRow } from './SettingsStatus';
 import { uiOnlyRefusalMessage } from './uiOnlyRefusal';
 
-type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'claudeCodeMode' | 'enableBotMode';
+type ExperimentalPref = 'enableAgentRuns' | 'enableScriptWorkflows' | 'workflowsNeedApproval' | 'claudeCodeMode' | 'enableBotMode';
 
 export function ExperimentalPane() {
   const { prefs, setPref, saveServerPref, saveUiOnlyServerPref } = usePrefs();
@@ -46,6 +46,12 @@ export function ExperimentalPane() {
         control={<Switch on={!workflowsLocked && prefs.enableScriptWorkflows} busy={busy === 'enableScriptWorkflows'} aria-label="Workflows"
           disabled={workflowsLocked} onChange={(on) => void toggle('enableScriptWorkflows', on)} />}>
         {saveError('enableScriptWorkflows')}
+      </SettingsRow>
+      <SettingsRow label="Workflows need approval" description="Each workflow waits for Start, except trusted recipes"
+        disabled={workflowsLocked || !prefs.enableScriptWorkflows} reason={(workflowsLocked || !prefs.enableScriptWorkflows) && 'Needs Workflows'}
+        control={<Switch on={prefs.workflowsNeedApproval} busy={busy === 'workflowsNeedApproval'} aria-label="Workflows need approval"
+          disabled={workflowsLocked || !prefs.enableScriptWorkflows} onChange={(on) => void toggle('workflowsNeedApproval', on)} />}>
+        {saveError('workflowsNeedApproval')}
       </SettingsRow>
       <SettingsRow label="Claude Code Mode"
         description="New Claude chats run several tool calls in one script." tip="A chat keeps the mode it started in."

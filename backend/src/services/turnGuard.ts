@@ -52,7 +52,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { activeCompanionTaint, activeTurnTrust, getTurnTrust, recordUntrustedSource, turnTaintOf, type TrustSource, type TurnRef } from './turnTrust';
-import { openDbOrNull } from './db';
+import { openDbOrNull, prepareCached } from './db';
 import { assistantPurposeOf } from '../assistant/identity';
 import { log } from './logger';
 import { resolveChatPermissionMode } from './chatPermissions';
@@ -165,15 +165,15 @@ export function __resetTurnGuard(): void {
 
 interface TurnRow { turn_id: string; user_message_id: string | null }
 
-function runningTurn(db: DatabaseSync, nodeId: string): TurnRow | null {
-  const row = db.prepare("SELECT turn_id, user_message_id FROM turns WHERE node_id = ? AND status = 'active' ORDER BY started_at DESC, rowid DESC LIMIT 1")
+function runningTurn(nodeId: string): TurnRow | null {
+  const row = prepareCached("SELECT turn_id, user_message_id FROM turns WHERE node_id = ? AND status = 'active' ORDER BY started_at DESC, rowid DESC LIMIT 1")
     .get(nodeId) as unknown as TurnRow | undefined;
   return row ?? null;
 }
 
-function messageMetadata(db: DatabaseSync, nodeId: string, messageId: string | null): Record<string, unknown> | null {
+function messageMetadata(nodeId: string, messageId: string | null): Record<string, unknown> | null {
   if (!messageId) return null;
-  const row = db.prepare('SELECT metadata FROM messages WHERE id = ? AND node_id = ?').get(messageId, nodeId) as { metadata: string | null } | undefined;
+  const row = prepareCached('SELECT metadata FROM messages WHERE id = ? AND node_id = ?').get(messageId, nodeId) as { metadata: string | null } | undefined;
   if (!row?.metadata) return null;
   try {
     const parsed = JSON.parse(row.metadata) as unknown;
@@ -195,10 +195,10 @@ function sentByMichi(metadata: Record<string, unknown> | null): boolean {
  * wakes are not the user's: a continued turn keeps the rules of the turn it
  * continues, and a wake turn those of the chat.
  */
-function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
-  const followed = db.prepare("SELECT 1 FROM companion_delegations WHERE node_id = ? AND state = 'following' LIMIT 1").get(nodeId);
+function followedWorkConversation(nodeId: string): boolean {
+  const followed = prepareCached("SELECT 1 FROM companion_delegations WHERE node_id = ? AND state = 'following' LIMIT 1").get(nodeId);
   if (!followed) return false;
-  const human = db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
+  const human = prepareCached(`SELECT COUNT(*) AS n FROM messages WHERE node_id = ? AND role = 'user'
       AND (metadata IS NULL OR NOT json_valid(metadata)
         OR (json_extract(metadata, '$.companionSend') IS NULL AND json_extract(metadata, '$.threadMessage') IS NULL
           AND json_extract(metadata, '$.autoContinue') IS NULL AND json_extract(metadata, '$.agentRunWake') IS NULL
@@ -212,19 +212,18 @@ function followedWorkConversation(db: DatabaseSync, nodeId: string): boolean {
  * follows, which the user has not written in. False when it cannot be read.
  */
 export function isMichiWorkConversation(nodeId: string): boolean {
-  const db = openDbOrNull();
-  if (!db || !nodeId) return false;
+  if (!openDbOrNull() || !nodeId) return false;
   try {
-    return followedWorkConversation(db, nodeId);
+    return followedWorkConversation(nodeId);
   } catch {
     return false;
   }
 }
 
-function michiDriven(db: DatabaseSync, nodeId: string, turn: TurnRow | null): boolean {
+function michiDriven(nodeId: string, turn: TurnRow | null): boolean {
   if (turn && notedStarts.get(nodeId) === turn.turn_id) return true;
-  if (turn && sentByMichi(messageMetadata(db, nodeId, turn.user_message_id))) return true;
-  return followedWorkConversation(db, nodeId);
+  if (turn && sentByMichi(messageMetadata(nodeId, turn.user_message_id))) return true;
+  return followedWorkConversation(nodeId);
 }
 
 /**
@@ -239,7 +238,7 @@ export function isMichiDrivenTurn(nodeId: string, turnId: string): boolean {
   try {
     const row = db.prepare('SELECT turn_id, user_message_id FROM turns WHERE turn_id = ? AND node_id = ?')
       .get(turnId, nodeId) as unknown as TurnRow | undefined;
-    return michiDriven(db, nodeId, row ?? { turn_id: turnId, user_message_id: null });
+    return michiDriven(nodeId, row ?? { turn_id: turnId, user_message_id: null });
   } catch {
     return true;
   }
@@ -374,12 +373,12 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
   // null until the running turn is read: until then it may be a step.
   let step: WorkflowStepGuard | undefined | null = null;
   try {
-    const turn = runningTurn(db, nodeId);
+    const turn = runningTurn(nodeId);
     step = turn ? workflowStepOf(db, nodeId, turn.turn_id) : undefined;
     const companion = activeCompanionTaint(nodeId) !== null;
     const trust = activeTurnTrust(nodeId);
     const readOutside = companion || (trust?.sources ?? []).some(outsideSource);
-    const driven = michiDriven(db, nodeId, turn);
+    const driven = michiDriven(nodeId, turn);
     const sourced = driven && (companion || passedInContent(db, nodeId));
     const guard = driven || readOutside ? { michiDriven: driven, outsideContent: readOutside, outsideSourced: sourced, background: false } : UNGUARDED;
     return step ? { ...guard, workflowStep: step } : guard;

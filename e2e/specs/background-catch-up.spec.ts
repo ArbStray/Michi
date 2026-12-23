@@ -120,3 +120,73 @@ test('an Agent Run handoff stays out of the transcript both live and after reloa
   await openThread();
   await checkHandoff();
 });
+
+// 2026-12-19: a thread opened while a self-turn streamed. Its checkpoint
+// trails the live turn; while the reattach the backend refuses for a self-turn
+// was pending, the feed's next frame was taken for the one after the
+// checkpoint, and a follow-up ran into the branch overview.
+test('a thread opened mid self-turn loses none of the reply between its checkpoint and the feed', async ({ page }) => {
+  const nodeId = 'n-catch';
+  const turnId = 'agent-watch-watch-2';
+  const assistantId = `self-${nodeId}-${turnId}`;
+  const pieces = [
+    'All three Runs are merged.\n\n[FOLLOW-UP 1/3: First question?]\n[FOLLOW-UP 2/3: Second',
+    ' question?]\n[FOLLOW-UP 3/3: Third question?]\n[BRANCH-OVERVIEW: Reviewed the Runs',
+    ' and merged them.]',
+  ];
+  const frame = (event: string, seq: number, data: Record<string, unknown>) => ({
+    seq, body: `event: ${event}\ndata: ${JSON.stringify({ chatId: nodeId, nodeId, turnId, assistantId, seq, ...data })}\n\n`,
+  });
+  // Seq 0 is turn_start and the checkpoint holds the first piece, seq 1.
+  const log = [frame('chunk', 2, { text: pieces[1] }), frame('chunk', 3, { text: pieces[2] }), frame('done', 4, { persisted: true })];
+  const active = { node_id: nodeId, turn_id: turnId, last_seq: 1, status: 'active' };
+  const streaming = workspace(3, turnId, 1);
+  Object.assign(streaming.nodes[0], { status: 'streaming' });
+  const cursors: unknown[] = [];
+  let reattaching!: () => void;
+  const reattach = new Promise<void>((resolve) => { reattaching = resolve; });
+  let refuse!: () => void;
+  const refused = new Promise<void>((resolve) => { refuse = resolve; });
+
+  await page.addInitScript(() => localStorage.setItem('michi:v1:prefs', JSON.stringify({ onboardingCompletedAt: 1 })));
+  await installMockApi(page, {
+    workspaces: [streaming],
+    custom: async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/workspaces/ws/trees/tree/messages') {
+        await route.fulfill({ json: {
+          messages: [...before, { ...row(2, 'assistant', pieces[0]), id: assistantId }],
+          pages: [{ nodeId, total: 3, before: null }], turns: [active],
+        } });
+      } else if (path === '/api/workspaces/ws') {
+        await route.fulfill({ json: streaming });
+      } else if (path === `/api/chats/${nodeId}/stream`) {
+        reattaching();
+        await refused;
+        await route.fulfill({ status: 410, json: { error: 'background', code: 'turn_background_owned' } });
+      } else if (path === '/api/chats/background/subscribe') {
+        const cursor = (route.request().postDataJSON() as { cursors: Record<string, { turnId: string; seq: number }> }).cursors[nodeId];
+        cursors.push(cursor);
+        const first = cursors.length === 1;
+        // The live feed is past the checkpoint; one reopened starts at its cursor.
+        if (first) await reattach;
+        const from = first ? 3 : cursor.turnId === turnId ? cursor.seq + 1 : 0;
+        await route.fulfill({ contentType: 'text/event-stream',
+          body: `: keepalive\n\n${log.filter(({ seq }) => seq >= from).map(({ body }) => body).join('')}` });
+      } else return false;
+      return true;
+    },
+  });
+
+  await page.goto('/');
+  await page.getByTestId('workspace-row-ws').getByText('Self-turn thread', { exact: true }).click();
+  await expect(page.getByText('All three Runs are merged.', { exact: true })).toBeVisible();
+  await expect.poll(() => cursors.length, { message: 'the feed reopened' }).toBeGreaterThan(1);
+  refuse();
+  const choices = page.locator('.t-followup-choices');
+  await expect(choices).toContainText('First question?');
+  await expect(choices).toContainText('Second question?');
+  await expect(choices).toContainText('Third question?');
+  await expect(choices).not.toContainText('merged them');
+  expect(cursors[1]).toEqual({ turnId, seq: 1 });
+});

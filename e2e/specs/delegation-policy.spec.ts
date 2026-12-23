@@ -23,7 +23,7 @@ const draft = (status: string) => ({
   version: 1, id: 'dp_1', nodeId: 'd-chat', scope: 'workspace', scopeId: 'd-ws', policy: POLICY, baseRevision: null, status, createdAt: 1, resolvedAt: null,
 });
 const proposeOutput = JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({
-  version: 1, status: 'delegation_policy_proposed', draftId: 'dp_1', scope: 'workspace', scopeId: 'd-ws', policy: POLICY, current: null,
+  version: 1, status: 'delegation_policy_proposed', draftId: 'dp_1', scope: 'workspace', scopeId: 'd-ws', policy: POLICY, current: null, inherited: null, hiddenRules: [],
 }) }] });
 
 const node = (id: string, title: string) => ({ id, workspace_id: 'd-ws', tree_id: 'd-tree', kind: 'chat', title, runtime_id: 'claude', status: 'idle', created_at: 1 });
@@ -105,7 +105,7 @@ test('a proposed delegation policy is confirmed from its card and shows in Setti
       const codex = url.searchParams.get('runtime') === 'codex';
       return json({ models: codex ? [SOL] : [], providers: [], capabilities: CAPABILITIES });
     }
-    if (method === 'GET' && path === '/delegation-policy-drafts/dp_1') return json({ draft: draft(status), current: null });
+    if (method === 'GET' && path === '/delegation-policy-drafts/dp_1') return json({ draft: draft(status), current: null, inherited: null, hiddenRules: [] });
     if (method === 'POST' && path === '/delegation-policy-drafts/dp_1/confirm') {
       confirms.push(path);
       status = 'confirmed';
@@ -185,7 +185,7 @@ test('a proposal that changes the saved policy lists each change after a badge o
       });
     }
     if (path === '/agent/runtime-catalog') return json({ models: url.searchParams.get('runtime') === 'codex' ? [SOL] : [], providers: [], capabilities: CAPABILITIES });
-    if (path === '/delegation-policy-drafts/dp_1') return json({ draft: { ...draft('pending'), baseRevision: 2 }, current });
+    if (path === '/delegation-policy-drafts/dp_1') return json({ draft: { ...draft('pending'), baseRevision: 2 }, current, inherited: null, hiddenRules: [] });
     if (path === '/delegation-policies-view/workspace/d-ws') return json(view(current));
     if (path === '/delegation-policies-view/user') return json(view(null));
     if (path === '/agents') return json({ definitions: [] });

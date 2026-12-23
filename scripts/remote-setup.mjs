@@ -27,6 +27,8 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { usePrivateGlibc } from './node-glibc.mjs';
+
 export const REUSE_FROM_ENV = 'MICHI_REUSE_FROM';
 export const BUILD_CACHE_ENV = 'MICHI_BUILD_CACHE';
 
@@ -230,6 +232,8 @@ export function takePackagesFromCache({ root = ROOT, cache }) {
 }
 
 export async function remoteSetup({ root = ROOT, env = process.env, log = console.log } = {}) {
+  // First, so the build already runs on it.
+  await usePrivateGlibc({ log });
   const cache = buildCacheDir(root, env);
   const plan = reusePlan({ root, from: env[REUSE_FROM_ENV], cache });
 

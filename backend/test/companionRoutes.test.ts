@@ -378,6 +378,34 @@ describe('Companion routes', () => {
     }
   });
 
+  test('stale single and bulk actions return the current item without changing it', async () => {
+    for (const action of [{ action: 'dismiss' }, { action: 'seen' }, { action: 'snooze', until: T0 + HOUR }]) {
+      const input = draft({ itemKey: `pipeline:${action.action}`, version: 'r1' });
+      const first = upsertItem(input, T0).item;
+      const current = upsertItem({ ...input, version: 'r2' }, T0 + 1).item;
+      const stale = await raw('POST', `/companion/items/${first.id}`, { ...action, version: 'r1' });
+      assert.equal(stale.status, 200);
+      assert.deepEqual(stale.body, current);
+      const applied = await raw('POST', `/companion/items/${first.id}`, { ...action, version: 'r2' });
+      assert.equal(applied.status, 200);
+      assert.equal(applied.body.status, action.action === 'dismiss' ? 'dismissed' : action.action === 'snooze' ? 'snoozed' : 'seen');
+    }
+    const input = draft({ itemKey: 'pipeline:bulk', version: 'r1' });
+    const first = upsertItem(input, T0).item;
+    const current = upsertItem({ ...input, version: 'r2' }, T0 + 1).item;
+    const stale = await raw('POST', '/companion/items/seen', { ids: [first.id], versions: { [first.id]: 'r1' } });
+    assert.equal(stale.status, 200);
+    assert.deepEqual(stale.body, { items: [current] });
+    assert.deepEqual(getItem(first.id), current);
+    const applied = await raw('POST', '/companion/items/seen', { ids: [first.id], versions: { [first.id]: 'r2' } });
+    assert.equal(applied.body.items[0].status, 'seen');
+    for (const version of [null, 5, {}, '']) {
+      await refused(raw('POST', `/companion/items/${first.id}`, { action: 'seen', version }), 400, 'invalid_request');
+      await refused(raw('POST', '/companion/items/seen', { ids: [first.id], versions: { [first.id]: version } }), 400, 'invalid_request');
+    }
+    await refused(raw('POST', '/companion/items/seen', { ids: [first.id], versions: { missing: 'r1' } }), 400, 'invalid_request');
+  });
+
   test('item actions and seen, each with exactly its own fields', async () => {
     const item = upsertItem(draft(), T0).item;
     const other = upsertItem(draft({ itemKey: 'pipeline:Other' }), T0).item;

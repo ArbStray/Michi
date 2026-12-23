@@ -636,35 +636,6 @@ export function useFinishedWorkflowRuns(runKeys: readonly string[]): ReadonlyMap
   return useSyncExternalStore(store.subscribe, select, select);
 }
 
-const NO_COUNTS: readonly number[] = [];
-
-/**
- * Running or paused runs per chat node, aligned with `nodeIds`; a proposed
- * multi-model plan waiting for Start does not count. Identity holds until a
- * count changes, so progress frames do not re-render callers (the
- * pane-title badges).
- */
-export function useActiveWorkflowCounts(nodeIds: readonly string[]): readonly number[] {
-  const store = useOptionalWorkflowDomain()?.store ?? EMPTY_STORE;
-  const cache = useRef<{ runs: WorkflowDomainState['runs'] | null; nodeIds: readonly string[]; value: readonly number[] }>({ runs: null, nodeIds: [], value: NO_COUNTS });
-  const select = useCallback(() => {
-    const runs = store.getState().runs;
-    const cached = cache.current;
-    if (cached.runs === runs && cached.nodeIds === nodeIds) return cached.value;
-    const counts = new Map<string, number>();
-    for (const resource of Object.values(runs)) {
-      const nodeId = resource.value.nodeId;
-      if (nodeId && isWorkflowRunActive(resource.value)) counts.set(nodeId, (counts.get(nodeId) ?? 0) + 1);
-    }
-    const next = nodeIds.map((nodeId) => counts.get(nodeId) ?? 0);
-    const same = next.length === cached.value.length && next.every((count, index) => count === cached.value[index]);
-    const value = same ? cached.value : next;
-    cache.current = { runs, nodeIds, value };
-    return value;
-  }, [store, nodeIds]);
-  return useSyncExternalStore(store.subscribe, select, select);
-}
-
 const NO_NODE_IDS: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 /** Chat nodes with an active run that `matches`; a new set only when membership changes. */

@@ -23,6 +23,8 @@ export function touchedNodeIds(action: ChatAction): readonly string[] | null {
     // applyTreeMessages: the nodes given bodies, and those whose pages carry deferred fields.
     case 'messages-loaded':
       return [...action.nodeIds, ...Object.keys(action.messagesByNode), ...(action.pages ?? []).map((page) => page.nodeId)];
+    case 'messages-released':
+      return action.nodeIds;
     // One node each: the action's own (a parent a create reads is not written).
     case 'create':
     case 'set-permission-mode':

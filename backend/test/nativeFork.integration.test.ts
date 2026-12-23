@@ -104,6 +104,15 @@ test('native fork skips textual ancestor replay but retains explicitly attached 
   assert.equal(forks[0].extraContexts, undefined);
 });
 
+test('a native fork opens in the mode picked for the new branch', async () => {
+  const picked: string[] = [];
+  const fork = runtime.forkSession!;
+  runtime.forkSession = async (opts) => Object.assign(await fork(opts), { setMode: async (modeId: string) => { picked.push(modeId); } });
+  await ensure({ modeId: 'plan' });
+  assert.equal(forks.length, 1);
+  assert.deepEqual(picked, ['plan']);
+});
+
 for (const scenario of ['other-runtime', 'active-parent', 'no-native-id', 'existing-child', 'custom-agent', 'other-workspace', 'other-owner']) {
   test(`native fork conservatively declines ${scenario}`, async () => {
     if (scenario === 'other-runtime') getDb().prepare("UPDATE nodes SET runtime_id='kiro' WHERE id='parent'").run();

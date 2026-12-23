@@ -502,6 +502,13 @@ export interface ChatNodeState {
    * read the node's count through nodeMessageCount().
    */
   messageCount?: number;
+  /**
+   * Set when this window let the node's loaded messages go, back to a
+   * placeholder (conversationRetention.ts): when the last of them was written,
+   * for the lists that show it (0: unknown). Its thread was opened here, so
+   * the sidebar preload leaves it to its next opening. In memory only.
+   */
+  releasedLastMessageAt?: number;
   followUps: string[];
   /** id of the assistant message whose reply produced the current `followUps[]`.
    *  Set by `set-follow-ups` AND `done`. Cleared by `retry-trim` if its target is gone.
@@ -1040,6 +1047,8 @@ export type ChatAction =
       /** Latest turn rows read with the bodies (see applyTreeMessages). */
       turns?: unknown[];
     }
+  /** Loaded messages let go: the nodes become the placeholders hydration made (conversationRetention.ts). */
+  | { type: 'messages-released'; nodeIds: string[] }
   | { type: 'history-page-loaded'; nodeId: string; expectedBefore: { seq: number; id: string };
       before: { seq: number; id: string } | null; messages: ChatMessage[]; total: number }
   /** Deferred calls' bodies (DeferredToolCalls), by message: they replace the calls still deferred. */

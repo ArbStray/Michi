@@ -196,6 +196,8 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
   const [state, baseDispatch] = useReducer(agentDomainReducer, initialAgentDomainState);
   const stateRef = useRef(state); stateRef.current = state;
   const subscriptions = useRef(new Map<string, WorkspaceFeed>());
+  /** When each workspace's Runs were last listed to the end, by its backend's clock. */
+  const listedAt = useRef(new Map<string, number>());
   const dispatch = useCallback<React.Dispatch<AgentDomainAction>>((action) => {
     stateRef.current = agentDomainReducer(stateRef.current, action);
     baseDispatch(action);
@@ -243,13 +245,20 @@ export function AgentDomainProvider({ children, api = getDefaultApi() }: { child
     let delay = RETRY_MIN_MS;
     let snapshot: AbortController | undefined;
     const refreshWorkspace = async (signal: AbortSignal) => {
+      // This store never lets a Run go, so after one whole list only the Runs changed since are asked for.
+      const changedSince = listedAt.current.get(workspaceKey);
+      let readAt: number | undefined;
       // Pages are ordered by id, so the first page alone can miss even a live Run.
       let cursor: string | undefined;
       do {
-        const page = await api.listRuns({ version: 1, workspaceId, includeArchived: true, limit: RUN_LIST_PAGE_SIZE, cursor }, signal);
+        const page = await api.listRuns({ version: 1, workspaceId, includeArchived: true, limit: RUN_LIST_PAGE_SIZE, cursor, lean: true, ...(changedSince === undefined ? {} : { changedSince }) }, signal);
         if (signal.aborted) return;
-        dispatch({ type: 'upsert-runs', resources: page });
-        if (page.length < RUN_LIST_PAGE_SIZE) return;
+        if (cursor === undefined) readAt = page.listedAt;
+        if (page.length > 0) dispatch({ type: 'upsert-runs', resources: page });
+        if (page.length < RUN_LIST_PAGE_SIZE) {
+          if (readAt !== undefined) listedAt.current.set(workspaceKey, readAt);
+          return;
+        }
         const next = page[page.length - 1].value.id;
         if (next === cursor) throw new Error('Run list cursor did not advance');
         cursor = next;

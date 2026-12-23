@@ -4,8 +4,9 @@
 
 /* ── State glyph: the running arc turns (static under reduced motion) ── */
 .michi-state-dot__spin {
-  transform-box: view-box;
-  transform-origin: 50% 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
   animation: tspin var(--t-loop-fast) linear infinite;
 }
 

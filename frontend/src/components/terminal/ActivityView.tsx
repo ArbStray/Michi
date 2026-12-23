@@ -214,6 +214,12 @@ export default function ActivityView({
   // render re-derives the list only after a structural change, not because
   // streamed tokens replaced the nodes map.
   const structuralNodes = useStructuralSnapshot(nodes);
+  // Every closure here reads the maps through a ref, as WorkspaceTree's do:
+  // one that captured a map would keep it and the messages then loaded.
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const structuralNodesRef = useRef(structuralNodes);
+  structuralNodesRef.current = structuralNodes;
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const questions = useWaitingOnYouNodeIds();
@@ -222,7 +228,9 @@ export default function ActivityView({
   // Threads that can reach no unread candidate skip their unread walk.
   const unreadCandidates = useUnreadCandidates();
   const activityData = useMemo(
-    () => deriveActivityData(projects, structuralNodes, workRunning, focusedNodeId, heldUnreadTreeId, unreadCandidates?.candidates ?? null),
+    () => deriveActivityData(projects, structuralNodesRef.current, workRunning, focusedNodeId, heldUnreadTreeId, unreadCandidates?.candidates ?? null),
+    // structuralNodes, here and below: listed for what its ref reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, structuralNodes, workRunning, focusedNodeId, heldUnreadTreeId, unreadCandidates],
   );
   const activityItems = activityData.trees;
@@ -265,12 +273,13 @@ export default function ActivityView({
   // scroll. Its extra history lasts only while focused; scrolling alone grows
   // the remembered preview, so visiting an old chat cannot leave thousands of rows mounted.
   const focusedLimit = useMemo(() => {
-    const projectId = focusedPane ? structuralNodes[focusedPane]?.projectId : undefined;
+    const projectId = focusedPane ? structuralNodesRef.current[focusedPane]?.projectId : undefined;
     const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
     const treeId = focusedPane && project ? findTreeIdForNode(focusedPane, project) : null;
     return treeId
       ? limitShowing(bucketGroups, BUCKET_ORDER, CAP_EXEMPT_BUCKETS, (item) => item.tree.id === treeId)
       : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedPane, structuralNodes, projects, bucketGroups]);
   const renderedLimit = Math.max(visibleLimit, focusedLimit);
   const { visible: visibleBuckets, hidden: hiddenCount } = useMemo(
@@ -286,11 +295,16 @@ export default function ActivityView({
 
   // Rows for what the Conversations sidebar lists (WorkspaceTree's isNodeAlive).
   const isAlive = useCallback(
-    (id: string) => !nodes[id]?.deletedAt && isSidebarConversationNode(nodes[id]),
+    (id: string) => {
+      const node = nodesRef.current[id];
+      return !node?.deletedAt && isSidebarConversationNode(node);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [nodes],
   );
   const nodePinnedAt = useCallback<NodePinnedAt>(
-    (id) => nodes[id]?.pinnedAt,
+    (id) => nodesRef.current[id]?.pinnedAt,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [nodes],
   );
 
@@ -304,10 +318,11 @@ export default function ActivityView({
         isAlive,
         nodePinnedAt,
         phoneDrawer ? undefined : {
-          nodes, focusedNodeId, questions,
-          getOpenState: (id) => nodes[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
+          nodes: nodesRef.current, focusedNodeId, questions,
+          getOpenState: (id) => nodesRef.current[id]?.status === 'streaming' || workRunning.has(id) ? 'streaming' : 'none',
         },
       ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [activityItems, isAlive, nodePinnedAt, phoneDrawer, nodes, focusedNodeId, questions, workRunning],
   );
   const {

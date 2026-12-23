@@ -41,6 +41,7 @@ export const SERVER_PREF_KEYS = [
   // Settings › Experimental: script workflows (shared/src/workflowScript.ts); on only while enableAgentRuns is.
   // Only the UI changes it (backend/src/routes/middleware/uiToken.ts).
   'enableScriptWorkflows',
+  'workflowsNeedApproval',
   // Whether Michi reads a new revision of a CR waiting on the user's review by itself, only what changed
   // since its last read (backend/src/services/review/read/autoRead.ts). Off turns running reads off too.
   'reviewAutoRead',
@@ -99,6 +100,7 @@ export const SERVER_PREF_SYNC = {
   expandFollowUpsOnPhone: 'shared',
   enableAgentRuns: 'local',
   enableScriptWorkflows: 'local',
+  workflowsNeedApproval: 'local',
   reviewAutoRead: 'local',
   userInstructions: 'shared',
   claudePromptCacheTtl: 'local',
@@ -139,6 +141,7 @@ export const SERVER_PREF_AGENT = {
   expandFollowUpsOnPhone: 'free',
   enableAgentRuns: 'card',
   enableScriptWorkflows: 'ui',
+  workflowsNeedApproval: 'ui',
   reviewAutoRead: 'card',
   userInstructions: 'tool',
   claudePromptCacheTtl: 'card',
@@ -297,6 +300,7 @@ export const SERVER_PREF_DEFAULTS = {
   expandFollowUpsOnPhone: false,
   enableAgentRuns: false,
   enableScriptWorkflows: false,
+  workflowsNeedApproval: false,
   reviewAutoRead: false,
   userInstructions: '',
   claudePromptCacheTtl: '1h',

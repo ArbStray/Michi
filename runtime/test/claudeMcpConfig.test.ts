@@ -9,12 +9,12 @@ import assert from 'node:assert/strict';
 import { buildClaudeMcpConfig, MICHI_INTERNAL_MCP_NAME } from '../src/adapters/claude/claudeMcpConfig';
 
 describe('claudeMcpConfig', () => {
-  test("buildClaudeMcpConfig takes the slot endpoint's URL and no headers", () => {
+  test("buildClaudeMcpConfig takes the slot endpoint's URL, no headers, and no time limit on a call", () => {
     const endpoint = { type: 'http' as const, url: 'http://127.0.0.1:9000/api/mcp/slot-a', headers: [] };
     assert.deepEqual(JSON.parse(buildClaudeMcpConfig(endpoint)), {
-      mcpServers: { [MICHI_INTERNAL_MCP_NAME]: { type: 'http', url: endpoint.url } },
+      mcpServers: { [MICHI_INTERNAL_MCP_NAME]: { type: 'http', url: endpoint.url, timeout: 2_147_483_647 } },
     });
     assert.deepEqual(JSON.parse(buildClaudeMcpConfig(endpoint, { alwaysLoad: true })).mcpServers[MICHI_INTERNAL_MCP_NAME],
-      { type: 'http', url: endpoint.url, alwaysLoad: true });
+      { type: 'http', url: endpoint.url, timeout: 2_147_483_647, alwaysLoad: true });
   });
 });

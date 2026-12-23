@@ -8,7 +8,7 @@
 import type { AgentSession } from '../../src/agents/types';
 import type { ChatTargetUnavailable } from '../../src/services/chatTarget';
 import type { TurnRef } from '../../src/services/turnTrust';
-import { WakeDispatcher } from '../../src/services/wakes/wakeDispatcher';
+import { WakeDispatcher, type WakeDispatcherDeps } from '../../src/services/wakes/wakeDispatcher';
 import { WakeSourceRegistry } from '../../src/services/wakes/wakeSources';
 import { createScriptRunEndWake, type ScriptRunEndWakePort } from '../../src/services/workflows/endWake';
 import type { ScriptWorkflowService } from '../../src/services/workflows/service';
@@ -16,6 +16,7 @@ import { recordingWakeHub } from './agentRunWakes';
 
 export function scriptRunEndWakeHarness(service: () => ScriptWorkflowService, opts: {
   unavailable?: () => ChatTargetUnavailable | null;
+  ensureSession?: WakeDispatcherDeps['ensureSession'];
   /** The boot gate's time; false leaves the dispatcher closed (schedule() only records the id). */
   openAt?: number | false;
   sessionId?: string;
@@ -32,7 +33,7 @@ export function scriptRunEndWakeHarness(service: () => ScriptWorkflowService, op
   const sources = new WakeSourceRegistry();
   const dispatcher = new WakeDispatcher({
     hub,
-    ensureSession: async ({ nodeId }) => ({ id: opts.sessionId ?? nodeId, runtimeId: 'claude' }) as unknown as AgentSession,
+    ensureSession: opts.ensureSession ?? (async ({ nodeId }) => ({ id: opts.sessionId ?? nodeId, runtimeId: 'claude' }) as unknown as AgentSession),
     acquireRestoreLock: async () => () => {},
     isLiveSession: () => true,
     targetUnavailable: () => null,

@@ -1,3 +1,4 @@
+import { signInWords } from '../scheduled/jobRowNote';
 import { SPINNER_DELAY_MS } from '../../../motion/tokens';
 import { GlyphSwap } from '../agentBlockMotion';
 import React, { useMemo } from 'react';
@@ -80,6 +81,7 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
           const paused = !job.enabled || job.autoPaused;
           // The glyph already spins for a run in progress; the word is for the last finished one (a word, not a dot alone: UX-ST-07).
           const lastFailed = !job.activeRunId && runStatusTone(job.lastStatus) === 'error';
+          const signIn = lastFailed ? signInWords(job, null) : null;
           return (
             <div className="area-side__item" key={job.id}>
               <div className="area-side__row is-strong" role="button" tabIndex={0} aria-current={current ? 'true' : undefined} onClick={select} onKeyDown={rowKeys(select)}
@@ -88,7 +90,7 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
                 <span className="area-side__text">
                   <span className="area-side__label">{job.name}</span>
                   <span className="area-side__sub" id={`${descriptionId}-${job.id}`}>
-                    {lastFailed && job.lastStatus && <><span className="scheduled-side__failed">{RUN_STATUS_LABELS[job.lastStatus]}</span>{' · '}</>}
+                    {lastFailed && job.lastStatus && <><span className="scheduled-side__failed" data-sign-in={signIn ? '' : undefined}>{signIn ?? RUN_STATUS_LABELS[job.lastStatus]}</span>{' · '}</>}
                     {[paused ? 'Paused' : describeSchedule(job.schedule), names.get(job.workspaceId), remoteMachineName(entityConnectionId(job.id), connections)].filter(Boolean).join(' · ')}
                   </span>
                 </span>

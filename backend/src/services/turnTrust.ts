@@ -57,7 +57,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BOT_TOOL, COMPANION_TAINT_DETAILS, type CompanionTaintDetail } from 'michi-shared';
 import type { NormalizedEvent } from './chatEvents';
-import { getDb, openDbOrNull } from './db';
+import { getDb, openDbOrNull, prepareCached } from './db';
 import { log } from './logger';
 import { getSession } from '../agents/sessionRegistry';
 import type { AgentSession } from '../agents/types';
@@ -142,7 +142,7 @@ const TRUSTED_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const MICHI_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   ...Object.values(BOT_TOOL),
   ...PAGE_TOOL_NAMES, ...SCHEDULED_JOB_TOOL_NAMES, ...MEMORY_TOOL_NAMES, ...ARTIFACT_TOOL_NAMES, ...AGENT_RUN_TOOL_NAMES,
-  'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
+  'read_settings', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads', 'open_url', 'michi_docs', 'michi_skills', 'spawn_branches', 'save_artifact', 'update_artifact', 'show_image', 'show_blocks',
   'list_threads', 'search_messages', 'read_node', 'read_node_overview', 'read_conversation_updates',
   'report_conversation_no_change', 'inspect_pane', 'read_pane_output', 'list_panes', 'wait_pane', 'send_to_thread',
   'show_to_user', 'list_ready_models', 'propose_multi_model_plan', 'propose_workflow', 'run_workflow', 'list_workflows',
@@ -301,7 +301,7 @@ export function recordUntrustedSource(ref: TurnRef, source: TrustSource, options
 /** The untrusted sources a turn consumed, during the turn and after it. */
 export function getTurnTrust(ref: TurnRef): { untrusted: boolean; sources: TrustSource[] } {
   if (!validRef(ref)) return { untrusted: false, sources: [] };
-  const rows = getDb().prepare(
+  const rows = prepareCached(
     'SELECT source_key, tool, runtime_id, detail FROM turn_trust WHERE node_id = ? AND turn_id = ? ORDER BY recorded_at, rowid',
   ).all(ref.nodeId, ref.turnId) as Array<{ source_key: string; tool: string; runtime_id: string; detail: string | null }>;
   const sources = new Map<string, TrustSource>();
@@ -605,7 +605,7 @@ export function recordCompanionTaint(ref: TurnRef, tool: string, detail: Compani
  */
 export function activeTurnTrust(nodeId: string): { turnId: string; untrusted: boolean; sources: TrustSource[] } | null {
   if (typeof nodeId !== 'string' || !nodeId) return null;
-  const row = getDb().prepare(
+  const row = prepareCached(
     "SELECT turn_id FROM turns WHERE node_id = ? AND status = 'active' ORDER BY started_at DESC, rowid DESC LIMIT 1",
   ).get(nodeId) as { turn_id: string } | undefined;
   if (!row) return null;

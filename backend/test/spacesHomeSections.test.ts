@@ -695,3 +695,29 @@ test('attention choices persist, update counts, preserve conversations, expire a
   process.env.MICHI_CLOUD = '1';
   assert.throws(() => actOnHomeReminder({ ...input, ownerUserId: 'someone-else', action: 'dismiss' }), /not found/);
 });
+
+
+test('a later turn that failed, seen or a week old, leaves an unanswered card waiting', () => {
+  const failedAfterCard = (nodeId: string, at: number) => {
+    seedConversation({ nodeId, workspaceId: 'ws', turns: [
+      { status: 'completed', startedAt: at - 60_000, replyBlocks: showing(TRIP_FORM) },
+      { status: 'error', error: 'boom', startedAt: at, userMetadata: { companionSend: { runId: 'bg', via: 'checkin' } } },
+    ] });
+    applyWorkspaceCommands('ws', { operationId: `view-${nodeId}`, commands: [{ type: 'node.patch', payload: { id: nodeId, viewed_at: NOW } }] });
+  };
+  failedAfterCard('card-then-failure', NOW - 60 * 60_000);
+  failedAfterCard('card-then-old-failure', NOW - FAILED_WAIT_MS - DAY);
+  const sections = read();
+  assert.ok(ids(sections.waiting).includes('card-then-failure'));
+  assert.ok(ids(sections.stalled).includes('card-then-old-failure'));
+});
+
+test('a background reply with no card cannot remove an unanswered card from Home or thread cards', () => {
+  seedConversation({ nodeId: 'background-card', workspaceId: 'ws', turns: [
+    { status: 'completed', startedAt: NOW - 2 * 60 * 60_000, replyBlocks: showing(TRIP_FORM) },
+    { status: 'completed', startedAt: NOW - 60 * 60_000, reply: 'Background result.', userMetadata: { companionSend: { runId: 'bg', via: 'checkin' } } },
+  ] });
+  const sections = read();
+  assert.ok(ids(sections.waiting).includes('background-card'));
+  assert.equal(threadCards({ ownerUserId: OWNER, workspaceId: 'ws', nodeIds: ['background-card'], now: NOW })[0]?.summary, 'Waiting for your answer: Trip');
+});

@@ -27,7 +27,7 @@ import { chatNodeOf } from './ownerMapping';
 import { isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
 import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
-import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
+import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, startsUncarriedWork, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
 import { delegationInjector, isThreadSpawn } from './delegationInjection';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
 import { runningTurnAgentRuns, SCHEDULED_SUBAGENT_ASK_REASON } from '../services/scheduledJobs/agentRuns';
@@ -220,9 +220,9 @@ const ARTIFACT_READ_TOOLS: ReadonlySet<string> = new Set<string>(ARTIFACT_READ_T
 // grant must not stand in for the card, so the runtime lets them through and
 // the tool decides. Michi's own only (isMichiTool): another server's tool of
 // the same name asks as any tool does.
-const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'manage_threads']);
+const OWN_APPROVAL_TOOLS: ReadonlySet<string> = new Set<string>(['delete_artifact', 'start_conversation', 'update_settings', 'update_workspace_instructions', 'update_user_instructions', 'edit_skill', 'edit_custom_agent', 'save_workflow', 'manage_threads']);
 
-// The plan card is the consent: proposing runs nothing, and the list is read-only.
+// The workflow service decides direct start or plan approval; listing ready models is read-only.
 const MULTI_MODEL_TOOLS = new Set(['propose_multi_model_plan', 'list_ready_models', 'propose_workflow', 'run_workflow']
     .flatMap((name) => [name, `mcp____michi_internal____${name}`, `@michi/${name}`]));
 
@@ -371,7 +371,8 @@ const WHY_SOURCED = 'this work started from content someone else wrote';
 /**
  * A decision no mode, always-allow grant or session trust overrides (D19,
  * Q26; narrowed 2026-11-13): in a turn Michi drove (services/turnGuard.ts),
- * a dangerous egress (callConsequence `danger`) asks. Null otherwise: the
+ * a dangerous egress (callConsequence `danger`) asks, and on Pi a tool that
+ * starts work which would not count as Michi's (startsUncarriedWork). Null otherwise: the
  * work conversation runs it, or the mode decides. Michi's self-gated tools
  * are never forced (their own rules hold), unless a workflow step's lane
  * asks first (workflowLaneDecision).
@@ -397,8 +398,8 @@ export function forcedChatDecision(owner: RuntimeSessionOwner, toolName: string,
     // A check-in's own turn has nobody to ask: backgroundRefusal refuses instead.
     if (!guard || guard.background) return null;
     const verdict = callConsequence({ toolName, input: detail.input, hostTool, kind: detail.kind, annotations: detail.annotations });
-    // Pi dispatches its Agent Run tools directly, without the MCP taint gate.
-    if (!nativeRequest && toolName === 'send_agent_input') {
+    // Pi runs Michi's tools in process, without the MCP dispatch's gate (taintedToolGate.ts), so its rule asks here.
+    if (!nativeRequest && startsUncarriedWork(toolName)) {
         return { decision: 'ask', reason: TAINTED_TOOL_ASK_REASON, verdict };
     }
     if (verdict.consequence !== 'egress' || !verdict.danger) return null;

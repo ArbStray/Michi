@@ -3,6 +3,7 @@ import { CHAT_STREAM_EVENTS, encodeChatStreamEvent, type AttentionNotificationV1
 import { subscribeBackground } from './api';
 import { isServerAttentionActive } from './serverAttention';
 import { activeServerAttentionRecords, resetServerAttentionStore } from './serverAttentionStore';
+import { subscribeUiCommands, uiCommandsAnnounced } from '../state/uiCommandFeed';
 
 function sseResponse(frames: string[]) {
   const encoder = new TextEncoder();
@@ -52,5 +53,21 @@ describe('attention frames on the background feed', () => {
     expect(remote.id, 'the record id is the backend\'s, used to claim it there').toBe('attn-1');
     expect(remote.target).toEqual({ type: 'node', nodeId: 'remote:conn-r:n1', workspaceId: 'remote:conn-r:ws-1' });
     expect([isServerAttentionActive('conn-r'), isServerAttentionActive('local')]).toEqual([true, false]);
+  });
+});
+
+describe('ui_command_waiting frames on the background feed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('mark their connection as announcing commands until the feed ends', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(['event: ui_command_waiting\ndata: {}\n\n', ...frames])));
+    const heard: Array<[string, boolean]> = [];
+    const stop = subscribeUiCommands((connectionId) => heard.push([connectionId, uiCommandsAnnounced(connectionId)]));
+    const onDisconnect = vi.fn();
+    subscribeBackground(() => ({}), { onDisconnect }, 'conn-r');
+    await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledTimes(1));
+    stop();
+    expect(heard).toEqual([['conn-r', true], ['conn-r', false]]);
+    expect(uiCommandsAnnounced('local')).toBe(false);
   });
 });

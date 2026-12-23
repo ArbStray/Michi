@@ -39,12 +39,13 @@ describe('where Today puts what Michi watches', () => {
       'Checkout failed in production',
       'Two meetings clash at 11:00',
       'Fix the flaky test',
+      'CR-9 is waiting for your review',
     ]);
-    // The fourth kind folds, as a row of its own.
-    expect(waiting.spill.map((row) => row.title)).toEqual(['CR-9 is waiting for your review']);
+    // A lone overflow row takes the space its fold toggle would occupy.
+    expect(waiting.spill).toEqual([]);
     expect(waiting.count).toBe(4);
-    expect(waiting.spillCount).toBe(1);
-    expect(waiting.rows.length).toBe(COMPANION_TODAY_ROWS);
+    expect(waiting.spillCount).toBe(0);
+    expect(waiting.rows.length).toBe(COMPANION_TODAY_ROWS + 1);
   });
 
   it('reads one row for several items of a kind, with its members behind it', () => {
@@ -388,4 +389,17 @@ describe('what Today says when Michi cannot see or cannot think', () => {
     expect(many.health[0].text).toBe('Michi can’t check 2 sources right now: CRs (it took too long), calendar (outlook reported an error).');
     expect(many.health[0].remedy).toMatchObject({ label: 'Try them all', sources: ['cr', 'calendar'] });
   });
+});
+
+it('leads the row of the user\'s own CR with its title, then the CR and the reason', () => {
+  const row = (facts: CompanionItemDto['facts'], summary: string) => view([companionItem('own', {
+    subtype: 'cr_needs_attention', bucket: 'needs_you', summary, facts: { cr: 'CR-42', ...facts },
+  })]).waiting.rows[0];
+  expect(row({ title: '[Widgets] Fix focus' }, '2 reviewer threads waiting · [Widgets] Fix focus')).toMatchObject({
+    title: 'Fix focus', summary: 'CR-42 · 2 reviewer threads waiting',
+  });
+  expect(row({ title: null }, 'A required analyzer failed')).toMatchObject({
+    title: 'CR-42 has 1 comment waiting for your reply', summary: 'A required analyzer failed',
+  });
+  expect(row({ title: 'Known title' }, 'Reason · Not the title')).toMatchObject({ title: 'Known title', summary: 'CR-42 · Reason · Not the title' });
 });

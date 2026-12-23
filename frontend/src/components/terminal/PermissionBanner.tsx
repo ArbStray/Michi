@@ -2,6 +2,7 @@ import { useId, type CSSProperties, type ReactNode } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
 import { Button } from '../ui/controls';
+import { CommandDetail } from './CommandDetail';
 import { permissionChoices, permissionOptionLabel as optionLabel, type PermissionCopy } from './permissionCopy';
 
 /** A request as the banner shows it: an Agent Run's requests have no runtime request number. */
@@ -62,10 +63,10 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
         </div>
       </div>
       {detail && (
-        <pre
+        <CommandDetail
+          className="t-permission-detail"
           style={{
             margin: 0,
-            maxHeight: 96,
             overflow: 'auto',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
@@ -80,7 +81,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
           }}
         >
           {detail}
-        </pre>
+        </CommandDetail>
       )}
       {note && <div data-permission-note="" style={{ ...scopeStyle, color: 'var(--term-fg)' }}>{note}</div>}
       {hasAlwaysChoices && <div id={`${scopeId}-always`} style={scopeStyle}>

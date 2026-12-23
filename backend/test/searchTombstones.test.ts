@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { closeDb, getDb, initDb } from '../src/services/db';
-import { deleteWorkspace, purgeWorkspaceNodes, saveNode, saveWorkspace } from '../src/services/dbRepository';
-import { nodeGroupedSearch } from '../src/routes/search';
+import { deleteWorkspace, purgeWorkspaceNodes, saveMessage, saveNode, saveWorkspace } from '../src/services/dbRepository';
+import { nodeGroupedSearch, runSearchRequest } from '../src/routes/search';
 
 function seedWorkspace(id: string): void {
   saveWorkspace({ id, name: id, cwd: null, created_at: 1, updated_at: 1, settings: null });
@@ -75,5 +75,50 @@ describe('grouped search title pass and tombstones', () => {
     tombstone();
     dropNodesFts();
     assert.deepEqual(titleHits(), ['n-live']);
+  });
+});
+
+describe('a workspace in Trash, not purged yet', () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'search-trashed-workspace-'));
+    process.env.MICHI_DATA_DIR = tmpDir;
+    delete process.env.MICHI_CLOUD;
+    closeDb();
+    initDb();
+    for (const [workspace, node] of [['ws-live', 'n-live'], ['ws-trash', 'n-trash']] as const) {
+      seedWorkspace(workspace);
+      seedTreelessChat(workspace, node, 'Osprey 迁移 plan');
+      saveMessage({ id: `m-${node}`, node_id: node, role: 'user', content: 'osprey rollout 灰度发布', seq: 1, created_at: 2 });
+    }
+  });
+
+  afterEach(() => {
+    closeDb();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const trash = (deletedAt: number | null) => getDb().prepare('UPDATE workspaces SET deleted_at = ? WHERE id = ?').run(deletedAt, 'ws-trash');
+
+  /** Every path of routes/search.ts: message and title hits, by FTS and by substring, and the semantic ranking. */
+  function hits(workspaceId?: string): Record<string, string[]> {
+    const ids = (kind: 'keyword' | 'grouped' | 'semantic', query: string) =>
+      [...new Set((runSearchRequest({ kind, query, limit: 20, ...(workspaceId ? { workspaceId } : {}) }, getDb()) as Array<{ nodeId?: string; node_id?: string }>)
+        .map((row) => row.nodeId ?? row.node_id!))].sort();
+    return {
+      keyword: ids('keyword', 'rollout'), keywordCjk: ids('keyword', '灰度'), semantic: ids('semantic', 'rollout'),
+      messages: ids('grouped', 'rollout'), messagesCjk: ids('grouped', '灰度'), titles: ids('grouped', 'plan'), titlesCjk: ids('grouped', '迁移'),
+    };
+  }
+  const all = (ids: string[]) => ({ keyword: ids, keywordCjk: ids, semantic: ids, messages: ids, messagesCjk: ids, titles: ids, titlesCjk: ids });
+
+  test('none of its threads is found, across workspaces or in it, until it is restored', () => {
+    assert.deepEqual(hits(), all(['n-live', 'n-trash']));
+    trash(3);
+    assert.deepEqual(hits(), all(['n-live']));
+    assert.deepEqual(hits('ws-trash'), all([]));
+    trash(null);
+    assert.deepEqual(hits(), all(['n-live', 'n-trash']));
   });
 });

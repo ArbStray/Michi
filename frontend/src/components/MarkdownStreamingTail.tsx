@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type InlineStreamState,
   type IncrementalTailSegmentsState,
   type TailSegment,
   updateTailSegments,
 } from '../lib/inlineStreamRemend';
+import { prefersReducedMotion } from '../hooks/useReducedMotion';
 
 interface MarkdownStreamingTailValue {
   text: string;
@@ -33,11 +34,25 @@ export function MarkdownStreamingTailProvider({
   );
 }
 
+/** How long text stands still before its newest character fades in. */
+const REVEAL_PAUSE_MS = 50;
+
+/** '' while `text` changed within the last REVEAL_PAUSE_MS, for data-flowing. Never under reduced motion, where nothing fades. */
+function useFlowing(text: string): '' | undefined {
+  const [pausedAt, setPausedAt] = useState<string | null>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPausedAt(text), REVEAL_PAUSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return pausedAt === text || prefersReducedMotion() ? undefined : '';
+}
+
 function revealSplit(
   characters: string[],
   segmentStart: number,
   revealFrom: number,
   displayedLength: number,
+  flowing: '' | undefined,
 ): React.ReactNode {
   if (segmentStart + characters.length <= revealFrom) return characters.join('');
   const revealOffset = Math.max(0, Math.min(characters.length, revealFrom - segmentStart));
@@ -52,6 +67,7 @@ function revealSplit(
           <span
             className="stream-token-reveal"
             data-stream-token-new
+            data-flowing={flowing}
             key={`${displayedLength}-${globalIndex}`}
           >
             {character}
@@ -116,6 +132,7 @@ export function MarkdownStreamingTail() {
   const { text, revealTailChars, inlineState, snapshotCarry } =
     useContext(MarkdownStreamingTailContext);
   const effectiveText = (snapshotCarry ?? '') + text;
+  const flowing = useFlowing(text);
   const committedRef = useRef<{
     inlineState: InlineStreamState;
     state: IncrementalTailSegmentsState;
@@ -164,7 +181,7 @@ export function MarkdownStreamingTail() {
         cursor += characters.length;
         return (
           <SegmentSpan key={index} segment={segment}>
-            {revealSplit(characters, start, revealFrom, displayedLength)}
+            {revealSplit(characters, start, revealFrom, displayedLength, flowing)}
           </SegmentSpan>
         );
       })}

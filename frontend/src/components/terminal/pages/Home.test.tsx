@@ -337,15 +337,17 @@ describe('TerminalHome', () => {
 
     it('while Michi is on, one line counts its work, and Open Today opens Today', async () => {
       const today = Date.now();
+      store.nodes.a2 = { ...store.nodes.a2, lastCompletedAt: today - 1000 };
       resetCompanionStoreForTests({ availability: 'available', snapshot: on({
         items: [
           companionItem('cr-1'),
           companionItem('done-1', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today }),
           companionItem('done-old', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today - 3 * 86_400_000 }),
+          companionItem('extra-item', { source: 'michi', subtype: 'michi_done', bucket: 'update', changedAt: today }),
         ],
         delegations: [
           { id: 'd1', workspaceId: 'p1', nodeId: 'b', title: 'Draft', state: 'following', origin: 'start_conversation', autoSend: false, createdAt: 1, lastSentAt: null, lastReportedAt: null, closedAt: null, closedReason: null },
-          { id: 'd2', workspaceId: 'p1', nodeId: 'x', title: 'Closed', state: 'closed', origin: 'start_conversation', autoSend: false, createdAt: 1, lastSentAt: null, lastReportedAt: null, closedAt: 2, closedReason: 'took_over' },
+          { id: 'd2', workspaceId: 'p1', nodeId: 'x', title: 'Idle follow-up', state: 'following', origin: 'start_conversation', autoSend: false, createdAt: 1, lastSentAt: null, lastReportedAt: null, closedAt: 2, closedReason: 'took_over' },
         ],
       }) });
       await renderHome();
@@ -356,7 +358,8 @@ describe('TerminalHome', () => {
       expect(getCompanionPanelState()).toMatchObject({ open: true, tab: 'today' });
     });
 
-    it('renders a quiet summary line when all Michi work counts are zero', async () => {
+    it('renders a quiet summary line when all conversation work counts are zero', async () => {
+      store.nodes.b = { ...store.nodes.b, status: 'idle' };
       resetCompanionStoreForTests({ availability: 'available', snapshot: on() });
       await renderHome();
       const strip = screen.getByRole('group', { name: 'Michi’s work' });

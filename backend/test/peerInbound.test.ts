@@ -7,12 +7,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import express from 'express';
 import { createDurableTurn, type PeerWriteResponseV1 } from 'michi-shared';
 import { closeDb, getDb, initDb } from '../src/services/db';
 import { beginTurn } from '../src/services/dbRepository';
 import { configurePeerInbound, decidePeerApproval, listPeerApprovals, pullPeerReplies, resumePeerWrites, runPeerWrite } from '../src/services/crossMachine/peerInbound';
 import type { AgentSession } from '../src/agents/types';
 import type { StartRequestedSelfTurnArgs } from '../src/agents/chatHub';
+import { getMichiConnectionConfigPath } from '../src/services/configPaths';
+import { updateJsonConfig } from '../src/services/jsonConfigStore';
+import { setupPeerRoutes } from '../src/routes/peer';
+import { offerUiTokenToParent } from '../src/services/uiToken';
 
 const SOURCE = '11111111-2222-4333-8444-555555555555';
 let tmpDir: string;
@@ -53,6 +58,7 @@ beforeEach(() => {
   process.env.MICHI_DATA_DIR = tmpDir;
   closeDb();
   initDb();
+  updateJsonConfig(getMichiConnectionConfigPath(), config => ({ ...config, crossMachine: { requireApproval: true } }));
   getDb().prepare("INSERT INTO workspaces (id, name, settings, created_at, updated_at) VALUES ('ws-dev', 'michi-dev', NULL, 1, 1)").run();
   starts = [];
   opens = 0;
@@ -70,6 +76,63 @@ afterEach(() => {
 });
 
 describe('peer writes on the target', () => {
+  test('only the UI can change this machine\'s approval policy', async () => {
+    let token = '';
+    offerUiTokenToParent({ send: (message: unknown) => { token = (message as { token: string }).token; return true; } });
+    const app = express();
+    app.use(express.json());
+    app.use('/api', setupPeerRoutes());
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const url = `http://127.0.0.1:${address.port}/api/cross-machine-settings`;
+    const save = (headers: Record<string, string>) => fetch(url, {
+      method: 'PATCH', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ requireApproval: false }),
+    });
+    try {
+      assert.equal((await save({})).status, 403);
+      assert.deepEqual(await (await fetch(url)).json(), { requireApproval: true });
+      assert.equal((await save({ 'x-michi-ui-token': token })).status, 200);
+      assert.deepEqual(await (await fetch(url)).json(), { requireApproval: false });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  test('new requests start without approval by default and a repeated request starts only once', async () => {
+    updateJsonConfig(getMichiConnectionConfigPath(), ({ crossMachine: _removed, ...config }) => config);
+    const request = startThread('req-default-001');
+    const first = await runPeerWrite('conn-mac', request);
+    assert.equal(first.state, 'started');
+    assert.deepEqual(listPeerApprovals(), []);
+    assert.equal(starts.length, 1);
+    assert.deepEqual(await runPeerWrite('conn-mac', request), first);
+    assert.equal(starts.length, 1);
+  });
+
+  test('turning approval off starts new work but leaves an existing pending request for its user', async () => {
+    const pending = await runPeerWrite('conn-mac', startThread('req-pending-001'));
+    assert.equal(pending.state, 'awaiting_approval');
+    updateJsonConfig(getMichiConnectionConfigPath(), config => ({ ...config, crossMachine: { requireApproval: false } }));
+    const started = await runPeerWrite('conn-mac', startThread('req-disabled-001'));
+    assert.equal(started.state, 'started');
+    assert.equal(listPeerApprovals().length, 1);
+    assert.equal((await runPeerWrite('conn-mac', startThread('req-pending-001'))).state, 'awaiting_approval');
+    assert.equal(starts.length, 1);
+  });
+
+  test('unreadable settings keep approval enabled without overwriting the config', async () => {
+    const config = getMichiConnectionConfigPath();
+    for (const [index, text] of ['{invalid', '{"crossMachine":null}', '{"crossMachine":false}', '{"crossMachine":[]}', '{"crossMachine":{"requireApproval":"false"}}'].entries()) {
+      fs.writeFileSync(config, text);
+      assert.equal((await runPeerWrite('conn-mac', startThread(`req-bad-config-${index}`))).state, 'awaiting_approval');
+      assert.equal(starts.length, 0);
+      assert.equal(fs.readFileSync(config, 'utf8'), text);
+    }
+  });
+
   test('a restart that left the thread made and its first turn missing starts only that turn, in the same thread', async () => {
     const asked = await runPeerWrite('conn-mac', startThread('req-restart-0001')) as PeerWriteResponseV1;
     assert.equal(asked.state, 'awaiting_approval');

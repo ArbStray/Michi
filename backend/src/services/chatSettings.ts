@@ -53,6 +53,7 @@ const PREFS = {
   expandFollowUpsOnPhone: runtime('Expand follow-ups on phone', 'Open windows'),
   enableAgentRuns: { page: 'Experimental', name: 'Agent Runs', applies: 'Agent Runs on this backend' },
   enableScriptWorkflows: { page: 'Experimental', name: 'Workflows', applies: 'Workflow scripts on this backend, while Agent Runs are on' },
+  workflowsNeedApproval: { page: 'Experimental', name: 'Workflows need approval', applies: 'New workflow proposals on this backend' },
   reviewAutoRead: { page: 'Experimental', name: 'Read new CR revisions automatically', keywords: 'review CR read 自动 读', applies: 'CRs waiting on your review, on this backend' },
   userInstructions: runtime('Your instructions', 'New chats'),
   claudePromptCacheTtl: { ...runtime('Claude prompt cache', 'New Claude processes'), options: ['5m', '1h'] },

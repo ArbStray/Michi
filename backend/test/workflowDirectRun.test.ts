@@ -47,6 +47,7 @@ const label = (r: ResolvedRole) => r.profile.modelId ?? r.profile.runtimeId;
 
 function input(overrides: Partial<DirectRunInput> = {}): DirectRunInput {
   return {
+    requireApproval: true,
     recipe: { name: 'review-twice', source: 'personal', trusted: true },
     origin: { kind: 'user', typed: 'review-twice' },
     saved: SAVED,
@@ -61,20 +62,21 @@ function runWith(meta: Partial<WorkflowScriptMetaV1>, roles: Partial<Record<stri
   return { meta: { ...META, ...meta }, roles: { ...SAVED.roles, ...roles } as Record<string, ResolvedRole>, args: { task: 'x', rounds: 3 } };
 }
 
-describe('directRunDecision: the six cases that keep the plan card', () => {
+describe('directRunDecision with approval required: the existing six cases', () => {
   test('a trusted recipe the user asked for runs at once, typed or chosen by the agent', () => {
     assert.deepEqual(directRunDecision(input()), { direct: true, overrides: [] });
     assert.deepEqual(directRunDecision(input({ origin: { kind: 'user', typed: null } })), { direct: true, overrides: [] });
   });
 
   test('1. a script that is not a saved recipe waits for Start, with nothing to explain', () => {
-    assert.deepEqual(directRunDecision(input({ recipe: null })), { direct: false, overrides: [] });
+    assert.match((directRunDecision(input({ recipe: null })) as { needsStart: string }).needsStart, /Workflows need approval/);
   });
 
   test('2. a built-in template waits for Start, even trusted', () => {
     const decision = directRunDecision(input({ recipe: { name: 'compare', source: 'builtin', trusted: true } }));
     assert.equal(decision.direct, false);
-    assert.match(decision.direct ? '' : decision.needsStart ?? '', /^Built-in \/compare waits for Start/);
+    assert.equal(decision.direct ? '' : decision.needsStart,
+      'Built-in /compare waits for Start: pick its models here. Save the run as your own workflow to start it at once next time.');
   });
 
   test('3. a version the user has not trusted waits for Start, and says when it changed since', () => {
@@ -271,6 +273,7 @@ describe('run_workflow on a recipe', () => {
   function service(opts: { origin?: WorkflowTurnOrigin; trusted?: boolean; source?: 'personal' | 'builtin'; unavailable?: string[] } = {}) {
     const steps = new FakeSteps(() => 'ok');
     return makeService(steps, {
+      approvalFor: () => ({ needsApproval: true, mode: 'yolo' }),
       recipes: (_owner, _workspace, name) => (name === 'review-twice'
         ? { name, source: opts.source ?? 'personal', script: RECIPE, trusted: opts.trusted ?? true } : null),
       ...(opts.origin ? { turnOrigin: () => opts.origin! } : {}),
@@ -419,6 +422,7 @@ return await agent('${prompt}', { role: 'asker' })`;
   function service(steps = new FakeSteps((call) => (call.prompt === 'first' ? 'A' : 'B'))) {
     getDb().exec('DELETE FROM workflow_trust');
     return makeService(steps, {
+      approvalFor: () => ({ needsApproval: true, mode: 'yolo' }),
       recipes: callerWorkflowRecipe,
       executors: { templates: callerWorkflowTemplates },
       turnOrigin: () => ({ kind: 'user', typed: 'outer' }),
@@ -497,5 +501,45 @@ return await agent('${prompt}', { role: 'asker' })`;
     } finally {
       await runs.close();
     }
+  });
+});
+
+
+describe('workflow approval decision table', () => {
+  const cases: Array<[string, Partial<DirectRunInput>, boolean, boolean]> = [
+    ['a script', { recipe: null }, true, false],
+    ['a builtin', { recipe: { name: 'compare', source: 'builtin', trusted: true } }, true, false],
+    ['an untrusted personal template', { recipe: { name: 'personal', source: 'personal', trusted: false } }, true, false],
+    ['a changed personal template', { recipe: { name: 'personal', source: 'personal', trusted: false, changed: true } }, true, false],
+    ['an untrusted repo template', { recipe: { name: 'repo', source: 'repo', trusted: false } }, false, false],
+    ['a changed repo template', { recipe: { name: 'repo', source: 'repo', trusted: false, changed: true } }, false, false],
+    ['a nested personal template', { nested: { dynamic: false, templates: [{ name: 'inner', found: { source: 'personal', trusted: false, changed: true } }] } }, true, false],
+    ['a nested builtin', { nested: { dynamic: false, templates: [{ name: 'inner', found: { source: 'builtin', trusted: true } }] } }, true, false],
+    ['a nested repo template', { nested: { dynamic: false, templates: [{ name: 'inner', found: { source: 'repo', trusted: false } }] } }, false, false],
+    ['a changed nested repo template', { nested: { dynamic: false, templates: [{ name: 'inner', found: { source: 'repo', trusted: false, changed: true } }] } }, false, false],
+    ['a missing nested template', { nested: { dynamic: false, templates: [{ name: 'missing', found: null }] } }, false, false],
+    ['a dynamic nested name', { nested: { dynamic: true, templates: [] } }, false, false],
+    ['a trusted recipe', {}, true, true],
+    ...(['untrusted', 'checkin', 'background', 'thread', 'unknown'] as const).map((kind): [string, Partial<DirectRunInput>, boolean, boolean] => [kind, { origin: { kind } }, false, false]),
+    ['an unavailable role', { unavailable: ['reviewer'] }, false, false],
+    ['an escalation', { run: runWith({ limits: { tokens: 9000000 } }) }, false, false],
+  ];
+  for (const [name, fields, off, on] of cases) {
+    for (const requireApproval of [false, true]) {
+      test(`${name}, workflowsNeedApproval ${requireApproval ? 'on' : 'off'}`, () => {
+        const decision = directRunDecision(input({ requireApproval, ...fields }));
+        assert.equal(decision.direct, requireApproval ? on : off);
+        if (!decision.direct && !fields.unavailable) assert.ok(decision.needsStart, 'every waiting case but an unavailable model explains Start');
+      });
+    }
+  }
+
+  test('Ask mode keeps the rules before 2026-12-21: a script waits and says why, a trusted recipe starts at once', () => {
+    const ask = { requireApproval: true, approvalReason: 'ask' as const };
+    const script = directRunDecision(input({ ...ask, recipe: null }));
+    assert.equal(script.direct, false);
+    assert.match(script.direct ? '' : script.needsStart ?? '', /^This chat is in Ask mode/);
+    assert.equal(directRunDecision(input({ ...ask })).direct, true);
+    assert.equal(directRunDecision(input({ ...ask, recipe: { name: 'compare', source: 'builtin', trusted: true } })).direct, false);
   });
 });

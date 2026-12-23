@@ -15,7 +15,7 @@ import { useWaitingOnYouNodeIds } from '../../state/attention/waitingNodes';
 import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import { descendants } from '../../state/tree';
 import { isSidebarConversationNode } from '../../state/conversationVisibility';
-import { firstOverviewSentence, latestTreeOverview, latestTreeTurn } from '../../state/treeOverview';
+import { latestTreeTurn } from '../../state/treeOverview';
 import { interruptionCauseOfKind } from '../../state/turnInterruption';
 import { RemoteWorkspaceMark, useWorkspaceRemoteLabel } from '../WorkspaceLocation';
 import { SIDEBAR_ROW_GEOM, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
@@ -177,11 +177,6 @@ export default function ThreadRow({
     [rootNodeId, projectEdges, focusedNodeId, branchChildrenOf, expanded, questions],
   );
   const attention = useStructuralSelector(attentionSelector);
-  const overviewSelector = useCallback(
-    (nodes: Record<string, ChatNodeState>) => firstOverviewSentence(latestTreeOverview(rootNodeId, branchChildrenOf, nodes)),
-    [rootNodeId, branchChildrenOf],
-  );
-  const overview = useStructuralSelector(overviewSelector);
   const treeName = tree.name;
   // What the row shows of its root, as primitives: a streamed chunk replaces
   // the node but leaves these fields and the structure version alone, so it
@@ -279,7 +274,6 @@ export default function ThreadRow({
         className="t-row-focus"
         // Its title (and workspace), not the ⋯ inside it.
         aria-label={attentionLabel([label, workspaceName, workspaceName ? remoteLabel ?? undefined : undefined, temporary && 'temporary chat', branchCount > 0 && `${branchCount} ${branchCount === 1 ? 'branch' : 'branches'}`], attention)}
-        aria-description={twoLine && attention === 'none' ? overview ?? undefined : undefined}
         aria-current={isActive ? 'true' : undefined}
         aria-expanded={hasBranches ? expanded : undefined}
         active={isActive || selected}
@@ -464,12 +458,9 @@ export default function ThreadRow({
               {workspaceName}
             </span>
             {remoteLabel && <RemoteWorkspaceMark label={remoteLabel} />}
+            {/* No summary after the name (owner 2026-12-21): only what needs the user. */}
             {attention !== 'none'
-              ? <RowAttentionChip attention={attention} sep label={attention === 'failed' ? 'Turn failed' : undefined} />
-              : overview && <>
-                  <span aria-hidden className="sb-attn-sep">·</span>
-                  <span className="sb-row-result">{overview}</span>
-                </>}
+              && <RowAttentionChip attention={attention} sep label={attention === 'failed' ? 'Turn failed' : undefined} />}
           </div>
         )}
         </div>

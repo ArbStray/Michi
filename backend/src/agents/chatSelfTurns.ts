@@ -20,7 +20,7 @@ import { append, broadcast, createTurnLog, logInfo, scheduleEvict, stamp, type T
 import { withCompletionFacts } from './chatTurnPersistence';
 import { injectedContexts, instructionsContext, prepareDelegation, prepareInstructions, prepareMemory } from './chatTurnContext';
 import {
-  assertPostIdentity, assertRequestedTurnAllowed, assertRequestedTurnIdentity, preparePost, TurnGuardError, type PreparedPost,
+  assertPostIdentity, assertRequestedTurnAllowed, assertRequestedTurnIdentity, assertTurnCanStart, preparePost, TurnGuardError, type PreparedPost,
 } from './chatTurnGuards';
 import { prepareModelTurn, runSelfTurn } from './chatTurnRun';
 import { prepareBotTurnContext } from './botTurnContext';
@@ -251,6 +251,7 @@ async function runRequestedSelfTurn(
   } else if (args.shouldStart && !args.shouldStart()) {
     throw new Error(`requested turn ${args.turnId} was withdrawn before it started`);
   }
+  if (!existing) assertTurnCanStart(hub.shuttingDown);
   const assistantId = existing?.assistantId ?? selfTurnAssistantId(args.nodeId, args.turnId);
   const displayText = args.displayText ?? '';
   const keepUserMessage = displayText.length > 0;
@@ -362,6 +363,7 @@ async function awaitSelfTurn(log: TurnLog, done: Promise<void>): Promise<void> {
 }
 
 async function beginSelfTurn(hub: SelfTurnCore, args: StartSelfTurnArgs): Promise<void> {
+  assertTurnCanStart(hub.shuttingDown);
   // A turn the runtime starts on its own in a check-in's session would run
   // unrequested and unwatched: startSelfTurn stops and drains it instead.
   if (isCheckinNodeId(args.nodeId)) {

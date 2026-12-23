@@ -411,7 +411,7 @@ describe('GitWorktreeEnvironment', () => {
     await second.cleanup('run-b');
   });
 
-  test('uses a worktree for Git writes and writes in place only for a writable non-Git workspace', async () => {
+  test('resolves auto policy: a worktree in a Git repository, the folder itself without one', async () => {
     const { provider } = environment(['lease-auto']);
     const readLease = await provider.prepare({ ...input('read-run', { version: 1, kind: 'auto' }), permissionPolicy: readPolicy });
     assert.equal(readLease.snapshot.kind, 'shared_workspace');
@@ -424,10 +424,12 @@ describe('GitWorktreeEnvironment', () => {
 
     const nonGit = path.join(root, 'plain');
     fs.mkdirSync(nonGit);
-    const plain = await provider.prepare({ ...input('non-git', { version: 1, kind: 'auto' }), workspaceCwd: nonGit });
-    assert.equal(plain.snapshot.kind, 'shared_workspace');
-    assert.equal(plain.access, 'read_write');
-    assert.equal(plain.snapshot.cwd, fs.realpathSync(nonGit));
+    await assert.rejects(provider.prepare({ ...input('non-git'), workspaceCwd: nonGit }), (error) => errorCode(error) === 'git_required');
+    // Without Git, auto writes in the workspace folder itself (owner 2026-11-28).
+    const inPlace = await provider.prepare({ ...input('non-git-auto', { version: 1, kind: 'auto' }), workspaceCwd: nonGit });
+    assert.equal(inPlace.snapshot.kind, 'shared_workspace');
+    assert.equal(inPlace.access, 'read_write');
+    await inPlace.cleanup('non-git-auto');
     await assert.rejects(provider.prepare({ ...input('denied', { version: 1, kind: 'shared_workspace', access: 'read_write' }), permissionPolicy: readPolicy }), (error) => errorCode(error) === 'permission_denied');
     const explicit = await provider.prepare(input('explicit', { version: 1, kind: 'shared_workspace', access: 'read_write' }));
     assert.equal(explicit.snapshot.kind, 'shared_workspace');

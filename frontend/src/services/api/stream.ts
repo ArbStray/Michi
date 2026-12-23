@@ -8,6 +8,7 @@ import { startupMark } from '../startupTrace';
 import { activeBackendApiBase, backendApiBase, LOCAL_BACKEND_CONNECTION_ID, nodeBackendApiBase } from '../../config/backendConnections';
 import { isServerAttentionEvent, receiveServerAttentionFrame } from '../serverAttentionStore';
 import { openRunningWorkFeed, type RunningWorkFeed } from '../../state/runningWorkStore';
+import { openUiCommandFeed } from '../../state/uiCommandFeed';
 import { receiveBotsChangedFrame, receiveBotsFeedOpened } from '../../state/bots/botsChangedFeed';
 import { backendFetch } from './backendRequest';
 import { SseHttpError, readSseStream } from './sseParser';
@@ -29,6 +30,7 @@ import type {
 import {
   BOTS_CHANGED_EVENT,
   CHAT_SETTINGS_CHANGED_EVENT,
+  UI_COMMAND_WAITING_EVENT,
   SERVER_PREF_KEYS,
   isScheduledJobRunEvent,
   isScheduledJobsChangedEvent,
@@ -900,6 +902,7 @@ export function subscribeBackground(
     // the first frame, and an attempt that fails or is refused before it
     // leaves the connection without a list.
     const runningWork: RunningWorkFeed = openRunningWorkFeed(connectionId ?? LOCAL_BACKEND_CONNECTION_ID);
+    const uiCommands = openUiCommandFeed(connectionId ?? LOCAL_BACKEND_CONNECTION_ID);
     try {
       const res = await fetchStream(`${backendApiBase(connectionId)}/chats/background/subscribe`, {
         method: 'POST',
@@ -915,6 +918,10 @@ export function subscribeBackground(
       armWatchdog();
       await readSseStream(reader, (evt, data) => {
         if (runningWork.frame(evt, data)) return;
+        if (evt === UI_COMMAND_WAITING_EVENT) {
+          uiCommands.waiting();
+          return;
+        }
         // Server-decided notifications (serverAttentionStore.ts); never awaited.
         if (isServerAttentionEvent(evt)) {
           receiveServerAttentionFrame(connectionId ?? LOCAL_BACKEND_CONNECTION_ID, evt, data);
@@ -1053,6 +1060,7 @@ export function subscribeBackground(
     } finally {
       clearWatchdog();
       runningWork.close(stopped);
+      uiCommands.close();
       if (!stopped) opts.onDisconnect?.(disconnect);
     }
   })();

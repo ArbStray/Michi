@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DiffReceipt } from './DiffReceipt';
 import type { ChatMessage, ToolCallState } from '../../state/chatTypes';
 import { ReviewChatContext } from './review/reviewChat';
+import { ToolPathRootsContext } from './AgentLineBlocks';
 
 const actions = vi.hoisted(() => ({ openBoundReview: vi.fn() }));
 vi.mock('../../state/chatStore', async (importOriginal) => ({
@@ -33,6 +34,32 @@ describe('DiffReceipt', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('names each changed file from its workspace folder, the whole path in its tooltip', () => {
+    const path = '/home/me/work/Michi/frontend/src/components/terminal/MessageBlock.tsx';
+    render(
+      <ToolPathRootsContext.Provider value={['/home/me/work/Michi']}>
+        <DiffReceipt message={msg([tool('Write', {}, { inputJson: undefined, detail: `Write: ${path}` })])} workspaceId="ws1" />
+      </ToolPathRootsContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId('diff-receipt-header'));
+    const row = screen.getByTestId('diff-receipt-file');
+    expect(row.textContent).toContain('Michi/…/terminal/MessageBlock.tsx');
+    expect(row.textContent).not.toContain('/home/me');
+    expect(row.title).toBe(`show diff for ${path}`);
+  });
+
+  it('says the whole path of files whose short names are the same', () => {
+    const [a, b] = ['/home/me/work/Michi/src/a/b/x.ts', '/home/me/tree/Michi/src/a/b/x.ts'];
+    render(
+      <ToolPathRootsContext.Provider value={['/home/me/work/Michi', '/home/me/tree/Michi']}>
+        <DiffReceipt message={msg([a, b, '/home/me/work/Michi/src/a/b/y.ts'].map((path) => tool('Write', {}, { inputJson: undefined, detail: `Write: ${path}` })))} workspaceId="ws1" />
+      </ToolPathRootsContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId('diff-receipt-header'));
+    const names = screen.getAllByTestId('diff-receipt-file').map((row) => row.textContent!.replace(/^·/, ''));
+    expect(names).toEqual([a, b, 'Michi/…/b/y.ts']);
   });
 
   it('renders nothing when the message has no file mutations', () => {

@@ -15,6 +15,7 @@ import {
   isCheckinNodeId,
   parseCompanionPostMetadata,
   selfTurnAssistantId,
+  TURN_ERROR_CODES,
   type DurableMessageMetadata,
 } from "michi-shared";
 import type { DurableTurnIdentity, PostSelfMessageArgs, StartRequestedSelfTurnArgs } from './chatHubTypes';
@@ -65,14 +66,22 @@ const CLOSED_ASSISTANT_PURPOSES: ReadonlySet<string> = new Set(['companion', 'ch
  * `not_main_node`: only an assistant conversation that is neither a check-in
  * node nor recorded closed (meta purpose 'companion') takes posts;
  * `invalid_post`: the post's ids and its `companionPost` do not agree, or its
- * text is nothing but sentinels. W2-E's routes answer `checkin_node` with 409.
+ * text is nothing but sentinels. `turn_begin_failed`: shutdown refused a new
+ * turn before it wrote anything. W2-E's routes answer `checkin_node` with 409.
  */
-export type TurnGuardCode = 'checkin_node' | 'reserved_turn_id' | 'not_main_node' | 'invalid_post';
+export type TurnGuardCode = 'checkin_node' | 'reserved_turn_id' | 'not_main_node' | 'invalid_post' | typeof TURN_ERROR_CODES.beginFailed;
 
 export class TurnGuardError extends Error {
   constructor(readonly code: TurnGuardCode, message: string) {
     super(message);
     this.name = 'TurnGuardError';
+  }
+}
+
+/** New turns stop at shutdown; turns whose durable begin committed keep their normal teardown. */
+export function assertTurnCanStart(shuttingDown: boolean): void {
+  if (shuttingDown) {
+    throw new TurnGuardError(TURN_ERROR_CODES.beginFailed, 'Message not started: the backend is restarting. Please try again.');
   }
 }
 

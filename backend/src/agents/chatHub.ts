@@ -39,6 +39,7 @@ import type {
   HubSubscriber,
   PostSelfMessageArgs,
   PostSelfMessageResult,
+  PrepareModelTurn,
   SettledTurnStatus,
   SidecarTitleGenerator,
   StartRequestedSelfTurnArgs,
@@ -62,7 +63,7 @@ import { persistenceSnapshot, repositoryTurnPersistence } from './chatTurnPersis
 import { emitCancelSettled, finishWithPersistenceError, notifyTurnFinalized } from './chatTurnFinish';
 import { cancelTurn } from './chatTurnCancel';
 import { maybeGenerateTitle, runtimeSidecarTitleGenerator, titleSourceOf } from './chatTurnContext';
-import { hasReservedTurnPrefix, TurnGuardError } from './chatTurnGuards';
+import { assertTurnCanStart, hasReservedTurnPrefix, TurnGuardError } from './chatTurnGuards';
 import { runTurn } from './chatTurnRun';
 import { subscribeBackgroundFeed, subscribeChat, subscribeForegroundTurn } from './chatTurnReplay';
 import { postSelfMessage, startRequestedSelfTurn, startSelfTurn } from './chatSelfTurns';
@@ -195,7 +196,7 @@ export class ChatHub {
   /** This hub's state and callbacks as its modules take them (chatHubCore.ts). */
   private readonly core: ChatHubCore;
 
-  configureModelTurn(prepare: import('./chatHubTypes').PrepareModelTurn): void {
+  configureModelTurn(prepare: PrepareModelTurn): void {
     this.core.prepareModelTurn = prepare;
   }
 
@@ -620,6 +621,7 @@ export class ChatHub {
   }
 
   async startTurn(args: StartTurnArgs): Promise<StartedTurn> {
+    assertTurnCanStart(this.shuttingDown);
     // DESIGN-v2 §2.5: a check-in node runs only its own private check-in
     // turn, and the Companion's turn ids are the backend's alone, so a
     // client-minted id can never pass for (or squat on) a post or a check-in.
@@ -661,6 +663,8 @@ export class ChatHub {
   }
 
   private async beginTurn(args: StartTurnArgs, started: (done: Promise<void>) => void): Promise<StartedTurn> {
+    // A runtime's claimTurn callback can begin shutdown after admission.
+    assertTurnCanStart(this.shuttingDown);
     const turnId = args.turnId ?? randomUUID();
     if (this.cancelledTurnIds.delete(turnId)) {
       this.cancelRequestedAt.delete(turnId);

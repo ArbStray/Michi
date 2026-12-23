@@ -1,3 +1,5 @@
+import { getAssistantMessage } from '../repository/messages';
+import { storedFinalAnswerText } from 'michi-shared';
 import { randomUUID } from 'node:crypto';
 import { bindConversationBatch } from './conversationBatch';
 import { CHAT_STREAM_EVENTS, isSystemWorkspaceSettings } from 'michi-shared';
@@ -14,7 +16,7 @@ import { writeNodeServiceTier } from '../chatServiceTier';
 import { chatNodeUnavailable } from '../chatTarget';
 import { acquireSessionRestoreLock } from '../nativeResume';
 import { getDb, runInTransaction } from '../db';
-import { getNode, getWorkspace, listMessages, markNodeMaintenanceJob, type WorkspaceRow } from '../dbRepository';
+import { getNode, getWorkspace, markNodeMaintenanceJob, type WorkspaceRow } from '../dbRepository';
 import { ensureDurableGraphNode } from '../graphCommands';
 import { stripSentinelsStreamingSafe } from '../messageSerialization';
 import { resolveNewThreadProfile } from '../threadProfile';
@@ -400,8 +402,8 @@ export class ChatScheduledJobExecutor implements ScheduledJobExecutor {
 
   private outcome(turnId: string, assistantId: string, nodeId: string): ScheduledRunOutcome {
     const status = this.deps.chatHub.requestedTurnStatus(turnId);
-    const message = listMessages(nodeId).find((candidate) => candidate.id === assistantId);
-    const summary = message ? summarizeReply(message.content) : null;
+    const message = getAssistantMessage(nodeId, assistantId);
+    const summary = message ? summarizeReply(storedFinalAnswerText(message.content, message.blocks ?? null, message.tool_calls ?? null)) : null;
     if (status === 'completed') return { status: 'succeeded', summary, error: null };
     if (status === 'cancelled') return { status: 'cancelled', summary, error: null };
     const row = getDb().prepare('SELECT error FROM turns WHERE turn_id = ?').get(turnId) as { error: string | null } | undefined;

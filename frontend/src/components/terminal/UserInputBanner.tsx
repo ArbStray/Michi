@@ -1,4 +1,7 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent } from 'react';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
+import { focusPaneComposer } from './paneFocus';
+import { useUnsent } from '../../state/unsent';
+import { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, type KeyboardEvent, type SetStateAction } from 'react';
 import { animate, motion, type AnimationPlaybackControls } from 'motion/react';
 import { formFieldValueText, type UserInputApproval } from 'michi-shared';
 import type { UserInputRequest } from '../../state/chatTypes';
@@ -36,6 +39,8 @@ const MOVE_KEYS: Readonly<Record<string, 1 | -1>> = { ArrowDown: 1, ArrowRight: 
 type AnswerResult = void | boolean | PromiseLike<unknown>;
 
 interface UserInputBannerProps {
+  /** The conversation that asks: what is picked and typed stays with it until it is sent. */
+  nodeId?: string;
   userInput: UserInputRequest;
   onSubmit: (answers: UserInputAnswer[]) => AnswerResult;
   onSkip: () => AnswerResult;
@@ -603,8 +608,12 @@ function playHandoff(card: HTMLElement, { entry, delay }: HandoffClaim): () => v
  * until the receipt replaces the card; the ref also stops a second send from
  * Enter or a double click in between. A send that reports failure gives the
  * card back at once; with no result to wait on, a timeout does.
+ * `onGone` runs once the card is gone and its answer landed: a card left
+ * while its answer is on its way waits for the outcome, and a failed send
+ * does not call it.
  */
-function useAnswerSender<Kind extends string>(userInput: UserInputRequest) {
+function useAnswerSender<Kind extends string>(userInput: UserInputRequest, onGone?: () => void) {
+  const phone = usePhoneLayout();
   const [sending, setSending] = useState<Kind | null>(null);
   const answeringRef = useRef(false);
   const attemptRef = useRef(0);
@@ -621,8 +630,16 @@ function useAnswerSender<Kind extends string>(userInput: UserInputRequest) {
     };
   }, []);
 
-  useEffect(() => () => {
-    if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+  const goneRef = useRef(false);
+  const onGoneRef = useRef(onGone);
+  useLayoutEffect(() => { onGoneRef.current = onGone; });
+  useEffect(() => {
+    goneRef.current = false;
+    return () => {
+      goneRef.current = true;
+      if (fallbackTimer.current) clearTimeout(fallbackTimer.current);
+      if (answeringRef.current && !inFlightRef.current) onGoneRef.current?.();
+    };
   }, []);
 
   /** Give the card back after attempt `attempt` did not land (ignored once a newer one started). */
@@ -652,6 +669,7 @@ function useAnswerSender<Kind extends string>(userInput: UserInputRequest) {
     sentKeyRef.current = key;
     if (key) recordHandoff(key, card?.offsetHeight ?? 0);
     armFallback(attempt);
+    if (!phone && card?.contains(document.activeElement)) focusPaneComposer(card);
     const result = send();
     if (!result || typeof result !== 'object' || typeof result.then !== 'function') return;
     inFlightRef.current = true;
@@ -659,6 +677,7 @@ function useAnswerSender<Kind extends string>(userInput: UserInputRequest) {
       (outcome) => {
         inFlightRef.current = false;
         if (outcome === false) releaseAnswer(attempt);
+        else if (goneRef.current) onGoneRef.current?.();
         else armFallback(attempt); // landed: the receipt should replace the card shortly
       },
       () => {
@@ -843,19 +862,37 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
   );
 }
 
-function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInputBannerProps) {
+/** What a question card holds before it is sent, by question. */
+interface UnsentAnswers {
+  currentIdx: number;
+  selections: Map<number, Set<string>>;
+  otherTexts: Map<number, string>;
+  /** Single-select questions whose Other text is kept but not chosen (an option was picked after it). */
+  otherOff: Set<number>;
+  answered: Set<number>;
+  /** What each field question's control holds; a question not yet touched holds its field's start value. */
+  fieldRaws: Map<number, FieldRaw>;
+}
+
+const noAnswersYet = (): UnsentAnswers => ({
+  currentIdx: 0, selections: new Map(), otherTexts: new Map(), otherOff: new Set(), answered: new Set(), fieldRaws: new Map(),
+});
+
+function QuestionAsk({ nodeId, userInput, onSubmit, onSkip, readOnly = false }: UserInputBannerProps) {
   const { questions } = userInput;
   const { prefs } = usePrefs();
   const isMultiQuestion = questions.length > 1;
   const shapes = useMemo(() => questions.map((question) => questionShapeOf(question.question, question.header)), [questions]);
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map());
-  const [otherTexts, setOtherTexts] = useState<Map<number, string>>(() => new Map());
-  /** Single-select questions whose Other text is kept but not chosen (an option was picked after it). */
-  const [otherOff, setOtherOff] = useState<Set<number>>(() => new Set());
-  const [answered, setAnswered] = useState<Set<number>>(() => new Set());
-  /** What each field question's control holds; a question not yet touched holds its field's start value. */
-  const [fieldRaws, setFieldRaws] = useState<Map<number, FieldRaw>>(() => new Map());
+  const [unsent, setUnsent] = useUnsent<UnsentAnswers>(nodeId, `question ${userInput.interactionId ?? userInput.requestId}`, noAnswersYet);
+  const { currentIdx, selections, otherTexts, otherOff, answered, fieldRaws } = unsent;
+  const { setCurrentIdx, setSelections, setOtherTexts, setOtherOff, setAnswered, setFieldRaws } = useMemo(() => {
+    const setter = <K extends keyof UnsentAnswers>(key: K) => (next: SetStateAction<UnsentAnswers[K]>) =>
+      setUnsent((was) => ({ ...was, [key]: typeof next === 'function' ? next(was[key]) : next }));
+    return {
+      setCurrentIdx: setter('currentIdx'), setSelections: setter('selections'), setOtherTexts: setter('otherTexts'),
+      setOtherOff: setter('otherOff'), setAnswered: setter('answered'), setFieldRaws: setter('fieldRaws'),
+    };
+  }, [setUnsent]);
 
   // --- sliding-track measurements (horizontal slide, viewport height follows) ---
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -869,8 +906,11 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
   const [contentTick, bumpContent] = useReducer((n: number) => n + 1, 0);
   const [slideAnim, setSlideAnim] = useState(false);
 
-  const { sending, answeringRef, cardRef, sendAnswer } = useAnswerSender<'submit' | 'skip'>(userInput);
+  const { sending, answeringRef, cardRef, sendAnswer } = useAnswerSender<'submit' | 'skip'>(userInput, () => setUnsent(undefined));
   const answering = sending !== null;
+  // Sent, its answers are the receipt's; a failed send gives the card back with them (releaseAnswer).
+  const { resolved } = userInput;
+  useEffect(() => { if (resolved) setUnsent(undefined); }, [resolved, setUnsent]);
 
   // Only a request that just arrived plays its entrance; hydrated ones (no
   // stamp) and remounts render settled.
@@ -952,13 +992,13 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
       next.add(idx);
       return next;
     });
-  }, []);
+  }, [setAnswered]);
 
   const goToStep = useCallback((next: number) => {
     if (answeringRef.current) return;
     if (advanceTimer.current) clearTimeout(advanceTimer.current);
     setCurrentIdx(Math.min(Math.max(next, 0), questions.length - 1));
-  }, [questions.length, answeringRef]);
+  }, [questions.length, answeringRef, setCurrentIdx]);
 
   // In a single-select question Other and the listed options are mutually
   // exclusive. Picking an option turns Other off but keeps its text, so
@@ -979,7 +1019,7 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
       next.delete(idx);
       return next;
     });
-  }, []);
+  }, [setOtherOff, setSelections]);
 
   const toggleOption = useCallback((label: string) => {
     if (readOnly || !q || answeringRef.current) return;
@@ -1009,10 +1049,11 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
     if (!q.multiSelect && safeIdx < questions.length - 1) {
       if (advanceTimer.current) clearTimeout(advanceTimer.current);
       advanceTimer.current = setTimeout(() => {
+        focusAfterStep.current = !!viewportRef.current?.contains(document.activeElement);
         setCurrentIdx(idx => Math.min(idx + 1, questions.length - 1));
       }, ADVANCE_MS);
     }
-  }, [safeIdx, q, questions.length, readOnly, markAnswered, answeringRef]);
+  }, [safeIdx, q, questions.length, readOnly, markAnswered, answeringRef, setOtherOff, setSelections, setCurrentIdx]);
 
   const setOtherText = useCallback((text: string) => {
     if (answeringRef.current) return;
@@ -1024,7 +1065,7 @@ function QuestionAsk({ userInput, onSubmit, onSkip, readOnly = false }: UserInpu
     if (!text.trim()) return;
     if (!q?.multiSelect) chooseOther(safeIdx);
     markAnswered(safeIdx);
-  }, [safeIdx, q, chooseOther, markAnswered, answeringRef]);
+  }, [safeIdx, q, chooseOther, markAnswered, answeringRef, setOtherTexts]);
 
   /** Other's text, when it is part of question `idx`'s answer. */
   const otherAnswer = (idx: number): string => (otherOff.has(idx) ? '' : (otherTexts.get(idx) ?? '').trim());

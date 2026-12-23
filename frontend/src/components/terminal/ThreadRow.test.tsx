@@ -266,19 +266,17 @@ describe('ThreadRow', () => {
       expect(workspace()).toBeNull();
     });
 
-    it('shows the workspace and newest branch’s first result sentence', () => {
+    it('puts no summary after the workspace, only what needs the user', () => {
+      // Owner 2026-12-21: a branch overview stays out of the row, as text and as its description.
       mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [{ source: 'n1', target: 'child', kind: 'branch' }] }];
       mockStoreState.node.branchOverviewEntries = [{ at: 1, text: 'Earlier result.' }];
       mockStoreState.nodes.child = { ...makeNode(), nodeId: 'child', branchOverviewEntries: [{ at: 2, text: 'Fixed the sidebar。More detail' }] };
       const { rerender } = renderThreadRow({ subtitle: 'Michi' });
-      expect(workspace()?.textContent).toBe('Michi·Fixed the sidebar。');
-      mockStoreState.nodes.child.branchOverviewEntries = [{ at: 3, text: 'New result; second sentence' }];
-      rerender({});
-      expect(workspace()?.textContent).toBe('Michi·New result;');
+      expect(workspace()?.textContent).toBe('Michi');
+      expect(row().hasAttribute('aria-description')).toBe(false);
       mockStoreState.node.pendingPermission = { requestId: 'q', title: 'Run', options: [] } as unknown as ChatNodeState['pendingPermission'];
       rerender({});
       expect(workspace()?.textContent).toBe('Michi·Needs you');
-      expect(workspace()?.querySelector('.sb-row-result')).toBeNull();
     });
 
     it('places the faint remote cloud immediately after the workspace name', () => {
@@ -498,15 +496,14 @@ describe('ThreadRow', () => {
       expect(row().getAttribute('aria-label')).toBe('Root title, last turn failed');
     });
 
-    it('replaces the result with Turn failed on the workspace line', () => {
+    it('says Turn failed on the workspace line', () => {
       mockStoreState.node = { ...failedRoot(), branchOverviewEntries: [{ at: 1, text: 'Previous result.' }] };
       renderThreadRow({ subtitle: 'Michi' });
       expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');
       expect(chip()!.style.getPropertyValue('--sb-attn-fg')).toBe('var(--term-danger-text)');
-      expect(row().querySelector('.sb-row-result')).toBeNull();
     });
 
-    it('shows a newer successful branch result instead of an older sibling failure', () => {
+    it('clears an older sibling failure once a newer branch turn succeeds', () => {
       mockStoreState.projects = [{ id: 'p1', name: 'Michi', edges: [
         { source: 'n1', target: 'failed', kind: 'branch' }, { source: 'n1', target: 'success', kind: 'branch' },
       ] }];
@@ -515,7 +512,7 @@ describe('ThreadRow', () => {
         success: { ...makeNode(), nodeId: 'success', lastAssistantAt: 20, branchOverviewEntries: [{ at: 20, text: 'Finished.' }] },
       };
       const { rerender } = renderThreadRow({ hasBranches: true, expanded: false, subtitle: 'Michi' });
-      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Finished.');
+      expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi');
       mockStoreState.nodes.failed.errorCompletedAt = 30;
       rerender({});
       expect(row().querySelector('[data-row-workspace]')?.textContent).toBe('Michi·Turn failed');

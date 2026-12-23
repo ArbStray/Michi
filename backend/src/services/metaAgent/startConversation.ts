@@ -2,7 +2,8 @@
  * `start_conversation`: the agent's conversation (V, in the assistant's
  * workspace) opens an ordinary conversation in one of the user's workspaces
  * and sends its first message. The conversation runs on the user's global
- * runtime settings, exactly as one the user started; the agent's own
+ * runtime settings, exactly as one the user started; Today review work may
+ * use its target workspace's review delegation rule instead. The agent's own
  * settings never reach it, and the agent does not do the work itself. A
  * start in a turn the user sent themselves runs without a card, whatever the
  * turn read (D19: a local, undoable change in the user's own turn); one in a
@@ -29,8 +30,9 @@ import {
   type ProgressCardDto,
   type StartedFromSource,
   michiNodeMarkdownLink,
+  resolveDelegationProfile,
 } from 'michi-shared';
-import type { AgentSession } from '../../agents/types';
+import { hasProviders, type AgentSession } from '../../agents/types';
 import type { StartedRequestedSelfTurn } from '../../agents/chatHub';
 import { getRuntime } from '../../agents/registry';
 import { startUnderRestoreLock } from '../../agents/requestedTurnStart';
@@ -50,7 +52,10 @@ import { noteMichiStartedTurn, recordPassedOutsideContent, turnHoldsOutsideConte
 import { workConversationWorktrees, type WorkConversationWorktreePort } from '../workConversationWorktree';
 import { getPage } from '../pages/repository';
 import { recordStructureChange } from '../structureEvents';
-import { resolveNewThreadProfile } from '../threadProfile';
+import { resolveDelegationThreadProfile, resolveNewThreadProfile } from '../threadProfile';
+import { effectiveDelegationPolicyForWorkspace } from '../delegationPolicies';
+import { customAgentsFeature } from '../customAgentsFeatureGate';
+import { writeNodeServiceTier } from '../chatServiceTier';
 import { createProgressCard } from '../pages/progressCards';
 import { startTemporaryConversation } from '../memory/memoryService';
 import { isTemporaryChat } from '../memory/temporaryChat';
@@ -75,6 +80,8 @@ export interface StartConversationOptions {
   follow?: boolean;
   /** Where it came from, on its first message (a Today item's work): windows name it there. */
   startedFrom?: StartedFromSource;
+  /** A server-selected delegation rule for this work, resolved in the target workspace. */
+  taskClass?: string;
 }
 
 export interface StartConversationArgs {
@@ -157,6 +164,43 @@ async function globalProfile(ownerUserId: string) {
   return { runtimeId, ...profile };
 }
 
+/** Server-selected work follows the target workspace's rule when it can open a chat. */
+async function conversationProfile(ownerUserId: string, workspaceId: string, taskClass?: string): Promise<ConversationProfile> {
+  if (!taskClass) return globalProfile(ownerUserId);
+  const fallback = (reason: string) => {
+    log.warn('chat', 'Conversation uses global profile', { workspaceId, taskClass, reason });
+    return globalProfile(ownerUserId);
+  };
+  if (!customAgentsFeature.isEnabled()) return fallback('Agent Runs are off');
+  const policy = effectiveDelegationPolicyForWorkspace(ownerUserId, workspaceId);
+  if (!policy) return fallback('no effective delegation policy (absent or disabled)');
+  const resolved = resolveDelegationProfile(policy, { taskClass });
+  if (!resolved.ok) return fallback(resolved.message);
+  const runtime = getRuntime(resolved.profile.runtimeId);
+  if (!runtime) return fallback(`runtime ${resolved.profile.runtimeId} is not available`);
+  try {
+    const available = runtime.checkAvailability?.();
+    if (available && !available.available) return fallback(`runtime ${runtime.id} is not available: ${available.detail ?? 'unavailable'}`);
+    const userId = process.env.MICHI_CLOUD === '1' ? ownerUserId : undefined;
+    const canonical = resolved.profile.modelId && runtime.canonicalModelId?.(resolved.profile.modelId);
+    const profile = await resolveDelegationThreadProfile(runtime,
+      canonical ? { ...resolved.profile, modelId: canonical } : resolved.profile, userId);
+    if (profile.modelId) {
+      const models = await runtime.listModels?.({ provider: profile.providerId ?? undefined, ownerUserId: userId });
+      if (!models?.some((model) => model.id === profile.modelId)) {
+        // As in Settings, a provider's default is usable even when its live catalog omits it.
+        const providers = hasProviders(runtime) ? await runtime.listProviders() : [];
+        if (!providers.some((provider) => provider.id === profile.providerId && provider.defaultModel === profile.modelId)) {
+          return fallback(`model ${profile.modelId} is not available on runtime ${runtime.id}`);
+        }
+      }
+    }
+    return { runtimeId: runtime.id, ...profile };
+  } catch (error) {
+    return fallback(`review profile could not resolve: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Removes a conversation whose session never opened. */
 function rollback(nodeId: string, workspaceId: string, treeId: string): void {
   try {
@@ -192,8 +236,8 @@ function errorOf(error: unknown): McpTextResult {
   throw error;
 }
 
-/** The user's global runtime profile the conversation was given (globalProfile). */
-type ConversationProfile = Awaited<ReturnType<typeof globalProfile>>;
+/** The resolved settings stored before the new conversation's session opens. */
+type ConversationProfile = Awaited<ReturnType<typeof globalProfile>> & { serviceTier?: string | null };
 
 /** A conversation whose node exists and whose session has not opened yet (createConversation). */
 interface CreatedConversation {
@@ -215,7 +259,7 @@ type BeginOutcome = { kind: 'started' | 'queued'; runtimeId: string } | { kind: 
 
 /**
  * Checks the request, asks the user when the turn calls for it, and creates
- * the conversation on the user's global profile (its worktree in a git
+ * the conversation on its resolved profile (its worktree in a git
  * workspace). Returns the result that says why not when it created nothing.
  */
 async function createConversation(
@@ -265,7 +309,7 @@ async function createConversation(
   try {
     workspace = targetWorkspace(ownerUserId, request.workspaceId);
     checkPage(ownerUserId, request.pageId);
-    profile = await globalProfile(ownerUserId);
+    profile = await conversationProfile(ownerUserId, workspace.id, options.taskClass);
   } catch (error) {
     return refused(errorOf(error));
   }
@@ -287,6 +331,7 @@ async function createConversation(
   // ensure-session opens a new conversation with the profile stored on its node.
   getDb().prepare('UPDATE nodes SET runtime_id = ?, provider_id = ?, model_id = ?, reasoning = ? WHERE id = ? AND acp_session_id IS NULL')
     .run(profile.runtimeId, profile.providerId, profile.modelId, profile.reasoning, nodeId);
+  if (profile.serviceTier) writeNodeServiceTier(nodeId, profile.serviceTier, ownerUserId);
   // D18, Q26: in a git workspace the conversation works on its own worktree and branch; its sessions open there.
   const worktree = await worktrees.prepare({ nodeId, workspaceCwd: workspace.cwd, title: request.title });
   const undo = async () => {

@@ -388,10 +388,10 @@ function defaultSessions(host: RuntimeHost): SessionRegistryPort {
   return withSessionDirectory({
     ensureAncestorChainLoaded: () => {},
     getSession: (chatId) => directory.get(chatId),
-    getAncestors: (chatId) => {
+    getAncestors: (chatId, includeSelf = false) => {
       const ancestors: AgentSession[] = [];
       const visited = new Set<string>();
-      let cursor = directory.get(chatId)?.parentChatId;
+      let cursor = includeSelf ? chatId : directory.get(chatId)?.parentChatId;
       while (cursor && !visited.has(cursor)) {
         visited.add(cursor);
         const session = directory.get(cursor);

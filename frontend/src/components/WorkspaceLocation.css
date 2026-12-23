@@ -14,3 +14,13 @@
 .workspace-location[data-remote] { color: var(--term-mid); }
 .workspace-location svg { flex-shrink: 0; }
 .workspace-location > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* BaselineCloud. A zero-height inline-block sits with its bottom on the
+   line's baseline; the icon hangs from it 1px lower, where the stroke's outer
+   edge (y 22 of the 24-unit box at 12px) lands on the baseline. The
+   zero-width space gives the line a strut: a line holding no text collapses
+   in Chrome and has no baseline to hang from. */
+.baseline-cloud { display: inline-block; flex-shrink: 0; width: 12px; }
+.baseline-cloud::before { content: '\200B'; }
+.baseline-cloud__anchor { display: inline-block; position: relative; width: 12px; height: 0; }
+.baseline-cloud__anchor > svg { position: absolute; left: 0; bottom: -1px; }

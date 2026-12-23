@@ -197,6 +197,38 @@ describe('the Companion store', () => {
     expect(getCompanionState().snapshot?.revision).toBe(1);
   });
 
+  it('sends the version shown to a late click and adopts the newer returned item', async () => {
+    const shown = companionItem('a', { version: 'r1' });
+    const current = companionItem('a', { version: 'r2' });
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ items: [current] }) });
+    handler = (path) => path === '/companion/items/a' ? jsonResponse(current) : new Promise<Response>(() => {});
+    const action = actOnCompanionItem(shown.id, { action: 'dismiss', version: shown.version });
+    expect(getCompanionState().snapshot?.items[0]).toMatchObject({ version: 'r2', status: 'new' });
+    await action;
+    expect(calls[0].body).toEqual({ action: 'dismiss', version: 'r1' });
+    expect(getCompanionState().snapshot?.items[0]).toMatchObject({ version: 'r2', status: 'new' });
+  });
+
+  it('adopts a new version returned for stale bulk seen without marking it seen', async () => {
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ items: [companionItem('a', { version: 'r1' })] }) });
+    handler = () => jsonResponse({ items: [companionItem('a', { version: 'r2' })] });
+    markCompanionItemsSeen([{ id: 'a', version: 'r1' }]);
+    await vi.waitFor(() => expect(getCompanionState().snapshot?.items[0]).toMatchObject({ version: 'r2', status: 'new' }));
+    expect(calls[0].body).toEqual({ ids: ['a'], versions: { a: 'r1' } });
+  });
+
+  it('does not send a seen mark from an older rendered version or mark a newer snapshot after failure', async () => {
+    resetCompanionStoreForTests({ snapshot: companionSnapshotDto({ items: [companionItem('a', { version: 'r2' })] }) });
+    markCompanionItemsSeen([{ id: 'a', version: 'r1' }]);
+    expect(calls).toHaveLength(0);
+    let reject!: (error: Error) => void;
+    handler = () => new Promise<Response>((_resolve, fail) => { reject = fail; });
+    markCompanionItemsSeen([{ id: 'a', version: 'r2' }]);
+    updateCompanionSnapshot((snapshot) => ({ ...snapshot, items: [companionItem('a', { version: 'r3' })] }));
+    reject(new Error('offline'));
+    await vi.waitFor(() => expect(getCompanionState().snapshot?.items[0]).toMatchObject({ version: 'r3', status: 'new' }));
+  });
+
   it('shows an item action at once and keeps it when the backend agrees', async () => {
     const item = companionItem('a');
     handler = () => jsonResponse(companionSnapshotDto({ items: [item, companionItem('b')] }));
@@ -284,7 +316,7 @@ describe('the Companion store', () => {
     markCompanionItemsSeen(['a', 'b', 'c']);
     expect(getCompanionState().snapshot?.items.map((item) => item.status)).toEqual(['seen', 'seen', 'seen']);
     expect(companionBadgeCount(getCompanionState().snapshot)).toBe(1);
-    await vi.waitFor(() => expect(calls.find((call) => call.path === '/companion/items/seen')?.body).toEqual({ ids: ['a', 'b'] }));
+    await vi.waitFor(() => expect(calls.find((call) => call.path === '/companion/items/seen')?.body).toEqual({ ids: ['a', 'b'], versions: { a: 'v1', b: 'v1' } }));
   });
 
   it('keeps a failed seen mark on screen: no loop, no read thrown away, and a snapshot after the wait marks it again', async () => {
@@ -312,7 +344,7 @@ describe('the Companion store', () => {
     handler = (path) => (path === '/companion/items/seen' ? jsonResponse(null, 204) : jsonResponse(companionSnapshotDto({ items: [companionItem('a', { status: 'seen' })], revision: 3 })));
     markCompanionItemsSeen(['a'], Date.now() + 5_001);
     await vi.waitFor(() => expect(seenPosts()).toBe(2));
-    expect(calls.filter((call) => call.path === '/companion/items/seen').map((call) => call.body)).toEqual([{ ids: ['a'] }, { ids: ['a'] }]);
+    expect(calls.filter((call) => call.path === '/companion/items/seen').map((call) => call.body)).toEqual([{ ids: ['a'], versions: { a: 'v1' } }, { ids: ['a'], versions: { a: 'v1' } }]);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(statuses()).toEqual(['seen']);
     // A success ends the wait: the next mark goes out at once.
@@ -322,7 +354,7 @@ describe('the Companion store', () => {
     await refreshCompanion();
     markCompanionItemsSeen(['b']);
     await vi.waitFor(() => expect(seenPosts()).toBe(3));
-    expect(calls.filter((call) => call.path === '/companion/items/seen').at(-1)?.body).toEqual({ ids: ['b'] });
+    expect(calls.filter((call) => call.path === '/companion/items/seen').at(-1)?.body).toEqual({ ids: ['b'], versions: { b: 'v1' } });
   });
 
   it('a read that started before a saved change does not put the old record back', async () => {

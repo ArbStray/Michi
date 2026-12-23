@@ -17,10 +17,7 @@ vi.mock('./pages/Scheduled', async () => {
 vi.mock('./spaces/SpaceView', () => ({ default: () => <div>Space view</div> }));
 vi.mock('./pages/settings/AppearancePane', () => ({ AppearancePane: () => <div>Appearance pane</div> }));
 vi.mock('./pages/settings/ModelPane', () => ({ ModelPane: () => <div>Model pane</div> }));
-vi.mock('./scheduled/useScheduledJobs', () => {
-  const snapshot = () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false });
-  return { useScheduledJobs: snapshot, useScheduledJobsSnapshot: snapshot };
-});
+vi.mock('./scheduled/useScheduledJobs', async (orig) => ({ ...await orig<any>(), useScheduledJobs: () => ({ jobs: [{ id: 'job-1', name: 'Digest', workspaceId: 'w1', activeRunId: null, schedule: { kind: 'every', everySeconds: 3600 } }], loading: false, unavailable: false }) }));
 vi.mock('../../state/pages/useSpaces', () => ({ useSpaces: () => ({ spaces: [], status: 'ready', error: null, refresh: vi.fn() }) }));
 vi.mock('../../state/chatStore', async () => {
   const actual = await vi.importActual<any>('../../state/chatStore');
