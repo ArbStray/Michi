@@ -14,7 +14,7 @@ import { computeTextSelector, rangeToOffsets, type TextSelector } from '../../li
 import { ChevronDownIcon, RetryIcon, ExternalLinkIcon, WarningIcon } from './icons';
 import PanePath from './PanePath';
 import { Button } from '../ui/controls';
-import { usePaneViewState } from './PaneViewState';
+import { usePaneViewState, type FileReadingPosition } from './PaneViewState';
 import { isLocalProject, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { createFileReadSnapshot, isFileFeedbackTargetValid, type FileFeedbackTarget, type FileReadSnapshot } from '../../state/fileFeedback';
 import type { ChatNodeState } from '../../state/chatTypes';
@@ -121,7 +121,10 @@ function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed
   return <span className="file-disk-notice file-disk-notice--removed" data-fresh={fresh || undefined} role="status"><WarningIcon size="sm" className="t-notice-icon" aria-hidden />Deleted on disk</span>;
 }
 
-export default function FilePane({ item, standalone = false }: { item: FilePaneItem; standalone?: boolean }) {
+export default function FilePane({ item, standalone = false, preview, onViewModeChange }: {
+  item: FilePaneItem; standalone?: boolean; preview?: { id: string };
+  onViewModeChange?: (mode: FilePaneItem['viewMode']) => void;
+}) {
   const { projects } = useChatProjects();
   const { focusPane, activateTree, updatePaneItem, createChildChat, createThread, sendMessage, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
@@ -151,6 +154,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
   const seenLoader = usePaneLoadArrival(contentScrollRef, state.phase === 'loaded', fresh);
   const viewState = usePaneViewState();
   const feedbackDraftKey = JSON.stringify([project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, item.projectId, item.treeId, item.filePath, item.sourceReferencePath ?? null, standalone ? 'editor' : 'pane']);
+  const viewMode = item.viewMode;
   const viewIdentity = JSON.stringify([item.createdAt, item.projectId, item.treeId, project?.backendConnectionId ?? null, item.filePath, item.sourceReferencePath ?? null, item.viewMode]);
   const sourcePreRef = useRef<HTMLPreElement>(null);
   /** Track the exact source-location request already handled. A reopened link
@@ -390,7 +394,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
     if (!currentRead || !viewState) return;
     const container = contentScrollRef.current;
     if (!container) return;
-    const saved = viewState.read(item, viewIdentity);
+    const saved = preview ? viewState.read({ ...item, id: preview.id }, viewIdentity) : viewState.read(item, viewIdentity);
     if (saved && saved.resolvedFilePath === state.resolvedFilePath
       && saved.modifiedAt === state.modifiedAt && saved.size === state.size
       && saved.sourceLocation === sourceLocation) {
@@ -398,26 +402,22 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
       container.scrollLeft = saved.scrollLeft;
       scrolledToRef.current = sourceLocation;
     }
-    const save = () => viewState.write(item, viewIdentity, {
-      scrollTop: container.scrollTop,
-      scrollLeft: container.scrollLeft,
-      resolvedFilePath: state.resolvedFilePath,
-      modifiedAt: state.modifiedAt,
-      size: state.size,
-      sourceLocation,
-    });
+    const save = () => {
+      const position: FileReadingPosition = { scrollTop: container.scrollTop, scrollLeft: container.scrollLeft, resolvedFilePath: state.resolvedFilePath, modifiedAt: state.modifiedAt, size: state.size, sourceLocation };
+      viewState.write(preview ? { ...item, id: preview.id } : item, viewIdentity, position);
+    };
     container.addEventListener('scroll', save, { passive: true });
     return () => {
       save();
       container.removeEventListener('scroll', save);
     };
-  }, [currentRead, item, sourceLocation, state, viewIdentity, viewState]);
+  }, [currentRead, item, preview, sourceLocation, state, viewIdentity, viewState]);
 
   // Scroll to the requested source line once per navigation request without
   // creating one DOM element per line.
   useEffect(() => {
     if (!currentRead) return;
-    if (item.viewMode !== 'source') {
+    if (viewMode !== 'source') {
       scrolledToRef.current = undefined;
       return;
     }
@@ -441,7 +441,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
     const targetTop = preTop + (targetLine - 1) * lineHeight;
     container.scrollTop = Math.max(0, targetTop - Math.max(0, (container.clientHeight - lineHeight) / 2));
     scrolledToRef.current = loc;
-  }, [currentRead, item.viewMode, lineCount, sourceLocation, state]);
+  }, [currentRead, viewMode, lineCount, sourceLocation, state]);
 
   const extension = state.phase === 'loaded'
     ? state.extension
@@ -449,9 +449,9 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
   const previewKind = filePreviewKind(`file.${extension}`);
   const isMarkdown = previewKind === 'markdown';
   const isHtml = previewKind === 'html';
-  const renderedHtml = isHtml && item.viewMode === 'rendered';
-  const showSource = state.phase === 'loaded' && state.format === 'text' && !renderedHtml && (!isMarkdown || item.viewMode === 'source');
-  const targetLine = showSource && item.viewMode === 'source' && sourceLocation
+  const renderedHtml = isHtml && viewMode === 'rendered';
+  const showSource = state.phase === 'loaded' && state.format === 'text' && !renderedHtml && (!isMarkdown || viewMode === 'source');
+  const targetLine = showSource && viewMode === 'source' && sourceLocation
     ? Math.max(1, Math.min(sourceLocation.line, lineCount))
     : null;
   const absolutePath = useMemo(() => project && isLocalProject(project) ? hostPathFor(resolvedFilePath, { cwd: project.cwd }) : null, [resolvedFilePath, project]);
@@ -484,9 +484,13 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
         {isMarkdown || isHtml ? (
           <button
             type="button"
-            className={`t-text-btn${item.viewMode === 'source' ? ' is-active' : ''}`}
-            aria-pressed={item.viewMode === 'source'}
-            onClick={() => updatePaneItem(item.id, { viewMode: item.viewMode === 'rendered' ? 'source' : 'rendered' })}
+            className={`t-text-btn${viewMode === 'source' ? ' is-active' : ''}`}
+            aria-pressed={viewMode === 'source'}
+            onClick={() => {
+              const next = viewMode === 'rendered' ? 'source' : 'rendered';
+              if (onViewModeChange) onViewModeChange(next);
+              else updatePaneItem(item.id, { viewMode: next });
+            }}
           >
             Source
           </button>
@@ -520,7 +524,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
         ) : null}
         {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={request} /> : null}
         {state.phase === 'error' ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}><WarningIcon size="sm" className="t-notice-icon" aria-hidden />{state.message}</div> : null}
-        {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
+        {state.phase === 'loaded' && isMarkdown && viewMode === 'rendered' ? (
           <FileMarkdownView text={state.content} />
         ) : null}
         {state.phase === 'loaded' && renderedHtml && <FileHtmlPreview title={basename(resolvedFilePath)} content={state.content} />}

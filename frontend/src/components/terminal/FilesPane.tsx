@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ArtifactEntry, Project } from '../../state/chatTypes';
 import type { FilePaneItem, FilesPaneItem } from '../../state/paneItems';
 import { useChatActions, useChatProjects } from '../../state/chatStore';
@@ -7,7 +7,7 @@ import { getElectron, type FileTreeEntry } from '../../lib/electronBridge';
 import { artifactHostPath, isAbsoluteFilePath } from '../../lib/workspaceFilePath';
 import { DocIcon, SearchIcon } from './icons';
 import { DisclosureChevron } from './primitives';
-import { isLocalProject } from '../../config/backendConnections';
+import { isLocalProject, projectConnectionId, LOCAL_BACKEND_CONNECTION_ID } from '../../config/backendConnections';
 import { filePreviewKind } from '../../lib/filePreviewKind';
 import { openUnpreviewableFile } from '../../services/openWorkspaceFile';
 import { toast } from 'sonner';
@@ -15,6 +15,7 @@ import { useFirstAppearance } from './paneStatusMotion';
 import { LoadingNote } from '../ui/Loading';
 import { browseLocalFileDirectory } from '../../services/api/backendConnections';
 import FilePane from './FilePane';
+import { usePaneViewState } from './PaneViewState';
 
 type DirectoryState =
   | { phase: 'loading'; entries: FileTreeEntry[] }
@@ -152,48 +153,118 @@ export default function FilesPane({ item, standalone = false }: { item: FilesPan
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState('');
   const [selection, setSelection] = useState<FileSelection | null>(null);
+  const viewState = usePaneViewState();
+  const connection = project ? projectConnectionId(project) : LOCAL_BACKEND_CONNECTION_ID;
+  const backend = project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
+  const scope = JSON.stringify([item.id, item.createdAt, item.projectId, item.treeId ?? null, connection, backend, project?.cwd, roots]);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const rootsRef = useRef(roots);
+  rootsRef.current = roots;
+  const restoredRef = useRef(false);
+  function restoreScope() {
+    const saved = standalone && viewState ? viewState.readFiles(scope) : undefined;
+    return saved?.projectId === item.projectId && saved.backendConnectionId === backend
+      && saved.roots.join('\0') === rootsKey && (saved.treeId ?? null) === (item.treeId ?? null) ? saved : undefined;
+  }
+  const [previewMode, setPreviewMode] = useState<'rendered' | 'source'>(() => (
+    standalone && viewState && restoredRef.current ? viewState.readFiles(scope)?.viewMode ?? 'source' : 'source'
+  ));
+  const sawRestoredScope = useRef(false);
+  const retained = useRef({ selection: null as FileSelection | null, expanded: new Set<string>(), filter: '', previewMode: 'source' as FilePaneItem['viewMode'], scope });
+  retained.current = { selection, expanded, filter, previewMode, scope };
+  useLayoutEffect(() => {
+    return () => {
+      const current = retained.current;
+      if (!standalone || !viewState || !current.selection || !current.expanded.size || !sawRestoredScope.current) return;
+      const [, , projectId, treeId, , backendConnectionId, , savedRoots] = JSON.parse(current.scope) as [string, number, string, string | null, string, string, string, string[]];
+      viewState.writeFiles(current.scope, {
+        projectId, treeId, backendConnectionId, roots: savedRoots,
+        selectedFile: current.selection.artifactPath ?? current.selection.absolutePath,
+        expanded: [...current.expanded], filter: current.filter, viewMode: current.previewMode,
+      });
+    };
+  }, [standalone, viewState]);
+  const browseDirectory = useCallback(async (directory: string) => {
+    const electron = getElectron();
+    const currentRoots = rootsRef.current;
+    return electron?.listDirectory
+      ? electron.listDirectory(directory, currentRoots)
+      : (await browseLocalFileDirectory(directory)).entries.map(entry => ({ name: entry.name, path: entry.path, kind: entry.kind ?? 'directory' }));
+  }, [rootsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loadDirectory = useCallback((directory: string) => {
+    if (scopeRef.current !== scope || (standalone && !restoredRef.current)) return;
+    if (loadingDirectoriesRef.current.has(directory)) return;
+    loadingDirectoriesRef.current.add(directory);
+    setDirectories(previous => ({ ...previous, [directory]: { phase: 'loading', entries: previous[directory]?.entries ?? [] } }));
+    const currentScope = () => scopeRef.current === scope && (!standalone || restoredRef.current);
+    void browseDirectory(directory).then(entries => {
+      if (currentScope()) setDirectories(previous => ({ ...previous, [directory]: { phase: 'loaded', entries } }));
+    }, error => {
+      if (currentScope()) setDirectories(previous => ({ ...previous, [directory]: {
+        phase: 'error', entries: previous[directory]?.entries ?? [], message: error instanceof Error ? error.message : 'Unable to list directory',
+      } }));
+    }).finally(() => {
+      if (currentScope()) loadingDirectoriesRef.current.delete(directory);
+    });
+  }, [browseDirectory, scope, standalone]);
+
+  const previousScope = useRef(scope);
+  useLayoutEffect(() => {
+    // If the same Files page changes workspace/backend, read the new scope before
+    // rendering it. Returning to an earlier page is an ordinary mount.
+    if (previousScope.current === scope) return;
+    const previous = previousScope.current;
+    const current = retained.current;
+    previousScope.current = scope;
+    restoredRef.current = true;
+    loadingDirectoriesRef.current.clear();
+    if (standalone && viewState && current.selection) {
+      const [, , projectId, treeId, , backendConnectionId, , savedRoots] = JSON.parse(previous) as [string, number, string, string | null, string, string, string, string[]];
+      viewState.writeFiles(previous, { projectId, treeId, backendConnectionId, roots: savedRoots,
+        selectedFile: current.selection.artifactPath ?? current.selection.absolutePath,
+        expanded: [...current.expanded], filter: current.filter, viewMode: current.previewMode });
+    }
+    const next = restoreScope();
+    const selected = next?.selectedFile;
+    setDirectories({});
+    setExpanded(new Set(next ? next.expanded : roots));
+    setSelection(selected ? { id: selected, label: basename(selected), absolutePath: selected } : null);
+    setFilter(next?.filter ?? '');
+    setPreviewMode(next?.viewMode ?? 'source');
+  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const next = restoreScope();
+    const selected = next?.selectedFile;
+    // Restore the tree before its directories are requested. Seen dirs must stay
+    // expanded without waiting for earlier directory requests to finish.
+    setDirectories({});
+    setExpanded(new Set(next ? next.expanded : roots));
+    setSelection(selected ? { id: selected, label: basename(selected), absolutePath: selected } : null);
+    setFilter(next?.filter ?? '');
+    setPreviewMode(next?.viewMode ?? 'source');
+    sawRestoredScope.current = true;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    for (const directory of expanded) void loadDirectory(directory);
+  }, [expanded, loadDirectory]);
 
   function selectFile(file: FileSelection) {
+    if (standalone && !restoredRef.current) return;
     const path = file.artifactPath ?? file.absolutePath;
-    if (project && path && !filePreviewKind(path)) {
+    if (!path) return;
+    if (project && !filePreviewKind(path)) {
       void openUnpreviewableFile(path, project).catch(error => toast.error(error.message));
       return;
     }
+    setPreviewMode(filePreviewKind(path) === 'markdown' || filePreviewKind(path) === 'html' ? 'rendered' : 'source');
     setSelection(file);
   }
-
-  const loadDirectory = useCallback(async (directory: string) => {
-    const current = directoriesRef.current[directory];
-    if (current?.phase === 'loaded' || loadingDirectoriesRef.current.has(directory)) return;
-    loadingDirectoriesRef.current.add(directory);
-    setDirectories((previous) => ({ ...previous, [directory]: { phase: 'loading', entries: previous[directory]?.entries ?? [] } }));
-    try {
-      const electron = getElectron();
-      const entries = electron?.listDirectory
-        ? await electron.listDirectory(directory, roots)
-        : (await browseLocalFileDirectory(directory)).entries.map((entry): FileTreeEntry => ({
-          name: entry.name,
-          path: entry.path,
-          kind: entry.kind ?? 'directory',
-        }));
-      setDirectories((previous) => ({ ...previous, [directory]: { phase: 'loaded', entries } }));
-    } catch (error) {
-      setDirectories((previous) => ({
-        ...previous,
-        [directory]: { phase: 'error', entries: previous[directory]?.entries ?? [], message: error instanceof Error ? error.message : 'Unable to list directory' },
-      }));
-    } finally {
-      loadingDirectoriesRef.current.delete(directory);
-    }
-  }, [rootsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    loadingDirectoriesRef.current.clear();
-    setDirectories({});
-    setExpanded(new Set(roots));
-    setSelection(null);
-    for (const root of roots) void loadDirectory(root);
-  }, [loadDirectory, rootsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleDirectory = useCallback((directory: string) => {
     setExpanded((previous) => {
@@ -212,23 +283,17 @@ export default function FilesPane({ item, standalone = false }: { item: FilesPan
     }),
     [project],
   );
-  const deferredFilter = useDeferredValue(filter);
-  const normalizedFilter = deferredFilter.trim().toLocaleLowerCase();
+  const previewIdentity = selection ? `files-preview:${item.projectId}:${selection.id}` : null;
   const selectedPath = selection?.artifactPath ?? selection?.absolutePath;
   const previewItem = useMemo<FilePaneItem | null>(() => {
-    if (!project || !selection || !selectedPath) return null;
-    const kind = filePreviewKind(selectedPath);
-    return {
-      id: `files-preview:${project.id}:${selection.id}`,
-      kind: 'file',
-      projectId: project.id,
-      treeId: standalone ? null : item.treeId ?? project.activeTreeId,
-      title: selection.label,
-      createdAt: 0,
-      filePath: selectedPath,
-      viewMode: kind === 'markdown' || kind === 'html' ? 'rendered' : 'source',
-    };
-  }, [item.treeId, project, selectedPath, selection, standalone]);
+    if (!project || !selection || !selectedPath || !previewIdentity) return null;
+    return { id: previewIdentity, kind: 'file', projectId: project.id,
+      treeId: standalone ? null : item.treeId ?? project.activeTreeId, title: selection.label,
+      createdAt: 0, filePath: selectedPath, viewMode: previewMode };
+  }, [item.treeId, previewIdentity, previewMode, project, selectedPath, selection, standalone]);
+
+  const deferredFilter = useDeferredValue(filter);
+  const normalizedFilter = deferredFilter.trim().toLocaleLowerCase();
 
   return (
     <div
@@ -262,7 +327,7 @@ export default function FilesPane({ item, standalone = false }: { item: FilesPan
                     {directories[root]?.phase === 'loading' ? <LoadingNote style={{ padding: '5px 12px 5px 29px', fontSize: 'var(--fs-xs)' }} label="Loading…" delayed slowAfterMs={false} /> : null}
                     <DirectoryError state={directories[root]} padding="5px 12px 5px 29px" />
                     {directories[root]?.entries.map((entry) => (
-                      <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => selectFile({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />
+                      <TreeRow key={entry.path} entry={entry} depth={0} directories={directories} expanded={expanded} filter={normalizedFilter} selectedPath={selection?.artifactPath ?? selection?.absolutePath} onToggle={toggleDirectory} onSelect={(chosen) => selectFile({ id: chosen.path, label: chosen.name, absolutePath: chosen.path })} />
                     ))}
                   </div>
                 ) : null}
@@ -281,7 +346,7 @@ export default function FilesPane({ item, standalone = false }: { item: FilesPan
             ) : null}
           </div>
         </aside>
-        {previewItem ? <FilePane key={previewItem.id} item={previewItem} standalone /> : (
+        {previewItem ? <FilePane key={previewItem.id} item={previewItem} standalone preview={standalone ? previewItem : undefined} onViewModeChange={standalone ? setPreviewMode : undefined} /> : (
           <div style={{ minWidth: 0, minHeight: 0, display: 'grid', placeItems: 'center', color: 'var(--term-muted)', textAlign: 'center' }}>
             <div>
               <DocIcon size={30} aria-hidden="true" className="t-empty-glyph" style={{ display: 'block', margin: '0 auto 12px' }} />
