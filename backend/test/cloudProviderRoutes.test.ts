@@ -140,3 +140,13 @@ test('changing providers in Settings without a model resets the previous provide
   await post('/agent/options', { provider: 'openai' });
   assert.equal(getAgentConfig('alice').modelByRuntime.pi, getProviderInfo('openai')!.defaultModel);
 });
+
+test('cloud owners cannot edit the host-wide Codex provider endpoint', async () => {
+  const read = await fetch(`${base}/agent/codex-provider-endpoint`);
+  assert.equal(read.status, 403);
+  const write = await fetch(`${base}/agent/codex-provider-endpoint`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Shared gateway', baseUrl: 'https://models.example/v1', apiKey: 'synthetic-key' }),
+  });
+  assert.equal(write.status, 403);
+});

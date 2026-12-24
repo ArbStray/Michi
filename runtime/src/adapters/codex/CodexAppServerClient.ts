@@ -47,8 +47,8 @@ export type ServerRequestHandler = (
 export interface CodexAppServerClientDeps {
   /** Test seam: returns a ChildProcess-like. Default spawns the real binary. */
   spawnFn?: () => ChildProcessWithoutNullStreams;
-  /** The app-server child's environment, copied at construction. Default: none inherited. */
-  spawnEnv?: NodeJS.ProcessEnv;
+  /** The app-server child's environment. A function is read on every start. Default: none inherited. */
+  spawnEnv?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   rpcTimeoutMs?: number;
   initTimeoutMs?: number;
   /** The host's Codex CLI override (findCodexBinary). */
@@ -106,13 +106,16 @@ export class CodexAppServerClient {
   private unsafeChild: ChildProcessWithoutNullStreams | null = null;
   private readonly failedSpawns = new WeakSet<ChildProcessWithoutNullStreams>();
   private readonly binaryIdentity: () => string | null;
+  private readonly spawnEnv: () => NodeJS.ProcessEnv;
   /** The identity of the CLI the running app-server was started from. */
   private startedBinaryIdentity: string | null = null;
 
   constructor(deps: CodexAppServerClientDeps = {}) {
     this.rpcTimeoutMs = deps.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
     this.initTimeoutMs = deps.initTimeoutMs ?? INIT_TIMEOUT_MS;
-    const spawnEnv = { ...deps.spawnEnv };
+    this.spawnEnv = typeof deps.spawnEnv === 'function'
+      ? deps.spawnEnv
+      : () => ({ ...deps.spawnEnv });
     const args = ['app-server', '-c', 'mcp_servers={}', ...(deps.extraArgs ?? [])];
     this.binaryIdentity = deps.binaryIdentity
       ?? (deps.spawnFn ? () => null : () => codexBinaryIdentity(findCodexBinary(deps.binaryPath)));
@@ -121,7 +124,7 @@ export class CodexAppServerClient {
       (() => {
         warnIfCodexVersionBelowMinimum(deps.binaryPath);
         return spawnAgentProcess(findCodexBinary(deps.binaryPath), args, {
-          env: spawnEnv,
+          env: { ...this.spawnEnv() },
         });
       });
   }

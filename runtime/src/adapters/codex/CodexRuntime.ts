@@ -207,7 +207,7 @@ export interface CodexAdapterOptions {
   /** The user's Codex home, holding auth.json. Default: ~/.codex. */
   codexHome?: string;
   /**
-   * The app-server child's environment, called once at construction (provider
+   * The app-server child's environment, read whenever a daemon starts (provider
    * env_keys come from it). The host must pass it: without it the child gets
    * an empty environment, with no PATH or HOME.
    */
@@ -252,6 +252,35 @@ export interface CodexRuntimeOptions extends CodexAdapterOptions {
   bridge: AgentToolBridge;
   /** The host's MCP slots; every Codex session's host tools go through them. */
   mcpSlots: McpSlotProvider;
+}
+
+/** Environment variable used for an API key entered in Michi's Codex settings. */
+export const CODEX_CUSTOM_PROVIDER_KEY_ENV = 'MICHI_CODEX_PROVIDER_API_KEY';
+
+export interface CodexProviderEndpointSettings {
+  providerId: string | null;
+  name: string;
+  baseUrl: string;
+  envKey: string;
+}
+
+export interface CodexProviderEndpointInput {
+  name: string;
+  baseUrl: string;
+  useMichiApiKey: boolean;
+}
+
+function normalizeCodexProviderBaseUrl(raw: unknown): string {
+  let url: URL;
+  try {
+    if (typeof raw !== 'string') throw new Error();
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error('Enter a full API URL, such as https://api.example.com/v1.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('API URL must use HTTP or HTTPS.');
+  if (url.username || url.password || url.search || url.hash) throw new Error('API URL cannot include credentials, a query or a fragment.');
+  return url.href.replace(/\/+$/, '');
 }
 
 /** @internal Not covered by the v1 contract. */
@@ -306,6 +335,8 @@ export class CodexRuntime implements AgentRuntime {
   private readonly releasingSessions = new Map<string, Promise<void>>();
   private recovery: Promise<void> | null = null;
   private daemonDisconnected = false;
+  /** A saved provider key needs a new app-server environment; wait for turns to finish first. */
+  private providerEnvironmentRestartPending = false;
 
   private readonly modelCatalog: RuntimeModelCatalog<Record<string, unknown>>;
   /** No auth.json in the Codex home: whether Codex has credentials is asked of app-server. */
@@ -320,7 +351,7 @@ export class CodexRuntime implements AgentRuntime {
   private readonly ephemeralSetup: {
     root: string;
     codexHome: string | undefined;
-    spawnEnv: NodeJS.ProcessEnv;
+    spawnEnv: () => NodeJS.ProcessEnv;
     rpcTimeoutMs: number | undefined;
     initTimeoutMs: number | undefined;
     client?: CodexRuntimeTestSeams['ephemeralClient'];
@@ -393,7 +424,7 @@ export class CodexRuntime implements AgentRuntime {
         authFileMissing = (err as Error).message;
       }
       this.client = new CodexAppServerClient({
-        spawnEnv: { ...options.spawnEnv?.() },
+        spawnEnv: () => options.spawnEnv?.() ?? {},
         binaryPath: options.binaryPath,
         rpcTimeoutMs: options.rpcTimeoutMs,
         initTimeoutMs: options.initTimeoutMs,
@@ -402,8 +433,8 @@ export class CodexRuntime implements AgentRuntime {
     this.ephemeralSetup = {
       root: path.resolve(options.ephemeralHomeRoot ?? path.join(this.host.config.dataDir(), 'codex-ephemeral-homes')),
       codexHome: options.codexHome,
-      // The user's environment without CODEX_HOME, which the session's own home replaces.
-      spawnEnv: { ...options.spawnEnv?.() },
+      // Re-read credentials at every ephemeral app-server start, then replace the user's CODEX_HOME.
+      spawnEnv: () => options.spawnEnv?.() ?? {},
       rpcTimeoutMs: options.rpcTimeoutMs,
       initTimeoutMs: options.initTimeoutMs,
       client: testSeams?.ephemeralClient,
@@ -1352,13 +1383,22 @@ export class CodexRuntime implements AgentRuntime {
    * a daemon exit.
    */
   private async restartReplacedClient(): Promise<void> {
-    if (this.recovery || !this.client.binaryReplaced()) return;
+    if (this.providerEnvironmentRestartPending && !this.client.isRunning()) {
+      this.providerEnvironmentRestartPending = false;
+      return;
+    }
+    if (this.recovery || (!this.client.binaryReplaced() && !this.providerEnvironmentRestartPending)) return;
     const onMain = [...this.sessions.values()].filter((session) => !this.ephemeralServers.has(session.id));
     if (this.pendingSessions.size || this.client.hasPendingRequests()
       || onMain.some((session) => session.isBusy() || session.hasBackgroundWork())) return;
     // As the client's exit handler records after any exit: the next recovery starts a new app-server.
-    const work = this.stopMainClient('Codex was updated; its connection restarts and native threads are retained.')
-      .then(() => { this.daemonDisconnected = true; });
+    const reason = this.providerEnvironmentRestartPending
+      ? 'Codex provider credentials changed; native threads are retained.'
+      : 'Codex was updated; its connection restarts and native threads are retained.';
+    const work = this.stopMainClient(reason).then(() => {
+      this.daemonDisconnected = true;
+      this.providerEnvironmentRestartPending = false;
+    });
     this.recovery = work;
     void work.finally(() => { if (this.recovery === work) this.recovery = null; }).catch(() => {});
     await work;
@@ -1425,7 +1465,7 @@ export class CodexRuntime implements AgentRuntime {
       root: setup.root, sessionId: publicId, codexHome: setup.codexHome, configToml: codexEphemeralConfigToml(read),
     });
     const client = setup.client?.(home, CODEX_EPHEMERAL_APP_SERVER_ARGS) ?? new CodexAppServerClient({
-      spawnEnv: { ...setup.spawnEnv, CODEX_HOME: home },
+      spawnEnv: { ...setup.spawnEnv(), CODEX_HOME: home },
       binaryPath: this.binaryPath,
       rpcTimeoutMs: setup.rpcTimeoutMs,
       initTimeoutMs: setup.initTimeoutMs,
@@ -1513,6 +1553,65 @@ export class CodexRuntime implements AgentRuntime {
 
   async refreshModels(): Promise<ModelInfo[]> {
     return this.modelCatalog.refresh();
+  }
+
+  /** Read only the selected Codex provider's editable endpoint fields; never return key contents. */
+  async readProviderEndpoint(): Promise<CodexProviderEndpointSettings> {
+    await this.startClient();
+    const providers = await this.client.request('modelProvider/list', {});
+    const selected = providers.data.find((provider) => provider.id === providers.defaultProviderId);
+    const gateway = selected?.settings.type === 'customGateway' ? selected.settings : null;
+    const auth = gateway?.auth;
+    const envKey = auth?.mode === 'environmentVariable'
+      ? auth.envKey
+      : auth?.mode === 'externallyConfigured' ? auth.envKey ?? 'OPENAI_API_KEY' : 'OPENAI_API_KEY';
+    return {
+      providerId: gateway ? selected!.id : null,
+      name: gateway ? selected!.name : 'Custom API',
+      baseUrl: gateway ? selected!.baseUrl ?? '' : '',
+      envKey,
+    };
+  }
+
+  /** Save a Codex custom gateway and make it the provider used by new Codex threads. */
+  async saveProviderEndpoint(input: CodexProviderEndpointInput): Promise<{ keyRestartPending: boolean }> {
+    const name = input.name.trim();
+    if (!name || name.length > 80) throw new Error('Provider name must be between 1 and 80 characters.');
+    const baseUrl = normalizeCodexProviderBaseUrl(input.baseUrl);
+    const wasRunning = this.client.isRunning();
+    await this.startClient();
+    const providers = await this.client.request('modelProvider/list', {});
+    const selected = providers.data.find((provider) => provider.id === providers.defaultProviderId);
+    const currentGateway = selected?.settings.type === 'customGateway' ? selected.settings : null;
+    const currentUsesMichiKey = currentGateway?.auth.mode === 'environmentVariable'
+      && currentGateway.auth.envKey === CODEX_CUSTOM_PROVIDER_KEY_ENV;
+    const envKey = input.useMichiApiKey
+      ? CODEX_CUSTOM_PROVIDER_KEY_ENV
+      : currentGateway?.auth.mode === 'environmentVariable'
+        ? currentGateway.auth.envKey
+        : currentGateway?.auth.mode === 'externallyConfigured'
+          ? currentGateway.auth.envKey ?? 'OPENAI_API_KEY'
+          : 'OPENAI_API_KEY';
+    const result = await this.client.request('modelProvider/config/write', {
+      settings: {
+        type: 'customGateway',
+        providerId: currentGateway ? selected!.id : null,
+        name,
+        baseUrl,
+        envKey,
+      },
+    });
+    await this.client.request('modelProvider/default/set', { providerId: result.provider.id });
+
+    // A key typed in Michi is injected when Codex starts. Keep a running turn
+    // on its current daemon; the idle-safe restart applies it once there are
+    // no active turns, background children or pending requests.
+    if ((input.useMichiApiKey || currentUsesMichiKey) && wasRunning) {
+      this.providerEnvironmentRestartPending = true;
+      await this.restartReplacedClient();
+    }
+    void this.refreshModels().catch(() => {});
+    return { keyRestartPending: this.providerEnvironmentRestartPending };
   }
 
   // ---- completeStructured ----------------------------------------------------

@@ -228,6 +228,39 @@ export async function saveCustomPiEndpoint(input: CustomPiEndpointInput): Promis
   return res.ok ? { ok: true } : { ok: false, error: result.error ?? `HTTP ${res.status}` };
 }
 
+export interface CodexProviderEndpointSettings {
+  providerId: string | null;
+  name: string;
+  baseUrl: string;
+  envKey: string;
+  hasApiKey: boolean;
+  keyFromEnvironment: boolean;
+}
+
+export async function fetchCodexProviderEndpoint(): Promise<CodexProviderEndpointSettings> {
+  const res = await backendFetch(`${activeBackendApiBase()}/agent/codex-provider-endpoint`);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? `Could not load Codex provider settings (${res.status}).`);
+  return body as CodexProviderEndpointSettings;
+}
+
+export async function saveCodexProviderEndpoint(input: {
+  name: string;
+  baseUrl: string;
+  apiKey?: string | null;
+}): Promise<{ ok: true; settings: CodexProviderEndpointSettings; keyRestartPending: boolean } | { ok: false; error: string }> {
+  const res = await backendFetch(`${activeBackendApiBase()}/agent/codex-provider-endpoint`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }, { mapPayload: false });
+  const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+  invalidateAgentStatus();
+  return res.ok
+    ? { ok: true, settings: body.settings as CodexProviderEndpointSettings, keyRestartPending: body.keyRestartPending === true }
+    : { ok: false, error: body.error ?? `HTTP ${res.status}` };
+}
+
 // A warm that kept nothing (a failed or incomplete answer) does not ask the
 // backend again until this passes or the connection's generation (in the key)
 // changes: a backend without the catalog runs the runtime's discovery for each

@@ -32,6 +32,7 @@ import { isAdminRequest, requireAdmin } from "./middleware/admin";
 import { requireRequestAccess } from './middleware/sessionAccess';
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from 'michi-shared';
 import { readCustomPiEndpoint } from '../services/customPiEndpoint';
+import { CODEX_CUSTOM_PROVIDER_KEY_ID } from '../services/codexProviderSettings';
 import { isWebSearchFeatureEnabled, isWebSearchProviderId } from "../services/searchProviders";
 import {
   clearWebSearchApiKey,
@@ -373,6 +374,71 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       res.json({ ok: true });
     } catch (error) {
       res.status(400).json({ ok: false, error: (error as Error).message });
+    }
+  });
+
+  router.get('/agent/codex-provider-endpoint', requireRequestAccess, async (_req, res) => {
+    if (isOwnerScopedAccess()) {
+      res.status(403).json({ error: 'Codex provider settings are managed by this backend and are unavailable in hosted mode.' });
+      return;
+    }
+    const runtime = getRuntime('codex') as (AgentRuntime & {
+      readProviderEndpoint?: () => Promise<{ providerId: string | null; name: string; baseUrl: string; envKey: string }>;
+    }) | undefined;
+    if (!runtime?.readProviderEndpoint) {
+      res.status(503).json({ error: 'Codex provider settings are unavailable. Check that the Codex runtime is enabled.' });
+      return;
+    }
+    try {
+      const settings = await runtime.readProviderEndpoint();
+      const savedKey = getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID);
+      const keyFromEnvironment = !!process.env[settings.envKey];
+      res.json({ ...settings, hasApiKey: !!savedKey || keyFromEnvironment, keyFromEnvironment });
+    } catch (error) {
+      res.status(503).json({ error: (error as Error).message || 'Could not read Codex provider settings.' });
+    }
+  });
+
+  router.post('/agent/codex-provider-endpoint', requireRequestAccess, async (req, res) => {
+    if (isOwnerScopedAccess()) {
+      res.status(403).json({ ok: false, error: 'Codex provider settings are managed by this backend and are unavailable in hosted mode.' });
+      return;
+    }
+    const runtime = getRuntime('codex') as (AgentRuntime & {
+      saveProviderEndpoint?: (input: { name: string; baseUrl: string; useMichiApiKey: boolean }) => Promise<{ keyRestartPending: boolean }>;
+      readProviderEndpoint?: () => Promise<{ providerId: string | null; name: string; baseUrl: string; envKey: string }>;
+    }) | undefined;
+    if (!runtime?.saveProviderEndpoint || !runtime.readProviderEndpoint) {
+      res.status(503).json({ ok: false, error: 'Codex provider settings are unavailable. Check that the Codex runtime is enabled.' });
+      return;
+    }
+
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const baseUrl = typeof req.body?.baseUrl === 'string' ? req.body.baseUrl.trim() : '';
+    const apiKey = req.body?.apiKey;
+    if (!name || name.length > 80 || !baseUrl) {
+      res.status(400).json({ ok: false, error: 'Enter a provider name and a full API URL.' });
+      return;
+    }
+    if (apiKey !== undefined && apiKey !== null && (typeof apiKey !== 'string' || apiKey.length > 4096)) {
+      res.status(400).json({ ok: false, error: 'API key must be text.' });
+      return;
+    }
+
+    const previousKey = getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID);
+    const nextKey = apiKey === null ? null : typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
+    if (nextKey !== undefined) storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, nextKey);
+    try {
+      const result = await runtime.saveProviderEndpoint({ name, baseUrl, useMichiApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID) });
+      const settings = await runtime.readProviderEndpoint();
+      const keyFromEnvironment = !!process.env[settings.envKey];
+      res.json({ ok: true, settings: {
+        ...settings, hasApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID) || keyFromEnvironment, keyFromEnvironment,
+      }, keyRestartPending: result.keyRestartPending });
+    } catch (error) {
+      if (nextKey !== undefined) storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, previousKey);
+      const message = (error as Error).message || 'Could not save Codex provider settings.';
+      res.status(/Base URL|API URL|Provider name|provider name/.test(message) ? 400 : 503).json({ ok: false, error: message });
     }
   });
 

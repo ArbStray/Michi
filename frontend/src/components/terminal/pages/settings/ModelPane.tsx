@@ -36,6 +36,7 @@ import { RuntimeTargetButton, type RuntimeTarget } from './RuntimeTarget';
 import { useKeyEditor } from '../../../../hooks/useKeyEditor';
 import { filterVisibleRuntimes } from '../../../../lib/runtimeVisibility';
 import { CustomEndpointRows } from './CustomEndpointRows';
+import { CodexEndpointRows } from './CodexEndpointRows';
 import { BedrockConfigPanel } from './BedrockConfigPanel';
 import { approveForMeRuntimeIds, declaredFullAccess, displayedPermissionChoice, ORDERED_PERMISSION_CHOICES, supportsChatYolo, TRUST_WITHOUT_SANDBOX_DESCRIPTION, type DeclaredFullAccess } from '../../../../lib/chatPermissionModes';
 import { chatPermissionChoiceParts, type ChatPermissionChoice, DICTATION_AUTO_LANGUAGES, DICTATION_LANGUAGES, isDictationLanguage, runtimeShortLabel } from 'michi-shared';
@@ -131,6 +132,12 @@ export function ModelPane({
         <ChoiceRows pointer={choice.pointer}>{agentStatus?.runtime === 'claude' && <ClaudePromptCacheRow />}</ChoiceRows>
         <ChoiceRows pointer={choice.pointer}>{showKiroSidecarTitles && <KiroSidecarTitleToggle />}</ChoiceRows>
       </SettingsSection>}
+      {agentStatus?.runtime === 'codex' && <ChoiceRows pointer={choice.pointer}>
+        <CodexEndpointRows onChanged={() => {
+          setEndpointRevision((revision) => revision + 1);
+          refreshAgentStatus();
+        }} />
+      </ChoiceRows>}
       <ChoiceRows pointer={choice.pointer}>{showApiKeys && provider?.id === 'amazon-bedrock' && <BedrockConfigPanel provider={provider} onChanged={refreshAgentStatus} />}</ChoiceRows>
       <ChoiceRows pointer={choice.pointer}>{crew && <SettingsSection title="Crew">{crewApp}<CrewMemorySettings apiBase={apiBase} /></SettingsSection>}</ChoiceRows>
       {agentStatus && <WebSearchControls status={agentStatus} onChanged={refreshAgentStatus} />}

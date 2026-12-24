@@ -29,6 +29,9 @@ import { approveTimeoutMs } from "./approveTimeout";
 import { probeKiroCli } from 'michi-runtime/internal/adapters/kiro/kiroCli';
 import { kiroAuth } from './kiro/kiroAuth';
 import { getProviderEnvBindings } from "./pi/piProviders";
+import { getProviderApiKey } from '../services/secrets';
+import { CODEX_CUSTOM_PROVIDER_KEY_ID } from '../services/codexProviderSettings';
+import { CODEX_CUSTOM_PROVIDER_KEY_ENV } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import type { RuntimeModelCache } from "./runtimeModelCache";
 import type { RuntimeDescriptor } from "michi-runtime/internal/contract/descriptor";
 import type { RuntimeHost } from "michi-runtime/internal/contract/host";
@@ -236,7 +239,16 @@ export function codexAdapterOptions(
             if (names === undefined) return undefined;
             return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
         },
-        spawnEnv: () => agentSpawnEnv(env),
+        spawnEnv: () => {
+            const childEnv = agentSpawnEnv(env);
+            // Codex reads provider credentials from env_key. Keep this dynamic
+            // so an idle-safe app-server restart can pick up a saved key.
+            // agentSpawnEnv intentionally strips MICHI_* backend settings;
+            // this one credential is explicitly forwarded to Codex.
+            const key = env[CODEX_CUSTOM_PROVIDER_KEY_ENV]?.trim() || getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID);
+            if (key) childEnv[CODEX_CUSTOM_PROVIDER_KEY_ENV] = key;
+            return childEnv;
+        },
         rpcTimeoutMs: parseInt(env.MICHI_CODEX_RPC_TIMEOUT_MS ?? "30000", 10),
         initTimeoutMs: parseInt(env.MICHI_CODEX_INIT_TIMEOUT_MS ?? "30000", 10),
         approveTimeoutMs: approveTimeoutMs(env),

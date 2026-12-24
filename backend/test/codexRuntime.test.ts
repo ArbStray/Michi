@@ -16,6 +16,9 @@ import {
   type CodexAdapterOptions,
 } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import { codexAdapterOptions } from '../src/agents/runtimeFactories';
+import { storeProviderApiKey } from '../src/services/secrets';
+import { CODEX_CUSTOM_PROVIDER_KEY_ID } from '../src/services/codexProviderSettings';
+import { CODEX_CUSTOM_PROVIDER_KEY_ENV } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import type { CodexAppServerClient } from 'michi-runtime/internal/adapters/codex/CodexAppServerClient';
 import type { AgentToolBridge } from '../src/agents/toolBridge';
 import { fakeMcpRegistry, type FakeMcpRegistry } from './helpers/fakeMcpRegistry';
@@ -163,6 +166,61 @@ test('codexAdapterOptions parses the environment as the adapter did; the title d
   assert.equal(parsed.approveTimeoutMs, 7);
   assert.equal(codexAdapterOptions({ host }, { MICHI_APPROVE_TIMEOUT_MS: 'soon' }).approveTimeoutMs, 300_000);
   assert.equal(parsed.maxConcurrent, 2);
+});
+
+test('Codex provider settings write a custom gateway and select it for future threads', async (t) => {
+  const calls: Array<{ method: string; params: any }> = [];
+  const client = makeStubClient({ request: async (method: string, params: any) => {
+    calls.push({ method, params });
+    if (method === 'modelProvider/list') return {
+      data: [{ id: 'openai', name: 'OpenAI', canEdit: false, baseUrl: null, settings: { type: 'openai' } }],
+      defaultProviderId: 'openai', canChangeDefault: true,
+    };
+    if (method === 'modelProvider/config/write') return { provider: {
+      id: 'michi-custom', name: params.settings.name, canEdit: true, baseUrl: params.settings.baseUrl,
+      settings: { type: 'customGateway', auth: { mode: 'environmentVariable', envKey: params.settings.envKey } },
+    } };
+    return {};
+  } });
+  const runtime = makeRuntime({ request: client.request.bind(client) });
+  t.after(() => runtime.shutdown());
+
+  await runtime.saveProviderEndpoint({ name: 'My gateway', baseUrl: 'https://models.example/v1/', useMichiApiKey: false });
+  assert.deepEqual(calls.slice(0, 3), [
+    { method: 'modelProvider/list', params: {} },
+    { method: 'modelProvider/config/write', params: { settings: {
+      type: 'customGateway', providerId: null, name: 'My gateway',
+      baseUrl: 'https://models.example/v1', envKey: 'OPENAI_API_KEY',
+    } } },
+    { method: 'modelProvider/default/set', params: { providerId: 'michi-custom' } },
+  ]);
+});
+
+test('Codex provider settings reject URLs with embedded credentials before writing configuration', async (t) => {
+  const calls: string[] = [];
+  const runtime = makeRuntime({ request: async (method: string) => { calls.push(method); return {}; } });
+  t.after(() => runtime.shutdown());
+  await assert.rejects(runtime.saveProviderEndpoint({
+    name: 'Unsafe', baseUrl: 'https://user:secret@models.example/v1', useMichiApiKey: false,
+  }), /cannot include credentials/);
+  assert.deepEqual(calls, []);
+});
+
+test('Codex app-server environment reads the saved provider key dynamically', (t) => {
+  const previous = process.env[CODEX_CUSTOM_PROVIDER_KEY_ENV];
+  delete process.env[CODEX_CUSTOM_PROVIDER_KEY_ENV];
+  t.after(() => {
+    storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, null);
+    if (previous === undefined) delete process.env[CODEX_CUSTOM_PROVIDER_KEY_ENV];
+    else process.env[CODEX_CUSTOM_PROVIDER_KEY_ENV] = previous;
+  });
+  storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, 'synthetic-provider-key');
+  const options = codexAdapterOptions({ host: michiTestHost() }, {});
+  assert.equal(options.spawnEnv?.()[CODEX_CUSTOM_PROVIDER_KEY_ENV], 'synthetic-provider-key');
+  const environmentOptions = codexAdapterOptions({ host: michiTestHost() }, { [CODEX_CUSTOM_PROVIDER_KEY_ENV]: 'environment-key' });
+  assert.equal(environmentOptions.spawnEnv?.()[CODEX_CUSTOM_PROVIDER_KEY_ENV], 'environment-key', 'backend environment overrides the saved key');
+  storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, null);
+  assert.equal(options.spawnEnv?.()[CODEX_CUSTOM_PROVIDER_KEY_ENV], undefined);
 });
 
 for (const [label, value, deadlineMs] of [
