@@ -325,6 +325,17 @@ describe('Codex collaboration modes', () => {
     });
   });
 
+  it('uses a model selected on a live session on its next turn', async (t) => {
+    const { server, runtime } = codexRuntime(t);
+    const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+
+    await session.setModel('deepseek-model');
+
+    const next = await runTurn(server, session);
+    assert.equal(next.turnStart.params.model, 'deepseek-model');
+  });
+
   it('refuses unknown modes and modes for the restricted assistant', async (t) => {
     const { runtime } = codexRuntime(t);
     const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'test-model' }) as CodexSession;

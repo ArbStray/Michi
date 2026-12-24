@@ -498,6 +498,11 @@ export class CodexSession implements AgentSession {
     return this.history;
   }
 
+  /** `turn/start` carries the selected model, so an idle session can switch without reopening its thread. */
+  async setModel(modelId: string): Promise<void> {
+    this.currentModelId = modelId;
+  }
+
   getPendingAssistant(): string | undefined {
     return this.pendingAssistantBuf?.join('');
   }
