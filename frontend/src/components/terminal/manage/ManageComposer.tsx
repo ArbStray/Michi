@@ -263,7 +263,11 @@ function ScopedManageComposer({
   );
   const setDraft = useCallback(({ value, mentions }: ComposerDraft) => {
     const slash = draftRef.current.slash;
-    storeDraft({ value, mentions, ...(slash && keepsSlashPick(value, slash.entry.name) ? { slash } : {}) });
+    storeDraft({
+      value,
+      mentions,
+      ...(slash && keepsSlashPick(value, slash.entry.name, mentions, slash.entry.skill?.id) ? { slash } : {}),
+    });
   }, [storeDraft]);
   const inputRef = useRef<MentionEditorHandle>(null);
   const submittingRef = useRef(false);
@@ -620,7 +624,7 @@ function ScopedManageComposer({
             ...bindingMeta,
             ...slashMeta,
             ...(attachmentsForSend.length > 0 ? { attachments: attachmentsForSend.map((a) => ({ ...a })) } : {}),
-            displayText: raw,
+            displayText: submitDraft.value.trim(),
             mentions: mentionsForMeta,
           }
         : undefined;

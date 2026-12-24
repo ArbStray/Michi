@@ -656,7 +656,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
         ? nextOrUpdater(latestDraftRef.current)
         : nextOrUpdater;
       const pick = slashPickRef.current;
-      if (pick && !keepsSlashPick(next.value, pick.entry.name)) slashPickRef.current = null;
+      if (pick && !keepsSlashPick(next.value, pick.entry.name, next.mentions, pick.entry.skill?.id)) slashPickRef.current = null;
       persistComposerDraft(next, latestQuotedTextRef.current);
     },
     [persistComposerDraft],
@@ -2794,7 +2794,7 @@ function TPane({ nodeId, contentMaxWidth, embedded = false, draftRequest = null,
       ...(submitQuotedText && submitQuoteSource ? { quoteSource: submitQuoteSource } : {}),
       attachments: attachmentsForSend.length > 0 ? attachmentsForSend.map(a => ({ ...a })) : undefined,
       comments: pending.length > 0 ? pending.map(c => ({ ...c })) : undefined,
-      displayText: text,
+      displayText: skillPicked ? submitDraft.value.trim() : text,
       mentions: submitDraft.mentions.length > 0
         ? submitDraft.mentions.map(m => ({ kind: m.kind, refId: m.refId, label: m.label }))
         : undefined,

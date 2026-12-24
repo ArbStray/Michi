@@ -691,6 +691,10 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
           allow: ({ state, range }) => mentionMayStartAfter(state.doc.textBetween(Math.max(0, range.from - 1), range.from, undefined, '\ufffc')),
           items: ({ query }) => {
             mentionQueryRef.current = query;
+            // @ is the skill picker wherever slashEntries are supplied. The
+            // first composer in a new workspace has no focused chat pane to
+            // warm this catalog, so ask for it as soon as @ opens.
+            if (slashEntriesRef.current) onSlashOpenRef.current?.();
             const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
             return buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current(), slashEntriesRef.current);
           },
@@ -919,16 +923,17 @@ const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>(functi
   });
   editorRef.current = editor ?? null;
 
-  // The directory answered while the @ menu is open: its rows take the pages, for the same query.
+  // The page or skill directory answered while the @ menu is open: rebuild
+  // the rows for the same query without making the user close and reopen it.
   const pageDirectory = useResource<unknown>(pageSource ? pageDirectoryKey(pageSource.backendConnectionId, pageSource.workspaceId) : '').data;
   useEffect(() => {
     const query = mentionQueryRef.current;
-    if (!pageDirectory || query === null || !popupRef.current) return;
+    if (query === null || !popupRef.current) return;
     const { sameTree, crossTree } = mentionCandidatesRef.current?.() ?? NO_MENTION_CANDIDATES;
     const items = buildAtMentionItems(query, contextsRef.current, sameTree, currentNodeIdRef.current, crossTree, readPagesRef.current(), slashEntriesRef.current);
     setSelected(0);
     setPopup((current) => (current ? { ...current, items } : current));
-  }, [pageDirectory]);
+  }, [pageDirectory, slashEntries]);
 
   // External → editor: re-sync only when the incoming props differ from what we
   // last emitted/applied (draft restore, clear-on-send, history redo). Guard

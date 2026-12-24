@@ -72,10 +72,21 @@ vi.mock('../../MentionEditor', () => ({
     const { value, onChange } = props;
     React.useImperativeHandle(ref, () => ({ focus: editorFocus, editor: null }));
     return (
-      <textarea
-        value={value}
-        onChange={(e) => onChange({ value: e.target.value, mentions: [] })}
-      />
+      <>
+        <textarea
+          value={value}
+          onChange={(e) => onChange({ value: e.target.value, mentions: [] })}
+        />
+        <button type="button" data-testid="pick-at-skill" onClick={() => {
+          props.onSlashPick?.({
+            name: 'review', source: 'skill', takesArgs: true, sourceLabel: 'Michi',
+            skill: { id: 'library:review', name: 'review', origin: 'library' },
+          });
+          onChange({ value: '@review check this', mentions: [{
+            start: 0, end: 7, kind: 'skill', refId: 'library:review', label: 'review',
+          }] });
+        }}>pick @review</button>
+      </>
     );
   }),
 }));
@@ -169,6 +180,24 @@ describe('ManageComposer', () => {
       'digest-1', 'Explain this', expect.objectContaining({
         runtimeId: 'codex', modelId: 'test-model', reasoning: 'high', displayText: 'Explain this',
       }), expect.any(Object),
+    ));
+  });
+
+  it('runs an @ skill on the first message of a workspace and keeps its exact pick', async () => {
+    storeState.agentStatus = { runtime: 'kiro', capabilities: {} };
+    render(<ManageComposer workspaceId="ws1" onSubmitted={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('pick-at-skill'));
+    fireEvent.click(screen.getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(
+      'new-node-id', '/review check this', expect.objectContaining({
+        displayText: '@review check this',
+        slashRuntimeId: 'kiro',
+        slash: expect.objectContaining({
+          runtimeId: 'kiro',
+          entry: expect.objectContaining({ skill: expect.objectContaining({ id: 'library:review' }) }),
+        }),
+        mentions: [{ kind: 'skill', refId: 'library:review', label: 'review' }],
+      }),
     ));
   });
 

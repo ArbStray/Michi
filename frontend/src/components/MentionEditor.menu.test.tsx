@@ -1,9 +1,10 @@
-import { createRef } from 'react';
+import { createRef, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MentionEditor, { type MentionEditorHandle } from './MentionEditor';
 import { buildSlashEntries, type SlashEntry } from '../state/slashEntries';
 import type { ChatNodeState } from '../state/chatTypes';
+import type { MentionRecord } from '../lib/mentions';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -62,6 +63,31 @@ describe('Composer autocomplete menus', () => {
     await act(async () => { ref.current!.editor!.commands.insertContent('@'); });
     await waitFor(() => expect(screen.getByText('Release plan')).toBeTruthy());
     expect(getMentionCandidates).toHaveBeenCalledOnce();
+  });
+
+  it('loads and refreshes skills when @ opens before a new workspace has any chat', async () => {
+    const ref = createRef<MentionEditorHandle>();
+    const onSlashOpen = vi.fn();
+    const onSlashPick = vi.fn();
+    const loadedEntries = buildSlashEntries({
+      runtimeId: 'kiro',
+      catalog: { commands: [], skills: [{
+        id: 'library:review', name: 'review', origin: 'library', description: 'Review a change',
+        userInvocable: true, modelInvocable: true, enabled: true,
+      }] },
+    }).filter((entry) => entry.source === 'skill');
+    function FreshWorkspaceComposer() {
+      const [entries, setEntries] = useState<readonly SlashEntry[]>([]);
+      const [draft, setDraft] = useState<{ value: string; mentions: MentionRecord[] }>({ value: '', mentions: [] });
+      return <MentionEditor ref={ref} value={draft.value} mentions={draft.mentions} onChange={setDraft} currentNodeId="__manage__"
+        artifacts={[]} onSubmit={() => {}} slashEntries={entries}
+        onSlashOpen={() => { onSlashOpen(); setEntries(loadedEntries); }} onSlashPick={onSlashPick} />;
+    }
+    render(<FreshWorkspaceComposer />);
+    await waitFor(() => expect(ref.current?.editor).toBeTruthy());
+    await act(async () => { ref.current!.editor!.commands.insertContent('@'); });
+    expect(await screen.findByRole('option', { name: /review/i })).toBeTruthy();
+    expect(onSlashOpen).toHaveBeenCalled();
   });
 
   it('lists /names only, describes the highlighted row beside them, tags a skill sharing a command\'s name, and records the pick', async () => {

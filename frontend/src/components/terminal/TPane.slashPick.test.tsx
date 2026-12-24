@@ -78,6 +78,13 @@ vi.mock('../MentionEditor', () => ({
           onChange={(event) => props.onChange({ value: event.target.value, mentions: [] })} />
         <button type="button" data-testid="pick-skill" onClick={() => props.onSlashPick?.(
           (props.slashEntries as SlashEntry[]).find((entry) => entry.source === 'skill' && entry.name === pickName))}>pick</button>
+        <button type="button" data-testid="pick-at-skill" onClick={() => {
+          const entry = (props.slashEntries as SlashEntry[]).find((candidate) => candidate.source === 'skill' && candidate.name === pickName);
+          props.onSlashPick?.(entry);
+          props.onChange({ value: `@${pickName} why`, mentions: [{
+            start: 0, end: pickName.length + 1, kind: 'skill', refId: entry!.skill!.id, label: pickName,
+          }] });
+        }}>pick @</button>
         <button type="button" data-testid="editor-submit" onClick={() => props.onSubmit?.({ branch: false })}>submit</button>
       </>
     );
@@ -124,6 +131,19 @@ describe('TPane / menu picks', () => {
     // The pane's composer binding goes to every child (F-1), here the default runtime.
     expect(fanoutBranchesFn).toHaveBeenCalledWith('n1', ['auth', 'billing'], expect.anything(), expect.objectContaining({ runtimeId: 'kiro' }));
     expect(sendMessageFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an @ skill pick and its visible chip text in an existing conversation', async () => {
+    pickName = 'context';
+    render(<TPane nodeId="n1" />);
+    await act(async () => {
+      fireEvent.click(await screen.findByTestId('pick-at-skill'));
+      fireEvent.click(screen.getByTestId('editor-submit'));
+    });
+    expect(sendMessageFn).toHaveBeenCalledWith('n1', '/context why', expect.objectContaining({
+      displayText: '@context why', slash: skillPick('context'),
+      mentions: [{ kind: 'skill', refId: 'library:context', label: 'context' }],
+    }));
   });
 
   it('keeps the pick through the queue, a restore and a rejected send, and drops it once the text leaves its /name', async () => {

@@ -259,9 +259,15 @@ export function pickedSlashEntry(pick: SlashPick | undefined, runtimeId: string 
   return pick && pick.runtimeId === runtimeId ? pick.entry : undefined;
 }
 
-/** Whether `text` still starts with the `/name` a row was picked for, so the pick stands. */
-export function keepsSlashPick(text: string, name: string): boolean {
-  return text.startsWith(`/${name}`) && /^(\s|$)/.test(text.slice(name.length + 1));
+/** Whether a draft still contains the picked `/name` or its exact @ skill chip. */
+export function keepsSlashPick(
+  text: string,
+  name: string,
+  mentions: readonly { kind: string; refId: string }[] = [],
+  skillId?: string,
+): boolean {
+  return (text.startsWith(`/${name}`) && /^(\s|$)/.test(text.slice(name.length + 1)))
+    || (!!skillId && mentions.some((mention) => mention.kind === 'skill' && mention.refId === skillId));
 }
 
 /**
