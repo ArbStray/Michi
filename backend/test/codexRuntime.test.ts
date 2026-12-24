@@ -196,6 +196,30 @@ test('Codex provider settings write a custom gateway and select it for future th
   ]);
 });
 
+test('clearing a Michi-saved Codex key restores the provider environment variable', async (t) => {
+  const writes: any[] = [];
+  const client = makeStubClient({ isRunning: () => false, request: async (method: string, params: any) => {
+    if (method === 'modelProvider/list') return {
+      data: [{ id: 'team-gateway', name: 'Team gateway', canEdit: true, baseUrl: 'https://models.example/v1',
+        settings: { type: 'customGateway', auth: { mode: 'environmentVariable', envKey: CODEX_CUSTOM_PROVIDER_KEY_ENV } } }],
+      defaultProviderId: 'team-gateway', canChangeDefault: true,
+    };
+    if (method === 'modelProvider/config/write') {
+      writes.push(params.settings);
+      return { provider: { id: 'team-gateway', name: params.settings.name, canEdit: true,
+        baseUrl: params.settings.baseUrl, settings: { type: 'customGateway', auth: { mode: 'environmentVariable', envKey: params.settings.envKey } } } };
+    }
+    return {};
+  } });
+  const runtime = makeRuntime({ request: client.request.bind(client), isRunning: client.isRunning.bind(client) });
+  t.after(() => runtime.shutdown());
+
+  await runtime.saveProviderEndpoint({
+    name: 'Team gateway', baseUrl: 'https://models.example/v1', useMichiApiKey: false, fallbackEnvKey: 'TEAM_API_KEY',
+  });
+  assert.equal(writes[0]?.envKey, 'TEAM_API_KEY');
+});
+
 test('Codex provider settings reject URLs with embedded credentials before writing configuration', async (t) => {
   const calls: string[] = [];
   const runtime = makeRuntime({ request: async (method: string) => { calls.push(method); return {}; } });

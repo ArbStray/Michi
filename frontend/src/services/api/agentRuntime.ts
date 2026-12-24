@@ -234,6 +234,7 @@ export interface CodexProviderEndpointSettings {
   baseUrl: string;
   envKey: string;
   hasApiKey: boolean;
+  hasSavedApiKey: boolean;
   keyFromEnvironment: boolean;
 }
 

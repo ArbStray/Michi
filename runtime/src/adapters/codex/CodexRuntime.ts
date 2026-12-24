@@ -268,6 +268,8 @@ export interface CodexProviderEndpointInput {
   name: string;
   baseUrl: string;
   useMichiApiKey: boolean;
+  /** The previous provider env key to restore after clearing a Michi-saved key. */
+  fallbackEnvKey?: string | null;
 }
 
 function normalizeCodexProviderBaseUrl(raw: unknown): string {
@@ -1587,6 +1589,8 @@ export class CodexRuntime implements AgentRuntime {
       && currentGateway.auth.envKey === CODEX_CUSTOM_PROVIDER_KEY_ENV;
     const envKey = input.useMichiApiKey
       ? CODEX_CUSTOM_PROVIDER_KEY_ENV
+      : currentUsesMichiKey && input.fallbackEnvKey
+        ? input.fallbackEnvKey
       : currentGateway?.auth.mode === 'environmentVariable'
         ? currentGateway.auth.envKey
         : currentGateway?.auth.mode === 'externallyConfigured'

@@ -31,8 +31,13 @@ import { isOwnerScopedAccess, requestOwnerUserId } from "../services/accessPolic
 import { isAdminRequest, requireAdmin } from "./middleware/admin";
 import { requireRequestAccess } from './middleware/sessionAccess';
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from 'michi-shared';
+import { CODEX_CUSTOM_PROVIDER_KEY_ENV } from 'michi-runtime/internal/adapters/codex/CodexRuntime';
 import { readCustomPiEndpoint } from '../services/customPiEndpoint';
-import { CODEX_CUSTOM_PROVIDER_KEY_ID } from '../services/codexProviderSettings';
+import {
+  CODEX_CUSTOM_PROVIDER_KEY_ID,
+  readCodexProviderKeyEnvFallback,
+  writeCodexProviderKeyEnvFallback,
+} from '../services/codexProviderSettings';
 import { isWebSearchFeatureEnabled, isWebSearchProviderId } from "../services/searchProviders";
 import {
   clearWebSearchApiKey,
@@ -393,7 +398,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       const settings = await runtime.readProviderEndpoint();
       const savedKey = getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID);
       const keyFromEnvironment = !!process.env[settings.envKey];
-      res.json({ ...settings, hasApiKey: !!savedKey || keyFromEnvironment, keyFromEnvironment });
+      res.json({ ...settings, hasApiKey: !!savedKey || keyFromEnvironment, hasSavedApiKey: !!savedKey, keyFromEnvironment });
     } catch (error) {
       res.status(503).json({ error: (error as Error).message || 'Could not read Codex provider settings.' });
     }
@@ -405,7 +410,7 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
       return;
     }
     const runtime = getRuntime('codex') as (AgentRuntime & {
-      saveProviderEndpoint?: (input: { name: string; baseUrl: string; useMichiApiKey: boolean }) => Promise<{ keyRestartPending: boolean }>;
+      saveProviderEndpoint?: (input: { name: string; baseUrl: string; useMichiApiKey: boolean; fallbackEnvKey?: string | null }) => Promise<{ keyRestartPending: boolean }>;
       readProviderEndpoint?: () => Promise<{ providerId: string | null; name: string; baseUrl: string; envKey: string }>;
     }) | undefined;
     if (!runtime?.saveProviderEndpoint || !runtime.readProviderEndpoint) {
@@ -429,11 +434,20 @@ export function setupAgentRoutes(opts?: AgentRouteOptions): Router {
     const nextKey = apiKey === null ? null : typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined;
     if (nextKey !== undefined) storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, nextKey);
     try {
-      const result = await runtime.saveProviderEndpoint({ name, baseUrl, useMichiApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID) });
+      const previousSettings = await runtime.readProviderEndpoint();
+      const storedFallbackEnvKey = readCodexProviderKeyEnvFallback();
+      const fallbackEnvKey = previousSettings.envKey === CODEX_CUSTOM_PROVIDER_KEY_ENV
+        ? process.env[CODEX_CUSTOM_PROVIDER_KEY_ENV] ? previousSettings.envKey : storedFallbackEnvKey
+        : previousSettings.envKey;
+      const useMichiApiKey = !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID);
+      const result = await runtime.saveProviderEndpoint({ name, baseUrl, useMichiApiKey, fallbackEnvKey });
+      if (useMichiApiKey) writeCodexProviderKeyEnvFallback(fallbackEnvKey);
+      else writeCodexProviderKeyEnvFallback(null);
       const settings = await runtime.readProviderEndpoint();
       const keyFromEnvironment = !!process.env[settings.envKey];
       res.json({ ok: true, settings: {
-        ...settings, hasApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID) || keyFromEnvironment, keyFromEnvironment,
+        ...settings, hasApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID) || keyFromEnvironment,
+        hasSavedApiKey: !!getProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID), keyFromEnvironment,
       }, keyRestartPending: result.keyRestartPending });
     } catch (error) {
       if (nextKey !== undefined) storeProviderApiKey(CODEX_CUSTOM_PROVIDER_KEY_ID, previousKey);
