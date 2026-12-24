@@ -50,6 +50,9 @@ export function codexTurnStartParams(turn: {
     ...turn.policy,
     threadId: turn.threadId,
     input: turn.input,
+    // Keep every turn on the model selected for its session. A resumed thread
+    // can retain an older model unless the turn overrides it explicitly.
+    ...(turn.modelId ? { model: turn.modelId } : {}),
     ...(turn.effort ? { effort: turn.effort } : {}),
     // Codex keeps it for the thread's later turns too; every turn sends its own.
     ...(turn.serviceTier ? { serviceTier: turn.serviceTier } : {}),

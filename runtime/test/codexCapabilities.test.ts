@@ -299,16 +299,18 @@ describe('Codex collaboration modes', () => {
     assert.deepEqual(await runtime.listModes(''), []);
   });
 
-  it('sends the chosen mode with every later turn, and nothing before one is chosen', async (t) => {
+  it('sends the selected model on every turn and the chosen mode when one is set', async (t) => {
     const { server, runtime } = codexRuntime(t);
     const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'test-model', reasoning: 'low' }) as CodexSession;
     const plain = await runTurn(server, session);
+    assert.equal(plain.turnStart.params.model, 'test-model');
     assert.equal('collaborationMode' in plain.turnStart.params, false);
     assert.equal(session.currentModeId, null);
 
     await session.setMode('plan');
     assert.equal(session.currentModeId, 'plan');
     const plan = await runTurn(server, session);
+    assert.equal(plan.turnStart.params.model, 'test-model');
     assert.deepEqual(plan.turnStart.params.collaborationMode, {
       mode: 'plan', settings: { model: 'test-model', reasoning_effort: 'low', developer_instructions: null },
     });
