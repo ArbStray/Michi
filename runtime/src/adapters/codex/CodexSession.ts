@@ -116,6 +116,8 @@ export interface CodexSessionDeps {
   firstTurnPrefix?: string;
   effort?: string | null;
   model?: string | null;
+  /** Model on a native thread before resume/fork; undefined for a fresh thread. */
+  resumedModel?: string | null;
   generateTitleOnFirstTurn?: boolean;
   /**
    * Cheap model for the pre-turn title thread (e.g. `gpt-5.6-luna`). When
@@ -189,6 +191,8 @@ export class CodexSession implements AgentSession {
    */
   public currentModeId: string | null = null;
   public currentModelId: string | null;
+  private hasNativeHistory: boolean;
+  private modelChangeNeedsCompaction: boolean;
   /** Assistant text accumulated during the in-flight turn, exposed via
    *  getPendingAssistant() for auto-branch ancestor "in progress" stitching.
    *  Non-null only between turn start and the finally block. */
@@ -451,6 +455,8 @@ export class CodexSession implements AgentSession {
     this.firstTurnPrefix = deps.firstTurnPrefix ?? '';
     this.effort = deps.effort ?? null;
     this.currentModelId = deps.model ?? null;
+    this.hasNativeHistory = deps.resumedModel !== undefined;
+    this.modelChangeNeedsCompaction = !!deps.resumedModel && deps.resumedModel !== this.currentModelId;
 
     // Run-specific fields
     this.owner = deps.owner ?? interactiveOwner(deps.nodeId);
@@ -500,6 +506,7 @@ export class CodexSession implements AgentSession {
 
   /** `turn/start` carries the selected model, so an idle session can switch without reopening its thread. */
   async setModel(modelId: string): Promise<void> {
+    if (modelId !== this.currentModelId && this.hasNativeHistory) this.modelChangeNeedsCompaction = true;
     this.currentModelId = modelId;
   }
 
@@ -559,6 +566,17 @@ export class CodexSession implements AgentSession {
         yield { kind: 'retry_end' };
       }
       controller.signal.throwIfAborted();
+      if (this.modelChangeNeedsCompaction && this.currentModelId) {
+        // Codex auto-compacts a downshift with the PREVIOUS model. A gateway
+        // may no longer route it after an API/key change. Compact explicitly
+        // with the selected model before admitting the new prompt instead.
+        await abortable(this.selectCompactionModel(this.currentModelId), controller.signal);
+        const compact = await this.compactNativeTurn();
+        controller.signal.throwIfAborted();
+        if (!compact.completed) throw new Error(`Could not compact the conversation with the selected model: ${compact.detail ?? 'unknown failure'} Original thread retained.`);
+        this.modelChangeNeedsCompaction = false;
+        this.armNativeTurnIdReady(controller);
+      }
       await this.refreshAgentRunTools(controller.signal);
       const turnGuard = this.interactive ? this.approvals.turnGuard(this.owner, this.ownerUserId) : 'none';
       if (turnGuard === 'readonly') {
@@ -653,6 +671,7 @@ export class CodexSession implements AgentSession {
       this.activeTurnThreadIds.add(this.threadId);
       this.parentTurnSeq += 1;
       this.nativeSettled = false;
+      this.hasNativeHistory = true;
       this.publishIdleChildCompletions();
       const nativeCompletion = new Promise<{ ok: true }>((resolve) => {
         this.settleNativeTurn = () => resolve({ ok: true });
@@ -961,6 +980,19 @@ export class CodexSession implements AgentSession {
       return { started: false, detail: 'Codex has no live session to compact.' };
     }
     await this.acquireTurnLock('idle_compaction');
+    try {
+      return await this.compactNativeTurn();
+    } finally {
+      this.cancelRequested = false;
+      this.releaseTurnLock();
+    }
+  }
+
+  /** The caller owns the queue for the entire compaction and any following user turn. */
+  private async compactNativeTurn(): Promise<CompactResult> {
+    const previousOwner = this.queueOwner;
+    this.queueOwner = 'idle_compaction';
+    this.activeTurnThreadIds.add(this.threadId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       this.nativeSettled = false;
@@ -977,6 +1009,7 @@ export class CodexSession implements AgentSession {
       }
 
       let usage: number | undefined;
+      let failure: string | undefined;
       let stopReason: string | undefined;
       let timedOut = false;
       let deadline = new Promise<'timeout'>((resolve) => {
@@ -997,10 +1030,11 @@ export class CodexSession implements AgentSession {
         }
         if (ev === null) break;
         if (ev.kind === 'context_usage') usage = ev.contextUsagePercentage;
+        else if (ev.kind === 'runtime_error') failure = ev.error;
         else if (ev.kind === 'turn_end') { stopReason = ev.stopReason; break; }
       }
       if (timedOut || !stopReason || stopReason === 'error' || stopReason === 'cancelled') {
-        return { started: false, detail: 'Codex compaction failed.' };
+        return { started: false, detail: failure ?? 'Codex compaction failed.' };
       }
       return {
         started: true,
@@ -1018,8 +1052,21 @@ export class CodexSession implements AgentSession {
       this.settleNativeTurn = null;
       this.activeNativeTurnId = null;
       this.nativeTurnIds.clear();
+      this.activeTurnThreadIds.delete(this.threadId);
+      this.queueOwner = previousOwner;
       this.touch();
-      this.releaseTurnLock();
+    }
+  }
+
+  private async selectCompactionModel(model: string): Promise<void> {
+    const params = { threadId: this.threadId, model };
+    try {
+      await this.client.request('thread/settings/update', params);
+    } catch (error) {
+      if (!(error instanceof CodexRpcError)
+        || (error.code !== -32601 && !error.rpcMessage.includes('unknown variant `thread/settings/update`'))) throw error;
+      // Older supported app-servers update a loaded thread via resume instead.
+      await this.client.request('thread/resume', params);
     }
   }
 

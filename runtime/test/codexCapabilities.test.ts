@@ -33,6 +33,10 @@ interface FakeOptions {
   rejectForkAnchor?: boolean;
   /** account/read rejects with this. */
   accountError?: Error;
+  nativeModel?: string;
+  holdCompaction?: boolean;
+  compactFailure?: boolean;
+  settingsError?: Error;
 }
 
 function fakeAppServer(options: FakeOptions = {}) {
@@ -40,6 +44,8 @@ function fakeAppServer(options: FakeOptions = {}) {
   const turnIds = new Map<string, string>();
   const handlers = new Map<string, Set<(method: string, params: Record<string, unknown>) => void>>();
   const turns = new Map<string, string[]>();
+  const models = new Map<string, string>();
+  const compactionModels: Array<string | undefined> = [];
   let threads = 0;
   let shutdowns = 0;
   const emit = (threadId: string, method: string, params: Record<string, unknown>) => {
@@ -59,8 +65,31 @@ function fakeAppServer(options: FakeOptions = {}) {
             { name: 'Plan', mode: 'plan', model: null, reasoning_effort: 'medium' },
             { name: 'Default', mode: 'default', model: null, reasoning_effort: null },
           ] };
-        case 'thread/start':
-          return { thread: { id: `thread-${++threads}` } };
+        case 'thread/start': {
+          const id = `thread-${++threads}`;
+          models.set(id, params.model);
+          return { thread: { id } };
+        }
+        case 'thread/read':
+          return { thread: { id: params.threadId, model: options.nativeModel ?? null } };
+        case 'thread/settings/update':
+          if (options.settingsError) throw options.settingsError;
+          models.set(params.threadId, params.model);
+          return {};
+        case 'thread/compact/start': {
+          const id = `compact-${requests.length}`;
+          turnIds.set(params.threadId, id);
+          compactionModels.push(models.get(params.threadId));
+          emit(params.threadId, 'turn/started', { threadId: params.threadId, turn: { id } });
+          if (!options.holdCompaction) setImmediate(() => emit(params.threadId, 'turn/completed', { threadId: params.threadId, turn: {
+            id, status: options.compactFailure ? 'failed' : 'completed',
+            ...(options.compactFailure ? { error: { message: 'selected model cannot compact' } } : {}),
+          } }));
+          return {};
+        }
+        case 'turn/interrupt':
+          setImmediate(() => emit(params.threadId, 'turn/completed', { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } }));
+          return {};
         case 'thread/fork': {
           if (params.lastTurnId && options.rejectForkAnchor) throw new CodexRpcError(method, -32602, 'unknown field lastTurnId');
           const source = turns.get(params.threadId) ?? [];
@@ -70,6 +99,7 @@ function fakeAppServer(options: FakeOptions = {}) {
           return { thread: { id, turns: copied.map(id => ({ id })) } };
         }
         case 'thread/resume':
+          models.set(params.threadId, params.model);
           return { thread: { id: params.threadId }, collaborationMode: options.resumeMode === undefined || options.resumeMode === null
             ? null : { mode: options.resumeMode, settings: { model: 'test-model', reasoning_effort: null, developer_instructions: null } } };
         case 'turn/start': {
@@ -107,6 +137,7 @@ function fakeAppServer(options: FakeOptions = {}) {
     shutdowns: () => shutdowns,
     turnStarts,
     turns,
+    compactionModels,
     count: (method: string) => requests.filter((r) => r.method === method).length,
     endTurn: (threadId: string) => emit(threadId, 'turn/completed', { threadId, turn: { id: turnIds.get(threadId), status: 'completed' } }),
   };
@@ -334,6 +365,89 @@ describe('Codex collaboration modes', () => {
 
     const next = await runTurn(server, session);
     assert.equal(next.turnStart.params.model, 'deepseek-model');
+    const compact = server.requests.findIndex(r => r.method === 'thread/compact/start');
+    assert.ok(compact > 0, 'compact existing history before a downshift can call the unavailable old model');
+    assert.deepEqual(server.requests[compact - 1], {
+      method: 'thread/settings/update', params: { threadId: session.threadId, model: 'deepseek-model' },
+    });
+    assert.ok(compact < server.requests.indexOf(next.turnStart), 'admit the user prompt after compaction');
+    assert.deepEqual(server.compactionModels, ['deepseek-model']);
+    await runTurn(server, session);
+    assert.equal(server.count('thread/compact/start'), 1, 'only compact once for a model change');
+  });
+
+  it('compacts with the selected model when resuming a thread from another model', async (t) => {
+    const node = { id: 'chat-resume', workspace_id: '', kind: 'chat', status: 'idle', runtime_id: 'codex', external_session_id: 'old-thread' };
+    const { server, runtime } = codexRuntime(t, { nativeModel: 'gpt-model', host: createDefaultHost({ logLevel: 'silent', nodes: [node] }) });
+    const session = await runtime.loadSession({ sessionId: node.id, cwd: os.tmpdir(), model: 'deepseek-model' }) as CodexSession;
+    await runTurn(server, session);
+    assert.equal(server.count('thread/compact/start'), 1, 'a resumed downshift must not rely on the old model either');
+  });
+
+  it('compacts a fork from another model but leaves an unchanged resumed model alone', async (t) => {
+    const node = { id: 'chat-resume', workspace_id: '', kind: 'chat', status: 'idle', runtime_id: 'codex', external_session_id: 'old-thread' };
+    const { server, runtime } = codexRuntime(t, { nativeModel: 'gpt-model', host: createDefaultHost({ logLevel: 'silent', nodes: [node] }) });
+    const session = await runtime.loadSession({ sessionId: node.id, cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+    assert.equal(server.count('thread/compact/start'), 0);
+    const fork = await runtime.forkSession({ sessionId: 'fork', cwd: os.tmpdir(), model: 'deepseek-model', sourceNativeSessionId: session.threadId }) as CodexSession;
+    await runTurn(server, fork);
+    assert.deepEqual(server.compactionModels, ['deepseek-model']);
+  });
+
+  it('keeps the new prompt out of failed compaction and retries on the selected model', async (t) => {
+    const options: FakeOptions = { compactFailure: true };
+    const { server, runtime } = codexRuntime(t, options);
+    const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+    await session.setModel('deepseek-model');
+    await assert.rejects(async () => { for await (const _ of session.send('not admitted')) { /* drain */ } }, /Could not compact/);
+    assert.equal(server.count('turn/start'), 1);
+    assert.equal(session.getHistory().some(message => message.content === 'not admitted'), false);
+    options.compactFailure = false;
+    const next = await runTurn(server, session, 'retry');
+    assert.equal(next.turnStart.params.model, 'deepseek-model');
+    assert.equal(next.events.filter(event => event.kind === 'turn_end').length, 1);
+    assert.deepEqual(server.compactionModels, ['deepseek-model', 'deepseek-model']);
+  });
+
+  it('does not fall back to the old model when selecting the compaction model fails', async (t) => {
+    const { server, runtime } = codexRuntime(t, { settingsError: new CodexRpcError('thread/settings/update', -32602, 'refused') });
+    const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+    await session.setModel('deepseek-model');
+    await assert.rejects(async () => { for await (const _ of session.send('not admitted')) { /* drain */ } }, /refused/);
+    assert.equal(server.count('turn/start'), 1);
+    assert.equal(server.count('thread/compact/start'), 0);
+  });
+
+  it('selects the compaction model through resume on older supported app-servers', async (t) => {
+    const { server, runtime } = codexRuntime(t, { settingsError: new CodexRpcError('thread/settings/update', -32601, 'method not found') });
+    const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+    await session.setModel('deepseek-model');
+    await runTurn(server, session);
+    assert.deepEqual(server.compactionModels, ['deepseek-model']);
+    assert.equal(server.requests.find(r => r.method === 'thread/resume')?.params.model, 'deepseek-model');
+  });
+
+  it('owns and cancels model-change compaction before admitting a user turn', async (t) => {
+    const options: FakeOptions = { holdCompaction: true };
+    const { server, runtime } = codexRuntime(t, options);
+    const session = await runtime.newSession({ sessionId: 'chat-a', cwd: os.tmpdir(), model: 'gpt-model' }) as CodexSession;
+    await runTurn(server, session);
+    await session.setModel('deepseek-model');
+    const drain = (async () => { const events = []; for await (const event of session.send('cancelled')) events.push(event); return events; })();
+    for (let i = 0; i < 200 && !server.count('thread/compact/start'); i++) await new Promise(r => setTimeout(r, 2));
+    assert.equal(server.count('thread/compact/start'), 1);
+    assert.equal((await session.steer('too soon')).accepted, false);
+    await assert.rejects(session.send('overlap').next(), /busy/);
+    assert.equal((await session.cancel()).acknowledged, true);
+    assert.deepEqual(await drain, [{ kind: 'turn_end', stopReason: 'cancelled' }]);
+    assert.equal(server.count('turn/start'), 1, 'cancelled input never reached native history');
+    options.holdCompaction = false;
+    const next = await runTurn(server, session);
+    assert.equal(next.events.filter(event => event.kind === 'turn_end').length, 1);
   });
 
   it('refuses unknown modes and modes for the restricted assistant', async (t) => {

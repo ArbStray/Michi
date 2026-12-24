@@ -871,6 +871,7 @@ export class CodexRuntime implements AgentRuntime {
     const titleModel = await this.resolveTitleModel();
     // An ephemeral session runs on an app-server of its own, on a new home.
     // Once it runs, any failure before the session is registered stops it.
+    const resumedModel = forkFrom ? await this.readThreadModel(forkFrom) : undefined;
     const client = opts.ephemeral ? await this.openEphemeralServer(publicId, opts.cwd) : this.client;
     let session: CodexSession;
     let slotId: string;
@@ -887,6 +888,7 @@ export class CodexRuntime implements AgentRuntime {
         firstTurnPrefix,
         effort: effort ? String(effort) : null,
         model: modelId || null,
+        resumedModel,
         // The title thread is a separate thread outside the assistant's lockdown
         // (shell, plugins, the user's MCP servers); the assistant's title is fixed.
         generateTitleOnFirstTurn: interactive && !this.host.profile.isRestricted(opts.toolProfile)
@@ -1025,6 +1027,7 @@ export class CodexRuntime implements AgentRuntime {
 
     await this.startClient();
 
+    const resumedModel = await this.readThreadModel(threadId);
     let modelId = opts.model ?? this.host.config.defaultModel(this.id);
     if (!modelId) {
       const models = await this.listModels();
@@ -1042,6 +1045,7 @@ export class CodexRuntime implements AgentRuntime {
       client: this.client,
       effort: effort ? String(effort) : null,
       model: modelId || null,
+      resumedModel,
       enableFollowUps: opts.enableFollowUps !== false && !this.host.profile.isRestricted(opts.toolProfile),
       recover: (s) => this.recoverSession(s),
       skillInput: (skill, cwd) => this.skillInputFor(skill, cwd),
@@ -1160,6 +1164,12 @@ export class CodexRuntime implements AgentRuntime {
     // A restricted session gets the host's short tool note for its profile.
     return this.host.prompt.stableSystemPrompt(CODEX_METADATA_OUTPUT_MODE, enableFollowUps, false, assistant, toolProfile ?? undefined)
       + (assistant ? '' : this.hostText?.turnMetadataInstruction?.('sentinel', enableFollowUps) ?? '');
+  }
+
+  /** Read before applying resume/fork overrides, which replace the thread's configured model. */
+  private async readThreadModel(threadId: string): Promise<string | null> {
+    const result = await this.client.request('thread/read', { threadId, includeTurns: false });
+    return typeof result.thread?.model === 'string' ? result.thread.model : null;
   }
 
   private buildThreadConfig(slotId: string, session: CodexSession): Record<string, unknown> {
