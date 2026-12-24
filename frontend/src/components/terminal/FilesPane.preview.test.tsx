@@ -27,7 +27,7 @@ import FilesPane from './FilesPane';
 function project(overrides: Partial<Project> = {}): Project {
   return {
     id: 'p1', name: 'Workspace', cwd: '/repo', folders: [{ id: 'root', path: '/repo', addedAt: 1 }],
-    chatIds: [], edges: [], trees: [], activeTreeId: null, artifacts: [], createdAt: 1, ...overrides,
+    chatIds: [], edges: [], trees: [], activeTreeId: 'existing-tree', artifacts: [], createdAt: 1, ...overrides,
   };
 }
 

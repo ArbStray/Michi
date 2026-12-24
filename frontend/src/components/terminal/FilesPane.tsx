@@ -222,13 +222,13 @@ export default function FilesPane({ item, standalone = false }: { item: FilesPan
       id: `files-preview:${project.id}:${selection.id}`,
       kind: 'file',
       projectId: project.id,
-      treeId: project.activeTreeId,
+      treeId: standalone ? null : item.treeId ?? project.activeTreeId,
       title: selection.label,
       createdAt: 0,
       filePath: selectedPath,
       viewMode: kind === 'markdown' || kind === 'html' ? 'rendered' : 'source',
     };
-  }, [project, selectedPath, selection]);
+  }, [item.treeId, project, selectedPath, selection, standalone]);
 
   return (
     <div

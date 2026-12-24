@@ -23,7 +23,16 @@ vi.mock('../SelectionActions', () => ({ default: () => null }));
 vi.mock('../../state/chatStore', () => ({
   ChatNodeStoreContext: H.ChatNodeStoreContext,
   useChatStore: () => ({ focusedNodeId: null }),
-  useChatProjects: () => ({ projects: [{ id: 'p1', name: 'P1', cwd: '/repo' }] }),
+  useChatProjects: () => ({ projects: [{
+    id: 'p1',
+    name: 'P1',
+    cwd: '/repo',
+    chatIds: [],
+    edges: [],
+    createdAt: 1,
+    trees: [],
+    activeTreeId: null,
+  }] }),
   useChatActions: () => ({
     focusPane: vi.fn(), setFocusedNodeId: vi.fn(), updatePaneItem: H.updatePaneItem,
     createChildChat: vi.fn(), addPendingComment: vi.fn(), setComposerDraft: vi.fn(),

@@ -124,12 +124,13 @@ export interface SelectionActionsProps {
   getSelectionSourceLabel?: (context: unknown) => string | undefined;
 }
 
-type SelectionBranchAs = 'branch' | 'new-chat';
+type SelectionBranchAs = 'branch' | 'new-chat' | 'inline';
 
 /** The Branch action's words: the bar button, the composer header, its submit, a resumable draft. */
 const BRANCH_WORDS: Record<SelectionBranchAs, { button: string; header: string; submit: string; draft: string }> = {
   branch: { button: 'Branch', header: 'Branch from selection', submit: 'Branch', draft: 'branch' },
   'new-chat': { button: 'Ask in new chat', header: 'Ask in new chat', submit: 'Start chat', draft: 'new chat' },
+  inline: { button: 'Ask AI', header: 'Ask about selection', submit: 'Ask', draft: 'question' },
 };
 
 type ComposerMode = 'closed' | 'branch' | 'comment';
@@ -247,7 +248,7 @@ export default function SelectionActions({
   getSelectionSourceLabel,
 }: SelectionActionsProps) {
   const branchWords = BRANCH_WORDS[branchAs];
-  const BranchActionIcon = branchAs === 'new-chat' ? PlusIcon : BranchIcon;
+  const BranchActionIcon = branchAs === 'new-chat' ? PlusIcon : branchAs === 'inline' ? ChatIcon : BranchIcon;
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const anchorRef = useRef(anchor);
   anchorRef.current = anchor;

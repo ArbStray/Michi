@@ -276,6 +276,17 @@ describe('SelectionActions', () => {
     expect(onBranch).toHaveBeenCalledWith('immutable source text', 'why this?', undefined, expect.any(Range));
   });
 
+  it('words a Files selection as an inline AI question', () => {
+    const onBranch = vi.fn();
+    render(<ContextHarness onBranch={onBranch} onComment={vi.fn()} branchAs="inline" />);
+    selectContextSource();
+    fireEvent.click(screen.getByRole('button', { name: 'Ask AI' }));
+    const textarea = screen.getByRole('textbox', { name: 'Ask about selection' });
+    fireEvent.change(textarea, { target: { value: 'explain this' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Ask$/ }));
+    expect(onBranch).toHaveBeenCalledWith('immutable source text', 'explain this', undefined, expect.any(Range));
+  });
+
   it('hands the keyboard to the pane composer when Esc closes its composer', () => {
     function PaneHarness() {
       const ref = React.useRef<HTMLDivElement>(null);

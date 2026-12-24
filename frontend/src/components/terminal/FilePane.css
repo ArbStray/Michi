@@ -71,3 +71,71 @@
   margin: -2px -4px;
   border-radius: var(--ui-radius-sm);
 }
+
+/* A Files selection keeps its answer beside the passage instead of opening
+   the chat page. Fixed geometry follows the saved DOM Range while the file
+   scrolls; the card itself owns scrolling once an answer grows. */
+.file-inline-answer-highlight {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-selection) - 1);
+  pointer-events: none;
+}
+.file-inline-answer-highlight > span {
+  position: fixed;
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--term-accent) 22%, transparent);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--term-accent) 58%, transparent);
+}
+.file-inline-answer {
+  position: fixed;
+  z-index: var(--z-selection);
+  display: flex;
+  max-height: min(52vh, 520px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--term-line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--term-page-bg, var(--term-bg));
+  color: var(--term-fg);
+  box-shadow: var(--term-float-shadow);
+}
+.file-inline-answer__header {
+  display: flex;
+  min-height: 38px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px 5px 12px;
+  border-bottom: 1px solid var(--term-line);
+  font-size: var(--fs-xs);
+  color: var(--term-muted);
+}
+.file-inline-answer__header > span:first-child {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--term-mid);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-inline-answer__header .t-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.file-inline-answer__body {
+  min-height: 58px;
+  overflow: auto;
+  padding: 12px 14px 14px;
+  font-family: var(--message-latin-font), var(--message-cjk-font);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+}
+.file-inline-answer__status {
+  color: var(--term-muted);
+}
+.file-inline-answer__status.is-error {
+  color: var(--term-danger-text);
+}

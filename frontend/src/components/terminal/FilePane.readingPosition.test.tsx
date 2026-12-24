@@ -31,7 +31,17 @@ vi.mock('../../state/chatStore', () => ({
   ChatNodeStoreContext: H.ChatNodeStoreContext,
   useChatStore: () => ({ focusedNodeId: null }),
   useChatProjects: () => ({
-    projects: [{ id: 'p1', name: 'P1', cwd: '/repo', backendConnectionId: H.backendConnectionId }],
+    projects: [{
+      id: 'p1',
+      name: 'P1',
+      cwd: '/repo',
+      backendConnectionId: H.backendConnectionId,
+      chatIds: [],
+      edges: [],
+      createdAt: 1,
+      trees: [],
+      activeTreeId: null,
+    }],
   }),
   useChatActions: () => ({
     focusPane: vi.fn(),

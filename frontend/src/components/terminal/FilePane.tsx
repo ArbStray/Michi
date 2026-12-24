@@ -27,6 +27,7 @@ import { PaneLoadNote, usePaneLoadArrival } from './PaneLoadArrival';
 import { useFresh } from '../../motion/useFresh';
 import { previewImageSize } from './previewImageSize';
 import { navPageEvent } from '../../state/appEvents';
+import FileSelectionAnswer from './FileSelectionAnswer';
 
 /** Larger files stay plain: one element per token would weigh on the pane. */
 const HIGHLIGHT_MAX_CHARS = 256 * 1024;
@@ -66,6 +67,12 @@ type LoadState =
 interface CapturedFileSelection {
   source: QuoteSource;
   target: FileFeedbackTarget | null;
+}
+
+interface InlineFileAnswer {
+  nodeId: string;
+  question: string;
+  range: Range;
 }
 
 function basename(filePath: string): string {
@@ -116,7 +123,7 @@ function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed
 
 export default function FilePane({ item, standalone = false }: { item: FilePaneItem; standalone?: boolean }) {
   const { projects } = useChatProjects();
-  const { focusPane, updatePaneItem, createChildChat, createThread, sendMessage, addPendingComment } = useChatActions();
+  const { focusPane, activateTree, updatePaneItem, createChildChat, createThread, sendMessage, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
   useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
@@ -128,6 +135,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
   const errorFade = useFirstAppearance(state.phase === 'error');
   const [reloadKey, setReloadKey] = useState(0);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [inlineAnswer, setInlineAnswer] = useState<InlineFileAnswer | null>(null);
   const backendConnectionId = project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID;
   const { projectId, treeId, filePath, sourceReferencePath } = item;
   const request = useMemo<FileReadRequest>(() => ({ backendConnectionId, projectId, treeId, filePath, sourceReferencePath, reloadKey }),
@@ -216,7 +224,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
   }, [projects, getTargetNodes]);
 
   const handleBranch = useCallback(
-    (quoted: string, prompt: string, _anchorMessageId?: string, _range?: Range, context?: unknown) => {
+    (quoted: string, prompt: string, _anchorMessageId?: string, range?: Range, context?: unknown) => {
       const captured = context as CapturedFileSelection | null;
       if (!captured?.source.snapshot) {
         setFeedbackError('Select text after the file finishes loading.');
@@ -236,6 +244,10 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
         setFeedbackError('Choose an available thread. Your text is kept.');
         return false;
       }
+      if (!range) {
+        setFeedbackError('Select the passage again so the answer can stay beside it.');
+        return false;
+      }
       const nodeId = createThread();
       if (!nodeId) {
         setFeedbackError('Couldn’t start a chat in this workspace. Your text is kept.');
@@ -245,11 +257,20 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
       sendMessage(nodeId, formatNewChatQuotedMessage(quoted, prompt, captured.source), {
         quotedText: quoted, displayText: prompt, quoteSource: captured.source,
       });
-      navPageEvent.dispatch({ page: 'dashboard' });
+      setInlineAnswer({ nodeId, question: prompt, range: range.cloneRange() });
       return true;
     },
     [createChildChat, createThread, sendMessage, standalone, targetOptionsFor, validatedSelection],
   );
+
+  const openInlineChat = useCallback(() => {
+    if (!inlineAnswer) return;
+    const targetProject = projects.find(candidate => candidate.chatIds.includes(inlineAnswer.nodeId));
+    const targetTreeId = targetProject ? findTreeIdForNode(inlineAnswer.nodeId, targetProject) : null;
+    if (targetProject && targetTreeId) activateTree(targetTreeId, targetProject.id);
+    focusPane(inlineAnswer.nodeId);
+    navPageEvent.dispatch({ page: 'dashboard' });
+  }, [activateTree, focusPane, inlineAnswer, projects]);
 
   const handleComment = useCallback(
     (quoted: string, body: string, _range?: Range, context?: unknown) => {
@@ -274,7 +295,7 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
       || state.snapshot.backendConnectionId !== snapshot.backendConnectionId;
     if (standalone || options.length === 0) return (
       <div className="file-selection-context">
-        <span>Starts a new chat in {sourceProject?.name ?? 'this workspace'}</span>
+        <span>Answers here and saves a chat in {sourceProject?.name ?? 'this workspace'}</span>
         {previousVersion && <span role="status">File changed since this selection.</span>}
         {feedbackError ? <span role="status">{feedbackError}</span> : null}
       </div>
@@ -480,13 +501,23 @@ export default function FilePane({ item, standalone = false }: { item: FilePaneI
           selectionDraftKey={feedbackDraftKey}
           containerRef={contentScrollRef}
           onBranch={handleBranch}
-          branchAs={hasFeedbackTargets ? 'branch' : 'new-chat'}
+          branchAs={hasFeedbackTargets ? 'branch' : 'inline'}
           onComment={handleComment}
           commentAvailable={hasFeedbackTargets}
           captureSelectionContext={captureSelectionContext}
           renderSelectionContext={renderSelectionContext}
           getSelectionSourceLabel={getSelectionSourceLabel}
         />
+        {inlineAnswer ? (
+          <FileSelectionAnswer
+            nodeId={inlineAnswer.nodeId}
+            question={inlineAnswer.question}
+            range={inlineAnswer.range}
+            containerRef={contentScrollRef}
+            onClose={() => setInlineAnswer(null)}
+            onOpenChat={openInlineChat}
+          />
+        ) : null}
         {state.phase === 'loading' ? <PaneLoadNote seen={seenLoader} style={{ fontSize: 'var(--fs-sm)' }} label={`Loading ${basename(item.filePath)}…`} resetKey={request} /> : null}
         {state.phase === 'error' ? <div role="alert" data-pane-notice-arrived={errorFade || undefined} style={{ color: 'var(--term-danger-text)', fontSize: 'var(--fs-sm)' }}><WarningIcon size="sm" className="t-notice-icon" aria-hidden />{state.message}</div> : null}
         {state.phase === 'loaded' && isMarkdown && item.viewMode === 'rendered' ? (
