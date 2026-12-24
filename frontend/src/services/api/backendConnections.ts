@@ -94,12 +94,20 @@ export async function connectRemoteDesktop(
 }
 
 export interface RemoteDirectory {
-  path: string; parent: string | null; entries: { name: string; path: string }[];
+  path: string; parent: string | null; entries: { name: string; path: string; kind?: 'directory' | 'file' }[];
 }
 
 export async function browseRemoteDirectory(connectionId: string, path = '~', signal?: AbortSignal): Promise<RemoteDirectory> {
   const response = await fetch(`${API_BASE_URL}/backend-connections/${encodeURIComponent(connectionId)}/directories?path=${encodeURIComponent(path)}`, { signal });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || 'Could not read the remote folder.');
+  return body;
+}
+
+/** Browser fallback for the local workspace tree; the local-control route rejects unrelated origins. */
+export async function browseLocalFileDirectory(path: string, signal?: AbortSignal): Promise<RemoteDirectory> {
+  const response = await fetch(`${API_BASE_URL}/backend-connections/local/directories?path=${encodeURIComponent(path)}&files=1`, { signal });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || 'Could not read the workspace folder.');
   return body;
 }

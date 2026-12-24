@@ -3,10 +3,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { AreaRail, AreaTabs } from './AreaRail';
 
 describe('AreaRail', () => {
-  it('shows four areas, Settings last, and marks the current one', () => {
-    render(<AreaRail area="spaces" onSelect={vi.fn()} />);
+  it('shows Files instead of Pages and Scheduled, with Settings last', () => {
+    render(<AreaRail area="files" onSelect={vi.fn()} />);
     const buttons = within(screen.getByRole('navigation', { name: 'Areas' })).getAllByRole('button');
-    expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'spaces', 'scheduled', 'settings']);
+    expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'files', 'settings']);
     expect(buttons[1].getAttribute('aria-current')).toBe('page');
     expect(buttons.filter((button) => button.hasAttribute('aria-current'))).toHaveLength(1);
   });
@@ -17,7 +17,7 @@ describe('AreaRail', () => {
     expect(screen.queryByRole('button', { name: 'Bots' })).toBeNull();
     view.rerender(<AreaRail area="bots" onSelect={onSelect} botMode />);
     const buttons = within(screen.getByRole('navigation', { name: 'Areas' })).getAllByRole('button');
-    expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'bots', 'spaces', 'scheduled', 'settings']);
+    expect(buttons.map((button) => button.getAttribute('data-area'))).toEqual(['conversations', 'bots', 'files', 'settings']);
     expect(screen.getByRole('button', { name: 'Bots' }).getAttribute('aria-current')).toBe('page');
     fireEvent.click(screen.getByRole('button', { name: 'Bots' }));
     expect(onSelect).toHaveBeenCalledWith('bots');
@@ -27,9 +27,9 @@ describe('AreaRail', () => {
     const onSelect = vi.fn();
     const view = render(<AreaTabs area="conversations" onSelect={onSelect} />);
     const areas = () => within(screen.getByRole('navigation', { name: 'Areas' })).getAllByRole('button').map((button) => button.getAttribute('data-area'));
-    expect(areas()).toEqual(['conversations', 'spaces', 'scheduled', 'settings']);
+    expect(areas()).toEqual(['conversations', 'files', 'settings']);
     view.rerender(<AreaTabs area="conversations" onSelect={onSelect} botMode />);
-    expect(areas()).toEqual(['conversations', 'bots', 'spaces', 'scheduled', 'settings']);
+    expect(areas()).toEqual(['conversations', 'bots', 'files', 'settings']);
     fireEvent.click(screen.getByRole('button', { name: 'Bots' }));
     expect(onSelect).toHaveBeenCalledWith('bots');
   });
@@ -37,26 +37,23 @@ describe('AreaRail', () => {
   it('reports the area clicked', () => {
     const onSelect = vi.fn();
     render(<AreaRail area="conversations" onSelect={onSelect} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Scheduled' }));
-    expect(onSelect).toHaveBeenCalledWith('scheduled');
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    expect(onSelect).toHaveBeenCalledWith('files');
   });
 
   it('marks Settings as an open dialog while keeping the current area selected', () => {
-    render(<AreaRail area="spaces" settingsOpen onSelect={vi.fn()} />);
+    render(<AreaRail area="files" settingsOpen onSelect={vi.fn()} />);
     const settings = screen.getByRole('button', { name: 'Settings' });
     expect(settings.getAttribute('aria-haspopup')).toBe('dialog');
     expect(settings.getAttribute('aria-expanded')).toBe('true');
     expect(settings.hasAttribute('aria-current')).toBe(false);
-    expect(screen.getByRole('button', { name: 'Pages' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Files' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('renders badges only when their sources report something', () => {
     const view = render(<AreaRail area="conversations" onSelect={vi.fn()} />);
-    const dot = screen.getByRole('button', { name: 'Scheduled' }).querySelector('.area-rail__dot');
-    expect(dot).not.toBeNull();
-    expect(dot?.hasAttribute('data-set')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Files' }).querySelector('.area-rail__dot')).toBeNull();
     view.rerender(<AreaRail area="conversations" onSelect={vi.fn()} badges={{ spacesWaiting: 2, scheduledRunning: true, conversationsDone: true, settingsAlert: true }} />);
-    expect(screen.getByRole('button', { name: 'Scheduled, running' }).querySelector('[data-tone="run"][data-set]')).toBe(dot);
     expect(screen.getByRole('button', { name: 'Conversations, finished' }).querySelector('[data-tone="done"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Settings, needs attention' }).querySelector('[data-tone="warn"]')).not.toBeNull();
   });

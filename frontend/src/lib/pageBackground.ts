@@ -22,6 +22,7 @@ export function pageBackground(page: PageId): string {
 
     // Document / editor pages — use the semantic page-bg token.
     case 'digest':
+    case 'files':
     case 'workspace-manage':
     case 'profile':
       return 'var(--term-page-bg, var(--term-bg))';

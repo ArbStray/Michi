@@ -1,160 +1,90 @@
-import type React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { ArtifactEntry, Project } from '../../state/chatTypes';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { Project } from '../../state/chatTypes';
+import type { FilePaneItem } from '../../state/paneItems';
 
 const H = vi.hoisted(() => ({
-  fetchArtifactContent: vi.fn(),
+  browse: vi.fn(),
   getElectron: vi.fn(),
   project: null as unknown as Project,
+  preview: null as FilePaneItem | null,
 }));
 
-vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetchArtifactContent }));
+vi.mock('../../services/api/backendConnections', () => ({ browseLocalFileDirectory: H.browse }));
 vi.mock('../../lib/electronBridge', () => ({ getElectron: H.getElectron }));
-vi.mock('../../hooks/usePaneShellStyle', () => ({ usePaneShellStyle: () => ({}) }));
-vi.mock('./useSideColumn', () => ({ useSideColumn: () => ({ columns: '1fr 200px', columnRef: { current: null }, handle: null }) }));
-vi.mock('../MarkdownContent', () => ({ default: ({ text, className, style }: { text: string; className?: string; style?: React.CSSProperties }) => <div data-testid="markdown" className={className} style={style}>{text}</div> }));
-vi.mock('../../state/prefs', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../state/prefs')>(),
-  usePrefs: () => ({ prefs: { terminalPalette: 'monokai' } }),
-}));
+vi.mock('../../hooks/usePaneShellStyle', () => ({ usePaneShellStyle: () => ({ style: {}, recede: null }) }));
+vi.mock('./FilePane', () => ({ default: ({ item }: { item: FilePaneItem }) => {
+  H.preview = item;
+  return <div>preview:{item.filePath}</div>;
+} }));
 vi.mock('../../state/chatStore', () => ({
   useChatProjects: () => ({ projects: [H.project] }),
-  useChatActions: () => ({ focusPane: vi.fn(), setFocusedNodeId: vi.fn() }),
+  useChatActions: () => ({ focusPane: vi.fn() }),
 }));
 
 import FilesPane from './FilesPane';
 
-function artifact(overrides: Partial<ArtifactEntry>): ArtifactEntry {
-  return { id: 'a1', name: 'shot', filePath: '.attachments/shot.png', type: 'image', source: 'user', createdAt: 1, updatedAt: 1, ...overrides };
+function project(overrides: Partial<Project> = {}): Project {
+  return {
+    id: 'p1', name: 'Workspace', cwd: '/repo', folders: [{ id: 'root', path: '/repo', addedAt: 1 }],
+    chatIds: [], edges: [], trees: [], activeTreeId: null, artifacts: [], createdAt: 1, ...overrides,
+  };
 }
 
-function renderWith(artifacts: ArtifactEntry[]) {
-  H.project = { id: 'p1', name: 'P', cwd: '/repo', chatIds: [], edges: [], createdAt: 1, trees: [], activeTreeId: null, artifacts };
-  render(<FilesPane item={{ id: 'pane:files:1', kind: 'files', projectId: 'p1', title: 'Files', createdAt: 1 } as never} />);
+function renderPane() {
+  return render(<FilesPane standalone item={{ id: 'files', kind: 'files', projectId: 'p1', treeId: null, title: 'Files', createdAt: 1 }} />);
 }
-
-afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
-  H.fetchArtifactContent.mockReset();
-  H.getElectron.mockReset();
-  H.getElectron.mockReturnValue(undefined);
+  H.project = project();
+  H.preview = null;
+  H.getElectron.mockReset().mockReturnValue(undefined);
+  H.browse.mockReset().mockImplementation(async (path: string) => path === '/repo'
+    ? { path, parent: '/', entries: [{ name: 'src', path: '/repo/src', kind: 'directory' }, { name: 'README.md', path: '/repo/README.md', kind: 'file' }] }
+    : { path, parent: '/repo', entries: [{ name: 'app.ts', path: '/repo/src/app.ts', kind: 'file' }] });
 });
 
-describe('FilesPane preview in a browser session', () => {
-  it('shows an image artifact as an image', async () => {
-    vi.stubGlobal('Image', class {
-      naturalWidth = 192;
-      naturalHeight = 128;
-      async decode() {}
-    });
-    H.fetchArtifactContent.mockResolvedValue({
-      content: 'data:image/png;base64,iVBORw0KGgo=', imageMime: 'image/png', path: '.attachments/shot.png',
-      basename: 'shot.png', extension: 'png', size: 8, modifiedAt: 1,
-    });
-    renderWith([artifact({})]);
-    fireEvent.click(screen.getByRole('button', { name: 'shot' }));
-    const image = await screen.findByRole('img', { name: 'shot' });
-    expect(image.getAttribute('width')).toBe('192');
-    expect(image.getAttribute('height')).toBe('128');
-    expect(image.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
-    expect(H.fetchArtifactContent).toHaveBeenCalledWith('p1', '/repo/.attachments/shot.png', true);
+describe('FilesPane editor tree', () => {
+  it('uses the protected local backend browser outside Electron and opens a file in FilePane', async () => {
+    renderPane();
+    fireEvent.click(await screen.findByRole('button', { name: 'README.md' }));
+    expect(await screen.findByText('preview:/repo/README.md')).toBeTruthy();
+    expect(H.preview).toMatchObject({ projectId: 'p1', treeId: null, viewMode: 'rendered' });
+    expect(H.browse).toHaveBeenCalledWith('/repo');
   });
 
-  it('reads a reference outside the workspace through the backend preview', async () => {
-    H.fetchArtifactContent.mockResolvedValue({
-      content: '# Notes', path: '/Users/me/notes.md', basename: 'notes.md', extension: 'md', size: 7, modifiedAt: 1,
-    });
-    renderWith([artifact({ name: 'notes', filePath: '/Users/me/notes.md', type: 'doc', kind: 'reference' })]);
-    fireEvent.click(screen.getByRole('button', { name: 'notes' }));
-    expect(await screen.findByText('# Notes')).toBeTruthy();
-    expect(H.fetchArtifactContent).toHaveBeenCalledWith('p1', '/Users/me/notes.md', true);
-    // Rendered as a File pane renders it, as .prose: index.css gives it the palette's colours (proseColors.css.test.js).
-    expect(screen.getByTestId('markdown').classList.contains('prose')).toBe(true);
-  });
-  it('resets scroll only when a different file is displayed', async () => {
-    H.getElectron.mockReturnValue({ listDirectory: async () => ['a.txt', 'b.txt'].map(name => ({ name, path: `/repo/${name}`, kind: 'file' })) });
-    let finish!: (result: unknown) => void;
-    const text = (content: string) => ({ content, extension: 'txt', size: content.length, modifiedAt: 1 });
-    H.fetchArtifactContent.mockResolvedValueOnce(text('first')).mockResolvedValueOnce(text('updated'))
-      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    renderWith([]);
-    const a = await screen.findByRole('button', { name: 'a.txt' });
-    fireEvent.click(a);
-    await screen.findByText('first');
-    const body = () => document.querySelector<HTMLElement>('[data-files-preview]')!;
-    body().scrollTop = 250;
-    fireEvent.click(a);
-    await screen.findByText('updated');
-    expect(body().scrollTop).toBe(250);
-    fireEvent.click(screen.getByRole('button', { name: 'b.txt' }));
-    expect(body().scrollTop).toBe(250);
-    await act(async () => finish(text('second')));
-    expect(body().scrollTop).toBe(0);
+  it('expands nested folders and lists every workspace root', async () => {
+    H.project = project({ folders: [
+      { id: 'one', path: '/repo', addedAt: 1 },
+      { id: 'two', path: '/shared', addedAt: 2 },
+    ] });
+    H.browse.mockImplementation(async (path: string) => ({ path, parent: '/', entries: path === '/repo'
+      ? [{ name: 'src', path: '/repo/src', kind: 'directory' }]
+      : path === '/repo/src' ? [{ name: 'app.ts', path: '/repo/src/app.ts', kind: 'file' }]
+        : [{ name: 'shared.md', path: '/shared/shared.md', kind: 'file' }] }));
+    renderPane();
+    await waitFor(() => expect(H.browse).toHaveBeenCalledWith('/shared'));
+    fireEvent.click(await screen.findByRole('button', { name: 'src' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'app.ts' }));
+    expect(await screen.findByText('preview:/repo/src/app.ts')).toBeTruthy();
   });
 
-  it('keeps the last preview on screen, busy, while another file is read, then swaps in one commit; the first pick waits silently', async () => {
-    const openPath = vi.fn();
-    H.getElectron.mockReturnValue({ openPath });
-    let finish!: (value: unknown) => void;
-    H.fetchArtifactContent
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValueOnce({ content: '# Notes', path: '/Users/me/notes.md', basename: 'notes.md', extension: 'md', size: 7, modifiedAt: 1 })
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-    renderWith([
-      artifact({ id: 'a-slow', name: 'slow', filePath: '/Users/me/slow.md', type: 'doc', kind: 'reference' }),
-      artifact({ id: 'a-notes', name: 'notes', filePath: '/Users/me/notes.md', type: 'doc', kind: 'reference' }),
-      artifact({ id: 'a-plan', name: 'plan', filePath: '/Users/me/plan.md', type: 'doc', kind: 'reference' }),
-    ]);
-    const body = () => document.querySelector<HTMLElement>('[data-files-preview]')!;
-    // The first pick has nothing to hold: the note's box, silent until the delay, and no busy mark.
-    fireEvent.click(screen.getByRole('button', { name: 'slow' }));
-    expect(body().querySelector('.ui-loading-note')?.hasAttribute('data-delayed')).toBe(true);
-    expect(body().getAttribute('aria-busy')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'notes' }));
-    expect(await screen.findByText('# Notes')).toBeTruthy();
-    expect(body().getAttribute('aria-busy')).toBeNull();
-
-    // The header, actions and body stay with the displayed file until the next read finishes.
-    fireEvent.click(screen.getByRole('button', { name: 'plan' }));
-    await act(async () => {});
-    expect(screen.getByText('# Notes')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open file externally' }));
-    expect(openPath).toHaveBeenLastCalledWith('/Users/me/notes.md');
-    expect(screen.getByText('/Users/me/notes.md')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-    expect(screen.getByText('# Notes').tagName).toBe('PRE');
-    expect(body().getAttribute('aria-busy')).toBe('true');
-    expect(body().querySelector('.ui-loading-note')).toBeNull();
-
-    await act(async () => { finish({ content: '# Plan', path: '/Users/me/plan.md', basename: 'plan.md', extension: 'md', size: 6, modifiedAt: 1 }); });
-    expect(screen.getByText('/Users/me/plan.md')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Open file externally' }));
-    expect(openPath).toHaveBeenLastCalledWith('/Users/me/plan.md');
-    expect(screen.getByText('# Plan').tagName).toBe('DIV');
-    expect(screen.queryByText('# Notes')).toBeNull();
-    expect(body().getAttribute('aria-busy')).toBeNull();
+  it('keeps the native Electron directory listing when the bridge is available', async () => {
+    const listDirectory = vi.fn().mockResolvedValue([{ name: 'native.ts', path: '/repo/native.ts', kind: 'file' }]);
+    H.getElectron.mockReturnValue({ listDirectory });
+    renderPane();
+    expect(await screen.findByRole('button', { name: 'native.ts' })).toBeTruthy();
+    expect(listDirectory).toHaveBeenCalledWith('/repo', ['/repo']);
+    expect(H.browse).not.toHaveBeenCalled();
   });
-});
 
-describe('FilesPane filter', () => {
-  it('is the shared search field, so keyboard focus shows its ring', () => {
-    renderWith([]);
+  it('filters the visible file rows with the shared compact search field', async () => {
+    renderPane();
+    await screen.findByRole('button', { name: 'README.md' });
     const input = screen.getByRole('textbox', { name: 'Filter files' });
     expect(input.closest('label')?.className).toBe('ui-search ui-search--compact');
-    expect(input.getAttribute('style')).toBeNull();
+    fireEvent.change(input, { target: { value: 'readme' } });
+    expect(screen.getByRole('button', { name: 'README.md' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'src' })).toBeNull();
   });
-});
-
-it('opens HTML as an isolated page and can switch to its source', async () => {
-  H.fetchArtifactContent.mockResolvedValue({ content: '<h1>Report</h1>', extension: 'html', size: 15, modifiedAt: 1 });
-  renderWith([artifact({ name: 'report', filePath: 'report.html', type: 'file' })]);
-  fireEvent.click(screen.getByRole('button', { name: 'report' }));
-  const frame = await screen.findByTitle('report');
-  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-  expect(frame.getAttribute('srcdoc')).toContain('<h1>Report</h1>');
-  fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-  expect(screen.getByText('<h1>Report</h1>').tagName).toBe('PRE');
 });

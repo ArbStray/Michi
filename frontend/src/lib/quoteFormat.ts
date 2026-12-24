@@ -76,11 +76,12 @@ const OTHER_CONVERSATION_CONTEXT =
  * conversation (the Michi agent's "Ask in new chat"). The new chat has no
  * previous reply, so its framing says where the passage came from.
  */
-export function formatNewChatQuotedMessage(quote: string, prompt: string): string {
+export function formatNewChatQuotedMessage(quote: string, prompt: string, source?: AnyQuoteSource): string {
   const trimmedQuote = quote.trim();
   const trimmedPrompt = prompt.trim();
   if (!trimmedQuote) return trimmedPrompt;
-  const context = [OTHER_CONVERSATION_CONTEXT, '', 'Selected passage:', formatQuoteBlock(trimmedQuote)].join('\n');
+  const context = source ? formatQuotedSelectionContext(trimmedQuote, source)
+    : [OTHER_CONVERSATION_CONTEXT, '', 'Selected passage:', formatQuoteBlock(trimmedQuote)].join('\n');
   if (!trimmedPrompt) return context;
   return `${context}\n\nUser's question:\n${trimmedPrompt}`;
 }

@@ -9,7 +9,7 @@ import { hostPathFor } from '../../lib/workspaceFilePath';
 import { formatBytes } from '../../lib/formatBytes';
 import FileMarkdownView from './FileMarkdownView';
 import SelectionActions from '../SelectionActions';
-import { formatQuotedMessage, QuoteSource } from '../../lib/quoteFormat';
+import { formatNewChatQuotedMessage, formatQuotedMessage, QuoteSource } from '../../lib/quoteFormat';
 import { computeTextSelector, rangeToOffsets, type TextSelector } from '../../lib/textSelector';
 import { ChevronDownIcon, RetryIcon, ExternalLinkIcon, WarningIcon } from './icons';
 import PanePath from './PanePath';
@@ -26,6 +26,7 @@ import { filePreviewKind } from '../../lib/filePreviewKind';
 import { PaneLoadNote, usePaneLoadArrival } from './PaneLoadArrival';
 import { useFresh } from '../../motion/useFresh';
 import { previewImageSize } from './previewImageSize';
+import { navPageEvent } from '../../state/appEvents';
 
 /** Larger files stay plain: one element per token would weigh on the pane. */
 const HIGHLIGHT_MAX_CHARS = 256 * 1024;
@@ -113,14 +114,14 @@ function DiskNotice({ state, arrived, onRefresh }: { state: 'changed' | 'removed
   return <span className="file-disk-notice file-disk-notice--removed" data-fresh={fresh || undefined} role="status"><WarningIcon size="sm" className="t-notice-icon" aria-hidden />Deleted on disk</span>;
 }
 
-export default function FilePane({ item }: { item: FilePaneItem }) {
+export default function FilePane({ item, standalone = false }: { item: FilePaneItem; standalone?: boolean }) {
   const { projects } = useChatProjects();
-  const { focusPane, updatePaneItem, createChildChat, addPendingComment } = useChatActions();
+  const { focusPane, updatePaneItem, createChildChat, createThread, sendMessage, addPendingComment } = useChatActions();
   // Keep destination choices current when threads are deleted or archived.
   useChatStore();
   const nodeStore = useContext(ChatNodeStoreContext)!;
   const project = projects.find((candidate) => candidate.id === item.projectId);
-  const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id);
+  const { style: shellStyle, recede, surface } = usePaneShellStyle(item.id, { dim: !standalone });
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
   // A read in flight while loaded content stays on screen: a Reload, a refresh after a change on disk (ST-14).
   const [pending, setPending] = useState(false);
@@ -141,7 +142,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
   const fresh = useFresh(item.createdAt);
   const seenLoader = usePaneLoadArrival(contentScrollRef, state.phase === 'loaded', fresh);
   const viewState = usePaneViewState();
-  const feedbackDraftKey = JSON.stringify([project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, item.projectId, item.treeId, item.filePath, item.sourceReferencePath ?? null]);
+  const feedbackDraftKey = JSON.stringify([project?.backendConnectionId ?? LOCAL_BACKEND_CONNECTION_ID, item.projectId, item.treeId, item.filePath, item.sourceReferencePath ?? null, standalone ? 'editor' : 'pane']);
   const viewIdentity = JSON.stringify([item.createdAt, item.projectId, item.treeId, project?.backendConnectionId ?? null, item.filePath, item.sourceReferencePath ?? null, item.viewMode]);
   const sourcePreRef = useRef<HTMLPreElement>(null);
   /** Track the exact source-location request already handled. A reopened link
@@ -166,6 +167,18 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     return nodes;
   }, [projects, nodeStore]);
 
+  const targetOptionsFor = useCallback((snapshot: FileReadSnapshot) => {
+    const nodes = getTargetNodes();
+    const sourceProject = projects.find(candidate => candidate.id === snapshot.projectId);
+    return Object.values(nodes).flatMap(node => {
+      const treeId = snapshot.treeId ?? (sourceProject ? findTreeIdForNode(node.nodeId, sourceProject) : null);
+      const target = treeId ? {
+        backendConnectionId: snapshot.backendConnectionId, projectId: snapshot.projectId, treeId, nodeId: node.nodeId,
+      } : null;
+      return target && isFileFeedbackTargetValid(target, projects, nodes) ? [{ node, target }] : [];
+    });
+  }, [getTargetNodes, projects]);
+
   const captureSelectionContext = useCallback((text: string, range: Range): CapturedFileSelection | null => {
     if (state.phase !== 'loaded') return null;
     const offsets = contentScrollRef.current
@@ -186,7 +199,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
       source: { type: 'artifact', name: basename(state.resolvedFilePath), filePath: state.resolvedFilePath, selector, snapshot: state.snapshot },
       target: target && isFileFeedbackTargetValid(target, projects, getTargetNodes()) ? target : null,
     };
-  }, [state, item.originChatNodeId, item.projectId, item.treeId, projects, getTargetNodes]);
+  }, [state, item.originChatNodeId, projects, getTargetNodes]);
 
   const validatedSelection = useCallback((context: unknown): CapturedFileSelection | null => {
     const selection = context as CapturedFileSelection | null;
@@ -204,16 +217,38 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
 
   const handleBranch = useCallback(
     (quoted: string, prompt: string, _anchorMessageId?: string, _range?: Range, context?: unknown) => {
-      const selection = validatedSelection(context);
-      if (!selection?.target) return false;
-      void createChildChat(
-        selection.target.nodeId,
-        formatQuotedMessage(quoted, prompt, selection.source),
-        { quotedText: quoted, displayText: prompt, quoteSource: selection.source },
-      ).catch(() => {});
+      const captured = context as CapturedFileSelection | null;
+      if (!captured?.source.snapshot) {
+        setFeedbackError('Select text after the file finishes loading.');
+        return false;
+      }
+      if (captured.target && !standalone) {
+        const selection = validatedSelection(captured);
+        if (!selection?.target) return false;
+        void createChildChat(
+          selection.target.nodeId,
+          formatQuotedMessage(quoted, prompt, selection.source),
+          { quotedText: quoted, displayText: prompt, quoteSource: selection.source },
+        ).catch(() => {});
+        return true;
+      }
+      if (!standalone && targetOptionsFor(captured.source.snapshot).length > 0) {
+        setFeedbackError('Choose an available thread. Your text is kept.');
+        return false;
+      }
+      const nodeId = createThread();
+      if (!nodeId) {
+        setFeedbackError('Couldn’t start a chat in this workspace. Your text is kept.');
+        return false;
+      }
+      setFeedbackError(null);
+      sendMessage(nodeId, formatNewChatQuotedMessage(quoted, prompt, captured.source), {
+        quotedText: quoted, displayText: prompt, quoteSource: captured.source,
+      });
+      navPageEvent.dispatch({ page: 'dashboard' });
       return true;
     },
-    [validatedSelection, createChildChat],
+    [createChildChat, createThread, sendMessage, standalone, targetOptionsFor, validatedSelection],
   );
 
   const handleComment = useCallback(
@@ -233,16 +268,17 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
     const snapshot = selection.source.snapshot;
     const nodes = getTargetNodes();
     const sourceProject = projects.find(candidate => candidate.id === snapshot.projectId);
-    const options = Object.values(nodes).flatMap(node => {
-      const treeId = snapshot.treeId ?? (sourceProject ? findTreeIdForNode(node.nodeId, sourceProject) : null);
-      const target = treeId ? {
-        backendConnectionId: snapshot.backendConnectionId, projectId: snapshot.projectId, treeId, nodeId: node.nodeId,
-      } : null;
-      return target && isFileFeedbackTargetValid(target, projects, nodes) ? [{ node, target }] : [];
-    });
+    const options = targetOptionsFor(snapshot);
     const selectedAvailable = options.some(({ node }) => node.nodeId === selection.target?.nodeId);
     const previousVersion = state.phase !== 'loaded' || state.snapshot.contentHash !== snapshot.contentHash
       || state.snapshot.backendConnectionId !== snapshot.backendConnectionId;
+    if (standalone || options.length === 0) return (
+      <div className="file-selection-context">
+        <span>Starts a new chat in {sourceProject?.name ?? 'this workspace'}</span>
+        {previousVersion && <span role="status">File changed since this selection.</span>}
+        {feedbackError ? <span role="status">{feedbackError}</span> : null}
+      </div>
+    );
     return (
       <div className="file-selection-context">
         <label className="file-selection-target">
@@ -265,7 +301,9 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
         {feedbackError ? <span role="status">{feedbackError}</span> : null}
       </div>
     );
-  }, [feedbackError, getTargetNodes, projects, state]);
+  }, [feedbackError, getTargetNodes, projects, standalone, state, targetOptionsFor]);
+
+  const hasFeedbackTargets = !standalone && state.phase === 'loaded' && targetOptionsFor(state.snapshot).length > 0;
 
   useEffect(() => {
     let active = true;
@@ -406,7 +444,7 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
       data-pane-id={item.id}
       data-pane-kind="file"
       className="terminal-pane"
-      onMouseDown={() => focusPane(item.id)}
+      onMouseDown={standalone ? undefined : () => focusPane(item.id)}
       style={shellStyle}
     >
       {/* The caption above already names the file and its kind; this row only
@@ -442,7 +480,9 @@ export default function FilePane({ item }: { item: FilePaneItem }) {
           selectionDraftKey={feedbackDraftKey}
           containerRef={contentScrollRef}
           onBranch={handleBranch}
+          branchAs={hasFeedbackTargets ? 'branch' : 'new-chat'}
           onComment={handleComment}
+          commentAvailable={hasFeedbackTargets}
           captureSelectionContext={captureSelectionContext}
           renderSelectionContext={renderSelectionContext}
           getSelectionSourceLabel={getSelectionSourceLabel}

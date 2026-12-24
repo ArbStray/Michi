@@ -40,3 +40,12 @@ test('a new chat from a selection says the passage came from another conversatio
   expect(result.endsWith("User's question:\nwhy?")).toBe(true);
   expect(formatNewChatQuotedMessage('  ', 'just this')).toBe('just this');
 });
+
+it('frames an artifact selection as the source of a new chat question', () => {
+  const result = formatNewChatQuotedMessage('const answer = 42;', 'what does this do?', {
+    type: 'artifact', filePath: '/repo/src/a.ts', name: 'a.ts',
+  });
+  expect(result).toContain('from artifact "a.ts" at `/repo/src/a.ts`');
+  expect(result).toContain("User's question:\nwhat does this do?");
+  expect(result).not.toContain("User's branch question");
+});

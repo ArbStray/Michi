@@ -60,6 +60,21 @@ describe('host directory listing', () => {
     await assert.rejects(listHostDirectory('a\nb', home), (error: unknown) => error instanceof HostDirectoryError && error.code === 'invalid_path');
   });
 
+  test('includes files with kinds only for the local file browser', async () => {
+    const home = path.join(root, 'home');
+    fs.mkdirSync(path.join(home, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'README.md'), '# readme');
+    fs.writeFileSync(path.join(home, '.env'), 'visible in the file browser');
+    fs.mkdirSync(path.join(home, '.git'));
+
+    const listed = await listHostDirectory('~', home, { includeFiles: true });
+    assert.deepEqual(listed.entries, [
+      { name: '.env', path: path.join(home, '.env'), kind: 'file' },
+      { name: 'README.md', path: path.join(home, 'README.md'), kind: 'file' },
+      { name: 'src', path: path.join(home, 'src'), kind: 'directory' },
+    ]);
+  });
+
   test('the route answers only token-authenticated remote requests', async () => {
     process.env.MICHI_REMOTE_ACCESS = '1';
     process.env.MICHI_REMOTE_TOKEN = 'host-directories-test-token';
@@ -98,6 +113,13 @@ describe('host directory listing', () => {
         parent: root,
         entries: [{ name: 'Michi', path: path.join(folder, 'Michi') }],
       });
+      fs.writeFileSync(path.join(folder, 'README.md'), '# readme');
+      const files = await fetch(url + '&files=1');
+      assert.equal(files.status, 200);
+      assert.deepEqual((await files.json() as { entries: unknown[] }).entries, [
+        { name: 'Michi', path: path.join(folder, 'Michi'), kind: 'directory' },
+        { name: 'README.md', path: path.join(folder, 'README.md'), kind: 'file' },
+      ]);
       assert.equal((await fetch(url, { headers: { Origin: 'https://untrusted.example' } })).status, 403);
     } finally {
       await server.close();

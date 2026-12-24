@@ -49,7 +49,7 @@ import { PROFILE_PAGE_ENABLED } from '../../state/featureFlags';
 import { setManageWorkspaceId, useManageWorkspaceId } from '../../state/manageRoute';
 import { isLocalProject, projectConnectionId } from '../../config/backendConnections';
 import { useUnifiedPages } from '../../state/unifiedPages';
-import type { ChatNodeState } from '../../state/chatTypes';
+import type { ChatNodeState, Project } from '../../state/chatTypes';
 import { PaneViewStateProvider } from './PaneViewState';
 import { setDashboardUncovered, setPageUncovered, setPanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { onOpenBackgroundWork, type OpenBackgroundWorkDetail } from './backgroundWork/backgroundWorkEvents';
@@ -123,6 +123,7 @@ const TerminalWorkspaces = deferredComponent<{ onNav: (page: PageId) => void }>(
 const TerminalWorkspaceManage = React.lazy(() => import('./pages/WorkspaceManage'));
 const TerminalProfile = React.lazy(() => import('./pages/Profile'));
 const TerminalScheduled = React.lazy(() => import('./pages/Scheduled'));
+const TerminalFiles = React.lazy(() => import('./FilesPane'));
 const CommandPalette = React.lazy(() => import('./CommandPalette'));
 // Bot mode (Settings › Experimental › Bots): loaded only while that is on, after the workspace loads (below),
 // so its first visit renders at once.
@@ -207,7 +208,7 @@ export default function TerminalShell() {
     if (!botModeEnabled && page === 'bots') setPage(entryPageForArea('conversations', lastConversationPageRef.current));
   }, [botModeEnabled, page]);
   React.useLayoutEffect(() => {
-    setPanePresenceDashboardVisible(page === 'dashboard');
+    setPanePresenceDashboardVisible(page === 'dashboard' || page === 'files');
     return () => setPanePresenceDashboardVisible(false);
   }, [page]);
   const manageWorkspaceId = useManageWorkspaceId();
@@ -1096,6 +1097,8 @@ export default function TerminalShell() {
               />
             ) : area === 'scheduled' ? (
               <ScheduledSidebar selectedJobId={scheduledJobId} onSelectJob={requestScheduledJobDetail} onNavigate={closeNarrowOverlay} />
+            ) : area === 'files' ? (
+              <FilesAreaSidebar projects={projects} activeProjectId={activeProject?.id ?? null} onSelect={(id) => { selectProject(id); closeNarrowOverlay(); }} />
             ) : area === 'bots' ? (
               // The Bot list in place of the conversation lists (no Recent in Bot mode, D12); `sidebarView` is untouched.
               <React.Suspense fallback={null}><BotModeSidebar onSearch={openPaletteFromDrawer} /></React.Suspense>
@@ -1145,6 +1148,12 @@ export default function TerminalShell() {
             </>)}
           </SpacesMetaChat>
           {page === 'dashboard' && <TerminalDashboard />}
+          {page === 'files' && activeProject && !isSystemWorkspace(activeProject) && isLocalProject(activeProject) && (
+            <LazyPage><TerminalFiles standalone item={{ id: `files-area:${activeProject.id}`, kind: 'files', projectId: activeProject.id, treeId: activeProject.activeTreeId, title: 'Files', createdAt: 0 }} /></LazyPage>
+          )}
+          {page === 'files' && (!activeProject || isSystemWorkspace(activeProject) || !isLocalProject(activeProject)) && (
+            <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--term-muted)' }}>Choose a local workspace to browse its files.</div>
+          )}
           {page === 'map' && <LazyPage><TerminalMap key={mapStart.key} initialView={mapStart.view} onNav={handleNav} /></LazyPage>}
           {page === 'digest' && digestEnabled && <LazyPage><TerminalDigest onNav={handleNav} /></LazyPage>}
           {page === 'workspaces' && <LazyPage><TerminalWorkspaces onNav={handleNav} /></LazyPage>}
@@ -1259,4 +1268,25 @@ function ShellAreaTabs({ area, onSelect, settingsOpen, botMode }: { area: ShellA
 
 function SpacesAreaSidebar(props: React.ComponentProps<typeof SpacesSidebar> & { current: SpacesSidebarCurrent }) {
   return <SpacesSidebar {...props} />;
+}
+
+function FilesAreaSidebar({ projects, activeProjectId, onSelect }: {
+  projects: Project[];
+  activeProjectId: string | null;
+  onSelect: (projectId: string) => void;
+}) {
+  const available = withoutSystemWorkspaces(projects).filter(project => !project.deletedAt && !project.archivedAt && isLocalProject(project));
+  return <div className="area-side" aria-label="File workspaces">
+    <div className="area-side__grow">
+      <div className="area-side__section">Files</div>
+      {available.map(project => (
+        <button key={project.id} type="button" className="area-side__row is-strong" aria-current={project.id === activeProjectId ? 'true' : undefined}
+          onClick={() => onSelect(project.id)} title={project.cwd ?? project.name}
+          style={{ width: '100%', border: 0, background: project.id === activeProjectId ? 'var(--term-alt)' : 'transparent', textAlign: 'left' }}>
+          <span className="area-side__label">{project.name}</span>
+        </button>
+      ))}
+      {available.length === 0 && <div className="area-side__note" data-state="empty">No workspaces yet.</div>}
+    </div>
+  </div>;
 }

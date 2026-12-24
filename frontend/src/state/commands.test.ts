@@ -64,16 +64,15 @@ describe('buildCommands', () => {
     expect(commands.find((c) => c.id === 'nav.branches')?.label).toBe('Map as doc');
   });
 
-  it('offers All tasks right after Pages, when the shell can open it', () => {
+  it('offers Files and removes the primary Pages and Scheduled destinations without hiding tasks', () => {
+    const setPage = vi.fn();
     const openAllTasks = vi.fn();
-    const cmds = buildCommands(makeCtx({ hasActiveProject: true, openAllTasks }));
-    const navIds = cmds.filter((c) => c.group === 'nav').map((c) => c.id);
-    expect(navIds[navIds.indexOf('nav.spaces') + 1]).toBe('nav.all-tasks');
-    const allTasks = cmds.find((c) => c.id === 'nav.all-tasks')!;
-    expect(allTasks.label).toBe('All tasks');
-    allTasks.run();
-    expect(openAllTasks).toHaveBeenCalledOnce();
-    expect(buildCommands(makeCtx({ hasActiveProject: true })).some((c) => c.id === 'nav.all-tasks')).toBe(false);
+    const cmds = buildCommands(makeCtx({ hasActiveProject: true, setPage, openAllTasks }));
+    expect(cmds.map((c) => c.id)).toContain('nav.files');
+    expect(cmds.map((c) => c.id)).not.toEqual(expect.arrayContaining(['nav.spaces', 'nav.scheduled']));
+    expect(cmds.map((c) => c.id)).toContain('nav.all-tasks');
+    cmds.find((c) => c.id === 'nav.files')!.run();
+    expect(setPage).toHaveBeenCalledWith('files');
   });
 
   it('offers Open Skills, which opens Settings › Skills, with or without a workspace, after the other actions', () => {
@@ -131,12 +130,12 @@ describe('buildCommands', () => {
 });
 
 describe('Bot mode commands', () => {
-  it('offers Bots, before Pages, only while Settings › Experimental › Bots is on', () => {
+  it('offers Bots, before Files, only while Settings › Experimental › Bots is on', () => {
     const setPage = vi.fn();
     expect(buildCommands(makeCtx({ hasActiveProject: true, setPage })).map((c) => c.id)).not.toContain('nav.bots');
     const commands = buildCommands(makeCtx({ hasActiveProject: true, setPage, botModeEnabled: true }));
     const navIds = commands.filter((c) => c.group === 'nav').map((c) => c.id);
-    expect(navIds[navIds.indexOf('nav.spaces') - 1]).toBe('nav.bots');
+    expect(navIds[navIds.indexOf('nav.files') - 1]).toBe('nav.bots');
     const bots = commands.find((c) => c.id === 'nav.bots')!;
     expect(bots.label).toBe('Bots');
     bots.run();

@@ -114,6 +114,8 @@ export interface SelectionActionsProps {
    * prepended markdown block. Return false to retain the draft after validation fails.
    */
   onComment: (quoted: string, body: string, range?: Range, context?: unknown) => void | boolean;
+  /** File views without any conversation hide Comment; their primary action starts the first chat. */
+  commentAvailable?: boolean;
   /** Capture source identity and destination once; return a new immutable token. */
   captureSelectionContext?: (text: string, range: Range) => unknown;
   /** Render current status / destination controls. Only explicit replacement changes the token. */
@@ -239,6 +241,7 @@ export default function SelectionActions({
   onBranch,
   branchAs = 'branch',
   onComment,
+  commentAvailable = true,
   captureSelectionContext,
   renderSelectionContext,
   getSelectionSourceLabel,
@@ -561,14 +564,14 @@ export default function SelectionActions({
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         openComposer('branch');
-      } else if (e.key === ';' && (e.metaKey || e.ctrlKey)) {
+      } else if (commentAvailable && e.key === ';' && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         openComposer('comment');
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [anchor, composerMode, openComposer, closeFromPopup]);
+  }, [anchor, commentAvailable, composerMode, openComposer, closeFromPopup]);
 
   // Reset measured size whenever the popup mode/content changes so we can
   // re-measure with the new layout instead of carrying stale dimensions.
@@ -909,7 +912,7 @@ export default function SelectionActions({
                 <BranchActionIcon size="sm" />
                 {branchWords.button}
               </button>
-              <button
+              {commentAvailable && <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => openComposer('comment')}
@@ -918,7 +921,7 @@ export default function SelectionActions({
               >
                 <ChatIcon size="sm" />
                 Comment
-              </button>
+              </button>}
               {dock && (
                 <button
                   type="button"

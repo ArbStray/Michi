@@ -48,6 +48,9 @@ vi.mock('../../state/chatStore', async () => {
 
 const crumb = () => document.querySelector('.terminal-topbar-breadcrumb')?.textContent?.replace(/\s+/g, ' ').trim();
 const rail = (name: string) => screen.getByRole('navigation', { name: 'Areas' }).querySelector<HTMLButtonElement>(`[data-area="${name}"]`)!;
+const openInternalPage = (page: 'spaces' | 'scheduled') => act(() => {
+  window.dispatchEvent(new CustomEvent('michi:nav-page', { detail: { page } }));
+});
 
 describe('TerminalShell areas', () => {
   beforeEach(() => {
@@ -104,7 +107,7 @@ describe('TerminalShell areas', () => {
     expect(rail('settings').hasAttribute('aria-current')).toBe(false);
     fireEvent.keyDown(window, { key: 'Escape' });
 
-    fireEvent.click(rail('scheduled'));
+    openInternalPage('scheduled');
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
   });
 
@@ -129,15 +132,15 @@ describe('TerminalShell areas', () => {
     const space = await screen.findByText('Space view');
     fireEvent.click(rail('settings'));
     expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy();
-    expect(rail('spaces').getAttribute('aria-current')).toBe('page');
+    expect(screen.getByText('Space view')).toBe(space);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.getByText('Space view')).toBe(space);
     expect(JSON.parse(sessionStorage.getItem('michi.native-page-route')!).pageId).toBe('p1');
   });
 
-  it('always opens Spaces on its Home, even after a Space page was open', async () => {
+  it('keeps the hidden Pages destination available to internal links and reopens it on Home', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.click(rail('spaces'));
+    openInternalPage('spaces');
     expect(await screen.findByRole('heading', { level: 1, name: 'Pages' })).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Areas' })).toBeTruthy();
     act(() => { window.dispatchEvent(new CustomEvent(OPEN_NATIVE_PAGE_EVENT, { detail: { pageId: 'p1', workspaceId: 'w1', backendConnectionId: 'local' } })); });
@@ -145,14 +148,14 @@ describe('TerminalShell areas', () => {
 
     fireEvent.click(rail('conversations'));
     expect(await screen.findByText('Conversation home')).toBeTruthy();
-    fireEvent.click(rail('spaces'));
+    openInternalPage('spaces');
     expect(await screen.findByRole('heading', { level: 1, name: 'Pages' })).toBeTruthy();
     expect(screen.queryByText('Space view')).toBeNull();
   });
 
   it('records Scheduled list and details separately and restores them across areas', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.click(rail('scheduled'));
+    openInternalPage('scheduled');
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
     expect(await screen.findByText('Job detail page')).toBeTruthy();
@@ -168,14 +171,15 @@ describe('TerminalShell areas', () => {
     expect(await screen.findByText('Conversation home')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Navigate back' }));
     expect(await screen.findByText('Job detail page')).toBeTruthy();
-    fireEvent.click(rail('scheduled'));
+    act(() => openScheduledHome());
+    openInternalPage('scheduled');
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
     expect(screen.queryByText('Job detail page')).toBeNull();
   });
 
   it('opens a job from the Scheduled sidebar under its crumb, and Settings from its link event', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
-    fireEvent.click(rail('scheduled'));
+    openInternalPage('scheduled');
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
     expect(crumb()).toBe('SCHEDULED');
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));

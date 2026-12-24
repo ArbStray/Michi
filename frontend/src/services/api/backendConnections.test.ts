@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { connectRemoteDesktop, RemoteConnectionFailure } from './backendConnections';
+import { browseLocalFileDirectory, connectRemoteDesktop, RemoteConnectionFailure } from './backendConnections';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,4 +45,13 @@ it('retains the received timeline when both streaming and log retrieval fail', a
   ])).mockRejectedValueOnce(new TypeError('gateway offline')));
   try { await connectRemoteDesktop('build+', false, () => {}); throw new Error('expected rejection'); }
   catch (error) { const report = (error as RemoteConnectionFailure).diagnostic; expect(report.stage).toBe('build'); expect(report.log).toContain('Building remotely'); expect(report.log).toContain('gateway offline'); }
+});
+
+it('asks the protected local directory route to include files', async () => {
+  const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    path: '/repo', parent: '/', entries: [{ name: 'a.ts', path: '/repo/a.ts', kind: 'file' }],
+  })));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await browseLocalFileDirectory('/repo')).toMatchObject({ entries: [{ kind: 'file' }] });
+  expect(fetcher.mock.calls[0][0]).toContain('/backend-connections/local/directories?path=%2Frepo&files=1');
 });

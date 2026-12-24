@@ -360,7 +360,7 @@ export default function TerminalTopbar({
   // and Artifacts controls act on the conversations on screen, so they wait
   // until one is.
   const showsHome = page === 'home' || dashboardShowsHome;
-  const showWorkspaceControls = page !== 'scheduled' && page !== 'bots' && page !== 'spaces' && page !== 'space' && !showsHome;
+  const showWorkspaceControls = page !== 'scheduled' && page !== 'files' && page !== 'bots' && page !== 'spaces' && page !== 'space' && !showsHome;
   // Home's temporary-chat switch is for the chat Home starts next: leaving
   // Home turns it off, so a later chat is never temporary by accident.
   const temporaryChat = useTemporaryChatDraft();
@@ -411,7 +411,7 @@ export default function TerminalTopbar({
   });
 
   const showWorkspaceTitle =
-    page === 'workspaces' || page === 'scheduled' || page === 'bots' ||
+    page === 'workspaces' || page === 'scheduled' || page === 'bots' || page === 'files' ||
     page === 'workspace-manage' ||
     page === 'threads' || page === 'spaces' || page === 'space' || page === 'settings' ||
     (!!activeProject && threadPage);
@@ -428,6 +428,7 @@ export default function TerminalTopbar({
     : page === 'digest' ? 'DIGEST'
     : page === 'workspaces' ? 'WORKSPACES'
     : page === 'scheduled' ? 'SCHEDULED'
+    : page === 'files' ? 'FILES'
     : page === 'bots' ? 'BOTS'
     : page === 'settings' ? 'SETTINGS'
     : page === 'threads' ? 'ALL THREADS'
@@ -872,14 +873,14 @@ export default function TerminalTopbar({
             )}
             {page !== 'workspace-manage' && page !== 'workspaces'
               && page !== 'threads' && page !== 'spaces' && page !== 'space'
-              && page !== 'scheduled' && page !== 'bots' && page !== 'settings' && (
+              && page !== 'scheduled' && page !== 'files' && page !== 'bots' && page !== 'settings' && (
               <span aria-hidden="true" style={{ color: 'var(--term-faint)', fontSize: 'var(--fs-sm)' }}>›</span>
             )}
             {page === 'workspace-manage' ? (
               <BreadcrumbBackButton onClick={() => _onNav('workspaces')}>
                 ‹ All workspaces
               </BreadcrumbBackButton>
-            ) : page === 'workspaces' || page === 'bots' ? null : page === 'scheduled' || page === 'settings' ? (
+            ) : page === 'workspaces' || page === 'bots' || page === 'files' ? null : page === 'scheduled' || page === 'settings' ? (
               areaCrumb ? <CrumbTitle title={areaCrumb} /> : null
             ) : page === 'spaces' ? (
               spacesCrumb ? <CrumbTitle title={spacesCrumb} /> : null

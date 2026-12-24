@@ -235,7 +235,7 @@ export function setupBackendConnectionRoutes(options: {
     // so an unrelated page cannot use it to inspect the user's filesystem.
     if (req.params.id === LOCAL_BACKEND_CONNECTION_ID) {
       try {
-        return res.json(await listHostDirectory(requested));
+        return res.json(await listHostDirectory(requested, undefined, { includeFiles: req.query.files === '1' }));
       } catch (error) {
         if (error instanceof HostDirectoryError) return res.status(400).json({ error: error.message, code: error.code });
         return res.status(500).json({ error: 'Could not read the folder.' });

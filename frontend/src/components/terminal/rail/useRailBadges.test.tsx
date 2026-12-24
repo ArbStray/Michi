@@ -83,14 +83,14 @@ describe('useRailBadges', () => {
     expect(screen.getByRole('button', { name: 'Conversations, finished' })).toBeTruthy();
   });
 
-  it('puts the yellow dot on Scheduled while the first run reads the history', async () => {
+  it('keeps background run state without restoring the removed Scheduled rail entry', async () => {
     api.fetchMetaAgent.mockResolvedValue(INFO);
     api.firstRun = { requestedAt: 1, workspaces: [workspace('a', 'reading', 3)], summary: { state: 'waiting', summarizedAt: null }, haltedReason: null };
     const { result, rerender } = renderHook(() => useRailBadges());
     await flush();
     expect(result.current.scheduledRunning).toBe(true);
     render(<AreaRail area="spaces" onSelect={() => {}} badges={result.current} />);
-    expect(screen.getByRole('button', { name: 'Scheduled, running' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Scheduled, running' })).toBeNull();
     api.firstRun = { requestedAt: 1, workspaces: [workspace('a', 'done', 3)], summary: { state: 'done', summarizedAt: 2 }, haltedReason: null };
     rerender();
     expect(result.current.scheduledRunning).toBe(false);

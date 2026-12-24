@@ -116,6 +116,7 @@ export type PageId =
   | 'spaces'
   | 'space'
   | 'scheduled'
+  | 'files'
   /** Bot mode (Settings › Experimental › Bots). */
   | 'bots';
 
@@ -246,9 +247,8 @@ export function buildCommands(ctx: CommandContext, keymap: ResolvedKeymap = DEFA
       ...(ctx.digestEnabled ? [{ id: 'nav.digest', group: 'nav', icon: 'digest', label: 'Thread digest', run: () => ctx.setPage('digest') } satisfies Command] : []),
       { id: 'nav.workspaces', group: 'nav', icon: 'workspace', label: 'Workspaces',     run: () => ctx.setPage('workspaces') },
       ...(ctx.botModeEnabled ? [{ id: 'nav.bots', group: 'nav', icon: 'agent', label: 'Bots', run: () => ctx.setPage('bots') } satisfies Command] : []),
-      { id: 'nav.spaces', group: 'nav', icon: 'pages', label: 'Pages', run: () => ctx.setPage('spaces') },
+      { id: 'nav.files', group: 'nav', icon: 'folder', label: 'Files', run: () => ctx.setPage('files') },
       ...(ctx.openAllTasks ? [{ id: 'nav.all-tasks', group: 'nav', icon: 'threads', label: 'All tasks', run: ctx.openAllTasks } satisfies Command] : []),
-      { id: 'nav.scheduled',  group: 'nav', icon: 'clock', label: 'Scheduled jobs',   run: () => ctx.setPage('scheduled') },
       { id: 'nav.trash',      group: 'nav', icon: 'trash', label: 'Trash',            run: () => ctx.setPage('trash') },
       { id: 'nav.archived',   group: 'nav', icon: 'archive', label: 'Archived',          run: () => ctx.setPage('archived') },
       { id: 'nav.settings',   group: 'nav', icon: 'settings', label: 'Settings',         run: () => ctx.setPage('settings') },

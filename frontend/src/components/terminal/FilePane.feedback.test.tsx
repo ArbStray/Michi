@@ -10,6 +10,7 @@ const { webcrypto } = require('node:crypto') as { webcrypto: Crypto };
 const H = vi.hoisted(() => ({
   props: null as SelectionActionsProps | null,
   fetch: vi.fn(), comment: vi.fn(), draft: vi.fn(), branch: vi.fn(), update: vi.fn(), focus: vi.fn(),
+  createThread: vi.fn(), send: vi.fn(),
   nodes: {} as Record<string, ChatNodeState>, projects: [] as Project[],
 }));
 vi.mock('../../services/api', () => ({ fetchArtifactContent: H.fetch }));
@@ -24,7 +25,8 @@ vi.mock('../../state/chatStore', async () => {
     ChatNodeStoreContext: ReactModule.createContext({ getNode: (id: string) => H.nodes[id] }),
     useChatProjects: () => ({ projects: H.projects }), useChatStore: () => ({}),
     useChatActions: () => ({ focusPane: H.focus, setFocusedNodeId: vi.fn(), updatePaneItem: H.update,
-      createChildChat: H.branch, addPendingComment: H.comment, setComposerDraft: H.draft }),
+      createChildChat: H.branch, createThread: H.createThread, sendMessage: H.send,
+      addPendingComment: H.comment, setComposerDraft: H.draft }),
   };
 });
 import FilePane from './FilePane';
@@ -47,6 +49,7 @@ beforeEach(() => {
   H.projects = [{ id: 'p1', name: 'P', chatIds: ['a','b'], edges: [{source:'a',target:'b'}], trees: [{id:'t1',rootNodeId:'a',createdAt:1,lastActiveAt:1}], activeTreeId:'t1', artifacts:[],createdAt:1 }];
   H.fetch.mockReset().mockResolvedValue({ content: v1, size: v1.length, modifiedAt: 1, extension: 'txt' });
   H.comment.mockReset().mockReturnValue(true); H.draft.mockReset(); H.focus.mockReset(); resetSourceNavForTests(); H.branch.mockReset().mockResolvedValue('child');
+  H.createThread.mockReset().mockReturnValue('first-chat'); H.send.mockReset();
 });
 
 describe('FilePane captured feedback', () => {
@@ -123,6 +126,33 @@ describe('FilePane captured feedback', () => {
     fireEvent.change(picker.getByLabelText('File feedback thread'),{target:{value:'b'}});
     act(() => {expect(H.props!.onComment('selected','note',undefined,context)).toBe(true);});
     expect(H.comment.mock.calls[0][0]).toBe('b');
+  });
+
+  it('starts the first chat from a file selection when the workspace has no conversations', async () => {
+    H.nodes = {};
+    H.projects = [{ ...H.projects[0], chatIds: [], edges: [], trees: [], activeTreeId: null }];
+    const view = render(<FilePane item={{ ...item, treeId: null, originChatNodeId: undefined }} />); await loaded(view.container);
+    let context: unknown; act(() => { context = capture(view.container); });
+    expect(H.props!.branchAs).toBe('new-chat');
+    expect(H.props!.commentAvailable).toBe(false);
+    act(() => { expect(H.props!.onBranch('selected 中文🙂 passage', 'explain this', undefined, undefined, context)).toBe(true); });
+    expect(H.createThread).toHaveBeenCalledTimes(1);
+    expect(H.send).toHaveBeenCalledWith('first-chat', expect.stringContaining("User's question:\nexplain this"), expect.objectContaining({
+      displayText: 'explain this',
+      quoteSource: expect.objectContaining({ filePath: '/doc.txt' }),
+    }));
+    expect(H.branch).not.toHaveBeenCalled();
+  });
+
+  it('uses Ask in new chat in the standalone Files editor even when old threads exist', async () => {
+    const view = render(<FilePane item={{ ...item, originChatNodeId: undefined }} standalone />); await loaded(view.container);
+    let context: unknown; act(() => { context = capture(view.container); });
+    expect(H.props!.branchAs).toBe('new-chat');
+    expect(H.props!.commentAvailable).toBe(false);
+    act(() => { expect(H.props!.onBranch('selected', 'why?', undefined, undefined, context)).toBe(true); });
+    expect(H.createThread).toHaveBeenCalledTimes(1);
+    expect(H.send).toHaveBeenCalledWith('first-chat', expect.stringContaining("User's question:\nwhy?"), expect.any(Object));
+    expect(H.branch).not.toHaveBeenCalled();
   });
 });
 

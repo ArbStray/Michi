@@ -1,7 +1,7 @@
 import React from 'react';
 import { HoverTip } from '../../ui/Popover';
 import type { ShellArea } from '../../../state/shellArea';
-import { ChatIcon, ClockIcon, PagesIcon, SettingsIcon, UsersIcon, type IconComponent } from '../icons';
+import { ChatIcon, FolderOpenIcon, SettingsIcon, UsersIcon, type IconComponent } from '../icons';
 import './rail.css';
 
 export const AREA_RAIL_WIDTH = 48;
@@ -23,15 +23,14 @@ const ITEMS: ReadonlyArray<{ area: ShellArea; label: string; short: string; Icon
   { area: 'conversations', label: 'Conversations', short: 'Chats', Icon: ChatIcon },
   // Only while Settings › Experimental › Bots is on (itemsFor).
   { area: 'bots', label: 'Bots', short: 'Bots', Icon: UsersIcon },
-  { area: 'spaces', label: 'Pages', short: 'Pages', Icon: PagesIcon },
-  { area: 'scheduled', label: 'Scheduled', short: 'Scheduled', Icon: ClockIcon },
+  { area: 'files', label: 'Files', short: 'Files', Icon: FolderOpenIcon },
   { area: 'settings', label: 'Settings', short: 'Settings', Icon: SettingsIcon },
 ];
 
 const itemsFor = (botMode: boolean) => (botMode ? ITEMS : ITEMS.filter((item) => item.area !== 'bots'));
 
 function describe(area: ShellArea, label: string, badges: RailBadges): { name: string; badge: React.ReactNode } {
-  if (area === 'spaces' || area === 'bots') return { name: label, badge: null };
+  if (area === 'spaces' || area === 'bots' || area === 'files') return { name: label, badge: null };
   const [set, tone, status] = area === 'scheduled' ? [badges.scheduledRunning, 'run', 'running']
     : area === 'settings' ? [badges.settingsAlert, 'warn', 'needs attention']
     : [badges.conversationsDone, 'done', 'finished'];

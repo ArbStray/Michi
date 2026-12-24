@@ -6,6 +6,7 @@ describe('shell areas', () => {
     expect(areaForPage('spaces')).toBe('spaces');
     expect(areaForPage('space')).toBe('spaces');
     expect(areaForPage('scheduled')).toBe('scheduled');
+    expect(areaForPage('files')).toBe('files');
     expect(areaForPage('settings')).toBe('settings');
     for (const page of ['home', 'dashboard', 'threads', 'map', 'workspaces', 'trash'] as const) {
       expect(areaForPage(page)).toBe('conversations');
@@ -17,6 +18,7 @@ describe('shell areas', () => {
     expect(entryPageForArea('conversations', 'space')).toBe('home');
     expect(entryPageForArea('spaces', 'dashboard')).toBe('spaces');
     expect(entryPageForArea('scheduled', 'home')).toBe('scheduled');
+    expect(entryPageForArea('files', 'home')).toBe('files');
     expect(entryPageForArea('settings', 'home')).toBe('settings');
   });
 });

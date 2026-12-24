@@ -99,6 +99,7 @@ artifact：可复用上下文，用 @ 引用        page：块文档、数据库
 
 **UX-IA-01** 每个对象只有一个"家"，其余入口都是指向它的链接。[DI][MESS]
 - 已定（owner 2026-11-26）：暂不加侧栏入口，Trash、Archived 从 Settings 进入即可。
+- 已定（owner 2026-12-24）：主导航用只读 Files 编辑器替代 Pages 和 Scheduled；Files 选择本地 workspace、浏览并预览文件，选区用 Ask in new chat 携带路径、行号/文本选择器和版本哈希。旧 Page 数据、Pages upkeep 和 scheduled jobs 后台能力保留，不从本轮删除。
 - Michi：thread 的家是侧栏 workspace 树；Map、⌘K、Today、Home 卡片只跳过去。Home 是入口页：问候、composer、Jump back in、Michi's work 条、Start here 卡，全部是链接。
 - 差距：Trash、Archived 在 ⌘K 已有（Trash、Archived），缺侧栏入口。
 - 不要：在 Home、Pages、Companion 各放一份可编辑的同一对象；新 surface 自带一套名词。

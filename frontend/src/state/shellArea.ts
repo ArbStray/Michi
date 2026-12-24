@@ -4,11 +4,12 @@ import type { PageId } from './commands';
  * The places the left rail switches between. Each has its own sidebar and main area.
  * `bots` (Bot mode) is offered only while Settings › Experimental › Bots is on.
  */
-export type ShellArea = 'conversations' | 'bots' | 'spaces' | 'scheduled' | 'settings';
+export type ShellArea = 'conversations' | 'bots' | 'files' | 'spaces' | 'scheduled' | 'settings';
 
 export function areaForPage(page: PageId): ShellArea {
   if (page === 'spaces' || page === 'space') return 'spaces';
   if (page === 'scheduled') return 'scheduled';
+  if (page === 'files') return 'files';
   if (page === 'settings') return 'settings';
   if (page === 'bots') return 'bots';
   return 'conversations';
@@ -49,6 +50,7 @@ export function entryPageForArea(area: ShellArea, lastConversationPage: PageId):
     case 'bots': return 'bots';
     case 'spaces': return 'spaces';
     case 'scheduled': return 'scheduled';
+    case 'files': return 'files';
     case 'settings': return 'settings';
   }
 }
