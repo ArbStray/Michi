@@ -19,11 +19,12 @@ import { NoticeHeader, NoticeMotion, NoticeTab, shrinkOnEscape, useAnnounceNew, 
 import { useStillLayer } from '../../motion/reducedMotion';
 import { DUR, TRANSITION } from '../../motion/tokens';
 import { useHeightSettle } from '../../motion/useHeightSettle';
-import { permissionChoices, permissionCopy, permissionOptionLabel, permissionTool, type PermissionCopy } from './permissionCopy';
+import { approvalDesktopChoices, permissionChoices, permissionCopy, permissionDecisionLook, permissionDesktopChoices, permissionOptionLabel, permissionTool, permissionWeightLook, type PermissionCopy } from './permissionCopy';
 import { useAgentRunPermissionWaits, useAnswerAgentRunPermission, RUN_PERMISSION_OPTIONS, type AgentRunPermissionWait } from './agentRuns/agentRunPermissionWaits';
 import { HelpIcon, LaptopIcon, ShieldIcon } from './icons';
 import { ApprovalFact } from './chatBlocks/ApprovalBody';
 import { CommandDetail } from './CommandDetail';
+import { useApprovalArm } from './approvalArm';
 import { useNodeShownInWindow } from '../../state/attention/targetVisibility';
 import { usePanePresenceDashboardVisible } from '../../state/panePresenceVisibility';
 import { answerPeerApproval, onShowPeerApproval, usePeerApprovals, type PeerApprovalWait } from '../../state/peerApprovals';
@@ -382,7 +383,9 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   const now = useNow(AGE_TICK_MS, present);
   const [showAll, setShowAll] = useState(false);
   // A phone shows the head alone, so the page under the card keeps its room; +N more lists the rest.
-  const shown = usePhoneLayout() ? 0 : REST_ROWS;
+  const phoneCard = usePhoneLayout();
+  const shown = phoneCard ? 0 : REST_ROWS;
+  const deskChoices = !phoneCard;
   const rows = showAll ? rest : rest.slice(0, shown);
   const label = labelFor(head);
 
@@ -399,6 +402,8 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   // card clipping meanwhile. No travel: the head is under the pointer. Under reduced motion the fade
   // stays and the height changes at once.
   useHeightSettle(cardRef, head.key);
+  // The next item's buttons arrive where the answered one's were: they wait a moment, and take single clicks only.
+  const mayAnswer = useApprovalArm(head.key);
 
   // The keyboard was on an item that left its place (answered, opened elsewhere, or moved up to the
   // head): it lands on the title, never on the next one's Allow. A head that moved on is still in the
@@ -416,14 +421,19 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
   }, [shownKeys, cardRef]);
   const outside = (node: EventTarget | null): node is HTMLElement => node instanceof HTMLElement && !cardRef.current?.contains(node);
 
-  // Deny, then Allow once, in the slot's order whatever order the runtime sent them in.
+  // Deny and Allow once, in the slot's order whatever order the runtime sent them in: Allow once first on the desktop
+  // (owner 2026-12-23), the declines first on the phone.
   const { reject, allow } = permissionChoices(head.options ?? []);
+  const once = (option: PermissionOption) => option.kind === 'reject_once' || option.kind === 'allow_once';
   const choices = head.kind === 'approval'
-    ? [...reject, ...allow].filter((option) => option.kind === 'reject_once' || option.kind === 'allow_once')
+    ? (deskChoices ? permissionDesktopChoices(head.options ?? []) : [...reject, ...allow]).filter(once)
     : [];
-  // Michi's own approval: its decline and its approving choice, in the slot's order. What it risks shows as chips.
+  // Michi's own approval: its approving choice and its decline, in the slot's order and weights (the desktop:
+  // approve first and primary, approvalDesktopChoices; the phone: decline first, alike). What it risks shows as chips.
   const asked = head.approval?.approval;
-  const askedChoices = asked ? [asked.decline, asked.approve] : [];
+  const askedChoices = !asked ? []
+    : deskChoices ? approvalDesktopChoices(asked).map(({ label, weight }) => ({ label, look: permissionWeightLook(weight) }))
+    : [asked.decline, asked.approve].map((label) => ({ label, look: null }));
   const askedRisks = asked?.facts?.filter((fact) => fact.tone) ?? [];
   // A long question leads with what it asks, as its card in the conversation does; its context follows.
   // An approval's line is an action, never split.
@@ -490,19 +500,19 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
         {askedRisks.length > 0 && <div className="ask-approval-facts ask-notice-facts">{askedRisks.map((fact, i) => <ApprovalFact key={i} fact={fact} />)}</div>}
         {asked?.body?.code ? <CommandDetail className="ask-notice-detail">{asked.body.text}</CommandDetail> : null}
         <div className="shell-notice-foot">
-          {asked ? askedChoices.map((choice) => (
+          {asked ? askedChoices.map(({ label: choice, look }) => (
             <Button
               key={choice}
-              variant="secondary"
+              variant={look?.variant ?? 'secondary'}
               size="decision"
-              className="ask-notice-cta"
+              className={look ? `ask-notice-cta ${look.className}` : 'ask-notice-cta'}
               danger={choice === asked.approve && asked.danger}
               busy={sending === choice}
               busyLabel={`${choice}…`}
               aria-disabled={sending !== null || undefined}
               onClick={(e) => {
                 e.stopPropagation();
-                if (present && sending === null && e.detail <= 1) answer(head, choice);
+                if (present && sending === null && mayAnswer(e)) answer(head, choice);
               }}
             >
               {choice}
@@ -523,18 +533,16 @@ function AskNoticeCard({ cardRef, focusBefore, head, approval, rest, labelFor, o
           ) : choices.map((option) => (
             <Button
               key={option.optionId}
-              variant={head.peer && option.kind === 'allow_once' ? 'primary' : 'secondary'}
+              variant={deskChoices ? permissionDecisionLook(option.kind).variant : head.peer && option.kind === 'allow_once' ? 'primary' : 'secondary'}
               size="decision"
-              className="ask-notice-cta"
+              className={deskChoices ? `ask-notice-cta ${permissionDecisionLook(option.kind).className}` : 'ask-notice-cta'}
               disabled={option.disabled}
               busy={sending === option.optionId}
               busyLabel={`${permissionOptionLabel(head, option)}…`}
               aria-disabled={sending !== null || undefined}
               onClick={(e) => {
                 e.stopPropagation();
-                // Only a single click answers: the second click of a double click
-                // would land on the request that took the answered one's place.
-                if (present && sending === null && e.detail <= 1) answer(head, option.optionId);
+                if (present && sending === null && mayAnswer(e)) answer(head, option.optionId);
               }}
             >
               {permissionOptionLabel(head, option)}

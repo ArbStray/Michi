@@ -33,6 +33,23 @@
    their right-hand glyphs do (e2e/specs/answer-footer-alignment). */
 .agent-line-run--roster { margin: 10px 0 6px; --agent-line-hang: 0px; }
 .agent-line-run--roster .agent-line { padding: 5px 12px 5px 6px; column-gap: 6px; }
+/* A collaboration fold (LineCollabFold) stands between an answer's footer and
+   the suggestions, so its row keeps that column too: it never hangs, its bubble
+   shares their centre and its chevron ends where their glyphs do. The top
+   margin keeps the gap to the message above within 8px; right before the
+   suggestions the bottom one halves. The fold is marked for that
+   (PaneMessageList): a sibling rule to the suggestions restyles the thread for
+   each message added (e2e/specs/hover-restyle-budget). */
+.agent-line-collabfold { margin-top: calc(8px - max(8px, var(--msg-gap, 10px))); }
+.agent-line-collabfold[data-followups='fold']:nth-last-child(2) { margin-bottom: 6px; }
+/* The background commands line (BackgroundCommandsLine) stands there too. */
+:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) { --agent-line-hang: 0px; }
+:is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line { padding: 5px 9px 5px 6px; column-gap: 6px; }
+/* On touch the meta line's glyphs are 16px (index.css), so these are too. */
+@media (hover: none) and (pointer: coarse) {
+  :is(.agent-line-collabfold > .agent-line-run--workfold, .background-commands-line) > .agent-line .agent-line__ico :is(.agent-line__svg, [data-spinner]) { width: 16px; height: 16px; }
+}
+.agent-line-collabfold > .agent-line-run--workfold > .agent-line-body > .agent-line-workfold__work::before { left: 9.5px; }
 
 .agent-line {
   display: grid;

@@ -10,7 +10,7 @@ const STEP = { dense: 'compact', compact: 'comfortable', comfortable: 'airy' } a
 const SCALE = {
   dense: { top: 8, gutter: 22, font: '12px', leading: '17.4px', label: '12px', labelGap: '2px', pad: '4px', gap: '6px', inset: 18 },
   compact: { top: 12, gutter: 24, font: '12px', leading: '19.2px', label: '12px', labelGap: '3px', pad: '5px', gap: '10px', inset: 20 },
-  comfortable: { top: 16, gutter: 32, font: '13px', leading: '22.75px', label: '12px', labelGap: '4px', pad: '6px', gap: '16px', inset: 26 },
+  comfortable: { top: 16, gutter: 32, font: '13px', leading: '22.75px', label: '13px', labelGap: '4px', pad: '6px', gap: '16px', inset: 26 },
 } as const;
 
 async function boot(page: Page, density: keyof typeof SCALE) {

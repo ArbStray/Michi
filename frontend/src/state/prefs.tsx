@@ -391,7 +391,7 @@ function normalizePrefs(parsed: Record<string, any>): Prefs {
   delete (merged as { terminalMonoFont?: string }).terminalMonoFont;
   delete (merged as { terminalProseFont?: string }).terminalProseFont;
   // Drop the legacy terminalRules object and the Pane dividers switch it became
-  // (2026-12-21): panes always stand apart by the strip's 4px gap, with no rule.
+  // (2026-12-21): panes always stand apart the same way, since 2026-12-23 by one 1px line.
   delete (merged as { terminalRules?: unknown }).terminalRules;
   delete (merged as { paneRules?: unknown }).paneRules;
   // Drop legacy userBubbleStyle picker (the variant explorations are gone;

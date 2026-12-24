@@ -58,6 +58,7 @@ vi.mock('../../../services/api/metaAgent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/metaAgent')>()),
   fetchMetaAgent: mocks.fetchMetaAgent,
 }));
+vi.mock('../spaces/components/ComponentsSettings', () => ({ ComponentsSettings: () => <p>Component library</p> }));
 vi.mock('../../../services/api/metaAgentOverview', () => ({ fetchMetaAgentOverview: mocks.fetchOverview, setMetaAgentPaused: vi.fn() }));
 vi.mock('../../../services/api/agentRuntime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../services/api/agentRuntime')>()),
@@ -375,6 +376,23 @@ describe('Settings › <name>', () => {
     fireEvent.click(within(section('Pages')).getByRole('switch', { name: 'Pages recommendations on Home' }));
     expect(prefsMock.setPref).toHaveBeenCalledWith('homeRecommendations', !DEFAULT_PREFS.homeRecommendations);
   });
+});
+
+it('opens the component library in its row under Pages, and closes it again (owner 2026-12-23)', async () => {
+  resetCompanionStoreForTests();
+  render(<CompanionSettings />);
+  await flush();
+  const pages = within(section('Pages'));
+  expect(pages.queryByText('Component library')).toBeNull();
+  const browse = pages.getByRole('button', { name: 'Browse components' });
+  expect(browse.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(browse);
+  expect(await pages.findByText('Component library')).toBeTruthy();
+  // The same button closes it; it keeps the keyboard.
+  const close = pages.getByRole('button', { name: 'Close components' });
+  expect(close).toBe(browse);
+  fireEvent.click(close);
+  expect(pages.queryByText('Component library')).toBeNull();
 });
 
 it('keeps Model and Pages mounted as the snapshot fills the reserved sections', async () => {

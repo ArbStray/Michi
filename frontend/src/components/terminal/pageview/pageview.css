@@ -104,7 +104,8 @@ button.pv-where { cursor: pointer; }
 .pv-field__input::placeholder { color: var(--term-muted); }
 .pv-field__send { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: var(--ui-radius-sm);
   background: var(--term-alt); color: var(--term-muted); cursor: pointer; }
-.pv-field[data-has] .pv-field__send:not(:disabled) { background: var(--term-accent-btn-bg); color: var(--term-accent-btn-fg); }
+/* Send with something to send wears the primary button's recipe (index.css .ui-btn--primary; the phone layout keeps the accent pair there). */
+.pv-field[data-has] .pv-field__send:not(:disabled) { background: var(--term-primary-btn-bg); color: var(--term-primary-btn-fg); }
 .pv-field__send:disabled { cursor: default; }
 .pv-field__failure { flex-basis: 100%; margin: 2px 0 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--term-danger-text); }
 

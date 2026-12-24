@@ -24,13 +24,12 @@ export interface SpaceOutlineProps {
   onTrash(page: PageSummaryDto): void;
 }
 
+/** A list's heading: a small heading (index.css .t-small-heading); the phone sets it in caps (mobile.css). */
+const CAP_CLASS = 't-small-heading space-outline__cap';
 const capStyle: React.CSSProperties = {
   padding: '0 16px 8px',
-  color: 'var(--term-muted)',
   fontFamily: 'var(--message-code-font)',
   fontSize: 'var(--fs-2xs)',
-  letterSpacing: 'var(--ls-caps-wide)',
-  textTransform: 'uppercase',
 };
 
 /**
@@ -114,7 +113,7 @@ function SpaceOutline({ pages, activePageId, rootId, blocks, readOnly, loading, 
 
   return (
     <nav className="branches-directory space-outline" aria-label="Page outline">
-      <div style={capStyle}>Pages</div>
+      <div className={CAP_CLASS} style={capStyle}>Pages</div>
       {loading && !pages.length && <SkeletonList variant="line" label="Loading pages…" onRetry={onRetry} />}
       {error && !pages.length && (
         <div className="space-outline__note" role="alert">{error} {onRetry && <button type="button" className="michi-doc-link-btn" onClick={onRetry}>Retry</button>}</div>
@@ -129,7 +128,7 @@ function SpaceOutline({ pages, activePageId, rootId, blocks, readOnly, loading, 
       {outline.length > 0 && (
         <>
           <hr className="space-outline__rule" />
-          <div style={capStyle}>On this page</div>
+          <div className={CAP_CLASS} style={capStyle}>On this page</div>
           {outline.map((entry) => (
             <button
               key={entry.id}

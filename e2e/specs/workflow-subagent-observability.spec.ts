@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { settleWorkflowNodes, type SubagentInfo, type WorkflowRunDtoV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 /**
  * Durable subagent rosters and workflow runs, browser-side: a saved Claude
@@ -204,6 +205,7 @@ test('a workflow step\'s approval is answered from its card', async ({ page }) =
   await expect(approval).toBeVisible();
   await expect(approval).toContainText('beta');
   await expect(approval).toContainText('fs_read beta.txt');
+  await approvalArmed(page);
   await approval.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 'appr_1', optionId: 'allow_once' }]);
   await expect(card.getByTestId('workflow-approval')).toHaveCount(0);
@@ -226,6 +228,7 @@ test('a workflow step\'s approval is answered in the drawer opened from the pane
   await expect(runRow.getByRole('button', { name: /^read, waiting for you/ })).toHaveAttribute('aria-expanded', 'false');
   const approval = runRow.getByRole('group', { name: 'Approval needed: Read beta.txt' });
   await expect(approval).toContainText('fs_read beta.txt');
+  await approvalArmed(page);
   await approval.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 'appr_1', optionId: 'allow_once' }]);
   await expect(runRow.getByTestId('workflow-approval')).toHaveCount(0);

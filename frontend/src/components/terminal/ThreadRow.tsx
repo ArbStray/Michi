@@ -18,8 +18,8 @@ import { isSidebarConversationNode } from '../../state/conversationVisibility';
 import { latestTreeTurn } from '../../state/treeOverview';
 import { interruptionCauseOfKind } from '../../state/turnInterruption';
 import { RemoteWorkspaceMark, useWorkspaceRemoteLabel } from '../WorkspaceLocation';
-import { SIDEBAR_ROW_GEOM, rowPadding, caretKebabClearance, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
-import { UnreadDot, UNREAD_TITLE_WEIGHT, type UnreadMark } from './UnreadDot';
+import { sidebarRowGeom, rowPadding, caretKebabClearance, conversationRowBlock, CARD_FILL, CARD_FILL_SELECT, type RowGeom } from './sidebarRowStyle';
+import { UnreadDot, unreadTitleWeight, type UnreadMark } from './UnreadDot';
 import { SidebarOpenRail } from './RailAfterglow';
 import { RowAttentionChip, attentionLabel } from './RowAttentionChip';
 import { useNewPanePulse } from './useNewPanePulse';
@@ -45,18 +45,23 @@ export const PIN_MARK_LEAD = 12;
 
 /** Small star glyph marking a pinned row. Shared by ThreadRow (tree pin),
  *  BranchRow (node pin) and WorkspaceRow so every level reads identically.
- *  Card rows hang it in the gutter left of the text (`gutterLeft`, its left
- *  edge), where it takes no room from the title and stays put whatever the
- *  row's end shows. Classic rows, which have no gutter, and the workspace name
- *  put it after the text. Never in the flow in front of the text: there its
- *  15px pushed a pinned thread's title past its own branches' 12px indent, so a
- *  pinned thread read as a level deeper. */
-export function PinMark({ gutterLeft }: { gutterLeft?: string | number }) {
+ *  The phone drawer's card rows hang it in the gutter left of the text
+ *  (`gutterLeft`, its left edge), where it takes no room from the title and
+ *  stays put whatever the row's end shows. The desktop's rows start their
+ *  text on the one spine and have no gutter (sidebarRowStyle `flush`), so
+ *  there, as in classic rows and after a workspace name, it follows the text:
+ *  at the title line's end, before the state word, and like that word it
+ *  `yields` where the hover ⋯ lands (sidebar.css). Never in the flow in front
+ *  of the text: there its 15px pushed a pinned thread's title past its own
+ *  branches' 12px indent, so a pinned thread read as a level deeper. */
+export function PinMark({ gutterLeft, yields = false }: { gutterLeft?: string | number; yields?: boolean }) {
   return (
     <StarIcon
       aria-label="Pinned"
       size={9}
       fill="currentColor"
+      className="sb-pin"
+      data-yields={yields || undefined}
       style={{
         color: 'var(--term-select)',
         flexShrink: 0,
@@ -113,6 +118,8 @@ interface Props {
    *  Recent passes it (its threads span workspaces); By workspace omits it
    *  because the workspace group header already says it. */
   subtitle?: string;
+  /** In the phone drawer, whose rows keep their own geometry (sidebarRowGeom). */
+  phoneDrawer?: boolean;
 }
 
 export default function ThreadRow({
@@ -129,6 +136,7 @@ export default function ThreadRow({
   moveTargets,
   indent = 0,
   subtitle,
+  phoneDrawer = false,
 }: Props) {
   const { treeSelection, focusedNodeId, projects } = useChatProjects();
   const { clearTreeSelection } = useChatActions();
@@ -208,7 +216,7 @@ export default function ThreadRow({
   const [moveOpen, setMoveOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const renameRef = useRef<HTMLInputElement>(null);
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
   // The current or menu-open row keeps its ⋯ showing; its right padding keeps
   // the title, workspace line and state chip from running under it. (A caret,
   // when there is one, already keeps that room.)
@@ -313,8 +321,7 @@ export default function ThreadRow({
           // resolves the title onto a fixed absolute spine.
           ...(geom.isCard
             ? {
-                paddingTop: 'var(--sb-row-py, 4px)',
-                paddingBottom: 'calc(var(--sb-row-py, 4px) + 1px)',
+                ...conversationRowBlock(geom),
                 paddingLeft: rowPadding(geom, indent).paddingLeft,
                 paddingRight: paddingClearsKebab
                   ? `calc(${rowPadding(geom, indent).paddingRight} + ${caretKebabClearance(geom)}px)`
@@ -343,7 +350,7 @@ export default function ThreadRow({
               }),
           // The fill marks the current row. Only unread titles change emphasis.
           color: ownUnread ? 'var(--term-fg)' : 'var(--term-mid)',
-          fontWeight: unreadMark !== 'none' ? UNREAD_TITLE_WEIGHT : 400,
+          fontWeight: unreadMark !== 'none' ? unreadTitleWeight(geom) : 400,
           fontSize: 'var(--sb-fs, var(--fs-xl))',
           fontFamily: 'var(--ui-font)',
           position: 'relative',
@@ -358,13 +365,14 @@ export default function ThreadRow({
               : { display: 'contents' }
           }
         >
-        {/* Card modes: the star hangs in the gutter just left of the title,
-            anchored to this title line so it centres on it; unread is the
-            rail's (SidebarOpenRail). Classic: the line is display:contents, so
-            the dot anchors to the Row and lands in its left padding, before
-            the chevron. */}
+        {/* Card modes in the phone drawer: the star hangs in the gutter just
+            left of the title, anchored to this title line so it centres on it
+            (the desktop's follows the title, below); unread is the rail's
+            (SidebarOpenRail). Classic: the line is display:contents, so the
+            dot anchors to the Row and lands in its left padding, before the
+            chevron. */}
         {geom.isCard
-          ? !!tree.pinnedAt && <PinMark gutterLeft={-PIN_MARK_LEAD} />
+          ? !geom.flush && !!tree.pinnedAt && <PinMark gutterLeft={-PIN_MARK_LEAD} />
           : <UnreadDot mark={unreadMark} left="calc(1px + var(--sb-inset, 0px))" />}
         {geom.chevronLeading && (
           <Chevron
@@ -420,6 +428,8 @@ export default function ThreadRow({
             <LabelSwap k={durable ? 'durable' : 'provisional'} layerStyle={provisional ? PROVISIONAL_LABEL_STYLE : undefined}>{label}</LabelSwap>
           </span>
         </>)}
+        {/* The desktop's star: at the title line's end, before the state word, giving way to the hover ⋯ as that word does. */}
+        {geom.isCard && geom.flush && !!tree.pinnedAt && <PinMark yields={!hasBranches && !paddingClearsKebab} />}
         {!twoLine && (
           <RowAttentionChip attention={attention} yields={!(geom.isCard && hasBranches) && !paddingClearsKebab} />
         )}
@@ -474,7 +484,7 @@ export default function ThreadRow({
             The right margin clears the kebab — see caretKebabClearance, which
             derives it per mode from that mode's own right padding. */}
         {geom.isCard && hasBranches && (
-          <CardCaret expanded={expanded} geom={geom} onToggle={onToggleExpand} />
+          <CardCaret expanded={expanded} geom={geom} onToggle={onToggleExpand} rowPy={conversationRowBlock(geom).paddingTop} />
         )}
         <RowKebab
           open={!!menu}
@@ -521,8 +531,10 @@ export default function ThreadRow({
  * it (ST-21). A hit anywhere else on the row opens it. A finger on it presses
  * the column alone (sidebar.css), never the row or its long press (ST-36).
  */
-export function CardCaret({ expanded, geom, onToggle, innerState = 'none' }: {
+export function CardCaret({ expanded, geom, onToggle, innerState = 'none', rowPy = 'var(--sb-row-py, 4px)' }: {
   expanded: boolean; geom: RowGeom; onToggle: () => void; innerState?: InnerBranchState;
+  /** The row's top padding, which the caret's column reaches into (a thread row's is conversationRowBlock's). */
+  rowPy?: string;
 }) {
   return (
     <span
@@ -541,7 +553,7 @@ export function CardCaret({ expanded, geom, onToggle, innerState = 'none' }: {
         width: 'var(--sb-caret-w, 24px)',
         height: 'var(--sb-caret-w, 24px)',
         // Into the row's vertical padding, so the column leaves the row's height alone.
-        marginBlock: 'calc(-1 * var(--sb-row-py, 4px))',
+        marginBlock: `calc(-1 * ${rowPy})`,
         // Keeps clear of the hover-revealed ⋯ — see caretKebabClearance. Without
         // hover there is no ⋯ to clear (sidebar.css).
         marginRight: `var(--sb-caret-mr, ${caretKebabClearance(geom)}px)`,

@@ -52,22 +52,21 @@ export default function BrowserDock({ items, focusedPane }: { items: BrowserPane
     };
   }, []);
 
-  /** The dock's gap from the panes: its transparent left border. */
+  /** The dock's line from the panes: its left border. */
   const dockGap = () => (dockRef.current ? parseFloat(getComputedStyle(dockRef.current).borderLeftWidth) || 0 : 0);
   if (!selected) return null;
   const focused = focusedPane === selected.id || focusedPane === null;
   const width = dragWidth ?? selected.width;
-  // The strip's gap stands between the panes and the dock: a transparent left
-  // border its background leaves clear, so the frame shows there and the
-  // dock's measured width (the topbar's --browser-dock-width) includes it.
+  // The strip's line stands between the panes and the dock: its left border,
+  // the gap wide and in the line's colour (index.css --term-pane-line), so
+  // the dock's measured width (the topbar's --browser-dock-width) includes it.
   return <div ref={dockRef} data-browser-dock data-node-id={selected.id} style={{
     position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0,
     // Half the row and half the gap: the dock's page is then as wide as the strip beside it.
     width: width === undefined ? 'calc(50% + var(--term-dashboard-gap, 0px) / 2)' : `calc(${width}px + 2 * var(--term-dashboard-padding, 0px) + var(--term-dashboard-gap, 0px))`,
     maxWidth: 'calc(50% + var(--term-dashboard-gap, 0px) / 2)', boxSizing: 'border-box', padding: 'var(--term-dashboard-padding, 0px)',
     minWidth: 0, minHeight: 0, background: 'var(--term-bg)', overflow: 'hidden',
-    // After `background`, whose shorthand would reset the clip.
-    borderLeft: 'var(--term-dashboard-gap, 0px) solid transparent', backgroundClip: 'padding-box',
+    borderLeft: 'var(--term-dashboard-gap, 0px) solid var(--term-pane-line, transparent)',
   }}>
     {captionHost && createPortal(<div data-browser-caption style={{
       display: 'flex', alignItems: 'center', minWidth: 0, flex: 1,

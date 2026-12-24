@@ -3,6 +3,7 @@ import { isWorkflowContainerNode, isWorkflowRunTerminal, isWorkflowScriptRun, wo
 import MarkdownContent from '../../MarkdownContent';
 import { modelDisplayLabel } from '../../../lib/modelLabel';
 import { formatDurationMs } from '../toolCallGrouping';
+import { capitalize } from '../toolCallGrouping/phraseText';
 import { WorkflowActions } from './WorkflowRunCard';
 import { useNow } from '../../../hooks/useNow';
 import { formatClockTime, formatMessageTime } from '../../../lib/messageTime';
@@ -17,12 +18,12 @@ import {
   NODE_STATUS_LABEL,
   NODE_STATUS_TEXT_COLOR,
   RUNTIME_LABEL,
-  RUN_NOUN,
   WORKFLOW_STATUS_COLOR,
   WORKFLOW_STATUS_LABEL,
   WORKFLOW_STATUS_TEXT_COLOR,
   formatWorkflowTokens,
   nodeDurationMs,
+  runNounTitle,
   watchSummary,
   workflowApprovalsHeading,
   workflowElapsedLabel,
@@ -48,20 +49,15 @@ import './WorkflowRunCard.css';
 
 const MONO = 'var(--font-mono)';
 
-const capsLabel: React.CSSProperties = {
-  fontFamily: MONO,
-  fontSize: 'var(--fs-xs)',
-  letterSpacing: 'var(--ls-caps-wide)',
-  textTransform: 'uppercase',
-  color: 'var(--term-muted)',
-  fontWeight: 500,
-};
+/** A section's or a detail's label: a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css). */
+const LABEL_CLASS = 't-small-heading wf-run__label';
+const labelStyle: React.CSSProperties = { fontFamily: MONO, fontSize: 'var(--fs-xs)' };
 
 function Section({ label, aside, children }: { label: string; aside?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={capsLabel}>{label}</span>
+        <span className={LABEL_CLASS} style={labelStyle}>{label}</span>
         <span aria-hidden style={{ flex: 1, borderTop: '1px solid var(--term-line)' }} />
         {aside}
       </div>
@@ -138,11 +134,9 @@ function NodeRow({ node, runtime, depth, now, script, actions }: { node: Workflo
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0 }}>
         <NodeGlyph node={node} />
         {node.runtime && <RuntimeDot runtimeId={node.runtime} />}
-        <span style={{
+        <span className={container ? 'wf-run__group-title' : undefined} style={{
           fontSize: container ? 'var(--fs-xs)' : 'var(--fs-sm)',
           fontWeight: container ? 500 : 600,
-          letterSpacing: container ? 'var(--ls-caps)' : undefined,
-          textTransform: container ? 'uppercase' : undefined,
           color: node.status === 'failed' ? 'var(--term-danger-text)' : container ? 'var(--term-muted)' : 'var(--term-fg)',
           minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>
@@ -198,19 +192,19 @@ function NodeRow({ node, runtime, depth, now, script, actions }: { node: Workflo
           <div id={detailId} data-testid="workflow-node-detail" style={{ border: '1px solid var(--term-line)', background: 'var(--term-alt)', padding: '6px 10px 8px', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
             {node.prompt && (
               <div>
-                <div style={{ ...capsLabel, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>task</div>
+                <div className={LABEL_CLASS} style={{ ...labelStyle, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>Task</div>
                 <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-mid)', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{node.prompt}</div>
               </div>
             )}
             {node.error && (
               <div>
-                <div style={{ ...capsLabel, fontSize: 'var(--fs-2xs)', marginBottom: 2, color: 'var(--term-danger-text)' }}>error</div>
+                <div className={LABEL_CLASS} style={{ ...labelStyle, fontSize: 'var(--fs-2xs)', marginBottom: 2, color: 'var(--term-danger-text)' }}>Error</div>
                 <pre style={{ margin: 0, fontFamily: MONO, fontSize: 'var(--fs-xs)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--term-danger-text)' }}>{node.error}</pre>
               </div>
             )}
             {node.result && (
               <div>
-                <div style={{ ...capsLabel, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>result</div>
+                <div className={LABEL_CLASS} style={{ ...labelStyle, fontSize: 'var(--fs-2xs)', marginBottom: 2 }}>Result</div>
                 <MarkdownContent text={node.result} size="sm" style={{ fontSize: 'var(--fs-md)', lineHeight: 1.55 }} />
               </div>
             )}
@@ -272,9 +266,9 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
     <div data-testid="workflow-run-detail" className={className} style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0, ...style }}>
       {controls && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps)', textTransform: 'uppercase', color, fontWeight: 600, flexShrink: 0 }}>
+          <span className="t-small-heading wf-run__status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color, flexShrink: 0 }}>
             <span aria-hidden style={{ width: 5, height: 5, borderRadius: 'var(--ui-radius-pill)', background: mark }} />
-            {WORKFLOW_STATUS_LABEL[run.status]} · {workflowElapsedLabel(run, now)}
+            {capitalize(WORKFLOW_STATUS_LABEL[run.status])} · {workflowElapsedLabel(run, now)}
           </span>
           <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)', flexShrink: 0 }}>{runtimeLabel}</span>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 12, fontSize: 'var(--fs-sm)' }}>
@@ -292,13 +286,13 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
       ) : null}
 
       {run.approvals?.length ? (
-        <Section label={script ? workflowApprovalsHeading(run.approvals).toLowerCase() : 'needs approval'}>
+        <Section label={script ? workflowApprovalsHeading(run.approvals) : 'Needs approval'}>
           <WorkflowApprovals run={run} busy={pending === 'answer'} onAnswer={onAnswer} />
         </Section>
       ) : null}
 
       {run.changes && !live && (
-        <Section label="changes">
+        <Section label="Changes">
           <WorktreeChanges changes={run.changes} commands={commands} pending={pending === 'apply' ? 'apply' : pending === 'discard' ? 'discard' : undefined}
             stepName={(nodeId) => run.nodes.find((node) => node.id === nodeId)?.title} />
         </Section>
@@ -306,7 +300,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
       {run.save && !live && (run.save.saved || commands.save) && <WorkflowSaveRow save={run.save} pending={pending === 'save'} onSave={commands.save} />}
 
       {run.definition && (
-        <Section label={run.runtime === 'claude' || script ? 'script' : 'inputs'} aside={(
+        <Section label={run.runtime === 'claude' || script ? 'Script' : 'Inputs'} aside={(
           <button type="button" aria-expanded={definitionOpen} onClick={() => setDefinitionOpen((value) => !value)} className="t-hover-fg workflow-pane-toggle">
             {definitionOpen ? 'hide' : 'show'}
           </button>
@@ -319,7 +313,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
         </Section>
       )}
 
-      <Section label={RUN_NOUN[run.runtime]} aside={progress.total > 0 ? (
+      <Section label={runNounTitle(run.runtime)} aside={progress.total > 0 ? (
         <span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: progress.running > 0 ? 'var(--term-run)' : 'var(--term-muted)' }}>
           {progress.done}/{progress.total}{progress.running > 0 ? ` · ${progress.running} running` : ''}{progress.failed > 0 ? ` · ${progress.failed} failed` : ''}
         </span>
@@ -334,7 +328,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
       </Section>
 
       {run.log.length > 0 && (
-        <Section label="messages" aside={<span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>{run.log.length}</span>}>
+        <Section label="Messages" aside={<span style={{ fontFamily: MONO, fontSize: 'var(--fs-xs)', color: 'var(--term-muted)' }}>{run.log.length}</span>}>
           <ol aria-label="Workflow messages" style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
             {run.log.map((entry, index) => (
               <li key={`${entry.at}-${index}`} style={{ listStyle: 'none', display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 'var(--fs-sm)', lineHeight: 1.45, minWidth: 0 }}>
@@ -350,7 +344,7 @@ export function WorkflowRunDetail({ run, identity, now, pending, error, onAction
       )}
 
       {run.result && (
-        <Section label="result">
+        <Section label="Result">
           <div data-testid="workflow-result" style={{ border: '1px solid var(--term-line)', background: 'var(--term-surface)', padding: '8px 10px' }}>
             <MarkdownContent text={run.result} size="sm" style={{ fontSize: 'var(--fs-lg)', lineHeight: 1.55 }} />
           </div>
@@ -397,9 +391,9 @@ export function WorkflowRunPane({ contentRef, run, identity, pending, error, onC
       <header style={{ height: 36, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--term-line)', padding: '0 12px', background: 'var(--term-surface)', flexShrink: 0, minWidth: 0 }}>
         <WorkflowIcon size="sm" style={{ color: 'var(--term-mauve)', flexShrink: 0 }} />
         <span style={{ color: 'var(--term-fg)', fontSize: 'var(--fs-lg)', fontWeight: 700, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{run.name}</span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps)', textTransform: 'uppercase', color, fontWeight: 600, flexShrink: 0 }}>
+        <span className="t-small-heading wf-run__status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--fs-xs)', color, flexShrink: 0 }}>
           <span aria-hidden style={{ width: 5, height: 5, borderRadius: 'var(--ui-radius-pill)', background: mark }} />
-          {WORKFLOW_STATUS_LABEL[run.status]} · {workflowElapsedLabel(run, now)}
+          {capitalize(WORKFLOW_STATUS_LABEL[run.status])} · {workflowElapsedLabel(run, now)}
         </span>
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: MONO, fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', flexShrink: 0 }}>{runtimes.length > 0 ? <RuntimeNames runtimes={runtimes} /> : RUNTIME_LABEL[run.runtime]}</span>

@@ -84,7 +84,7 @@
 .delegation-step + .delegation-step { border-top: 1px solid var(--term-line); }
 /* The line runs from each step's node to the next one's. */
 .delegation-step:not(:last-child)::after { content: ''; position: absolute; top: 44px; bottom: -20px; left: 29.5px; width: 1px; background: var(--term-line-s); opacity: .55; }
-.delegation-step__label { display: flex; align-items: center; gap: 10px; height: 32px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; letter-spacing: var(--ls-caps-wide); text-transform: uppercase; }
+.delegation-step__label { display: flex; align-items: center; gap: 10px; height: 32px; color: var(--term-muted); font-size: var(--fs-sm); font-weight: 500; }
 .delegation-step__node { position: relative; z-index: 1; display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--term-alt); color: var(--term-mid); box-shadow: 0 0 0 3px var(--term-surface); }
 .delegation-step__body { min-width: 0; }
 .delegation-step .settings-row__note { margin: 8px 0 0; }

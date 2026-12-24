@@ -125,10 +125,11 @@ describe('BranchRow entrance', () => {
 describe('BranchRow unread rail', () => {
   const unreadRail = (nodeId: string) => row(nodeId).querySelector('[data-rail]') as HTMLElement | null;
 
-  function renderBranch(expanded: boolean) {
+  function renderBranch(expanded: boolean, phoneDrawer = false) {
     store.edges = [];
     return render(
       <BranchRow
+        phoneDrawer={phoneDrawer}
         node={{ nodeId: 'parent', depth: 1, children: [{ nodeId: 'child', depth: 2, children: [] }] }}
         depth={1}
         expanded={expanded}
@@ -150,6 +151,18 @@ describe('BranchRow unread rail', () => {
       renderBranch(false);
       expect(unreadRail('parent')!.dataset.rail).toBe('unread');
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
+      // Medium on the desktop (owner 2026-12-23).
+      expect(row('parent').style.fontWeight).toBe('500');
+      expect(row('parent').style.color).toBe('var(--term-fg)');
+    } finally {
+      store.unread = new Set();
+    }
+  });
+
+  it('keeps an unread branch Semibold in the phone drawer', () => {
+    store.unread = new Set(['parent']);
+    try {
+      renderBranch(false, true);
       expect(row('parent').style.fontWeight).toBe('600');
       expect(row('parent').style.color).toBe('var(--term-fg)');
     } finally {
@@ -174,18 +187,28 @@ describe('BranchRow unread rail', () => {
     }
   });
 
-  it('leaves the gutter to the pin star', () => {
+  it('puts the pin star after the title on the desktop, and leaves the gutter to it in the phone drawer', () => {
     store.unread = new Set(['parent']);
     store.pinned = new Set(['parent']);
     try {
-      renderBranch(false);
+      const desktop = renderBranch(false);
       expect(row('parent').querySelector('.sb-unread-dot')).toBeNull();
       expect(rail('parent').dataset.rail).toBe('unread');
-      const star = row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
-      expect(star.style.position).toBe('absolute');
-      // The 20px branch indent leaves the pin in the title's gutter.
+      const star = () => row('parent').querySelector('svg[aria-label="Pinned"]') as SVGElement;
+      // The row's fill starts 4px in and the branch's title at 26: no gutter, so the star follows the title
+      // and gives way to the hover ⋯ (a row with branches keeps that room, and its star).
       expect(row('parent').style.paddingLeft).toBe('22px');
-      expect(star.style.left).toBe('calc(10px)');
+      expect(star().style.position).toBe('');
+      expect(star().previousElementSibling?.classList.contains('sb-row-title')).toBe(true);
+      expect(star().classList.contains('sb-pin')).toBe(true);
+      expect(star().hasAttribute('data-yields')).toBe(false);
+      desktop.unmount();
+
+      renderBranch(false, true);
+      expect(star().style.position).toBe('absolute');
+      // The 12px branch indent leaves the pin in the title's gutter.
+      expect(row('parent').style.paddingLeft).toBe('14px');
+      expect(star().style.left).toBe('calc(2px)');
     } finally {
       store.unread = new Set();
       store.pinned = new Set();

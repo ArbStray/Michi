@@ -108,6 +108,10 @@ function toldMessage(source: ChatMessage, text: string, n: number): ChatMessage 
 // shows, so streamed chunks skip it (MO-17).
 const McpServerError = React.memo(McpServerErrorInner);
 const RuntimeWarningBanner = React.memo(RuntimeWarningBannerInner);
+/** Where the follow-ups' toggle is: at the end of the answer's meta line (MessageActions),
+ *  on a line under the collaboration fold that hides that line, or on a ruled line of its own. */
+type FollowUpsHeading = 'meta' | 'fold' | 'own';
+
 const FollowUpsSection = React.memo(FollowUpsSectionInner);
 
 // The un-dim keeps the transition too, so leaving edit mode fades back in.
@@ -569,17 +573,20 @@ function PaneMessageListInner({
   // line, when the answer above them shows that line (finished, drained, not
   // left out); otherwise the section keeps its own heading line. While they
   // load, the line is still to come: the section draws none. A leaving
-  // section keeps what it had.
-  const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailMessage.streaming
+  // section keeps what it had. A last turn folded into a collaboration line
+  // hides its meta line, unless a reply it sent the user carries it: then the
+  // heading line goes between the fold and the rows (owner 2026-12-23).
+  const tailFolded = [...collabFolds.values()].some((fold) => fold.end === node.messages.length
+    && !fold.told.some((told) => told.messageIndex === fold.end - 1));
+  const tailShowsMeta = tailMessage?.role === 'assistant' && !tailHidden && !tailFolded && !tailMessage.streaming
     && node.status !== 'streaming' && !tailAnswerSmoothing;
-  const followUpsHeadingInMetaNow = loading
-    ? tailMessage?.role === 'assistant' && !tailHidden
-    : tailShowsMeta;
-  const lastHeadingInMetaRef = React.useRef(followUpsHeadingInMetaNow);
+  const followUpsHeadingNow: FollowUpsHeading = tailFolded ? 'fold'
+    : (loading ? tailMessage?.role === 'assistant' && !tailHidden : tailShowsMeta) ? 'meta' : 'own';
+  const lastHeadingRef = React.useRef(followUpsHeadingNow);
   React.useLayoutEffect(() => {
-    if (showSection) lastHeadingInMetaRef.current = followUpsHeadingInMetaNow;
+    if (showSection) lastHeadingRef.current = followUpsHeadingNow;
   });
-  const followUpsHeadingInMeta = showSection ? followUpsHeadingInMetaNow : lastHeadingInMetaRef.current;
+  const followUpsHeading = showSection ? followUpsHeadingNow : lastHeadingRef.current;
   const shownFollowUps = Math.min(node.followUps.length, followUpLimit);
   const followUpsToggle = React.useMemo<FollowUpsToggle | undefined>(
     () => (showSection && tailShowsMeta && shownFollowUps > 0
@@ -634,7 +641,8 @@ function PaneMessageListInner({
       !isUser &&
       i === node.messages.length - 1 &&
       node.status === 'streaming';
-    // The latest answer, finished: its meta line stays shown. A failed one
+    // The latest answer, finished: its meta line stays shown on touch and in
+    // the phone layout (index.css, [data-msg-actions='pinned']). A failed one
     // has the error row's own actions instead; a streaming one has none yet.
     const isLatestAnswer = !isUser && i === node.messages.length - 1 && !isStreamingTail && !isErrorTail;
 
@@ -682,7 +690,7 @@ function PaneMessageListInner({
           data-source-referenced={sourceReference?.messageId === m.id ? 'true' : undefined}
           data-run-part={run.runContinues ? 'true' : undefined}
           data-run-end={endsRun ? 'true' : undefined}
-          data-followups={i === node.messages.length - 1 && followUpsNode && !readOnly && followUpsHeadingInMeta ? 'meta' : undefined}
+          data-followups={i === node.messages.length - 1 && followUpsNode && !readOnly && followUpsHeading === 'meta' ? 'meta' : undefined}
           data-deferred-tools={!isUser && m.toolCalls.some((tool) => tool.deferred) ? 'true' : undefined}
           className="terminal-message-frame"
           inert={held || undefined}
@@ -858,7 +866,8 @@ function PaneMessageListInner({
           {entry.time !== undefined && <MessageTimeDivider createdAt={entry.time} />}
           <LineCollabFold lead={words.lead} rest={words.rest} inert={phase === 'held'}
             at={fold.live ? undefined : clockTime(lastStart?.createdAt)} live={fold.live} find={(query) => folded.some(query.message)}
-            unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}>
+            unreadFrom={folded.some(message => message.id === unreadFrom) ? unreadFrom : undefined}
+            beforeFollowUps={fold.end === node.messages.length && !!followUpsNode && !readOnly && followUpsHeading === 'fold'}>
             {inner}
           </LineCollabFold>
         </React.Fragment>
@@ -965,7 +974,7 @@ function PaneMessageListInner({
           collapsed={followUpsCollapsed}
           onToggleCollapsed={toggleFollowUps}
           contentId={followUpsContentId}
-          headingInMeta={followUpsHeadingInMeta}
+          heading={followUpsHeading}
           limit={followUpLimit}
           onContinueFollowUp={onContinueFollowUp}
           onBranchFollowUp={onBranchFollowUp}
@@ -1184,7 +1193,7 @@ function FollowUpsSectionInner({
   collapsed,
   onToggleCollapsed,
   contentId,
-  headingInMeta,
+  heading,
   limit,
   onContinueFollowUp,
   onBranchFollowUp,
@@ -1202,9 +1211,7 @@ function FollowUpsSectionInner({
   onToggleCollapsed: () => void;
   /** The rows' container, which the toggle controls. */
   contentId: string;
-  /** The toggle sits in the answer's meta line (MessageActions), so the
-   *  section draws no heading line or rule of its own. */
-  headingInMeta: boolean;
+  heading: FollowUpsHeading;
   /** How many suggestions show (Settings › Follow-up questions). */
   limit: number;
   onContinueFollowUp: (question: string) => void;
@@ -1213,6 +1220,8 @@ function FollowUpsSectionInner({
   disabled: boolean;
 }) {
   const present = !leaving;
+  // Counted as in the meta line, which this heading stands in for.
+  const foldCount = heading === 'fold' && !loading ? Math.min(followUps.length, limit) : 0;
   const sectionRef = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(() => {
     const el = sectionRef.current;
@@ -1247,22 +1256,24 @@ function FollowUpsSectionInner({
     <section
       ref={sectionRef}
       className="t-followups"
-      data-heading={headingInMeta ? 'meta' : undefined}
+      data-heading={heading === 'own' ? undefined : heading}
       aria-label="Explore further"
       aria-busy={loading}
       // A leaving section is no longer part of the page.
       aria-hidden={present ? undefined : true}
       inert={!present}
     >
-      {!headingInMeta && <h3 className="t-followups-heading">
+      {heading !== 'meta' && <h3 className="t-followups-heading">
         <button
           type="button"
           className="t-followups-toggle"
+          aria-label={foldCount ? `Explore further, ${foldCount}` : undefined}
           aria-expanded={!collapsed}
           aria-controls={contentId}
           onClick={onToggleCollapsed}
         >
           Explore further
+          {foldCount > 0 && <span className="t-followups-count" aria-hidden>{foldCount}</span>}
           <span className="t-followups-chevron" aria-hidden><ChevronDownIcon /></span>
         </button>
       </h3>}

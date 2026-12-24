@@ -3,6 +3,7 @@ import { useFresh } from '../../../motion/useFresh';
 import { DUR } from '../../../motion/tokens';
 import { PaneLoadNote, usePaneLoadArrival } from '../PaneLoadArrival';
 import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import { PageBesideContext } from '../../../state/pages/pageBeside';
 import { createPaneShownStore, setPaneHidden, PaneShownContext, type PaneShownStore } from '../../../hooks/paneShown';
 import { prefersReducedMotion } from '../../../hooks/useReducedMotion';
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -133,7 +134,7 @@ export default function TerminalDashboard() {
   const sheetPanes = useMemo(() => stripPanes.filter(id => sheetIds.has(id)), [stripPanes, sheetIds]);
   const coveredChats = useMemo(() => new Set(sheetPanes.map(id => boundChatOfPane(id)!)), [sheetPanes]);
   const browserItems = activePanes.flatMap(id => { const item = paneItems[id]; return item?.kind === 'browser' ? [item] : []; });
-  const { setPaneWidth, focusPane } = useChatActions();
+  const { setPaneWidth, focusPane, openPagePane } = useChatActions();
   // A Run opens in its conversation, as that conversation's subagent: here, and for the chat store's server notices.
   const openAgentRun = useAgentRunOpener();
   useEffect(() => setAgentRunOpener(openAgentRun), [openAgentRun]);
@@ -722,6 +723,7 @@ export default function TerminalDashboard() {
         paddingRight: layout.paddingRight,
       }}
     >
+      <PageBesideContext.Provider value={phone ? null : openPagePane}>
       {openPanes.map((id, i) => {
         const zoomHidden = layout.zoomHiddenIds.has(id);
         // Under its Review's sheet, a chat takes no focus or clicks until the sheet closes (TR-43).
@@ -855,6 +857,7 @@ export default function TerminalDashboard() {
           </div>
         );
       })}
+      </PageBesideContext.Provider>
       <FileDropOverlay visible={dashDropzoneVisible} fileCount={dashDroppedFileCount} />
     </div>}
       {!empty && !phone && <PaneArrivalTabs ids={arrivals} onOpen={focusPane} />}

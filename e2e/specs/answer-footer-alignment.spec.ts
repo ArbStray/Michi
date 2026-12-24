@@ -1,13 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
+import { formatThreadMessage } from 'michi-shared';
 import type { SubagentInfo } from '../../shared/src/subagents';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
 
 // The answer's footer reads as one column: the meta line, the Subagents count
 // line and the Explore further rows share one icon centre and one text start
-// on the left, and one edge on the right (the composer's send button). Before
+// on the left, and one edge on the right. The send button keeps its own corner,
+// as far from the composer's right as from its bottom (composer-alignment). Before
 // the fix the icon centres were 7/8/13px, the text 24/28px and the right edges
-// 11/2/21/9px in from the row (dev a6db017b2).
+// 11/2/21px in from the row (dev a6db017b2).
 
 // Failed: a roster that is all Done has no line of its own (owner 2026-12-15).
 const subagent: SubagentInfo = {
@@ -17,7 +19,8 @@ const subagent: SubagentInfo = {
 };
 const done: SubagentInfo = { ...subagent, outcome: 'completed', error: undefined, result: 'Two findings.' };
 
-async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo = subagent) {
+async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo = subagent, folded = false,
+  { background = false, viewport = { width: 1440, height: 900 } } = {}) {
   const prefs = { onboardingCompletedAt: 1, enableFollowUps: true, sidebarCollapsed: true, defaultPaneWidth: 1100,
     paneWidthMode: 'fixed', messageFontSize: 16, sidebarDensity: density };
   const workspace = {
@@ -27,7 +30,7 @@ async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo
       id: 'root', kind: 'chat', acp_session_id: 'root', runtime_id: 'claude', workspace_id: 'align-ws', tree_id: 'tree',
       title: 'Footer', status: 'idle', created_at: 1,
       follow_ups: JSON.stringify(['How do the reviews disagree?', 'Can the review add a side-by-side?']),
-      follow_ups_source_message_id: 'answer',
+      follow_ups_source_message_id: folded ? 'peer-answer' : 'answer',
     }],
     edges: [], contexts: [],
     messages: [
@@ -36,12 +39,26 @@ async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo
         id: 'answer', node_id: 'root', role: 'assistant', seq: 1, content: 'Started the review.', created_at: 3,
         metadata: JSON.stringify({ subagents: [agent] }),
       },
+      ...(folded ? [
+        {
+          id: 'peer', node_id: 'root', role: 'user', seq: 2, created_at: 4,
+          content: formatThreadMessage({ fromNodeId: 'other', fromTitle: 'Mock review', text: 'The mock is ready.' }),
+          metadata: JSON.stringify({ threadMessage: { fromNodeId: 'other', fromTitle: 'Mock review', hop: 1 } }),
+        },
+        { id: 'peer-answer', node_id: 'root', role: 'assistant', seq: 3, content: 'Noted.', created_at: 5 },
+      ] : []),
     ],
   };
   await installMockApi(page, { workspaces: [workspace], custom: async route => {
     const path = new URL(route.request().url()).pathname.replace(/^.*\/api/, '');
     if (path === '/prefs' && route.request().method() === 'GET') {
       await route.fulfill({ json: { prefs } });
+      return true;
+    }
+    if (background && path === '/workflow-runs/subscribe') {
+      const tasks = [{ taskId: 'build', kind: 'shell', description: 'Build the branch', status: 'running', startedAt: Date.now() - 60_000, live: true, command: 'npm run build' }];
+      const envelope = { version: 1, event: 'background_tasks', run: null, backgroundTasks: { snapshot: true, nodes: { root: tasks } }, emittedAt: Date.now() };
+      await route.fulfill({ contentType: 'text/event-stream', body: `event: background_tasks\ndata: ${JSON.stringify(envelope)}\n\n` });
       return true;
     }
     return false;
@@ -54,7 +71,7 @@ async function boot(page: Page, density: 'compact' | 'airy', agent: SubagentInfo
     sessionStorage.setItem('michi:panes:open', JSON.stringify({ 'align-ws::tree': ['root'] }));
     sessionStorage.setItem('michi:panes:focus', JSON.stringify({ 'align-ws::tree': 'root' }));
   }, prefs);
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(viewport);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/');
   await openThreadFromSidebar(page, 'Footer');
@@ -105,8 +122,6 @@ for (const density of ['compact', 'airy'] as const) {
           toggle: right - (ink('.t-followups-meta-toggle')?.right ?? NaN),
           details: right - (ink('.agent-line-run--roster .agent-line > svg:last-of-type')?.right ?? NaN),
           branch: right - (ink('.t-followup-row .t-followup-branch-glyph')?.right ?? NaN),
-          // The send button is a filled square: its fill is the edge.
-          send: right - ([...root.querySelectorAll('.terminal-composer button')].pop()?.getBoundingClientRect().right ?? NaN),
         },
       };
     });
@@ -117,6 +132,130 @@ for (const density of ['compact', 'airy'] as const) {
     expect(spread(m.right), JSON.stringify(m.right)).toBeLessThanOrEqual(2);
   });
 }
+
+// A turn another thread started folds into a line between the answer's footer
+// and the suggestions, so it keeps their column and their rhythm. Before, its
+// bubble sat ~3px left of the other icons, its chevron ~5px right of the other
+// glyphs, and the lines around it were half again as far apart as the rest. It
+// hides the last turn's meta line, so the Explore further toggle is a line of
+// its own under it.
+for (const density of ['compact', 'airy'] as const) {
+  test(`a collaboration fold keeps the footer's column and rhythm (${density})`, async ({ page }) => {
+    const pane = await boot(page, density, subagent, true);
+    await expect(pane.locator('.agent-line-collabfold')).toBeVisible();
+    if (process.env.MICHI_ALIGN_SHOTS) {
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/${density}.png`, animations: 'disabled' });
+    }
+    const m = await pane.evaluate((root) => {
+      const ink = (sel: string) => {
+        const host = root.querySelector(sel)!;
+        const svg = (host instanceof SVGSVGElement ? host : host.querySelector('svg')) as SVGSVGElement;
+        const b = svg.getBBox(), t = svg.getScreenCTM()!;
+        const at = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]]
+          .map(([x, y]) => new DOMPoint(x, y).matrixTransform(t));
+        const xs = at.map(p => p.x), ys = at.map(p => p.y);
+        return { cx: (Math.min(...xs) + Math.max(...xs)) / 2, width: Math.max(...xs) - Math.min(...xs), right: Math.max(...xs), cy: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      };
+      const rows = root.querySelectorAll('.t-followup-row');
+      const edge = rows[0].getBoundingClientRect();
+      const text = (sel: string) => {
+        const el = root.querySelector(sel)!;
+        return el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft) - edge.left;
+      };
+      const roster = ink('.agent-line-run--roster .agent-line__ico');
+      const copy = ink('.t-answer-meta [data-message-action="copy"]');
+      const fold = ink('.agent-line-collabfold .agent-line__ico');
+      const lead = ink('.t-followup-row .t-followup-lead');
+      const toggle = ink('.t-followups-toggle .t-followups-chevron');
+      const secondLead = rows[1].getBoundingClientRect().top - edge.top;
+      return {
+        icon: { roster: roster.cx - edge.left, copy: copy.cx - edge.left, fold: fold.cx - edge.left, lead: lead.cx - edge.left },
+        text: { roster: text('.agent-line-run--roster .agent-line__txt'), fold: text('.agent-line-collabfold .agent-line__txt'), toggle: text('.t-followups-toggle'), follow: text('.t-followup-text') },
+        width: { copy: copy.width, fold: fold.width },
+        right: {
+          details: edge.right - ink('.agent-line-run--roster .agent-line > svg:last-of-type').right,
+          chevron: edge.right - ink('.agent-line-collabfold .agent-line__chev').right,
+          toggle: edge.right - toggle.right,
+          branch: edge.right - ink('.t-followup-branch-glyph').right,
+        },
+        step: { meta: copy.cy - roster.cy, fold: fold.cy - copy.cy, toggle: toggle.cy - fold.cy, follow: lead.cy - toggle.cy, next: secondLead },
+      };
+    });
+    console.log(density, JSON.stringify(m));
+    const spread = (o: Record<string, number>) => Math.max(...Object.values(o)) - Math.min(...Object.values(o));
+    expect.soft(spread(m.icon), JSON.stringify(m.icon)).toBeLessThanOrEqual(1.5);
+    expect.soft(spread(m.text), JSON.stringify(m.text)).toBeLessThanOrEqual(1);
+    expect.soft(spread(m.right), JSON.stringify(m.right)).toBeLessThanOrEqual(2);
+    expect.soft(spread(m.step), JSON.stringify(m.step)).toBeLessThanOrEqual(6);
+    // The bubble is the size of the copy glyph above it, not of a run's icons.
+    expect.soft(spread(m.width), JSON.stringify(m.width)).toBeLessThanOrEqual(1.5);
+    const toggle = pane.getByRole('button', { name: 'Explore further, 2' });
+    await expect(toggle).toHaveCount(1);
+    await toggle.click();
+    await expect(pane.locator('.t-followup-row').first()).toBeHidden();
+    if (process.env.MICHI_ALIGN_SHOTS) await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/${density}-closed.png`, animations: 'disabled' });
+    await toggle.click();
+    await expect(pane.locator('.t-followup-row').first()).toBeVisible();
+  });
+}
+
+// The commands line under a reply is one more line of that footer; and a touch
+// screen, which draws the meta line's glyphs at 16px, draws the lines' so too.
+for (const touch of [false, true]) {
+  test.describe(touch ? 'touch' : 'pointer', () => {
+    test.use({ hasTouch: touch, isMobile: touch });
+    test('the fold and the background commands line keep the meta line\'s column and glyph size', async ({ page }) => {
+      const pane = await boot(page, 'compact', subagent, true, { background: true, ...(touch && { viewport: { width: 390, height: 844 } }) });
+      await expect(pane.getByTestId('background-commands-line')).toBeVisible();
+      if (touch) await pane.getByRole('button', { name: 'Explore further, 2' }).click();
+      await expect(pane.locator('.t-followup-row').first()).toBeVisible();
+      if (process.env.MICHI_ALIGN_SHOTS) await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/lines-${touch ? 'touch' : 'pointer'}.png`, animations: 'disabled' });
+      const m = await pane.evaluate((root) => {
+        const edge = root.querySelector('.t-followup-row')!.getBoundingClientRect();
+        // Laid-out boxes: the spinner's own turns with it.
+        const at = (sel: string) => {
+          const b = root.querySelector(sel)!.getBoundingClientRect();
+          return { cx: b.left + b.width / 2 - edge.left, right: edge.right - b.right };
+        };
+        const width = (sel: string) => parseFloat(getComputedStyle(root.querySelector(sel)!).width);
+        // The chevron as drawn: two drawings can share one box.
+        const drawn = (sel: string) => {
+          const b = root.querySelector(`${sel} path`)!.getBoundingClientRect();
+          return { width: Math.round(b.width * 10) / 10, height: Math.round(b.height * 10) / 10 };
+        };
+        const copy = '.t-answer-meta [data-message-action="copy"]', fold = '.agent-line-collabfold .agent-line__ico', line = '.background-commands-line .agent-line__ico';
+        return {
+          icon: { copy: at(copy).cx, fold: at(fold).cx, line: at(line).cx, lead: at('.t-followup-lead').cx },
+          width: { copy: width(`${copy} svg`), fold: width(`${fold} svg`), line: width(`${line} svg`) },
+          chevron: { fold: at('.agent-line-collabfold .agent-line__chev').right, line: at('.background-commands-line .agent-line__chev').right },
+          drawn: { fold: drawn('.agent-line-collabfold .agent-line__chev'), line: drawn('.background-commands-line .agent-line__chev') },
+        };
+      });
+      console.log(touch, JSON.stringify(m));
+      const spread = (o: Record<string, number>) => Math.max(...Object.values(o)) - Math.min(...Object.values(o));
+      expect.soft(spread(m.icon), JSON.stringify(m.icon)).toBeLessThanOrEqual(1.5);
+      expect.soft(m.width).toEqual(touch ? { copy: 16, fold: 16, line: 16 } : { copy: 14, fold: 14, line: 14 });
+      expect.soft(spread(m.chevron), JSON.stringify(m.chevron)).toBeLessThanOrEqual(0.5);
+      expect.soft(m.drawn.line).toEqual(m.drawn.fold);
+    });
+  });
+}
+
+// A phone starts the suggestions folded: with the toggle inside the closed
+// fold, nothing said there were any.
+test('on a phone the folded suggestions keep a toggle under a collaboration fold', async ({ page }) => {
+  const pane = await boot(page, 'compact', subagent, true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const toggle = pane.getByRole('button', { name: 'Explore further, 2' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toBeVisible();
+  await expect(pane.locator('.t-followup-row').first()).toBeHidden();
+  if (process.env.MICHI_ALIGN_SHOTS) await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/phone-closed.png`, animations: 'disabled' });
+  await toggle.click();
+  await expect(pane.locator('.t-followup-row').first()).toBeVisible();
+  if (process.env.MICHI_ALIGN_SHOTS) await page.screenshot({ path: `${process.env.MICHI_ALIGN_SHOTS}/phone-open.png`, animations: 'disabled' });
+});
 
 // Owner 2026-12-15 (mocks/subagents-done-recede, B): all Done, the meta line counts them.
 test('a roster that is all Done is a part of the meta line, its diamond on the text', async ({ page }) => {
@@ -132,6 +271,9 @@ test('a roster that is all Done is a part of the meta line, its diamond on the t
   });
   expect(Math.abs(m.diamond - m.text), JSON.stringify(m)).toBeLessThanOrEqual(1.5);
   expect(Math.abs(m.text - m.time), JSON.stringify(m)).toBeLessThanOrEqual(1);
+  // The latest answer's line stays shown with a mouse while it counts the roster (2026-12-15).
+  await page.mouse.move(5, 5);
+  await expect.poll(() => count.evaluate((el) => Number(getComputedStyle(el.closest('.t-msg-actions')!).opacity))).toBe(1);
   await count.click();
   await expect(page.getByRole('dialog', { name: 'Background work' })).toBeVisible();
 });

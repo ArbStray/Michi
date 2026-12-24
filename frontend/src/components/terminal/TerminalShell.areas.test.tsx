@@ -71,6 +71,28 @@ describe('TerminalShell areas', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Navigate forward' }).disabled).toBe(true);
   });
 
+  it('shows one New thread: in the view tabs row while the list shows, in the top bar otherwise', async () => {
+    render(<PrefsProvider><TerminalShell /></PrefsProvider>);
+    const where = () => {
+      const buttons = screen.getAllByRole('button', { name: 'New thread' });
+      expect(buttons).toHaveLength(1);
+      return buttons[0].closest('.sidebar-view-bar') ? 'sidebar' : buttons[0].closest('.terminal-topbar') ? 'topbar' : 'elsewhere';
+    };
+    expect(where()).toBe('sidebar');
+    fireEvent.click(rail('scheduled'));
+    expect(await screen.findByText('Scheduled page')).toBeTruthy();
+    expect(where()).toBe('topbar');
+    fireEvent.click(rail('spaces'));
+    expect(where()).toBe('topbar');
+    fireEvent.click(rail('conversations'));
+    expect(await screen.findByText('Conversation home')).toBeTruthy();
+    expect(where()).toBe('sidebar');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(where()).toBe('topbar');
+    fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }));
+    expect(where()).toBe('sidebar');
+  });
+
   it('opens Settings over the current area and remembers its section when reopened', async () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     expect(rail('conversations').getAttribute('aria-current')).toBe('page');
@@ -174,7 +196,7 @@ describe('TerminalShell areas', () => {
     render(<PrefsProvider><TerminalShell /></PrefsProvider>);
     fireEvent.click(rail('scheduled'));
     expect(await screen.findByText('Scheduled page')).toBeTruthy();
-    expect(crumb()).toBe('SCHEDULED');
+    expect(crumb()).toBe('Scheduled');
     fireEvent.click(screen.getByRole('button', { name: 'Digest' }));
     expect(await screen.findByText('Job detail page')).toBeTruthy();
 

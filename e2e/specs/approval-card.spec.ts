@@ -60,11 +60,14 @@ for (const viewport of [{ width: 1100, height: 800 }, { width: 390, height: 844 
     await expect(card.locator('.ask-approval-title')).toHaveText('Create MyTime check-in');
     await expect(card.getByRole('radio')).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Send' })).toHaveCount(0);
-    // The choices, in the permission slot's order: the decline, then the approving one.
+    // The choices, in the permission slot's order: on the desktop the approving one first and primary, then the
+    // decline (owner 2026-12-23); on the phone the decline, then the approving one.
     const choices = card.locator('.ask-card-actions').getByRole('button');
     await expect(choices).toHaveCount(2);
-    await expect(choices.nth(0)).toHaveAccessibleName('Cancel');
-    await expect(choices.nth(1)).toHaveAccessibleName('Create');
+    const [first, second] = viewport.width > 700 ? ['Create', 'Cancel'] : ['Cancel', 'Create'];
+    await expect(choices.nth(0)).toHaveAccessibleName(first);
+    await expect(choices.nth(1)).toHaveAccessibleName(second);
+    await expect(card.getByRole('button', { name: 'Create' })).toHaveClass(/ui-btn--primary/);
     await expectDecisionSize(choices);
     await expect(card.locator('.ask-approval-week > [data-on]')).toHaveCount(5);
     await expect(card.locator('.ask-approval-fact[data-tone="warn"]')).toContainText('Trust');

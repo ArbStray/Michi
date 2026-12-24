@@ -10,7 +10,7 @@ import ActivityView from './ActivityView';
 import TreeSelectionBar from './TreeSelectionBar';
 import ResizeHandle from '../ResizeHandle';
 import { useOverlayFocus } from '../ui/useOverlayFocus';
-import { SIDEBAR_ROW_GEOM, rowPadding, spinePadding, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
+import { sidebarRowGeom, rowPadding, spinePadding, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_GAP, type RowGeom } from './sidebarRowStyle';
 import './sidebar.css';
 import { UserIcon } from './icons';
 import {
@@ -69,13 +69,19 @@ const OVERLAY_PARK_FALLBACK_MS = 400;
 
 /** Sidebar row density → the `--sb-*` CSS vars consumed by WorkspaceRow /
  *  ThreadRow / BranchRow / merge rows / BottomNav. `compact` reproduces the
- *  historical hardcoded values, so those live on as the var fallbacks too. */
+ *  historical hardcoded values, so those live on as the var fallbacks too.
+ *  `convPy`: the desktop's conversation rows (a thread, Recent's Scheduled
+ *  job; conversationRowBlock) where they differ from `rowPy`: that much above
+ *  the line, 1px more below it, no margin between rows. Comfortable (owner
+ *  2026-12-23): 6 + 21px line (14px at line-height 1.5) + 7 = 34px top to top,
+ *  where `rowPy` gives 7 + 21 + 8 + 1px margin = 37. The area sidebars' rows
+ *  and the phone drawer keep `rowPy`. */
 const SIDEBAR_DENSITY: Record<
   'compact' | 'comfortable' | 'airy',
-  { fs: string; rowPy: number; wsGap: number; tsFs: string; navPy: number }
+  { fs: string; rowPy: number; wsGap: number; tsFs: string; navPy: number; convPy?: number }
 > = {
   compact: { fs: 'var(--fs-xl)', rowPy: 4, wsGap: 6, tsFs: 'var(--fs-sm)', navPy: 6 },
-  comfortable: { fs: 'var(--fs-xl)', rowPy: 7, wsGap: 10, tsFs: 'var(--fs-sm)', navPy: 7 },
+  comfortable: { fs: 'var(--fs-xl)', rowPy: 7, wsGap: 10, tsFs: 'var(--fs-sm)', navPy: 7, convPy: 6 },
   airy: { fs: 'var(--fs-xl)', rowPy: 8, wsGap: 14, tsFs: 'var(--fs-md)', navPy: 8 },
 };
 
@@ -126,7 +132,10 @@ export default function TerminalSidebar({
   const closeOverlayRef = useRef(onCloseOverlay);
   closeOverlayRef.current = onCloseOverlay;
   const hasPalette = !!onOpenPalette;
-  // Only the drawer shows this Search, and it closes itself first.
+  // Only the drawer shows this Search, and it closes itself first. Its New
+  // thread does too. The desktop's + stands in the same row whenever the list
+  // is drawn; collapsed, the sidebar hides it (sidebar.css) and the top bar
+  // shows its own (newThreadInViewTabs). Collapsing does not rebuild contents.
   const openPalette = useCallback(() => { closeOverlayRef.current?.(); openPaletteRef.current?.(); }, []);
   const startThread = useCallback(() => { closeOverlayRef.current?.(); onNewThread?.(); }, [onNewThread]);
   const overlayLeaveRef = useRef(onOverlayLeave);
@@ -141,7 +150,7 @@ export default function TerminalSidebar({
           onNav={onNav}
           phoneDrawer={narrowMode}
           onOpenPalette={narrowMode && hasPalette ? openPalette : undefined}
-          onNewThread={narrowMode && hasPalette && onNewThread ? startThread : undefined}
+          onNewThread={narrowMode ? (hasPalette && onNewThread ? startThread : undefined) : onNewThread}
         />
       )}
       <SidebarConnectionChip />
@@ -240,22 +249,27 @@ export default function TerminalSidebar({
   }
 
   const d = SIDEBAR_DENSITY[prefs.sidebarDensity];
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(narrowMode);
   const densityVars = {
     '--sb-fs': d.fs,
     '--sb-row-py': `${d.rowPy}px`,
+    ...(!narrowMode && d.convPy !== undefined
+      ? { '--sb-conv-py': `${d.convPy}px`, '--sb-conv-pb': `${d.convPy + 1}px`, '--sb-conv-my': '0px' }
+      : {}),
     '--sb-ws-gap': `${d.wsGap}px`,
     '--sb-ts-fs': d.tsFs,
     '--sb-nav-py': `${d.navPy}px`,
     // Area sidebars use the same text/icon columns and density as Chat.
     '--sb-icon-size': `${WORKSPACE_ICON_SIZE}px`,
     '--sb-icon-gap': `${WORKSPACE_ICON_GAP}px`,
-    '--sb-area-left': geom.isCard ? rowPadding(geom).paddingLeft : `calc(6px + var(--sb-inset))`,
+    // From the list's inset to the spine: a row whose box bleeds (rail.css
+    // .area-side__row) adds --sb-bleed-left, so its content stays on the spine.
+    '--sb-area-left': geom.isCard ? spinePadding(geom, geom.titleX) : `calc(6px + var(--sb-inset))`,
     '--sb-area-right': geom.isCard ? rowPadding(geom).paddingRight : `calc(10px + var(--sb-inset))`,
     '--sb-row-pb': geom.isCard ? 'calc(var(--sb-row-py) + 1px)' : 'var(--sb-row-py)',
     '--sb-indent-step': `${geom.indentStep}px`,
     '--sb-workspace-weight': 600,
-    '--sb-nav-left': geom.isCard ? rowPadding(geom).paddingLeft : 'calc(12px + var(--sb-inset))',
+    '--sb-nav-left': geom.isCard ? spinePadding(geom, geom.titleX) : 'calc(12px + var(--sb-inset))',
     '--sb-nav-right': geom.isCard ? rowPadding(geom).paddingRight : 'calc(12px + var(--sb-inset))',
     '--sb-nav-gap': geom.isCard ? '9px' : '11px',
     '--sb-nav-weight': 400,
@@ -273,12 +287,14 @@ export default function TerminalSidebar({
     // top of each row's own left/right padding. 0 = flush (original look).
     // Comes from `geom` so the card modes can pin their own value.
     '--sb-inset': `${geom.inset}px`,
-    // How far each row's box is pulled back OUT past that gutter. `classic`
-    // cancels it entirely (full-bleed, so its left accent bar hugs the true
-    // edge); the card modes keep rows inside the gutter. index.css's
-    // `.terminal-sidebar .t-row-hover` negative margin reads this, NOT
-    // --sb-inset — that's what makes one rule serve both looks.
-    '--sb-bleed': `${geom.bleed}px`,
+    // How far each row's box is pulled back OUT past that gutter, left and
+    // right. `classic` cancels it entirely (full-bleed, so its left accent bar
+    // hugs the true edge); the phone drawer keeps rows inside the gutter; the
+    // desktop's rows reach 6px out on the left (sidebarRowStyle). index.css's
+    // `.terminal-sidebar .t-row-hover` negative margins read these, NOT
+    // --sb-inset — that's what makes one rule serve every look.
+    '--sb-bleed-left': `${geom.bleedLeft}px`,
+    '--sb-bleed-right': `${geom.bleedRight}px`,
     '--sb-radius': geom.radius > 0 ? 'var(--ui-radius)' : '0px',
   } as React.CSSProperties;
 
@@ -624,13 +640,13 @@ function SidebarContents({ activePage, workspaceReady, onNav, phoneDrawer, onOpe
   onNewThread?: () => void;
 }) {
   const { prefs } = usePrefs();
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
   const tabsId = useSidebarViewTabsId();
   const onActivate = React.useCallback(() => onNav('dashboard'), [onNav]);
   const onOpenWorkspaces = React.useCallback(() => onNav('workspaces'), [onNav]);
   return <>
     {(workspaceReady || onOpenPalette) && (
-      <SidebarViewTabs id={tabsId} onOpenPalette={onOpenPalette} onNewThread={onNewThread} workspaceReady={workspaceReady} />
+      <SidebarViewTabs id={tabsId} onOpenPalette={onOpenPalette} onNewThread={onNewThread} workspaceReady={workspaceReady} phoneDrawer={phoneDrawer} />
     )}
     {!workspaceReady ? (
       <SkeletonList className="sidebar-loading" variant="side" slowAfterMs={false} label="Loading workspaces…" />
@@ -787,8 +803,8 @@ function BottomNav({
   onNav: (p: PageId) => void;
   geom: RowGeom;
 }) {
-  // Home is the logo, ⌘0 and New chat; Workspaces is By project's "All N ›"
-  // and ⌘O. What is left here are the optional pages.
+  // Home is the logo, ⌘0 and New chat; Workspaces is ⌘O and ⌘K (and, in the
+  // phone drawer, By workspace's "All N ›"). What is left here are the optional pages.
   const nav = { activePage, onNav, geom };
   if (!PROFILE_PAGE_ENABLED) return null;
 

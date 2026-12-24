@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import type { MultiModelRunView, MultiModelThreadView, RunSummaryV1, WorkflowRunDtoV1 } from '../../shared/src';
 import { installMockApi } from '../fixtures/mockApi';
 import { openThreadFromSidebar } from '../fixtures/shell';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 /**
  * A multi-model plan in the chat that proposed it, browser-side: the agent's
@@ -250,6 +251,7 @@ test('the plan card starts the run and turns into progress; a branch approval is
   await expect(badge).toHaveAttribute('data-state', 'waiting');
   await expect(badge).toContainText('1 · Needs you');
   await page.screenshot({ path: info.outputPath('progress-card.png'), animations: 'disabled' });
+  await approvalArmed(page);
   await approval.getByRole('button', { name: 'Allow once' }).click();
   await expect.poll(() => answers).toEqual([{ approvalId: 't1:mm-x-t1-g0-s0-a1:7', optionId: 'allow_once' }]);
   await expect(approval).toHaveCount(0);

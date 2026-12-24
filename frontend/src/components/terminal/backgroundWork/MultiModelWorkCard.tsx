@@ -17,6 +17,7 @@ import MarkdownContent from '../../MarkdownContent';
 import { MenuPresence } from '../../ContextMenu';
 import { useNow } from '../../../hooks/useNow';
 import { formatWorkflowTokens } from '../workflows/workflowPresentation';
+import { useApprovalArm } from '../approvalArm';
 import { ToolApprovalButtons, toolApprovalChoices } from '../workflows/WorkflowApprovals';
 import {
   addendumOutcome,
@@ -188,6 +189,7 @@ function ApprovalLine({ view, approval, actions }: { view: MultiModelRunView; ap
   const child = thread?.childNodeId;
   const long = isLongApproval(approval);
   const toolChoices = toolApprovalChoices(approval);
+  const mayAnswer = useApprovalArm(approval.id);
   const detailId = useId();
   return (
     <div role="group" aria-label={`Approval needed: ${approval.title}`} data-testid="workflow-approval" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
@@ -214,7 +216,7 @@ function ApprovalLine({ view, approval, actions }: { view: MultiModelRunView; ap
       {actions.answer && (
         <div style={{ display: 'flex', gap: 6 }}>
           {toolChoices ? <ToolApprovalButtons approvalId={approval.id} choices={toolChoices} busy={actions.busy} onAnswer={actions.answer} /> : approval.options.map((option, index) => (
-            <button key={option.optionId} type="button" disabled={actions.busy} onClick={() => actions.answer?.(approval.id, option.optionId)}
+            <button key={option.optionId} type="button" disabled={actions.busy} onClick={(event) => { if (mayAnswer(event)) actions.answer?.(approval.id, option.optionId); }}
               className={index === 0 && !long ? 'mm-dbtn is-warn' : 'mm-dbtn'}>
               {option.name}
             </button>

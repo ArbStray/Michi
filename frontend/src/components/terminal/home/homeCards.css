@@ -5,8 +5,10 @@
 }
 
 .home-page {
-  /* The date, the gap under it, two 26px greeting lines and the second line
-     (.home-greeting below): the head's height in every Home state. */
+  /* The head's height in every Home state. On the phone it holds the date,
+     the gap under it and the greeting (.home-greeting below); the desktop
+     shows no date (owner 2026-12-23) and keeps the height, so the greeting
+     and the composer stay where they were. */
   --home-head-height: 124px;
   width: 100%;
   max-width: 900px;
@@ -98,7 +100,8 @@
 /* It names its workspace in --term-fg, and reads a muted, italic "no
    workspace" without one (data-empty), here rather than inline so a hover or
    its open menu still lights it --term-fg (ST-05). */
-.home-workspace-chip > .t-toolbar-chip { color: var(--term-fg); }
+/* The chosen workspace's name is ink, except where the toolbar sets its chips' ink (index.css --composer-chip-ink). */
+.home-workspace-chip > .t-toolbar-chip { color: var(--composer-chip-ink, var(--term-fg)); }
 .home-workspace-chip > .t-toolbar-chip[data-empty] { color: var(--term-muted); font-style: italic; }
 .home-workspace-chip > .t-toolbar-chip[data-empty][aria-expanded='true'] { color: var(--term-fg); }
 .home-workspace-chip__label { text-align: start; line-height: 1.15; }
@@ -220,8 +223,6 @@
   font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1;
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
 }
 .home-card__kind svg { flex: none; }
 .home-card__label {
@@ -340,6 +341,90 @@
 }
 .home-default > .home-work + .home-cards { margin-top: 24px; }
 
+/* The desktop's Home under the composer (HomeNow.tsx, owner 2026-12-23): a
+   line when something waits, then "Since you left" and "Still going" as
+   plain two-line rows. No cards and no strip; the phone keeps both. Rows
+   and the line reach 8px into the gutters, so their words start where the
+   headings do. */
+.home-now { display: flex; flex-direction: column; min-width: 0; }
+.home-now__wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  width: calc(100% + 16px);
+  margin: 0 -8px 12px;
+  padding: 0 8px;
+  border-radius: var(--ui-radius);
+  color: var(--term-fg);
+  font-size: var(--fs-xl);
+  text-align: left;
+}
+.home-now__wait > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4.5px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--term-waiting);
+}
+.home-now__wait b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.home-now__open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+}
+.home-now__part + .home-now__part { margin-top: 18px; }
+.home-now__head { margin: 0 0 6px; }
+.home-now__count { margin-left: 8px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.home-now__rows { margin: 0; padding: 0; list-style: none; }
+.home-now__row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 0 10px;
+  align-items: start;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border-radius: var(--ui-radius);
+  color: var(--term-fg);
+  font-size: var(--fs-xl);
+  line-height: 20px;
+  text-align: left;
+}
+.home-now__mark { display: inline-grid; place-items: center; height: 20px; color: var(--term-muted); }
+.home-now__row[data-running] .home-now__mark { color: var(--term-run); }
+.home-now__title { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.home-now__when { color: var(--term-muted); font-size: var(--fs-md); white-space: nowrap; }
+.home-now__result {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-now__more {
+  display: block;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 6px 8px 6px 34px;
+  border-radius: var(--ui-radius);
+  color: var(--term-muted);
+  font-size: var(--fs-md);
+  text-align: left;
+}
+@media (hover: hover) {
+  :is(.home-now__wait, .home-now__row):hover { background: var(--term-hover-bg, var(--term-alt)); }
+  .home-now__more:hover { color: var(--term-fg); }
+}
+:is(.home-now__wait, .home-now__row, .home-now__more):focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+
 .home-card--recent {
   min-height: 0;
   gap: 7px;
@@ -435,8 +520,8 @@
 .home-card-skeleton span:nth-child(3) { width: 88%; height: 10px; }
 
 /* Content that replaces the placeholders comes into focus in place: the
-   greeting first, then the cards one after another. The date and the
-   composer were already there and stay still, and so does the leaving
+   greeting first, then the cards one after another. The phone's date and
+   the composer were already there and stay still, and so does the leaving
    skeleton's own head: it only fades out (home-leave). */
 @keyframes home-arrive {
   from { opacity: 0; transform: translateY(6px); }
@@ -446,10 +531,10 @@
 @keyframes home-leave {
   to { opacity: 0; }
 }
-.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-work, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below__content > [role='status']) {
+.home-page[data-arriving] :is(.home-greeting__text, .home-default-headline, .home-work, .home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head, .chat-home-document, .home-below__content > [role='status']) {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
 }
-.home-page[data-arriving] :is(.home-work, .home-cards:not(.home-cards--skeleton) > .home-cards__head) { animation-delay: var(--t-quick); }
+.home-page[data-arriving] :is(.home-work, .home-now, .home-cards:not(.home-cards--skeleton) > .home-cards__head) { animation-delay: var(--t-quick); }
 .home-page[data-arriving] .home-card {
   animation: home-arrive var(--t-decay) var(--t-ease) both;
   animation-delay: calc(90ms + var(--home-card-index, 0) * 35ms);

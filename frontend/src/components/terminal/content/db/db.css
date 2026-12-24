@@ -237,8 +237,6 @@
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .michi-db-pop__sep {
   height: 1px;
@@ -873,8 +871,6 @@ textarea.michi-db-input {
   color: var(--term-muted);
   font-size: var(--fs-xs);
   font-weight: 500;
-  letter-spacing: var(--ls-caps-wide);
-  text-transform: uppercase;
 }
 .michi-db-col__drop {
   height: 52px;

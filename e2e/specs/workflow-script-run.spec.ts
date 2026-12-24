@@ -4,6 +4,7 @@ import { AgentRunStatus } from 'michi-shared';
 import {
   LAYOUTS, RUN_ID, RUN_WORKFLOW, agentRun, migrateRun, openDrawerCard, openScriptChat, reviewRun, toolOutput, useLayout, watchRun,
 } from '../fixtures/workflowScriptFixtures';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 /**
  * A script workflow while it runs, in the cards it already had (mock pages
@@ -140,6 +141,7 @@ for (const layout of LAYOUTS) {
         const { card, drawer } = await openDrawerCard(page, message);
         await expect(card.getByTestId('workflow-approvals')).toContainText(ask.heading);
         await page.screenshot({ path: info.outputPath(`${layout}-ask-${kind}-drawer.png`), animations: 'disabled' });
+        await approvalArmed(page);
         await card.getByTestId('workflow-approvals').getByRole('button', { name: ask.approval.options[0].name }).click();
         await expect.poll(() => requests.filter((entry) => entry.command === 'answer').map((entry) => [entry.path, entry.body]))
           .toEqual([[`/workflow-runs/${RUN_ID}/approvals/${ask.approval.id}`, { optionId: ask.approval.options[0].optionId }]]);

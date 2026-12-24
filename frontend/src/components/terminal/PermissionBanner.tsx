@@ -1,9 +1,11 @@
 import { useId, type CSSProperties, type ReactNode } from 'react';
 import { permissionSourceLabel } from 'michi-shared';
 import type { PermissionRequest } from '../../state/chatTypes';
+import { usePhoneLayout } from '../../hooks/usePhoneLayout';
 import { Button } from '../ui/controls';
 import { CommandDetail } from './CommandDetail';
-import { permissionChoices, permissionOptionLabel as optionLabel, type PermissionCopy } from './permissionCopy';
+import { useApprovalArm } from './approvalArm';
+import { permissionChoices, permissionDecisionLook, permissionDesktopChoices, permissionOptionLabel as optionLabel, type PermissionCopy } from './permissionCopy';
 
 /** A request as the banner shows it: an Agent Run's requests have no runtime request number. */
 export type BannerPermission = Omit<PermissionRequest, 'requestId'> & { requestId?: number };
@@ -27,6 +29,12 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
   const hasTrustChoices = allowOptions.some((o) => o.kind === 'allow_session');
   const hasAlwaysChoices = allowOptions.some((o) => o.kind === 'allow_always');
   const scopeId = useId();
+  // The desktop draws one primary choice (owner 2026-12-23); the phone keeps the declines first, all alike.
+  const phone = usePhoneLayout();
+  // The bar takes the composer's place, and the next request takes this one's: a click answers only once
+  // the request has been there a moment, and only a single one (approvalArm.ts). A request is the same
+  // one as the store judges it (chatReducers samePermission): number, tool call and title.
+  const mayAnswer = useApprovalArm(`${permission.requestId ?? ''}\n${permission.toolCallId ?? ''}\n${permission.title}`);
   const scopeStyle = { color: 'var(--term-muted)', fontSize: 'var(--fs-sm)', fontFamily: 'var(--ui-font)' };
 
   return (
@@ -84,7 +92,8 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
         </CommandDetail>
       )}
       {note && <div data-permission-note="" style={{ ...scopeStyle, color: 'var(--term-fg)' }}>{note}</div>}
-      {hasAlwaysChoices && <div id={`${scopeId}-always`} style={scopeStyle}>
+      {/* The desktop's Always allow says its reach in its own words. */}
+      {hasAlwaysChoices && phone && <div id={`${scopeId}-always`} style={scopeStyle}>
         Always allow covers this tool in this chat only.
       </div>}
       {hasTrustChoices && <div id={`${scopeId}-trust`} style={scopeStyle}>
@@ -101,6 +110,25 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
           >
             Viewing only — another window must respond
           </div>
+        ) : !phone ? (
+          // Allow once, Deny, then the choices that last as small words at the row's end (permissionDesktopChoices).
+          permissionDesktopChoices(permission.options).map((o) => {
+            const look = permissionDecisionLook(o.kind);
+            return (
+              <Button
+                key={o.optionId}
+                variant={look.variant}
+                size="decision"
+                className={look.className}
+                disabled={o.disabled}
+                aria-describedby={o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
+                title={o.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
+                onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
+              >
+                {optionLabel(permission, o, { desktop: true })}
+              </Button>
+            );
+          })
         ) : (
         <>
         <div className="t-permission-group t-permission-group--deny">
@@ -111,7 +139,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
               size="decision"
               className="t-permission-choice t-permission-choice--deny"
               disabled={o.disabled}
-              onClick={() => onRespond(o.optionId)}
+              onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
             >
               {optionLabel(permission, o)}
             </Button>
@@ -128,7 +156,7 @@ export default function PermissionBanner({ permission, copy, onRespond, readOnly
                 disabled={o.disabled}
                 aria-describedby={o.kind === 'allow_always' ? `${scopeId}-always` : o.kind === 'allow_session' ? `${scopeId}-trust` : undefined}
                 title={o.disabled ? 'The runtime did not provide a stable tool name. Allow this request once or trust this session.' : undefined}
-                onClick={() => onRespond(o.optionId)}
+                onClick={(event) => { if (mayAnswer(event)) onRespond(o.optionId); }}
               >
                 {optionLabel(permission, o)}
               </Button>

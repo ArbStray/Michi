@@ -12,7 +12,7 @@ import { useVisibleRemoteRecoveryIssues, type RemoteRecoveryIssue } from '../../
 import { useCommandKey } from '../../../state/keymapDisplay';
 import { HoverTip } from '../../ui/Popover';
 import { OPEN_SETTINGS_SECTION_EVENT } from '../scheduled/metaAgent/metaAgentNav';
-import { NewThreadIcon, SearchIcon } from '../icons';
+import { NewThreadIcon, PlusIcon, SearchIcon } from '../icons';
 import { tabStripKeyTarget } from '../tabKeys';
 import { scrollSidebarListToTop } from '../SidebarScroller';
 
@@ -33,16 +33,39 @@ export function SidebarViewPanel({ tabsId, children }: { tabsId: string; childre
 }
 
 /**
+ * Where the desktop's New thread (+) stands: at the end of the view tabs row
+ * while the conversation list is on screen, in the top bar otherwise (the
+ * sidebar collapsed, another area's sidebar, the workspace not ready), so
+ * exactly one + shows (owner 2026-12-22). The Topbar asks this. The sidebar
+ * draws its + with the tabs row, which exists only for the conversation list
+ * of a ready workspace, and hides it while collapsed (sidebar.css). The phone
+ * keeps its own rule: its drawer's row has the +, and the top bar's + leaves
+ * only a phone's dashboard.
+ */
+export function newThreadInViewTabs({ phone, sidebarCollapsed, conversationList, workspaceReady }: {
+  phone: boolean;
+  sidebarCollapsed: boolean;
+  /** The sidebar shows the conversation list, not another area's (Pages, Scheduled, Bots). */
+  conversationList: boolean;
+  workspaceReady: boolean;
+}): boolean {
+  return !phone && !sidebarCollapsed && conversationList && workspaceReady;
+}
+
+/**
  * By project / Recent: the sidebar's two views (the `sidebarView` pref, also
  * ⌥⌘U). Recent carries the unread count, so a finished reply is findable
  * from either view. It counts only what Recent lists (selectUnreadTotal):
  * a job row by its job lists as Recent last read them.
  */
-export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady = true }: {
+export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady = true, phoneDrawer = false }: {
   id: string;
   onOpenPalette?: () => void;
+  /** New thread at the row's end: the phone drawer's, or the desktop's while newThreadInViewTabs. */
   onNewThread?: () => void;
   workspaceReady?: boolean;
+  /** The phone drawer's row (its pen glyph, beside Search); the desktop's + otherwise. */
+  phoneDrawer?: boolean;
 }) {
   const commandKey = useCommandKey();
   const { prefs, setPref } = usePrefs();
@@ -63,7 +86,7 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
     if (focus) document.getElementById(`${id}-${view}`)?.focus();
   };
   return (
-    <div className="sidebar-view-bar">
+    <div className="sidebar-view-bar" data-new-thread={!phoneDrawer && onNewThread ? '' : undefined}>
       {workspaceReady && <div className="sidebar-view-tabs" data-fade={pointerFade.current === prefs.sidebarView || undefined} role="tablist" aria-label="Sidebar view">
         {VIEWS.map(({ view, label }, index) => {
           const selected = prefs.sidebarView === view;
@@ -118,7 +141,7 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
         </HoverTip>
       )}
       {onNewThread && (
-        <HoverTip label="New thread" disabled={!workspaceReady}>
+        <HoverTip label="New thread" kbd={phoneDrawer ? undefined : commandKey('thread.new')} disabled={!workspaceReady}>
           <button
             type="button"
             className="t-icon-btn sidebar-view-search"
@@ -126,7 +149,7 @@ export function SidebarViewTabs({ id, onOpenPalette, onNewThread, workspaceReady
             disabled={!workspaceReady}
             onClick={onNewThread}
           >
-            <NewThreadIcon />
+            {phoneDrawer ? <NewThreadIcon /> : <PlusIcon />}
           </button>
         </HoverTip>
       )}

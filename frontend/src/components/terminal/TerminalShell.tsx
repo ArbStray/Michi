@@ -61,7 +61,6 @@ import { isSystemWorkspace, withoutSystemWorkspaces } from '../../state/assistan
 import { useReturnFromSystemWorkspace } from '../../state/assistant/userWorkspace';
 import { CreateSpaceDialog, OPEN_NATIVE_PAGE_EVENT, type NativePageRoute, type OpenNativePageRoute } from './spaces/SpacesPage';
 import { SpacesSidebar, type SpacesSidebarCurrent } from './spaces/SpacesSidebar';
-import { SpacesSettings } from './spaces/SpacesSettings';
 import { SpaceConversationWatcher } from './spaces/conversation/SpaceConversationWatcher';
 import { MemoryNotifications } from './settings/memory/MemoryNotifications';
 import { CompanionPanelHost } from './companion/CompanionPanel';
@@ -163,8 +162,6 @@ export default function TerminalShell() {
   // Settings › Experimental › Bots. Off: the Bots area is unreachable and leaves for Conversations if open (below).
   const botModeEnabled = usePrefs().prefs.enableBotMode;
   const [spacesHome, setSpacesHome] = useState<SpacesHomeTarget>(SPACES_HOME);
-  const [spacesSettingsOpen, setSpacesSettingsOpen] = useState(false);
-  const spacesSettingsReturnPage = React.useRef<PageId>('spaces');
   // Settings reopens on the page it was left on (rail/settingsPages.ts).
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('appearance');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -255,7 +252,6 @@ export default function TerminalShell() {
     // The Overview page was folded into Map › Doc; requests for it open Doc
     // (remounting an open Map so it switches view rather than toggling shut).
     if (p === 'branches') {
-      setSpacesSettingsOpen(false);
       setSettingsOpen(false);
       setMapStart((s) => ({ view: 'doc', key: s.key + 1 }));
       setPage('map');
@@ -270,7 +266,6 @@ export default function TerminalShell() {
       setSettingsOpen(true);
       return;
     }
-    setSpacesSettingsOpen(false);
     setSettingsOpen(false);
     const TOGGLE_PAGES: PageId[] = ['map', 'digest', 'workspaces'];
     if (p === 'spaces') {
@@ -282,7 +277,6 @@ export default function TerminalShell() {
     setPage((current) => (TOGGLE_PAGES.includes(p) && current === p ? 'dashboard' : p));
   }, [digestEnabled, botModeEnabled]);
   const openSpaceRoute = React.useCallback((route: NativePageRoute) => {
-    setSpacesSettingsOpen(false);
     setSpaceRoute(route);
     setPage(route.type === 'space' ? 'space' : 'spaces');
     try { sessionStorage.setItem('michi.native-page-route', JSON.stringify(route)); } catch { /* optional session restore */ }
@@ -290,7 +284,6 @@ export default function TerminalShell() {
   const selectArea = React.useCallback((next: ShellArea) => {
     if (next === 'settings') { handleNav('settings'); return; }
     setSettingsOpen(false);
-    setSpacesSettingsOpen(false);
     if (next === 'spaces') { handleNav('spaces'); return; }
     if (next === 'bots') { handleNav('bots'); return; }
     if (next === 'scheduled') openScheduledHome();
@@ -306,7 +299,6 @@ export default function TerminalShell() {
     return () => window.removeEventListener(OPEN_NATIVE_PAGE_EVENT, onOpenPage);
   }, [openSpaceRoute]);
   const openWorkspaceHome = React.useCallback((target: WorkspaceHomeTarget) => {
-    setSpacesSettingsOpen(false);
     setSpacesHome({ kind: 'workspace', workspaceId: target.workspaceId, backendConnectionId: target.backendConnectionId });
     setPage('spaces');
   }, []);
@@ -321,7 +313,6 @@ export default function TerminalShell() {
     return () => window.removeEventListener(OPEN_WORKSPACE_HOME_EVENT, onRequest);
   }, [openWorkspaceHome]);
   const openAllTasks = React.useCallback(() => {
-    setSpacesSettingsOpen(false);
     setSpacesHome(ALL_TASKS);
     setPage('spaces');
   }, []);
@@ -412,7 +403,6 @@ export default function TerminalShell() {
   }), [page, spaceRoute, spacesHome, scheduledRoute, focusedPane, activeProject]);
   const restoreLocation = React.useCallback((target: ShellLocation) => {
     setSettingsOpen(false);
-    setSpacesSettingsOpen(false);
     setSpaceRoute(target.spaceRoute);
     setSpacesHome(target.spacesHome);
     if (target.page === 'scheduled') setScheduledRoute(target.scheduledRoute);
@@ -1089,7 +1079,7 @@ export default function TerminalShell() {
         artifactsOpen={artifactsOpen}
         artifactsAsPages={unifiedPages}
         remoteRecoveryControl={<RemoteRecoveryIndicator onOpenDetails={openRemoteRecovery} />}
-        spacesCrumb={spacesSettingsOpen ? 'Settings' : page === 'spaces' ? (spacesHome.kind === 'all-tasks' ? 'All tasks' : spacesChatView.kind === 'workspace' ? spacesChatView.name : undefined) : undefined}
+        spacesCrumb={page === 'spaces' ? (spacesHome.kind === 'all-tasks' ? 'All tasks' : spacesChatView.kind === 'workspace' ? spacesChatView.name : undefined) : undefined}
         onAreaHome={page === 'scheduled' ? openScheduledHome : undefined}
         areaCrumb={page === 'scheduled' ? scheduledCrumb ?? undefined : undefined}
       />
@@ -1104,13 +1094,11 @@ export default function TerminalShell() {
           <TerminalSidebar
             areaContent={area === 'spaces' ? (
               <SpacesAreaSidebar
-                current={spacesSettingsOpen ? SPACES_HOME : page === 'space' && spaceRoute.type === 'space' ? { kind: 'page', pageId: spaceRoute.pageId, workspaceId: spaceRoute.workspaceId, backendConnectionId: spaceRoute.backendConnectionId } : spacesHome}
+                current={page === 'space' && spaceRoute.type === 'space' ? { kind: 'page', pageId: spaceRoute.pageId, workspaceId: spaceRoute.workspaceId, backendConnectionId: spaceRoute.backendConnectionId } : spacesHome}
                 onOpenHome={() => { handleNav('spaces'); closeNarrowOverlay(); }}
                 onOpenWorkspace={(target) => { openWorkspaceHome(target); closeNarrowOverlay(); }}
                 onOpenPage={(target) => { openSpaceRoute({ type: 'space', ...target }); closeNarrowOverlay(); }}
                 onOpenAllTasks={() => { openAllTasks(); closeNarrowOverlay(); }}
-                onOpenSettings={() => { if (!spacesSettingsOpen) spacesSettingsReturnPage.current = page; setPage('spaces'); setSpacesSettingsOpen(true); closeNarrowOverlay(); }}
-                settingsOpen={spacesSettingsOpen}
                 onNewSpace={() => setCreateSpaceOpen(true)}
               />
             ) : area === 'scheduled' ? (
@@ -1160,10 +1148,10 @@ export default function TerminalShell() {
           {page === 'home' && <TerminalHome onSubmitted={(nodeId) => { if (nodeId) markPaneEntrance(nodeId); setPage('dashboard'); }} />}
           {/* Pages has no window of its own: this tells the panel what Pages shows. */}
           <SpacesMetaChat active={area === 'spaces'} view={spacesChatView}>
-            {area === 'spaces' && (spacesSettingsOpen ? <SpacesSettings onBack={() => { setSpacesSettingsOpen(false); setPage(spacesSettingsReturnPage.current); }} /> : <>
+            {area === 'spaces' && <>
               {page === 'spaces' && <LazyPage><TerminalSpaces target={spacesHome} onOpenPage={(target) => openSpaceRoute({ type: 'space', ...target })} /></LazyPage>}
               {page === 'space' && spaceRoute.type === 'space' && <LazyPage><TerminalSpaceView route={spaceRoute} onBack={() => handleNav('spaces')} onOpenPage={(target) => openSpaceRoute({ type: 'space', ...target })} onOpenSource={openSpaceSource} /></LazyPage>}
-            </>)}
+            </>}
           </SpacesMetaChat>
           {page === 'dashboard' && <TerminalDashboard />}
           {page === 'map' && <LazyPage><TerminalMap key={mapStart.key} initialView={mapStart.view} onNav={handleNav} /></LazyPage>}

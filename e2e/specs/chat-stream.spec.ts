@@ -115,6 +115,17 @@ test.describe('chat stream', () => {
         await composer.fill('Then summarize the result');
         await page.getByRole('button', { name: 'Send next (Enter). Sends after the current response', exact: true }).click();
         await expect(page.locator('.t-queue-line')).toHaveCount(1);
+        // The queued line stands in the prompt's column: its mark over ›_, its words over the draft.
+        const column = await page.evaluate(() => {
+          const left = (el: Element) => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().left; };
+          const frame = document.querySelector('.t-queue-line')!.closest('.terminal-composer')!;
+          return {
+            mark: left(frame.querySelector('.t-queue-mark')!) - left(frame.querySelector('.terminal-composer__prompt')!),
+            words: left(frame.querySelector('.t-queue-text')!) - frame.querySelector('.ProseMirror')!.getBoundingClientRect().left,
+          };
+        });
+        expect(Math.abs(column.mark), JSON.stringify(column)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(column.words), JSON.stringify(column)).toBeLessThanOrEqual(0.5);
         await expect.poll(() => page.evaluate(() => !!window.hiddenTailStream)).toBe(true);
         await page.evaluate(async (body) => {
           window.hiddenTailStream!.enqueue(new TextEncoder().encode(body));

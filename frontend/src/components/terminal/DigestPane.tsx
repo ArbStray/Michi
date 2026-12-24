@@ -99,14 +99,13 @@ export default function DigestPane({
       >
         <span style={{ color: 'var(--term-digest)', fontSize: 'var(--fs-xl)', fontWeight: 700, lineHeight: 1 }}>§</span>
         <span
+          className="t-small-heading digest-pane__tag"
           style={{
             color: 'var(--term-digest)',
-            fontWeight: 700,
-            letterSpacing: 'var(--ls-caps-wide)',
             fontSize: 'var(--fs-xs)',
           }}
         >
-          DIGEST
+          Digest
         </span>
         <span style={{ color: 'var(--term-faint)' }}>·</span>
         <span
@@ -183,10 +182,9 @@ export default function DigestPane({
               }}
             >
               <div
+                className="t-small-heading digest-pane__kicker"
                 style={{
                   fontSize: 'var(--fs-xs)',
-                  color: 'var(--term-muted)',
-                  letterSpacing: 'var(--ls-caps-wide)',
                   marginBottom: 6,
                 }}
               >
@@ -201,14 +199,13 @@ export default function DigestPane({
           {parsed && parsed.sections.length > 0 ? (
             <>
               <div
+                className="t-small-heading digest-pane__kicker"
                 style={{
                   fontSize: 'var(--fs-xs)',
-                  color: 'var(--term-muted)',
-                  letterSpacing: 'var(--ls-caps-wide)',
                   marginBottom: 8,
                 }}
               >
-                ▸ SECTIONS · {parsed.sections.length}
+                ▸ Sections · {parsed.sections.length}
               </div>
               {parsed.sections.map((s, i) => {
                 const isStale = s.sourceId ? stale.includes(s.sourceId) : false;
@@ -239,7 +236,7 @@ export default function DigestPane({
                       >
                         {s.title}
                       </span>
-                      {isStale && <Tag color="var(--term-waiting-text)">stale</Tag>}
+                      {isStale && <Tag color="var(--term-waiting-text)">Stale</Tag>}
                     </div>
                     <div style={{ fontSize: 'var(--fs-lg)', color: 'var(--term-mid)', lineHeight: 1.6 }}>
                       <MarkdownContent text={s.body} className={TERM_PROSE_CLASS} />
@@ -261,14 +258,13 @@ export default function DigestPane({
           {parsed && parsed.openThreads.length > 0 && (
             <div style={{ marginTop: 16 }}>
               <div
+                className="t-small-heading digest-pane__kicker"
                 style={{
                   fontSize: 'var(--fs-xs)',
-                  color: 'var(--term-muted)',
-                  letterSpacing: 'var(--ls-caps-wide)',
                   marginBottom: 8,
                 }}
               >
-                ▸ OPEN THREADS
+                ▸ Open threads
               </div>
               <div style={{ border: '1px solid var(--term-line)', background: 'var(--term-surface)' }}>
                 {parsed.openThreads.map((q, i) => (

@@ -1,6 +1,6 @@
 /**
  * Michi's own tools hold the consequence rule themselves (D19, Q26; w3-fix
- * D23; narrowed 2026-11-13): a call of a Michi tool that makes other work run
+ * D23; narrowed 2026-11-13, and to chats in Ask 2026-12-23): a call of a Michi tool that makes other work run
  * where Michi's work would not travel with it (`indirect` but for
  * MARK_CARRYING, assistant/toolEffects.ts), from a turn Michi drove
  * (services/turnGuard.ts), runs only with the user's approval for that call,
@@ -34,7 +34,7 @@ import type { RuntimeSessionOwner } from './types';
 import { readOnlyRunOwner } from './ownerMapping';
 import { hasRunInteractionId } from './runs/addressedPermissionReply';
 import { activeTurnTrust } from '../services/turnTrust';
-import { isGuarded, turnGuard } from '../services/turnGuard';
+import { guardForApprovals, isGuarded, turnGuard } from '../services/turnGuard';
 import { michiBareToolName, michiToolEffect, type MichiToolEffect } from '../assistant/toolEffects';
 import { log } from '../services/logger';
 import { approvalMark } from './singleUseApproval';
@@ -225,7 +225,8 @@ const RUN: TaintedToolGate = Object.freeze({ kind: 'run' });
 /**
  * Whether a Michi tool call from this chat may run as it is, or must ask the
  * user first: it asks when the tool is gated (taintGatedMichiTool), the
- * chat's running turn is guarded (turnGuard), and Michi's runtime gate did
+ * chat's running turn is guarded (guardForApprovals: a turn Michi drove is
+ * not in Trust or YOLO), and Michi's runtime gate did
  * not already approve this call (one approval answers one call). A guard
  * that cannot be read counts as one (turnGuard fails closed).
  */
@@ -243,11 +244,12 @@ export function taintedMichiToolGate(nodeId: string | null | undefined, toolName
   if (SUBAGENT_START_TOOLS.has(bare) && runningTurnAgentRuns(nodeId)?.decision === 'ask') {
     return takeRuntimeToolApproval(nodeId, bare) ? RUN : { kind: 'ask', reason: SCHEDULED_SUBAGENT_ASK_REASON };
   }
-  const guard = turnGuard(nodeId);
+  const guard = guardForApprovals(nodeId, turnGuard(nodeId));
   if (!isGuarded(guard)) return RUN;
   if (guard.background) return { kind: 'refuse', reason: BACKGROUND_TOOL_REFUSAL };
   if (bare === 'send_agent_input' && hasRunInteractionId(input)) return { kind: 'refuse', reason: 'A Run tool permission cannot be answered by another agent.' };
-  if (!startsUncarriedWork(bare)) return RUN;
+  // A workflow step asks by its lane's autonomy (permissionPolicy.workflowStepCallDecision): only in Ask.
+  if (!startsUncarriedWork(bare) || (guard.workflowStep && guard.workflowStep.autonomy !== 'ask')) return RUN;
   if (takeRuntimeToolApproval(nodeId, bare)) return RUN;
   return { kind: 'ask', reason: TAINTED_TOOL_ASK_REASON };
 }

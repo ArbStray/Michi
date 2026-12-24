@@ -30,8 +30,10 @@ function rule(path, selector) {
 
 // The accent can be picked, and most picked hues miss 4.5:1 under any one fixed
 // ink (cyan under Bone's white reads 1.7:1). tokens.ts accentButtonFor derives a
-// fill and an ink that read with every accent on offer ("the primary button" in
+// fill and an ink that read with every accent on offer ("the accent button" in
 // tokens.test.ts); a fill that carries ink reads that pair, never the bare accent.
+// The primary button is not one of them (owner 2026-12-23): it and its copies read
+// --term-primary-btn-* (buttonStates.css.test.js), and take this pair on the phone layout only.
 const FILL = 'var(--term-accent-btn-bg)';
 const INK = 'var(--term-accent-btn-fg)';
 const HOVER = 'var(--term-accent-btn-hover)';
@@ -41,7 +43,6 @@ describe('accent fills that carry ink', () => {
   it.each([
     [`${T}/companion/companion.css`, '.companion-tab__count'],
     [`${T}/companion/companion.css`, '.companion-topbar-btn__badge'],
-    [`${T}/spaces/pageChanges.css`, '.page-change-prop__actions > .page-change-primary'],
     [`${T}/backendTerminal.css`, '.terminal-keybar__key--armed'],
     [`${T}/pages/Profile.tsx`, '.phero__avatar--initials'],
     [`${T}/mobile.css`, '.mobile-branch-flight'],
@@ -52,8 +53,11 @@ describe('accent fills that carry ink', () => {
     expect(body).toMatch(new RegExp(`(?<![-\\w])color: ${INK.replace(/[()]/g, '\\$&')};`));
   });
 
-  it('hovers a filled accent button to the accent button\'s hover fill, which steps away from its ink', () => {
-    expect(rule(`${T}/spaces/pageChanges.css`, '.page-change-prop__actions > .page-change-primary:hover:not(:disabled)')).toBe(`background: ${HOVER};`);
+  it('hovers the phone layout\'s primary button to the accent button\'s hover fill, which steps away from its ink', () => {
+    // The one hover of an accent fill left in a sheet; index.css hands the primary button the three together.
+    const restored = rulesOf(read('index.css')).filter(({ body }) => body.includes(`--term-primary-btn-hover: ${HOVER};`));
+    expect(restored).toHaveLength(1);
+    expect(restored[0].body).toBe(`--term-primary-btn-bg: ${FILL}; --term-primary-btn-fg: ${INK}; --term-primary-btn-hover: ${HOVER};`);
   });
 
   it('keeps the command palette\'s matches readable on their surface', () => {

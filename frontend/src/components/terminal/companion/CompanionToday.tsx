@@ -11,6 +11,7 @@ import {
   ArchiveIcon, ChatIcon, CheckIcon, ChevronRightIcon, CollapseAllIcon, DigestIcon, EditIcon, ExpandAllIcon, FolderIcon, PullRequestIcon,
   SpinnerIcon, WarningIcon, type IconComponent,
 } from '../icons';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { useMinuteClock } from '../content/home/useMinuteClock';
 import { CompanionApiError, checkCompanionNow, disbandCompanionGroup, type CompanionSnapshot } from '../../../services/api/companion';
 import {
@@ -322,6 +323,7 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
     () => companionTodayView({ items, groups: snapshot.groups, settings: snapshot.settings, activity: snapshot.activity }, clock),
     [items, snapshot.groups, snapshot.settings, snapshot.activity, clock],
   );
+  const phone = usePhoneLayout();
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (key: string) => setOpen((current) => {
     const next = new Set(current);
@@ -483,11 +485,21 @@ export function CompanionToday({ snapshot, arrivals, onOpenItem, onOpenWork, onA
         </div>
       )}
       <div className="companion-today__top">
-        <h3 className="companion-today__head" tabIndex={-1}>
-          {view.waiting.count > 0
-            ? <><span className="companion-today__count">{view.waiting.count}</span> need you</>
-            : companionTodayHeadline(0)}
-        </h3>
+        {/* The desktop's head is a small heading, as the groups' are (owner 2026-12-23); a phone keeps its large count. */}
+        {phone ? (
+          <h3 className="companion-today__head" tabIndex={-1}>
+            {view.waiting.count > 0
+              ? <><span className="companion-today__count">{view.waiting.count}</span> need you</>
+              : companionTodayHeadline(0)}
+          </h3>
+        ) : (
+          <h3 className="companion-today__head t-small-heading" tabIndex={-1}
+            aria-label={view.waiting.count > 0 ? `Needs you, ${view.waiting.count}` : undefined}>
+            {view.waiting.count > 0
+              ? <>Needs you <span className="companion-today__count">{view.waiting.count}</span></>
+              : companionTodayHeadline(0)}
+          </h3>
+        )}
         <CompanionRefreshButton lastCheckAt={snapshot.status.lastCheckAt} running={!!check && check.finishedAt === null} clock={clock} />
         {foldable.length > 0 && (
           <button type="button" className="t-text-btn companion-fold-all" onClick={() => setOpen(allOpen ? new Set() : new Set(foldable))}>

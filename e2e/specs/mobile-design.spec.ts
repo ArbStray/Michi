@@ -209,10 +209,11 @@ test('resizing to desktop restores its original design without losing the draft'
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();
   await expect(page.locator('.home-page h1')).toHaveText(/^Good (morning|afternoon|evening)$/);
-  await expect(page.getByRole('region', { name: 'Jump back in' }).getByTestId('home-recent')).toHaveText(/A quieter way to work/);
+  // The desktop Home has no Jump back in cards (owner 2026-12-23): they are the phone's.
+  await expect(page.getByRole('region', { name: 'Jump back in' })).toHaveCount(0);
   await expect(editor).toHaveText('Keep this draft through resize');
-  await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '16px 21px 4px');
-  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 14px 14px 12px');
+  await expect(page.locator('.terminal-composer__input')).toHaveCSS('padding', '16px 21px 4px 14px');
+  await expect(page.locator('.terminal-composer__toolbar')).toHaveCSS('padding', '4px 14px 14px 5.25px');
   await expect(page.locator('.mention-editor-placeholder')).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.home-greeting__text')).toBeVisible();

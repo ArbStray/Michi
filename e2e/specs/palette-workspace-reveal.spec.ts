@@ -55,8 +55,11 @@ for (const folds of [false, true]) {
     await expect(page.locator('.terminal-sidebar [data-testid="workspace-row-ws-5"]')).toHaveAttribute('data-ws-open', 'true');
     await page.screenshot({ path: info.outputPath('after-jump.png') });
 
-    // The jump is over: a conversation opened next is shown by its own row again.
-    await page.getByRole('button', { name: /Michi thread 1/ }).first().click();
+    // The jump is over: a conversation opened next is shown by its own row again. ⌘K opens it, so the list scrolls by itself.
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByPlaceholder('Search chats, commands, messages…').fill('Michi thread 1');
+    await page.getByRole('list', { name: 'Chats', exact: true }).getByText('Michi thread 1', { exact: true }).click();
+    await page.locator('.terminal-sidebar [data-sidebar-row="n-0-0"]').waitFor({ state: 'attached' });
     await expect.poll(async () => {
       const row = await placeInList(page, '[data-sidebar-row="n-0-0"]');
       return row.fromTop >= 0 && row.pastBottom <= 0;

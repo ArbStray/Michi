@@ -271,14 +271,11 @@ export default function TerminalDigest({
           }}
         >
             <div style={{ marginBottom: 10 }}>
-              <span style={{
+              <span className="t-small-heading digest-page__kicker" style={{
                 fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                 fontSize: 'var(--fs-sm)',
-                letterSpacing: 'var(--ls-caps-wide)',
-                color: 'var(--term-muted)',
-                textTransform: 'uppercase',
               }}>
-                THREAD DIGEST
+                Thread digest
               </span>
             </div>
             <div style={{ color: 'var(--term-fg)', fontSize: 'var(--fs-4xl)', fontWeight: 700, marginBottom: 8 }}>
@@ -297,16 +294,15 @@ export default function TerminalDigest({
           <div style={{ padding: '18px 20px 20px' }}>
             <label
               htmlFor="thread-digest-guidance"
+              className="t-small-heading digest-page__kicker"
               style={{
                 display: 'block',
                 marginBottom: 8,
-                color: 'var(--term-muted)',
                 fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                 fontSize: 'var(--fs-xs)',
-                letterSpacing: 'var(--ls-caps-wide)',
               }}
             >
-              OPTIONAL GUIDANCE
+              Optional guidance
             </label>
             <div
               className="t-field-frame"
@@ -400,15 +396,13 @@ export default function TerminalDigest({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
             <span
+              className="t-small-heading digest-page__kicker"
               style={{
                 fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                 fontSize: 'var(--fs-sm)',
-                letterSpacing: 'var(--ls-caps-wide)',
-                color: 'var(--term-muted)',
-                textTransform: 'uppercase',
               }}
             >
-              THREAD DIGEST · {activeTree?.name?.trim() || 'thread'}
+              Thread digest · {activeTree?.name?.trim() || 'thread'}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -447,13 +441,13 @@ export default function TerminalDigest({
               onClick={() => setPromptOpen((v) => !v)}
               aria-expanded={promptOpen}
               aria-controls={`digest-custom-prompt-${digestNode.nodeId}`}
+              className="t-small-heading digest-page__prompt-toggle"
               style={{
                 padding: '6px 0',
                 border: 'none',
                 background: 'transparent',
                 fontFamily: 'var(--ui-font)',
                 fontSize: 'var(--fs-xs)',
-                color: 'var(--term-muted)',
                 cursor: 'pointer',
                 letterSpacing: 0,
                 display: 'flex',
@@ -461,7 +455,7 @@ export default function TerminalDigest({
                 gap: 6,
               }}
             >
-              <DisclosureChevron open={promptOpen} /> CUSTOM PROMPT
+              <DisclosureChevron open={promptOpen} /> Custom prompt
               {d.customPrompt && !promptOpen && (
                 <span aria-hidden style={{ color: 'var(--term-accent)', fontSize: 'var(--fs-2xs)' }}>●</span>
               )}
@@ -510,13 +504,11 @@ export default function TerminalDigest({
             }}
           >
             <div
+              className="t-small-heading digest-page__kicker"
               style={{
                 fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                 fontSize: 'var(--fs-xs)',
-                color: 'var(--term-muted)',
-                letterSpacing: 'var(--ls-caps-wide)',
                 marginBottom: 6,
-                textTransform: 'uppercase',
               }}
             >
               TL;DR
@@ -571,7 +563,7 @@ export default function TerminalDigest({
                     >
                       {s.title}
                     </span>
-                    {isStale && <Tag color="var(--term-waiting-text)">stale — source changed</Tag>}
+                    {isStale && <Tag color="var(--term-waiting-text)">Stale — source changed</Tag>}
                     <div style={{ flex: 1 }} />
                     {s.sourceId && (
                       <button
@@ -627,16 +619,14 @@ export default function TerminalDigest({
         {parsed && parsed.openThreads.length > 0 && (
           <div style={{ padding: '0 28px 28px' }}>
             <div
+              className="t-small-heading digest-page__kicker"
               style={{
                 fontFamily: 'var(--font-mono, ui-monospace, monospace)',
                 fontSize: 'var(--fs-xs)',
-                color: 'var(--term-muted)',
-                letterSpacing: 'var(--ls-caps-wide)',
                 marginBottom: 8,
-                textTransform: 'uppercase',
               }}
             >
-              OPEN THREADS
+              Open threads
             </div>
             <div
               style={{
@@ -719,17 +709,15 @@ export default function TerminalDigest({
           }}
         >
           <div
+            className="t-small-heading digest-page__kicker"
             style={{
               padding: '12px 14px',
               borderBottom: '1px solid var(--term-line)',
               fontFamily: 'var(--font-mono, ui-monospace, monospace)',
               fontSize: 'var(--fs-xs)',
-              color: 'var(--term-muted)',
-              letterSpacing: 'var(--ls-caps-wide)',
-              textTransform: 'uppercase',
             }}
           >
-            OUTLINE
+            Outline
           </div>
           <div style={{ padding: '6px 0' }}>
             {/* TL;DR item */}
@@ -802,17 +790,15 @@ export default function TerminalDigest({
           }}
         >
           <div
+            className="t-small-heading digest-page__kicker"
             style={{
               padding: '12px 14px',
               borderBottom: '1px solid var(--term-line)',
               fontFamily: 'var(--font-mono, ui-monospace, monospace)',
               fontSize: 'var(--fs-xs)',
-              color: 'var(--term-muted)',
-              letterSpacing: 'var(--ls-caps-wide)',
-              textTransform: 'uppercase',
             }}
           >
-            SOURCES · {liveSources.length}
+            Sources · {liveSources.length}
           </div>
           <div className="term-scrollbar" style={{ maxHeight: 200, overflowY: 'auto' }}>
             {liveSources.map((id) => {
@@ -882,9 +868,9 @@ export default function TerminalDigest({
                     </span>
                   </span>
                   {isNew ? (
-                    <Tag color="var(--term-accent-text)">new</Tag>
+                    <Tag color="var(--term-accent-text)">New</Tag>
                   ) : isStale ? (
-                    <Tag color="var(--term-waiting-text)">stale</Tag>
+                    <Tag color="var(--term-waiting-text)">Stale</Tag>
                   ) : null}
                 </button>
               );
@@ -901,16 +887,14 @@ export default function TerminalDigest({
           }}
         >
           <div
+            className="t-small-heading digest-page__kicker"
             style={{
               padding: '0 0 10px',
               fontFamily: 'var(--font-mono, ui-monospace, monospace)',
               fontSize: 'var(--fs-xs)',
-              color: 'var(--term-muted)',
-              letterSpacing: 'var(--ls-caps-wide)',
-              textTransform: 'uppercase',
             }}
           >
-            DIGEST
+            Digest
           </div>
           <div style={{ fontSize: 'var(--fs-sm)', color: 'var(--term-muted)', marginBottom: 12, fontFamily: 'var(--font-mono, ui-monospace, monospace)' }}>
             scope thread · updated {d.status === 'streaming' ? 'streaming…' : formatDigestAge(d.generatedAt)}

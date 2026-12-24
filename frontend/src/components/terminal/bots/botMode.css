@@ -18,10 +18,15 @@
 }
 
 /* With a Bot open, its panes and the right panel stand apart by the strip's
-   gap, and the frame shows between them, as on the Dashboard. */
+   gap, which the one after casts the frame's line over, as on the Dashboard
+   (index.css --term-pane-line). */
 .bot-mode--panes {
   gap: var(--term-dashboard-gap, 0px);
   background: transparent;
+}
+.bot-mode__strip > .bot-mode__pane + .bot-mode__pane,
+.bot-mode--panes > .bot-mode__panel {
+  box-shadow: calc(-1 * var(--term-dashboard-gap, 0px)) 0 0 var(--term-pane-line, transparent);
 }
 
 .bot-mode__empty {

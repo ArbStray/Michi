@@ -44,7 +44,7 @@ import { assertAgentRunTransition, assertWaitingProjection, isTerminalRunStatus 
 import { backendPermissionDenial } from '../agents/runs/agentRunInteractions';
 import { decodeInheritedPermissions, snapshotChatPermissions, type InheritedPermissionSnapshot } from '../agents/runs/inheritedPermissions';
 import { resolveChatApproveForMe, resolveChatPermissionMode } from './chatPermissions';
-import { turnGuard } from './turnGuard';
+import { guardForApprovals, turnGuard } from './turnGuard';
 import { planWaitingRunRestart } from '../agents/runs/agentRunRecovery';
 import { oweWake, pendingRunWakeSql, runHeldByPendingWake, settleOrphanedWakeWatches } from './wakes/wakeStore';
 
@@ -375,7 +375,7 @@ export class AgentRunsRepository {
     const approveForMe = mode === 'ask' && resolveChatApproveForMe(input.parentNodeId, input.ownerUserId);
     const grants = getDb().prepare('SELECT tool_key FROM chat_permission_grants WHERE node_id = ? ORDER BY tool_key')
       .all(input.parentNodeId) as { tool_key: string }[];
-    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), turnGuard(input.parentNodeId), approveForMe);
+    return snapshotChatPermissions(mode, grants.map(row => row.tool_key), guardForApprovals(input.parentNodeId, turnGuard(input.parentNodeId)), approveForMe);
   }
 
   /** Internal routing of an already committed event. Its Run supplies the owner and direct parent. */

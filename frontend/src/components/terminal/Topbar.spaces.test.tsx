@@ -38,7 +38,16 @@ describe('Spaces topbar', () => {
     const onOpenBeside = vi.fn();
     act(() => { publishSpaceTopbar({ title: 'Michi 0.9 发布', onOpenBeside }); registerSpaceScope(pageScope); });
     renderTopbar({ page: 'space' });
-    expect(crumb()).toBe('PAGES›rabbitholes›Michi 0.9 发布');
+    expect(crumb()).toBe('Pages›rabbitholes›Michi 0.9 发布');
+    // The last segment, the page's own title, is 14px semibold on the desktop
+    // (a phone sets --topbar-title-size); the segments before it keep their style.
+    const title = screen.getByTitle('Michi 0.9 发布');
+    expect(title).toBe(document.querySelector('.terminal-topbar-breadcrumb')!.lastElementChild);
+    expect(title.style.fontSize).toBe('var(--topbar-title-size, var(--fs-xl))');
+    expect(title.style.fontWeight).toBe('600');
+    const workspace = screen.getByTitle('rabbitholes');
+    expect(workspace.style.fontSize).toBe('var(--fs-md)');
+    expect(workspace.style.fontWeight).toBe('');
 
     const newChat = screen.getByRole('button', { name: 'Start a task from this page' });
     expect(newChat.textContent).toBe('Start a task');
@@ -61,7 +70,7 @@ describe('Spaces topbar', () => {
 
   it('offers Start a task only where a page can show the sheet', () => {
     renderTopbar({ page: 'spaces', spacesCrumb: 'rabbitholes' });
-    expect(crumb()).toBe('PAGES›rabbitholes');
+    expect(crumb()).toBe('Pages›rabbitholes');
     expect(screen.queryByRole('button', { name: 'Start a task from this page' })).toBeNull();
     act(() => { registerSpaceScope({ ...pageScope, pageId: 'ws-home' }); });
     expect(screen.getByRole('button', { name: 'Start a task from this page' })).toBeTruthy();

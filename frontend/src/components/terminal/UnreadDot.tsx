@@ -20,8 +20,14 @@
  */
 export type UnreadMark = 'none' | 'self' | 'within';
 
-/** Unread rows use Semibold as well as their state rail. */
-export const UNREAD_TITLE_WEIGHT = 600;
+/**
+ * An unread row's title weight, beside its state rail: Medium on the desktop
+ * (owner 2026-12-23), Semibold in the phone drawer, as it was. `flush` is the
+ * row geometry's own mark of the desktop (sidebarRowGeom).
+ */
+export function unreadTitleWeight(geom: { flush: boolean }): number {
+  return geom.flush ? 500 : 600;
+}
 
 export function UnreadDot({ mark, left, inline = false }: {
   mark: UnreadMark;

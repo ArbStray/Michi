@@ -97,6 +97,11 @@
 .sched-status-dot[data-mark='failed'] { display: inline-flex; align-items: center; justify-content: center; width: 8px; height: 8px; background: none; color: var(--term-danger-text); }
 .sched-status-dot[data-mark='skipped'] { background: none; box-shadow: inset 0 0 0 1.5px var(--term-faint); }
 .sched-status-dot[data-mark='stopped'] { display: inline-flex; align-items: center; justify-content: center; background: none; color: var(--term-faint); }
+/* The desktop list's one mark for a job's last run (owner 2026-12-23): a muted ✓ for a run that went well, an amber dot beside
+   "Needs you" for one that failed. A job's own runs (its detail, the strip) and the phone keep the dot and the ×. */
+.sched-status-dot[data-mark='done'] { display: inline-flex; align-items: center; justify-content: center; background: none; color: var(--term-muted); }
+.sched-status-dot[data-mark='needs-you'] { background: var(--term-waiting); }
+.sched-last-status[data-needs-you] { color: var(--term-waiting-text); }
 /* A run that started late: a ring around its mark, in the waiting hue. */
 .sched-status-dot[data-late] { outline: 1.5px solid var(--term-select); outline-offset: 1.5px; }
 /* The row's recent runs, oldest first, ending in the latest. */

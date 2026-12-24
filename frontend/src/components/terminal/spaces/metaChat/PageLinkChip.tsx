@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { DocIcon } from '../../icons';
 import { remoteEntityIdentity } from '../../../../config/backendIdentity';
 import { openSpacesPage } from '../../../../state/metaChat/spacesPages';
+import { usePageBeside } from '../../../../state/pages/pageBeside';
 import { useMetaChatRevealPage } from './metaChatRevealPage';
 
 function textOf(children: React.ReactNode): string {
@@ -20,11 +21,12 @@ function remoteConnectionOf(id: string): string | undefined {
   }
 }
 
-/** A `michi://page/<id>[?block=<id>]` link in an assistant reply: opens the page and flashes the block. */
+/** A `michi://page/<id>[?block=<id>]` link in an assistant reply: opens the page, beside the pane it is in, and flashes the block. */
 export function PageLinkChip({ id, blockId, children }: { id: string; blockId?: string; children: React.ReactNode }) {
   const label = textOf(children).trim() || 'Page';
   const [gone, setGone] = useState(false);
   const revealPage = useMetaChatRevealPage();
+  const beside = usePageBeside();
   return (
     <button
       type="button"
@@ -35,7 +37,7 @@ export function PageLinkChip({ id, blockId, children }: { id: string; blockId?: 
       onClick={() => {
         if (!gone) revealPage?.();
         const backendConnectionId = remoteConnectionOf(id);
-        void openSpacesPage({ pageId: id, ...(backendConnectionId ? { backendConnectionId } : {}), ...(blockId ? { blockId } : {}) })
+        void openSpacesPage({ pageId: id, ...(backendConnectionId ? { backendConnectionId } : {}), ...(blockId ? { blockId } : {}), ...(beside ? { beside } : {}) })
           .then((result) => { if (result === 'deleted') setGone(true); });
       }}
     >

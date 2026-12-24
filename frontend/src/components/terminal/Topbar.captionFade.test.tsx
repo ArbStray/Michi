@@ -96,7 +96,7 @@ describe('Topbar caption titles and fills', () => {
     expect(fill('b').textContent).toBe('');
     expect(title('b').textContent).toContain('Review the fix');
     expect(title('b').style.background).toBe('');
-    // The fill is its pane's surface, with no rule: the strip's gap parts the captions.
+    // The fill is its pane's surface, with no border of its own: the strip's gap, which carries the one line (index.css), parts the captions.
     expect(fill('b').style.background).toBe('var(--term-pane-bg, var(--term-surface))');
     expect([fill('a').style.borderRight, title('a').style.borderRight]).toEqual(['', '']);
     expect(fills!.style.gap).toBe('var(--term-dashboard-gap, 0px)');

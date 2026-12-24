@@ -80,6 +80,7 @@ export function settingsSearchIndex(name: string): SettingsSearchEntry[] {
       { label: 'Keep the summary in Pages up to date', description: 'The summary at the top of Pages.', keywords: [...UPKEEP_WORDS, 'pages home', 'summary'] },
       { label: 'First read', description: 'How far back Pages upkeep reads a workspace the first time.', keywords: [...UPKEEP_WORDS, 'first run', 'days', 'history'] },
       { label: 'Recommendations on Home', description: 'Off shows only the composer, even with a custom Home page.', keywords: ['home', 'pages recommendations', 'recommendations', 'suggestions', 'composer'] },
+      { label: 'Components', description: 'Built-in blocks and the reusable components of each workspace.', keywords: ['pages', 'blocks', 'component library', 'custom component', 'widgets'] },
     ]),
     ...entries('memory', 'Memory', [
       { label: 'Use memory', description: 'Michi remembers what you tell it.', keywords: ['remember', 'memories', 'forget', 'turn off'] },

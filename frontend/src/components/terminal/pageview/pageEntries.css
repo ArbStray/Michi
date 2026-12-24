@@ -44,7 +44,9 @@
 
 .michi-menu-scope[data-menu='pages'] .pg-pick {
   display: grid;
-  grid-template-columns: 74px minmax(0, 1fr) auto;
+  /* The kind column holds MARKDOWN, the longest tag: 74px at the phone's 12px,
+     80px at the desktop's 13px (--fs-2xs). */
+  grid-template-columns: calc(var(--fs-2xs) * 6 + 2px) minmax(0, 1fr) auto;
   grid-template-areas: 'kind title time' 'kind meta time';
   align-items: center;
   column-gap: 10px;

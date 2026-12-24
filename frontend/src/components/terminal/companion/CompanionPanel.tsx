@@ -290,14 +290,11 @@ function CompanionHeader({ snapshot, tab, nodeId, compact, captionHost, onClose,
     return (
       <>
         {createPortal(
-          <>
-            <span className="companion-caption-edge" aria-hidden="true" />
-            <div className="companion-caption" data-companion-caption="">
-              <CompanionAvatar tone={line?.tone} />
-              <span className="companion-head__name" title={name}>{name}</span>
-              {status}
-            </div>
-          </>,
+          <div className="companion-caption" data-companion-caption="">
+            <CompanionAvatar tone={line?.tone} />
+            <span className="companion-head__name" title={name}>{name}</span>
+            {status}
+          </div>,
           captionHost,
         )}
         <header className="companion-head" data-captioned="">

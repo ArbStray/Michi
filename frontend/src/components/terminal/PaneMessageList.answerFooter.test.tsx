@@ -99,4 +99,33 @@ describe("an answer's footer", () => {
     rerender(list({ ...live, messages: [...live.messages.slice(0, -1), { ...reply, text: 'Going on' }] }));
     expect(markdownRenders).not.toHaveBeenCalledWith('Started the agent.');
   });
+
+  describe('when a turn another thread started folds the last answer away', () => {
+    const peer: ChatMessage = {
+      id: 'u2', role: 'user', text: 'The mock is ready.', toolCalls: [],
+      threadMessage: { fromNodeId: 'other', fromTitle: 'Mock review', hop: 1 },
+    };
+    const toggles = (container: HTMLElement) => container.querySelectorAll('.t-followups-toggle, .t-followups-meta-toggle');
+
+    it('puts the Explore further toggle on its own line under the fold', () => {
+      const { container } = render(list(node([
+        ask, { id: 'a1', role: 'assistant', text: 'Both checked.', toolCalls: [] },
+        peer, { id: 'a2', role: 'assistant', text: 'Noted.', toolCalls: [] },
+      ])));
+      expect(toggles(container)).toHaveLength(1);
+      expect(container.querySelector('.t-followups[data-heading="fold"] .t-followups-toggle')?.getAttribute('aria-label')).toBe('Explore further, 1');
+    });
+
+    it('leaves it in the meta line of what that turn sent the user', () => {
+      const { container } = render(list(node([
+        ask, { id: 'a1', role: 'assistant', text: 'Both checked.', toolCalls: [] },
+        peer, {
+          id: 'a2', role: 'assistant', text: 'Noted.',
+          toolCalls: [{ id: 't-told', title: 'mcp____michi_internal____show_to_user', status: 'completed', inputJson: JSON.stringify({ text: 'It is ready.' }) }],
+        },
+      ])));
+      expect(toggles(container)).toHaveLength(1);
+      expect(container.querySelector('[data-msg-id="a2#told-0"] .t-followups-meta-toggle')).not.toBeNull();
+    });
+  });
 });

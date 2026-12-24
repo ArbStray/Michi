@@ -1,6 +1,7 @@
 import { expectDecisionSize } from '../fixtures/decisionSize';
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi, sseBody, type SseEvent } from '../fixtures/mockApi';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 /**
  * UX-AT-07: what waits on the user is one queue in the notice corner, the
@@ -163,7 +164,7 @@ test('the whole queue under All N scrolls only up and down, and its rows show th
   expect(errors).toEqual([]);
 });
 
-test('an approval at the head shows its command, Deny before Allow once, and answering it gives the keyboard back', async ({ page }) => {
+test('an approval at the head shows its command, Allow once before Deny, and answering it gives the keyboard back', async ({ page }) => {
   // Claude's shape: a generic title, the command in the detail, Allow sent before Deny.
   const answered: string[] = [];
   const errors = await boot(page, [{ id: 'push', title: 'Push dev', waited: 8 * MINUTE, event: 'permission_request', data: {
@@ -176,12 +177,14 @@ test('an approval at the head shows its command, Deny before Allow once, and ans
   await expect(corner).toContainText('Approve Bash?');
   await expect(corner.locator('.ask-notice-detail')).toHaveText('git push origin dev');
   const choices = corner.getByRole('button', { name: /^(Deny|Allow once)$/ });
-  await expect(choices).toHaveText(['Deny', 'Allow once'].map((label) => new RegExp(`^${label}`)));
+  // The desktop's order (owner 2026-12-23): Allow once, the one primary, then Deny.
+  await expect(choices).toHaveText(['Allow once', 'Deny'].map((label) => new RegExp(`^${label}`)));
+  await expect(choices.first()).toHaveClass(/ui-btn--primary/);
   await expectDecisionSize(choices);
   // Shrink, one step under the decisions: 28px.
   expect((await corner.getByRole('button', { name: 'Shrink Needs you' }).boundingBox())!.height).toBeGreaterThanOrEqual(28);
   // Its title opens the conversation, and shows the keyboard its whole ring.
-  await corner.getByRole('button', { name: 'Deny' }).focus();
+  await corner.getByRole('button', { name: 'Allow once' }).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   await expect(corner.getByRole('button', { name: 'Open Push dev' })).toBeFocused();
@@ -189,6 +192,7 @@ test('an approval at the head shows its command, Deny before Allow once, and ans
 
   const composer = page.locator('.home-page [contenteditable="true"]').first();
   await composer.focus();
+  await approvalArmed(page);
   await corner.getByRole('button', { name: 'Allow once' }).focus();
   await page.keyboard.press('Enter');
   await expect(corner).toHaveCount(0);

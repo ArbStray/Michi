@@ -49,7 +49,9 @@ test('the topbar over the sidebar drags the window everywhere but its buttons', 
     // Zone 2 slides under Zone 1 only once the sidebar's width transition ends.
     await expect.poll(() => sidebar.evaluate(el => el.getAnimations().length)).toBe(0);
     const buttons = await zone1Buttons(page);
-    expect(buttons.length, state).toBe(5);
+    // Toggle, back, forward and Search; New thread joins them only with the
+    // sidebar closed (open, it ends the sidebar's view tabs row).
+    expect(buttons.length, state).toBe(state === 'open' ? 4 : 5);
     for (const b of buttons) expect(await regionAt(page, b.x + b.width / 2, b.y + b.height / 2), `${state} button`).toBe('no-drag');
     const last = buttons[buttons.length - 1];
     // The traffic lights' strip and the space past Search.

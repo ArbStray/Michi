@@ -42,17 +42,16 @@ export default function DigestList({ digests, filter, onClearFilter, onOpen, onR
         >
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
             <span
+              className="t-small-heading digest-list__tag"
               style={{
                 fontSize: 'var(--fs-xs)',
                 color: 'var(--term-digest)',
                 background: 'var(--term-digest-f)',
                 padding: '2px 7px',
-                letterSpacing: 'var(--ls-caps)',
-                fontWeight: 600,
                 fontFamily: 'var(--ui-font)',
               }}
             >
-              DIGEST
+              Digest
             </span>
             <span style={{ flex: 1 }} />
             <span

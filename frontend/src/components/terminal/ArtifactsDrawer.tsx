@@ -406,7 +406,7 @@ export default function ArtifactsDrawer({ open, onClose, closeAtOnce = onClose, 
             }}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <MoreIcon size="lg" />
+            <MoreIcon />
           </button>
         </HoverTip>
       ) : (
@@ -649,7 +649,7 @@ function ArtifactRow({
           if (row) onMenu(row, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, event.currentTarget);
         }}
       >
-        <MoreIcon size="lg" />
+        <MoreIcon />
       </button>
     </li>
   );

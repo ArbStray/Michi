@@ -363,7 +363,7 @@ describe('WorkflowRunDetail', () => {
     const onAction = vi.fn();
     const { getByTestId, getByRole, queryByRole, rerender } = render(<WorkflowRunDetail run={run()} now={5_000} controls onAction={onAction} />);
     const detail = getByTestId('workflow-run-detail');
-    expect(detail.textContent).toContain('running · 4s');
+    expect(detail.textContent).toContain('Running · 4s');
     expect(detail.textContent).toContain('Kiro CLI');
     fireEvent.click(getByRole('button', { name: 'Pause workflow readonly-observability-probe' }));
     expect(onAction).toHaveBeenCalledWith('pause');

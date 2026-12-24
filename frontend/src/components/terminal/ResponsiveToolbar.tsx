@@ -71,7 +71,7 @@ export function ResponsiveToolbar({ children }: { children: React.ReactNode }) {
       <button ref={trigger} type="button" className="workspace-toolbar__trigger t-icon-btn"
         aria-label="Workspace views" aria-expanded={open} aria-controls={id}
         onClick={() => (open ? close() : openPanel())}>
-        <MoreIcon size="lg" />
+        <MoreIcon />
       </button>
       <div id={id} className="workspace-toolbar__actions" role="group" aria-label="Workspace view controls"
         aria-hidden={leavingNow || undefined} inert={leavingNow}

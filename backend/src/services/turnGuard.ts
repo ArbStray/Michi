@@ -11,10 +11,12 @@
  *   (`threadMessage`), or the first message of a conversation Michi started
  *   (start_conversation notes it before the turn starts, and a followed
  *   delegation the user has not written in says so durably). These are the
- *   "work conversations": they run without asking whatever the chat's mode,
- *   except a dangerous call that leaves the machine (a push, a deploy, a code
- *   review or its comments, a message or email), which asks even in Trust or
- *   YOLO.
+ *   "work conversations". In Trust and YOLO they follow the mode as the
+ *   user's own turns do, so nothing there asks (owner 2026-12-23,
+ *   guardForApprovals). In Ask they run without asking, except a dangerous
+ *   call that leaves the machine (a push, a deploy, a code review or its
+ *   comments, a message or email) and a start of other work. A Bot's
+ *   conversation keeps those asks in every mode.
  * - outsideContent: the turn holds Companion material (turnTrust
  *   activeCompanionTaint: its own reads, or what its live session took in
  *   earlier), or read web pages, another MCP server's results or content
@@ -56,6 +58,7 @@ import { openDbOrNull, prepareCached } from './db';
 import { assistantPurposeOf } from '../assistant/identity';
 import { log } from './logger';
 import { resolveChatPermissionMode } from './chatPermissions';
+import { isBotNode } from './bots/nodeRows';
 
 /** A plan v2 step's rules (see workflowStep above). */
 export interface WorkflowStepGuard {
@@ -299,6 +302,14 @@ function workflowStepOf(db: DatabaseSync, nodeId: string, turnId: string): Workf
   };
 }
 
+/** The mode the chat's turns run under, global setting first, as its workspace's owner has it; Ask when it is no mode. */
+function modeOf(db: DatabaseSync, nodeId: string): ChatPermissionMode {
+  const owner = db.prepare('SELECT w.owner_user_id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id WHERE n.id = ?')
+    .get(nodeId) as { owner_user_id?: unknown } | undefined;
+  const mode = resolveChatPermissionMode(nodeId, typeof owner?.owner_user_id === 'string' ? owner.owner_user_id : null);
+  return isChatPermissionMode(mode) ? mode : 'ask';
+}
+
 /**
  * A script workflow's thread step (services/workflows/executors/threadExecutor.ts):
  * the turn's thread_key is its role, whose access the run resolved
@@ -319,12 +330,9 @@ function scriptThreadStepOf(db: DatabaseSync, nodeId: string, runId: string, rol
     : slash > 0 ? own(own(state?.nestedRoles, role.slice(0, slash)), role.slice(slash + 1))
       : own(plan.roles, role);
   const access = own(resolved, 'access');
-  const owner = db.prepare('SELECT w.owner_user_id FROM nodes n JOIN workspaces w ON w.id = n.workspace_id WHERE n.id = ?')
-    .get(nodeId) as { owner_user_id?: unknown } | undefined;
-  const autonomy = resolveChatPermissionMode(nodeId, typeof owner?.owner_user_id === 'string' ? owner.owner_user_id : null);
   return {
     access: access === 'write' ? 'write' : 'read-only',
-    autonomy: isChatPermissionMode(autonomy) ? autonomy : 'ask',
+    autonomy: modeOf(db, nodeId),
     runId,
     stepId: role,
   };
@@ -388,5 +396,27 @@ export function turnGuard(nodeId: string | null | undefined): TurnGuard {
     });
     const unread = step === null ? unreadableStep(null, null) : step;
     return unread ? { ...FAIL_CLOSED, workflowStep: unread } : FAIL_CLOSED;
+  }
+}
+
+/**
+ * The guard as approvals read it (owner 2026-12-23): a turn Michi drove asks
+ * for what the user's own turn would, so in Trust or YOLO it is unguarded,
+ * and Ask is how the user has its outbound calls and starts of other work
+ * ask. Every gate reads this one: the runtime port and Pi
+ * (permissionPolicy.chatTurnGuard), the MCP dispatch
+ * (taintedToolGate.taintedMichiToolGate) and a Run's snapshot
+ * (agentRunsRepository). Unchanged for a check-in, a workflow step (its lane
+ * rules read the mode), a Bot's conversation (its outbound calls always ask),
+ * and a turn or mode that cannot be read (fail closed).
+ */
+export function guardForApprovals(nodeId: string, guard: TurnGuard): TurnGuard {
+  if (!guard.michiDriven || guard.background || guard.workflowStep || guard.purposeUnreadable || guard === FAIL_CLOSED) return guard;
+  const db = openDbOrNull();
+  if (!db) return guard;
+  try {
+    return isBotNode(nodeId) || modeOf(db, nodeId) === 'ask' ? guard : { ...guard, michiDriven: false, outsideSourced: false };
+  } catch {
+    return guard;
   }
 }

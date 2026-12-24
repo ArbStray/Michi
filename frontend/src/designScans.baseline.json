@@ -113,7 +113,7 @@
     "TK-01 undefined custom property": {
       "components/terminal/ComposerShell.tsx": 1,
       "components/terminal/spaces/spacesSidebar.css": 1,
-      "index.css": 3
+      "index.css": 1
     },
     "TK-24 shadow literal": {
       "components/terminal/PaneDragOverlays.tsx": 1,

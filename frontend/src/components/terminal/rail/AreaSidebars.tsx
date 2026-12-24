@@ -9,7 +9,8 @@ import { entityConnectionId } from '../../../config/backendIdentity';
 import { useVisibleRemoteRecoveryIssues } from '../../../state/remoteRecovery';
 import { useBackendConnections } from '../../../state/useBackendConnections';
 import { remoteMachineName } from '../../WorkspaceLocation';
-import { describeSchedule, RUN_STATUS_LABELS, runStatusTone } from '../scheduled/scheduleModel';
+import { describeSchedule, NEEDS_YOU_LABEL, needsYouReason, RUN_STATUS_LABELS, runStatusTone } from '../scheduled/scheduleModel';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
 import { Button } from '../../ui/controls';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
 import { SidebarScroller } from '../SidebarScroller';
@@ -45,6 +46,7 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const descriptionId = React.useId();
+  const phone = usePhoneLayout();
   const { projects } = useChatProjects();
   const remoteConnectionIds = useMemo(() => remoteConnectionIdsOf(projects.filter((project) => !project.deletedAt && !project.system)), [projects]);
   const { jobs, loading, error, unavailable, refresh } = useScheduledJobs(remoteConnectionIds);
@@ -82,6 +84,8 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
           // The glyph already spins for a run in progress; the word is for the last finished one (a word, not a dot alone: UX-ST-07).
           const lastFailed = !job.activeRunId && runStatusTone(job.lastStatus) === 'error';
           const signIn = lastFailed ? signInWords(job, null) : null;
+          // The desktop names a failed last run by what it asks of the user (owner 2026-12-23); opening the job says how it failed.
+          const needsYou = lastFailed && !signIn && !phone;
           return (
             <div className="area-side__item" key={job.id}>
               <div className="area-side__row is-strong" role="button" tabIndex={0} aria-current={current ? 'true' : undefined} onClick={select} onKeyDown={rowKeys(select)}
@@ -90,7 +94,11 @@ export function ScheduledSidebar({ selectedJobId, onSelectJob, onNavigate }: {
                 <span className="area-side__text">
                   <span className="area-side__label">{job.name}</span>
                   <span className="area-side__sub" id={`${descriptionId}-${job.id}`}>
-                    {lastFailed && job.lastStatus && <><span className="scheduled-side__failed" data-sign-in={signIn ? '' : undefined}>{signIn ?? RUN_STATUS_LABELS[job.lastStatus]}</span>{' · '}</>}
+                    {lastFailed && job.lastStatus && <>
+                      <span className="scheduled-side__failed" data-sign-in={signIn ? '' : undefined} data-needs-you={needsYou ? '' : undefined}>
+                        {signIn ?? (needsYou ? <>{NEEDS_YOU_LABEL}<span className="sr-only">: {needsYouReason(job.lastStatus)}</span></> : RUN_STATUS_LABELS[job.lastStatus])}
+                      </span>{' · '}
+                    </>}
                     {[paused ? 'Paused' : describeSchedule(job.schedule), names.get(job.workspaceId), remoteMachineName(entityConnectionId(job.id), connections)].filter(Boolean).join(' · ')}
                   </span>
                 </span>

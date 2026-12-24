@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 import { installMockApi } from '../fixtures/mockApi';
 
 /**
- * A failed call's row reads as one sentence: its 13px label and the 12px mono
- * error after it sit on one baseline in every UI face, the row still 28px.
+ * A failed call's row reads as one sentence: its label and the mono error
+ * after it, both 13px, sit on one baseline in every UI face, the row still 28px.
  * Centred line boxes put Inter's two sizes 1px apart; jsdom has no layout.
  */
 

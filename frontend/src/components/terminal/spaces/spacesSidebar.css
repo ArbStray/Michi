@@ -2,20 +2,13 @@
    shows --term-alt while hovered or while its menu is open, as conversation rows do. */
 .spaces-side .area-side__row.t-row-hover:hover,
 .spaces-side .area-side__row.t-row-hover[data-menu-open] { background: var(--term-alt); }
-.spaces-side .area-side__row.is-page[aria-current] .area-side__main > svg { color: var(--term-accent); }
 /* A hidden workspace listed under "Hidden from Spaces" reads quieter than the shown ones. */
 .spaces-side .area-side__row[data-hidden] { color: var(--term-mid); }
 .spaces-side .area-side__grow { padding-top: 8px; }
-.spaces-side .area-side__row.is-nav { padding-inline: 9px; }
-.spaces-side :is(.area-side__section, .area-side__note) { padding-inline: 9px; }
-.spaces-side__new { width: 100%; border: 0; background: transparent; }
-.spaces-side__footer { flex-shrink: 0; flex-direction: column; align-items: stretch; gap: 0; padding: 0 var(--sb-inset) var(--sb-nav-py, 6px); }
-.spaces-side__footer > button { width: 100%; border: 0; background: transparent; text-align: left; font: inherit; }
-.spaces-side__footer > [role='status'] { display: flex; align-items: flex-start; gap: var(--sb-icon-gap, 6px); padding: 4px calc(var(--sb-area-right, 16px) + var(--sb-inset, 0px)) 4px calc(var(--sb-area-left, 20px) + var(--sb-inset, 0px)); }
 /* A list that could not be read says so in the danger words, beside its Retry. */
 .spaces-side .area-side__note[role='alert'] { color: var(--term-danger-text); }
 .spaces-assistant-history { padding-bottom: 4px; }
-.spaces-assistant-history__row { width: calc(100% + 2 * var(--sb-bleed, 0px)); padding-left: calc(var(--sb-area-left, 20px) + 28px); border: 0; background: transparent; text-align: left; }
+.spaces-assistant-history__row { --area-row-left: calc(var(--sb-area-left, 20px) + 28px); width: calc(100% + var(--sb-bleed-left, 0px) + var(--sb-bleed-right, 0px)); border: 0; background: transparent; text-align: left; }
 .spaces-assistant-history__row time { flex: none; color: var(--sb-row-meta-color, var(--term-muted)); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .spaces-assistant-history__row:disabled { opacity: .5; cursor: not-allowed; }
 .spaces-assistant-history__more { margin: 4px 0 4px 38px; padding: 2px 0; border: 0; background: transparent; color: var(--term-muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
@@ -26,7 +19,7 @@
 /* A remote machine's name over its workspaces (the main sidebar's location label); "Offline" beside it while unreachable. */
 .spaces-side__machine {
   display: flex; align-items: center; gap: var(--sb-icon-gap, 6px); min-width: 0;
-  padding: 8px var(--sb-area-right, 16px) 2px var(--sb-area-left, 20px);
+  padding: 8px 8px 2px;
 }
 .spaces-side__offline { flex: none; color: var(--term-muted); font-size: var(--sb-ts-fs, var(--fs-sm)); }
 /* An offline machine's workspaces read quieter, and nothing under them is listed. */
@@ -34,3 +27,53 @@
 .spaces-side__machine[data-offline] .workspace-location { color: var(--term-muted); }
 /* A remote database names its machine between its title and its row count. */
 .spaces-side__db-machine { max-width: 40%; margin-right: 8px; }
+
+/* The Pages column (owner 2026-12-23, mocks/michi-pages data-nav=v1 data-ico=line; the phone takes the
+   desktop's): one left edge, the conversation list's. The "Pages" heading, a workspace's name, a page's
+   icon, a database's icon and All tasks all start there: a row's fill starts where the sidebar's rows do
+   (their bleed, index.css) and its content 8px in, which is sidebar x 12 on the desktop. A workspace's name
+   is the small grey line it is in the conversation list, with no dot; a page inside another steps in 14px. */
+.spaces-side .area-side__row { --area-row-left: 0px; padding-inline: 8px; border-radius: var(--sb-radius, 0px); }
+/* All tasks (and the phone's Overview) sit on the same edge, their words as far from the icon as a page's. */
+.spaces-side .area-side__row.is-nav { gap: var(--sb-icon-gap, 6px); padding-right: 8px; }
+.spaces-side .area-side__row.is-nav > svg { margin-inline: 0; }
+.spaces-side .area-side__main { padding-inline: 0; }
+.spaces-side .area-side__label { margin-left: 3px; }
+.spaces-side .area-side__row.is-page { padding-left: calc(8px + var(--page-depth, 0) * 14px); }
+.spaces-side :is(.area-side__section, .area-side__note, .spaces-side__machine) {
+  margin-left: calc(-1 * var(--sb-bleed-left, 0px)); margin-right: calc(-1 * var(--sb-bleed-right, 0px)); padding-inline: 8px;
+}
+/* The heading: "Pages", then New page at the row's end. */
+.spaces-side__top { margin-top: 0; gap: 6px; font-size: var(--fs-md); }
+.spaces-side__top > .area-side__section-btn { right: 4px; color: var(--term-faint); }
+/* A workspace: its name, small and grey, and the › after it. */
+.spaces-side .area-side__row[data-workspace] { margin-top: 14px; color: var(--term-muted); font-size: var(--fs-md); font-weight: 400; }
+.spaces-side :is(.spaces-side__top, .area-side__section) + .area-side__row[data-workspace] { margin-top: 2px; }
+.spaces-side .area-side__row[data-workspace] .area-side__main { flex: 0 1 auto; }
+.spaces-side .area-side__row[data-workspace] .area-side__label { margin-left: 0; }
+.spaces-side .area-side__row[data-workspace] .area-side__dot,
+.spaces-side .area-side__row[data-workspace] span.area-side__twist { display: none; }
+.spaces-side .area-side__row[data-workspace] button.area-side__twist {
+  position: relative; left: auto; right: auto; order: 1; width: 16px; margin-left: 2px; color: var(--term-muted);
+}
+.spaces-side .area-side__row[data-workspace] > .area-side__count { order: 2; margin-left: auto; }
+/* Where a pointer hovers, the › shows while the pointer or the keyboard is on the row and while the
+   workspace is folded, as in the conversation list. A touch screen has no hover: it always shows. */
+@media (hover: hover) {
+  .spaces-side .area-side__row[data-workspace] button.area-side__twist { opacity: 0; transition: opacity var(--t-quick) ease-out; }
+  .spaces-side .area-side__row[data-workspace]:is(:hover, :focus-within, [data-menu-open]) button.area-side__twist,
+  .spaces-side .area-side__row[data-workspace] button.area-side__twist[aria-expanded='false'] { opacity: 1; }
+}
+/* The page in hand keeps the list's grey for its icon; its fill says which it is. */
+.spaces-side .area-side__row.is-page[aria-current] .area-side__main > svg { color: var(--term-mid); }
+/* All tasks closes the column, set off from the databases. */
+.spaces-side .area-side__row.spaces-side__last { margin-top: 14px; }
+/* The desktop's row heights: 34px a row, a workspace's name 26px, the heading 28px. The phone keeps its
+   own, which are sized for a finger (the phone layout's condition turned round). */
+@media (min-width: 701px) and (pointer: fine), (min-width: 701px) and (pointer: none), (min-width: 701px) and (min-height: 501px) {
+  .spaces-side .area-side__row { height: 34px; padding-block: 0; }
+  .spaces-side .area-side__main { height: 34px; padding-block: 0; }
+  .spaces-side__top { height: 28px; padding-block: 0; }
+  .spaces-side .area-side__row[data-workspace],
+  .spaces-side .area-side__row[data-workspace] :is(.area-side__main, button.area-side__twist) { height: 26px; }
+}

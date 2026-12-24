@@ -45,7 +45,7 @@ test('digest streams temporary thoughts, clears them on completion, and uses edi
     ));
   });
   await expect(page.getByRole('region', { name: 'Digest thinking' })).toContainText('Comparing conclusions');
-  const toggle = page.getByRole('button', { name: 'CUSTOM PROMPT' });
+  const toggle = page.getByRole('button', { name: 'Custom prompt' });
   expect(await toggle.evaluate(el => getComputedStyle(el.parentElement!).getPropertyValue('-webkit-app-region'))).toBe('no-drag');
   await toggle.click();
   const prompt = page.getByRole('textbox', { name: 'Custom digest prompt' });

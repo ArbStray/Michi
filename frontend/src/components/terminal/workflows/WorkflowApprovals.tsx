@@ -2,7 +2,9 @@ import type { PermissionOption, WorkflowApprovalDto, WorkflowRunDtoV1 } from 'mi
 import { workflowApprovalSource } from './workflowPresentation';
 import { RuntimeDot } from './RuntimeDot';
 import { Button } from '../../ui/controls';
-import { permissionChoices, permissionOptionLabel } from '../permissionCopy';
+import { usePhoneLayout } from '../../../hooks/usePhoneLayout';
+import { useApprovalArm } from '../approvalArm';
+import { permissionChoices, permissionDecisionLook, permissionDesktopChoices, permissionOptionLabel } from '../permissionCopy';
 import './WorkflowRunCard.css';
 
 /**
@@ -20,7 +22,7 @@ import './WorkflowRunCard.css';
 
 const MONO = 'var(--font-mono)';
 
-/** A script ask's answers as the card's Buttons: the first firm (the accent fill), a rejection quiet. */
+/** A script ask's answers as the card's Buttons: the first firm (the primary fill), a rejection quiet. */
 const ANSWER_BUTTON = { primary: 'primary', reject: 'ghost', other: 'secondary' } as const;
 
 /** An answer's weight: the first is the one to give, a rejection stays quiet. */
@@ -49,6 +51,26 @@ export function ToolApprovalButtons({ approvalId, choices, busy, onAnswer }: {
   busy: boolean;
   onAnswer: (approvalId: string, optionId: string) => void;
 }) {
+  // The desktop draws Allow once first and primary, Deny beside it and a lasting choice as small words (owner
+  // 2026-12-23, permissionDesktopChoices); the phone keeps the slot's old order, all alike.
+  const phone = usePhoneLayout();
+  // The next approval moves up into an answered one's place: single clicks only, after a moment (approvalArm.ts).
+  const mayAnswer = useApprovalArm(approvalId);
+  if (!phone) {
+    return (
+      <>
+        {permissionDesktopChoices(choices).map((option) => {
+          const look = permissionDecisionLook(option.kind);
+          return (
+            <Button key={option.optionId} variant={look.variant} size="sm" disabled={busy} className={look.className}
+              onClick={(event) => { if (mayAnswer(event)) onAnswer(approvalId, option.optionId); }}>
+              {permissionOptionLabel({}, option, { desktop: true })}
+            </Button>
+          );
+        })}
+      </>
+    );
+  }
   return (
     <>
       {choices.map((option) => (
@@ -58,7 +80,7 @@ export function ToolApprovalButtons({ approvalId, choices, busy, onAnswer }: {
           size="sm"
           disabled={busy}
           className={option.kind.startsWith('reject') ? 't-permission-choice t-permission-choice--deny' : 't-permission-choice'}
-          onClick={() => onAnswer(approvalId, option.optionId)}
+          onClick={(event) => { if (mayAnswer(event)) onAnswer(approvalId, option.optionId); }}
         >
           {permissionOptionLabel({}, option)}
         </Button>
@@ -76,6 +98,7 @@ function ApprovalRow({ run, approval, busy, onAnswer }: {
   const source = workflowApprovalSource(run, approval);
   // A tool approval whose options are all allow/reject kinds: the slot's order and words.
   const toolChoices = toolApprovalChoices(approval);
+  const mayAnswer = useApprovalArm(approval.id);
   return (
     <div
       role="group"
@@ -106,7 +129,7 @@ function ApprovalRow({ run, approval, busy, onAnswer }: {
                 key={option.optionId}
                 disabled={busy}
                 variant={ANSWER_BUTTON[optionVariant(option.kind, index === 0) ?? 'other']}
-                onClick={() => onAnswer(approval.id, option.optionId)}
+                onClick={(event) => { if (mayAnswer(event)) onAnswer(approval.id, option.optionId); }}
               >
                 {option.name}
               </Button>

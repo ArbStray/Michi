@@ -1,5 +1,6 @@
 // Vitest setup hook.
 import { MotionGlobalConfig } from 'motion/react';
+import { approvalArm } from './components/terminal/approvalArm';
 // Import the module, not the 'michi-shared' barrel: the barrel would load every shared
 // module (shared/src/remoteCredentials among them) before a test's vi.mock of it can apply.
 import { COMPANION_CHAT_NOTIFICATION_LEVEL_PATH } from '../../shared/src/companion';
@@ -30,6 +31,10 @@ if (typeof networkFetch === 'function') {
     return networkFetch(input, init);
   }) as typeof fetch;
 }
+
+// An approval's buttons answer 400ms after they take their place (approvalArm.ts). Tests answer at once;
+// approvalArm.test.tsx keeps the real wait.
+approvalArm.ms = 0;
 
 // motion (motion.dev) animations finish instantly in tests, so AnimatePresence
 // exits resolve on the next frame instead of after their real duration.

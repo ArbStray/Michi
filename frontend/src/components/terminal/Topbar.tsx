@@ -49,18 +49,21 @@ import { usePaneWorkIndicator } from './backgroundWork/usePaneBackgroundWork';
 import BackgroundWorkButton from './backgroundWork/BackgroundWorkButton';
 import { WorkspaceAgentRunSubscription } from './agentRuns/useConversationAgentRuns';
 import { CompanionTopbarButton } from './companion/CompanionTopbarButton';
+import { CompanionGlyph } from './companion/CompanionGlyph';
 import { isSystemWorkspace } from '../../state/assistant/systemWorkspace';
 import { useCompanionName } from '../../state/companion/companionName';
 import { useCaptionFade } from './captionFade';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { resetTemporaryChatDraft, setTemporaryChatDraft, useTemporaryChatDraft } from '../../state/temporaryChatDraft';
 import { TemporaryChatGlyph } from './TemporaryChat';
+import { areaForPage } from '../../state/shellArea';
+import { newThreadInViewTabs } from './sidebar/SidebarChrome';
 
 export const TOPBAR_HEIGHT = 44;
-/** The breadcrumb's bold title (active thread, Michi project). */
+/** The breadcrumb's last segment, the page's or thread's own title: 14px semibold (owner 2026-12-23). */
 const BREADCRUMB_TITLE_STYLE: React.CSSProperties = {
   // Phones set --topbar-title-size from the text-size preset (mobile.css).
-  fontSize: 'var(--topbar-title-size, var(--fs-lg))',
+  fontSize: 'var(--topbar-title-size, var(--fs-xl))',
   fontWeight: 600,
   color: 'var(--term-fg)',
   letterSpacing: 'var(--ls-tight)',
@@ -79,6 +82,8 @@ const TRAFFIC_LIGHT_PAD = 96;
 const ZONE1_BUTTON_W = TOPBAR_BUTTON_W;
 const ZONE1_BUTTON_GAP = 4;
 // toggle + back + forward, then New thread + Search (a phone shows only its +).
+// While the conversation list shows, New thread stands in the sidebar's view
+// tabs row instead (newThreadInViewTabs), and Zone 1 counts Search alone.
 const ZONE1_BASE_BUTTONS = 3;
 const ZONE1_ENTRY_BUTTONS = 2;
 const ZONE1_RIGHT_PAD = 8;
@@ -88,7 +93,7 @@ function zone1WidthFor(buttons: number, browserBrand: boolean): number {
   return (browserBrand ? 14 + BROWSER_BRAND_WIDTH + 4 : TRAFFIC_LIGHT_PAD) + cluster + ZONE1_RIGHT_PAD;
 }
 // Zone 1 hosts toggle + back + forward + new-chat + search past the
-// traffic-light pad.
+// traffic-light pad; new-chat only while the conversation list is off screen.
 // When collapsed, zone-2 still starts directly after zone-1 — no extra pad.
 const COLLAPSED_LEFT_PAD = 0;
 
@@ -114,7 +119,7 @@ export default function TerminalTopbar({
   navigation: { canBack: boolean; canForward: boolean; onBack: () => void; onForward: () => void };
   /** A phone's page Back (TerminalShell's phone history), while it has somewhere to go. */
   phoneBack?: () => void;
-  /** The Michi panel is docked beside the page: the right cluster stands on its card's top. */
+  /** The Michi panel is docked beside the page: the right cluster stands on its ground. */
   companionDocked?: boolean;
   page: PageId;
   onNav: (p: PageId) => void;
@@ -427,23 +432,34 @@ export default function TerminalTopbar({
   useThemeColorSync(barRef, [topbarBg, prefs.terminalPalette, prefs.terminalAccentOverrides]);
   const pagesOverview = page === 'spaces' && !spacesCrumb;
   const pageLabel =
-    page === 'map' ? 'MAP'
-    : page === 'digest' ? 'DIGEST'
-    : page === 'workspaces' ? 'WORKSPACES'
-    : page === 'scheduled' ? 'SCHEDULED'
-    : page === 'bots' ? 'BOTS'
-    : page === 'settings' ? 'SETTINGS'
-    : page === 'threads' ? 'ALL THREADS'
-    : page === 'spaces' || page === 'space' ? 'PAGES'
+    page === 'map' ? 'Map'
+    : page === 'digest' ? 'Digest'
+    : page === 'workspaces' ? 'Workspaces'
+    : page === 'scheduled' ? 'Scheduled'
+    : page === 'bots' ? 'Bots'
+    : page === 'settings' ? 'Settings'
+    : page === 'threads' ? 'All threads'
+    : page === 'spaces' || page === 'space' ? 'Pages'
     : '';
   const showBrowserBrand = getElectron() === null;
-  // New thread and Search stay in the cluster whether the sidebar is open or
-  // closed, so they never move. A phone hides Search in mobile.css; its
-  // drawer has its own New thread + Search row (Sidebar).
-  const showNewChat = !!onNewThread && !(phone && (page === 'dashboard' || threadPage));
+  // Search stays in the cluster whether the sidebar is open or closed. On the
+  // desktop New thread leaves it for the view tabs row while the conversation
+  // list shows, and comes back when the sidebar closes, another area's sidebar
+  // shows or the workspace is not ready, so exactly one + is on screen (owner
+  // 2026-12-22). A phone hides Search in mobile.css; its drawer has its own
+  // New thread + Search row (Sidebar).
+  const sidebarArea = areaForPage(page);
+  const newThreadInSidebar = newThreadInViewTabs({
+    phone,
+    sidebarCollapsed,
+    // As TerminalShell's areaContent: only these areas replace the conversation list.
+    conversationList: sidebarArea !== 'spaces' && sidebarArea !== 'scheduled' && sidebarArea !== 'bots',
+    workspaceReady,
+  });
+  const showNewChat = !!onNewThread && !newThreadInSidebar && !(phone && (page === 'dashboard' || threadPage));
   const showSearch = !!onOpenPalette;
   const zone1Width = zone1WidthFor(
-    ZONE1_BASE_BUTTONS + (phone ? 0 : ZONE1_ENTRY_BUTTONS),
+    ZONE1_BASE_BUTTONS + (phone ? 0 : ZONE1_ENTRY_BUTTONS - (newThreadInSidebar ? 1 : 0)),
     showBrowserBrand,
   );
   // Zone 1's controls start here and end ZONE1_RIGHT_PAD before its edge.
@@ -634,7 +650,8 @@ export default function TerminalTopbar({
         >
           <ChevronRightIcon />
         </TopbarIconButton>
-        {/* After back/forward, in the same place with the sidebar open or closed. */}
+        {/* After back/forward while the conversation list is off screen; the
+            sidebar's view tabs row has it while the list shows. */}
         {showNewChat && (
           <TopbarIconButton onClick={onNewThread!} tooltip="New thread" tooltipKbd={commandKey('thread.new')} label="New thread" className="topbar-new-chat">
             <PlusIcon bold={phone} />
@@ -710,8 +727,8 @@ export default function TerminalTopbar({
             // whatever else comes to share the row.
             <div data-caption-cells style={{ flex: 1, display: 'flex', alignItems: 'stretch', minWidth: 0, position: 'relative' }}>
               {/* The fills paint each pane's colour over the top bar's frame,
-                  with the strip's gap between them, and run on beneath the
-                  right cluster (owner 2026-12-21). */}
+                  with the strip's line between them (index.css), and run on
+                  beneath the right cluster (owner 2026-12-21). */}
               <div
                 ref={fillsStripRef}
                 data-pane-caption-fills
@@ -857,13 +874,7 @@ export default function TerminalTopbar({
               </BreadcrumbBackButton>
             )}
             {pagesOverview ? <span style={BREADCRUMB_TITLE_STYLE}>Pages</span> : page !== 'workspace-manage' && (
-              areaCrumb && onAreaHome ? <BreadcrumbBackButton onClick={onAreaHome} title="Back to Scheduled">{pageLabel}</BreadcrumbBackButton> : <span
-                style={{
-                  fontSize: 'var(--fs-xs)',
-                  letterSpacing: 'var(--ls-caps-wide)',
-                  color: 'var(--term-muted)',
-                }}
-              >
+              areaCrumb && onAreaHome ? <BreadcrumbBackButton onClick={onAreaHome} title="Back to Scheduled"><span className="topbar-page-back">{pageLabel}</span></BreadcrumbBackButton> : <span className="t-small-heading topbar-page-label">
                 {pageLabel}
               </span>
             )}
@@ -895,18 +906,17 @@ export default function TerminalTopbar({
         position: 'absolute', right: 'var(--companion-dock-width, 0px)', top: 0, bottom: 0,
         width: 'var(--browser-dock-width, 0px)', overflow: 'hidden', boxSizing: 'border-box',
         display: 'flex', alignItems: 'stretch', background: 'var(--term-pane-bg)',
-        // The dock's gap from the panes, as the dock below leaves it (BrowserDock); none without a dock.
-        // After `background`, whose shorthand would reset the clip.
-        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--browser-dock-width, 0px)) solid transparent', backgroundClip: 'padding-box',
+        // The dock's line from the panes, as the dock below draws it (BrowserDock); none without a dock.
+        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--browser-dock-width, 0px)) solid var(--term-pane-line, transparent)',
       }} />}
       {/* Over the docked Michi panel's column, where its header's name and status stand (CompanionPanel).
-          The column includes the panel's gap from the page, which the caption leaves clear as the panel does.
-          On the card's grounds, as the card is (index.css .ui-raised-grounds); its clip reaches left, for the
-          cast of the card's top beside the page (companion.css .companion-caption-edge). */}
+          The column includes the panel's line from the page, which runs on up here to the window's top.
+          On the panel's grounds, as the panel is (index.css .ui-raised-grounds), flat: nothing without a panel,
+          whose width this is. */}
       <div data-companion-caption-host className="ui-raised-grounds" style={{
         position: 'absolute', right: 0, top: 0, bottom: 0, zIndex: 2,
-        width: 'var(--companion-dock-width, 0px)', clipPath: 'inset(0px 0px 0px -64px)', boxSizing: 'border-box',
-        paddingLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px))',
+        width: 'var(--companion-dock-width, 0px)', boxSizing: 'border-box', background: 'var(--term-surface)',
+        borderLeft: 'min(var(--term-dashboard-gap, 0px), var(--companion-dock-width, 0px)) solid var(--term-pane-line, transparent)',
         display: 'flex', alignItems: 'stretch',
       }} />
 
@@ -920,7 +930,7 @@ export default function TerminalTopbar({
           ends before it, so it states nothing of any one pane
           (captionFade.ts); elsewhere it lies over Zone 2's topbarBg. */}
       <div
-        // Over the docked Michi panel's card, its icons take the card's grounds, so a hover or a pressed fill reads on it.
+        // Over the docked Michi panel, its icons take the panel's grounds, so a hover or a pressed fill reads on it.
         className={companionDocked ? 'terminal-topbar-right ui-raised-grounds' : 'terminal-topbar-right'}
         style={{
           position: 'absolute',
@@ -1047,32 +1057,34 @@ function BrandHomeButton({ onClick }: { onClick: () => void }) {
         type="button"
         onClick={onClick}
         aria-label="Go home"
-        // Its colours and hover are .topbar-brand's (index.css).
+        // Its colours, hover ground and pressed step are .topbar-brand's (index.css).
         className="topbar-brand"
         style={{
-          height: '100%',
+          // As tall as the bar's icon buttons, so its hover ground matches theirs.
+          height: TOPBAR_BUTTON_W,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
           flexShrink: 0,
-          padding: 0,
+          // The ground reaches 6px past the mark and the name; the margin keeps
+          // the mark at zone 1's start, so the name starts where it did and
+          // BROWSER_BRAND_WIDTH still covers the brand.
+          padding: '0 6px',
+          marginLeft: -6,
+          borderRadius: 'var(--ui-radius)',
           cursor: 'pointer',
           fontFamily: 'inherit',
-          fontSize: 'var(--fs-3xl)',
-          fontWeight: 700,
-          letterSpacing: 'var(--ls-tight)',
+          // No tile, smaller name (owner 2026-12-23).
+          fontSize: 'var(--fs-brand)',
+          fontWeight: 600,
+          letterSpacing: 0,
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           WebkitAppRegion: 'no-drag',
         } as React.CSSProperties}
       >
-        <img
-          src="/favicon.png"
-          alt=""
-          width={26}
-          height={26}
-          style={{ display: 'block', flexShrink: 0, borderRadius: 'var(--ui-radius)' }}
-        />
+        {/* The agent's mark, bare in the text colour, in the 26px slot the tile had. */}
+        <CompanionGlyph size={TOPBAR_BUTTON_W} />
         Michi
       </button>
     </HoverTip>

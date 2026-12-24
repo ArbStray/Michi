@@ -84,7 +84,9 @@ function unopenedInThread(nodes: Record<string, ChatNodeState>, project: Project
   };
 }
 
-const SECTION_STYLE: React.CSSProperties = { fontSize: 'var(--fs-2xs)', color: 'var(--term-muted)', padding: '0 10px', marginBottom: 2, fontFamily: 'var(--ui-font)', letterSpacing: 'var(--ls-wide)', textTransform: 'uppercase' };
+/** A group's heading: a small heading (index.css .t-small-heading); the phone sets it in caps (mobile.css). */
+const SECTION_CLASS = 't-small-heading pane-chooser__section';
+const SECTION_STYLE: React.CSSProperties = { fontSize: 'var(--fs-2xs)', padding: '0 10px', marginBottom: 2, fontFamily: 'var(--ui-font)' };
 const RULE_STYLE: React.CSSProperties = { borderBottom: '1px solid var(--term-line)', margin: '4px 0' };
 const KEY_STYLE: React.CSSProperties = { minWidth: 18, height: 18, padding: '0 4px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--term-line-s)', borderRadius: 'var(--ui-radius-sm)', color: 'var(--term-mid)', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-xs)' };
 const HINTS: KeyHint[] = [[['↑', '↓'], 'move'], [['↵'], 'open'], [['1–4'], 'pick'], [['esc'], 'close']];
@@ -244,7 +246,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
           {/* ── This thread's conversations no pane shows ── */}
           {unopened.shown.length > 0 && (
             <>
-              <div style={SECTION_STYLE}>In this thread, not open</div>
+              <div className={SECTION_CLASS} style={SECTION_STYLE}>In this thread, not open</div>
               {unopened.shown.map((row) => (
                 <button
                   key={row.id}
@@ -317,7 +319,7 @@ export default function PaneChooser({ item }: { item: LauncherPaneItem }) {
           {runningCount > 0 && (
             <>
               <div style={RULE_STYLE} />
-              <div style={SECTION_STYLE}>
+              <div className={SECTION_CLASS} style={SECTION_STYLE}>
                 Running terminals
               </div>
               {detachedTerminals.map((term) => {

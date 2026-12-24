@@ -1,7 +1,8 @@
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { vi, describe, it, expect, afterEach } from 'vitest';
 import type { UserInputApproval } from 'michi-shared';
 import UserInputBanner, { ResolvedUserInput } from './UserInputBanner';
+import { APPROVAL_ARM_MS, approvalArm } from './approvalArm';
 import type { UserInputRequest } from '../../state/chatTypes';
 
 vi.mock('../../state/prefs', () => ({
@@ -10,7 +11,10 @@ vi.mock('../../state/prefs', () => ({
   useDiffViewPrefs: () => ({ layout: 'split', wrap: false, ignoreWhitespace: true }),
 }));
 
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { approvalArm.ms = 0; vi.useRealTimers(); vi.restoreAllMocks(); });
+
+/** A choice's words: its busy words (Create…) sit beside them in the button, hidden. */
+const labelOf = (button: HTMLElement) => button.querySelector('.ui-busy-label > span')?.textContent ?? button.textContent ?? '';
 
 const QUESTION = 'Create scheduled job “Digest”?\nWorkspace: Research\nPermissions: Trust: tools run without asking for approval\nPrompt: “Summarize.”';
 
@@ -91,13 +95,17 @@ describe('UserInputBanner approvals', () => {
     expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
     expect(screen.queryByPlaceholderText(/Other/)).toBeNull();
     const group = within(screen.getByRole('group', { name: 'Create Digest' }));
+    // The desktop's order and weights, as a tool approval's (owner 2026-12-23): the approving choice first
+    // and primary, the decline beside it; nothing takes the focus by itself.
     const choices = group.getAllByRole('button');
-    expect(choices).toEqual([group.getByRole('button', { name: 'Cancel' }), group.getByRole('button', { name: 'Create' })]);
-    expect(choices[1].className).toContain('ui-btn--primary');
-    expect(document.activeElement).not.toBe(choices[1]);
-    fireEvent.click(choices[1], { detail: 1 });
-    expect(onSubmit).toHaveBeenCalledWith([{ id: 'q1', question: QUESTION, answer: 'Create' }]);
+    expect(choices.map((button) => [labelOf(button), button.className])).toEqual([
+      ['Create', 'ui-btn ui-btn--primary ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--primary'],
+      ['Cancel', 'ui-btn ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--secondary'],
+    ]);
+    expect(document.activeElement).toBe(document.body);
     fireEvent.click(choices[0], { detail: 1 });
+    expect(onSubmit).toHaveBeenCalledWith([{ id: 'q1', question: QUESTION, answer: 'Create' }]);
+    fireEvent.click(choices[1], { detail: 1 });
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
@@ -114,6 +122,8 @@ describe('UserInputBanner approvals', () => {
   });
 
   it('ignores a click that lands as a fresh card arrives', () => {
+    // setupTests.ts turns the wait off; this test keeps the real one.
+    approvalArm.ms = APPROVAL_ARM_MS;
     vi.useFakeTimers({ now: 1_000_000 });
     const onSubmit = vi.fn();
     render(<UserInputBanner userInput={request(create, { receivedAt: Date.now() })} onSubmit={onSubmit} onSkip={vi.fn()} />);
@@ -134,8 +144,32 @@ describe('UserInputBanner approvals', () => {
     unmount();
     render(<UserInputBanner userInput={request({ approve: 'Send', decline: "Don't send" }, {}, ['Send', 'Send, and stop asking for this conversation', "Don't send"])}
       onSubmit={vi.fn()} onSkip={vi.fn()} />);
-    const named = (name: string) => screen.getByRole('button', { name });
-    expect(screen.getAllByRole('button')).toEqual([named("Don't send"), named('Send'), named('Send, and stop asking for this conversation')]);
+    // Any other choice is the small words at the row's end, as a choice that lasts is on a tool approval.
+    expect(screen.getAllByRole('button').map((button) => [labelOf(button), button.className])).toEqual([
+      ['Send', 'ui-btn ui-btn--primary ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--primary'],
+      ["Don't send", 'ui-btn ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--secondary'],
+      ['Send, and stop asking for this conversation', 'ui-btn ui-btn--ghost ui-btn--decision ask-approval-choice t-permission-decision t-permission-decision--lasting'],
+    ]);
+  });
+
+  it('on the phone keeps the choices as they were: the quiet decline, the approving one, then any other', () => {
+    const width = window.innerWidth;
+    const resize = (value: number) => act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+      window.dispatchEvent(new Event('resize'));
+    });
+    resize(390);
+    try {
+      render(<UserInputBanner userInput={request({ approve: 'Send', decline: "Don't send" }, {}, ['Send', 'Send, and stop asking for this conversation', "Don't send"])}
+        onSubmit={vi.fn()} onSkip={vi.fn()} />);
+      expect(screen.getAllByRole('button').map((button) => [labelOf(button), button.className])).toEqual([
+        ["Don't send", 'ui-btn ui-btn--ghost ui-btn--decision ask-approval-choice'],
+        ['Send', 'ui-btn ui-btn--primary ui-btn--decision ask-approval-choice'],
+        ['Send, and stop asking for this conversation', 'ui-btn ui-btn--decision ask-approval-choice'],
+      ]);
+    } finally {
+      resize(width);
+    }
   });
 
   it('read only: no buttons', () => {

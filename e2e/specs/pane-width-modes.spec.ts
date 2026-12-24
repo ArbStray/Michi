@@ -28,7 +28,7 @@ async function measurements(page: Page) {
     const captions = document.querySelector<HTMLElement>('[data-pane-captions]')!;
     return {
       available: strip.clientWidth,
-      // Panes stand apart by the strip's gap (--term-dashboard-gap, 4px since 2026-12-21).
+      // Panes stand apart by the strip's gap (--term-dashboard-gap, the 1px of their line since 2026-12-23).
       gap: parseFloat(getComputedStyle(strip).columnGap) || 0,
       widths: Array.from(strip.querySelectorAll<HTMLElement>(':scope > [data-node-id]')).map(el => el.getBoundingClientRect().width),
       captionWidths: Array.from(captions.children).map(el => el.getBoundingClientRect().width),

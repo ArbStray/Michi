@@ -320,7 +320,7 @@ describe('Map context menu', () => {
   it('treats a node as the only target when the rest of the selection is off the Map', async () => {
     storeState.selection = new Set(['n2', 'x1']);
     render(<TerminalMap />);
-    expect(screen.getByRole('toolbar', { name: 'Map selection actions' }).textContent).toContain('1SELECTED');
+    expect(screen.getByRole('toolbar', { name: 'Map selection actions' }).textContent).toContain('1selected');
 
     openCardMenu('n2');
     expect(screen.queryByRole('menuitem', { name: /Merge \d/ })).toBeNull();

@@ -9,7 +9,7 @@ import { cachedBranchChildrenOf } from '../../state/branchChildrenCache';
 import ThreadRow from './ThreadRow';
 import { SidebarBranchGroup } from './sidebar/SidebarBranchGroup';
 import ContextMenu, { menuOpenKey } from '../ContextMenu';
-import { SIDEBAR_ROW_GEOM, spinePadding, activityIndent } from './sidebarRowStyle';
+import { sidebarRowGeom, spinePadding, activityIndent } from './sidebarRowStyle';
 import { flattenBranchIds, useSidebarTreeController, type ThreadRowClick } from './sidebar/useSidebarTreeController';
 import {
   nodeOpenState,
@@ -223,7 +223,7 @@ export default function ActivityView({
   // Conversations whose workflow or background agents still run after their turn ended.
   const workRunning = useRunningWorkNodeIds();
   const questions = useWaitingOnYouNodeIds();
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
 
   // Threads that can reach no unread candidate skip their unread walk.
   const unreadCandidates = useUnreadCandidates();
@@ -670,7 +670,7 @@ function ActivityTreeEntry({
   /** In the phone drawer: the thread's branches are drawn at one level (ST-36). */
   phoneDrawer: boolean;
 }) {
-  const geom = SIDEBAR_ROW_GEOM;
+  const geom = sidebarRowGeom(phoneDrawer);
   const { tree, project } = item;
   const rawRoot = buildTree(tree.rootNodeId, project.edges, isAlive, cachedBranchChildrenOf(project.edges));
   const root = phoneDrawer
@@ -719,6 +719,7 @@ function ActivityTreeEntry({
         moveTargets={moveTargets}
         subtitle={project.name}
         indent={activityIndent(geom)}
+        phoneDrawer={phoneDrawer}
       />
       {/* Workspace name. Card modes render it INSIDE the row (see ThreadRow's
           `subtitle`) so the focus fill covers both lines; classic keeps it as a

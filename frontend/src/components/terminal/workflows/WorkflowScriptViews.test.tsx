@@ -432,8 +432,8 @@ describe('Claude and Kiro runs with the Workflows toggle off', () => {
       render(<WorkflowRunPane run={kiroWatchRun({ approvals: [approval] })} identity={{ backendConnectionId: 'local', id: 'wfr_kiro' }} onClose={() => {}} />);
       const pane = screen.getByTestId('workflow-run-pane');
       expect(pane.textContent).not.toMatch(/Checked|Not checked yet/);
-      expect(pane.textContent).toContain('needs approval');
-      expect(pane.textContent).not.toContain('needs your approval');
+      expect(pane.textContent).toContain('Needs approval');
+      expect(pane.textContent).not.toContain('Needs your approval');
     } finally {
       vi.useRealTimers();
     }

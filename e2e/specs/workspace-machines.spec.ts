@@ -43,7 +43,8 @@ for (const palette of ['bone', 'gruvbox']) {
     } });
     await page.goto('/');
     await expect(page.getByRole('complementary').getByText('API service', { exact: true })).toBeVisible();
-    await page.getByRole('complementary').getByRole('button', { name: /^All \d+ workspaces$/ }).click();
+    // The desktop sidebar has no "All N ›" (owner 2026-12-22): the Workspaces page is ⌘O.
+    await page.keyboard.press('ControlOrMeta+O');
     const remote = page.getByTestId(`workspace-table-row-${backendEntityId('build-box', 'remote-api')}`);
     await expect(remote.getByText('Remote - Build box', { exact: true })).toBeVisible();
     await expect(page.getByTestId('workspace-table-row-local-project').getByText('Local', { exact: true })).toBeVisible();

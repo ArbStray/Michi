@@ -10,6 +10,8 @@ import { usePrefs } from '../../state/prefs';
 import { prefersReducedMotion } from '../../hooks/useReducedMotion';
 import { DUR, EASE } from '../../motion/tokens';
 import { useFresh } from '../../motion/useFresh';
+import { useApprovalArm } from './approvalArm';
+import { approvalDesktopChoices, permissionWeightLook } from './permissionCopy';
 import { isImeComposing } from '../../lib/ime';
 import MarkdownContent from '../MarkdownContent';
 import { INHERIT_PROSE_STYLE, TERM_PROSE_CLASS, UNTRUSTED_MARKDOWN } from '../markdownProse';
@@ -785,16 +787,12 @@ export default function UserInputBanner(props: UserInputBannerProps) {
 }
 
 /**
- * Clicks this soon after a fresh approval appears are dropped: a click meant
- * for what was under the pointer must not land on a button that just arrived
- * there (Chromium's InputEventActivationProtector does the same for dialogs).
- */
-const APPROVAL_ARM_MS = 400;
-
-/**
  * Michi's own approval of one action. Its choices are the buttons, in the
- * permission slot's order: the quiet decline, the approving one (danger for a
- * delete), then any other (send, and stop asking); none takes the focus.
+ * permission slot's order and weights. On the desktop (owner 2026-12-23,
+ * permissionCopy approvalDesktopChoices): the approving one as the primary
+ * (danger for a delete), the decline beside it, then any other (send, and
+ * stop asking) as small words. On the phone: the quiet decline, the approving
+ * one, then any other. None takes the focus.
  * Another message in the chat still answers it as it answers any question
  * (Answered in chat).
  */
@@ -803,14 +801,23 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
   const shape = useMemo(() => questionShapeOf(question.question, question.header), [question.question, question.header]);
   const { sending, answeringRef, cardRef, sendAnswer } = useAnswerSender<string>(userInput);
   const enter = useFresh(userInput.receivedAt);
-  const [armedAt] = useState(() => (enter ? Date.now() + APPROVAL_ARM_MS : 0));
+  // A card that was already there when it mounted (hydrated) answers at once.
+  const mayAnswer = useApprovalArm(userInput.interactionId ?? userInput.requestId, enter);
   const busy = sending !== null ? true : undefined;
   const others = question.options.map((option) => option.label).filter((label) => label !== approval.approve && label !== approval.decline);
-  const choices = [approval.decline, approval.approve, ...others];
+  const phone = usePhoneLayout();
+  const choices = phone
+    ? [approval.decline, approval.approve, ...others].map((label) => ({
+      label, variant: label === approval.decline ? 'ghost' as const : label === approval.approve ? 'primary' as const : 'secondary' as const, className: 'ask-approval-choice',
+    }))
+    : approvalDesktopChoices(approval, others).map(({ label, weight }) => {
+      const look = permissionWeightLook(weight);
+      return { label, variant: look.variant, className: `ask-approval-choice ${look.className}` };
+    });
 
   const choose = (label: string, event: React.MouseEvent) => {
     // Only a single click answers, and not one that lands as the card arrives.
-    if (readOnly || answeringRef.current || event.detail > 1 || Date.now() < armedAt) return;
+    if (readOnly || answeringRef.current || !mayAnswer(event)) return;
     sendAnswer(label, () => onSubmit([{ ...(question.id !== undefined ? { id: question.id } : {}), question: question.question, answer: label }]));
   };
 
@@ -836,15 +843,15 @@ function ApprovalAsk({ userInput, onSubmit, readOnly = false, approval }: UserIn
         <div className="ask-card-footer">
           {approval.note && drawsApproval(approval) && <span className="ask-approval-note" title={approval.note}>{approval.note}</span>}
           <div className="ask-card-actions" role="group" aria-label={approval.subject ? `${approval.verb ?? 'Approve'} ${approval.subject}` : questionName(question.question, shape)}>
-            {choices.map((label) => {
+            {choices.map(({ label, variant, className }) => {
               const approving = label === approval.approve;
               return (
                 <Button
                   key={label}
-                  variant={label === approval.decline ? 'ghost' : approving ? 'primary' : 'secondary'}
+                  variant={variant}
                   danger={approving && approval.danger}
                   size="decision"
-                  className="ask-approval-choice"
+                  className={className}
                   busy={sending === label}
                   busyLabel={`${label}…`}
                   aria-disabled={busy}

@@ -144,10 +144,10 @@ for (const view of ['activity', 'structure'] as const) {
     await expect(panes).toHaveCount(1);
     await expect(panes.first()).toHaveAttribute('data-node-id', 'other');
 
-    // By project's Projects header links to the Workspaces page; Recent has no
-    // such header, so there it is ⌘O.
-    if (view === 'structure') await sidebar.getByRole('button', { name: 'All 1 workspaces', exact: true }).click();
-    else await page.keyboard.press('ControlOrMeta+O');
+    // The desktop sidebar has no "All N ›" in either view (owner 2026-12-22):
+    // the Workspaces page is ⌘O.
+    await expect(sidebar.getByRole('button', { name: /^All \d+ workspaces$/ })).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+O');
     await page.locator('.terminal-content-col').getByText('Navigation workspace', { exact: true }).first().click();
     await page.locator('.terminal-content-col').getByText('root conversation', { exact: true }).first().click();
     await expect(panes).toHaveCount(2);

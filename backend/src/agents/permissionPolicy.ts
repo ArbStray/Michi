@@ -3,13 +3,14 @@
  * execution. Always-allow grants belong to one chat and are revocable.
  *
  * On top of the mode, Michi asks by consequence (design D19, Q26; lane D,
- * 2026-11-12; narrowed 2026-11-13), the same on every runtime that brings
- * the call here:
- * - in a turn Michi drove (a work conversation, services/turnGuard.ts), a
- *   dangerous egress (callConsequence `danger`: a push or a change to a
- *   default branch, a deploy, a code review or its comments, a message or
- *   email) asks, whatever the mode, grants or session trust say
- *   (forcedChatDecision); everything else runs without asking;
+ * 2026-11-12; narrowed 2026-11-13 and 2026-12-23), the same on every runtime
+ * that brings the call here:
+ * - in a turn Michi drove (a work conversation, services/turnGuard.ts) of a
+ *   chat in Ask, a dangerous egress (callConsequence `danger`: a push or a
+ *   change to a default branch, a deploy, a code review or its comments, a
+ *   message or email) asks, whatever grants or session trust say
+ *   (forcedChatDecision); everything else runs without asking. In Trust or
+ *   YOLO such a turn follows the mode, so nothing there asks;
  * - in a check-in's own turn, whatever is not a read or a local change is
  *   refused (backgroundRefusal);
  * - a turn the user sent follows the chat's mode, whatever it read; in Ask,
@@ -24,7 +25,7 @@ import type { RuntimeDeps } from './runtimeDeps';
 import type { RuntimeSessionOwner } from './types';
 import { isChatPermissionMode, type ChatPermissionMode } from 'michi-shared';
 import { chatNodeOf } from './ownerMapping';
-import { isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
+import { guardForApprovals, isGuarded, turnGuard, type TurnGuard } from '../services/turnGuard';
 import { callConsequence, type CallAnnotations, type CallVerdict } from './callConsequence';
 import { ARTIFACT_READ_TOOL_NAMES } from './artifactToolNames';
 import { BACKGROUND_TOOL_REFUSAL, noteRuntimeToolApproval, readOnlyLaneMichiRule, startsUncarriedWork, TAINTED_TOOL_ASK_REASON } from './taintedToolGate';
@@ -95,13 +96,14 @@ export function permissionOwnerUserId(owner: RuntimeSessionOwner, ownerUserId?: 
 }
 
 /**
- * The rules of the chat's running turn (services/turnGuard.ts); unguarded
- * for an Agent Run owner, which has its own broker.
+ * The rules of the chat's running turn as approvals read them
+ * (services/turnGuard.ts guardForApprovals: a turn Michi drove has none in
+ * Trust or YOLO); unguarded for an Agent Run owner, which has its own broker.
  */
 export function chatTurnGuard(owner: RuntimeSessionOwner | undefined): TurnGuard | null {
     const nodeId = permissionNodeId(owner);
     if (nodeId === undefined) return null;
-    const guard = turnGuard(nodeId);
+    const guard = guardForApprovals(nodeId, turnGuard(nodeId));
     return isGuarded(guard) ? guard : null;
 }
 
@@ -301,8 +303,9 @@ const laneDecision = (decision: PermissionDecision, what: string, verdict: CallV
  *   chat that started the run (owner 2026-12-10). Codex
  *   asks only to leave its read-only sandbox, and runs what is allowed
  *   outside it: these rules are its only gate;
- * - write lane: under Ask every call but a read asks; under Trust an egress
- *   asks; under YOLO a dangerous egress asks.
+ * - write lane: under Ask every call but a read asks; under Trust
+ *   and YOLO nothing asks, as in the chat that started the run (owner
+ *   2026-12-23).
  */
 export function workflowLaneDecision(owner: RuntimeSessionOwner, toolName: string, detail: ChatCallDetail = {}, nativeRequest = false,
     hostTool = false): LaneDecision | null {
@@ -317,9 +320,7 @@ export function workflowStepCallDecision(access: 'write' | 'read-only', autonomy
     toolName: string, verdict: CallVerdict): LaneDecision {
     const what = verdict.why ?? toolName;
     if (access === 'write') {
-        const asks = autonomy === 'ask' ? verdict.consequence !== 'read'
-            : verdict.consequence === 'egress' && (autonomy === 'trust' || !!verdict.danger);
-        return laneDecision(asks ? 'ask' : 'allow', what, verdict);
+        return laneDecision(autonomy === 'ask' && verdict.consequence !== 'read' ? 'ask' : 'allow', what, verdict);
     }
     // A read-only role refuses what it can tell writes here or leaves the machine. What it would ask follows the
     // chat that started it (owner 2026-12-10): in Trust or YOLO its chat would not ask, so neither does the step.
@@ -370,8 +371,8 @@ const WHY_SOURCED = 'this work started from content someone else wrote';
 
 /**
  * A decision no mode, always-allow grant or session trust overrides (D19,
- * Q26; narrowed 2026-11-13): in a turn Michi drove (services/turnGuard.ts),
- * a dangerous egress (callConsequence `danger`) asks, and on Pi a tool that
+ * Q26; narrowed 2026-11-13 and 2026-12-23): in a turn Michi drove
+ * (services/turnGuard.ts) of a chat in Ask, a dangerous egress (callConsequence `danger`) asks, and on Pi a tool that
  * starts work which would not count as Michi's (startsUncarriedWork). Null otherwise: the
  * work conversation runs it, or the mode decides. Michi's self-gated tools
  * are never forced (their own rules hold), unless a workflow step's lane

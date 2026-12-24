@@ -236,7 +236,7 @@ export default function ApiKeyGate() {
 
           {providers.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <label style={FIELD_LABEL}>Provider</label>
+              <label className="t-small-heading gate-field-label" style={FIELD_LABEL}>Provider</label>
               <select
                 className="ui-select"
                 value={selectedProviderInfo?.id ?? ''}
@@ -270,7 +270,7 @@ export default function ApiKeyGate() {
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <label style={FIELD_LABEL}>API key</label>
+            <label className="t-small-heading gate-field-label" style={FIELD_LABEL}>API key</label>
             <input
               className="ui-input"
               type="password"
@@ -345,10 +345,8 @@ export default function ApiKeyGate() {
   );
 }
 
+/** A field's label is a small heading (index.css .t-small-heading) in the mono face; the phone sets it in caps (mobile.css .gate-field-label). */
 const FIELD_LABEL: React.CSSProperties = {
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--fs-xs)',
-  letterSpacing: 'var(--ls-caps)',
-  textTransform: 'uppercase',
-  color: 'var(--term-muted)',
 };

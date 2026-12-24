@@ -178,7 +178,9 @@ export default function PaneCaption({
           </span>
         )}
         {temporary && <TemporaryChatGlyph size={14} />}
+        {/* 14px semibold (index.css .pane-caption__title); the marks beside it keep the caption's size. */}
         <span
+          className="pane-caption__title"
           style={{
             minWidth: 0,
             overflow: 'hidden',
@@ -197,18 +199,17 @@ export default function PaneCaption({
         {extra}
         {isDigest && (
           <span
+            className="t-small-heading pane-caption__digest"
             style={{
               fontFamily: 'var(--ui-font)',
               fontSize: 'var(--fs-2xs)',
               padding: '1px 5px',
               border: '1px solid var(--term-digest)',
               color: 'var(--term-digest)',
-              letterSpacing: 'var(--ls-caps-wide)',
-              fontWeight: 700,
               flexShrink: 0,
             }}
           >
-            DIGEST
+            Digest
           </span>
         )}
         <AnimatePresence key={`warning-${statusChange.key}`} initial={false}>{error && (

@@ -65,7 +65,7 @@ describe('TerminalSidebar narrow drawer entry points', () => {
     expect(calls).toEqual(['leave']);
   });
 
-  it('shows New thread only in the phone drawer and closes it before starting the thread', () => {
+  it('shows the drawer\'s New thread beside Search and closes the drawer before starting the thread', () => {
     const calls: string[] = [];
     function Shell({ narrow, ready }: { narrow: boolean; ready: boolean }) {
       const [open, setOpen] = React.useState(true);
@@ -80,11 +80,7 @@ describe('TerminalSidebar narrow drawer entry points', () => {
         onCloseOverlay={() => { calls.push('close'); setOpen(false); }}
       />;
     }
-    const { rerender, container } = render(wrap(<Shell narrow={false} ready />));
-    expect(screen.queryByRole('button', { name: 'New thread' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
-
-    rerender(wrap(<Shell narrow ready={false} />));
+    const { rerender, container } = render(wrap(<Shell narrow ready={false} />));
     const button = screen.getByRole('button', { name: 'New thread' });
     expect(button.hasAttribute('disabled')).toBe(true);
     fireEvent.click(button);
@@ -94,6 +90,75 @@ describe('TerminalSidebar narrow drawer entry points', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New thread' }));
     expect(calls).toEqual(['close', 'new thread']);
     expect((container.querySelector('aside') as HTMLElement).dataset.parked).toBe('true');
+  });
+});
+
+describe('TerminalSidebar row density', () => {
+  const ROW_VARS = ['--sb-row-py', '--sb-row-pb', '--sb-conv-py', '--sb-conv-pb', '--sb-conv-my'];
+  it.each([
+    // Comfortable on the desktop (owner 2026-12-23): conversation rows 6 + 21px line + 7 with no margin, 34px apart.
+    ['comfortable', false, ['7px', 'calc(var(--sb-row-py) + 1px)', '6px', '7px', '0px']],
+    // Every other row, Compact, Airy and the phone drawer keep --sb-row-py; the rows fall back to it (conversationRowBlock).
+    ['compact', false, ['4px', 'calc(var(--sb-row-py) + 1px)', '', '', '']],
+    ['airy', false, ['8px', 'calc(var(--sb-row-py) + 1px)', '', '', '']],
+    ['comfortable', true, ['7px', 'calc(var(--sb-row-py) + 1px)', '', '', '']],
+    ['compact', true, ['4px', 'calc(var(--sb-row-py) + 1px)', '', '', '']],
+    ['airy', true, ['8px', 'calc(var(--sb-row-py) + 1px)', '', '', '']],
+  ] as const)('%s, phone drawer %s', (sidebarDensity, narrow, expected) => {
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ sidebarDensity }));
+    try {
+      const { container } = render(wrap(<TerminalSidebar activePage="dashboard" onNav={() => {}} narrowMode={narrow} narrowOverlayOpen={narrow} />));
+      const aside = container.querySelector('aside') as HTMLElement;
+      expect(ROW_VARS.map((name) => aside.style.getPropertyValue(name))).toEqual(expected);
+    } finally {
+      localStorage.removeItem('michi:v1:prefs');
+    }
+  });
+});
+
+describe('TerminalSidebar desktop New thread', () => {
+  it('ends the view tabs row with the +, without the drawer\'s Search', () => {
+    const onNewThread = vi.fn();
+    const { container } = render(wrap(<TerminalSidebar activePage="dashboard" workspaceReady onNav={() => {}} onOpenPalette={() => {}} onNewThread={onNewThread} />));
+    const bar = container.querySelector('.sidebar-view-bar') as HTMLElement;
+    const button = within(bar).getByRole('button', { name: 'New thread' });
+    // Last in the row, after the tabs; sidebar.css pads the row to 12px on this attribute.
+    expect(bar.lastElementChild?.contains(button)).toBe(true);
+    expect(bar.hasAttribute('data-new-thread')).toBe(true);
+    expect(within(bar).queryByRole('button', { name: 'Search' })).toBeNull();
+    fireEvent.click(button);
+    expect(onNewThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes the + out of reach while collapsed, where the top bar has it', async () => {
+    localStorage.setItem('michi:v1:prefs', JSON.stringify({ sidebarCollapsed: true }));
+    try {
+      const { container } = render(wrap(<TerminalSidebar activePage="dashboard" workspaceReady onNav={() => {}} onNewThread={() => {}} />));
+      await act(async () => { await Promise.resolve(); });
+      const aside = container.querySelector('aside') as HTMLElement;
+      expect(aside.dataset.collapsed).toBe('true');
+      // sidebar.css hides it at once on [data-collapsed], so the closing slide never shows two.
+      expect(aside.querySelector('.sidebar-view-bar[data-new-thread] .sidebar-view-search')).not.toBeNull();
+      expect(screen.queryByRole('button', { name: 'New thread' })).toBeNull();
+    } finally {
+      localStorage.removeItem('michi:v1:prefs');
+    }
+  });
+
+  it('has no + where another area\'s sidebar shows, nor before the workspace is ready', () => {
+    const { rerender } = render(wrap(<TerminalSidebar activePage="dashboard" workspaceReady={false} onNav={() => {}} onNewThread={() => {}} />));
+    expect(screen.queryByRole('button', { name: 'New thread' })).toBeNull();
+    rerender(wrap(<TerminalSidebar activePage="scheduled" workspaceReady areaContent={<div>Scheduled list</div>} onNav={() => {}} onNewThread={() => {}} />));
+    expect(screen.getByText('Scheduled list')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'New thread' })).toBeNull();
+  });
+
+  it('keeps the phone drawer\'s row without the desktop attribute', () => {
+    const { container } = render(wrap(<TerminalSidebar activePage="dashboard" workspaceReady onNav={() => {}} narrowMode narrowOverlayOpen onOpenPalette={() => {}} onNewThread={() => {}} />));
+    const bar = container.querySelector('.sidebar-view-bar') as HTMLElement;
+    expect(within(bar).getByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(within(bar).getByRole('button', { name: 'New thread' })).toBeTruthy();
+    expect(bar.hasAttribute('data-new-thread')).toBe(false);
   });
 });
 

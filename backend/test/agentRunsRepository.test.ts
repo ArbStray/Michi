@@ -19,7 +19,7 @@ import { AgentRunInteractions } from '../src/agents/runs/agentRunInteractions';
 import { AgentRunEventBus } from '../src/agents/runs/agentRunEventBus';
 import { grantChatTool, writeChatPermissionSettings, writeNodePermissionMode } from '../src/services/chatPermissions';
 import { inheritedRunPermissions, snapshotChatPermissions } from '../src/agents/runs/inheritedPermissions';
-import { UNGUARDED } from '../src/services/turnGuard';
+import { UNGUARDED, noteMichiStartedTurn } from '../src/services/turnGuard';
 import { AgentRunCoordinator } from '../src/agents/runs/agentRunCoordinator';
 import type { AgentRunCoordinatorPorts, AgentRunExecutionOutcome, AgentRunHandle } from '../src/agents/runs/ports';
 import { RuntimeRunExecutor } from '../src/agents/runs/runtimeRunExecutor';
@@ -112,6 +112,22 @@ describe('AgentRunsRepository', () => {
     getDb().exec("UPDATE turns SET status = 'completed', completed_at = 2 WHERE turn_id = 'turn'");
     const stale = repository.createRun({ ...input, operationId: 'stale' });
     assert.equal(repository.getInheritedPermissions('owner-a', stale.id), null);
+  });
+
+  test('a Run of a turn Michi drove keeps that turn’s guard in Ask, and only the mode in Trust or YOLO', () => {
+    getDb().exec(`INSERT INTO nodes (id, workspace_id, kind, status, minimized, spawned_by_agent, created_at)
+      VALUES ('chat', 'ws-a', 'chat', 'idle', 0, 0, 1);
+      INSERT INTO messages (id, node_id, role, content, seq, created_at) VALUES ('reply', 'chat', 'assistant', '', 0, 1);
+      INSERT INTO turns (turn_id, node_id, assistant_message_id, status, last_seq, started_at, updated_at)
+      VALUES ('turn', 'chat', 'reply', 'active', 0, 1, 1)`);
+    noteMichiStartedTurn('chat', 'turn');
+    const repository = repo();
+    for (const [mode, guard] of [['ask', 'work'], ['trust', 'none'], ['yolo', 'none']] as const) {
+      writeNodePermissionMode('chat', mode, 'owner-a');
+      const run = repository.createRun({ ...createInput(`driven-${mode}`), invocationMode: AgentRunInvocationMode.Delegated,
+        parentNodeId: 'chat', parentTurnId: 'turn', parentMessageId: 'reply' });
+      assert.deepEqual(repository.getInheritedPermissions('owner-a', run.id), { mode, grants: [], guard });
+    }
   });
 
   test('guarded parent turns and legacy records constrain delegated calls in every permission mode', () => {

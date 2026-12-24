@@ -96,10 +96,7 @@ export function MapCard({
           padding: '8px 16px', background: ASKED_BG,
           borderBottom: '1px solid var(--term-line)',
         }}>
-          <span style={{
-            fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps-wide)',
-            color: 'var(--term-accent-text)', textTransform: 'uppercase',
-          }}>Asked</span>
+          <span className="t-small-heading map-card__ribbon-label" style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)' }}>Asked</span>
           <span style={{
             fontSize: 'var(--fs-lg)', lineHeight: 1.5, color: 'var(--term-mid)',
             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -127,7 +124,7 @@ export function MapCard({
           }}>{body}</div>
         )}
         <div style={{ marginTop: 10, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          {isMerge && <span style={{ ...chipStyle('var(--term-mauve)', 'var(--term-mauve-f)'), textTransform: 'uppercase' }}>Merged</span>}
+          {isMerge && <span className="map-card__merged" style={chipStyle('var(--term-mauve)', 'var(--term-mauve-f)')}>Merged</span>}
           {msgCount > 0 && <span style={chipStyle('var(--term-muted)', 'var(--term-alt)')}>{msgCount} {msgCount === 1 ? 'message' : 'messages'}</span>}
           {streaming ? (
             <span style={{ fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-sm)', color: 'var(--term-run)' }}>

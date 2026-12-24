@@ -4,7 +4,7 @@ import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import { useNow } from '../../../hooks/useNow';
 import { useBackgroundTasks } from '../../../state/workflowDomain';
 import { LineGlyphSwap, RevealOnShow } from '../agentBlockMotion';
-import { CheckIcon, ChevronRightIcon, SpinnerIcon } from '../icons';
+import { CheckIcon, SpinnerIcon, TurningChevronRightIcon } from '../icons';
 import { formatElapsedMs } from '../toolCallGrouping/toolDuration';
 import { commandTitle } from './CommandCard';
 import { openBackgroundWork } from './backgroundWorkEvents';
@@ -81,7 +81,7 @@ export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeI
           <LineGlyphSwap glyph={done ? 'done' : 'running'} className="agent-line__ico" layerClassName="agent-line__glyph">
             {done
               ? <CheckIcon size="sm" className="background-commands-line__check" />
-              : <SpinnerIcon size="lg" variant="line" className="agent-line-spin" data-spinner="spinning" />}
+              : <SpinnerIcon size="md" variant="line" className="agent-line-spin" data-spinner="spinning" />}
           </LineGlyphSwap>
           <span className="agent-line__txt">
             <span className="agent-line__lead"><span className="agent-line__layer">{lead}</span></span>
@@ -89,7 +89,7 @@ export function BackgroundCommandsLineView({ nodeId, tasks, streaming }: { nodeI
           </span>
           <span className="agent-line__frag" />
           <span className="agent-line__meta" />
-          <ChevronRightIcon size="sm" className="agent-line__chev" aria-hidden />
+          <TurningChevronRightIcon size="sm" className="agent-line__chev" groupClassName="agent-line__chev-g" aria-hidden />
         </button>
       </div>
     </RevealOnShow>

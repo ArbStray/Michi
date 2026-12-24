@@ -852,15 +852,16 @@ function ZoomPill({ camera }: { camera: MapCameraController }) {
       <button type="button" className={btn} style={btnStyle} onClick={onZoomIn} title="Zoom in">+</button>
       <button
         type="button"
-        className={`t-text-btn${auto ? ' is-active' : ''}`}
+        className={`t-text-btn map-zoom-fit${auto ? ' is-active' : ''}`}
         aria-pressed={auto}
         onClick={onFit}
         title="Fit map to the visible area"
+        // Sentence case with no tracking on the desktop (owner 2026-12-23); the phone layout sets it in tracked caps (mobile.css).
         style={{
           borderLeft: GLASS_BORDER, borderRadius: 0,
-          fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)', letterSpacing: 'var(--ls-caps)',
+          fontFamily: 'var(--message-code-font)', fontSize: 'var(--fs-xs)',
         }}
-      >FIT</button>
+      >Fit</button>
     </div>
   );
 }
@@ -914,7 +915,7 @@ export function MapSelectionBar({
       >
         {count}
       </span>
-      <span style={{ letterSpacing: 'var(--ls-wide)' }}>SELECTED</span>
+      <span className="map-selection__label">selected</span>
       <span style={{ color: 'var(--term-faint)' }}>·</span>
       <span
         title={names.join(', ')}

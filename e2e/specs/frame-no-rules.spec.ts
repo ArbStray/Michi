@@ -2,9 +2,12 @@ import { expect, test, type Page } from '@playwright/test';
 import { bootWithWorkspace, installMockApi } from '../fixtures/mockApi';
 import { COMPOSER_EDITOR } from '../fixtures/shell';
 
-// The docked frame draws no rule between its regions or between panes: the
-// rail, the sidebar, the top bar and the reading area meet by tone alone, and
-// panes stand apart by a 4px gap of the frame (owner 2026-12-21).
+// The docked frame draws no rule between its regions: the rail, the sidebar,
+// the top bar and the reading area meet by tone alone (owner 2026-12-21). Its
+// one line stands between panes (and beside the browser dock and the docked
+// Michi panel, companion-panel.spec.ts): 1px, cast by the pane after it over
+// the strip's gap, from the window's top to its foot (owner 2026-12-23; a 4px
+// gap of the frame before).
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -26,7 +29,7 @@ function rules(page: Page) {
   });
 }
 
-test('neither Home nor the Dashboard draws a rule in the frame, and panes stand 4px apart', async ({ page }) => {
+test('neither Home nor the Dashboard draws a rule between the frame\'s regions, and a lone pane casts no line', async ({ page }) => {
   await installMockApi(page);
   await bootWithWorkspace(page, 'Frame rules');
   await expect(page.locator('.terminal-topbar[data-page="home"]')).toBeVisible();
@@ -36,9 +39,12 @@ test('neither Home nor the Dashboard draws a rule in the frame, and panes stand 
   await page.getByRole('button', { name: 'Send (Enter)', exact: true }).click();
   await expect(page.locator('.terminal-topbar[data-page="dashboard"]')).toBeVisible();
   expect(await rules(page)).toEqual({ topbar: 'none', body: 'none', column: 'none', borders: [] });
-  // Behind the caption fills the Dashboard's top bar shows the frame, as the gaps do.
+  // Behind the caption fills the Dashboard's top bar shows the frame.
   expect(await page.locator('.terminal-topbar-main').evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-  expect(await page.locator('.terminal-dashboard').evaluate(el => getComputedStyle(el).columnGap)).toBe('4px');
+  expect(await page.locator('.terminal-dashboard').evaluate(el => getComputedStyle(el).columnGap)).toBe('1px');
+  // The line belongs to a pane with one before it: the first pane and its caption cast none.
+  expect(await page.evaluate(() => ['.terminal-dashboard > [data-node-id]', '[data-pane-caption-fill]']
+    .map(selector => getComputedStyle(document.querySelector(selector)!).boxShadow))).toEqual(['none', 'none']);
 });
 
 test('under macOS glass the Dashboard top bar behind the caption fills matches the opaque reading column', async ({ page }) => {

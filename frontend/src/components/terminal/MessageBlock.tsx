@@ -226,9 +226,9 @@ function messageExcerpt(message: ChatMessage, index: number, contextNames?: Read
  * (`answer`): copy, retry and branch, then "time · tokens" at the chrome's
  * 12px, all of it shown together. index.css shows it while its message is
  * hovered (a tap on a touch screen, unless it lands on a control), while
- * keyboard focus is in the answer or on the row's own buttons, and at rest
- * when `pinned`; a pointer over a message, even a streaming one, commits no
- * render (ST-27).
+ * keyboard focus is in the answer or on the row's own buttons, and, on touch
+ * and in the phone layout, at rest when `pinned`; a pointer over a message,
+ * even a streaming one, commits no render (ST-27).
  */
 function MessageActions({
   pinned = false,
@@ -249,7 +249,7 @@ function MessageActions({
   followUps,
   subagents,
 }: {
-  /** Shown at rest: the latest answer's meta line. */
+  /** The latest answer's meta line: shown at rest on touch and in the phone layout. */
   pinned?: boolean;
   /** Touch screens show this row without a tap (index.css). */
   restVisible?: boolean;
@@ -390,7 +390,7 @@ function TermPlanBlock({ entries }: { entries: PlanEntry[] }) {
   return (
     <div className="t-plan">
       <div className="t-plan__body">
-        <div className="t-plan__kicker">PLAN</div>
+        <div className="t-plan__kicker">Plan</div>
         {entries.map((e, i) => (
           <div key={i} className="t-plan-entry" data-status={e.status}>
             <GlyphSwap glyph={e.status} justify="center" style={{ height: 18 }}>
@@ -2163,9 +2163,10 @@ interface MessageBlockProps {
    *  UI when the node is still streaming after hydration (m.streaming is
    *  false but the turn has not finished). */
   hideActions?: boolean;
-  /** The latest answer, complete: its meta line (copy/retry/branch, time ·
-   *  tokens) stays shown instead of waiting for a hover. Earlier answers show
-   *  theirs on hover or focus. The Meta agent window keeps every row on hover. */
+  /** The latest answer, complete: on touch and in the phone layout its meta
+   *  line (copy/retry/branch, time · tokens) stays shown instead of waiting
+   *  for a tap. With a mouse it shows on hover or focus, as earlier answers'
+   *  do everywhere (owner 2026-12-22). The Meta agent window keeps every row on hover. */
   pinned?: boolean;
   /** A reply directly before this one, with no user message between them,
    *  reads as the same message: no speaker label of its own (the Meta agent

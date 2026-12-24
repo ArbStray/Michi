@@ -170,8 +170,6 @@ const TH_STYLE: React.CSSProperties = {
   fontFamily: 'var(--font-mono, ui-monospace, monospace)',
   fontSize: 'var(--fs-sm)',
   fontWeight: 500,
-  letterSpacing: 'var(--ls-caps)',
-  textTransform: 'uppercase',
   color: 'var(--term-muted)',
   whiteSpace: 'nowrap',
   borderBottom: '1px solid var(--term-line-s)',
@@ -758,7 +756,7 @@ function WorkspaceTableRow({
           )}
           {liveWidth !== null && <AnimatePresence initial={false}>
             {w.streaming > 0 && <GlyphSlot size={liveWidth} gap={10}>
-              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />LIVE</span>
+              <span className="workspaces-live" style={{ color: 'var(--term-run)' }}><Dot color="var(--term-run)" size={6} pulse />Live</span>
             </GlyphSlot>}
           </AnimatePresence>}
         </span>
@@ -853,7 +851,7 @@ function Metric({ label, value, color, pulse }: { label: string; value: number; 
       >
         {value}
       </span>
-      <span style={{ textTransform: 'uppercase', letterSpacing: 'var(--ls-caps)', fontSize: 'var(--fs-2xs)' }}>{label}</span>
+      <span style={{ fontSize: 'var(--fs-2xs)', fontWeight: 500 }}>{label}</span>
     </span>
   );
 }

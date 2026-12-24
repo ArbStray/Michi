@@ -40,6 +40,7 @@ import { McpSlotRegistry, buildMcpServerForSlot, type McpSlot } from '../src/ser
 import { getTurnTrust, recordCompanionTaint, recordUntrustedSource } from '../src/services/turnTrust';
 import { clearAllSessions } from '../src/agents/sessionRegistry';
 import { noteMichiStartedTurn } from '../src/services/turnGuard';
+import { writeNodePermissionMode } from '../src/services/chatPermissions';
 import { registerLiveSession } from './helpers/liveSession';
 import { startWorkflowStep } from './helpers/workflowSteps';
 
@@ -178,6 +179,21 @@ describe('a Michi tool from a guarded turn (D23, D19)', () => {
     answer = 'Run it';
     await call(slot(), 'spawn_branches', BRANCH);
     assert.deepEqual([spawned, asked.length], [4, 4]);
+  });
+
+  test('in Trust or YOLO Michi\'s work starts branches and Runs without a question, a writing workflow step\'s too', async () => {
+    for (const mode of ['trust', 'yolo'] as const) {
+      writeNodePermissionMode(CHAT, mode);
+      nextTurn();
+      michiWork();
+      assert.match((await call(slot(), 'spawn_branches', BRANCH)).text, /Spawned 1 branch/);
+      for (const name of ['spawn_agent', 'send_agent_input']) assert.deepEqual(taintedMichiToolGate(CHAT, name), { kind: 'run' }, `${mode} ${name}`);
+    }
+    assert.deepEqual([spawned, asked.length], [2, 0]);
+    startWorkflowStep(CHAT, WS, { access: 'write', autonomy: 'yolo' });
+    assert.deepEqual(taintedMichiToolGate(CHAT, 'spawn_agent'), { kind: 'run' });
+    startWorkflowStep(CHAT, WS, { access: 'write', autonomy: 'ask' });
+    assert.equal(taintedMichiToolGate(CHAT, 'spawn_agent').kind, 'ask');
   });
 
   test('with no channel to ask through it is refused, and the agent is told to ask the user in chat', async () => {

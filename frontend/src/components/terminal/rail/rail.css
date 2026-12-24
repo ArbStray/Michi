@@ -33,10 +33,13 @@
     color: var(--term-fg);
   }
 }
+/* The area in view: the icon in the ink on a raised step, not in the accent
+   (owner 2026-12-22: colour is left to states; the dot on an icon says one).
+   The phone drawer's tab row keeps its own rule (.area-tabs__btn below). */
 .area-rail__btn[aria-current='page'],
 .area-rail__btn[aria-expanded='true'] {
-  background: var(--term-accent-f);
-  color: var(--term-accent);
+  background: var(--term-alt2);
+  color: var(--term-fg);
 }
 .area-rail__dot {
   position: absolute;
@@ -110,10 +113,16 @@
 @media (hover: hover) {
   .area-side__section-btn:hover { background: var(--term-alt); color: var(--term-fg); }
 }
+/* A row's box bleeds past the list's inset as the conversation rows' do
+   (index.css --sb-bleed-left / -right): its content stays where --area-row-left
+   puts it, measured from the inset, and the bleed is added to the padding. A
+   row that needs another lead-in sets --area-row-left, not padding-left. */
 .area-side__row {
+  --area-row-left: var(--sb-area-left, 20px);
   position: relative; display: flex; align-items: center; gap: var(--sb-icon-gap, 6px);
-  padding: var(--sb-row-py, 4px) var(--sb-area-right, 16px) var(--sb-row-pb, 4px) var(--sb-area-left, 20px);
-  margin-inline: calc(-1 * var(--sb-bleed, 0px)); border-radius: var(--sb-radius, 0px); box-sizing: border-box;
+  padding: var(--sb-row-py, 4px) var(--sb-area-right, 16px) var(--sb-row-pb, 4px) calc(var(--area-row-left) + var(--sb-bleed-left, 0px));
+  margin-left: calc(-1 * var(--sb-bleed-left, 0px)); margin-right: calc(-1 * var(--sb-bleed-right, 0px));
+  border-radius: var(--sb-radius, 0px); box-sizing: border-box;
   color: var(--term-mid); font-family: var(--ui-font); font-size: var(--sb-fs, var(--fs-xl));
   font-weight: 400; white-space: nowrap; cursor: pointer;
 }
@@ -121,8 +130,9 @@
 .area-side__row.is-strong { color: var(--term-fg); }
 .area-side__row.is-flat { gap: 0; }
 .area-side__row.is-nav {
+  --area-row-left: var(--sb-nav-left, 20px);
   gap: var(--sb-nav-gap, 9px); font-weight: var(--sb-nav-weight, 400);
-  padding: var(--sb-nav-py, 6px) var(--sb-nav-right, 16px) var(--sb-nav-py, 6px) var(--sb-nav-left, 20px);
+  padding-block: var(--sb-nav-py, 6px); padding-right: var(--sb-nav-right, 16px);
 }
 .area-side__row.is-nav > svg { margin-inline: .5px; }
 @media (hover: hover) {
@@ -155,10 +165,10 @@
 .area-side__spin { animation: tspin var(--t-loop-fast) linear infinite; }
 @media (prefers-reduced-motion: reduce) { .area-side__spin { animation: none; } }
 /* A row holding two controls: the expand chevron and the row's own link. */
-.area-side__row.is-split { padding: 0 var(--sb-area-right, 16px) 0 var(--sb-area-left, 20px); gap: 0; cursor: default; }
+.area-side__row.is-split { padding-block: 0; gap: 0; cursor: default; }
 .area-side__row[data-workspace] { font-weight: var(--sb-workspace-weight, 400); }
 .area-side__twist {
-  position: absolute; left: max(0px, calc(var(--sb-area-left, 20px) - 16px)); width: 14px; height: 100%; flex: none; padding: 0; box-sizing: border-box;
+  position: absolute; left: calc(max(0px, var(--sb-area-left, 20px) - 16px) + var(--sb-bleed-left, 0px)); width: 14px; height: 100%; flex: none; padding: 0; box-sizing: border-box;
   display: grid; place-items: center; border: 0; background: none; color: var(--term-faint); cursor: pointer;
 }
 /* 24px wide to a mouse; the aria-hidden placeholder that shares the class takes nothing. */
@@ -188,7 +198,7 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 }
 
 /* Nested pages follow Chat's branch step, and keep its title size at every depth. */
-.area-side__row.is-page { padding-left: calc(var(--sb-area-left, 20px) + var(--sb-icon-size, 15px) + var(--sb-icon-gap, 6px) + var(--page-depth, 0) * var(--sb-indent-step, 16px)); }
+.area-side__row.is-page { --area-row-left: calc(var(--sb-area-left, 20px) + var(--sb-icon-size, 15px) + var(--sb-icon-gap, 6px) + var(--page-depth, 0) * var(--sb-indent-step, 16px)); }
 .area-side__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .scheduled-side .area-side__row { align-items: flex-start; }
 .scheduled-side .area-side__row > svg { margin-top: calc((1lh - var(--sb-icon-size, 15px)) / 2); }
@@ -197,6 +207,8 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 .scheduled-side__failed { color: var(--term-danger-text); }
 /* A sign-in the user can redo waits for them; the job itself did not fail. */
 .scheduled-side__failed[data-sign-in] { color: var(--term-waiting-text); }
+/* The desktop says a failed last run "Needs you", in the waiting hue (owner 2026-12-23); the phone keeps "Failed" above. */
+.scheduled-side__failed[data-needs-you] { color: var(--term-waiting-text); }
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[aria-current],
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[data-menu-open] { background: var(--sb-card-fill); }
 .terminal-sidebar[data-row-style]:not([data-row-style='classic']) .area-side__row[aria-current]::before { display: none; }
@@ -206,7 +218,7 @@ button.area-side__twist::after { content: ''; position: absolute; inset: 0 -5px;
 
 .area-settings { flex: 1; min-height: 0; overflow: auto; }
 .area-settings .area-settings__doc { max-width: 880px; margin: 0 auto; padding: 44px 56px 120px; box-sizing: border-box; overflow: visible; }
-.area-settings__kicker { margin: 0 0 8px; font: 500 var(--fs-xs)/1 var(--ui-font); letter-spacing: var(--ls-caps-wide); text-transform: uppercase; color: var(--term-muted); }
+.area-settings__kicker { margin: 0 0 8px; font: 500 var(--fs-xs)/1 var(--ui-font); color: var(--term-muted); }
 
 /* A Settings page's primary action (useSettingsHeaderAction): beside the
    page's title in the window, and a text button in the drawer's header on a phone. */

@@ -73,16 +73,16 @@ describe('TerminalShell: All tasks', () => {
     act(() => requestAllTasks());
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('all tasks');
     expect(rail('spaces').getAttribute('aria-current')).toBe('page');
-    await waitFor(() => expect(crumb()).toBe('PAGES›All tasks'));
+    await waitFor(() => expect(crumb()).toBe('Pages›All tasks'));
     const row = within(sidebar()).getByRole('button', { name: /^All tasks/ });
     expect(row.getAttribute('aria-current')).toBe('page');
     expect(await within(row).findByLabelText('5 tasks')).toBeTruthy();
 
-    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Overview$/ }));
+    fireEvent.click(rail('spaces'));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('spaces home');
     fireEvent.click(within(sidebar()).getByRole('button', { name: /^All tasks/ }));
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('all tasks');
-    expect(crumb()).toBe('PAGES›All tasks');
+    expect(crumb()).toBe('Pages›All tasks');
   });
 
   it('comes back to All tasks from a conversation opened there', async () => {
@@ -95,6 +95,6 @@ describe('TerminalShell: All tasks', () => {
     expect(await screen.findByText('Conversation home')).toBeTruthy();
     act(() => returnToSourceOrigin());
     expect((await screen.findByTestId('spaces-main')).textContent).toBe('all tasks');
-    expect(crumb()).toBe('PAGES›All tasks');
+    expect(crumb()).toBe('Pages›All tasks');
   });
 });

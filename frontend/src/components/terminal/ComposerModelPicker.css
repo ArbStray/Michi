@@ -3,12 +3,14 @@
   min-width: 52px;
   gap: 6px;
   padding: 0 8px;
-  color: var(--term-fg);
+  /* The model's name is the toolbar's one ink word, except where the toolbar
+     sets its chips' ink (index.css --composer-chip-ink: the desktop's muted). */
+  color: var(--composer-chip-ink, var(--term-fg));
 }
 /* The effort dial and a speed tier's bolt after the name: quiet, and never
    cut short; the name gives way first. */
 .composer-model-trigger-gauge, .composer-model-trigger-tier { color: var(--term-muted); flex-shrink: 0; }
-.composer-model-mark { display: inline-flex; flex-shrink: 0; color: var(--term-mid); }
+.composer-model-mark { display: inline-flex; flex-shrink: 0; color: var(--composer-chip-ink, var(--term-mid)); }
 /* The name sits in LabelSwap's slot, which cross-fades it when the model changes. */
 .composer-model-trigger .t-chip-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .composer-model-trigger[data-compact='true'] { max-width: 160px; }

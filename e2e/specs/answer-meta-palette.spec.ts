@@ -68,13 +68,26 @@ const opacity = (target: Locator) => target.evaluate((el) => Number(getComputedS
 test.describe('answer meta line', () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test('shows the latest answer\'s line, reveals earlier ones on hover or focus, at 12px', async ({ page }) => {
+  test('reveals every answer\'s line, the latest one too, on hover or focus, at 13px', async ({ page }) => {
     await seed(page);
+    // With a mouse the latest answer's line waits for the pointer like the others (owner 2026-12-22),
+    // and keeps its place meanwhile: showing it moves nothing.
     const latest = actionsOf(page, 'a2');
+    await page.mouse.move(5, 890);
+    await expect.poll(() => opacity(latest)).toBe(0);
+    const place = () => page.locator('[data-msg-id="a2"]').evaluate((el) => {
+      const frame = el.closest('.terminal-message-frame')!.getBoundingClientRect();
+      const row = el.querySelector('.t-msg-actions')!.getBoundingClientRect();
+      return [frame.top, frame.height, row.top, row.height];
+    });
+    const hidden = await place();
+    expect(hidden[3]).toBeGreaterThan(0);
+    await page.getByText('The paid seats on the riverbank').hover();
     await expect.poll(() => opacity(latest)).toBe(1);
+    expect(await place()).toEqual(hidden);
     const text = page.locator('[data-msg-id="a2"] .t-answer-meta__text');
     await expect(text).toContainText('46k tokens');
-    expect(await text.evaluate((el) => getComputedStyle(el).fontSize)).toBe('12px');
+    expect(await text.evaluate((el) => getComputedStyle(el).fontSize)).toBe('13px');
     // The parts are joined by a CSS dot.
     expect(await page.locator('[data-msg-id="a2"] .t-answer-meta__part').nth(1)
       .evaluate((el) => getComputedStyle(el, '::before').content)).toBe('"·"');

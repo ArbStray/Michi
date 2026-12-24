@@ -71,6 +71,7 @@ import {
   SubagentIcon,
   TurningChevronRightIcon,
   type IconComponent,
+  type IconSize,
 } from './icons';
 import './AgentLineBlocks.css';
 
@@ -195,20 +196,20 @@ const ICONS: Record<Exclude<LineGlyph, 'spin'>, IconComponent> = {
   wait: HandIcon,
 };
 
-function Glyph({ name }: { name: LineGlyph }) {
+function Glyph({ name, size = 'lg' }: { name: LineGlyph; size?: IconSize }) {
   if (name === 'spin') {
-    return <SpinnerIcon size="lg" variant="line" className="agent-line-spin" data-spinner="spinning" />;
+    return <SpinnerIcon size={size} variant="line" className="agent-line-spin" data-spinner="spinning" />;
   }
   const tone = name === 'fail' ? ' is-fail' : name === 'wait' ? ' is-wait' : '';
   const Icon = ICONS[name];
-  return <Icon size="lg" className={`agent-line__svg${tone}`} />;
+  return <Icon size={size} className={`agent-line__svg${tone}`} />;
 }
 
 /** The hanging icon slot: kinds scale in and out, and a failure arriving shakes it once. */
-function LineIcon({ name }: { name: LineGlyph }) {
+function LineIcon({ name, size }: { name: LineGlyph; size?: IconSize }) {
   return (
     <LineGlyphSwap glyph={name} shake={name === 'fail'} className="agent-line__ico" layerClassName="agent-line__glyph">
-      <Glyph name={name} />
+      <Glyph name={name} size={size} />
     </LineGlyphSwap>
   );
 }
@@ -227,6 +228,7 @@ type RestKind = 'record' | 'error' | 'cmd' | 'thought';
 
 interface LineView {
   icon: LineGlyph;
+  iconSize?: IconSize;
   lead: string;
   /** Lead content when it differs from `lead` (a spoken duration inside it). */
   leadNode?: React.ReactNode;
@@ -364,7 +366,7 @@ function LineRow({ view, live, step, expanded, controls, onToggle, groupHeader }
   const verbatim = restKind === 'cmd' || restKind === 'error';
   const content = (
     <>
-      <LineIcon name={view.icon} />
+      <LineIcon name={view.icon} size={view.iconSize} />
       <span className="agent-line__txt">
         <LineSwap k={view.lead} className={`agent-line__lead${view.sentence ? ' is-sentence' : ''}`} layerClassName="agent-line__layer">
           {view.sentence ? <FitSentence {...view.sentence} /> : view.leadNode ?? view.lead}
@@ -1291,7 +1293,7 @@ export function LineWorkFold({ tools, notes, durationMs, subagents, find, foldKe
  * shows those turns as they rendered, hung under the row's icon like a work
  * fold. Live, the line spins and says whom it is replying to.
  */
-export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, children }: {
+export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, beforeFollowUps, inert, children }: {
   lead: string;
   rest?: string;
   /** Clock time of the fold's last turn, e.g. "09:18". */
@@ -1301,6 +1303,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   find?: FindProbe;
   /** The first unread message, when it is one of the folded turns: a pane opening on it lands on this row. */
   unreadFrom?: string;
+  /** The follow-ups come right after it: it sits closer to their heading. */
+  beforeFollowUps?: boolean;
   /** Shown while a rerun's resend waits, as its turns are: nothing in it takes focus. */
   inert?: boolean;
   children: React.ReactNode;
@@ -1309,6 +1313,8 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   const bodyId = useId();
   const view: LineView = {
     icon: live ? 'spin' : 'thread',
+    // The size of the footer's glyphs above and below it, not of a run's.
+    iconSize: 'md',
     lead,
     rest: rest || undefined,
     restKind: 'record',
@@ -1316,7 +1322,7 @@ export function LineCollabFold({ lead, rest, at, live, find, unreadFrom, inert, 
   };
   return (
     <div className="agent-line-workfold agent-line-collabfold" data-live={live ? '' : undefined} data-unread-from={unreadFrom}
-      inert={inert || undefined} aria-hidden={inert || undefined}>
+      data-followups={beforeFollowUps ? 'fold' : undefined} inert={inert || undefined} aria-hidden={inert || undefined}>
       <div className="agent-line-run agent-line-run--workfold">
         <LineRow view={view} live={live} expanded={drawer.open} controls={bodyId} onToggle={drawer.toggle} />
         <LineDrawerBody drawer={drawer} id={bodyId} className="agent-line-body" innerClassName="agent-line-workfold__work" find={find}>

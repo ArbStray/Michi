@@ -184,6 +184,68 @@ test('desktop: one glyph size, one gap, + under ›_, send square in its corner'
   await context.close();
 });
 
+// Owner 2026-12-23 (mocks/michi-first): the quiet prompt, the 15px inset and the 28px chip boxes.
+test('desktop: ›_ and + start 15px inside the frame, chips are 28px tall, send keeps its size and corner', async ({ browser, baseURL }) => {
+  for (const home of [false, true]) {
+    const { context, page, composer } = await boot(browser, baseURL, DESKTOP, { home });
+    const measured = await layout(page, composer);
+    expect(measured.firstMark, 'the prompt').toBeCloseTo(15, 1);
+    expect(measured.controls[0].left, 'the first glyph').toBeCloseTo(15, 0);
+    const look = await page.locator(composer).evaluate((root) => {
+      const o = root.getBoundingClientRect();
+      const prompt = getComputedStyle(root.querySelector('.terminal-composer__prompt')!);
+      const field = getComputedStyle(root.querySelector('.ProseMirror')!);
+      const send = root.querySelector('.t-action-btn.is-primary')!.getBoundingClientRect();
+      const stroke = (selector: string) => {
+        const shape = root.querySelector(`${selector} svg :is(path, line, rect, circle)`)!;
+        return [getComputedStyle(shape).vectorEffect, getComputedStyle(shape).strokeWidth];
+      };
+      return {
+        prompt: [prompt.fontFamily.split(',')[0].replace(/"/g, ''), prompt.fontSize, prompt.fontWeight, prompt.lineHeight === field.lineHeight],
+        focused: prompt.color === field.color,
+        boxes: [...root.querySelectorAll('.terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn.is-outline)')]
+          .map((el) => el.getBoundingClientRect().height).filter((height) => height > 0),
+        tracking: [...root.querySelectorAll('.terminal-composer__toolbar .t-toolbar-chip')].map((el) => getComputedStyle(el).letterSpacing),
+        send: [send.width, send.height, o.right - send.right, o.bottom - send.bottom],
+        strokes: ['.composer-attach', '.composer-mention', '.composer-dictate'].map(stroke),
+        // Every stroked shape of every chip and of Branch; a maker's mark is filled and has no stroke.
+        thick: [...root.querySelectorAll('.terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn.is-outline) svg :is(path, line, rect, circle, ellipse, polyline, polygon)')]
+          .filter((shape) => getComputedStyle(shape).stroke !== 'none' && (getComputedStyle(shape).vectorEffect !== 'non-scaling-stroke' || getComputedStyle(shape).strokeWidth !== '1px'))
+          .map((shape) => shape.closest('button')?.getAttribute('aria-label') ?? ''),
+        stroked: [...new Set([...root.querySelectorAll('.terminal-composer__toolbar :is(.t-toolbar-chip, .t-action-btn.is-outline)')]
+          .filter((el) => [...el.querySelectorAll('svg :is(path, line, rect, circle, ellipse, polyline, polygon)')].some((shape) => getComputedStyle(shape).stroke !== 'none'))
+          .map((el) => (el.getAttribute('aria-label') ?? '').split(/[ :(]/)[0]))],
+        sendStroke: getComputedStyle(root.querySelector('.t-action-btn.is-primary svg :is(path, line, polyline)')!).vectorEffect,
+      };
+    });
+    // Mono, 13px, medium, on the draft's own line; the text colour while the composer is in use.
+    expect(look.prompt).toEqual(['Geist Mono', '13px', '500', true]);
+    expect(look.focused).toBe(true);
+    expect(look.boxes.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(look.boxes)).toEqual(new Set([28]));
+    expect(new Set(look.tracking)).toEqual(new Set(['normal']));
+    expect(look.send).toEqual([30, 30, 15, 15]);
+    // +, @ and the microphone draw a 1px line whatever their box, and so does every other chip's glyph and Branch.
+    expect(look.strokes).toEqual([['non-scaling-stroke', '1px'], ['non-scaling-stroke', '1px'], ['non-scaling-stroke', '1px']]);
+    expect(look.thick).toEqual([]);
+    // A pane has Branch; Home has the workspace chip instead, whose folder has no label of its own.
+    expect(look.stroked).toEqual(expect.arrayContaining(['Attach', 'Mention', 'Permissions', 'Model', 'Dictate', home ? '' : 'Branch']));
+    // Send keeps its own, heavier arrow.
+    expect(look.sendStroke).toBe('none');
+    // At rest the prompt is the faint ink, not the draft's.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect.poll(() => page.locator(composer).evaluate((root) => {
+      const faint = document.createElement('i');
+      faint.style.color = 'var(--term-faint)';
+      root.append(faint);
+      const same = getComputedStyle(root.querySelector('.terminal-composer__prompt')!).color === getComputedStyle(faint).color;
+      faint.remove();
+      return same;
+    })).toBe(true);
+    await context.close();
+  }
+});
+
 test('desktop: a narrow pane whose chips drop their labels keeps the rhythm', async ({ browser, baseURL }) => {
   const { context, page, composer } = await boot(browser, baseURL, { width: 760, height: 900, phone: false }, { twoPanes: true });
   await expect(page.locator(composer).locator('.composer-agent-chip')).toHaveAttribute('data-icononly', 'true');

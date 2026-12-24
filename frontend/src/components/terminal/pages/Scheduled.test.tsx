@@ -151,6 +151,24 @@ beforeEach(() => {
   assistantApi.reset.mockReset();
 });
 
+/** What an element shows: its text without the words only a screen reader hears. */
+function shown(element: Element): string {
+  const copy = element.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('.sr-only')) hidden.remove();
+  return copy.textContent ?? '';
+}
+
+/** Runs `body` in a window as narrow as a phone (usePhoneLayout). */
+async function asPhone(body: () => Promise<void>): Promise<void> {
+  const desktopWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    await body();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: desktopWidth });
+  }
+}
+
 function metaOverview(overrides: Partial<MetaAgentOverview> = {}): MetaAgentOverview {
   return {
     state: 'running',
@@ -248,17 +266,36 @@ describe('Scheduled page', () => {
     expect(state.getRun.mock.calls[1][1]?.aborted).toBe(true);
   });
 
-  it('the sidebar explains sign-in failures while ordinary failures stay red', async () => {
+  it('the sidebar explains sign-in failures, and says an ordinary failure needs you', async () => {
     resetScheduledJobsStore();
     state.jobs = [job({ id: 'signed-out', name: 'Signed out job', lastStatus: 'failed', lastError: 'Authentication failed' }),
-      job({ id: 'failed', name: 'Failed job', lastStatus: 'failed', lastError: 'Script exited 1' })];
+      job({ id: 'failed', name: 'Failed job', lastStatus: 'failed', lastError: 'Script exited 1' }),
+      job({ id: 'slow', name: 'Slow job', lastStatus: 'timed_out', lastError: 'Timed out after 30 minutes' })];
     render(<ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} />);
     const signedOut = await screen.findByRole('button', { name: 'Signed out job' });
     expect(signedOut.querySelector('.scheduled-side__failed')?.textContent).toBe('Signed out');
     expect(signedOut.querySelector('.scheduled-side__failed')?.hasAttribute('data-sign-in')).toBe(true);
-    const failed = screen.getByRole('button', { name: 'Failed job' }).querySelector<HTMLElement>('.scheduled-side__failed');
-    expect(failed?.textContent).toBe('Failed');
-    expect(failed?.hasAttribute('data-sign-in')).toBe(false);
+    expect(signedOut.querySelector('.scheduled-side__failed')?.hasAttribute('data-needs-you')).toBe(false);
+    const failed = screen.getByRole('button', { name: 'Failed job' }).querySelector<HTMLElement>('.scheduled-side__failed')!;
+    expect(shown(failed)).toBe('Needs you');
+    // A screen reader still hears why: the row is described by this line.
+    expect(failed.textContent).toBe('Needs you: last run failed');
+    expect(failed.hasAttribute('data-needs-you')).toBe(true);
+    expect(failed.hasAttribute('data-sign-in')).toBe(false);
+    const slow = screen.getByRole('button', { name: 'Slow job' }).querySelector<HTMLElement>('.scheduled-side__failed')!;
+    expect([shown(slow), slow.textContent]).toEqual(['Needs you', 'Needs you: last run timed out']);
+  });
+
+  it('the phone’s sidebar keeps the last run’s own word', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [job({ id: 'failed', name: 'Failed job', lastStatus: 'failed', lastError: 'Script exited 1' })];
+    await asPhone(async () => {
+      render(<ScheduledSidebar selectedJobId={null} onSelectJob={() => {}} />);
+      const failed = (await screen.findByRole('button', { name: 'Failed job' })).querySelector<HTMLElement>('.scheduled-side__failed')!;
+      expect(failed.textContent).toBe('Failed');
+      expect(failed.hasAttribute('data-needs-you')).toBe(false);
+      expect(failed.querySelector('.sr-only')).toBeNull();
+    });
   });
 
   it('sorts jobs by name within each workspace like the sidebar', async () => {
@@ -278,17 +315,64 @@ describe('Scheduled page', () => {
   });
 
   it.each([
-    { lastStatus: 'timed_out' as const, consecutiveFailures: 2, expected: 'Timed out ×2' },
-    { lastStatus: 'failed' as const, consecutiveFailures: 3, expected: 'Failed ×3' },
-    { lastStatus: 'failed' as const, consecutiveFailures: 1, expected: 'Failed' },
-    { lastStatus: 'succeeded' as const, consecutiveFailures: 0, expected: 'Succeeded' },
-  ])('shows $expected for $consecutiveFailures consecutive failures', async ({ expected, ...overrides }) => {
+    { lastStatus: 'timed_out' as const, consecutiveFailures: 2, expected: 'Needs you ×2', spoken: 'Needs you: last run timed out ×2', mark: 'needs-you' },
+    { lastStatus: 'failed' as const, consecutiveFailures: 3, expected: 'Needs you ×3', spoken: 'Needs you: last run failed ×3', mark: 'needs-you' },
+    { lastStatus: 'failed' as const, consecutiveFailures: 1, expected: 'Needs you', spoken: 'Needs you: last run failed', mark: 'needs-you' },
+    { lastStatus: 'succeeded' as const, consecutiveFailures: 0, expected: 'Succeeded', spoken: 'Succeeded', mark: 'done' },
+    { lastStatus: 'cancelled' as const, consecutiveFailures: 0, expected: 'Cancelled', spoken: 'Cancelled', mark: 'stopped' },
+  ])('shows $expected for a $lastStatus last run with $consecutiveFailures consecutive failures', async ({ expected, spoken, mark, ...overrides }) => {
     state.listRuns.mockResolvedValue([]);
     resetScheduledJobsStore();
     state.jobs = [job(overrides)];
     render(<TerminalScheduled />);
     const row = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!;
-    expect(row.querySelector('.sched-last-status')?.textContent).toBe(expected);
+    const status = row.querySelector<HTMLElement>('.sched-last-status')!;
+    expect(shown(status)).toBe(expected);
+    // The words a screen reader hears keep the reason.
+    expect(status.textContent).toBe(spoken);
+    expect(status.hasAttribute('data-needs-you')).toBe(mark === 'needs-you');
+    // One mark: the amber dot is a plain dot, a run that went well draws the check, and neither is the detail's ×.
+    expect([...status.querySelectorAll('.sched-status-dot')].map((dot) => dot.getAttribute('data-mark'))).toEqual([mark]);
+    expect(!!status.querySelector('[data-mark="done"] svg')).toBe(mark === 'done');
+    expect(status.querySelector('[data-mark="needs-you"] svg, [data-mark="failed"]')).toBeNull();
+  });
+
+  it('the phone layout keeps the last run’s own word and marks', async () => {
+    state.listRuns.mockResolvedValue([]);
+    resetScheduledJobsStore();
+    state.jobs = [job({ lastStatus: 'failed', consecutiveFailures: 3 }), job({ id: 'job-2', workspaceId: 'ws-2', name: 'Paper watch' })];
+    await asPhone(async () => {
+      render(<TerminalScheduled />);
+      const failed = (await screen.findByRole('button', { name: 'Open Morning digest' })).closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!;
+      expect(failed.textContent).toBe('Failed ×3');
+      expect(failed.hasAttribute('data-needs-you')).toBe(false);
+      expect(failed.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('failed');
+      expect(failed.querySelector('.sched-status-dot svg')).not.toBeNull();
+      const done = screen.getByRole('button', { name: 'Open Paper watch' }).closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!;
+      expect(done.textContent).toBe('Succeeded');
+      expect(done.querySelector('.sched-status-dot')?.hasAttribute('data-mark')).toBe(false);
+      expect(done.querySelector('.sched-status-dot svg')).toBeNull();
+    });
+  });
+
+  it('opening a job the list says needs you still says it failed, and why', async () => {
+    resetScheduledJobsStore();
+    state.jobs = [job({ lastStatus: 'failed', lastError: 'Script exited 1' })];
+    state.runs = [{ ...state.runs[0], status: 'failed', summary: null, error: 'Script exited 1' }];
+    state.listRuns.mockImplementation(async () => []);
+    render(<TerminalScheduled />);
+    const open = await screen.findByRole('button', { name: 'Open Morning digest' });
+    expect(shown(open.closest('.sched-row')!.querySelector<HTMLElement>('.sched-last-status')!)).toBe('Needs you');
+    state.listRuns.mockImplementation(async () => state.runs);
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    const run = await within(dialog).findByRole('button', { name: /^Failed run from / });
+    expect(run.querySelector('.sched-run-title')?.firstChild?.textContent).toBe('Failed');
+    expect(run.querySelector('.sched-status-dot')?.getAttribute('data-mark')).toBe('failed');
+    expect(run.querySelector('.sched-status-dot svg')).not.toBeNull();
+    expect(run.querySelector('.sched-run-summary')?.textContent).toBe('Script exited 1');
+    expect(dialog.querySelector('.sched-detail-error')?.textContent).toBe('Script exited 1');
+    expect(within(dialog).queryByText('Needs you')).toBeNull();
   });
 
   it('keeps an active run separate from its previous failure streak', async () => {
@@ -392,6 +476,7 @@ describe('Scheduled page', () => {
     expect(screen.getAllByText('Running')).toHaveLength(2);
     expect(screen.queryByText('Never run')).toBeNull();
     expect(screen.queryByText('Failed')).toBeNull();
+    expect(screen.queryByText('Needs you')).toBeNull();
     expect(screen.getByRole('button', { name: 'Stop Morning digest' })).toBeTruthy();
   });
 

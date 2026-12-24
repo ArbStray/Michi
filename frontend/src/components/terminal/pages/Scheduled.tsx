@@ -43,7 +43,7 @@ import { useCompanionAssistant, useCompanionOff } from '../../../state/companion
 import { useCompanionName } from '../../../state/companion/companionName';
 import { publishCompanionScheduleWorkspace } from '../../../state/companion/companionScreen';
 import { openScheduledHome, requestScheduledJobDetail, requestScheduledRun, useScheduledRoute } from '../scheduled/scheduledNav';
-import { RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, relativePastTime } from '../scheduled/scheduleModel';
+import { NEEDS_YOU_LABEL, RUN_STATUS_LABELS, defaultScheduleDraft, describeSchedule, needsYouReason, relativePastTime, runStatusTone } from '../scheduled/scheduleModel';
 import { jobRowNote, runMarks } from '../scheduled/jobRowNote';
 import { useScheduledJobRead } from '../../../state/scheduledRunNotice';
 import { useMetaAgentOverview } from '../../../state/metaAgent/useMetaAgentOverview';
@@ -525,10 +525,14 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
             {/* lastRunAt is stamped when a run starts, so an active run owns it. */}
             {(running || job.lastStatus) && (() => {
               const status = running ? 'running' : job.lastStatus!;
+              const strip = !!marks && marks.length > 0;
+              // The desktop names a failed last run by what it asks of the user (owner 2026-12-23); the job's detail says how it failed.
+              const needsYou = !phone && !strip && runStatusTone(status) === 'error';
+              const streak = !running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : '';
               return (
                 <LabelSwap k={status} style={SWAP_END}>
-                  <span className="sched-last-status">
-                    {marks && marks.length > 0 ? (
+                  <span className="sched-last-status" data-needs-you={needsYou ? '' : undefined}>
+                    {strip ? (
                       <HoverTip label={marksLabel}>
                         <span className="sched-strip" role="img" aria-label={marksLabel}>
                           {marks.map((mark) => <StatusDot key={mark.key} status={mark.status} skipped={mark.skipped} late={mark.late} />)}
@@ -536,8 +540,10 @@ function JobRow({ job, now, query, busy, runBlocked, machine, workspaceArchived,
                       </HoverTip>
                     ) : (
                       <>
-                        <StatusDot status={status} />
-                        {RUN_STATUS_LABELS[status]}{!running && job.consecutiveFailures >= 2 ? ` ×${job.consecutiveFailures}` : ''}
+                        <StatusDot status={status} summary={!phone} />
+                        {needsYou
+                          ? <span>{NEEDS_YOU_LABEL}<span className="sr-only">: {needsYouReason(status)}</span>{streak}</span>
+                          : <>{RUN_STATUS_LABELS[status]}{streak}</>}
                       </>
                     )}
                   </span>

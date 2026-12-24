@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installMockApi, sseBody, type SseEvent } from '../fixtures/mockApi';
+import { approvalArmed } from '../fixtures/approvalArm';
 
 // The Needs-you corner card when its head moves on (design-ba/g1
 // #agent-notice-head-swap, owner 2026-11-30): the old head block (title,
@@ -127,6 +128,8 @@ const distinct = (values: number[]) => values.map((v) => Math.round(v * 10) / 10
 test('answering the head cross-fades the next item in without a dark frame, and the card settles to its height', async ({ page }) => {
   const corner = await boot(page);
   const before = (await corner.boundingBox())!.height;
+  // The arm delay passes before the frames are recorded, so the window observed is the swap alone.
+  await approvalArmed(page);
   const read = await record(page);
   await corner.getByRole('button', { name: 'Allow once' }).click();
   await expect(corner.getByRole('heading', { name: 'Weekly report' })).toBeVisible();
@@ -158,6 +161,8 @@ test('answering the head cross-fades the next item in without a dark frame, and 
 
 for (const trigger of ['os', 'setting'] as const) test(`under reduced motion (${trigger}) the head and the height change at once: no fade, never dark`, async ({ page }) => {
   const corner = await boot(page, trigger);
+  // The arm delay passes before the frames are recorded, so the window observed is the swap alone.
+  await approvalArmed(page);
   const read = await record(page);
   await corner.getByRole('button', { name: 'Allow once' }).click();
   await expect(corner.getByRole('heading', { name: 'Weekly report' })).toBeVisible();

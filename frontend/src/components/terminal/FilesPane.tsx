@@ -357,7 +357,7 @@ export default function FilesPane({ item }: { item: FilesPaneItem }) {
             ))}
             {artifactSelections.length > 0 ? (
               <section style={{ borderTop: '1px solid var(--term-line)', paddingTop: 6 }}>
-                <div style={{ height: 25, display: 'flex', alignItems: 'center', padding: '0 9px', color: 'var(--term-muted)', fontSize: 'var(--fs-xs)', fontWeight: 600, letterSpacing: 'var(--ls-wide)' }}>ARTIFACTS</div>
+                <div className="t-small-heading files-pane__section" style={{ height: 25, display: 'flex', alignItems: 'center', padding: '0 9px' }}>Artifacts</div>
                 {artifactSelections.filter((artifact) => !normalizedFilter || artifact.label.toLocaleLowerCase().includes(normalizedFilter)).map((artifact) => (
                   <button key={artifact.id} type="button" onClick={() => selectFile(artifact)} title={artifact.absolutePath ?? artifact.artifactPath} className={selection?.id === artifact.id ? 't-row-hover is-active' : 't-row-hover'} style={{ width: '100%', minHeight: 28, display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'center', gap: 4, padding: '3px 9px', border: 0, background: selection?.id === artifact.id ? 'var(--term-alt)' : 'transparent', color: selection?.id === artifact.id ? 'var(--term-fg)' : 'var(--term-mid)', cursor: 'pointer', fontFamily: 'var(--ui-font)', fontSize: 'var(--fs-sm)', textAlign: 'left' }}>
                     <span aria-hidden style={{ color: 'var(--term-accent)', textAlign: 'center' }}>▤</span>

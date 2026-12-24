@@ -106,6 +106,16 @@
   gap: 8px;
   padding: 8px var(--sb-spine-right, 16px) 2px var(--sb-spine-left, 12px);
 }
+/* The desktop's row ends with New thread (+), its right side 12px from the
+   sidebar's (owner 2026-12-22). The phone drawer's row keeps the spine. */
+.sidebar-view-bar[data-new-thread] {
+  padding-right: 12px;
+}
+/* Collapsed, the top bar has the + (Topbar, newThreadInViewTabs): this one
+   goes at once, so the closing slide never shows two. */
+.terminal-sidebar[data-collapsed] .sidebar-view-bar[data-new-thread] .sidebar-view-search {
+  visibility: hidden;
+}
 .sidebar-view-tabs {
   display: flex;
   gap: 14px;
@@ -118,6 +128,12 @@
   width: 26px;
   height: 26px;
   color: var(--term-mid);
+}
+/* The desktop row's + rests faint, as the top bar's glyphs do (owner
+   2026-12-23). :where() keeps the rule as light as the one above, so the
+   icon button's hover, press and focus still colour it. */
+:where(.sidebar-view-bar[data-new-thread]) .sidebar-view-search {
+  color: var(--term-faint);
 }
 .sidebar-view-search + .sidebar-view-search {
   margin-left: 6px; /* With the 8px bar gap, the expanded touch targets meet at their edges. */
@@ -417,10 +433,11 @@
   color: var(--term-faint);
 }
 /* A one-line row's word sits where the hover ⋯ lands, so it gives way while
-   the ⋯ shows. Without hover there is no ⋯ to give way to (index.css), and a
-   tap's emulated hover must not change what shows. */
+   the ⋯ shows; so does the desktop's pin star, which stands before it at the
+   title line's end (PinMark). Without hover there is no ⋯ to give way to
+   (index.css), and a tap's emulated hover must not change what shows. */
 @media (hover: hover) {
-  .t-row-hover:is(:hover, :focus-visible, :has(:focus-visible), :has(> .row-kebab.is-open)) .sb-attn[data-yields] {
+  .t-row-hover:is(:hover, :focus-visible, :has(:focus-visible), :has(> .row-kebab.is-open)) :is(.sb-attn, .sb-pin)[data-yields] {
     visibility: hidden;
   }
 }

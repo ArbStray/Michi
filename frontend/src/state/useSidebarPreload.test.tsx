@@ -44,6 +44,19 @@ describe('sidebarPreloadTargets', () => {
       .toEqual(['a1', 'b0', 'b1', 'c0', 'c1', 'd1']);
   });
 
+  it('reads ahead what the desktop Home lists instead: its unread rows, at most three, not the latest conversations', () => {
+    const a = project('a', [tree('a0', 10)], 'a0');
+    // Closed, so only Home's rows and the thread a click opens (b4) are read ahead.
+    const b = project('b', [tree('b0', 50), tree('b1', 40), tree('b2', 30), tree('b3', 20), tree('b4', 5)], 'b4');
+    const nodes = placeholders([a, b]);
+    const unread = (id: string, at: number) => { nodes[id] = { ...nodes[id]!, completionSeq: 2, seenCompletionSeq: 1, lastCompletedAt: at }; };
+    unread('n-b3', 4); unread('n-b2', 3); unread('n-b1', 2); unread('n-b0', 1);
+    // The phone's cards: the three latest conversations.
+    expect(sidebarPreloadTargets([a, b], nodes, prefs, 'a', 1_000).map((t) => t.treeId)).toEqual(['b0', 'b1', 'b2', 'b4']);
+    // The desktop: the three newest unread ones, whatever their threads' ages.
+    expect(sidebarPreloadTargets([a, b], nodes, prefs, 'a', 1_000, 'unread').map((t) => t.treeId)).toEqual(['b3', 'b2', 'b1', 'b4']);
+  });
+
   it('leaves out workspaces folded into Earlier until that group is open, but not Home\'s recents', () => {
     const month = 31 * 24 * 60 * 60 * 1000;
     const a = project('a', [tree('a0', month + 10), tree('a1', month + 9)], 'a0');

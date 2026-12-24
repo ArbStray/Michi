@@ -74,7 +74,7 @@ afterEach(() => { hasFocus.mockRestore(); resetEndedWaitsForTest(); });
 describe('the Today tab', () => {
   it('counts what waits on the user and is those rows: the header can never disagree with them', () => {
     today();
-    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you, 2' })).toBeTruthy();
     const waiting = screen.getByRole('region', { name: 'Needs you' });
     expect(within(waiting).getByText('Checkout failed in production')).toBeTruthy();
     expect(within(waiting).getByText(CR_ROW)).toBeTruthy();
@@ -110,7 +110,7 @@ describe('the Today tab', () => {
       listeners.forEach((listener) => listener());
     });
     // The count follows in that commit; the row leaves in one frame (not the user's action: no collapse), once its presence lets go.
-    expect(screen.getByRole('heading', { name: '2 need you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you, 2' })).toBeTruthy();
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Needs you' })).queryByText('Push dev')).toBeNull());
   });
 
@@ -118,6 +118,39 @@ describe('the Today tab', () => {
     today({ items: [] });
     expect(screen.getByRole('heading', { name: 'Nothing needs you' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
+  it('heads Today with a small "Needs you" and the count after it on the desktop (owner 2026-12-23)', () => {
+    today();
+    const head = screen.getByRole('heading', { name: 'Needs you, 2' });
+    // The small heading the groups have, the words first, one space, then the count.
+    expect(head.className).toBe('companion-today__head t-small-heading');
+    expect(head.textContent).toBe('Needs you 2');
+    expect(head.querySelector('.companion-today__count')!.textContent).toBe('2');
+    // Focusable from script: a row that leaves hands its focus to it.
+    expect(head.tabIndex).toBe(-1);
+  });
+
+  it('keeps the same small heading, and its words, when nothing waits', () => {
+    today({ items: [] });
+    const head = screen.getByRole('heading', { name: 'Nothing needs you' });
+    expect(head.className).toBe('companion-today__head t-small-heading');
+    expect(head.hasAttribute('aria-label')).toBe(false);
+    expect(head.querySelector('.companion-today__count')).toBeNull();
+  });
+
+  it('keeps the phone’s large count and its words', () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      today();
+      const head = screen.getByRole('heading', { name: '2 need you' });
+      expect(head.className).toBe('companion-today__head');
+      expect(head.hasAttribute('aria-label')).toBe(false);
+      expect(head.innerHTML).toBe('<span class="companion-today__count">2</span> need you');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
   });
 
   it('folds the user’s own work and the rest away, and every folded row keeps its step', () => {
@@ -151,7 +184,7 @@ describe('the Today tab', () => {
       ],
     });
     const waiting = screen.getByRole('region', { name: 'Needs you' });
-    expect(screen.getByRole('heading', { name: '4 need you' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Needs you, 4' })).toBeTruthy();
     expect(within(waiting).queryByRole('button', { name: /more need you/ })).toBeNull();
     expect(within(waiting).getByText('CR-9 is waiting for your review')).toBeTruthy();
     expect(within(waiting).getByRole('button', { name: 'Review it: CR-9 is waiting for your review' })).toBeTruthy();

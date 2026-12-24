@@ -187,7 +187,7 @@ describe('WorkspaceManage', () => {
     project.trees.push({ id: 't-old', rootNodeId: 'old', createdAt: 0, lastActiveAt: 6, archivedAt: 7 });
     render(<WorkspaceManage workspaceId="ws1" onNav={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /Select threads/ }));
-    fireEvent.click(screen.getByRole('button', { name: /ARCHIVED/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Archived/ }));
     expect(screen.getByText('Old chat')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
     expect(baseStoreShape.selectTrees).toHaveBeenCalledWith(['t1']);

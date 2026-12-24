@@ -1,7 +1,7 @@
 import React from 'react';
 import { ListHoverTip } from '../../ui/Popover';
 import { clipped } from '../ContextItem';
-import { SIDEBAR_ROW_GEOM } from '../sidebarRowStyle';
+import { sidebarRowGeom } from '../sidebarRowStyle';
 
 /** The row an event is on. A button inside a row (⋯, a caret) speaks for itself. */
 function rowOf(target: EventTarget | null): HTMLElement | null {
@@ -24,5 +24,5 @@ function cutTitle(row: HTMLElement): React.ReactNode {
  * what they show. The row's accessible name already is its full title.
  */
 export function SidebarTitleTip({ sidebarRef }: { sidebarRef: React.RefObject<HTMLElement | null> }) {
-  return <ListHoverTip listRef={sidebarRef} itemOf={rowOf} labelOf={cutTitle} side="right" offset={SIDEBAR_ROW_GEOM.inset + 8} />;
+  return <ListHoverTip listRef={sidebarRef} itemOf={rowOf} labelOf={cutTitle} side="right" offset={sidebarRowGeom(false).inset + 8} />;
 }

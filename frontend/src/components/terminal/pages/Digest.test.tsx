@@ -106,7 +106,7 @@ beforeEach(() => {
 describe('TerminalDigest thread scope', () => {
   it('keeps custom prompt controls out of the Electron drag region and accepts edits', () => {
     render(<TerminalDigest onNav={vi.fn()} />);
-    const toggle = screen.getByRole('button', { name: 'CUSTOM PROMPT' });
+    const toggle = screen.getByRole('button', { name: 'Custom prompt' });
     expect(toggle.parentElement?.style.getPropertyValue('-webkit-app-region')
       || (toggle.parentElement?.style as any).WebkitAppRegion).toBe('no-drag');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');

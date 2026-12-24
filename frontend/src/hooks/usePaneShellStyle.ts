@@ -44,8 +44,8 @@ export interface PaneShell {
  * any future pane). Encapsulates:
  *
  *  - flex column layout
- *  - theme-driven border/radius/shadow; no divider: panes stand apart by
- *    the strip's gap (--term-dashboard-gap)
+ *  - theme-driven border/radius/shadow; no divider of its own: the strip
+ *    draws the one line between panes (index.css --term-pane-line)
  *  - focus recede: a `.terminal-pane__recede` element (index.css) under the
  *    pane's content, whose own opacity fades the palette's deep surface in
  *    over the pane's. Only the surface sinks — the text, code and controls

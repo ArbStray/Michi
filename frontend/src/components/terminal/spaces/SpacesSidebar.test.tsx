@@ -33,6 +33,12 @@ const LOCAL_PROJECTS = [
 const projects = vi.hoisted(() => ({ list: [] as Array<{ id: string; name: string; system?: boolean }> }));
 vi.mock('../../../state/chatStore', () => ({ useChatProjects: () => ({ projects: projects.list }) }));
 vi.mock('../../../state/prefs', () => ({ usePrefs: () => ({ prefs: { workspaceOrder: [] } }) }));
+// The phone keeps one row the desktop has not, Overview (owner 2026-12-23): a test names the layout it is about.
+const layout = vi.hoisted(() => ({ phone: false }));
+vi.mock('../../../hooks/usePhoneLayout', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../hooks/usePhoneLayout')>()),
+  usePhoneLayout: () => layout.phone,
+}));
 const machines = vi.hoisted(() => ({
   offline: new Set<string>(),
   known: [{ id: 'box', name: 'Devbox', transport: 'ssh', hasToken: false, createdAt: 1, updatedAt: 1 }],
@@ -94,17 +100,11 @@ function renderSidebar(overrides: Partial<React.ComponentProps<typeof SpacesSide
   return props;
 }
 
+const renderSidebarView = () => render(<SpacesSidebar current={{ kind: 'home' }} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()} onNewSpace={vi.fn()} />);
+
 describe('SpacesSidebar', () => {
-  it('keeps Spaces settings in the fixed footer and marks its internal page selected', () => {
-    const props = renderSidebar({ settingsOpen: true, onOpenSettings: vi.fn() });
-    const settings = screen.getByRole('button', { name: 'Pages settings' });
-    expect(settings.closest('.area-side__grow')).toBeNull();
-    expect(settings.closest('.area-side__foot')).toBeTruthy();
-    expect(settings.getAttribute('aria-current')).toBe('page');
-    fireEvent.click(settings);
-    expect(props.onOpenSettings).toHaveBeenCalledOnce();
-  });
   beforeEach(() => {
+    layout.phone = false;
     localStorage.removeItem('michi.spaces-sidebar.expanded');
     resetSpacesFirstRunStore();
     data.firstRun = null;
@@ -123,16 +123,6 @@ describe('SpacesSidebar', () => {
     data.treeStatus = 'ready';
     projects.list = LOCAL_PROJECTS;
     machines.offline = new Set();
-  });
-
-  it('offers one labeled create action when workspaces exist but have no pages', () => {
-    data.spaces = [];
-    data.homes = [];
-    const { onNewSpace } = renderSidebar();
-    const create = screen.getByRole('button', { name: 'New page' });
-    expect(create.textContent).toBe('New page');
-    fireEvent.click(create);
-    expect(onNewSpace).toHaveBeenCalledOnce();
   });
 
   it('says its lists are loading, or could not be read, rather than empty', () => {
@@ -187,16 +177,6 @@ describe('SpacesSidebar', () => {
     expect(data.databaseReads).not.toContain('remote:box:ws-r');
     fireEvent.click(screen.getByText('Far away'));
     expect(props.onOpenWorkspace).toHaveBeenCalledWith({ workspaceId: 'remote:box:ws-r', backendConnectionId: 'box' });
-  });
-
-  it('starts with Overview, then Workspaces and Databases', async () => {
-    renderSidebar();
-    const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
-    expect(home.getAttribute('aria-current')).toBe('page');
-    expect(home.textContent).toBe('Overview');
-    expect(screen.getByText('Workspaces', { selector: '.area-side__section' })).toBeTruthy();
-    expect(screen.getByText('Databases')).toBeTruthy();
-    expect(await screen.findByText('Launch list')).toBeTruthy();
   });
 
   it('opens the workspace home on row click and only expands from the chevron, remembering it', () => {
@@ -266,32 +246,6 @@ describe('SpacesSidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Risks' }));
     for (const name of ['Add a page inside', 'Rename', 'Move…', 'Move to trash']) {
       expect(screen.getByRole('menuitem', { name }).getAttribute('aria-disabled')).toBe('true');
-    }
-  });
-
-  it('shows the first read on the rows: a spinner on Home, n/m while reading, Queued after it', () => {
-    data.homes = null;
-    data.firstRun = status(run('ws-a', 'reading', 12, 21), run('ws-b', 'queued', 0, 17));
-    renderSidebar();
-    const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
-    expect(home.querySelector('.agent-spinner')).not.toBeNull();
-    // Named after the agent, never "Meta agent" (DESIGN-v2 §1.5).
-    expect(home.querySelector('.agent-spinner')!.getAttribute('aria-label')).toBe('Michi is reading');
-    expect(screen.getByLabelText('Reading 12 of 21').textContent).toBe('12/21');
-    const beta = document.querySelector('[data-workspace="ws-b"]')!;
-    expect(beta.getAttribute('data-first-run')).toBe('queued');
-    expect(beta.textContent).toContain('Queued');
-    expect(beta.querySelector('[data-tone="pending"]')).not.toBeNull();
-  });
-
-  it('after the first run, a later Spaces Home summary leaves Home ordinary', () => {
-    for (const summary of ['due', 'running']) {
-      data.firstRun = { ...status(run('ws-a', 'done', 21, 21), run('ws-b', 'done', 17, 17), summary), closed: true };
-      const view = render(<SpacesSidebar current={{ kind: 'home' }} onOpenHome={vi.fn()} onOpenWorkspace={vi.fn()} onOpenPage={vi.fn()}
- onNewSpace={vi.fn()} />);
-      const home = screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ });
-      expect(home.querySelector('.agent-spinner')).toBeNull();
-      view.unmount();
     }
   });
 
@@ -387,14 +341,87 @@ describe('SpacesSidebar', () => {
     expect(props.onOpenAllTasks).toHaveBeenCalledOnce();
   });
 
-  it('marks All tasks current while it is shown', () => {
-    renderSidebar({ current: { kind: 'all-tasks' }, onOpenAllTasks: vi.fn() });
-    expect(screen.getByRole('button', { name: /^All tasks/ }).getAttribute('aria-current')).toBe('page');
-    expect(screen.getByRole('button', { name: /^Overview(?: .*is reading)?$/ }).getAttribute('aria-current')).toBeNull();
-  });
-
   it('has no All tasks where nothing opens it', () => {
     renderSidebar();
     expect(screen.queryByRole('button', { name: /^All tasks/ })).toBeNull();
+  });
+
+  // One column on both layouts (owner 2026-12-23, mocks/michi-pages; the phone takes the desktop's): "Pages"
+  // with New page, the workspaces, the databases, All tasks last. Settings holds what Pages settings did.
+  // The desktop's rail opens Overview; the phone has no rail and keeps the row.
+  describe.each([false, true])('the one column (phone=%s)', (phone) => {
+    beforeEach(() => { layout.phone = phone; });
+
+    it('lists a Pages heading with New page, the workspaces, Databases, then All tasks last; no Pages settings row', async () => {
+      const props = renderSidebar({ onOpenAllTasks: vi.fn() });
+      expect(await screen.findByText('Launch list')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Pages settings' })).toBeNull();
+      expect(document.querySelector('.area-side__foot')).toBeNull();
+      expect(screen.queryByText('Workspaces', { selector: '.area-side__section' })).toBeNull();
+      const heading = document.querySelector('.spaces-side__top')!;
+      expect(heading.textContent).toBe('Pages');
+      const order = Array.from(document.querySelectorAll('.spaces-side__top, .area-side__row, .area-side__section:not(.spaces-side__top)'))
+        .map((row) => row.querySelector('.area-side__label')?.textContent ?? row.textContent);
+      expect(order).toEqual(['Pages', ...(phone ? ['Overview'] : []), 'Alpha', 'Beta', 'Databases', 'Launch list', 'All tasks']);
+      fireEvent.click(within(heading as HTMLElement).getByRole('button', { name: 'New page' }));
+      expect(props.onNewSpace).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole('button', { name: /^All tasks/ }));
+      expect(props.onOpenAllTasks).toHaveBeenCalledOnce();
+    });
+
+    it(phone ? 'keeps the Overview row, which opens Overview and is marked while it shows' : 'has no Overview row: the rail opens it', () => {
+      const props = renderSidebar();
+      const overview = screen.queryByRole('button', { name: 'Overview' });
+      if (!phone) { expect(overview).toBeNull(); return; }
+      expect(overview!.getAttribute('aria-current')).toBe('page');
+      fireEvent.click(overview!);
+      expect(props.onOpenHome).toHaveBeenCalledOnce();
+    });
+
+    it('keeps New page on the heading when no workspace has a page, and says there are none', () => {
+      data.spaces = [];
+      data.homes = [];
+      renderSidebar();
+      expect(screen.getAllByRole('button', { name: 'New page' })).toHaveLength(1);
+      expect(screen.getByText('No pages yet.')).toBeTruthy();
+    });
+
+    it('shows the first read beside the Pages heading and on the rows (n/m while reading, Queued after it), and not once it is over', () => {
+      data.homes = null;
+      data.firstRun = status(run('ws-a', 'reading', 12, 21), run('ws-b', 'queued', 0, 17));
+      const view = renderSidebarView();
+      const spinner = document.querySelector('.spaces-side__top .agent-spinner')!;
+      // Named after the agent, never "Meta agent" (DESIGN-v2 §1.5).
+      expect(spinner.getAttribute('aria-label')).toBe('Michi is reading');
+      expect(screen.getByLabelText('Reading 12 of 21').textContent).toBe('12/21');
+      const beta = document.querySelector('[data-workspace="ws-b"]')!;
+      expect(beta.getAttribute('data-first-run')).toBe('queued');
+      expect(beta.textContent).toContain('Queued');
+      expect(beta.querySelector('[data-tone="pending"]')).not.toBeNull();
+      view.unmount();
+      // After the first run, a later Pages summary leaves the heading ordinary.
+      for (const summary of ['due', 'running']) {
+        data.firstRun = { ...status(run('ws-a', 'done', 21, 21), run('ws-b', 'done', 17, 17), summary), closed: true };
+        const later = renderSidebarView();
+        expect(document.querySelector('.spaces-side__top .agent-spinner')).toBeNull();
+        later.unmount();
+      }
+    });
+
+    it('marks All tasks current while it is shown', () => {
+      renderSidebar({ current: { kind: 'all-tasks' }, onOpenAllTasks: vi.fn() });
+      expect(screen.getByRole('button', { name: /^All tasks/ }).getAttribute('aria-current')).toBe('page');
+      expect(screen.queryByRole('button', { name: 'Overview' })?.getAttribute('aria-current') ?? null).toBeNull();
+    });
+
+    it('opens a workspace from the rest of its row, and not from its › or its menu', () => {
+      const props = renderSidebar();
+      const row = document.querySelector<HTMLElement>('[data-workspace="ws-a"]')!;
+      fireEvent.click(row);
+      expect(props.onOpenWorkspace).toHaveBeenCalledWith({ workspaceId: 'ws-a', backendConnectionId: 'local' });
+      fireEvent.click(screen.getByRole('button', { name: 'Expand Alpha' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Actions for Alpha' }));
+      expect(props.onOpenWorkspace).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -37,7 +37,8 @@ const projects: Project[] = [
     trees: [{ id: 't1', rootNodeId: 'a', createdAt: 0, lastActiveAt: 10 }] },
 ] as unknown as Project[];
 const nodes: Record<string, ChatNodeState> = {
-  a: { nodeId: 'a', chatId: null, projectId: 'p1', kind: 'chat', title: 'a', messages: [], followUps: [], status: 'idle' } as ChatNodeState,
+  // Finished and not yet read: the desktop Home lists it under "Since you left".
+  a: { nodeId: 'a', chatId: null, projectId: 'p1', kind: 'chat', title: 'a', messages: [], followUps: [], status: 'idle', completionSeq: 2, seenCompletionSeq: 1 } as ChatNodeState,
 };
 vi.mock('../../../state/chatStore', async () => ({
   ...(await vi.importActual<object>('../../../state/chatStore')),
@@ -90,6 +91,7 @@ describe('Home with its temporary-chat switch on', () => {
     expect(screen.getByText(DETAIL)).toBeTruthy();
     expect(screen.queryAllByTestId('home-card')).toHaveLength(0);
     expect(screen.queryAllByTestId('home-recent')).toHaveLength(0);
+    expect(screen.queryAllByTestId('home-now-row')).toHaveLength(0);
     expect(screen.queryByText(/^Good (morning|afternoon|evening)/)).toBeNull();
     // Nothing under the composer, not even the cards' loading placeholders.
     expect(document.querySelector('.home-below')?.childElementCount).toBe(0);
@@ -107,20 +109,20 @@ describe('Home with its temporary-chat switch on', () => {
   it('switches back and forth with the same composer, so a draft stays', async () => {
     await renderHome();
     MotionGlobalConfig.skipAnimations = false;
-    // Direction B (Q44): the time of day and Jump back in.
+    // The time of day and, on the desktop, the unread conversation's row (owner 2026-12-23).
     expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening)$/);
-    expect(screen.queryAllByTestId('home-recent')).toHaveLength(1);
+    expect(screen.queryAllByTestId('home-now-row')).toHaveLength(1);
     expect(lastComposerProps()?.temporary).toBe(false);
     const input = screen.getByTestId('composer');
 
     act(() => setTemporaryChatDraft(true));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nothing here goes into memory.');
-    expect(screen.getByTestId('home-recent').closest('[inert]')).toBeTruthy();
+    expect(screen.getByTestId('home-now-row').closest('[inert]')).toBeTruthy();
     expect(screen.getByTestId('composer')).toBe(input);
     expect(input.getAttribute('data-temporary')).toBe('true');
 
     act(() => setTemporaryChatDraft(false));
-    expect(screen.queryAllByTestId('home-recent')).toHaveLength(1);
+    expect(screen.queryAllByTestId('home-now-row')).toHaveLength(1);
     expect(screen.getByText(DETAIL).closest('[inert]')).toBeTruthy();
     expect(screen.getByTestId('composer')).toBe(input);
     expect(composer.mounts).toBe(1);

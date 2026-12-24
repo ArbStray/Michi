@@ -54,7 +54,8 @@ for (const uiFont of ['Geist', 'Inter']) {
         };
       });
       await mark.locator('..').screenshot({ path: testInfo.outputPath('remote-cloud.png') });
-      expect(m.fontSize).toBe(sidebarView === 'activity' ? '12px' : '14px');
+      // Recent's workspace line and By workspace's muted workspace name (owner 2026-12-23) are both 13px.
+      expect(m.fontSize).toBe('13px');
       expect(Math.abs(m.drop), `cloud bottom ${m.drop.toFixed(2)}px from the baseline`).toBeLessThanOrEqual(0.3);
     });
   }
