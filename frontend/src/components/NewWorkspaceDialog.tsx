@@ -31,9 +31,6 @@ interface NewWorkspaceDialogProps {
   onCreate: (workspaceName: string | undefined, cwd: string | undefined, folders?: FolderEntry[], backendConnectionId?: string) => void;
 }
 
-// showDirectoryPicker is not in the default TS lib; narrow type.
-type DirectoryPicker = (opts?: { mode?: 'read' | 'readwrite' }) => Promise<{ name: string }>;
-
 const ROW = 'new-workspace-row';
 // The frame draws the focus ring for the row's own field (.t-field-frame).
 const FRAME = 't-field-frame t-field-frame--row';
@@ -44,16 +41,15 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
   const [name, setName] = useState<string>('');
   const [folders, setFolders] = useState<FolderEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [folderNotice, setFolderNotice] = useState<string | null>(null);
   const [connections, setConnections] = useState<BackendConnectionSummary[]>(getKnownBackendConnections());
   const [connectionId, setConnectionId] = useState(LOCAL_BACKEND_CONNECTION_ID);
   const [remoteCwd, setRemoteCwd] = useState('');
   const [addingRemote, setAddingRemote] = useState(false);
+  const [browsingLocal, setBrowsingLocal] = useState(false);
   const [browsingRemote, setBrowsingRemote] = useState(false);
   const [remoteDiagnostic, setRemoteDiagnostic] = useState<RemoteConnectionDiagnostic | undefined>();
   const [remoteRuntimes, setRemoteRuntimes] = useState<string[] | null>(null);
   const [remoteWarnings, setRemoteWarnings] = useState<string[]>([]);
-  const fallbackInputRef = useRef<HTMLInputElement>(null);
   const remoteCwdRef = useRef<HTMLInputElement>(null);
   const folderListRef = useRef<HTMLDivElement>(null);
   const addFoldersRef = useRef<HTMLButtonElement>(null);
@@ -89,10 +85,10 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       setName('');
       setFolders([]);
       setError(null);
-      setFolderNotice(null);
       setConnectionId(LOCAL_BACKEND_CONNECTION_ID);
       setRemoteCwd('');
       setAddingRemote(false);
+      setBrowsingLocal(false);
       setBrowsingRemote(false);
       setRemoteWarnings([]); setRemoteRuntimes(null); setRemoteDiagnostic(undefined);
       setMachineMenu(null);
@@ -114,7 +110,6 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       return;
     }
     setError(null);
-    setFolderNotice(null);
 
     const electron = getElectron();
     if (electron?.chooseFolders) {
@@ -155,28 +150,24 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       return;
     }
 
-    // Browser fallback: showDirectoryPicker
-    const pick = (window as unknown as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
-    if (pick) {
-      try {
-        await pick();
-        // File System Access deliberately does not expose a host absolute
-        // path. Persisting `handle.name` here creates a workspace that can
-        // never start (the backend rejects non-absolute cwd values). Keep the
-        // selection as a notice only; desktop users can choose the same folder
-        // through Electron's native picker, while browser users can still
-        // create a folder-less workspace instead of poisoning its cwd.
-        setFolderNotice(
-          'Browsers cannot link absolute local folders. Use the desktop app for full filesystem access.',
-        );
-        return;
-      } catch (err: any) {
-        if (err?.name === 'AbortError') return;
-        setError('Could not read that folder.');
-        return;
-      }
+    // Browser renderers cannot obtain an absolute host path from the File
+    // System Access API. Use the backend-host folder browser instead.
+    setBrowsingLocal((value) => !value);
+  };
+
+  const addLocalBrowserFolder = (folderPath: string) => {
+    if (folderConflict(folderPath, folders)) {
+      setError(FOLDER_OVERLAP_MESSAGE);
+      return;
     }
-    fallbackInputRef.current?.click();
+    setFolders((prev) => [...prev, {
+      id: Math.random().toString(36).slice(2, 10),
+      path: folderPath,
+      label: pathBasename(folderPath),
+      addedAt: Date.now(),
+    }]);
+    setBrowsingLocal(false);
+    setError(null);
   };
 
   const removeFolder = (id: string) => {
@@ -194,21 +185,6 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
       const rest = prev.filter((_, i) => i !== idx);
       return [target, ...rest];
     });
-  };
-
-  const onFallbackChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const relPath = (files[0] as File & { webkitRelativePath?: string }).webkitRelativePath;
-    if (relPath) {
-      const first = relPath.split('/')[0];
-      if (first) {
-        setFolderNotice(
-          'Browsers cannot link absolute local folders. Use the desktop app for full filesystem access.',
-        );
-      }
-    }
-    e.target.value = '';
   };
 
   const opening = closings.current;
@@ -246,10 +222,10 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
     setAddingRemote(false);
     setConnectionId(value);
     setRemoteCwd('');
+    setBrowsingLocal(false);
     setBrowsingRemote(false);
     setRemoteWarnings([]); setRemoteRuntimes(null); setRemoteDiagnostic(undefined);
     setError(null);
-    setFolderNotice(null);
   };
   const machineItems: ActionMenuEntry[] = [
     ...connections.map((connection) => ({
@@ -360,7 +336,8 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
           <RemoteFolderPicker key={connectionId} connectionId={connectionId}
             onSelect={path => { if (!stillOpen()) return; setRemoteCwd(path); setBrowsingRemote(false); setError(null); setRefocus({ to: 'remote-folder' }); }} />
         </div>}
-      </>) : <div className={`${ROW} new-workspace-row--top`}>
+      </>) : <>
+      <div className={`${ROW} new-workspace-row--top`}>
         <span className="new-workspace-glyph" aria-hidden>›_</span>
         <span className="new-workspace-label" id={foldersLabelId}>Folders</span>
         <div className="new-workspace-value">
@@ -371,6 +348,7 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
               onClick={() => { void addFolder(); }}
               className="new-workspace-add-folders"
               aria-describedby={foldersHintId}
+              aria-expanded={browsingLocal}
             >
               <FolderPlusIcon size="lg" />
               Add folders the agent can read and edit
@@ -388,29 +366,22 @@ export default function NewWorkspaceDialog({ open, onClose, onCreate }: NewWorks
                 />
               ))}
               {folders.length < MAX_WORKSPACE_FOLDERS && (
-                <Button variant="ghost" size="sm" className="new-workspace-more" onClick={() => { void addFolder(); }}>
+                <Button variant="ghost" size="sm" className="new-workspace-more" aria-expanded={browsingLocal}
+                  onClick={() => { void addFolder(); }}>
                   <PlusIcon aria-hidden /> add folder
                 </Button>
               )}
             </div>
           )}
         </div>
-      </div>)}
+      </div>
+      {browsingLocal && <div className="new-workspace-picker">
+        <RemoteFolderPicker connectionId={LOCAL_BACKEND_CONNECTION_ID} onSelect={addLocalBrowserFolder} />
+      </div>}
+      </>)}
 
       {error && <div id={errorId} role="alert" className="new-workspace-message new-workspace-message--error">{error}</div>}
 
-      {folderNotice && <div role="status" className="new-workspace-message">{folderNotice}</div>}
-
-      <input
-        ref={fallbackInputRef}
-        type="file"
-        /* @ts-expect-error non-standard but widely supported */
-        webkitdirectory=""
-        directory=""
-        multiple
-        hidden
-        onChange={onFallbackChange}
-      />
       </div>
 
       <div className="new-workspace-footer">

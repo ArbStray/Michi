@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NewWorkspaceDialog from './NewWorkspaceDialog';
 import { setKnownBackendConnections } from '../config/backendConnections';
@@ -16,8 +16,14 @@ vi.mock('../services/api', () => ({
   listBackendConnections: vi.fn().mockResolvedValue([]),
 }));
 
-const connectRemoteDesktop = vi.hoisted(() => vi.fn());
-vi.mock('../services/api/backendConnections', () => ({ connectRemoteDesktop }));
+const backendConnections = vi.hoisted(() => ({
+  connectRemoteDesktop: vi.fn(),
+  browseRemoteDirectory: vi.fn().mockResolvedValue({
+    path: '/home/zhy/browser-project', parent: '/home/zhy', entries: [],
+  }),
+}));
+const connectRemoteDesktop = backendConnections.connectRemoteDesktop;
+vi.mock('../services/api/backendConnections', () => backendConnections);
 
 /** Picks a machine from the machine row's menu. */
 function pickMachine(label: string) {
@@ -77,7 +83,6 @@ describe('NewWorkspaceDialog multi-folder', () => {
   afterEach(() => {
     mockElectron = null;
     setKnownBackendConnections([]);
-    delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
   });
 
   it('rejects nested folders with an error message', async () => {
@@ -213,19 +218,20 @@ describe('NewWorkspaceDialog multi-folder', () => {
     );
   });
 
-  it('shows browser fallback notice when using showDirectoryPicker', async () => {
-    Object.defineProperty(window, 'showDirectoryPicker', {
-      configurable: true,
-      value: vi.fn().mockResolvedValue({ name: 'browser-project' }),
-    });
+  it('uses the backend folder browser when Electron is unavailable', async () => {
     const props = renderDialog();
 
     await act(async () => {
       fireEvent.click(screen.getByText(/Add folders the agent can read and edit/i));
     });
-
-    expect(screen.getByRole('status').textContent).toContain('cannot link absolute local folders');
+    await waitFor(() => expect(screen.getByLabelText('Browse local folder')).toHaveProperty('value', '/home/zhy/browser-project'));
+    expect(screen.getByText('Choose a folder on this machine')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use this folder' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }));
-    expect(props.onCreate).toHaveBeenCalledWith(undefined, undefined, undefined);
+    expect(props.onCreate).toHaveBeenCalledWith(
+      'browser-project',
+      '/home/zhy/browser-project',
+      [expect.objectContaining({ path: '/home/zhy/browser-project' })],
+    );
   });
 });

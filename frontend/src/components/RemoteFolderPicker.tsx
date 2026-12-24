@@ -5,11 +5,13 @@ import { ChevronRightIcon, FolderIcon } from './terminal/icons';
 import { isImeComposing } from '../lib/ime';
 import { useElapsed } from './ui/Loading';
 import { SPINNER_DELAY_MS } from '../motion/tokens';
+import { LOCAL_BACKEND_CONNECTION_ID } from '../config/backendConnections';
 import './RemoteConnection.css';
 
 export function RemoteFolderPicker({ connectionId, onSelect }: {
   connectionId: string; onSelect: (path: string) => void;
 }) {
+  const local = connectionId === LOCAL_BACKEND_CONNECTION_ID;
   const pathInputId = useId();
   const [path, setPath] = useState('~');
   const [location, setLocation] = useState({ path: '~', revision: 0 });
@@ -53,14 +55,14 @@ export function RemoteFolderPicker({ connectionId, onSelect }: {
   }, [loading]);
 
   return <div ref={pickerRef} className="remote-folder-picker" aria-busy={loading}>
-    <label className="remote-folder-picker__label" htmlFor={pathInputId}>Choose a remote folder</label>
+    <label className="remote-folder-picker__label" htmlFor={pathInputId}>{local ? 'Choose a folder on this machine' : 'Choose a remote folder'}</label>
     <div className="remote-folder-picker__entry">
-      <input className="ui-input" id={pathInputId} aria-label="Browse remote folder" value={path} disabled={loading}
+      <input className="ui-input" id={pathInputId} aria-label={local ? 'Browse local folder' : 'Browse remote folder'} value={path} disabled={loading}
         spellCheck={false} autoCapitalize="none" autoCorrect="off" onChange={event => setPath(event.target.value)}
         onKeyDown={event => { if (event.key === 'Enter' && !isImeComposing(event)) { event.preventDefault(); navigate(path); } }} />
       <Button onClick={() => navigate(path)} disabled={loading}>Go</Button>
     </div>
-    <div role="status" className="remote-folder-picker__status">{slow && 'Loading remote folders…'}</div>
+    <div role="status" className="remote-folder-picker__status">{slow && (local ? 'Loading folders…' : 'Loading remote folders…')}</div>
     {error && <div role="alert" className="remote-connection-notice" data-tone="error">{error}</div>}
     <div ref={entriesRef} className="remote-folder-picker__entries" data-pending={slow || undefined}>
       {directory?.parent && <Button variant="ghost" size="sm" disabled={loading} onClick={() => navigate(directory.parent!)}>↑ Parent folder</Button>}

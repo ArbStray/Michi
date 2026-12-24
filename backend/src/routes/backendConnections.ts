@@ -2,7 +2,7 @@ import { Agent } from 'undici';
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
-import { isRemoteCredentialWarning, MICHI_REQUEST_HEADERS, type BackendConnectionSummary, type RemoteUpdateJob } from 'michi-shared';
+import { isRemoteCredentialWarning, LOCAL_BACKEND_CONNECTION_ID, MICHI_REQUEST_HEADERS, type BackendConnectionSummary, type RemoteUpdateJob } from 'michi-shared';
 import {
   type BackendConnectionInput,
   deleteBackendConnection,
@@ -23,6 +23,7 @@ import { isPhoneRequest, VIA_HEADER } from '../services/accessLog';
 import { SettingsSyncError, type SettingsSyncer } from '../services/settingsSyncer';
 import { jsonConfigErrorResponse } from './jsonConfigErrorResponse';
 import { reachMachine } from '../services/crossMachine/peerClient';
+import { HostDirectoryError, listHostDirectory } from '../services/hostDirectories';
 
 // The window header lets a remote's structure frames name this window as their origin.
 const FORWARDED_REQUEST_HEADERS = ['accept', 'content-type', 'range', 'last-event-id', ...MICHI_REQUEST_HEADERS] as const;
@@ -227,9 +228,21 @@ export function setupBackendConnectionRoutes(options: {
   router.get('/backend-connections/:id/directories', async (req, res) => {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const requested = typeof req.query.path === 'string' ? req.query.path : '~';
+    // A browser renderer has no Electron dialog and the File System Access API
+    // deliberately withholds absolute host paths. Browse the same backend host
+    // directly instead. This router is already behind requireLocalControlRequest,
+    // so an unrelated page cannot use it to inspect the user's filesystem.
+    if (req.params.id === LOCAL_BACKEND_CONNECTION_ID) {
+      try {
+        return res.json(await listHostDirectory(requested));
+      } catch (error) {
+        if (error instanceof HostDirectoryError) return res.status(400).json({ error: error.message, code: error.code });
+        return res.status(500).json({ error: 'Could not read the folder.' });
+      }
+    }
     try {
-      const directory = await remoteSetup.browse(req.params.id,
-        typeof req.query.path === 'string' ? req.query.path : '~', controller.signal);
+      const directory = await remoteSetup.browse(req.params.id, requested, controller.signal);
       res.json(directory);
     } catch (error) {
       res.status(400).json({ error: error instanceof RemoteDesktopError ? error.message : 'Could not read the remote folder.' });

@@ -9,6 +9,7 @@ import express from 'express';
 
 import { HostDirectoryError, listHostDirectory } from '../src/services/hostDirectories';
 import { setupHostDirectoryRoutes } from '../src/routes/hostDirectories';
+import { setupBackendConnectionRoutes } from '../src/routes/backendConnections';
 import { createRemoteAccessMiddleware } from '../src/services/remoteAccess';
 import { RemoteDesktopSetup } from '../src/services/remoteDesktopSetup';
 import { saveBackendConnection } from '../src/services/backendConnections';
@@ -80,6 +81,27 @@ describe('host directory listing', () => {
       assert.equal((await missing.json() as { code: string }).code, 'path');
       assert.equal((await fetch(url(b.port))).status, 403);
     } finally { await a.close(); await b.close(); }
+  });
+
+  test('the local-control route browses this backend for a browser renderer', async () => {
+    const folder = path.join(root, 'local-projects');
+    fs.mkdirSync(path.join(folder, 'Michi'), { recursive: true });
+    const app = express();
+    app.use('/api', setupBackendConnectionRoutes());
+    const server = await listen(app);
+    try {
+      const url = `http://127.0.0.1:${server.port}/api/backend-connections/local/directories?path=${encodeURIComponent(folder)}`;
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        path: folder,
+        parent: root,
+        entries: [{ name: 'Michi', path: path.join(folder, 'Michi') }],
+      });
+      assert.equal((await fetch(url, { headers: { Origin: 'https://untrusted.example' } })).status, 403);
+    } finally {
+      await server.close();
+    }
   });
 });
 
